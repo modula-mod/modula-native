@@ -374,7 +374,13 @@ enum ModulaIconRegistry {
     }
 }
 
-struct ModulaPalette {
+/// The resolved, opaque colours of one canvas. Every theme in the design
+/// contract is a real palette now — Standard dark is charcoal, Dim a
+/// lighter blue-grey, OLED true black, Midnight / Forest / Plum tinted,
+/// and light has a warm Paper beside the cool Standard. Nothing here is a
+/// system background, so a blur, a card and a canvas that all ask the
+/// palette can never disagree about what colour the app is.
+struct ModulaPalette: Equatable {
     var canvas: Color; var surface: Color; var elevated: Color; var primary: Color; var secondary: Color; var separator: Color; var accent: Color
     var tertiary: Color = GeneratedDesignContract.Theme.light.textTertiary
     var onAccent: Color = GeneratedDesignContract.Theme.light.onAccent
@@ -382,22 +388,212 @@ struct ModulaPalette {
     var warning: Color = GeneratedDesignContract.Theme.light.warning
     var danger: Color = GeneratedDesignContract.Theme.light.danger
 
-    /// Picks the generated theme for the current scheme / dark style. Accent stays user-selectable.
-    @MainActor static func theme(_ store: AppearanceStore, scheme: ColorScheme) -> GeneratedDesignContract.ThemeColors {
-        guard scheme == .dark else { return GeneratedDesignContract.Theme.light }
-        switch store.darkStyle {
-        case .oled: return GeneratedDesignContract.Theme.oled
-        case .dim: return GeneratedDesignContract.Theme.dim
-        default: return GeneratedDesignContract.Theme.dark
+    /// The generated theme for a scheme and its canvas choice. Pure, so
+    /// the Appearance miniatures and the tests resolve exactly what the
+    /// live app resolves. Exhaustive on purpose: a new canvas that is not
+    /// wired here does not compile.
+    static func themeColors(scheme: ColorScheme, light: AppearanceStore.LightStyle,
+                            dark: AppearanceStore.DarkStyle) -> GeneratedDesignContract.ThemeColors {
+        if scheme == .dark {
+            switch dark {
+            case .standard: return GeneratedDesignContract.Theme.dark
+            case .dim: return GeneratedDesignContract.Theme.dim
+            case .oled: return GeneratedDesignContract.Theme.oled
+            case .midnight: return GeneratedDesignContract.Theme.midnight
+            case .forest: return GeneratedDesignContract.Theme.forest
+            case .plum: return GeneratedDesignContract.Theme.plum
+            }
+        }
+        switch light {
+        case .standard: return GeneratedDesignContract.Theme.light
+        case .paper: return GeneratedDesignContract.Theme.paper
         }
     }
 
-    @MainActor static func resolve(_ store: AppearanceStore, scheme: ColorScheme, increasedContrast: Bool = false) -> Self {
-        let t = theme(store, scheme: scheme)
+    static func resolve(scheme: ColorScheme, light: AppearanceStore.LightStyle, dark: AppearanceStore.DarkStyle,
+                        accent: Color, increasedContrast: Bool = false) -> Self {
+        let t = themeColors(scheme: scheme, light: light, dark: dark)
         return Self(canvas: t.canvas, surface: t.surface, elevated: t.elevated, primary: t.textPrimary,
                     secondary: increasedContrast ? t.textSecondaryHighContrast : t.textSecondary,
-                    separator: increasedContrast ? t.separatorHighContrast : t.separator, accent: store.liveAccent,
+                    separator: increasedContrast ? t.separatorHighContrast : t.separator, accent: accent,
                     tertiary: t.textTertiary, onAccent: t.onAccent, success: t.success, warning: t.warning, danger: t.danger)
+    }
+
+    /// A validated downloadable theme in this leaf's scheme. Only the
+    /// semantic tokens come from the package: separators and the
+    /// success/warning/danger semantics stay the shell's, so a theme can
+    /// never skin away a warning or a destructive action. The edge blur
+    /// reads this palette, so it settles into the theme canvas exactly as
+    /// it does for a built-in canvas.
+    static func resolve(downloaded: DownloadedTheme, scheme: ColorScheme,
+                        increasedContrast: Bool = false) -> Self {
+        let t = scheme == .dark ? downloaded.dark : downloaded.light
+        let shell = themeColors(scheme: scheme, light: .standard, dark: .standard)
+        return Self(canvas: Color(hex: t.canvas), surface: Color(hex: t.surface),
+                    elevated: Color(hex: t.elevated), primary: Color(hex: t.textPrimary),
+                    secondary: Color(hex: increasedContrast ? t.textSecondaryHighContrast : t.textSecondary),
+                    separator: increasedContrast ? shell.separatorHighContrast : shell.separator,
+                    accent: Color(hex: downloaded.accent), tertiary: Color(hex: t.textTertiary),
+                    onAccent: Color(hex: downloaded.onAccent),
+                    success: shell.success, warning: shell.warning, danger: shell.danger)
+    }
+
+    /// Picks the generated theme for the current scheme / canvas. Accent stays user-selectable.
+    @MainActor static func theme(_ store: AppearanceStore, scheme: ColorScheme) -> GeneratedDesignContract.ThemeColors {
+        themeColors(scheme: scheme, light: store.lightStyle, dark: store.darkStyle)
+    }
+
+    @MainActor static func resolve(_ store: AppearanceStore, scheme: ColorScheme, increasedContrast: Bool = false) -> Self {
+        if let downloaded = store.appliedDownloadedTheme {
+            return resolve(downloaded: downloaded, scheme: scheme, increasedContrast: increasedContrast)
+        }
+        return resolve(scheme: scheme, light: store.lightStyle, dark: store.darkStyle,
+                accent: store.liveAccent, increasedContrast: increasedContrast)
+    }
+}
+
+/// Both canvas choices plus the accent, carried in the environment
+/// instead of one palette resolved at a root. A root-resolved palette is
+/// wrong the moment a subtree forces its own scheme: in Light/Paper the
+/// forced-dark Reels, Stories, PDF reader and calls drew near-white
+/// opaque glass under dark-scheme content, and a separate hosting root
+/// that never got the injection read light Standard in every dark theme.
+/// The selection is scheme-free, so the leaf that draws resolves it
+/// against its OWN `colorScheme` (see `ModulaLivePalette`).
+struct ModulaPaletteSelection: Equatable {
+    var light: AppearanceStore.LightStyle
+    var dark: AppearanceStore.DarkStyle
+    var accent: Color
+    /// The applied downloadable theme, when one is applied. It carries
+    /// both schemes, so the leaf still resolves by its own scheme alone.
+    var downloaded: DownloadedTheme?
+
+    /// Scheme-correct fallback for a root nobody injected (a preview, a
+    /// test, a window installed before the live store registered):
+    /// Standard in whichever scheme the leaf is actually in, never a
+    /// fixed light palette.
+    static let standard = ModulaPaletteSelection(
+        light: .standard, dark: .standard,
+        accent: GeneratedDesignContract.accentDefaultColor)
+
+    @MainActor init(store: AppearanceStore) {
+        self.init(light: store.lightStyle, dark: store.darkStyle, accent: store.liveAccent,
+                  downloaded: store.appliedDownloadedTheme)
+    }
+
+    init(light: AppearanceStore.LightStyle, dark: AppearanceStore.DarkStyle, accent: Color,
+         downloaded: DownloadedTheme? = nil) {
+        self.light = light; self.dark = dark; self.accent = accent; self.downloaded = downloaded
+    }
+
+    /// Pure, so the tests pin exactly what a forced-scheme leaf draws.
+    /// Increased contrast from either source (the system setting or
+    /// Modula's own Appearance choice) picks the high-contrast tokens.
+    func palette(scheme: ColorScheme, systemContrast: ColorSchemeContrast = .standard,
+                 inApp: AppearanceStore.ContrastTransparency = .standard) -> ModulaPalette {
+        let increased = systemContrast == .increased || inApp == .higherContrast
+        if let downloaded {
+            return ModulaPalette.resolve(downloaded: downloaded, scheme: scheme, increasedContrast: increased)
+        }
+        return ModulaPalette.resolve(
+            scheme: scheme, light: light, dark: dark, accent: accent,
+            increasedContrast: increased)
+    }
+}
+
+private struct ModulaPaletteSelectionKey: EnvironmentKey {
+    static let defaultValue = ModulaPaletteSelection.standard
+}
+
+extension EnvironmentValues {
+    /// The chosen light and dark canvases, injected above every root
+    /// (the app window above the call overlay, the browser hosting
+    /// controller, the toast window) beside `modulaContrastTransparency`.
+    /// Read it through `@ModulaLivePalette`, which resolves at the leaf;
+    /// a surface that names its colour explicitly (the Board wallpaper
+    /// tone, an Appearance miniature) still wins outright.
+    var modulaPaletteSelection: ModulaPaletteSelection {
+        get { self[ModulaPaletteSelectionKey.self] }
+        set { self[ModulaPaletteSelectionKey.self] = newValue }
+    }
+}
+
+/// The palette for THIS view: the injected selection resolved against
+/// this view's own scheme and contrast, so a forced-dark subtree inside
+/// a light app (Reels, calls, Stories, the PDF reader, the browser
+/// reader's Night theme) gets the chosen dark canvas, and a forced-light
+/// one inside a dark app gets the chosen light canvas. Declaring the
+/// scheme and contrast environments here is what re-renders the leaf
+/// when any of them changes.
+@propertyWrapper
+struct ModulaLivePalette: DynamicProperty {
+    @Environment(\.modulaPaletteSelection) private var selection
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var systemContrast
+    @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
+
+    var wrappedValue: ModulaPalette {
+        selection.palette(scheme: scheme, systemContrast: systemContrast,
+                          inApp: inAppContrastTransparency)
+    }
+}
+
+/// The one live Appearance store, for roots SwiftUI does not parent
+/// (the toast window). Registered by ModulaApp on appear; observable,
+/// so a window installed before registration picks the store up when it
+/// lands instead of keeping the fallback for its whole life.
+@MainActor @Observable
+final class ModulaLiveAppearance {
+    static let shared = ModulaLiveAppearance()
+    var store: AppearanceStore?
+    private init() {}
+}
+
+/// Injects the live appearance choices at a root. Reading the observable
+/// store in this body is what re-renders the tree when a choice changes.
+/// Separate roots also take the preferred scheme from the store: a fresh
+/// window or hosting controller otherwise follows the SYSTEM scheme, so
+/// an app forced dark on a light phone got a light toast.
+struct ModulaAppearanceEnvironment: ViewModifier {
+    var store: AppearanceStore
+    var appliesPreferredColorScheme = false
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        let injected = content
+            .environment(\.modulaPaletteSelection, ModulaPaletteSelection(store: store))
+            .environment(\.modulaContrastTransparency, store.contrastTransparency)
+        if appliesPreferredColorScheme {
+            injected.preferredColorScheme(store.colorScheme)
+        } else {
+            injected
+        }
+    }
+}
+
+private struct ModulaSeparateAppearanceRoot: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let store = ModulaLiveAppearance.shared.store {
+            content.modifier(ModulaAppearanceEnvironment(store: store, appliesPreferredColorScheme: true))
+        } else {
+            // Not registered yet: the selection default is still
+            // scheme-correct, and this body re-runs when it registers.
+            content
+        }
+    }
+}
+
+extension View {
+    func modulaAppearanceEnvironment(_ store: AppearanceStore,
+                                     appliesPreferredColorScheme: Bool = false) -> some View {
+        modifier(ModulaAppearanceEnvironment(store: store,
+                                             appliesPreferredColorScheme: appliesPreferredColorScheme))
+    }
+
+    /// For a fresh hosting root with no store of its own (the toast window).
+    func modulaSeparateAppearanceRoot() -> some View {
+        modifier(ModulaSeparateAppearanceRoot())
     }
 }
 

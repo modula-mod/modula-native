@@ -25,7 +25,7 @@ enum OnboardingStep: Int, CaseIterable, Hashable, Sendable {
         switch self {
         case .intro: "Your digital world, your way"
         case .you: "Let’s get to know you"
-        case .moliboo: "Pick your first Moliboo"
+        case .moliboo: "Your Moliboo will be born"
         case .notifications: "Stay in the loop"
         case .finale: "You’re all set"
         }
@@ -35,7 +35,7 @@ enum OnboardingStep: Int, CaseIterable, Hashable, Sendable {
         switch self {
         case .intro: "One app built from modules: people, notes, tasks, music and more. Add only what you need."
         case .you: "Just the basics. It stays on this device until you create your account."
-        case .moliboo: "Your Moliboo keeps you company across Modula. You can change it any time in Settings."
+        case .moliboo: "Exactly one, born with your account — never picked from a shelf."
         case .notifications: "Don’t miss out on what your friends are up to."
         case .finale: "Create your account to save your world, or sign in if you already have one."
         }

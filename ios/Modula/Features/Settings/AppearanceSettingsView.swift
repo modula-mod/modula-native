@@ -1,0 +1,1120 @@
+import SwiftUI
+import UIKit
+
+// MARK: - Appearance
+//
+// One page, every route (2026-12-12 overhaul). There used to be two
+// divergent Appearances: the root experience and a legacy page every
+// focused route landed on, each missing controls the other had (Media
+// Grid and Centre Wide only in legacy; effects, haptics preview, chat
+// wallpaper, calls, progress, writing and custom navigation only in
+// root). A focused route now opens this page scrolled to its anchor.
+//
+// The preview and every miniature draw the real ModulaPalette of the
+// canvas they name — no hardcoded near-black, no invented counts — and
+// changes apply immediately, so nothing here says "before you apply".
+// There is deliberately no blur slider: Glass Intensity, Effects and
+// Reduce Transparency already exist, and the iOS 26 system scroll edge
+// takes no intensity, so a slider would only half-work.
+
+struct AppearanceSettingsView: View {
+    let focus: AppearanceSettingsRoute
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var confirmsReset = false
+    @State private var wheel = Color(hex: "#369CAA")
+    /// Why a wheel colour was refused, in words. Nil while the live accent
+    /// is the colour the person last chose successfully.
+    @State private var accentRefusal: String?
+    /// Set while the wheel is being put back to the live accent after a
+    /// refusal, so that correction is not read as a fresh choice.
+    @State private var revertingWheel = false
+    /// The canvas last tapped. On System the iPhone may be showing the
+    /// other scheme right now, and the preview still has to show the
+    /// canvas the person just picked.
+    @State private var previewPick: CanvasPick?
+    /// Why a theme action was refused, in words.
+    @State private var downloadedThemeRefusal: String?
+
+    private enum CanvasPick: Equatable {
+        case light(AppearanceStore.LightStyle)
+        case dark(AppearanceStore.DarkStyle)
+        var scheme: ColorScheme { if case .light = self { .light } else { .dark } }
+        var title: String {
+            switch self {
+            case .light(let style): style.title
+            case .dark(let style): style.title
+            }
+        }
+    }
+
+    var body: some View {
+        @Bindable var store = app.appearance
+        SettingsScrollCanvas {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("APPEARANCE")
+                        .font(.caption.weight(.bold))
+                        .tracking(1.1)
+                        .foregroundStyle(store.liveAccent)
+                    Text("Make it yours.")
+                        .font(.title2.weight(.bold))
+                    Text("One flow, applied as you go. The preview draws your real canvas, accent, type and tabs — not a picture of them.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+
+                AppearanceLivePreview(scheme: previewScheme(store),
+                                      lightStyle: previewLight(store),
+                                      darkStyle: previewDark(store),
+                                      previewingNote: previewingNote(store))
+                    .accessibilityIdentifier("appearance.live-preview")
+
+                themeSection(store)
+                downloadedThemeSection(store)
+                accentSection(store)
+                brandingSection(store)
+                navigationSection(store)
+                typeLayoutSection(store)
+                glassMotionSection(store)
+                progressWritingSection(store)
+                chatsCallsSection
+                moduleSection(store)
+
+                Text("Saved on this iPhone. Appearance does not sync to your account yet, so another device keeps its own canvas.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("appearance.storage-note")
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+                HStack(spacing: 12) {
+                    Button("Restore defaults") { confirmsReset = true }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .modulaGlass(in: Capsule(), interactive: true)
+                        .accessibilityIdentifier("appearance.restore")
+                    Button {
+                        app.navigation.open(.settings(.appearance(.preview)))
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text("Preview full screen")
+                            Image(systemName: "arrow.up.right")
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 52)
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .modulaPrimaryCTA()
+                    .accessibilityIdentifier("appearance.preview-full")
+                }
+                .padding(.horizontal, ModulaLayout.contentInset)
+                .padding(.vertical, 8)
+                // Solid enough that scrolling rows never ghost through
+                // the controls, and matched to the live canvas.
+                .background(ModulaPalette.resolve(store, scheme: scheme).canvas.opacity(0.94))
+        }
+        .navigationTitle(focus == .root ? "Appearance" : display(focus.rawValue))
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("Reset Appearance?", isPresented: $confirmsReset, titleVisibility: .visible) {
+            Button("Reset Appearance", role: .destructive) { store.reset(); previewPick = nil }
+        } message: {
+            Text("This restores every Appearance default — canvas, accent, type, glass, effects, media grid, custom navigation and the Edge Picker — without changing other settings.")
+        }
+        .accessibilityIdentifier("settings.appearance")
+        .onAppear {
+            wheel = store.customAccentHex.map(Color.init(hex:)) ?? store.accent.color
+            if app.navigation.settingsFocusAnchor == nil {
+                app.navigation.settingsFocusAnchor = Self.anchor(for: focus)
+            }
+        }
+    }
+
+    /// Where a focused route lands on the one page.
+    static func anchor(for focus: AppearanceSettingsRoute) -> String? {
+        switch focus {
+        case .root, .tabBar, .appIcon, .preview: nil
+        case .theme, .darkStyle: "appearance.theme"
+        case .accent: "appearance.accent"
+        case .typography: "appearance.typography"
+        case .fontFamily: "appearance.fontFamily"
+        case .textSize: "appearance.textSize"
+        case .density: "appearance.density"
+        case .motion: "appearance.motion"
+        case .haptics: "appearance.haptics"
+        case .contrastTransparency: "appearance.contrastTransparency"
+        case .iconStyle: "appearance.iconStyle"
+        case .interfaceShape: "appearance.interfaceShape"
+        case .moduleBranding: "appearance.moduleBranding"
+        }
+    }
+
+    private func effectiveScheme(_ store: AppearanceStore) -> ColorScheme {
+        switch store.theme {
+        case .light: .light
+        case .dark: .dark
+        case .system: scheme
+        }
+    }
+
+    private func previewScheme(_ store: AppearanceStore) -> ColorScheme {
+        previewPick?.scheme ?? effectiveScheme(store)
+    }
+
+    private func previewLight(_ store: AppearanceStore) -> AppearanceStore.LightStyle {
+        if case .light(let style) = previewPick { style } else { store.lightStyle }
+    }
+
+    private func previewDark(_ store: AppearanceStore) -> AppearanceStore.DarkStyle {
+        if case .dark(let style) = previewPick { style } else { store.darkStyle }
+    }
+
+    /// Said in words when the preview is not what the phone is showing.
+    private func previewingNote(_ store: AppearanceStore) -> String? {
+        guard let previewPick, previewPick.scheme != effectiveScheme(store) else { return nil }
+        return "Previewing \(previewPick.title) — System is \(effectiveScheme(store) == .dark ? "dark" : "light") right now"
+    }
+
+    private func animate(_ change: @escaping () -> Void) {
+        if reduceMotion { change() } else { withAnimation(.snappy) { change() } }
+    }
+
+    // MARK: Mode and canvases
+
+    private func themeSection(_ store: AppearanceStore) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Canvas").font(.headline).accessibilityAddTraits(.isHeader).settingsAnchor("appearance.theme")
+                Spacer()
+                Text("Theme").font(.subheadline).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 10) {
+                AppearanceThemeCard(title: "Light", kind: .light, selected: store.theme == .light,
+                                    light: store.lightStyle, dark: store.darkStyle, accent: store.liveAccent,
+                                    downloaded: store.appliedDownloadedTheme) {
+                    select(store, theme: .light)
+                }
+                AppearanceThemeCard(title: "Dark", kind: .dark, selected: store.theme == .dark,
+                                    light: store.lightStyle, dark: store.darkStyle, accent: store.liveAccent,
+                                    downloaded: store.appliedDownloadedTheme) {
+                    select(store, theme: .dark)
+                }
+                AppearanceThemeCard(title: "System", kind: .system, selected: store.theme == .system,
+                                    light: store.lightStyle, dark: store.darkStyle, accent: store.liveAccent,
+                                    downloaded: store.appliedDownloadedTheme) {
+                    select(store, theme: .system)
+                }
+            }
+            Text(store.theme == .system ? "System follows your iPhone, switching to dark at night if you've set that up in iOS." : "Modula stays \(store.theme == .dark ? "dark" : "light") whatever your iPhone is set to.")
+                .font(.footnote).foregroundStyle(.secondary)
+
+            Text("Light canvas").font(.subheadline.weight(.semibold))
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
+                ForEach(AppearanceStore.LightStyle.allCases) { style in
+                    AppearanceCanvasCard(
+                        title: style.title, character: style.character,
+                        palette: ModulaPalette.resolve(scheme: .light, light: style, dark: store.darkStyle, accent: store.storedAccent),
+                        // No built-in canvas is selected while a downloaded
+                        // theme is applied, and the miniature carries the
+                        // stored accent a tap would actually restore.
+                        selected: store.appliedDownloadedTheme == nil && store.lightStyle == style,
+                        identifier: "appearance.canvas.light.\(style.rawValue)") {
+                        animate {
+                            // A built-in canvas tap is the explicit choice
+                            // to leave a downloaded theme.
+                            themeAction { try store.applyDownloadedTheme(id: nil) }
+                            store.lightStyle = style
+                            // Tapping a canvas is the explicit choice: apply it now,
+                            // including from System. Nothing changes without this tap.
+                            store.theme = .light
+                            previewPick = .light(style)
+                            HapticEngine.shared.play(.selection)
+                        }
+                    }
+                }
+            }
+            Text("Dark canvas").font(.subheadline.weight(.semibold))
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
+                ForEach(AppearanceStore.DarkStyle.allCases) { style in
+                    AppearanceCanvasCard(
+                        title: style.title, character: style.character,
+                        palette: ModulaPalette.resolve(scheme: .dark, light: store.lightStyle, dark: style, accent: store.storedAccent),
+                        selected: store.appliedDownloadedTheme == nil && store.darkStyle == style,
+                        identifier: "appearance.canvas.dark.\(style.rawValue)") {
+                        animate {
+                            themeAction { try store.applyDownloadedTheme(id: nil) }
+                            store.darkStyle = style
+                            // Tapping a canvas is the explicit choice: apply it now,
+                            // including from System. Nothing changes without this tap.
+                            store.theme = .dark
+                            previewPick = .dark(style)
+                            HapticEngine.shared.play(.selection)
+                        }
+                    }
+                }
+            }
+            Text("Standard is charcoal, Dim softer, OLED true black — they are three different canvases now. Tapping a canvas applies it straight away and switches Light or Dark to match, including from System. Tap System above any time to follow your iPhone again.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Installed downloadable themes. Absent entirely when none are
+    /// installed — no empty shelf and no catalogue claim here; installing
+    /// is the Product Hub's job once theme distribution exists.
+    @ViewBuilder
+    private func downloadedThemeSection(_ store: AppearanceStore) -> some View {
+        if !store.downloadedThemeEntries.isEmpty || store.downloadedThemeError != nil {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Downloaded themes").font(.headline)
+                ForEach(store.downloadedThemeEntries) { entry in
+                    let applied = store.appliedDownloadedTheme?.id == entry.id
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(entry.theme.displayName).font(.subheadline.weight(.semibold))
+                                Text(entry.isRevoked ? "Revoked — this release can no longer run."
+                                     : "\(entry.theme.displaySummary) Version \(entry.theme.version)\(applied ? ", applied" : "").")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if applied {
+                                Button("Use built-in") { themeAction { try store.applyDownloadedTheme(id: nil) } }
+                                    .font(.subheadline.weight(.semibold))
+                            } else if !entry.isRevoked {
+                                Button("Apply") { themeAction { try store.applyDownloadedTheme(id: entry.id) } }
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                        }
+                        if let pending = entry.pending {
+                            // Installed is not imposed: the update waits here
+                            // until the person chooses it.
+                            HStack(spacing: 16) {
+                                Text("Version \(pending.version) is installed and waiting. Nothing changes until you choose it.")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                                Spacer()
+                                Button("Use \(pending.version)") {
+                                    themeAction { try store.usePendingDownloadedThemeUpdate(id: entry.id) }
+                                }
+                                .font(.footnote.weight(.semibold))
+                            }
+                        }
+                        HStack(spacing: 16) {
+                            if entry.hasPrevious {
+                                Button("Previous version") { themeAction { try store.rollbackDownloadedTheme(id: entry.id) } }
+                                    .font(.footnote)
+                            }
+                            Button("Remove", role: .destructive) { themeAction { try store.removeDownloadedTheme(id: entry.id) } }
+                                .font(.footnote).frame(minHeight: 44)
+                        }
+                    }
+                    .accessibilityIdentifier("appearance.downloaded-theme.\(entry.id)")
+                }
+                if let error = store.downloadedThemeError {
+                    Text(error).font(.footnote).foregroundStyle(.red)
+                    Button("Remove downloaded theme data", role: .destructive) {
+                        themeAction { try store.discardDownloadedThemeData() }
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .accessibilityIdentifier("appearance.downloaded-theme.discard")
+                }
+                if let downloadedThemeRefusal {
+                    Text(downloadedThemeRefusal).font(.footnote).foregroundStyle(.red)
+                }
+                Text("A downloaded theme changes colours only, and its accent is in use while it is applied. Tapping a built-in canvas above leaves it. Warnings, destructive actions, text size and your accessibility settings stay Modula's.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func themeAction(_ action: () throws -> Void) {
+        do { try action(); downloadedThemeRefusal = nil }
+        catch { downloadedThemeRefusal = (error as? LocalizedError)?.errorDescription ?? "That did not work." }
+    }
+
+    private func select(_ store: AppearanceStore, theme: AppearanceStore.Theme) {
+        animate {
+            store.theme = theme
+            previewPick = nil
+            HapticEngine.shared.play(.selection)
+        }
+    }
+
+    private func accentSection(_ store: AppearanceStore) -> some View {
+        // While a theme is applied its accent is the live one, so no stored
+        // swatch reads selected and the picker does not pretend to work.
+        let themeApplied = store.appliedDownloadedTheme != nil
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Accent colour").font(.headline).accessibilityAddTraits(.isHeader).settingsAnchor("appearance.accent")
+                Spacer()
+                Text(store.appliedDownloadedTheme.map { "\($0.displayName) accent in use" }
+                     ?? "\(store.accentTitle) selected")
+                    .font(.subheadline)
+                    .foregroundStyle(store.liveAccent)
+            }
+            AccentLivePreview(accent: store.liveAccent)
+            HStack(spacing: 12) {
+                ForEach(AppearanceStore.Accent.allCases) { accent in
+                    let selected = !themeApplied && store.customAccentHex == nil && store.accent == accent
+                    Button {
+                        store.selectNamedAccent(accent)
+                        accentRefusal = nil
+                        wheel = accent.color
+                        HapticEngine.shared.play(.selection)
+                    } label: {
+                        Circle()
+                            .fill(accent.color)
+                            .frame(width: 34, height: 34)
+                            .overlay {
+                                Circle().strokeBorder(selected ? Color.primary : Color.primary.opacity(0.12), lineWidth: selected ? 2.5 : 1).padding(selected ? -5 : 0)
+                            }
+                            .overlay {
+                                if selected {
+                                    Image(systemName: "checkmark")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(AppearanceChoice<Int>.onColor(accent.color))
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                    }
+                    .buttonStyle(.plain)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityLabel(accent.title)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("appearance.accent.\(accent.rawValue)")
+                }
+                ColorPicker("Custom accent colour", selection: $wheel, supportsOpacity: false)
+                    .labelsHidden()
+                    .frame(width: 44, height: 44)
+                    .overlay {
+                        if !themeApplied && store.customAccentHex != nil {
+                            Circle().strokeBorder(Color.primary, lineWidth: 2).padding(2)
+                        }
+                    }
+                    .accessibilityIdentifier("appearance.accent.custom")
+                    .onChange(of: wheel) { _, newValue in
+                        if revertingWheel { revertingWheel = false; return }
+                        let hex = AppearanceStore.hex(from: newValue)
+                        if let match = AppearanceStore.Accent.allCases.first(where: { $0.hex.caseInsensitiveCompare(hex) == .orderedSame }) {
+                            accentRefusal = nil
+                            if store.customAccentHex != nil || store.accent != match { store.selectNamedAccent(match) }
+                        } else if store.customAccentHex?.caseInsensitiveCompare(hex) != .orderedSame {
+                            if store.selectCustomAccent(hex: hex) {
+                                accentRefusal = nil
+                            } else {
+                                accentRefusal = "That colour is too close to the light or dark background to stay visible, so your accent has not changed. Choose a colour with more contrast."
+                                if wheel != store.liveAccent {
+                                    revertingWheel = true
+                                    wheel = store.liveAccent
+                                }
+                            }
+                        }
+                    }
+            }
+            .disabled(themeApplied)
+            .opacity(themeApplied ? 0.45 : 1)
+            Text(themeApplied
+                 ? "The applied theme's accent is in use, so this picker is paused. Your own accent (\(store.accentTitle)) is kept exactly as it was and returns when you leave the theme."
+                 : "Your accent colours toggles, highlights and selection — inside modules too. Primary buttons stay black or white. Use the wheel for any custom colour that stays visible on every canvas.")
+                .font(.footnote).foregroundStyle(.secondary)
+            if let accentRefusal {
+                Label(accentRefusal, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .accessibilityIdentifier("appearance.accent.refused")
+            }
+        }
+        .padding(16)
+        .modulaMaterial(.content, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
+    private func brandingSection(_ store: AppearanceStore) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Header branding").font(.headline)
+                Spacer()
+                Text("Shown on Home").font(.subheadline).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 12) {
+                ForEach(AppearanceStore.BrandWordmark.allCases) { mark in
+                    AppearanceLogoChoice(mark: mark, selected: store.brandWordmark == mark) {
+                        store.brandWordmark = mark
+                        HapticEngine.shared.play(.selection)
+                    }
+                }
+            }
+            Text("The wordmark at the top of Home. It only changes how Modula looks to you.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Settings › Appearance › Custom navigation (tab bar destinations).
+    private func navigationSection(_ store: AppearanceStore) -> some View {
+        Button {
+            app.navigation.open(.settings(.appearance(.tabBar)))
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "dock.rectangle")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Custom navigation").font(.headline)
+                    Text(store.tabBar.map(\.title).joined(separator: " · "))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(16)
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .accessibilityHint("Choose the tabs in your bottom bar")
+        .accessibilityIdentifier("appearance.custom-navigation")
+    }
+
+
+    // MARK: Type, layout, glass, motion
+
+    private func typeLayoutSection(_ store: AppearanceStore) -> some View {
+        @Bindable var store = store
+        return VStack(alignment: .leading, spacing: 18) {
+            SettingsGroup(title: "Typography", subtitle: "Every sample responds to Dynamic Type. Humanist draws as System and Geometric as Rounded on iOS — the choices are kept, and named for what they draw.", anchor: "appearance.typography") {
+                VStack(spacing: 0) {
+                    AppearanceMenuRow(title: "Font Family", symbol: "textformat", selection: $store.fontFamily, options: AppearanceStore.FontFamily.allCases, label: Self.fontLabel).settingsAnchor("appearance.fontFamily")
+                    SettingsDivider()
+                    AppearanceMenuRow(title: "Text Size", symbol: "textformat.size", selection: $store.textSize, options: AppearanceStore.TextSize.allCases, label: display).settingsAnchor("appearance.textSize")
+                    Divider().padding(.vertical, 12)
+                    TypographyPreviewCard(family: store.fontFamily)
+                }
+            }
+            SettingsGroup(title: "Layout") {
+                VStack(spacing: 0) {
+                    AppearanceMenuRow(title: "Density", symbol: "arrow.up.left.and.arrow.down.right", selection: $store.density, options: AppearanceStore.Density.allCases, label: display).settingsAnchor("appearance.density")
+                    SettingsDivider()
+                    MediaGridSizeSettingsRow()
+                    SettingsDivider()
+                    ReadableWidthSettingsRow()
+                    SettingsDivider()
+                    AppearanceMenuRow(title: "Icon Style", symbol: "circle.grid.cross", selection: $store.iconStyle, options: AppearanceStore.IconStyle.allCases, label: display).settingsAnchor("appearance.iconStyle")
+                    SettingsDivider()
+                    AppearanceMenuRow(title: "Interface Shape", symbol: "rectangle.roundedtop", selection: $store.interfaceShape, options: AppearanceStore.InterfaceShape.allCases, label: display).settingsAnchor("appearance.interfaceShape")
+                }
+            }
+        }
+        .accessibilityIdentifier("appearance.advanced")
+    }
+
+    /// iOS has four font designs, not six families. The persisted cases
+    /// stay — nobody's choice is silently rewritten — and the picker
+    /// says what each one actually draws.
+    static func fontLabel(_ family: AppearanceStore.FontFamily) -> String {
+        switch family {
+        case .system: "System"
+        case .rounded: "Rounded"
+        case .humanist: "Humanist (System)"
+        case .geometric: "Geometric (Rounded)"
+        case .editorial: "Editorial"
+        case .mono: "Mono"
+        }
+    }
+
+    private func glassMotionSection(_ store: AppearanceStore) -> some View {
+        @Bindable var store = store
+        return VStack(alignment: .leading, spacing: 18) {
+            SettingsGroup(title: "Glass, motion and feel", subtitle: "Blur settles into your canvas. Reduce Transparency makes glass and blur solid; higher contrast thins the frost, firms glass borders and sheets, and strengthens the text and separator tokens modules use. Most in-app text keeps Apple’s system colours.") {
+                VStack(spacing: 0) {
+                    AppearanceMenuRow(title: "Contrast & Transparency", symbol: "circle.righthalf.filled", selection: $store.contrastTransparency, options: AppearanceStore.ContrastTransparency.allCases, label: display).settingsAnchor("appearance.contrastTransparency")
+                    SettingsDivider()
+                    GlassIntensityRow()
+                    SettingsDivider()
+                    AppearanceMenuRow(title: "Motion", symbol: "waveform.path", selection: $store.motion, options: AppearanceStore.MotionPersonality.allCases, label: display).settingsAnchor("appearance.motion")
+                    SettingsDivider()
+                    AppearanceMenuRow(title: "Haptics", symbol: "hand.tap", selection: $store.haptics, options: AppearanceStore.HapticIntensity.allCases, label: display).settingsAnchor("appearance.haptics")
+                }
+            }
+            effectsSection
+            SettingsHapticsPreview()
+        }
+    }
+
+    private var chatsCallsSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Chats and calls").font(.headline)
+            ChatWallpaperSettingsRow()
+            CallIDSettingsRow()
+            CallsPreferencesRow()
+            ModulaNumberSettingsRow()
+            ConnectPhoneNumbersRow()
+        }
+    }
+
+    private func moduleSection(_ store: AppearanceStore) -> some View {
+        @Bindable var store = store
+        return SettingsGroup(title: "Modules and icon", subtitle: "Your canvas, accent and branding choice are passed to modules; a module that honours the host environment follows them.") {
+            VStack(spacing: 0) {
+                AppearanceMenuRow(title: "Module Branding", symbol: "paintbrush", selection: $store.moduleBranding, options: AppearanceStore.ModuleBranding.allCases, label: display).settingsAnchor("appearance.moduleBranding")
+                SettingsDivider()
+                SettingsNavigationRow(title: "App Icon", subtitle: "Only the approved production icon is available", symbol: "app.badge") {
+                    app.navigation.open(.settings(.appearance(.appIcon)))
+                }
+                SettingsDivider()
+                SettingsNavigationRow(title: "Full Appearance Preview", subtitle: nil, symbol: "rectangle.inset.filled") {
+                    app.navigation.open(.settings(.appearance(.preview)))
+                }
+                SettingsDivider()
+                Button(role: .destructive) { confirmsReset = true } label: {
+                    Label("Reset Appearance", systemImage: "arrow.counterclockwise")
+                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    /// Finds 317 + 333: two dials that are honoured by named real surfaces
+    /// only — no toggle here changes nothing, and the examples are labelled
+    /// as examples rather than dressed up as live data.
+    private func progressWritingSection(_ store: AppearanceStore) -> some View {
+        @Bindable var store = store
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("Progress style").font(.headline)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
+                ForEach(AppearanceStore.ProgressStyle.allCases) { style in
+                    AppearanceChoice(title: style.title, symbol: nil, value: style, selection: $store.progressStyle)
+                        .accessibilityIdentifier("appearance.progress.\(style.rawValue)")
+                }
+            }
+            HStack(spacing: 10) {
+                Text("Example").font(.caption).foregroundStyle(.secondary)
+                AppearanceProgressView(value: 0.6, style: store.progressStyle, tint: store.liveAccent)
+                    .accessibilityHidden(true)
+                Text("60%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            Text("Used only where Modula knows a real percentage — model downloads, module progress and game loading. The percentage always stays readable.")
+                .font(.footnote).foregroundStyle(.secondary)
+            Divider()
+            Text("Writing surface").font(.headline)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), spacing: 8)], spacing: 8) {
+                ForEach(AppearanceStore.WritingSurface.allCases) { surface in
+                    AppearanceChoice(title: surface.title, symbol: nil, value: surface, selection: $store.writingSurface)
+                        .accessibilityIdentifier("appearance.writing.\(surface.rawValue)")
+                }
+            }
+            Text("Writing in Modula, in your own hand.")
+                .font(.system(.body, design: store.writingSurface.fontDesign(appDesign: store.fontDesign)))
+                .lineSpacing(store.writingSurface.lineSpacing)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(12)
+                .background(store.writingSurface.background(scheme: scheme) ?? Color.primary.opacity(0.04),
+                            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .accessibilityIdentifier("appearance.writing.example")
+            Text("Changes the long-post and article editor only. iOS does not let Modula restyle the system keyboard, so no keyboard skin or key sounds are promised.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        .padding(16)
+        .modulaMaterial(.content, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .accessibilityIdentifier("appearance.progress-writing")
+    }
+
+    /// App-wide Effects intensity (Off / Subtle / Full): the same single control the wallpaper picker uses.
+    private var effectsSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Effects", systemImage: "sparkles")
+                .font(.headline)
+            ModulaEffectsIntensityPicker()
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
+        .accessibilityIdentifier("appearance.effects")
+    }
+
+    private func display<T: RawRepresentable>(_ value: T) -> String where T.RawValue == String { display(value.rawValue) }
+    private func display(_ value: String) -> String {
+        value.replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression).replacingOccurrences(of: "-", with: " ").capitalized
+    }
+}
+
+
+/// The live phone: the actual palette of the selected mode and canvas,
+/// the real progressive blur settling into that canvas, your handle when
+/// signed in, surface and elevated cards, all three text levels, a
+/// separator, your accent and your own tab bar. No invented counts, and
+/// no colour in here that the app itself would not draw.
+struct AppearanceLivePreview: View {
+    var scheme: ColorScheme
+    var lightStyle: AppearanceStore.LightStyle? = nil
+    var darkStyle: AppearanceStore.DarkStyle? = nil
+    var previewingNote: String? = nil
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var systemContrast
+
+    private var store: AppearanceStore { app.appearance }
+    private var palette: ModulaPalette {
+        let increased = systemContrast == .increased || store.contrastTransparency == .higherContrast
+        // The preview is the real colours: an applied downloaded theme
+        // is what the phone is showing, in the previewed scheme.
+        if let downloaded = store.appliedDownloadedTheme {
+            return ModulaPalette.resolve(downloaded: downloaded, scheme: scheme, increasedContrast: increased)
+        }
+        return ModulaPalette.resolve(scheme: scheme, light: lightStyle ?? store.lightStyle,
+                              dark: darkStyle ?? store.darkStyle, accent: store.liveAccent,
+                              increasedContrast: increased)
+    }
+    private var canvasTitle: String {
+        store.appliedDownloadedTheme?.displayName
+            ?? (scheme == .dark ? (darkStyle ?? store.darkStyle).title : (lightStyle ?? store.lightStyle).title)
+    }
+    private var radius: CGFloat {
+        switch store.interfaceShape { case .soft: 22; case .balanced: 17; case .precise: 10 }
+    }
+
+    var body: some View {
+        let label = "\(scheme == .dark ? "Dark" : "Light") · \(canvasTitle)"
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Live preview").font(.subheadline.weight(.semibold))
+                Spacer()
+                HStack(spacing: 6) {
+                    Circle().fill(store.liveAccent).frame(width: 7, height: 7)
+                    Text(previewingNote ?? (store.appliedDownloadedTheme == nil ? "\(label) · \(store.accentTitle)" : label))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(store.liveAccent)
+                        .multilineTextAlignment(.trailing)
+                }
+            }
+            .accessibilityHidden(true)
+            phone
+        }
+        .padding(14)
+        .background {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(reduceTransparency ? AnyShapeStyle(Color.primary.opacity(0.06)) : AnyShapeStyle(.background))
+        }
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(palette.separator, lineWidth: 1))
+        .shadow(color: palette.accent.opacity(reduceTransparency ? 0 : 0.16), radius: 18, y: 6)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Live preview. \(previewingNote ?? label), \(store.appliedDownloadedTheme.map { "\($0.displayName)" } ?? store.accentTitle) accent, \(store.brandWordmark.title) header.\(installedModuleName.map { " Module: \($0)." } ?? "")")
+    }
+
+    /// A real installed module, only when the catalogue is already loaded.
+    /// The preview never loads the catalogue just to decorate itself, and
+    /// never invents a module name.
+    private var installedModuleName: String? {
+        app.catalogue.products.first { app.catalogue.installations[$0.id]?.isPresent == true }?.name
+    }
+
+    private var identityLine: String {
+        app.auth.account.map { "@\($0.primaryHandle) · preview" } ?? "Your identity · preview"
+    }
+
+    private var phone: some View {
+        let p = palette
+        let spacing = 10 * store.density.spacingScale
+        return VStack(alignment: .leading, spacing: spacing) {
+            HStack(spacing: 8) {
+                Circle().fill(p.accent).frame(width: 26, height: 26)
+                    .overlay(Image(systemName: "plus").font(.system(size: 10, weight: .bold)).foregroundStyle(p.onAccent))
+                Text("Stories").font(.caption.weight(.semibold)).foregroundStyle(p.primary)
+                Text("Following").font(.caption).foregroundStyle(p.secondary)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(identityLine)
+                    .font(.caption2)
+                    .foregroundStyle(p.tertiary)
+                Text("A space that feels like yours.")
+                    .font(.system(.subheadline, design: store.fontDesign).weight(.semibold))
+                    .foregroundStyle(p.primary)
+                    .lineLimit(2)
+                Text("Secondary text, on your surface.")
+                    .font(.caption)
+                    .foregroundStyle(p.secondary)
+                Rectangle().fill(p.separator).frame(height: 1).padding(.vertical, 2)
+                HStack(spacing: 10) {
+                    Image(systemName: "heart.fill").foregroundStyle(p.primary)
+                    Image(systemName: "bubble.left")
+                    Image(systemName: "arrow.2.squarepath")
+                    Spacer()
+                    Text("Search")
+                        .font(.caption2)
+                        .foregroundStyle(p.tertiary)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(p.elevated, in: Capsule())
+                }
+                .font(.caption2)
+                .foregroundStyle(p.secondary)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(p.surface, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(p.separator, lineWidth: 1))
+            if let installedModuleName {
+                Label(installedModuleName, systemImage: "shippingbox.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(p.accent)
+                    .lineLimit(1)
+            }
+            // Your own tabs, in your order — not a stock five.
+            HStack {
+                ForEach(Array(store.tabBar.enumerated()), id: \.element.id) { index, tab in
+                    if index > 0 { Spacer() }
+                    VStack(spacing: 2) {
+                        Image(systemName: index == 0 ? tab.selectedIcon : tab.icon)
+                        Text(tab.title).font(.system(size: 8)).lineLimit(1)
+                    }
+                    .foregroundStyle(index == 0 ? p.primary : p.secondary)
+                }
+            }
+            .font(.caption.weight(.medium))
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            .background(reduceTransparency || store.contrastTransparency == .reduceTransparency
+                        ? AnyShapeStyle(p.surface) : AnyShapeStyle(.ultraThinMaterial), in: Capsule())
+            .overlay(Capsule().strokeBorder(p.separator, lineWidth: 1))
+            .accessibilityHidden(true)
+        }
+        .padding(12)
+        // Room for the pinned header, with the first row close enough
+        // that the blur ramp is actually visible over it.
+        .padding(.top, 30)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(p.canvas)
+        .overlay(alignment: .top) {
+            // The real component, settling into this canvas, over the
+            // content and under the header — the order the app draws.
+            ModulaEdgeBlur(edge: .top, base: .custom(p.canvas), extendsIntoSafeArea: false, solid: 0.45)
+                .frame(height: 64)
+                .allowsHitTesting(false)
+        }
+        .overlay(alignment: .top) {
+            HStack {
+                switch store.brandWordmark {
+                case .modula: ModulaWordmark(height: 16)
+                case .moliboos: MoliboosWordmark(height: 18)
+                }
+                Spacer()
+                Image(systemName: "plus").font(.caption.weight(.bold))
+                Image(systemName: "ellipsis").font(.caption.weight(.bold)).padding(.leading, 8)
+            }
+            .foregroundStyle(p.primary)
+            .padding(.horizontal, 12)
+            .padding(.top, 12)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(p.separator, lineWidth: 1))
+        .environment(\.colorScheme, scheme)
+        .tint(p.accent)
+    }
+}
+
+/// One canvas, drawn in its own tokens: canvas, surface card, elevated
+/// chip, primary and secondary ink, accent. Name and character in words,
+/// because colour alone is not a label.
+private struct AppearanceCanvasCard: View {
+    let title: String
+    let character: String
+    let palette: ModulaPalette
+    let selected: Bool
+    let identifier: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 8) {
+                AppearanceMiniature(palette: palette)
+                    .frame(height: 64)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+                HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(palette.primary)
+                        Text(character).font(.caption).foregroundStyle(palette.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 4)
+                    // Reserved whether selected or not, so choosing a
+                    // canvas never reflows its name or the grid.
+                    Image(systemName: "checkmark")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(palette.onAccent)
+                        .frame(width: 24, height: 24)
+                        .background(palette.accent, in: Circle())
+                        .opacity(selected ? 1 : 0)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            // The whole card is that canvas — Paper is warm, OLED is
+            // true black, Forest and Plum keep their colour in either
+            // scheme — rather than a grey card containing a swatch.
+            .background(palette.canvas, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(selected ? palette.accent : palette.separator, lineWidth: selected ? 2.5 : 1))
+            .shadow(color: selected ? palette.accent.opacity(0.22) : .clear, radius: 10, y: 4)
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title) canvas, \(character)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+private struct AppearanceMiniature: View {
+    let palette: ModulaPalette
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 4) {
+                RoundedRectangle(cornerRadius: 3, style: .continuous).fill(palette.primary).frame(width: 30, height: 6)
+                Spacer()
+                Circle().fill(palette.accent).frame(width: 9, height: 9)
+                    .shadow(color: palette.accent.opacity(0.65), radius: 5)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                RoundedRectangle(cornerRadius: 3, style: .continuous).fill(palette.secondary).frame(width: 52, height: 5)
+                RoundedRectangle(cornerRadius: 3, style: .continuous).fill(palette.tertiary).frame(width: 36, height: 5)
+            }
+            .padding(6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(palette.separator, lineWidth: 1))
+            HStack(spacing: 5) {
+                Capsule().fill(palette.accent).frame(width: 18, height: 7)
+                Capsule().fill(palette.elevated).frame(width: 34, height: 7)
+                Spacer(minLength: 0)
+                Circle().fill(palette.secondary).frame(width: 6, height: 6)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(palette.canvas)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct AppearanceThemeCard: View {
+    enum Kind { case light, dark, system }
+    let title: String
+    let kind: Kind
+    let selected: Bool
+    let light: AppearanceStore.LightStyle
+    let dark: AppearanceStore.DarkStyle
+    let accent: Color
+    /// Light/Dark/System still choose the scheme while a theme is applied,
+    /// so the mode selection stays real — but the miniatures must then be
+    /// the theme's own palettes, not built-ins wearing its accent.
+    var downloaded: DownloadedTheme? = nil
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                preview
+                    .frame(height: 74)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(selected ? accent.opacity(0.14) : accent.opacity(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(selected ? accent : Color.primary.opacity(0.10), lineWidth: selected ? 2.5 : 1))
+            .overlay(alignment: .bottomTrailing) {
+                if selected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.primary)
+                        .padding(6)
+                        .accessibilityHidden(true)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title) appearance")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("appearance.theme.\(title.lowercased())")
+    }
+
+    /// The canvases actually chosen, not a stock light and dark.
+    @ViewBuilder private var preview: some View {
+        let lightPalette = downloaded.map { ModulaPalette.resolve(downloaded: $0, scheme: .light) }
+            ?? ModulaPalette.resolve(scheme: .light, light: light, dark: dark, accent: accent)
+        let darkPalette = downloaded.map { ModulaPalette.resolve(downloaded: $0, scheme: .dark) }
+            ?? ModulaPalette.resolve(scheme: .dark, light: light, dark: dark, accent: accent)
+        switch kind {
+        case .light: AppearanceMiniature(palette: lightPalette)
+        case .dark: AppearanceMiniature(palette: darkPalette)
+        case .system:
+            HStack(spacing: 0) {
+                AppearanceMiniature(palette: lightPalette)
+                AppearanceMiniature(palette: darkPalette)
+            }
+        }
+    }
+}
+
+private struct AppearanceChoice<Value: Hashable>: View {
+    let title: String
+    let symbol: String?
+    let value: Value
+    @Binding var selection: Value
+    @Environment(AppEnvironment.self) private var app
+
+    var body: some View {
+        Button {
+            selection = value
+            HapticEngine.shared.play(.selection)
+        } label: {
+            HStack(spacing: 7) {
+                if let symbol { Image(systemName: symbol) }
+                Text(title).lineLimit(1).minimumScaleFactor(0.78)
+                Image(systemName: "checkmark").opacity(selection == value ? 1 : 0).accessibilityHidden(true)
+            }
+            .font(.subheadline.weight(.semibold))
+            // Text/checkmark colour picked by the accent's luminance (white on yellow was unreadable).
+            .foregroundStyle(selection == value ? Color.modulaOnPrimary : Color.primary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .background(selection == value ? Color.modulaPrimaryFill : Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selection == value ? .isSelected : [])
+    }
+
+    static func onColor(_ color: Color) -> Color {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a)
+        let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        return lum > 0.6 ? .black : .white
+    }
+}
+
+private struct AppearanceMenuRow<Value: Hashable, Options: RandomAccessCollection>: View where Options.Element == Value {
+    let title: String
+    let symbol: String
+    @Binding var selection: Value
+    let options: Options
+    let label: (Value) -> String
+
+    var body: some View {
+        HStack(spacing: ModulaLayout.iconRowSpacing) {
+            SettingsIconTile(symbol: symbol)
+            Text(title).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Picker(title, selection: $selection) {
+                ForEach(Array(options), id: \.self) { option in Text(label(option)).tag(option) }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+        }
+        .frame(minHeight: ModulaLayout.iconRowHeight)
+    }
+}
+
+private struct GlassIntensityRow: View {
+    @AppStorage(ModulaGlassIntensity.storageKey) private var raw = ModulaGlassIntensity.standard.rawValue
+
+    var body: some View {
+        // Same icon tile, spacing and height as the Appearance rows around it (was a bare 31 pt
+        // glyph in a 48 pt row, so its title started 1 pt off and the row sat shorter).
+        HStack(spacing: ModulaLayout.iconRowSpacing) {
+            SettingsIconTile(symbol: "cube.transparent")
+            Text("Glass Intensity")
+            Spacer(minLength: 8)
+            Picker("Glass Intensity", selection: $raw) {
+                ForEach(ModulaGlassIntensity.allCases) { level in
+                    Text(level.title).tag(level.rawValue)
+                }
+            }
+            .pickerStyle(.menu)
+            .labelsHidden()
+        }
+        .frame(minHeight: ModulaLayout.iconRowHeight)
+        .accessibilityIdentifier("appearance.glass-intensity")
+    }
+}
+
+
+/// Appearance → header branding. The real wordmark assets, never a retyped logo.
+private struct AppearanceLogoChoice: View {
+    let mark: AppearanceStore.BrandWordmark
+    let selected: Bool
+    let action: () -> Void
+    @Environment(AppEnvironment.self) private var app
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                switch mark {
+                case .modula:
+                    ModulaWordmark(height: 20)
+                case .moliboos:
+                    Image(systemName: "sparkle")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.primary)
+                        .accessibilityHidden(true)
+                    MoliboosWordmark(height: 22)
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 56)
+            .padding(.horizontal, 12)
+            .background(selected ? app.appearance.liveAccent.opacity(0.1) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(selected ? app.appearance.liveAccent : Color.primary.opacity(0.08), lineWidth: selected ? 1.5 : 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(mark.title) header")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("appearance.logo.\(mark.rawValue)")
+    }
+}
+
+struct AccentLivePreview: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let accent: Color
+    @State private var on = true
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Circle().fill(accent).frame(width: 8, height: 8)
+                    Text("New message").font(.subheadline.weight(.semibold))
+                }
+                Text("Read more").font(.footnote.weight(.semibold)).foregroundStyle(accent)
+                ProgressView(value: 0.62).tint(accent).frame(maxWidth: 120)
+            }
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 10) {
+                Toggle("Preview toggle", isOn: $on)
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .tint(accent)
+                HStack(spacing: 14) {
+                    Image(systemName: "house.fill").foregroundStyle(accent)
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    Image(systemName: "bubble.left").foregroundStyle(.secondary)
+                }
+                .font(.system(size: 16, weight: .semibold))
+            }
+        }
+        .padding(14)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: accent)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Accent preview")
+        .modulaAppear()
+        .accessibilityIdentifier("settings.appearance.accentPreview")
+    }
+}

@@ -1,3 +1,4 @@
+import Photos
 import PhotosUI
 import SwiftUI
 import UIKit
@@ -1145,6 +1146,56 @@ private struct CommentPollKey: Hashable {
     var live = false
 }
 
+/// What is behind the comments. Pushed (post detail, the comments
+/// destination) it is the chosen app canvas, like every other page -- a
+/// black screen there is the dark canvas someone picked, never a hardcoded
+/// slab. In the sheet there is no canvas of our own at all: the sheet's
+/// glass presentation is the background (Andrei, 2026-12-14: the comments
+/// were having an opaque background, which we shouldn't). Painting the
+/// canvas inside the sheet defeated that glass twice over, because the
+/// sheet also defaulted to an opaque canvas presentation.
+private struct CommentsSurfaceBackground: ViewModifier {
+    let isSheet: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isSheet {
+            content
+                .scrollContentBackground(.hidden)
+                .modulaSoftScrollEdge()
+        } else {
+            content.modulaCanvas()
+        }
+    }
+}
+
+extension View {
+    /// A notice above the comment composer (an error, a failed attachment,
+    /// the restored-draft chip). The composer zone has no backing of its own
+    /// any more, so the words that have to stay readable carry a small
+    /// frosted panel each -- the shared chrome panel, opaque under Reduce
+    /// Transparency -- instead of a full-width canvas slab behind everything.
+    func modulaCommentComposerNotice() -> some View {
+        self
+            .padding(.horizontal, ModulaSpacing.sm)
+            .padding(.vertical, ModulaSpacing.xs)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .modulaChromePanel(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
+            .padding(.horizontal, ModulaSpacing.sm)
+    }
+}
+
+/// Where the word "Comments" is said. Standalone, the navigation bar
+/// already says it, so the conversation header keeps only the count
+/// and its controls (filmed 2026-12-14: "Comments" in the bar and
+/// "Comments 1" directly underneath). In a sheet there is no bar,
+/// and under a post the header is the section title, so both keep it.
+enum PostCommentsTitlePolicy {
+    static func showsInlineTitle(isSheet: Bool, hasHostHeader: Bool) -> Bool {
+        isSheet || hasHostHeader
+    }
+}
+
 struct PostCommentsView: View {
     @Environment(\.scenePhase) private var scenePhase
     let postID: SocialPostID
@@ -1171,10 +1222,20 @@ struct PostCommentsView: View {
     /// Owned here so panel emoji insert at the caret, not the end (I12).
     @State private var editor = ModulaRichEditorController()
     @State private var attachTrayOpen = false
+    /// Keyboard, tray or emoji/GIF panel: opening the tray turns the
+    /// keyboard off, so focus alone no longer says the composer is in
+    /// use — without the tray here the sheet would unlock its compact
+    /// detent under a 214 pt tray.
+    private var composerActive: Bool {
+        ComposerDockState(focused: composerFocused,
+                          attachTrayOpen: attachTrayOpen,
+                          mediaPanelOpen: mediaPanelActive).isComposing
+    }
     @State private var mediaPanelTab: ModulaComposerMediaPanel.Tab = .emoji
     @State private var showsPhotoPicker = false
     @State private var showsCamera = false
     @State private var mediaStage: ComposeMediaStage = .collapsed
+    @StateObject private var photoLibrary = ModulaPhotoLibraryModel(includeVideos: true)
     @State private var showsScanner = false
     @State private var showsSketch = false
     @State private var showsContactPicker = false
@@ -1189,6 +1250,7 @@ struct PostCommentsView: View {
     @State private var translating: String?
     @State private var dropTargeted = false
     @State private var menuComment: SocialComment?
+    @State private var shareItem: ShareSheetItem?
     @State private var assistantDraft: MascotAssistantDraft?
     @State private var assistantHandled: Set<String> = []
     @State private var assistantBrain = MascotBrain()
@@ -1210,8 +1272,6 @@ struct PostCommentsView: View {
     @State private var unfolded: Set<SocialCommentID> = []
     @State private var listMemo = CommentListMemo()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1295,7 +1355,8 @@ struct PostCommentsView: View {
                 .transition(.opacity)
             }
         }
-        .modulaCanvas()
+        .modifier(CommentsSurfaceBackground(isSheet: isSheet))
+        .modulaShareSheet(item: $shareItem)
         // Never presented at zero capacity; the 1 is only the dismissed
         // modifier's placeholder count, not an item anyone can pick.
         .photosPicker(isPresented: Binding(get: { showsPhotoPicker && store?.mediaPickerMaxSelectionCount != nil }, set: { showsPhotoPicker = $0 }), selection: $photoSelection, maxSelectionCount: store?.mediaPickerMaxSelectionCount ?? 1, matching: .any(of: [.images, .videos]))
@@ -1352,12 +1413,14 @@ struct PostCommentsView: View {
         }
         .onChange(of: mediaPanelActive) { _, open in
             if open { onExpand?() }
-            onComposingChange?(open || composerFocused)
+            onComposingChange?(composerActive)
         }
         // Writing a comment gets the full sheet, so the feed never shows behind the composer.
+        // The tray report below is the last word when "+" turns the
+        // keyboard off: the sheet stays large-only while the tray is up.
         .onChange(of: composerFocused) { _, focused in
             if focused { onExpand?() }
-            onComposingChange?(focused || mediaPanelActive)
+            onComposingChange?(composerActive)
         }
         .onChange(of: mediaStage) { _, stage in if stage.isExpanded { onExpand?() } }
         .fullScreenCover(isPresented: $showsCamera) {
@@ -1457,7 +1520,7 @@ struct PostCommentsView: View {
     @MainActor
     private func scanAssistantDrafts(in store: PostCommentsStore) async {
         let assistant = MascotAssistantStore.shared
-        guard assistant.enabled else { return }
+        guard assistant.enabled, let resident = assistant.resident else { return } // A0: no resident, no draft
         let me = app.auth.account?.primaryHandle ?? ""
         guard !me.isEmpty,
               let author = store.postAuthorHandle,
@@ -1472,11 +1535,11 @@ struct PostCommentsView: View {
             assistantHandled.insert(cid)
             assistantBrain.react(.curious)
             assistantBrain.burst(.sparkle)
-            MascotSound.shared.play(.pop)
+            MascotSound.shared.play(.pop, origin: .ambient)
             HapticEngine.shared.play(.selection)
 
             let draftText = await MascotAssistantVoice.draftReply(
-                selection: assistant.selection,
+                resident: resident,
                 keyword: match.keyword,
                 commentText: comment.text,
                 context: assistant.context
@@ -1486,7 +1549,7 @@ struct PostCommentsView: View {
                 keyword: match.keyword,
                 originalText: comment.text,
                 draftText: draftText,
-                mascotRaw: assistant.kindRaw
+                residentName: resident.displayName
             )
             if assistant.autoSend {
                 // Explicit opt-in path — still surfaces briefly then sends,
@@ -1515,9 +1578,11 @@ struct PostCommentsView: View {
             // One horizontal title: "Comments" + a quiet glass count badge. Fixed size so it can
             // never be squeezed into a vertical column by the buttons beside it.
             HStack(spacing: 6) {
-                Text("Comments")
-                    .font(.headline)
-                    .lineLimit(1)
+                if PostCommentsTitlePolicy.showsInlineTitle(isSheet: isSheet, hasHostHeader: header != nil) {
+                    Text("Comments")
+                        .font(.headline)
+                        .lineLimit(1)
+                }
                 if displayedCount > 0 {
                     Text("\(displayedCount)")
                         .font(.caption.weight(.semibold).monospacedDigit())
@@ -2080,12 +2145,12 @@ struct PostCommentsView: View {
                     }
                 }
                 if !comment.media.isEmpty {
-                    CommentMediaContent(media: comment.media) { option in
+                    CommentMediaContent(media: comment.media, postID: postID) { option in
                         Task { await store.vote(comment, option: option) }
                     }
                 }
                 if let url = ModulaLinkDetector.firstWebURL(in: ModulaRichText.redactingHiddenContent(in: comment.text)), comment.media.isEmpty {
-                    ModulaRichLinkCard(url: url, compact: true)
+                    ModulaRichLinkCard(url: url, compact: true, shareGate: .post(postID))
                 }
                 if !comment.reactions.isEmpty {
                     CommentReactionChips(reactions: comment.reactions, viewerReaction: comment.viewerReaction) { type in
@@ -2189,16 +2254,20 @@ struct PostCommentsView: View {
                 HapticEngine.shared.play(.confirmation)
             } label: { Label(comment.viewerReaction == "like" ? "Unlike" : "Like", systemImage: comment.viewerReaction == "like" ? "heart.slash" : "heart") }
             Button {
-                UIPasteboard.general.string = comment.text
-                HapticEngine.shared.play(.lightImpact)
+                menuComment = nil
+                // A comment inherits its post's audience: no copy out of
+                // a followers-only or private thread.
+                PostSharing.ifPublic(postID: postID, app: app, otherwise: { _ in explainShare() }) { _ in
+                    UIPasteboard.general.string = comment.text
+                    HapticEngine.shared.play(.lightImpact)
+                }
             } label: { Label("Copy", systemImage: "doc.on.doc") }
             Button {
                 menuComment = nil
-                // Comments don't have a stable public URL yet — share the post link instead.
-                UIPasteboard.general.string = ModulaShareLink.post(postID).absoluteString
-                HapticEngine.shared.play(.lightImpact)
-                app.navigation.flash("Post link copied", symbol: "link")
-            } label: { Label("Copy post link", systemImage: "link") }
+                // Comments have no stable public address, so the post is
+                // the shareable thing — through the one checked sheet.
+                explainShare()
+            } label: { Label("Share post", systemImage: "square.and.arrow.up") }
             if !comment.text.isEmpty {
                 Button { menuComment = nil; translating = comment.text } label: { Label("Translate", systemImage: "translate") }
             }
@@ -2299,8 +2368,19 @@ struct PostCommentsView: View {
         return "\(verb) \(author?.displayName ?? "comment")"
     }
 
+    /// Room above the composer for Moliboo's perch, only while he is
+    /// actually perched. He hides while composing (keyboard, tray, panel)
+    /// and while the media stage is up, so reserving his 48 pt then was
+    /// empty space -- with the old canvas backing, the black band above
+    /// the comment field in Andrei's 2026-12-14 screenshot. Pure, so the
+    /// tests pin it; the draft is deliberately not read here, because
+    /// reading it in this body would re-evaluate the whole comments
+    /// surface on every keystroke.
+    static func composerHeadroom(mascotShown: Bool, composing: Bool, mediaStageExpanded: Bool) -> CGFloat {
+        mascotShown && !composing && !mediaStageExpanded ? 48 : 6
+    }
+
     @ViewBuilder private var composer: some View {
-        let canvas = ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas
         VStack(spacing: 0) {
             VStack(spacing: ModulaSpacing.xs) {
                 if let store, let restoredDraft {
@@ -2314,16 +2394,14 @@ struct PostCommentsView: View {
                     Text("Attachments aren't saved in the draft — send them before closing.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, ModulaSpacing.md)
+                        .modulaCommentComposerNotice()
                         .accessibilityIdentifier("post.comment.attachments-not-saved")
                 }
                 if let error = store?.composerError {
                     Text(error)
                         .font(.caption)
                         .foregroundStyle(.red)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, ModulaSpacing.md)
+                        .modulaCommentComposerNotice()
                 }
                 // I10: a failed attachment retries in place; the member
                 // never has to find and pick it again.
@@ -2340,7 +2418,7 @@ struct PostCommentsView: View {
                             Button("Remove") { store.removeMedia(id: item.id) }
                                 .font(.caption)
                         }
-                        .padding(.horizontal, ModulaSpacing.md)
+                        .modulaCommentComposerNotice()
                     }
                 }
                 if mediaStage.isExpanded, let store, let pickerCapacity = store.mediaPickerMaxSelectionCount {
@@ -2348,7 +2426,7 @@ struct PostCommentsView: View {
                         stage: $mediaStage,
                         accent: app.appearance.liveAccent,
                         idPrefix: "comment.media",
-                        height: 300,
+                        height: 340,
                         maxSelectionCount: pickerCapacity,
                         matching: .any(of: [.images, .videos]),
                         cameraModes: [.photo, .video],
@@ -2360,15 +2438,34 @@ struct PostCommentsView: View {
                         },
                         onCameraVideo: { url in
                             Task { await store.addVideoFile(url) }
-                        }
+                        },
+                        // The same real library as the post composer
+                        // (2026-12-14): albums, All/Photos/Videos,
+                        // numbered multi-select and preview, instead of
+                        // a lone system-picker label. Picked assets go
+                        // through the comment store's own doors, in
+                        // pick order, and the permission-free system
+                        // picker stays beside the grid.
+                        photoLibrary: photoLibrary,
+                        onAssetsPicked: { assets in
+                            Task {
+                                for asset in assets {
+                                    if asset.mediaType == .video {
+                                        if let url = await photoLibrary.videoFile(asset) {
+                                            await store.addVideoFile(url)
+                                        }
+                                    } else if let image = await photoLibrary.fullImage(asset) {
+                                        await store.addCameraImage(image)
+                                    }
+                                }
+                            }
+                        },
+                        allowsVideo: true
                     )
                     .padding(.horizontal, ModulaSpacing.sm)
                     .transition(reduceMotion ? .opacity : .scale(scale: 0.92, anchor: .bottom).combined(with: .opacity))
-                    .gesture(DragGesture(minimumDistance: 24).onEnded { value in
-                        if value.translation.height > 70 {
-                            withAnimation(.easeOut(duration: 0.2)) { mediaStage = .collapsed }
-                        }
-                    })
+                    // No container drag here: the grid scrolls, and the
+                    // stage's own header drag is the way down.
                 }
                 // Instagram-style quick reactions: one tap drops an emoji into an empty comment.
                 // Leaf view reads the draft, so typing never re-evaluates this whole sheet
@@ -2377,7 +2474,7 @@ struct PostCommentsView: View {
                     CommentQuickEmojiGate(store: store, trailing: commentsMascotShown ? 70 : 12)
                 }
                 // Composer + perched mascot always sit fully above the emoji/GIF panel
-                // (keyboard-replacement). Opaque backing stops the comment list showing through.
+                // (keyboard-replacement), floating on glass over the list like chat.
                 ModulaComposer(
                     text: Binding(
                         get: { store?.draft ?? "" },
@@ -2438,7 +2535,14 @@ struct PostCommentsView: View {
                     hidesMascot: composerFocused || mediaPanelActive,
                     onTrayChange: { open in
                         attachTrayOpen = open
-                        if open { onExpand?() }
+                        if open {
+                            // One panel at a time, as with the emoji panel:
+                            // the photo/camera stage above the field steps
+                            // away instead of stacking over the tray.
+                            withAnimation(.easeOut(duration: 0.22)) { mediaStage = .collapsed }
+                            onExpand?()
+                        }
+                        onComposingChange?(composerActive)
                     },
                     editorController: editor,
                     onSend: {
@@ -2461,39 +2565,27 @@ struct PostCommentsView: View {
                 .padding(.horizontal, ModulaSpacing.sm)
                 .accessibilityIdentifier("post.comment.composer")
             }
-            // Reserve headroom for Moliboo, who perches on top of the bar, so he sits on the
-            // composer's own background instead of over the last comments.
-            .padding(.top, commentsMascotShown ? 48 : 6)
+            // Reserve headroom for Moliboo only while he perches on the bar
+            // (see composerHeadroom); no backing behind the zone in any state.
+            .padding(.top, Self.composerHeadroom(mascotShown: commentsMascotShown,
+                                                 composing: composerActive,
+                                                 mediaStageExpanded: mediaStage.isExpanded))
             .padding(.bottom, mediaPanelActive ? 10 : 8)
             .frame(maxWidth: .infinity)
-            // Floating glass bar over a soft progressive fade: comments stay visible as they
-            // scroll under it, and the fade (not a solid block) keeps the bar readable. The
-            // top headroom is clear so Moliboo perches above the bar, never on it.
-            .background {
-                if mediaPanelActive {
-                    canvas
-                } else if !(composerFocused || attachTrayOpen || mediaStage.isExpanded || store?.isSending == true) {
-                    // Idle: comments fade out under the floating pill instead of showing through it.
-                    // Clear over Moliboo's headroom, solid canvas behind the field.
-                    LinearGradient(stops: [
-                        .init(color: canvas.opacity(0), location: 0),
-                        .init(color: canvas.opacity(reduceTransparency ? 1 : 0.92), location: commentsMascotShown ? 0.45 : 0.15),
-                        .init(color: canvas.opacity(reduceTransparency ? 1 : 0.96), location: 1)
-                    ], startPoint: .top, endPoint: .bottom)
-                    .ignoresSafeArea(edges: .bottom)
-                    .allowsHitTesting(false)
-                } else if composerFocused || attachTrayOpen || mediaStage.isExpanded || store?.isSending == true {
-                    // Docked to the keyboard. The idle state is the floating pill, with no full-bleed bar behind it.
-                    // Solid canvas with a short top fade: no live blur or mask pass while the
-                    // keyboard animates and the list scrolls behind.
-                    LinearGradient(stops: [
-                        .init(color: canvas.opacity(0), location: 0),
-                        .init(color: canvas.opacity(reduceTransparency ? 1 : 0.96), location: 0.12),
-                        .init(color: canvas.opacity(reduceTransparency ? 1 : 0.96), location: 1)
-                    ], startPoint: .top, endPoint: .bottom)
-                    .ignoresSafeArea(edges: .bottom)
-                }
-            }
+            // No background here, in any state (Andrei, 2026-12-14: the
+            // comments were having an opaque background, which we
+            // shouldn't). This zone used to paint the canvas over the list:
+            // fully opaque while the media panel was up, a 0.92-0.96 canvas
+            // gradient at rest and docked to the keyboard. Over a dark
+            // canvas that read as a black slab around the field, it hid the
+            // post and comments the glass panel below is meant to float
+            // over, and it was the one composer in the app that had one --
+            // chat's bar and panel float with nothing behind them. Readability
+            // never needed it: the field, the tray, the attach stage and the
+            // panel each carry their own glass, and the notices above the
+            // field carry a small frosted panel each
+            // (modulaCommentComposerNotice). Deleting it also deletes a
+            // full-width gradient pass from every keyboard and scroll frame.
             // Keep the composer + mascot above the panel even if a glass layer tries to float.
             .zIndex(2)
 
@@ -2533,8 +2625,8 @@ struct PostCommentsView: View {
                 .zIndex(1)
             }
         }
-        // No solid fill behind the panel: it floats over the list like chat's, with the
-        // panel's own fill and the composer's own canvas backing covering the zone.
+        // No solid fill anywhere in the dock: composer and panel float over the
+        // list like chat's, each on its own glass.
         .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.22), value: mediaPanelActive)
         .animation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.22), value: mediaStage)
         .gesture(
@@ -2575,7 +2667,10 @@ struct PostCommentsView: View {
         case "contact": showsContactPicker = true
         case "event": showsEventSheet = true
         case "audio": showsAudioImporter = true
-        case "quote": insertIntoDraft("🔁 " + ModulaShareLink.post(postID).absoluteString)
+        case "quote":
+            PostSharing.ifPublic(postID: postID, app: app, otherwise: { _ in explainShare() }) { server in
+                insertIntoDraft("🔁 " + server.shareURL.absoluteString)
+            }
         case "link": insertIntoDraft("[link](https://)")
         case "code": insertIntoDraft("```\n\n```")
         case "poll": showsPollCreator = true
@@ -2608,11 +2703,17 @@ struct PostCommentsView: View {
         if isSheet { onClose?() }
     }
 
+    private func explainShare() {
+        shareItem = ShareSheetItem(.post(id: postID, authorName: nil, excerpt: nil, hasMedia: false))
+    }
+
     private func handleCommentAction(_ action: ModulaContextAction, comment: SocialComment, store: PostCommentsStore) {
         switch action.id {
         case "copy":
-            UIPasteboard.general.string = comment.text
-            HapticEngine.shared.play(.lightImpact)
+            PostSharing.ifPublic(postID: postID, app: app, otherwise: { _ in explainShare() }) { _ in
+                UIPasteboard.general.string = comment.text
+                HapticEngine.shared.play(.lightImpact)
+            }
         case "delete":
             Task { await store.delete(comment) }
         case "mute-author":
@@ -2662,7 +2763,12 @@ struct PostCommentsSheet: View {
     var body: some View {
         // Content scrolls instead of resizing the sheet: dragging the list no longer snaps
         // the sheet between detents mid-scroll (the handle/header still resize it).
-        ModulaSheet(detents: detents, selectedDetent: $selectedDetent, contentScrolls: true) {
+        // Glass, not the opaque canvas the sheet defaults to: the system
+        // Liquid Glass sheet on iOS 26 (partial detents float, the large
+        // detent goes opaque on its own), regular material before it, and a
+        // solid canvas under Reduce Transparency -- all through the shared
+        // presentation, so Modula's own Appearance choice reaches it too.
+        ModulaSheet(detents: detents, selectedDetent: $selectedDetent, background: .material, contentScrolls: true) {
             PostCommentsView(
                 postID: postID,
                 isSheet: true,

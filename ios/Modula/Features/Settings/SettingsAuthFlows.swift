@@ -74,11 +74,19 @@ struct TOTPSetupSheet: View {
         TextField("6-digit code", text: $code)
             .keyboardType(.numberPad).textContentType(.oneTimeCode)
             .font(.title3.monospacedDigit()).focused($codeFocused)
+            .frame(minHeight: 52)
+            .accessibilityIdentifier("settings.totp.code")
             .onChange(of: code) { _, v in code = String(v.filter(\.isNumber).prefix(8)) }
                     
     }
 }
-Text(error ?? "Codes change every 30 seconds.").foregroundStyle(error == nil ? Color.secondary : Color.red)
+                if let error {
+                    ModulaNotice(tone: .error, message: error)
+                } else {
+                    Text("Codes change every 30 seconds.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                }
                     SettingsGroup(title: "") {
     SettingsToggleCard {
         Button { Task { await verify() } } label: {
@@ -86,7 +94,6 @@ Text(error ?? "Codes change every 30 seconds.").foregroundStyle(error == nil ? C
         }
         .buttonStyle(.plain).modulaPrimaryCTA(in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
         .disabled(busy || code.count < 6)
-        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                     
     }
 }
@@ -99,11 +106,10 @@ Text(error ?? "Codes change every 30 seconds.").foregroundStyle(error == nil ? C
         }
         .buttonStyle(.plain).modulaPrimaryCTA(in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
         .disabled(busy)
-        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
                     
     }
 }
-if let error { Text(error).foregroundStyle(.red) }
+                if let error { ModulaNotice(tone: .error, message: error) }
                 }
             }
             .navigationTitle("Two-Factor Authentication")
@@ -221,6 +227,8 @@ enum PasskeyRegistrationFlow {
         do {
             registration = try await PasskeyRegistrar().register(rpID: rpID, challenge: challenge, userID: userID, name: name)
         } catch let error as ASAuthorizationError where error.code == .canceled {
+            // The caller only re-reads the passkey list on nil, so a
+            // cancelled sheet shows the list exactly as it was.
             return nil
         } catch {
             // Typical cause in dev builds: the app's associated domain (webcredentials:modula.digital) is not provisioned.
@@ -304,7 +312,9 @@ enum AppleLinkFlow {
         do {
             credential = try await AppleLinker().authorize(nonce: nonce)
         } catch let error as ASAuthorizationError where error.code == .canceled {
-            return nil
+            // Nil means linked to the caller, so a cancelled sheet must
+            // never return it: nothing was linked, and it says so.
+            return "Nothing was linked."
         } catch {
             return "Sign in with Apple didn't finish (\((error as NSError).localizedDescription))."
         }

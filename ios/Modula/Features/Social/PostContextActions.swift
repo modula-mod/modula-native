@@ -1,6 +1,118 @@
 import SwiftUI
 import UIKit
 
+/// Who the signed-in person is to a post's author, resolved from the
+/// same facts as the identity screen (`ProfileViewerRelationship`):
+/// the primary handle/account, the acting context, the owned
+/// identities and the pages held by role. Ownership is deliberately
+/// NOT a Bool, because the two questions a menu asks have different
+/// answers (independent review of #762, 2026-12-14):
+///
+/// - Stranger actions (Report, Mark as spam, Block, Mute, Follow)
+///   belong to `.other` alone. A managed company or page post is
+///   never a stranger's, in the feed, in shared lists, in Reels or
+///   on the identity itself.
+/// - Edit and Delete belong to `.primary` alone, because that is
+///   the only edit path that exists: the editor is the primary's,
+///   and PATCH /v1/posts/:id sends no
+///   `X-Acting-Actor` header (the acting write routes are post
+///   create and comment create/reply only). Offering Edit to an
+///   acting, owned-but-not-acting or page-Editor post led straight
+///   to "Editing unavailable". When the server resolves acting on
+///   the edit route and the client sends the header, `.acting` can
+///   join `canEditOrDelete` -- not before.
+enum PostOwnership: Equatable, Sendable {
+    case primary, acting, owned, pageRole, other
+
+    /// Not a stranger's post, in any standing.
+    var isOwn: Bool { self != .other }
+    /// The only standing the real edit/delete path accepts today.
+    var canEditOrDelete: Bool { self == .primary }
+
+    init(_ relationship: ProfileViewerRelationship) {
+        switch relationship {
+        case .primary: self = .primary
+        case .acting: self = .acting
+        case .owned: self = .owned
+        case .pageRole: self = .pageRole
+        case .other: self = .other
+        }
+    }
+
+    /// Actor ids first, handles where a DTO carried no actor id --
+    /// the identity screen's own resolution, never a second guess.
+    /// An authorless post is a stranger's: nothing proves otherwise.
+    static func resolve(
+        author: SocialAuthor?,
+        accountID: String?,
+        primaryHandle: String?,
+        actingActorID: String?,
+        actingHandle: String?,
+        owned: [(actorID: String, handle: String)],
+        pages: [(actorID: String, handle: String)]
+    ) -> PostOwnership {
+        guard let author else { return .other }
+        let isPrimary = (accountID.map { !$0.isEmpty && author.id == $0 } ?? false)
+            || (primaryHandle.map {
+                !$0.isEmpty && !author.handle.isEmpty
+                    && author.handle.caseInsensitiveCompare($0) == .orderedSame
+            } ?? false)
+        return PostOwnership(ProfileViewerRelationship.resolve(
+            isPrimary: isPrimary,
+            actorID: author.actorID,
+            handle: author.handle,
+            actingActorID: actingActorID,
+            actingHandle: actingHandle,
+            owned: owned,
+            pages: pages))
+    }
+
+    /// The ownership-dependent rows of the LIVE post menu
+    /// (`PostOptionsMenuContent`, reached through `PostMenuRequest`)
+    /// and of the data menu beside it, from one place so the two can
+    /// never disagree and the live rows are testable without a view.
+    func menuRows(capabilities: PostBackendCapabilities) -> PostMenuRows {
+        PostMenuRows(
+            interactions: isOwn && (capabilities.likesList || capabilities.reactionsList || capabilities.reactionsSummary),
+            edit: canEditOrDelete && capabilities.editOwnPost,
+            delete: canEditOrDelete && capabilities.deleteOwnPost,
+            authorActions: self == .other,
+            feedback: self == .other && !PostFeedbackTruth.actionIDs(isOwn: false, capabilities: capabilities).isEmpty,
+            report: self == .other)
+    }
+}
+
+struct PostMenuRows: Equatable, Sendable {
+    var interactions: Bool
+    var edit: Bool
+    var delete: Bool
+    var authorActions: Bool
+    var feedback: Bool
+    var report: Bool
+}
+
+extension AppEnvironment {
+    /// The one ownership source every post host reads: the account,
+    /// the acting context, `GET /v1/me/identities` and
+    /// `GET /v1/me/pages` (both lists are loaded by the shell for
+    /// the signed-in account, and again by the identity screen).
+    /// A card that was handed no ownership resolves it here instead
+    /// of defaulting to a stranger. Honest limit: until those lists
+    /// land, or if their load failed, a managed author can still
+    /// read as `.other` -- the acting context and the primary are
+    /// known without them, an owned or role-held page is not.
+    func postOwnership(for post: SocialPost) -> PostOwnership {
+        PostOwnership.resolve(
+            author: post.author,
+            accountID: auth.account?.accountId,
+            primaryHandle: auth.account?.primaryHandle,
+            actingActorID: actingActor.actingActorId,
+            actingHandle: actingActor.actingHandle ?? actingActor.actingProfile?.handle,
+            owned: identities.secondaryIdentities.map { (actorID: $0.actorId, handle: $0.handle) },
+            pages: actingActor.pages.map { (actorID: $0.actorId, handle: $0.handle) })
+    }
+}
+
 /// Ownership-aware post context actions built on ModulaContextAction primitives.
 enum PostContextActions {
     static func menu(
@@ -8,8 +120,19 @@ enum PostContextActions {
         saved: Bool,
         capabilities: PostBackendCapabilities = .production
     ) -> [ModulaContextAction] {
-        // Same action set as the Liquid Glass PostMenuOverlay (accessibility / VoiceOver).
-        if isOwn {
+        menu(ownership: isOwn ? .primary : .other, saved: saved, capabilities: capabilities)
+    }
+
+    static func menu(
+        ownership: PostOwnership,
+        saved: Bool,
+        capabilities: PostBackendCapabilities = .production
+    ) -> [ModulaContextAction] {
+        // Same action set as the live options menu (accessibility / VoiceOver),
+        // reading the same ownership rows: a managed post keeps no stranger
+        // row and gains no edit row the editor would refuse.
+        let rows = ownership.menuRows(capabilities: capabilities)
+        if ownership.isOwn {
             var items: [ModulaContextAction] = [
                 .init(id: "share", title: "Share", systemImage: "square.and.arrow.up"),
                 .init(id: "copy-link", title: "Copy link", systemImage: "link"),
@@ -18,11 +141,11 @@ enum PostContextActions {
                 items.append(.init(id: "save", title: saved ? "Saved" : "Save", systemImage: saved ? "bookmark.fill" : "bookmark"))
                 items.append(.init(id: "save-collection", title: "Collection", systemImage: "rectangle.stack.badge.plus"))
             }
-            if capabilities.likesList || capabilities.reactionsList || capabilities.reactionsSummary {
+            if rows.interactions {
                 items.append(.init(id: "interactions", title: "View Post Interactions", systemImage: "chart.bar"))
             }
-            if capabilities.editOwnPost { items.append(.init(id: "edit-post", title: "Edit post", systemImage: "pencil")) }
-            if capabilities.deleteOwnPost {
+            if rows.edit { items.append(.init(id: "edit-post", title: "Edit post", systemImage: "pencil")) }
+            if rows.delete {
                 items.append(.init(id: "delete", title: "Delete post", systemImage: "trash", role: .destructive))
             }
             return items
@@ -47,7 +170,7 @@ enum PostContextActions {
         if capabilities.communityNotesCreate {
             items.append(.init(id: "community-note", title: "Add a Community Note", systemImage: "megaphone"))
         }
-        if capabilities.reportPost {
+        if rows.report, capabilities.reportPost {
             items.append(.init(id: "report", title: "Report post", systemImage: "flag", role: .destructive))
             items.append(.init(id: "spam", title: "Mark as spam", systemImage: "exclamationmark.octagon", role: .destructive))
         }
@@ -63,6 +186,14 @@ enum PostContextActions {
         menu(isOwn: isOwn, saved: saved, capabilities: capabilities)
     }
 
+    static func immersivePanel(
+        ownership: PostOwnership,
+        saved: Bool,
+        capabilities: PostBackendCapabilities = .production
+    ) -> [ModulaContextAction] {
+        menu(ownership: ownership, saved: saved, capabilities: capabilities)
+    }
+
     /// X-style author section (@handle: Follow, Mute, Block).
     static func authorActions(capabilities: PostBackendCapabilities = .production) -> [ModulaContextAction] {
         var items: [ModulaContextAction] = [
@@ -76,11 +207,17 @@ enum PostContextActions {
     }
 
     static func railContextActions(
+        isOwn: Bool = false,
         saved: Bool,
         capabilities: PostBackendCapabilities = .production
     ) -> [ModulaContextAction] {
-        // Same set as PostMenuOverlay — never the old light system-menu items.
-        menu(isOwn: false, saved: saved, capabilities: capabilities)
+        // Same set as PostMenuOverlay — never the old light system-menu
+        // items, and never a stranger's set for your own post: this
+        // hard-coded isOwn false, so the rail offered Report post and
+        // Mark as spam on the author's own post (2026-12-14 video).
+        // The live rail opens `PostMenuRequest`; this data spelling
+        // stays for the menu-truth tests that pin every builder.
+        menu(isOwn: isOwn, saved: saved, capabilities: capabilities)
     }
 
     static func commentMenu(
@@ -118,11 +255,21 @@ enum PostContextActions {
 /// Do not replace with a custom dark panel.
 struct PostOptionsMenuContent: View {
     let post: SocialPost
-    var isOwn: Bool
+    var ownership: PostOwnership
     var capabilities: PostBackendCapabilities = .production
+    /// True only when the card that opened this menu supplied a
+    /// translate hook, which it does only when a translation block
+    /// really renders on that card or screen. The standard card, the
+    /// action rail and the detail toolbar supply none, so they never
+    /// offer a row that would do nothing. Until now the hook reached
+    /// only the retired custom overlay, so no live menu offered
+    /// Translate at all (PR 758 re-review audit).
+    var canTranslate: Bool = false
     var onSelect: (String) -> Void
 
     private var handle: String? { post.author?.handle }
+    private var isOwn: Bool { ownership.isOwn }
+    private var rows: PostMenuRows { ownership.menuRows(capabilities: capabilities) }
 
     var body: some View {
         Menu {
@@ -139,6 +286,10 @@ struct PostOptionsMenuContent: View {
             Label("Share", systemImage: "square.and.arrow.up")
         }
 
+        if canTranslate {
+            Button("Translate post", systemImage: "translate") { onSelect("translate") }
+        }
+
         if !isOwn || capabilities.save {
             Menu {
                 Button(post.saved ? "Remove from Saved" : "Save", systemImage: post.saved ? "bookmark.slash" : "bookmark") {
@@ -151,13 +302,15 @@ struct PostOptionsMenuContent: View {
         }
 
         if isOwn {
-            if capabilities.likesList || capabilities.reactionsList || capabilities.reactionsSummary {
+            if rows.interactions {
                 Button("Post interactions", systemImage: "chart.bar") { onSelect("interactions") }
             }
-            if capabilities.editOwnPost {
+            // Primary alone: an acting, owned or page-Editor post has
+            // no edit path the editor accepts, so it is offered none.
+            if rows.edit {
                 Button("Edit post", systemImage: "pencil") { onSelect("edit-post") }
             }
-            if capabilities.deleteOwnPost {
+            if rows.delete {
                 Section {
                     Button("Delete post", systemImage: "trash", role: .destructive) { onSelect("delete") }
                 }
@@ -186,12 +339,20 @@ struct PostOptionsMenuContent: View {
             if capabilities.communityNotesCreate {
                 Button("Add a Community Note", systemImage: "megaphone") { onSelect("community-note") }
             }
-            Section {
-                Menu {
-                    Button("Report post", systemImage: "flag", role: .destructive) { onSelect("report") }
-                    Button("Mark as spam", systemImage: "exclamationmark.octagon", role: .destructive) { onSelect("spam") }
-                } label: {
-                    Label("Report", systemImage: "flag")
+            // Reports ride the author endpoint, so a payload with no
+            // author gets no row the executor would silently drop
+            // (PR 758 re-review menu audit).
+            // Combined: rows.report is the true-stranger
+            // standing (never a managed post), and the author
+            // gate above still applies.
+            if rows.report, post.author != nil {
+                Section {
+                    Menu {
+                        Button("Report post", systemImage: "flag", role: .destructive) { onSelect("report") }
+                        Button("Mark as spam", systemImage: "exclamationmark.octagon", role: .destructive) { onSelect("spam") }
+                    } label: {
+                        Label("Report", systemImage: "flag")
+                    }
                 }
             }
         }
@@ -201,8 +362,9 @@ struct PostOptionsMenuContent: View {
 /// "…" control that opens the same native Options-style Menu as the tab-bar accessory.
 struct PostOptionsMenuButton<Label: View>: View {
     let post: SocialPost
-    var isOwn: Bool
+    var ownership: PostOwnership
     var capabilities: PostBackendCapabilities = .production
+    var canTranslate: Bool = false
     var onSelect: (String) -> Void
     @ViewBuilder var label: () -> Label
     @Environment(AppEnvironment.self) private var app
@@ -211,8 +373,9 @@ struct PostOptionsMenuButton<Label: View>: View {
         Menu {
             PostOptionsMenuContent(
                 post: post,
-                isOwn: isOwn,
+                ownership: ownership,
                 capabilities: capabilities,
+                canTranslate: canTranslate,
                 onSelect: { id in
                     // Nested Menu dismiss can race; hop to next turn like other shell Menus.
                     DispatchQueue.main.async { onSelect(id) }
@@ -245,7 +408,10 @@ struct PostMenuHooks {
 struct PostMenuRequest: Identifiable {
     let id = UUID()
     let post: SocialPost
-    let isOwn: Bool
+    /// Resolved ownership, never a Bool: stranger rows and edit
+    /// rows answer to different standings (see `PostOwnership`).
+    let ownership: PostOwnership
+    var isOwn: Bool { ownership.isOwn }
     /// Global rect the panel grows out of: the "…" button, the rail touch, or the long-press point.
     let anchor: CGRect
     let hooks: PostMenuHooks
@@ -498,10 +664,11 @@ private struct PostMenuOverlay: View {
                     if let text = request.post.text, !text.isEmpty { row("copy-text", "Copy text", "doc.on.doc") }
                     if PostFirstLink.find(in: request.post.text) != nil { row("open-link", "Open link", "safari") }
                     if request.isOwn {
-                        if caps.likesList || caps.reactionsList || caps.reactionsSummary { row("interactions", "View Post Interactions", "chart.bar") }
+                        let rows = request.ownership.menuRows(capabilities: caps)
+                        if rows.interactions { row("interactions", "View Post Interactions", "chart.bar") }
                         if request.hooks.onTranslate != nil { row("translate", "Translate post", "translate") }
-                        if caps.editOwnPost { row("edit-post", "Edit post", "pencil") }
-                        if caps.deleteOwnPost { row("delete", "Delete post", "trash", destructive: true) }
+                        if rows.edit { row("edit-post", "Edit post", "pencil") }
+                        if rows.delete { row("delete", "Delete post", "trash", destructive: true) }
                     } else {
                         // Notes-style short list: no drill-in chevrons; author actions inline.
                         // Find 164A: gated like every other menu.
@@ -520,7 +687,9 @@ private struct PostMenuOverlay: View {
                         }
                         if caps.likesList || caps.reactionsList || caps.reactionsSummary { row("interactions", "View Post Interactions", "chart.bar") }
                         if handle != nil { row("block-author", "Block", "nosign", destructive: true) }
-                        row("report", "Report post", "flag", destructive: true)
+                        if request.ownership.menuRows(capabilities: caps).report {
+                            row("report", "Report post", "flag", destructive: true)
+                        }
                     }
                 }
                 LinearGradient(colors: [Color.black.opacity(0.35), .clear], startPoint: .top, endPoint: .bottom)
@@ -851,14 +1020,22 @@ enum PostMenuExecutor {
     static func run(_ id: String, request: PostMenuRequest, app: AppEnvironment) {
         let post = request.post
         let hooks = request.hooks
+        // The rows already gate these; the executor refuses them
+        // too, so a stale or hand-built request can never report a
+        // managed post or open an editor that will refuse it.
+        let strangerOnly = id == "report" || id == "spam" || id.hasPrefix("report:")
+            || id == "follow-author" || id == "mute-author"
+            || id == "block-author" || id == "block-confirmed"
+        if strangerOnly, request.ownership != .other { return }
+        if (id == "edit-post" || id == "delete" || id == "delete-confirmed"),
+           !request.ownership.canEditOrDelete { return }
         switch id {
         case "ask-moliboo":
             InFeedAssistantCenter.shared.ask(post: post)
         case "share":
             hooks.onShare()
         case "copy-link":
-            UIPasteboard.general.string = post.shareURL.absoluteString
-            app.navigation.flash("Link copied", symbol: "link")
+            PostSharing.copyLink(post, app: app)
         case let value where value.hasPrefix("react:"):
             let reaction = SocialReaction(parsing: String(value.dropFirst("react:".count)))
             let current = app.posts.resolved(post)
@@ -876,20 +1053,19 @@ enum PostMenuExecutor {
             // First web link in the post, in the Modula browser (or natively for Modula links).
             if let url = PostFirstLink.find(in: post.text) { ModulaLinkRouter.open(url, source: nil) }
         case "copy-text":
-            if let text = post.text, !text.isEmpty {
+            // Content export takes the same checked gate as a link, and
+            // copies the server copy, not a stale local one.
+            PostSharing.ifPublic(post, app: app) { server in
+                guard let text = server.text, !text.isEmpty else { return }
                 UIPasteboard.general.string = text
                 HapticEngine.shared.play(.success)
                 app.navigation.flash("Text copied", symbol: "doc.on.doc")
             }
         case "send-message":
-            // No "attach post to DM" endpoint yet: copy the link and open a new message.
-            UIPasteboard.general.string = post.shareURL.absoluteString
-            if app.messaging.capabilities.send {
-                app.navigation.push(.messages(.new))
-                app.navigation.flash("Link copied — paste it into your message", symbol: "paperplane")
-            } else {
-                app.navigation.flash("Link copied", symbol: "link")
-            }
+            // The shared sheet is the real send path (people, In-Mail,
+            // copy) and it checks the audience first; no link is copied
+            // into a draft on trust.
+            PostSharing.presentSheet(postID: post.id, known: post, app: app)
         case "save":
             hooks.onSave()
         case "save-collection":
@@ -1016,8 +1192,9 @@ struct PostMenuButton<Label: View>: View {
         let request = makeRequest(CGRect(x: 0, y: 0, width: 44, height: 44))
         PostOptionsMenuButton(
             post: request.post,
-            isOwn: request.isOwn,
+            ownership: request.ownership,
             capabilities: app.postActions.capabilities,
+            canTranslate: request.hooks.onTranslate != nil,
             onSelect: { id in
                 // Anchor from the latest frame at selection time.
                 let anchor = frameBox.frame == .zero ? CGRect(x: 0, y: 0, width: 44, height: 44) : frameBox.frame
@@ -1065,8 +1242,9 @@ struct PostMenuLongPress: ViewModifier {
                 }
                 PostOptionsMenuContent(
                     post: sample.post,
-                    isOwn: sample.isOwn,
+                    ownership: sample.ownership,
                     capabilities: caps,
+                    canTranslate: sample.hooks.onTranslate != nil,
                     onSelect: run
                 )
             } preview: {
@@ -1074,7 +1252,7 @@ struct PostMenuLongPress: ViewModifier {
                 // non-interactive, on the feed's own background. Reuses the cached resolved post.
                 PostMenuPreviewCard(
                     post: app.posts.resolved(sample.post),
-                    isOwn: sample.isOwn,
+                    ownership: sample.ownership,
                     style: previewStyle,
                     width: widthBox.frame.width > 0 ? widthBox.frame.width : PostMenuPreviewCard.fallbackWidth,
                     background: ModulaPalette.resolve(app.appearance, scheme: scheme).canvas
@@ -1117,7 +1295,7 @@ struct PostReactionPalette: View {
 /// footer and sat on a tinted slab). No video coordinator, so videos show their poster frame.
 struct PostMenuPreviewCard: View {
     let post: SocialPost
-    var isOwn: Bool
+    var ownership: PostOwnership
     var style: PostCardStyle
     var width: CGFloat
     var background: Color
@@ -1128,7 +1306,7 @@ struct PostMenuPreviewCard: View {
         // AnyView: keeps the preview host's root type shallow (same stack-depth guard as Profile).
         AnyView(PostCard(
             post: post,
-            isOwnPost: isOwn,
+            ownership: ownership,
             onOpenPost: {}, onOpenAuthor: {}, onLike: {}, onComment: {}, onRepost: {}, onSave: {},
             style: style
         ))

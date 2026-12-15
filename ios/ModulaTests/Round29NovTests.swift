@@ -329,13 +329,16 @@ final class Round29NovTests: XCTestCase {
         XCTAssertEqual(MessageInlineVideoTile.tileSize(aspect: 2), CGSize(width: 220, height: 110))
     }
 
-    func testAttachmentTilesSkipVoiceNotesAndMissingURLs() {
+    func testAttachmentTilesKeepEverythingTheMessageCarried() {
         let url = URL(string: "https://cdn.example.com/v.mp4")
         func a(_ id: String, _ kind: MessageAttachmentKind, _ url: URL?, w: Int? = nil, h: Int? = nil) -> MessageAttachment {
             MessageAttachment(id: id, kind: kind, mimeType: "", byteSize: 0, durationMs: nil, waveform: [], width: w, height: h, url: url)
         }
         let items = [a("1", .audio, url), a("2", .video, url, w: 1080, h: 1920), a("3", .image, nil), a("4", .image, url)]
-        XCTAssertEqual(MessageAttachmentTiles.visible(items).map(\.id), ["2", "4"])
+        // 2026-12-14: a sealed blob has no URL yet and a file is not a
+        // picture tile, so nothing is dropped for lacking one. Voice
+        // notes never come through here; their player owns the bubble.
+        XCTAssertEqual(MessageAttachmentTiles.visible(items).map(\.id), ["1", "2", "3", "4"])
         XCTAssertEqual(MessageAttachmentTiles.aspect(items[1])!, 0.5625, accuracy: 1e-6)
         XCTAssertNil(MessageAttachmentTiles.aspect(items[3]))
     }

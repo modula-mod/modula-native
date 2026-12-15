@@ -34,6 +34,7 @@ struct ModulaApp: App {
                     MainThreadHangWatchdog.start()
                     #endif
                     ModulaBrowserPresenter.shared.environment = environment
+                    ModulaLiveAppearance.shared.store = environment.appearance
                     appDelegate.environment = environment
                     // Speed: quick actions are refreshed by bootstrapLaunch's deferred utility task;
                     // doing it here as well ran it on the first-frame path twice.
@@ -116,6 +117,13 @@ struct ModulaApp: App {
                     guard let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String else { return }
                     handleSpotlight(id)
                 }
+                // Outermost on purpose: the canvas selection and the
+                // Contrast & Transparency choice must reach the call
+                // overlay (outside AppGateHost), every sheet and cover
+                // presented from this window, and the DEBUG covers.
+                // Leaves resolve against their own scheme, so a
+                // forced-dark subtree never draws the light canvas.
+                .modulaAppearanceEnvironment(environment.appearance)
         }
         .commands {
             ModulaKeyboardCommands(

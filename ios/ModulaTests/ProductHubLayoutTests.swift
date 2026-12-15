@@ -19,6 +19,48 @@ final class ProductHubLayoutTests: XCTestCase {
         XCTAssertEqual(updates.map(\.moduleId), [notes.moduleId])
     }
 
+    func testRevokedQuarantinedOrUnverifiedLatestIsNeverAnUpdateOrDownload() {
+        var revoked = product("revoked", name: "Revoked", installable: true, version: "2.0.0")
+        revoked.trustSummary = .init(revoked: true, quarantined: false, verified: false)
+        var quarantined = product("held", name: "Held", installable: true, version: "2.0.0")
+        quarantined.trustSummary = .init(revoked: false, quarantined: true, verified: false)
+        let unverified = product("unverified", name: "Unverified", installable: false, version: "2.0.0")
+        let installations = Dictionary(uniqueKeysWithValues: [revoked, quarantined, unverified].map {
+            ($0.id, ModuleInstallation(moduleId: $0.id, status: "enabled", version: "1.0.0"))
+        })
+        for candidate in [revoked, quarantined, unverified] {
+            XCTAssertFalse(ProductHubCatalogue.hasUpdate(candidate, installations: installations),
+                           "a newer release that cannot be downloaded is not an update")
+            let detail = ModuleDetailPresentation(product: candidate, installation: installations[candidate.id],
+                                                  operation: nil, bundled: false, bundledVersion: nil)
+            XCTAssertFalse(detail.updateAvailable)
+            XCTAssertEqual(detail.primaryAction, .open, "the installed version stays yours")
+        }
+        let items = ProductHubCatalogue.items(products: [revoked, quarantined], games: [],
+                                              installations: [:], libraryIDs: [])
+        XCTAssertEqual(items[0].state, .notAvailable("Revoked"))
+        XCTAssertEqual(items[1].state, .notAvailable("Temporarily unavailable"))
+        XCTAssertTrue(ProductHubCatalogue.discoverable([revoked, quarantined, unverified], installed: []).isEmpty)
+    }
+
+    func testNotInstallableIsNotComingSoon() {
+        let unavailable = product("gone", name: "Gone", installable: false, version: "1.0.0")
+        let detail = ModuleDetailPresentation(product: unavailable, installation: nil,
+                                              operation: nil, bundled: false, bundledVersion: nil)
+        XCTAssertEqual(detail.primaryAction, .notAvailable)
+        XCTAssertEqual(ProductHubCatalogue.unavailableReason(unavailable), "Not available yet")
+        let incompatible = CatalogueProduct(
+            moduleId: "future", productKind: "module", name: "Future", description: "",
+            publisherId: "modula", publisherName: "Modula", latestVersion: "1.0.0",
+            status: "published", installable: false, platforms: ["ios"], betaClassification: nil,
+            installability: .init(status: "incompatible", reasonCode: nil, reason: nil))
+        XCTAssertEqual(ModuleDetailPresentation(product: incompatible, installation: nil,
+                                                operation: nil, bundled: false,
+                                                bundledVersion: nil).primaryAction, .incompatible)
+        XCTAssertEqual(ProductHubCatalogue.unavailableReason(incompatible),
+                       "Not compatible with this version of Modula")
+    }
+
     func testPurposesComeOnlyFromCatalogueKinds() {
         let products = [
             product("a", name: "A", kind: "module"),
@@ -301,6 +343,59 @@ final class ProductHubLayoutTests: XCTestCase {
         session.apply(.collection(.installed))
         XCTAssertEqual(session.place, .yours)
         XCTAssertFalse(session.adopt(accountID: "b"))
+    }
+
+    @MainActor
+    func testExplicitDiscoverLandingClearsEveryLayer() {
+        // What's New promises unfiltered Discover; the featured route
+        // alone keeps the session as left (review 6319343759 #1).
+        let session = ProductHubSession()
+        session.apply(.collection(.comingSoon))
+        session.kind = "module"
+        session.query = "stale"
+        session.sort = .publisher
+        session.place = .yours
+        let requests = session.discoverLandingRequest
+        session.landUnfilteredDiscover()
+        XCTAssertEqual(session.place, .discover)
+        XCTAssertNil(session.kind)
+        XCTAssertTrue(session.query.isEmpty)
+        XCTAssertEqual(session.sort, .name)
+        XCTAssertFalse(session.waitingOnly)
+        XCTAssertFalse(session.hasFilters)
+        XCTAssertEqual(session.discoverLandingRequest, requests + 1)
+        // Whitespace is no query, so the doors agree with the empty state.
+        session.query = "   "
+        XCTAssertTrue(session.queryIsBlank)
+        session.query = " orbit "
+        XCTAssertFalse(session.queryIsBlank)
+    }
+
+    func testDiscoverLandingIsConsumedOnceAndOnlyForFeatured() {
+        // Review 6319466392: the session follows the route and each
+        // session counts landings separately, so observing the
+        // current session made a plain route change under a mounted
+        // tab fire the landing handler. The shared request is
+        // consumed once, only for featured.
+        var tracker = ProductHubDiscoverLandingTracker(request: 1)
+        // The request already standing at mount is never replayed,
+        // whichever route arrives — including the return to featured
+        // a featured guard alone would not have saved.
+        XCTAssertFalse(tracker.consume(request: 1, route: .collection(.installed)))
+        XCTAssertFalse(tracker.consume(request: 1, route: .search(nil)))
+        XCTAssertFalse(tracker.consume(request: 1, route: .featured))
+        // A new request while another route shows stays pending: it
+        // must not close the search field that route just presented,
+        // and it is not lost.
+        XCTAssertFalse(tracker.consume(request: 2, route: .search(nil)))
+        XCTAssertFalse(tracker.consume(request: 2, route: .collection(.installed)))
+        // Featured arriving consumes it exactly once.
+        XCTAssertTrue(tracker.consume(request: 2, route: .featured))
+        XCTAssertFalse(tracker.consume(request: 2, route: .featured))
+        XCTAssertFalse(tracker.consume(request: 2, route: .search(nil)))
+        XCTAssertFalse(tracker.consume(request: 2, route: .featured))
+        // The next explicit landing is a new act.
+        XCTAssertTrue(tracker.consume(request: 3, route: .featured))
     }
 
     // MARK: Review 6307658573 A — registry permission vocabulary
@@ -654,6 +749,18 @@ final class ProductHubDistrictSpineTests: XCTestCase {
         XCTAssertEqual(ProductHubDistricts.tapStep(locationY: 200), 1)
     }
 
+    /// The Hub still previews live after the reel was shared with the
+    /// Moliboo home: every new detent selects, and a release only
+    /// adds the detent a flick carried past the finger.
+    func testHubReelStillSelectsLive() {
+        let timing = ModulaEdgeReelSelectionTiming.live
+        XCTAssertEqual(timing.dragSelection(target: 2), 2)
+        XCTAssertNil(timing.releaseSelection(start: 0, target: 2, previewed: 2))
+        XCTAssertEqual(timing.releaseSelection(start: 0, target: 3, previewed: 2), 3)
+        XCTAssertEqual(timing.releaseSelection(start: 2, target: 2, previewed: 3), 2,
+                       "A live reel flicked back home hands the starting district back.")
+    }
+
     /// The shell strip yields exactly the notch window, on that side
     /// only, measured -- the rest of the edge stays the shell's.
     func testEdgeStripYieldsOnlyTheNotchWindow() {
@@ -732,6 +839,73 @@ final class ProductHubDistrictSpineTests: XCTestCase {
         // and the target is a full one.
         XCTAssertLessThan(ProductHubDistricts.notchDepth, ProductHubDistricts.hitWidth)
         XCTAssertEqual(ProductHubDistricts.hitWidth, 44)
+    }
+
+    /// Shared-reel enhancement (2026-12-13): a host list that
+    /// shrinks or empties under a mounted reel can never strand it
+    /// on a stop that does not exist.
+    func testEdgeReelResolvedIndex() {
+        XCTAssertNil(ProductHubDistricts.resolvedIndex(0, count: 0))
+        XCTAssertEqual(ProductHubDistricts.resolvedIndex(-3, count: 4), 0)
+        XCTAssertEqual(ProductHubDistricts.resolvedIndex(2, count: 4), 2)
+        XCTAssertEqual(ProductHubDistricts.resolvedIndex(9, count: 4), 3)
+    }
+
+    /// Cancelling is drawn by the finger, not teleported: ordinary
+    /// thumb drift moves nothing, the pull ramps through the cancel
+    /// line on either edge, and the drawn position eases home and
+    /// back the same way.
+    func testEdgeReelCancelPullIsContinuous() {
+        XCTAssertEqual(ProductHubDistricts.cancelProgress(translationX: -52, side: .right), 0)
+        XCTAssertEqual(ProductHubDistricts.cancelProgress(translationX: 80, side: .right), 0,
+                       "Outward is never a cancel.")
+        XCTAssertEqual(ProductHubDistricts.cancelProgress(translationX: -80, side: .right), 0.5)
+        XCTAssertEqual(ProductHubDistricts.cancelProgress(translationX: 80, side: .left), 0.5)
+        XCTAssertEqual(ProductHubDistricts.cancelProgress(translationX: -200, side: .right), 1)
+        XCTAssertEqual(ProductHubDistricts.displayedReelPosition(
+            position: 4, start: 2, cancelProgress: 0), 4)
+        XCTAssertEqual(ProductHubDistricts.displayedReelPosition(
+            position: 4, start: 2, cancelProgress: 0.5), 3)
+        XCTAssertEqual(ProductHubDistricts.displayedReelPosition(
+            position: 4, start: 2, cancelProgress: 1), 2)
+        // The release rule itself is unchanged.
+        XCTAssertFalse(ProductHubDistricts.isCancel(translationX: -72, side: .right))
+        XCTAssertTrue(ProductHubDistricts.isCancel(translationX: -73, side: .right))
+    }
+
+    /// The pill's own ends are its door, however long its name; a
+    /// short pill keeps a full-size one. A settle is given the time
+    /// its travel needs and no more.
+    func testEdgeReelTapDoorAndSettle() {
+        // 112pt pill in a 220pt notch: 55pt from centre is the name.
+        XCTAssertNil(ProductHubDistricts.tapStep(locationY: 165, pillHeight: 112))
+        XCTAssertEqual(ProductHubDistricts.tapStep(locationY: 180, pillHeight: 112), 1)
+        XCTAssertEqual(ProductHubDistricts.tapStep(locationY: 40, pillHeight: 112), -1)
+        XCTAssertEqual(ProductHubDistricts.tapStep(locationY: 160, pillHeight: 72), 1)
+        XCTAssertEqual(ProductHubDistricts.settleResponse(distance: 0), 0.26, accuracy: 0.0001)
+        XCTAssertGreaterThan(ProductHubDistricts.settleResponse(distance: 1.5),
+                             ProductHubDistricts.settleResponse(distance: 0.2))
+        XCTAssertEqual(ProductHubDistricts.settleResponse(distance: -10),
+                       ProductHubDistricts.settleResponse(distance: 10), accuracy: 0.0001)
+        XCTAssertLessThanOrEqual(ProductHubDistricts.settleResponse(distance: 10), 0.39)
+    }
+
+    /// Quiet silences the tick on every surface; touch still
+    /// answers unless the person turned it off. Larger type gets
+    /// taller named rows, still capped at the notch.
+    func testEdgeReelFeedbackFencesAndPanelType() {
+        XCTAssertEqual(ModulaEdgeReelFeedback.resolve(haptics: true, sounds: true, quiet: false),
+                       ModulaEdgeReelFeedback(haptics: true, sounds: true))
+        XCTAssertEqual(ModulaEdgeReelFeedback.resolve(haptics: true, sounds: true, quiet: true),
+                       ModulaEdgeReelFeedback(haptics: true, sounds: false))
+        XCTAssertEqual(ModulaEdgeReelFeedback.resolve(haptics: false, sounds: false, quiet: false),
+                       ModulaEdgeReelFeedback(haptics: false, sounds: false))
+        XCTAssertEqual(ProductHubDistricts.panelHeight(count: 3, row: 56), 168)
+        XCTAssertEqual(ProductHubDistricts.panelHeight(count: 4, row: 56),
+                       ProductHubDistricts.notchHeight)
+        XCTAssertEqual(ProductHubDistricts.panelHeight(count: 3, row: 20),
+                       3 * ProductHubDistricts.rowHeight,
+                       "A row never shrinks below a full target.")
     }
 
     // MARK: Polish P1-P3 (POLISH-SELECTION)

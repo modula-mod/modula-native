@@ -91,6 +91,24 @@ enum AccountScopedDefaultsPurge {
         // ModulaMascotSettings.kindKey — selected-Moliboo mascot kind, written
         // from the previous account's ownership by applyServerCharacter().
         "composer.mascot.kind",
+        // A0: legacy resident-adjacent device state (singletons reset
+        // in memory first in AppEnvironment).
+        "composer.mascot.outfit",
+        "composer.mascot.outfitPresets",
+        "composer.mascot.birthdayOutfitDay",
+        "composer.mascot.progress",
+        "composer.mascot.customs",
+        "composer.mascot.lastCelebration",
+        "composer.mascot.profile.show",
+        "composer.mascot.profile.asAvatar",
+        "moliboo.modes.homeDefault",
+        "moliboo.modes.pendingStagePreSelection",
+        "moliboo.greeting.lastWorldArrival",
+        "moliboo.onboarded.v1",
+        // Doors: the departing account's server-confirmed policy. It
+        // must never govern -- or open -- the next account's companion;
+        // absent reads closed until the server confirms new states.
+        MolibooDoorsCache.defaultsKey,
 
         // Spatial recents + dock pins (SpatialRecents.clear() is also called
         // by the wiring, to drop its in-memory cache)
@@ -177,6 +195,8 @@ enum AccountScopedDefaultsPurge {
         "composer.mascot.assistant.enabled",
         "composer.mascot.assistant.kind",
         "moliboo.modes.conversations",
+        // Alive teasing option: the previous account's choice, not the next one's.
+        "moliboo.alive.teasing",
         // Manual Quiet Hours / DND mirror, alongside the scheduled window above.
         "settings.quietHours.manualActive",
         "settings.quietHours.manualUntil",
@@ -184,6 +204,13 @@ enum AccountScopedDefaultsPurge {
         // key and request id for the departing identity). The downloaded
         // temporary files are swept in purge() below.
         "account.dataExport.pending.v1",
+        // Composer dock layouts (slice A): per-identity post/company
+        // favourites, hidden tools and layout version are the departing
+        // account's. The blob names its account, but account-keying is
+        // not a purge -- it goes here, on the switch itself, not whenever
+        // a composer next opens. ComposerDockStore is reset in memory
+        // first in AppEnvironment, so a later save cannot rewrite it.
+        "composer.dock.v1",
     ]
 
     // MARK: Prefix families (scanned via dictionaryRepresentation)
@@ -204,11 +231,24 @@ enum AccountScopedDefaultsPurge {
         // Moliboo care / life, one slot per character kind ID
         "moliboo.care.v1.",
         "moliboo.life.v1.",
+        "moliboo.greeting.shown.",
+        "moliboo.genesis.completed.v1.",
+        // Resident wardrobe look, one slot per account ID: the key carries
+        // the departed identity, so account-keying alone is not a purge.
+        "moliboo.resident.wearables.v1.",
+        // Moliboo voice volume and off, one slot per account ID.
+        "moliboo.voice.settings.v1.",
+        // Outfit-of-the-day, one slot per day/kind (A0 review blocker 8)
+        "composer.mascot.ootd.",
         // Article reading positions, one slot per article
         "modula.article.reading.",
         // Board streak + per-day activity
         "board.streak.",
         "board.activity.",
+        // Converter unit choices, one slot per widget id and category
+        // (`BoardConverterFace.unitsKey`). The widget ids are the
+        // departing account's Board, so the family goes with it.
+        "board.converter.",
         // Finance device preferences, one slot per account ID (the key itself
         // carries the previous account id plus its Face ID / hide-amounts
         // choices, so account-keying alone is not a purge)
@@ -255,7 +295,8 @@ enum AccountScopedDefaultsPurge {
         diskDirectories: [URL] = defaultDiskDirectories(),
         temporaryDirectory: URL = FileManager.default.temporaryDirectory,
         fileManager: FileManager = .default,
-        spotlightPurge: () -> Void = SpotlightIndexPreparation.purgeAccountModules
+        spotlightPurge: () -> Void = SpotlightIndexPreparation.purgeAccountModules,
+        dimonWalletPurge: () -> Void = DimonWalletStore.purgeAll
     ) {
         // Find 229: iOS Search holds the departing identity's installed-
         // module names in the system index, outside every store below.
@@ -263,6 +304,9 @@ enum AccountScopedDefaultsPurge {
         // alike leave nothing behind; the purge also invalidates any
         // Spotlight refresh still in flight from before the change.
         spotlightPurge()
+        // The Dimon test wallet key is account content in the Keychain:
+        // sign-out and switch alike delete it, for every account.
+        dimonWalletPurge()
         for key in accountKeys {
             defaults.removeObject(forKey: key)
         }

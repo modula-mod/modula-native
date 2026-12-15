@@ -69,13 +69,9 @@ struct PremiumHubView: View {
                 PremiumBillingToggle(selection: $store.selectedBilling)
                     .accessibilityIdentifier("premium.billing")
                 Spacer(minLength: 8)
-                if PremiumPricing.annualSaveUpTo > 0 {
-                    Text("Save up to \(PremiumPricing.annualSaveUpTo)%")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.green)
-                        .padding(.horizontal, 10).frame(height: 28)
-                        .background(Color.green.opacity(0.12), in: Capsule())
-                }
+                Text("Not on sale")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -100,7 +96,7 @@ struct PremiumHubView: View {
             .scrollClipDisabled()
             .accessibilityIdentifier("premium.plans")
 
-            Text(PremiumPricing.placeholderNote)
+            Text(PremiumDisplayPrice.note)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("premium.placeholderNote")
@@ -155,16 +151,9 @@ struct PremiumHubView: View {
         .task { await refreshCatalogue() }
     }
 
-    private func billingLabel(_ billing: PremiumBilling) -> String {
-        if billing == .annual, PremiumPricing.annualSaveUpTo > 0 {
-            return "Yearly · \(PremiumPricing.annualSaveUpTo)%"
-        }
-        return billing == .monthly ? "Monthly" : "Yearly"
-    }
-
     private func refreshCatalogue() async {
         guard app.auth.isSignedIn else {
-            catalogueNote = "Sign in to refresh the live catalogue. Prices shown are the on-device catalogue."
+            catalogueNote = "Sign in to check membership and any Apple Sandbox product. No catalogue price is shown."
             return
         }
         do {
@@ -178,9 +167,9 @@ struct PremiumHubView: View {
             }
             await app.premiumPurchases.prepare()
             catalogueNote = app.premiumPurchases.message
-                ?? "GreenField’s confirmed Apple Sandbox mappings are available. Apple supplies the checkout price."
+                ?? "Apple Sandbox is configured for testing. Apple supplies its price, and Sandbox never charges you."
         } catch {
-            catalogueNote = "Couldn’t refresh the live catalogue. Showing the on-device catalogue."
+            catalogueNote = "Couldn’t refresh membership or Apple Sandbox. Planned benefits stay labelled planned."
         }
     }
 
@@ -276,20 +265,9 @@ struct PremiumPlanCard: View {
                         Text(reason).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     // Price is the second thing the eye lands on after the name (clear card hierarchy).
-                    HStack(spacing: ModulaSpacing.xs) {
-                        Text(PremiumPricing.priceLine(plan, billing: billing))
-                            .font(.headline.monospacedDigit())
-                        Text("Placeholder")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6).padding(.vertical, ModulaSpacing.hairline)
-                            .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.5), style: StrokeStyle(lineWidth: 0.8, dash: [3, 2])))
-                    }
-                    if billing == .annual, PremiumPricing.annualMonthsIncluded(plan) > 0 {
-                        Text("\(PremiumPricing.annualMonthsIncluded(plan)) months included vs paying monthly")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+                    Text(PremiumDisplayPrice.line(plan: plan, billing: billing, applePrice: app.premiumPurchases.displayPrice(plan: plan, billing: billing)))
+                        .font(.headline.monospacedDigit())
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
@@ -417,7 +395,7 @@ struct PremiumDeveloperCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Developer").font(.headline)
+            Label("Developer preview — Debug only", systemImage: "hammer").font(.headline)
             VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                 Toggle("Premium surface", isOn: $enabled)
                     .onChange(of: enabled) { _, value in store.setPremiumEnabled(value) }
@@ -438,7 +416,8 @@ struct PremiumDeveloperCard: View {
                     .foregroundStyle(.secondary)
             }
             .padding(ModulaSpacing.md)
-            .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.orange.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
         }
         .accessibilityIdentifier("premium.developer")
     }
@@ -458,10 +437,10 @@ struct PremiumPromiseMasthead: View {
                     .padding(.horizontal, 10).frame(height: 24)
                     .background(app.appearance.liveAccent.opacity(0.12), in: Capsule())
                 (Text("More possibilities with ") + Text("Modula.").foregroundStyle(app.appearance.liveAccent))
-                    .font(.system(size: 32, weight: .bold, design: .rounded))
+                    .font(.title.weight(.bold))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
-                Text("More reach. More room. More expression.")
+                Text("Benefits first, sale later — Core stays complete.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -469,12 +448,9 @@ struct PremiumPromiseMasthead: View {
             ZStack {
                 Circle().fill(app.appearance.liveAccent.opacity(0.18)).blur(radius: 24)
                 ModulaUnitMark(style: .glass(ModulaBrandPalette.lavenderDeep))
-                    .frame(width: 92, height: 92)
-                Image(PremiumBadgeAsset.crown.rawValue).resizable().scaledToFit().frame(width: 34).offset(x: 40, y: -44)
-                Image(PremiumBadgeAsset.analytics.rawValue).resizable().scaledToFit().frame(width: 30).offset(x: -46, y: -30)
-                Image(PremiumBadgeAsset.sparkle.rawValue).resizable().scaledToFit().frame(width: 28).offset(x: 46, y: 40)
+                    .frame(width: 76, height: 76)
             }
-            .frame(width: 130, height: 140)
+            .frame(width: 92, height: 96)
             .accessibilityHidden(true)
         }
         .padding(.top, ModulaSpacing.xs)
@@ -519,19 +495,22 @@ struct PremiumPlanColumn: View {
                 .frame(width: 52, height: 52)
                 .accessibilityHidden(true)
                 Text(plan.shortTitle).font(.headline)
-                Text(PremiumPricing.priceLine(plan, billing: billing))
+                Text(PremiumDisplayPrice.line(plan: plan, billing: billing, applePrice: app.premiumPurchases.displayPrice(plan: plan, billing: billing)))
                     .font(.subheadline.weight(.semibold).monospacedDigit())
                     .foregroundStyle(plan == .core ? Color.primary : app.appearance.liveAccent)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .minimumScaleFactor(0.8)
                 Text(plan.tagline).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).lineLimit(2)
+                if plan.isPaid {
+                    Text("PLANNED CATALOGUE").font(.caption2.weight(.bold)).tracking(0.8).foregroundStyle(.secondary)
+                }
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach(perks, id: \.self) { perk in
                         Label {
                             Text(perk).font(.caption2).lineLimit(2)
                         } icon: {
-                            Image(systemName: "checkmark.circle.fill")
+                            Image(systemName: plan == .core ? "checkmark.circle.fill" : "circle.dashed")
                                 .font(.caption2)
                                 .foregroundStyle(plan == .recommended ? app.appearance.liveAccent : .secondary)
                         }
@@ -547,7 +526,7 @@ struct PremiumPlanColumn: View {
                     .disabled(current || !selected)
             }
             .padding(ModulaSpacing.sm)
-            .frame(width: 150, height: 330)
+            .frame(width: 158, height: 344)
             .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
         }
         .buttonStyle(ModulaPressStyle(scale: 0.98))
@@ -577,22 +556,22 @@ struct PremiumWhatYouGetGrid: View {
     var onSeeAll: () -> Void
     @Environment(AppEnvironment.self) private var app
     private let items: [(String, String, PremiumBadgeAsset)] = [
-        ("Premium mark", "Shown on your profile", .pearl),
-        ("Profile plate", "Exclusive frames", .frame),
-        ("In-Mail", "Message beyond follows", .inMail),
-        ("Visitors", "See who viewed you", .analytics),
-        ("Modules", "Unlimited installs", .tokens),
-        ("Scenes", "Exclusive Studio scenes", .sparkle),
-        ("Early access", "New features first", .ticket),
-        ("Moliboos", "Premium companions", .gift)
+        ("Membership mark", "Live with confirmed membership", .pearl),
+        ("Identity plate", "Planned", .frame),
+        ("In-Mail", "Live; allowance planned", .inMail),
+        ("Activity", "Counted; visitors not tracked", .analytics),
+        ("Modules", "Premium limits planned", .tokens),
+        ("Scenes", "Planned", .sparkle),
+        ("Early access", "Planned", .ticket),
+        ("Moliboos", "Planned; bonded never sold", .gift)
     ]
     var body: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             HStack {
-                Text("What you get").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                Text("Being built").font(.title3.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button(action: onSeeAll) {
-                    HStack(spacing: ModulaSpacing.xxs) { Text("See all features"); Image(systemName: "chevron.right") }
+                    HStack(spacing: ModulaSpacing.xxs) { Text("Catalogue"); Image(systemName: "chevron.right") }
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.primary)
                         .padding(.horizontal, ModulaSpacing.sm).frame(height: 30)
@@ -630,9 +609,9 @@ struct PremiumStickyCTA: View {
         Button(action: action) {
             HStack(spacing: ModulaSpacing.sm) {
                 VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                    Text(currentPlan == plan ? "You’re on \(plan.shortTitle)" : "Get \(plan.title)")
+                    Text(currentPlan == plan ? "You’re on \(plan.shortTitle)" : "See \(plan.title)")
                         .font(.headline)
-                    Text("\(PremiumPricing.priceLine(plan, billing: billing)) · Cancel anytime")
+                    Text(PremiumDisplayPrice.line(plan: plan, billing: billing, applePrice: app.premiumPurchases.displayPrice(plan: plan, billing: billing)))
                         .font(.caption)
                         .opacity(0.85)
                 }
@@ -648,7 +627,6 @@ struct PremiumStickyCTA: View {
         }
         .buttonStyle(ModulaPressStyle(scale: 0.98))
         .modulaPrimaryCTA()
-        .disabled(currentPlan == plan)
         .padding(.horizontal, ModulaLayout.contentInset)
         .padding(.bottom, ModulaSpacing.xs)
         .accessibilityIdentifier("premium.continue")

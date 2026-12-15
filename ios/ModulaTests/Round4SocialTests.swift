@@ -189,7 +189,8 @@ final class StoryAudienceFailClosedTests: XCTestCase {
         XCTAssertEqual(StoryAudience(parsing: "close"), .closeFriends)
         XCTAssertEqual(StoryAudience(parsing: "followers"), .followers)
         // ...the publish decision knows exactly its wire values...
-        XCTAssertEqual(StoryPublishAudience.known, Set(StoryAudience.allCases.map(\.rawValue)))
+        XCTAssertEqual(StoryPublishAudience.known,
+                       Set(StoryAudience.allCases.filter { $0 != .unknown }.map(\.rawValue)))
         // ...and never borrows its Everyone default for the unknown.
         XCTAssertEqual(StoryPublishAudience.decision(visibility: "something-new", closeFriendsEnabled: true), .unknownAudience)
     }

@@ -154,12 +154,16 @@ struct ModulaPost: Identifiable, Hashable, Sendable {
 }
 
 enum ModulaPostMapper {
-    static func map(_ post: SocialPost) -> ModulaPost {
+    /// Feed surfaces show ten gallery pages, so the feed mapping keeps
+    /// ten. The opened post passes no limit: truncating there would
+    /// lose real pictures before the detail plan could carry them.
+    static func map(_ post: SocialPost, galleryLimit: Int? = 10) -> ModulaPost {
         let attachments = post.media.map(attachment)
         var blocks: [PostContentBlock] = []
 
         if attachments.count > 1, attachments.allSatisfy({ $0.kind == .image }) {
-            blocks.append(.imageGallery(.init(attachments: Array(attachments.prefix(10)))))
+            blocks.append(.imageGallery(.init(
+                attachments: galleryLimit.map { Array(attachments.prefix($0)) } ?? attachments)))
         } else {
             blocks.append(contentsOf: attachments.map(block))
         }

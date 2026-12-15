@@ -652,6 +652,7 @@ struct ModulaToastHost: View {
     @State private var center = ModulaToastCenter.shared
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @ModulaLivePalette private var palette
     @GestureState private var drag: CGFloat = 0
     @State private var bumpScale: CGFloat = 1
 
@@ -747,7 +748,7 @@ struct ModulaToastHost: View {
         .frame(minHeight: 44)
         .background {
             if reduceTransparency {
-                Capsule(style: .continuous).fill(Color(uiColor: .secondarySystemBackground))
+                Capsule(style: .continuous).fill(palette.surface)
             }
         }
         .modulaGlass(in: Capsule(style: .continuous))
@@ -958,7 +959,7 @@ enum ModulaToastWindow {
                 .first(where: { $0.activationState == .foregroundActive }) ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first
         else { return }
         let w = PassthroughToastWindow(windowScene: scene)
-        let host = UIHostingController(rootView: ModulaToastHost())
+        let host = UIHostingController(rootView: ModulaToastHost().modulaSeparateAppearanceRoot())
         host.view.backgroundColor = .clear
         w.rootViewController = host
         w.windowLevel = .alert + 1

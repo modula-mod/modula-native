@@ -229,6 +229,15 @@ private struct SearchScreenContent: View {
         .fullBodyPanelScroll()
         .scrollDismissesKeyboard(.immediately)
         .modulaSoftScrollEdge()
+        // One blur language for the panel family: in the frosted overlay
+        // the shared exact-theme edge fades replace the system soft
+        // edge (hidden on those edges by the modifier, never stacked),
+        // so results dissolve under the pinned field and chips. The
+        // bottom fade rides the scroll frame, so the keyboard inset
+        // shortens the list without the fade fighting it, and the
+        // error banner below is drawn after it. Pushed Search is
+        // unchanged.
+        .fullBodyPanelEdgeFades(enabled: isOverlay)
         .onChange(of: query) { _, _ in
             // Bug fix: per-scope chip counts belonged to the previous query until an All search
             // happened to return a different number of hits.

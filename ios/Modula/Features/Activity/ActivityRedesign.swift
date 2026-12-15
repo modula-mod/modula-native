@@ -952,7 +952,7 @@ struct ActivityClusterFeed: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 10) {
                         if let a = event.primaryActors.first {
-                            Button { app.navigation.push(.profile(a.id, .overview)) } label: {
+                            Button { app.navigation.push(.profile(a.routeID, .overview)) } label: {
                                 HStack(spacing: 10) {
                                     ModulaAvatar(initials: a.initials, url: a.avatarURL, size: 36, name: a.displayName)
                                     VStack(alignment: .leading, spacing: 1) {
@@ -1010,14 +1010,23 @@ struct ActivityClusterFeed: View {
     @ViewBuilder private func contextMenu(_ cluster: ActivityCluster) -> some View {
         if !cluster.isRead { Button("Mark as Read", systemImage: "checkmark.circle") { onMarkRead(cluster.events) } }
         // Round 34: copy a mention / comment preview.
-        if let text = cluster.lead.preview?.text, !text.isEmpty {
+        if let text = cluster.lead.preview?.text, !text.isEmpty,
+           cluster.lead.subject?.kind != .comment {
             Button("Copy Text", systemImage: "doc.on.doc") {
-                UIPasteboard.general.string = text
-                HapticEngine.shared.play(.confirmation)
+                // A post preview inherits its post's audience.
+                if let subject = cluster.lead.subject, subject.kind == .post {
+                    PostSharing.ifPublic(postID: subject.id, app: app) { _ in
+                        UIPasteboard.general.string = text
+                        HapticEngine.shared.play(.confirmation)
+                    }
+                } else {
+                    UIPasteboard.general.string = text
+                    HapticEngine.shared.play(.confirmation)
+                }
             }
         }
         if let a = cluster.actors.first {
-            Button("View \(a.displayName)", systemImage: "person.crop.circle") { app.navigation.push(.profile(a.id, .overview)) }
+            Button("View \(a.displayName)", systemImage: "person.crop.circle") { app.navigation.push(.profile(a.routeID, .overview)) }
             Button("Mute \(a.displayName)", systemImage: "speaker.slash") { onMute(cluster) }
         }
         // Corrections stay single-row: a stack shows its lead explanation
@@ -1082,7 +1091,7 @@ struct ActivityClusterFeed: View {
             ForEach(Array(cluster.events.prefix(20).enumerated()), id: \.element.id) { index, event in
                 if let a = event.primaryActors.first {
                     HStack(spacing: 12) {
-                        Button { app.navigation.push(.profile(a.id, .overview)) } label: {
+                        Button { app.navigation.push(.profile(a.routeID, .overview)) } label: {
                             HStack(spacing: 10) {
                                 ModulaAvatar(initials: a.initials, url: a.avatarURL, size: 36, name: a.displayName)
                                 VStack(alignment: .leading, spacing: 1) {

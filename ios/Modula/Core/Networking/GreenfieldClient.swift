@@ -255,6 +255,22 @@ struct CatalogueProduct: Codable, Sendable, Identifiable, Hashable {
     var trustLevel: String? = nil
     /// Registry art for the latest published version (`presentation` on list items).
     var presentation: CataloguePresentation? = nil
+    /// Server trust for the release this row names (`trustSummary` on list
+    /// items). Absent on older servers and placeholders; absence never
+    /// invents a revocation, and presence is never ignored.
+    var trustSummary: TrustSummary? = nil
+    struct TrustSummary: Codable, Sendable, Hashable {
+        let revoked: Bool?
+        let quarantined: Bool?
+        let verified: Bool?
+    }
+    var latestRevoked: Bool { trustSummary?.revoked == true }
+    var latestQuarantined: Bool { trustSummary?.quarantined == true }
+    /// What may be offered as a download or an update. The server already
+    /// sets `installable` from verified trust; checking the trust summary
+    /// too keeps an inconsistent row fail-closed instead of offering a
+    /// revoked or quarantined release.
+    var downloadable: Bool { installable && !latestRevoked && !latestQuarantined }
     struct Installability: Codable, Sendable, Hashable { let status: String; let reasonCode: String?; let reason: String? }
 }
 
@@ -446,6 +462,21 @@ actor GreenfieldClient {
         return "\(scheme)://\(host)\(baseURL.port.map { ":\($0)" } ?? "")"
     }
 
+    /// A payload media URL made playable: absolute HTTPS as sent, or a
+    /// relative `/v1/…` path resolved against this client's HTTPS origin.
+    /// Anything else (plain HTTP, another host smuggled in a relative URL,
+    /// credentials, traversal) is nil. See `GreenfieldMediaURLResolver`.
+    func resolvedMediaURL(_ url: URL?) -> URL? {
+        GreenfieldMediaURLResolver.resolve(url, baseURL: baseURL)
+    }
+
+    /// The same resolution as a value, so a page of payloads is resolved
+    /// in one pass instead of an actor hop per URL.
+    func mediaURLResolver() -> @Sendable (URL?) -> URL? {
+        let baseURL = baseURL
+        return { GreenfieldMediaURLResolver.resolve($0, baseURL: baseURL) }
+    }
+
     init(baseURL: URL?, transport: URLSession = .shared) {
         self.keychain = KeychainStore(namespace: baseURL?.absoluteString ?? "unconfigured")
         self.offlineAccountKeychain = KeychainStore(namespace: (baseURL?.absoluteString ?? "unconfigured") + "|offline-account")
@@ -509,6 +540,17 @@ actor GreenfieldClient {
 
     private func requireCurrent(_ binding: AccountBinding?) throws {
         if let binding, !isCurrent(binding) { throw APIError.accountChanged }
+    }
+
+    /// The binding for work prepared under `expectedAccountID`, or nil
+    /// when the work names no account. Throws, before any request is
+    /// built, when a different account (or none) is signed in now, so
+    /// work queued under one account can never adopt the next session
+    /// just because it reached the network after a switch.
+    func accountBinding(expectedAccountID: String?) throws -> AccountBinding? {
+        guard let expectedAccountID, !expectedAccountID.isEmpty else { return nil }
+        guard accountID == expectedAccountID else { throw APIError.accountChanged }
+        return AccountBinding(accountID: expectedAccountID, epoch: epoch)
     }
 
     /// Background check after `cachedRestore()`, and the network-only refresh
@@ -1091,13 +1133,30 @@ actor GreenfieldClient {
     /// error still throws — the write is never silently re-issued
     /// under the primary's name.
     func authenticatedJSON(_ method: String, path: String, body: JSONValue? = nil, actingActorId explicitActorId: String?) async throws -> JSONValue {
-        let target = explicitActorId ?? actingActorId
+        try await authenticatedJSON(
+            method, path: path, body: body,
+            boundActingActorId: explicitActorId ?? actingActorId
+        )
+    }
+
+    /// Acting-as write whose identity is already decided: a non-nil
+    /// `boundActorId` is the `X-Acting-Actor`, and nil means the
+    /// account's primary actor explicitly — never the client's current
+    /// acting actor. The overload above cannot express that (its nil
+    /// falls back to the current context), which is how a primary post
+    /// queued offline could go out under a company or page the person
+    /// switched to before the retry. `expectedAccountID`, when named,
+    /// binds the write to that account and session epoch as well.
+    func authenticatedJSON(_ method: String, path: String, body: JSONValue? = nil, boundActingActorId boundActorId: String?, expectedAccountID: String? = nil) async throws -> JSONValue {
+        let binding = try accountBinding(expectedAccountID: expectedAccountID)
+        let target = (boundActorId?.isEmpty == false) ? boundActorId : nil
         guard let target else {
-            return try await authenticated(method, path: path, body: body)
+            return try await authenticated(method, path: path, body: body, expectedAccount: binding)
         }
         do {
             let value: JSONValue = try await authenticated(
-                method, path: path, body: body, headers: ["X-Acting-Actor": target]
+                method, path: path, body: body, headers: ["X-Acting-Actor": target],
+                expectedAccount: binding
             )
             return value
         } catch {
@@ -1178,8 +1237,12 @@ actor GreenfieldClient {
         var request = try await mediaRequest(for: url)
         if let allowsCellularAccess { request.allowsCellularAccess = allowsCellularAccess }
         let (data, response) = try await transport.data(for: request)
-        guard let http = response as? HTTPURLResponse,
-              (200...299).contains(http.statusCode),
+        guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+        // A blocked or revoked attachment is a refusal, not a broken
+        // response: callers can say it is unavailable rather than
+        // inviting a retry that will never work.
+        if http.statusCode == 403 { throw APIError.rejected(403, "FORBIDDEN") }
+        guard (200...299).contains(http.statusCode),
               data.count <= maximumBytes else { throw APIError.invalidResponse }
         return data
     }
@@ -1187,11 +1250,33 @@ actor GreenfieldClient {
     func downloadMedia(from url: URL) async throws -> URL {
         let request = try await mediaRequest(for: url)
         let (temporaryURL, response) = try await transport.download(for: request)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+        guard let http = response as? HTTPURLResponse else {
+            try? FileManager.default.removeItem(at: temporaryURL)
+            throw APIError.invalidResponse
+        }
+        if http.statusCode == 403 {
+            try? FileManager.default.removeItem(at: temporaryURL)
+            throw APIError.rejected(403, "FORBIDDEN")
+        }
+        guard (200...299).contains(http.statusCode) else {
             try? FileManager.default.removeItem(at: temporaryURL)
             throw APIError.invalidResponse
         }
         return temporaryURL
+    }
+
+    /// The protected attachment routes, built from the configured
+    /// origin rather than trusted from a payload: a chat attachment id
+    /// is all a caller may name, and the variant is one of the three
+    /// the server serves. The bearer rides the media request, never
+    /// the URL.
+    func attachmentURL(id: String, variant: String) -> URL? {
+        guard ["content", "thumbnail", "preview"].contains(variant),
+              id.range(of: "^[A-Za-z0-9_-]{1,128}$", options: .regularExpression) != nil,
+              let baseURL, baseURL.scheme == "https",
+              let url = URL(string: "/v1/attachments/\(id)/\(variant)", relativeTo: baseURL)?.absoluteURL,
+              url.host == baseURL.host else { return nil }
+        return url
     }
 
     func downloadModuleAttachment(_ assetID: String, expectedAccountID: String) async throws -> URL {

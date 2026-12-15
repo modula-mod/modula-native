@@ -134,7 +134,7 @@ struct MolibooGenesisRevealView: View {
             Text("A Moliboo is born")
                 .font(.largeTitle.bold())
             if let genesis = store.genesis {
-                Text("\(genesis.displayCharacterName ?? "Your Moliboo") · \(genesis.displayFamilyLabel)")
+                Text("Your Moliboo · Not named yet · \(genesis.displayFamilyLabel)")
                     .font(.headline)
                     .foregroundStyle(.secondary)
                 Text("Registry ID \(genesis.registryID)")
@@ -158,7 +158,7 @@ struct MolibooGenesisRevealView: View {
             genesisArt(mood: .happy)
             Text("Give your Moliboo a name")
                 .font(.largeTitle.bold())
-            Text("This is the name your companion will answer to. You can change it any time in Studio — changing it never changes who your Moliboo is, and never invalidates its birth certificate.")
+            Text("They were born unnamed — no default name, ever. This first naming is free, and skipping keeps it free for later. A name never changes who your Moliboo is, and never invalidates its birth certificate.")
                 .foregroundStyle(.secondary)
             TextField("", text: $name, prompt: Text("A name for your Moliboo").foregroundStyle(.tertiary))
                 .font(.title2.bold())
@@ -364,7 +364,12 @@ struct MolibooGenesisRevealView: View {
     /// character's art, never a guessed character.
     @ViewBuilder
     private func genesisArt(mood: MascotMood) -> some View {
-        if let key = store.genesis?.characterKey,
+        if let dna = store.genesis?.dna {
+            MolibooGenesisDNAFigure(dna: dna, size: 150, smiling: mood == .happy)
+                .frame(maxWidth: .infinity).frame(height: 180)
+                .accessibilityLabel(store.genesis?.displayName ?? "Your Moliboo")
+                .accessibilityIdentifier("genesis.art")
+        } else if let key = store.genesis?.characterKey,
            let kind = ModulaMascotKind(rawValue: key) {
             MolibooEmptyArt(kind: kind, mood: mood, size: 120, animated: !calm && mood == .happy)
                 .frame(maxWidth: .infinity)
@@ -389,26 +394,5 @@ struct MolibooGenesisRevealView: View {
         .frame(height: 180)
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .accessibilityIdentifier("genesis.art.hatching")
-    }
-}
-
-// MARK: - Hex colour (server DNA palette values, e.g. "#FFD45C")
-
-extension Color {
-    /// Builds a colour from a server-provided "#RRGGBB" string. Falls back
-    /// to a neutral secondary colour when the value is malformed — the
-    /// palette swatch is decorative; the hex string itself is the data.
-    init(genesisHex hex: String) {
-        let cleaned = hex.hasPrefix("#") ? String(hex.dropFirst()) : hex
-        var value: UInt64 = 0
-        guard cleaned.count == 6, Scanner(string: cleaned).scanHexInt64(&value) else {
-            self = .secondary
-            return
-        }
-        self = Color(
-            red: Double((value >> 16) & 0xFF) / 255,
-            green: Double((value >> 8) & 0xFF) / 255,
-            blue: Double(value & 0xFF) / 255
-        )
     }
 }

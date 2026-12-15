@@ -9,21 +9,12 @@ import MediaPlayer
 // MARK: - Wallpaper tone for the edge blur
 
 extension BoardWallpaper {
-    /// The colour the Board's top and bottom edge blur settles into, taken from the wallpaper,
-    /// so the edges look like frosted wallpaper rather than a grey band. Nil means "None"
-    /// (the blur follows light/dark).
-    static func edgeTint(_ name: String) -> Color? {
-        if name == "none" { return nil }
-        if name == "spectral" { return Color(hex: "#1A1033") }
-        if let palette = meshPalette(name) {
-            let colors = palette.colors(dark: true)
-            return colors.indices.contains(4) ? colors[4] : colors.first
-        }
-        if let kind = NatureWallpaperView.Kind(rawValue: name) {
-            let colors = NatureWallpaperView.base(kind, dark: true)
-            return colors.last ?? colors.first
-        }
-        return Color.black
+    /// The colour the Board's top and bottom edge blur settles into, from
+    /// the same resolver that draws the wallpaper — in the scheme and
+    /// canvas actually chosen, never a dark-only guess. Nil for "None"
+    /// and for an unknown stored name, whose blur is the canvas itself.
+    static func edgeTint(_ name: String, context: BoardWallpaperContext) -> Color? {
+        BoardWallpaperPaletteResolver.resolve(name, context: context).edge?.color
     }
 }
 
@@ -138,7 +129,7 @@ struct BoardStickyFace: View {
             .fill(Color.black.opacity(0.1))
             .frame(width: 26, height: 26)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-            Text(text.isEmpty ? "Tap Edit to write a sticky note" : text)
+            Text(text.isEmpty ? "Tap to write a sticky note" : text)
                 .font(.system(size: compact ? 15 : 18, weight: .semibold, design: .rounded))
                 .foregroundStyle(Color.black.opacity(text.isEmpty ? 0.45 : 0.85))
                 .multilineTextAlignment(.leading)
@@ -180,6 +171,13 @@ final class BoardCalendarModel {
         case .notDetermined: access = .unknown
         @unknown default: access = .unknown
         }
+    }
+
+    /// Account change: the next event's title, place and time leave
+    /// memory. Permission is the iPhone's and is re-read, not forgotten.
+    func resetForAccountChange() {
+        next = nil
+        refreshAccess()
     }
 
     /// Only called from the widget's own button, never on Board appear.
@@ -366,6 +364,18 @@ final class BoardMemoriesModel {
     private(set) var caption: String?
     private(set) var heading: String?
     private(set) var loadedDay: String?
+    /// Moved by account change, so a photo request already in flight
+    /// cannot land in memory after the purge.
+    private var generation = 0
+
+    func resetForAccountChange() {
+        generation += 1
+        image = nil
+        caption = nil
+        heading = nil
+        loadedDay = nil
+        refreshAccess()
+    }
 
     init() { refreshAccess() }
 
@@ -387,6 +397,7 @@ final class BoardMemoriesModel {
     /// Fetches once per day: photos within ±3 days of today in earlier years.
     func load(force: Bool = false) async {
         guard access == .granted else { return }
+        let generation = generation
         let day = Date.now.formatted(.iso8601.year().month().day())
         guard force || loadedDay != day else { return }
         let options = PHFetchOptions()
@@ -406,7 +417,8 @@ final class BoardMemoriesModel {
         // before the fetch, so one failed (often iCloud) image
         // request meant "No memories today" for the rest of the day
         // with no retry on reappear.
-        guard let fetched = await Self.requestImage(assets[pick.index], side: 700) else { return }
+        guard let fetched = await Self.requestImage(assets[pick.index], side: 700),
+              generation == self.generation else { return }
         caption = BoardMemories.caption(yearsAgo: pick.yearsAgo)
         heading = BoardMemories.heading(distance: pick.distance)
         image = fetched
@@ -519,6 +531,18 @@ final class BoardNowPlayingModel {
         }
     }
     private var observing = false
+    /// True from an account change until the widget is shown again: the
+    /// playback observers stay registered, and without this a track
+    /// change while signed out would refill the memory the purge emptied.
+    private var suspended = false
+
+    func resetForAccountChange() {
+        suspended = true
+        title = nil
+        artist = nil
+        artwork = nil
+        isPlaying = false
+    }
     private let player = MPMusicPlayerController.systemMusicPlayer
 
     func requestAccess() async {
@@ -530,6 +554,7 @@ final class BoardNowPlayingModel {
     }
 
     func start() {
+        suspended = false
         // Re-read: permission may have changed in Settings while
         // this singleton was alive.
         access = Self.access(for: MPMediaLibrary.authorizationStatus())
@@ -548,6 +573,7 @@ final class BoardNowPlayingModel {
     }
 
     func refresh() {
+        guard !suspended else { return }
         let item = player.nowPlayingItem
         title = item?.title
         artist = item?.artist

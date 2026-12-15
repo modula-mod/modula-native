@@ -5,6 +5,7 @@ struct ModuleEnvironment: Codable, Equatable, Sendable {
     var colorScheme: String
     var theme = "system"
     var darkStyle = "standard"
+    var lightStyle = "standard"
     var oled: Bool
     var accent = ModulaColor.accentHex
     var fontFamily = "system"

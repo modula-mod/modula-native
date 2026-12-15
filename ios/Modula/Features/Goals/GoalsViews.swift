@@ -19,6 +19,9 @@ import SwiftUI
 
 struct GoalsListView: View {
     let client: GreenfieldClient
+    /// The resident, when the host has one: the empty state is
+    /// warmed by this being's own figure, never a stand-in.
+    var companion: MolibooGenesisCompanion?
     /// Routes back to World with this goal's mode suggestion (§6.3).
     /// The host (World) requests the pre-selection through the S3
     /// seam and dismisses this sheet; nil in other hosts, where the
@@ -92,19 +95,39 @@ struct GoalsListView: View {
     /// content — and it only ever renders after a successful load
     /// returned zero goals (see `GoalsListPresentation`).
     private var emptyState: some View {
-        VStack(spacing: ModulaSpacing.sm) {
-            Image(systemName: "target")
-                .font(.largeTitle)
-                .foregroundStyle(.secondary)
+        VStack(spacing: ModulaSpacing.md) {
+            ZStack {
+                Circle().fill(LinearGradient(colors: [Color(red:0.98,green:0.86,blue:0.66), Color(red:0.72,green:0.84,blue:0.68)], startPoint:.top, endPoint:.bottom))
+                    .frame(width: 148, height: 148)
+                Circle().fill(Color.white.opacity(0.55)).frame(width: 108, height: 108).offset(y: 20)
+                if let dna = companion?.dna {
+                    MolibooGenesisDNAFigure(dna: dna, size: 104)
+                        .frame(width: 118, height: 118)
+                } else {
+                    Image(systemName: "target").font(.system(size: 46, weight: .semibold))
+                        .foregroundStyle(Color(red:0.35,green:0.45,blue:0.32))
+                }
+            }
+            .accessibilityHidden(true)
+            if let companion {
+                Text("\(companion.displayName) will keep track with you")
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Text(GoalsListPresentation.emptyMessage(for: filter))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             if GoalsListPresentation.offersCreate(for: filter) {
-                Button("Set a goal") { showCreate = true }
-                    .font(.subheadline.weight(.semibold))
-                    .frame(minHeight: 44)
-                    .accessibilityIdentifier("goals.empty.create")
+                Button { showCreate = true } label: {
+                    Label("Set a goal", systemImage: "plus")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 22)
+                        .frame(minHeight: 48)
+                }
+                .buttonStyle(.modulaPrimary)
+                .accessibilityIdentifier("goals.empty.create")
             }
         }
         .padding(ModulaSpacing.lg)

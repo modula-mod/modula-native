@@ -1,6 +1,303 @@
 import SwiftUI
 import UIKit
 
+// MARK: - Post screen layout policy
+
+/// The one hierarchy a post gets when it is opened. This is deliberately
+/// derived from the payload that is actually present, never from the
+/// declared kind alone: a post labelled "video" with no video attachment
+/// must not open as an empty player, and a poll or quote carried by a
+/// photo post stays in that photo post's story sheet instead of replacing
+/// the picture.
+enum PostDetailVariant: Equatable, Sendable {
+    case photo, gallery, video, article, poll, quote, audio, document, link, module, text
+
+    var isMediaHero: Bool {
+        self == .photo || self == .gallery || self == .video
+    }
+
+    /// Quiet section label for the variants whose content needs naming.
+    /// Photos, plain writing and articles name themselves; a second
+    /// "Article" or "Post" label above them would be chrome, not design.
+    var eyebrow: (title: String, symbol: String)? {
+        switch self {
+        case .poll: ("Poll", "chart.bar.fill")
+        case .quote: ("Quote", "quote.bubble.fill")
+        case .audio: ("Audio", "waveform")
+        case .document: ("File", "doc.fill")
+        case .link: ("Link", "link")
+        case .module: ("Module", "shippingbox.fill")
+        case .photo, .gallery, .video, .article, .text: nil
+        }
+    }
+}
+
+struct PostDetailVisibilityLabel: Equatable, Sendable {
+    let title: String
+    let symbol: String
+}
+
+/// Pure post-screen decisions, pinned by tests without a device.
+enum PostDetailLayoutPolicy {
+    /// Hero kinds are the pages the media stage can really show;
+    /// attachment kinds are everything the canonical renderer carries.
+    static func variant(
+        heroKinds: [AttachmentKind],
+        attachmentKinds: [AttachmentKind],
+        hasArticle: Bool,
+        hasPoll: Bool,
+        hasQuote: Bool,
+        hasLink: Bool,
+        hasModule: Bool
+    ) -> PostDetailVariant {
+        if heroKinds.count > 1 { return .gallery }
+        if let hero = heroKinds.first {
+            return hero == .video ? .video : .photo
+        }
+        if hasArticle { return .article }
+        if attachmentKinds.first == .audio { return .audio }
+        if let first = attachmentKinds.first, first == .pdf || first == .document || first == .unknown {
+            return .document
+        }
+        if hasPoll { return .poll }
+        if hasQuote { return .quote }
+        if hasLink { return .link }
+        if hasModule { return .module }
+        return .text
+    }
+
+    // Opened media is sized by PostMediaAspectPolicy alone: exact
+    // aspect for conventional media, whole tall/wide/unknown media,
+    // side-by-side carousels. No detail clamp re-crops it here.
+
+    /// The story sheet laps a still picture, never a player: a video's
+    /// progress and controls live at its bottom edge, and an unavailable
+    /// stage has nothing to lap. A wide landscape is already short, with
+    /// the floating bar over its top, so the sheet starts under it
+    /// instead of taking another 28 points of the picture.
+    static func sheetOverlap(
+        variant: PostDetailVariant,
+        isMissingMedia: Bool,
+        containsVideo: Bool = false,
+        aspectRatio: CGFloat? = nil
+    ) -> CGFloat {
+        guard variant.isMediaHero, variant != .video, !containsVideo, !isMissingMedia else { return 0 }
+        if let aspectRatio, aspectRatio >= 1.4 { return 0 }
+        return 28
+    }
+
+    /// Full screen belongs to the page on show, not to the variant: a
+    /// gallery page that is a ready video gets the same door a lone
+    /// video does, and a video that is still processing or has nothing
+    /// to play gets no door to an empty player.
+    static func showsVideoExpand(current: ModulaAttachment?) -> Bool {
+        guard let current else { return false }
+        return current.kind == .video
+            && current.resolvedRemoteState == .ready
+            && !current.isMissingMedia
+    }
+
+    /// Page dots are real buttons, so they keep a real target: the full
+    /// 44 points while eight of them fit, and 36 for the nine or ten a
+    /// hero can hold, which is the widest that still fits a small phone.
+    static func pageDotTargetWidth(count: Int) -> CGFloat {
+        count <= 8 ? 44 : 36
+    }
+
+    /// Only an established audience is named. Unknown stays unknown,
+    /// exactly as the sharing gate treats it.
+    static func visibilityLabel(_ visibility: PostVisibility) -> PostDetailVisibilityLabel? {
+        switch visibility {
+        case .public: PostDetailVisibilityLabel(title: "Public", symbol: "globe")
+        case .followers: PostDetailVisibilityLabel(title: "Followers", symbol: "person.2.fill")
+        case .private: PostDetailVisibilityLabel(title: "Private", symbol: "lock.fill")
+        case .unknown: nil
+        }
+    }
+
+    /// Short writing is the picture on a text post, so it is set large;
+    /// anything longer returns to reading size before it becomes a wall.
+    static func usesDisplayText(characterCount: Int) -> Bool {
+        characterCount > 0 && characterCount <= 180
+    }
+
+    /// The compact identity in the bar appears only once the post itself
+    /// has left, so the author is never named twice on one screen.
+    static func compactTitleVisible(headerMaxY: CGFloat, topClearance: CGFloat) -> Bool {
+        topClearance > 0 && headerMaxY <= topClearance + 4
+    }
+
+    /// True while the floating bar is actually over the hero, which is
+    /// the only time it takes the dark scheme and the hero's top scrim.
+    static func heroUnderChrome(frame: CGRect, topClearance: CGFloat) -> Bool {
+        topClearance > 0 && frame.minY < topClearance && frame.maxY > topClearance * 0.45
+    }
+}
+
+/// One piece of an opened post, in the order the sheet renders it.
+/// The sheet draws exactly these slots, so a piece that is in the plan
+/// is on screen and a piece that is not is a test failure, not a
+/// branch somebody forgot.
+enum PostDetailContentSlot: Equatable, Sendable, Identifiable {
+    case article
+    case text
+    /// Shown community note, poll and quote, as one `PostExtras`.
+    case extras
+    case translation
+    case featuredAudio(ModulaAttachment)
+    /// Every canonical block the hero did not claim, through the
+    /// canonical renderer.
+    case sheetBlocks
+    case module(SocialPostModule)
+
+    var id: String {
+        switch self {
+        case .article: "article"
+        case .text: "text"
+        case .extras: "extras"
+        case .translation: "translation"
+        case .featuredAudio(let attachment): "audio:\(attachment.id)"
+        case .sheetBlocks: "blocks"
+        case .module(let module): "module:\(module.id)"
+        }
+    }
+}
+
+/// What an opened post renders, decided once for every variant.
+///
+/// The first version of this screen decided content per variant, and
+/// the variants quietly disagreed: a shown community note vanished
+/// when a captioned photo had no poll or quote, an article dropped
+/// the PDF it carried, a picture dropped its audio and files, and a
+/// lone audio post lost its place and module (PR 758 review). So the
+/// variant now only chooses the hierarchy. Completeness lives here:
+///
+/// - the hero claims its pages by attachment, once each, and every
+///   canonical block it did not claim stays in the sheet, including
+///   media past the hero's ten pages and media behind a file;
+/// - `PostExtras` is one slot in every plan, and the text renders
+///   without its own copy, so the note, poll and quote appear exactly
+///   once whether or not there is writing;
+/// - the module and the place have one owner each, stripped from the
+///   canonical context so the renderer cannot chip them a second
+///   time, and the audio title stays in the player that names it
+///   instead of returning as a duplicate chip.
+struct PostDetailContentPlan: Equatable, Sendable {
+    let heroAttachmentIDs: [AttachmentID]
+    let slots: [PostDetailContentSlot]
+    /// The canonical post the sheet renderer draws: unclaimed blocks
+    /// only, with the module, place and audio title removed above.
+    let sheetPost: ModulaPost
+    /// The place, for the context line's real search.
+    let location: String?
+
+    var sheetBlocks: [PostContentBlock] { sheetPost.content }
+
+    static func resolve(
+        post: ModulaPost,
+        heroPages: [ModulaAttachment],
+        variant: PostDetailVariant,
+        hasArticle: Bool,
+        hasText: Bool
+    ) -> Self {
+        let hero = variant.isMediaHero ? heroPages : []
+        // Claim by occurrence, not by set membership: a payload that
+        // somehow repeats an attachment id still renders the copy the
+        // hero did not take.
+        var unclaimed = Dictionary(grouping: hero, by: \.id).mapValues { $0.count }
+        func claimHero(_ id: AttachmentID) -> Bool {
+            guard let count = unclaimed[id], count > 0 else { return false }
+            unclaimed[id] = count - 1
+            return true
+        }
+
+        var blocks: [PostContentBlock] = []
+        for block in post.content {
+            switch block {
+            case .image(let value):
+                if !claimHero(value.attachment.id) { blocks.append(block) }
+            case .video(let value):
+                if !claimHero(value.attachment.id) { blocks.append(block) }
+            case .imageGallery(let value):
+                let remaining = value.attachments.filter { !claimHero($0.id) }
+                // The canonical gallery shows ten, so a longer
+                // remainder becomes galleries it can really draw
+                // instead of one that silently stops at ten.
+                var start = 0
+                while start < remaining.count {
+                    let chunk = Array(remaining[start..<min(start + 10, remaining.count)])
+                    if chunk.count == 1 {
+                        blocks.append(.image(.init(attachment: chunk[0])))
+                    } else {
+                        blocks.append(.imageGallery(.init(attachments: chunk)))
+                    }
+                    start += 10
+                }
+            case .pdf, .document, .audio, .link:
+                blocks.append(block)
+            }
+        }
+
+        // A lone ready audio attachment keeps the music player. One
+        // that is still processing stays a canonical block, because
+        // that renderer is the one that says so honestly.
+        var featuredAudio: ModulaAttachment?
+        if hero.isEmpty, variant != .article, post.content.count == 1,
+           case .audio(let value)? = post.content.first,
+           value.attachment.resolvedRemoteState == .ready {
+            featuredAudio = value.attachment
+            blocks = []
+        }
+
+        var sheetContext = post.context
+        sheetContext.module = nil
+        sheetContext.location = nil
+        sheetContext.audioTitle = nil
+        let sheetPost = ModulaPost(
+            id: post.id,
+            author: post.author,
+            createdAt: post.createdAt,
+            editedAt: post.editedAt,
+            body: post.body,
+            content: blocks,
+            context: sheetContext,
+            engagement: post.engagement)
+
+        // An article post's writing is the article, as it always was;
+        // a picture's caption is still its own text, with the article
+        // card under it.
+        let showsText = hasText && variant != .article
+        var slots: [PostDetailContentSlot] = []
+        if hasArticle, variant == .article { slots.append(.article) }
+        if showsText { slots.append(.text) }
+        slots.append(.extras)
+        // Translation follows the writing the payload carries, not
+        // the text slot: an article card owns the visible writing,
+        // but the post text beside it (the fallback body of an
+        // article with no article object, or a caption) is still
+        // real, translatable writing, and main rendered the block
+        // after the article card. Gating this on showsText left the
+        // menu offering Translate with no view to appear (PR 758
+        // re-review). An article published the normal way carries
+        // no post text, so it gets no slot and no menu row. The
+        // block itself renders nothing until translation is asked
+        // for, so the article is never drawn twice.
+        if hasText { slots.append(.translation) }
+        if hasArticle, variant != .article { slots.append(.article) }
+        if let featuredAudio { slots.append(.featuredAudio(featuredAudio)) }
+        if !blocks.isEmpty || sheetContext.collection != nil || sheetContext.topic != nil {
+            slots.append(.sheetBlocks)
+        }
+        if let module = post.context.module { slots.append(.module(module)) }
+
+        return Self(
+            heroAttachmentIDs: hero.map(\.id),
+            slots: slots,
+            sheetPost: sheetPost,
+            location: post.context.location)
+    }
+}
+
 struct PostDetailView: View {
     let postID: String
     var section: PostSection = .root
@@ -20,10 +317,24 @@ struct PostDetailView: View {
     @State private var showsGiftSheet = false
     @State private var editText = ""
     @State private var moreFrame: CGRect = .zero
+    /// The post has scrolled away, so the bar carries the identity.
+    @State private var compactTitleVisible = false
+    /// The floating bar is over the media hero right now.
+    @State private var heroUnderChrome = false
 
-    private var isOwn: Bool {
-        guard let handle = post?.author?.handle, let own = app.auth.account?.primaryHandle else { return false }
-        return handle.caseInsensitiveCompare(own) == .orderedSame
+    /// Status bar / Dynamic Island plus the system bar the hero floats
+    /// under. The same window measurement Profile's full-bleed cover
+    /// uses, because this screen ignores the top safe area too.
+    private var topClearance: CGFloat {
+        ProfileFullBleedMetrics.windowSafeAreaTop + 52
+    }
+
+    /// The same resolved ownership as every card: a managed post
+    /// opened from the feed keeps no stranger row and no gift row,
+    /// and only the primary -- the one standing the edit route
+    /// accepts -- reaches the editor.
+    private var ownership: PostOwnership {
+        post.map { app.postOwnership(for: $0) } ?? .other
     }
 
     var body: some View {
@@ -50,7 +361,7 @@ struct PostDetailView: View {
         .sheet(isPresented: $showsShareSheet) {
             Group {
                 // Shared-sheet step 5.
-                ModulaSheet(sizing: .form) {
+                ModulaSheet(sizing: .content()) {
                     if let post {
                         PostShareSheet(post: post) {
                             showsShareSheet = false
@@ -61,7 +372,7 @@ struct PostDetailView: View {
             .modulaSheetStyle()
         }
         .fullScreenCover(item: $attachmentViewerItem) { item in
-            AttachmentViewerRouter(attachment: item, imageGallery: postImageGallery, caption: post?.text.map(ModulaRichText.plainText)) { attachmentViewerItem = nil }
+            AttachmentViewerRouter(attachment: item, imageGallery: postImageGallery, caption: post?.text.map(ModulaRichText.plainText), shareGate: .post(postID)) { attachmentViewerItem = nil }
         }
         .confirmationDialog("Delete this post?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete Post", role: .destructive) {
@@ -84,6 +395,15 @@ struct PostDetailView: View {
             .filter { $0.kind == .image || $0.kind == .video }
     }
 
+    /// The opened post, not a feed card under a header slab. The system
+    /// bar stays (its glass back button, the post menu and swipe-back are
+    /// the system's own) with its material hidden, and the page ignores
+    /// the top safe area so a picture really starts at the physical top
+    /// edge and the controls float over it. Writing variants take the
+    /// same clearance as padding instead, so nothing ever sits under the
+    /// bar. The top scroll edge is hidden for the same reason Profile
+    /// hides it: a soft blur band over the hero would be the old slab in
+    /// a new coat.
     @ViewBuilder
     private var rootDestination: some View {
         Group {
@@ -98,25 +418,42 @@ struct PostDetailView: View {
                         header: AnyView(
                             VStack(alignment: .leading, spacing: 14) {
                                 detailChrome(resolved)
-                                    .modulaAppear()
+                                    // The post itself, not the gift row
+                                    // and assistant under it: the compact
+                                    // identity arrives when the identity
+                                    // in the sheet has really left. Bool
+                                    // output only, never per scroll frame.
+                                    .onGeometryChange(for: Bool.self) { [topClearance] proxy in
+                                        PostDetailLayoutPolicy.compactTitleVisible(
+                                            headerMaxY: proxy.frame(in: .global).maxY,
+                                            topClearance: topClearance)
+                                    } action: { compactTitleVisible = $0 }
                                 engagementSummary(resolved)
-                                    .modulaAppear(delay: 0.08)
                                 giftRow(resolved)
-                                    .modulaAppear(delay: 0.12)
                                 InFeedAssistantSection(post: resolved)
-                                    .modulaAppear(delay: 0.16)
-                                Divider().opacity(0.45)
                             }
                         ),
+                        commentCount: resolved.replyCount,
+                        postAuthorID: resolved.author?.id,
                         focusComposerRequest: focusComposerRequest
                     )
                 }
         }
         // Skeleton → post crossfades instead of snapping.
         .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: post == nil)
-        .modulaSoftScrollEdge()
+        .ignoresSafeArea(.container, edges: .top)
+        .modulaCustomScrollEdge(.top)
+        .modulaImmersiveSystemNavigation()
         .navigationTitle(navigationTitle)
-        .toolbar { toolbarContent }
+        .toolbar { rootToolbarContent }
+        // Over the hero the bar is dark-scheme glass on the hero's own
+        // top scrim, readable on a white picture and a black one; the
+        // moment the hero leaves, the app's scheme is back.
+        .toolbarColorScheme(heroUnderChrome ? .dark : nil, for: .navigationBar)
+        .onChange(of: postID) { _, _ in
+            compactTitleVisible = false
+            heroUnderChrome = false
+        }
     }
 
     private var commentsDestination: some View {
@@ -128,7 +465,7 @@ struct PostDetailView: View {
 
     @ViewBuilder
     private var editDestination: some View {
-        if app.postActions.capabilities.editOwnPost, let post, isOwn {
+        if app.postActions.capabilities.editOwnPost, let post, ownership.canEditOrDelete {
             PostEditView(post: post, text: $editText) {
                 Task {
                     if let updated = await app.postActions.editPost(post, text: editText) {
@@ -157,13 +494,15 @@ struct PostDetailView: View {
         return "Post"
     }
 
-    /// Same shell as the Home feed (ImmersivePostCard): reaction dock + emoji/colours, repost,
-    /// bookmark, share, double-tap to like and the "…" menu. Comments live inline below, so the
-    /// comment button is dropped and any comment intent focuses the inline composer.
+    /// The shared post shell in its detail presentation: the same
+    /// reaction picker, media pipeline, double-tap, long-press menu and
+    /// sharing gate as the feed, laid out as a screen instead of a card.
+    /// Comments live inline below, so a comment intent focuses the
+    /// inline composer.
     private func detailChrome(_ post: SocialPost) -> some View {
         ImmersivePostCard(
             post: post,
-            isOwnPost: isOwn,
+            ownership: ownership,
             onOpenPost: {},
             onOpenAuthor: { openAuthor(post) },
             onLike: {
@@ -194,10 +533,16 @@ struct PostDetailView: View {
                 HapticEngine.shared.play(.navigation)
             },
             showsCommentAffordances: false,
-            style: .detail
+            style: .detail,
+            detailTopClearance: topClearance,
+            onDetailHeroUnderChrome: { heroUnderChrome = $0 }
         )
-        // Flush, full-width: bleed past the list's content inset with no gutter.
+        // Flush, full-width: bleed past the conversation's content inset
+        // and its 16 pt top padding, so the hero meets the physical top
+        // edge and the story sheet meets both side edges. The sheet puts
+        // the inset back for everything a person reads.
         .padding(.horizontal, -ModulaLayout.contentInset)
+        .padding(.top, -16)
     }
 
     private func focusComposer() {
@@ -205,59 +550,36 @@ struct PostDetailView: View {
         focusComposerRequest += 1
     }
 
-    /// The action bar already shows like/repost counts, so this is one quiet link to the
-    /// lists instead of a second row of the same numbers.
+    /// Quotes are the one real destination the action dock does not
+    /// already carry: the dock's reaction summary opens the breakdown
+    /// (the server returns counts by type, `reactionsSummary`), and no
+    /// likes or shares people list exists (`likesList` / `sharesList`
+    /// are false), so a second "See reactions" line under the dock was
+    /// the same door drawn twice. Find 210a: the quote count is the
+    /// stored counter; the list itself may honestly show fewer (quotes
+    /// this viewer cannot read) and says so there.
     @ViewBuilder
     private func engagementSummary(_ post: SocialPost) -> some View {
-        let reactions = max(post.reactionCount, post.likeCount)
-        // Reactions and (find 210a) Quotes are the real destinations: the server returns
-        // reaction counts by type (`reactionsSummary`), but no likes or shares
-        // people list (`likesList` / `sharesList` are false), so a "See who liked
-        // this" / "See who reposted this" link has no destination at all
-        // (F-D3: the placeholder people-list screen was removed, along with
-        // the .likes / .shares sections). Mirrors the gating in PostMenuExecutor /
-        // ImmersivePostCard.openReactors.
-        if reactions > 0 || post.quoteCount > 0 {
-        HStack(spacing: ModulaSpacing.md) {
-        if reactions > 0 {
-            Button {
-                app.navigation.open(.post(postID, .reactions))
-                HapticEngine.shared.play(.navigation)
-            } label: {
-                HStack(spacing: ModulaSpacing.xxs) {
-                    Text("See reactions")
-                    Image(systemName: "chevron.right").font(.caption2.weight(.bold))
-                }
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .frame(minHeight: 32)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(post.voiceOverSummary)
-        }
-        // Find 210a: the quote count is a real destination now. The count is
-        // the stored counter; the list itself may honestly show fewer
-        // (quotes this viewer cannot read) and says so there.
         if post.quoteCount > 0 {
             Button {
                 app.navigation.open(.post(postID, .quotes))
                 HapticEngine.shared.play(.navigation)
             } label: {
-                HStack(spacing: ModulaSpacing.xxs) {
-                    Image(systemName: "quote.bubble").font(.caption2.weight(.bold))
+                HStack(spacing: ModulaSpacing.xs) {
+                    Image(systemName: "quote.bubble").font(.caption.weight(.bold))
                     Text(PostQuotesLogic.countLabel(post.quoteCount))
                     Image(systemName: "chevron.right").font(.caption2.weight(.bold))
+                        .foregroundStyle(.secondary)
                 }
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .frame(minHeight: 32)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .contentShape(Capsule())
+                .modulaGlass(in: Capsule(), interactive: true)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("post.quotes.count")
             .accessibilityHint("Opens the posts that quoted this one")
-        }
-        }
-        .padding(.top, ModulaSpacing.hairline)
         }
     }
 
@@ -269,30 +591,76 @@ struct PostDetailView: View {
         } actions: {
             Button("Retry") { Task { await load() } }
         }
-        .padding(.top, 40)
+        .padding(.top, topClearance)
         .accessibilityIdentifier("post.unavailable")
     }
 
+    /// The variant is not known yet, so the skeleton promises only what
+    /// every post has: an identity, writing and the action dock. It
+    /// never guesses a picture that may not exist.
     private var skeleton: some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-            HStack(spacing: 10) {
-                Circle().fill(Color.primary.opacity(0.08)).frame(width: 36, height: 36)
-                VStack(alignment: .leading, spacing: 6) {
-                    Capsule().fill(Color.primary.opacity(0.08)).frame(width: 120, height: 12)
-                    Capsule().fill(Color.primary.opacity(0.06)).frame(width: 80, height: 10)
+        VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+            HStack(spacing: 12) {
+                Circle().fill(Color.primary.opacity(0.08)).frame(width: 46, height: 46)
+                VStack(alignment: .leading, spacing: 7) {
+                    Capsule().fill(Color.primary.opacity(0.08)).frame(width: 132, height: 13)
+                    Capsule().fill(Color.primary.opacity(0.06)).frame(width: 92, height: 10)
                 }
             }
-            RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.06)).frame(height: 72)
-            RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.05)).frame(height: 200)
-            HStack {
-                Capsule().fill(Color.primary.opacity(0.06)).frame(width: 44, height: 14)
-                Capsule().fill(Color.primary.opacity(0.06)).frame(width: 44, height: 14)
-                Capsule().fill(Color.primary.opacity(0.06)).frame(width: 44, height: 14)
+            VStack(alignment: .leading, spacing: 9) {
+                Capsule().fill(Color.primary.opacity(0.07)).frame(maxWidth: .infinity).frame(height: 14)
+                Capsule().fill(Color.primary.opacity(0.06)).frame(maxWidth: .infinity).frame(height: 14)
+                Capsule().fill(Color.primary.opacity(0.05)).frame(width: 180, height: 14)
             }
+            Capsule().fill(Color.primary.opacity(0.05)).frame(maxWidth: .infinity).frame(height: 56)
+            HStack(spacing: 10) {
+                Capsule().fill(Color.primary.opacity(0.06)).frame(width: 96, height: 12)
+                Spacer()
+                Capsule().fill(Color.primary.opacity(0.05)).frame(width: 64, height: 12)
+            }
+            Spacer(minLength: 0)
         }
         .redacted(reason: .placeholder)
-        .padding(.top, ModulaSpacing.sm)
+        .padding(.horizontal, ModulaLayout.contentInset)
+        .padding(.top, topClearance + ModulaSpacing.md)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .accessibilityIdentifier("post.skeleton")
+        .accessibilityLabel("Loading post")
+    }
+
+    @ToolbarContentBuilder
+    private var rootToolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            if compactTitleVisible, let post, let author = post.author {
+                Button {
+                    openAuthor(post)
+                } label: {
+                    HStack(spacing: 7) {
+                        ModulaAvatar(initials: author.initials, url: author.avatarURL, size: 26, name: author.displayName)
+                        Text(author.displayName)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                    }
+                    .padding(.leading, 5)
+                    .padding(.trailing, 12)
+                    .frame(minHeight: 38)
+                    .contentShape(Capsule())
+                    .modulaGlass(in: Capsule(), interactive: true)
+                }
+                .buttonStyle(.plain)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 6)))
+                .accessibilityLabel("\(author.displayName), post")
+                .accessibilityHint("Opens this identity")
+                .accessibilityIdentifier("post.detail.compactIdentity")
+            } else {
+                // No title over the post itself: the identity is in the
+                // story sheet, and a centred name would be the old slab
+                // reduced to a label. The navigation title still exists
+                // for the back-button menu and VoiceOver.
+                Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+            }
+        }
+        toolbarContent
     }
 
     @ToolbarContentBuilder
@@ -314,7 +682,7 @@ struct PostDetailView: View {
     private func menuRequest(for post: SocialPost, anchor: CGRect) -> PostMenuRequest {
         PostMenuRequest(
             post: post,
-            isOwn: isOwn,
+            ownership: ownership,
             anchor: anchor == .zero ? moreFrame : anchor,
             hooks: PostMenuHooks(
                 onSave: { Task { await app.postActions.toggleSave(post) } },
@@ -367,7 +735,7 @@ struct PostDetailView: View {
     /// server when the gift is sent.
     @ViewBuilder
     private func giftRow(_ post: SocialPost) -> some View {
-        if !isOwn, app.auth.isSignedIn, giftsLive, let author = post.author {
+        if ownership == .other, app.auth.isSignedIn, giftsLive, let author = post.author {
             Button {
                 showsGiftSheet = true
                 HapticEngine.shared.play(.selection)
@@ -381,7 +749,10 @@ struct PostDetailView: View {
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(.secondary)
                 }
-                .padding(.vertical, 6)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 52)
+                .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("post.gift")
@@ -428,8 +799,8 @@ struct PostDetailView: View {
             app.navigation.presented = .collectionPicker(postID: post.id)
             HapticEngine.shared.play(.contextOpen)
         case "copy-link":
-            UIPasteboard.general.string = post.shareURL.absoluteString
-            HapticEngine.shared.play(.lightImpact)
+            // Server copy first; a cached public visibility is not proof.
+            PostSharing.copyLink(post, app: app)
         case "share":
             app.navigation.presented = .universalShare(.post(
                 id: post.id,
@@ -462,70 +833,17 @@ struct PostDetailView: View {
     }
 }
 
+/// Post detail shares through the one sharing sheet, like everywhere
+/// else. The bespoke copy/system list that lived here is gone.
 struct PostShareSheet: View {
     let post: SocialPost
     var onDismiss: () -> Void
-    @Environment(AppEnvironment.self) private var app
 
     var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-                    if let author = post.author {
-                        Text(author.displayName)
-                            .font(.headline.weight(.semibold))
-                    }
-                    if let text = post.text, !text.isEmpty {
-                        Text(ModulaRichText.attributed(text, revealSpoilers: false))
-                            .font(.body)
-                            .lineLimit(4)
-                    }
-                    Text(post.shareURL.absoluteString)
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
-
-                Button {
-                    UIPasteboard.general.string = post.shareURL.absoluteString
-                    HapticEngine.shared.play(.lightImpact)
-                } label: {
-                    Label("Copy Link", systemImage: "doc.on.doc")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .frame(minHeight: 48)
-                        .padding(.horizontal, 14)
-                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
-                }
-                .buttonStyle(.plain)
-
-                ShareLink(item: PostSharing.shareText(for: post)) {
-                    Label("Share", systemImage: "square.and.arrow.up")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .frame(minHeight: 48)
-                        .padding(.horizontal, 14)
-                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
-                }
-                .simultaneousGesture(TapGesture().onEnded {
-                    Task { await app.postActions.recordShare(post) }
-                    HapticEngine.shared.play(.lightImpact)
-                })
-
-                Spacer()
-            }
-            .padding(20)
-            .modulaSoftScrollEdge()
-            .navigationTitle("Share Post")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done", action: onDismiss)
-                }
-            }
-        }
-        .accessibilityIdentifier("post.share.sheet")
+        ModulaShareSheet(payload: .post(
+            id: post.id, authorName: post.author?.displayName,
+            excerpt: post.text, hasMedia: !post.media.isEmpty))
+            .accessibilityIdentifier("post.share.sheet")
     }
 }
 

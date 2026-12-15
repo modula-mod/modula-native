@@ -20,9 +20,29 @@ final class ModulaVideoPlaybackController {
     var autoplayAllowed = true
     /// Full-screen viewer: reopen long videos where you left off (this device; last 40 videos).
     var resumesPosition = false
+    /// What happens at the end of the item. Pause is the shared default
+    /// (feed, stories, viewers); Reels asks for `.loop` unless auto-scroll
+    /// is on, in which case the page owns the end and moves on.
+    enum EndBehavior: Sendable { case pause, loop }
+    var endBehavior: EndBehavior = .pause
+    /// The sanitised reason the current item failed, when it did. Domain
+    /// and code only — never a URL or anything from the error's userInfo.
+    private(set) var failure: ModulaVideoFailure?
+    /// The video track's real size once AVFoundation knows it, so a host
+    /// can choose fill vs fit even when the payload sent no dimensions.
+    private(set) var naturalSize: CGSize?
+    /// Playback intent, kept apart from the visible state: a stalled or
+    /// sheet-suspended video still wants to play, a tapped-to-pause one
+    /// does not, and only the first resumes when the sheet closes.
+    private(set) var wantsPlayback = false
+    private(set) var hasPlaybackIntent = false
+    private var isSuspended = false
     private var timeObserver: Any?
-    /// Item status (a failed load used to leave the player at 0:00 / 0:00 with no feedback).
-    private var statusObservation: NSKeyValueObservation?
+    private var observations: [NSKeyValueObservation] = []
+    private var notificationTokens: [NSObjectProtocol] = []
+    /// Bumped on every attach/release so a late callback from a recycled
+    /// player or a previous item can never write this controller's state.
+    private var attachGeneration = 0
     private(set) var lastURL: URL?
 
     init() {
@@ -37,10 +57,18 @@ final class ModulaVideoPlaybackController {
         return ModulaPreferences.videoStartsMuted
     }
 
-    func attach(url: URL) {
+    /// `durationHint` is the payload's own duration: shown until the item
+    /// reports a real one, so a known length never reads 0:00, and an
+    /// unknown one is never invented.
+    func attach(url: URL, durationHint: TimeInterval? = nil) {
         guard player?.currentItem?.asset as? AVURLAsset == nil ||
-                (player?.currentItem?.asset as? AVURLAsset)?.url != url else { return }
+                (player?.currentItem?.asset as? AVURLAsset)?.url != url else {
+            if duration == 0, let durationHint, durationHint > 0 { duration = durationHint }
+            return
+        }
         release()
+        attachGeneration += 1
+        let generation = attachGeneration
         ModulaSignpost.event("VideoAttach", url.isFileURL ? "file" : "stream")
         // Speed: a pre-rolled item (Reels neighbours) and a recycled AVPlayer from the shared pool, so
         // swiping to the next reel doesn't pay for player + asset setup on the main thread.
@@ -64,33 +92,141 @@ final class ModulaVideoPlaybackController {
         }
         player = next
         lastURL = url
+        if let durationHint, durationHint > 0 { duration = durationHint }
         state = .preparing
-        statusObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
-            guard item.status == .failed else { return }
-            Task { @MainActor in self?.state = .failed }
-        }
+        // Every signal AVFoundation gives, not just a failed status: the
+        // item's own error (discarded before, so a dead stream read as a
+        // blank 0:00 page), time control (playing vs waiting for data),
+        // buffer emptiness, a stall, a failure to reach the end, and the
+        // end itself for looping.
+        observations = [
+            item.observe(\.status, options: [.initial, .new]) { [weak self] _, _ in
+                Task { @MainActor in self?.itemChanged(generation: generation) }
+            },
+            item.observe(\.isPlaybackBufferEmpty, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor in self?.refreshState(generation: generation) }
+            },
+            item.observe(\.isPlaybackLikelyToKeepUp, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor in self?.refreshState(generation: generation) }
+            },
+            item.observe(\.tracks, options: [.initial, .new]) { [weak self] _, _ in
+                Task { @MainActor in self?.itemChanged(generation: generation) }
+            },
+            next.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
+                Task { @MainActor in self?.refreshState(generation: generation) }
+            },
+        ]
+        let centre = NotificationCenter.default
+        notificationTokens = [
+            centre.addObserver(forName: AVPlayerItem.playbackStalledNotification, object: item, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.refreshState(generation: generation) }
+            },
+            centre.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main) { [weak self] note in
+                let error = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+                Task { @MainActor in self?.fail(error, generation: generation) }
+            },
+            centre.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.itemEnded(generation: generation) }
+            },
+        ]
         timeObserver = next.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self, weak next] time in
             guard let self, let next else { return }
             Task { @MainActor in
+                guard generation == self.attachGeneration else { return }
                 let total = next.currentItem?.duration.seconds ?? 0
-                let duration = total.isFinite ? max(0, total) : 0
-                // Only publish real changes: duration is constant once known.
-                if duration != self.duration { self.duration = duration }
+                let reported = total.isFinite ? max(0, total) : 0
+                // A real duration wins; an unreported one never erases the
+                // payload's own length back to 0:00.
+                if reported > 0, reported != self.duration { self.duration = reported }
+                let duration = self.duration
                 let progress = duration > 0 ? min(max(time.seconds / duration, 0), 1) : 0
                 if progress != self.progress { self.progress = progress }
                 if duration > 0, let range = next.currentItem?.loadedTimeRanges.last?.timeRangeValue {
                     let end = min(max((range.start.seconds + range.duration.seconds) / duration, 0), 1)
                     if abs(end - self.buffered) >= 0.02 || (end >= 0.999 && self.buffered < 0.999) { self.buffered = end }
                 }
+                self.refreshState(generation: generation)
             }
         }
     }
 
-    /// Reload the last URL after a failed load (error state "Try again").
-    func retry() {
-        guard let url = lastURL else { return }
+    private func itemChanged(generation: Int) {
+        guard generation == attachGeneration, let item = player?.currentItem else { return }
+        if item.status == .failed {
+            fail(item.error, generation: generation)
+            return
+        }
+        if naturalSize == nil,
+           let track = item.tracks.first(where: { $0.assetTrack?.mediaType == .video })?.assetTrack {
+            let size = track.naturalSize.applying(track.preferredTransform)
+            let resolved = CGSize(width: abs(size.width), height: abs(size.height))
+            if resolved.width > 0, resolved.height > 0 { naturalSize = resolved }
+        }
+        let reported = item.duration.seconds
+        if reported.isFinite, reported > 0 { duration = reported }
+        refreshState(generation: generation)
+    }
+
+    private func fail(_ error: Error?, generation: Int) {
+        guard generation == attachGeneration, player != nil else { return }
+        failure = ModulaVideoFailure(error)
+        wantsPlayback = false
+        isSuspended = false
+        player?.pause()
+        state = .failed
+        ModulaSignpost.event("VideoFailed", failure?.diagnostic ?? "unknown")
+    }
+
+    private func itemEnded(generation: Int) {
+        guard generation == attachGeneration, let player else { return }
+        guard endBehavior == .loop, wantsPlayback, !isSuspended, failure == nil else {
+            // Auto-scroll hosts move on from their own end observer; every
+            // other surface simply stops, honestly paused at the end.
+            if endBehavior == .pause { wantsPlayback = false }
+            refreshState(generation: generation)
+            return
+        }
+        player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+            Task { @MainActor in
+                guard let self, finished, generation == self.attachGeneration,
+                      self.wantsPlayback, !self.isSuspended else { return }
+                self.progress = 0
+                self.player?.play()
+                self.player?.rate = self.rate
+                self.refreshState(generation: generation)
+            }
+        }
+    }
+
+    private func refreshState(generation: Int) {
+        guard generation == attachGeneration else { return }
+        guard let player else { state = .idle; return }
+        if isScrubbing { return }
+        let item = player.currentItem
+        let next = MediaPlaybackState.resolve(
+            hasPlayer: true,
+            failed: failure != nil || item?.status == .failed,
+            itemReady: item?.status == .readyToPlay,
+            wantsPlayback: wantsPlayback,
+            isSuspended: isSuspended,
+            hasPlaybackIntent: hasPlaybackIntent,
+            timeControlPlaying: player.timeControlStatus == .playing,
+            waitingForData: player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+                || item?.isPlaybackBufferEmpty == true
+        )
+        if next != state { state = next }
+    }
+
+    private func refreshState() { refreshState(generation: attachGeneration) }
+
+    /// Reload a URL after a failed load (error state "Try again"). Hosts
+    /// that can re-read the server first (Reels) pass the fresh URL, so a
+    /// retry is never just the same dead address asked twice.
+    func retry(url freshURL: URL? = nil, durationHint: TimeInterval? = nil) {
+        guard let url = freshURL ?? lastURL else { return }
+        let known = durationHint ?? (duration > 0 ? duration : nil)
         release()
-        attach(url: url)
+        attach(url: url, durationHint: known)
         play()
     }
 
@@ -114,33 +250,59 @@ final class ModulaVideoPlaybackController {
     }
 
     func play() {
-        guard let player else { return }
+        guard let player, failure == nil else { return }
+        wantsPlayback = true
+        hasPlaybackIntent = true
+        isSuspended = false
         applyRememberedPreferencesIfNeeded()
         // Sound on → a `.playback` session so audio survives the silent switch and PiP is possible.
         if !isMuted {
             ModulaPiP.activatePlaybackSession(mixing: false)
             // One sound-on video at a time: starting another pauses the mini player.
             let dock = ModulaVideoDock.shared.controller
-            if dock !== self, dock.state == .playing { dock.pause() }
+            if dock !== self, dock.wantsPlayback { dock.pause() }
         }
         player.play()
         player.rate = rate
-        state = .playing
+        // Not `.playing` yet: only AVFoundation moving frames earns that.
+        refreshState()
     }
 
+    /// A person's pause. Nothing resumes this but the person.
     func pause() {
+        guard player != nil else { return }
+        wantsPlayback = false
+        hasPlaybackIntent = true
+        isSuspended = false
         player?.pause()
-        if state == .playing { state = .paused }
+        refreshState()
+    }
+
+    /// A sheet, the background, or paging away. Intent is kept, so
+    /// `resumeIfWanted()` restarts exactly what was playing — and never
+    /// what the person had paused.
+    func suspend() {
+        guard player != nil, failure == nil else { return }
+        isSuspended = true
+        player?.pause()
+        refreshState()
+    }
+
+    func resumeIfWanted() {
+        guard player != nil else { return }
+        let wanted = wantsPlayback
+        isSuspended = false
+        if wanted { play() } else { refreshState() }
     }
 
     func toggle() {
-        if state == .playing { pause() } else { play() }
+        if wantsPlayback { pause() } else { play() }
     }
 
     func toggleMute() {
         isMuted.toggle()
         player?.isMuted = isMuted
-        if !isMuted, state == .playing { ModulaPiP.activatePlaybackSession(mixing: false) }
+        if !isMuted, wantsPlayback { ModulaPiP.activatePlaybackSession(mixing: false) }
         UserDefaults.standard.set(isMuted, forKey: "modula.video.lastMuted")
     }
 
@@ -149,7 +311,7 @@ final class ModulaVideoPlaybackController {
         guard let player, duration > 0 else { endScrub(); return }
         let clamped = min(max(fraction, 0), 1)
         let target = CMTime(seconds: duration * clamped, preferredTimescale: 600)
-        let wasPlaying = scrubWasPlaying ?? (state == .playing)
+        let wasPlaying = scrubWasPlaying ?? wantsPlayback
         endScrub()
         progress = clamped
         player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
@@ -158,7 +320,7 @@ final class ModulaVideoPlaybackController {
                 // resume playback mid-drag. Only the seek that actually landed restores play.
                 guard let self, finished else { return }
                 self.progress = clamped
-                if wasPlaying { self.player?.play(); self.player?.rate = self.rate; self.state = .playing }
+                if wasPlaying { self.play() } else { self.refreshState() }
             }
         }
     }
@@ -181,7 +343,7 @@ final class ModulaVideoPlaybackController {
     func scrub(to fraction: Double) {
         guard let player, duration > 0 else { return }
         if scrubWasPlaying == nil {
-            scrubWasPlaying = state == .playing
+            scrubWasPlaying = wantsPlayback
             player.pause()
         }
         let clamped = min(max(fraction, 0), 1)
@@ -228,24 +390,27 @@ final class ModulaVideoPlaybackController {
         default: next = 1
         }
         rate = next
-        if state == .playing { player?.rate = next }
+        if wantsPlayback, !isSuspended { player?.rate = next }
         return next
     }
 
     func setRate(_ value: Float) {
         rate = value
         player?.defaultRate = value
-        if state == .playing { player?.rate = value }
+        if wantsPlayback, !isSuspended { player?.rate = value }
     }
 
     func release() {
         if resumesPosition, let url = currentURL {
             ModulaPlaybackPositions.record(currentSeconds, duration: duration, for: url)
         }
+        attachGeneration += 1
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
-        statusObservation?.invalidate()
-        statusObservation = nil
+        observations.forEach { $0.invalidate() }
+        observations = []
+        notificationTokens.forEach { NotificationCenter.default.removeObserver($0) }
+        notificationTokens = []
         // A player showing in Picture in Picture keeps playing after its cell scrolls away;
         // ModulaPiP recycles it once PiP stops.
         if let player {
@@ -265,6 +430,33 @@ final class ModulaVideoPlaybackController {
         scrubWasPlaying = nil
         pendingScrub = nil
         scrubInFlight = false
+        failure = nil
+        naturalSize = nil
+        wantsPlayback = false
+        hasPlaybackIntent = false
+        isSuspended = false
+    }
+}
+
+/// Tap ownership, decided structurally rather than by a guard inside a
+/// handler. A child tap recogniser that does nothing still sits over the
+/// surface and can take the tap from a host's single/double-tap gesture,
+/// so when the host owns taps the player installs no content shape and
+/// no recogniser at all and takes no hits. Controls a host draws as
+/// siblings of the player (the data-saver gate) are outside this view
+/// and keep working; the player's own chrome is host-drawn in that mode.
+private struct ModulaVideoTapOwnership: ViewModifier {
+    let handlesTap: Bool
+    let action: () -> Void
+
+    func body(content: Content) -> some View {
+        if handlesTap {
+            content
+                .contentShape(Rectangle())
+                .onTapGesture(perform: action)
+        } else {
+            content.allowsHitTesting(false)
+        }
     }
 }
 
@@ -279,23 +471,38 @@ struct ModulaVideoPlayer: View {
     /// Round 12 memory: hand the player back to the pool when the cell scrolls away (feed cells that
     /// own their controller); the position is kept in memory so scrolling back carries on.
     var releasesOffscreen = false
+    /// How the layer fits its bounds. Feed and cards keep aspect-fit;
+    /// a full-screen host that knows the real ratio may ask for fill.
+    var gravity: AVLayerVideoGravity = .resizeAspect
+    /// False when the host owns every video gesture (Reels: tap, double
+    /// tap, hold and long press live in one place, so a tap is never
+    /// claimed twice). False installs no tap recogniser and takes no
+    /// hits at all (see `ModulaVideoTapOwnership`), so the host must
+    /// draw its own chrome, as Reels does with `showsChrome: false`.
+    var handlesTap = true
+    /// False when the host draws the poster itself (Reels: poster first,
+    /// blurred backdrop for extreme ratios, never a black camera icon).
+    var showsPoster = true
+    /// Post media: poster fits (never crops) and loads under a v2 key,
+    /// because the v1 disk entry may hold 480 px thumbnail bytes.
+    var preservesPosterAspect = false
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
-            poster
+            if showsPoster { poster }
             if let player = controller.player, isActive, resource.canPlayVideo {
                 // Speed: a bare AVPlayerLayer instead of AVKit's VideoPlayer (no hidden transport
                 // controls, gesture recognisers or Now Playing chrome per feed cell). The layer stays
                 // transparent until the first frame is ready, so the poster shows instead of black.
-                ModulaPlayerLayerView(player: player, autoPiP: !controller.isMuted && controller.state == .playing)
+                ModulaPlayerLayerView(player: player, gravity: gravity, autoPiP: !controller.isMuted && controller.wantsPlayback)
                     .allowsHitTesting(false)
                     .opacity(controller.state == .idle ? 0 : 1)
             }
-            if showsChrome, controller.state == .paused || controller.state == .preparing || !isActive {
-                Image(systemName: controller.state == .playing ? "pause.fill" : "play.fill")
+            if showsChrome, controller.state == .paused || controller.state == .ready || !isActive {
+                Image(systemName: "play.fill")
                     .font(.system(size: 36, weight: .semibold))
                     .foregroundStyle(.white)
                     .padding(18)
@@ -310,14 +517,18 @@ struct ModulaVideoPlayer: View {
                     HStack(spacing: 8) {
                         // Round 12: drag to scrub (live frame + time bubble) instead of a read-only bar.
                         ModulaVideoScrubBar(controller: controller)
-                        Text(timeLabel)
-                            .font(.caption2.monospacedDigit().weight(.semibold))
-                            .foregroundStyle(.white)
+                        // No time at all until a real duration is known.
+                        if controller.duration > 0 {
+                            Text(timeLabel)
+                                .font(.caption2.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(.white)
+                        }
                         Button {
                             controller.toggleMute()
                         } label: {
                             Image(systemName: controller.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                                .frame(width: 36, height: 36)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(.white)
@@ -348,7 +559,7 @@ struct ModulaVideoPlayer: View {
                                 Button("Picture in Picture", systemImage: "pip.enter") { ModulaPiP.shared.start(controller.player) }
                             }
                         } label: {
-                            Image(systemName: "ellipsis").frame(width: 36, height: 36)
+                            Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
                         }
                         .foregroundStyle(.white)
                         .accessibilityLabel("Video options")
@@ -360,17 +571,16 @@ struct ModulaVideoPlayer: View {
                 }
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture {
+        .modifier(ModulaVideoTapOwnership(handlesTap: handlesTap) {
             guard isActive, resource.canPlayVideo else { return }
             controller.toggle()
-            if controller.state == .playing, ModulaPreferences.hapticOnPlay {
+            if controller.wantsPlayback, ModulaPreferences.hapticOnPlay {
                 HapticEngine.shared.play(.lightImpact)
             }
             onToggle?()
-        }
+        })
         .onChange(of: isActive) { _, active in
-            if active { activate() } else { controller.pause() }
+            if active { activate() } else { controller.suspend() }
         }
         .onChange(of: resource.url) { _, _ in
             if isActive { activate() }
@@ -378,21 +588,22 @@ struct ModulaVideoPlayer: View {
         .onChange(of: scenePhase) { _, phase in
             // Leave a sound-on video playing so iOS can start Picture in Picture automatically;
             // ModulaPiP pauses it if PiP didn't start shortly after backgrounding.
-            if phase != .active, !ModulaPiP.shared.keepsAlive(controller.player) { controller.pause() }
+            if phase != .active, !ModulaPiP.shared.keepsAlive(controller.player) { controller.suspend() }
+            if phase == .active, isActive { controller.resumeIfWanted() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .modulaPauseBackgroundVideo)) { _ in
-            if !ModulaPiP.shared.isActive(controller.player) { controller.pause() }
+            if !ModulaPiP.shared.isActive(controller.player) { controller.suspend() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             // Low Power Mode switched on mid-scroll: honour "Pause autoplay in Low Power Mode".
-            if controller.state == .playing,
+            if controller.wantsPlayback,
                !ModulaPreferences.allowsVideoAutoplay(systemReduceMotion: reduceMotion) {
                 controller.pause()
             }
         }
         .onDisappear {
             guard !ModulaPiP.shared.isActive(controller.player) else { return }
-            controller.pause()
+            controller.suspend()
             // Round 12 memory: off-screen feed cells give their player and decoded buffers back.
             if releasesOffscreen, let url = controller.currentURL {
                 ModulaFeedVideoResume.remember(controller.currentSeconds, duration: controller.duration, for: url)
@@ -403,7 +614,7 @@ struct ModulaVideoPlayer: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityAddTraits(.startsMediaSession)
-        .accessibilityAction(named: controller.state == .playing ? "Pause" : "Play") {
+        .accessibilityAction(named: controller.wantsPlayback ? "Pause" : "Play") {
             controller.toggle()
         }
     }
@@ -411,20 +622,29 @@ struct ModulaVideoPlayer: View {
     @ViewBuilder
     private var poster: some View {
         if let fallbackPoster {
-            Image(uiImage: fallbackPoster).resizable().scaledToFill()
+            posterImage(fallbackPoster)
         } else if let posterURL = resource.posterURL ?? (resource.kind == .image ? resource.url : nil) {
-            // Speed: posters are shown on a ~390 pt card — 1600 px decoded 4× the
-            // pixels for no visible gain. 800 px covers @2x with headroom.
-            ModulaRemoteImage(url: posterURL, cacheKey: "media:\(resource.id):poster", maximumPixelSize: 800) { phase in
+            // Speed: posters are shown on a ~390 pt card. 800 px for fill
+            // surfaces; post media decodes the 1,280 px preview it loaded.
+            ModulaRemoteImage(url: posterURL, cacheKey: preservesPosterAspect ? "media:\(resource.id):poster-v2" : "media:\(resource.id):poster", maximumPixelSize: preservesPosterAspect ? 1_280 : 800) { phase in
                 switch phase {
                 case .success(let image):
-                    Image(uiImage: image).resizable().scaledToFill()
+                    posterImage(image)
                 default:
                     posterPlaceholder
                 }
             }
         } else {
             posterPlaceholder
+        }
+    }
+
+    @ViewBuilder
+    private func posterImage(_ image: UIImage) -> some View {
+        if preservesPosterAspect {
+            Image(uiImage: image).resizable().scaledToFit()
+        } else {
+            Image(uiImage: image).resizable().scaledToFill()
         }
     }
 
@@ -438,18 +658,23 @@ struct ModulaVideoPlayer: View {
     private func activate() {
         guard resource.canPlayVideo, let url = resource.url else { return }
         controller.remembersRate = releasesOffscreen
-        controller.attach(url: url)
+        let alreadyAttached = controller.currentURL == url
+        controller.attach(url: url, durationHint: resource.duration)
         if releasesOffscreen, let current = controller.currentURL, let seconds = ModulaFeedVideoResume.take(current) {
             controller.seek(seconds: seconds)
         }
-        if controller.autoplayAllowed {
+        // Returning to a video the person already decided about — a sheet
+        // closed, the app came back, the page paged back — resumes only
+        // what was playing. A tapped pause is never overridden by autoplay.
+        if alreadyAttached, controller.hasPlaybackIntent {
+            controller.resumeIfWanted()
+            return
+        }
+        if controller.autoplayAllowed,
+           ModulaPreferences.allowsVideoAutoplay(systemReduceMotion: reduceMotion) {
             // Reduce Motion, Settings → Battery & Data (Low Power / Data saver / extra
             // motion reduction) decide whether feed video starts on its own.
-            if ModulaPreferences.allowsVideoAutoplay(systemReduceMotion: reduceMotion) {
-                controller.play()
-            } else {
-                controller.pause()
-            }
+            controller.play()
         }
     }
 
@@ -938,7 +1163,7 @@ struct ModulaVideoDockHost: View {
         return ZStack {
             Color.black
             ModulaPlayerLayerView(player: player, gravity: .resizeAspectFill,
-                                  autoPiP: !dock.controller.isMuted && dock.controller.state == .playing)
+                                  autoPiP: !dock.controller.isMuted && dock.controller.wantsPlayback)
                 .allowsHitTesting(false)
             VStack {
                 HStack {
@@ -953,12 +1178,12 @@ struct ModulaVideoDockHost: View {
                 Spacer()
                 HStack {
                     Button { dock.controller.toggle() } label: {
-                        Image(systemName: dock.controller.state == .playing ? "pause.fill" : "play.fill")
+                        Image(systemName: dock.controller.wantsPlayback ? "pause.fill" : "play.fill")
                             .font(.caption.bold()).frame(width: 28, height: 28)
                     }
                     .buttonStyle(.plain)
                     .modulaGlass(in: Circle(), tint: .black.opacity(0.3))
-                    .accessibilityLabel(dock.controller.state == .playing ? "Pause" : "Play")
+                    .accessibilityLabel(dock.controller.wantsPlayback ? "Pause" : "Play")
                     Spacer()
                     Button { dock.controller.toggleMute() } label: {
                         Image(systemName: dock.controller.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
@@ -1007,7 +1232,7 @@ struct ModulaVideoDockExpanded: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let player = dock.controller.player {
-                ModulaPlayerLayerView(player: player, autoPiP: !dock.controller.isMuted && dock.controller.state == .playing)
+                ModulaPlayerLayerView(player: player, autoPiP: !dock.controller.isMuted && dock.controller.wantsPlayback)
                     .ignoresSafeArea()
                     .onTapGesture { dock.controller.toggle() }
             }
@@ -1038,10 +1263,10 @@ struct ModulaVideoDockExpanded: View {
                 }
                 HStack(spacing: 12) {
                     Button { dock.controller.toggle() } label: {
-                        Image(systemName: dock.controller.state == .playing ? "pause.fill" : "play.fill").frame(width: 36, height: 36)
+                        Image(systemName: dock.controller.wantsPlayback ? "pause.fill" : "play.fill").frame(width: 36, height: 36)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(dock.controller.state == .playing ? "Pause" : "Play")
+                    .accessibilityLabel(dock.controller.wantsPlayback ? "Pause" : "Play")
                     Slider(value: Binding(
                         get: { scrubbing ?? dock.controller.progress },
                         set: { scrubbing = $0; dock.controller.scrub(to: $0) }

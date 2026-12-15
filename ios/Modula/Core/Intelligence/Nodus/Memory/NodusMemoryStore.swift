@@ -98,11 +98,23 @@ extension NodusMemoryRecallEvent {
 actor NodusMemoryStore {
     private let files: PrivateFileStore
     private let filename: String
+    /// The Personal-memory door, read at retrieval time. Production is
+    /// the server-confirmed cache, which is closed while no state has
+    /// been confirmed; tests that are not about doors inject an
+    /// explicitly open door instead of touching real defaults.
+    private let personalDoorAccess: @Sendable () -> MolibooDoorAccess
     private var state: NodusMemorySnapshot
 
-    init(files: PrivateFileStore = PrivateFileStore(domain: .nodusMemory), filename: String = "memory.json") {
+    init(
+        files: PrivateFileStore = PrivateFileStore(domain: .nodusMemory),
+        filename: String = "memory.json",
+        personalDoorAccess: @escaping @Sendable () -> MolibooDoorAccess = {
+            MolibooDoorsCache.retrievalAccess(.personalMemory)
+        }
+    ) {
         self.files = files
         self.filename = filename
+        self.personalDoorAccess = personalDoorAccess
         if let data = try? files.loadData(filename: filename),
            var decoded = try? Self.decoder.decode(NodusMemorySnapshot.self, from: data) {
             decoded.schemaVersion = 2
@@ -523,8 +535,10 @@ actor NodusMemoryStore {
         NodusMemoryRetriever().retrieve(
             query: query, snapshot: state, conversationID: conversationID,
             topK: topK, partition: partition,
-            door: partition == .personal
-                ? MolibooDoorsCache.retrievalAccess(.personalMemory) : .allowed)
+            // A Personal door governs Personal memory only; a
+            // Specialist casebook is that Specialist's own domain
+            // record, and the owner's reads never come through here.
+            door: partition == .personal ? personalDoorAccess() : .allowed)
     }
 
     /// The transparency log: exactly the memories included in the prompt

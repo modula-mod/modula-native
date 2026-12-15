@@ -92,6 +92,32 @@ final class PostSystemTests: XCTestCase {
     }
 
     @MainActor
+    func testScrollBottomMarginReservesChromeWithoutShrinkingContent() {
+        // UI fix no.1 (2026-12-13): the chrome height is scroll content
+        // margin, never TabView padding, so content runs under the
+        // floating glass and no canvas slab can paint behind it. The
+        // view structure itself is a phone check; what is honestly
+        // testable here is the number RootView applies: the full
+        // resting chrome (accessory bar and acting-as pill included)
+        // while visible, exactly zero while hidden, at every text size.
+        let policy = ShellChromePolicy.policy(for: .home("following"))
+        for size in [DynamicTypeSize.large, .xxxLarge, .accessibility1, .accessibility5] {
+            let metrics = ShellChromeMetrics.resolve(policy: policy, dynamicTypeSize: size,
+                                                     accessoryVisible: true, actingAsPillVisible: true)
+            XCTAssertEqual(metrics.scrollBottomContentMargin(chromeVisible: true),
+                           metrics.reservedBottomHeight, "visible margin at \(size)")
+            XCTAssertGreaterThan(metrics.scrollBottomContentMargin(chromeVisible: true), 0)
+            XCTAssertEqual(metrics.scrollBottomContentMargin(chromeVisible: false), 0,
+                           "hidden chrome reserves nothing at \(size)")
+            // Screens keep adding optical clearance only.
+            XCTAssertEqual(metrics.contentBottomInset, metrics.opticalClearance)
+        }
+        // No accessory bar and no pill: just the capsule and its offset.
+        let plain = ShellChromeMetrics.resolve(policy: policy)
+        XCTAssertEqual(plain.scrollBottomContentMargin(chromeVisible: true), 68)
+    }
+
+    @MainActor
     func testChromeReservationGrowsWithDynamicType() {
         // The bar the metrics reserve is the bar the view draws, at every
         // text size — otherwise large type hides content under the glass.
@@ -215,7 +241,7 @@ final class PostSystemTests: XCTestCase {
         XCTAssertEqual(post?.media.first?.altText, "Architecture")
         XCTAssertEqual(post?.media.map(\.status), ["ready", "ready"])
         XCTAssertEqual(post?.media.last?.thumbnailURL?.lastPathComponent, "thumbnail")
-        let canonical = try XCTUnwrap(post.map(ModulaPostMapper.map))
+        let canonical = try XCTUnwrap(post.map { ModulaPostMapper.map($0) })
         XCTAssertEqual(canonical.content.map(PostRendererKind.resolve), [.pdf, .image])
     }
 
@@ -419,7 +445,8 @@ final class PostSystemTests: XCTestCase {
         let urls = attributed.runs.compactMap(\.link)
         XCTAssertEqual(urls.count, 2)
         XCTAssertEqual(PostTextLinks.route(for: urls[0]), .profile("andrei.modula", .overview))
-        XCTAssertEqual(PostTextLinks.route(for: urls[1]), .search(.section(.posts, "#travel")))
+        // P10: a hashtag has its own canonical timeline, not a search.
+        XCTAssertEqual(PostTextLinks.route(for: urls[1]), .hashtag("travel"))
         XCTAssertNil(PostTextLinks.route(for: URL(string: "https://example.com")!))
     }
 
@@ -1050,5 +1077,527 @@ final class Find164FeedTruthTests: XCTestCase {
                 XCTAssertFalse(copy.localizedCaseInsensitiveContains(lie), copy)
             }
         }
+    }
+}
+
+/// 2026-12-13 P0: posts would neither scroll nor swipe on Andrei's
+/// phone. These pin the arbitration that replaced the SwiftUI drags
+/// on every card and the swipe pan's failure requirement.
+final class PostGestureArbitrationTests: XCTestCase {
+    func testVerticalAndDiagonalFingersAreScrollings() {
+        XCTAssertEqual(PostGestureArbitration.axis(translation: CGSize(width: 0, height: -40), current: .undecided), .vertical)
+        XCTAssertEqual(PostGestureArbitration.axis(translation: CGSize(width: 30, height: 30), current: .undecided), .vertical)
+        XCTAssertEqual(PostGestureArbitration.axis(translation: CGSize(width: -44, height: 30), current: .undecided), .vertical)
+    }
+
+    func testClearHorizontalFingersSwipeBothWays() {
+        XCTAssertEqual(PostGestureArbitration.axis(translation: CGSize(width: 40, height: 6), current: .undecided), .horizontal)
+        XCTAssertEqual(PostGestureArbitration.axis(translation: CGSize(width: -40, height: -6), current: .undecided), .horizontal)
+    }
+
+    func testNoDecisionBeforeTheFingerClearlyMoves() {
+        XCTAssertEqual(PostGestureArbitration.axis(translation: CGSize(width: 8, height: 0), current: .undecided), .undecided)
+        XCTAssertEqual(PostGestureArbitration.axis(translation: .zero, current: .undecided), .undecided)
+    }
+
+    func testOneDecisionPerFingerNeverFlips() {
+        XCTAssertEqual(PostGestureArbitration.axis(translation: CGSize(width: 200, height: 0), current: .vertical), .vertical)
+        XCTAssertEqual(PostGestureArbitration.axis(translation: CGSize(width: 0, height: 200), current: .horizontal), .horizontal)
+    }
+
+    func testShellEdgesAreNeverThePosts() {
+        XCTAssertTrue(PostGestureArbitration.startIsExcluded(x: 10, windowWidth: 393))
+        XCTAssertTrue(PostGestureArbitration.startIsExcluded(x: 385, windowWidth: 393))
+        XCTAssertFalse(PostGestureArbitration.startIsExcluded(x: 196, windowWidth: 393))
+        XCTAssertFalse(PostGestureArbitration.startIsExcluded(x: 32, windowWidth: 393))
+        XCTAssertFalse(PostGestureArbitration.startIsExcluded(x: 345, windowWidth: 393))
+    }
+
+    func testVerticalFeedWithWideRailsIsNotAHorizontalGallery() {
+        // The old failure requirement used width alone, so this feed
+        // blocked every swipe. A gallery scrolls sideways only.
+        XCTAssertFalse(PostGestureArbitration.isHorizontalScroll(
+            contentSize: CGSize(width: 430, height: 6000), boundsSize: CGSize(width: 393, height: 800)))
+        XCTAssertTrue(PostGestureArbitration.isHorizontalScroll(
+            contentSize: CGSize(width: 1600, height: 400), boundsSize: CGSize(width: 393, height: 400)))
+        XCTAssertFalse(PostGestureArbitration.isHorizontalScroll(
+            contentSize: CGSize(width: 393, height: 400), boundsSize: CGSize(width: 393, height: 400)))
+    }
+
+    func testCommitNeedsDistanceOrSameDirectionFlick() {
+        XCTAssertTrue(PostGestureArbitration.commits(translationX: 120, velocityX: 0, threshold: 92))
+        XCTAssertTrue(PostGestureArbitration.commits(translationX: -60, velocityX: -1400, threshold: 92))
+        XCTAssertFalse(PostGestureArbitration.commits(translationX: -60, velocityX: 1400, threshold: 92))
+        XCTAssertFalse(PostGestureArbitration.commits(translationX: 40, velocityX: 2000, threshold: 92))
+        XCTAssertFalse(PostGestureArbitration.commits(translationX: 0, velocityX: 0, threshold: 92))
+    }
+
+    func testClosedPanelShieldNeverOutlivesThePanel() {
+        XCTAssertTrue(PostGestureArbitration.panelShouldHide(isOpen: false, isSummonTracking: false))
+        XCTAssertFalse(PostGestureArbitration.panelShouldHide(isOpen: true, isSummonTracking: false))
+        XCTAssertFalse(PostGestureArbitration.panelShouldHide(isOpen: false, isSummonTracking: true))
+    }
+}
+
+// MARK: - Post screen overhaul
+
+final class PostDetailLayoutPolicyTests: XCTestCase {
+    private func variant(
+        hero: [AttachmentKind] = [],
+        attachments: [AttachmentKind] = [],
+        article: Bool = false,
+        poll: Bool = false,
+        quote: Bool = false,
+        link: Bool = false,
+        module: Bool = false
+    ) -> PostDetailVariant {
+        PostDetailLayoutPolicy.variant(
+            heroKinds: hero, attachmentKinds: attachments,
+            hasArticle: article, hasPoll: poll, hasQuote: quote,
+            hasLink: link, hasModule: module)
+    }
+
+    func testVariantComesFromThePayloadThatIsPresent() {
+        XCTAssertEqual(variant(hero: [.image]), .photo)
+        XCTAssertEqual(variant(hero: [.image, .image]), .gallery)
+        XCTAssertEqual(variant(hero: [.image, .video]), .gallery)
+        XCTAssertEqual(variant(hero: [.video]), .video)
+        XCTAssertEqual(variant(article: true), .article)
+        XCTAssertEqual(variant(attachments: [.audio]), .audio)
+        XCTAssertEqual(variant(attachments: [.pdf]), .document)
+        XCTAssertEqual(variant(attachments: [.document]), .document)
+        XCTAssertEqual(variant(attachments: [.unknown]), .document)
+        XCTAssertEqual(variant(poll: true), .poll)
+        XCTAssertEqual(variant(quote: true), .quote)
+        XCTAssertEqual(variant(link: true), .link)
+        XCTAssertEqual(variant(module: true), .module)
+        XCTAssertEqual(variant(), .text)
+    }
+
+    func testPictureKeepsItsScreenAndCarriesTheRestInTheSheet() {
+        // A photo post with a poll, a quote and a link is still a photo
+        // post; the extras render under the caption instead of
+        // replacing the picture with a card.
+        XCTAssertEqual(variant(hero: [.image], poll: true, quote: true, link: true), .photo)
+        XCTAssertEqual(variant(hero: [.video], article: true), .video)
+        // Without a hero, an article outranks the attachments it carries.
+        XCTAssertEqual(variant(attachments: [.pdf], article: true), .article)
+    }
+
+    func testOpenedMediaIsSizedByTheSharedPlanWithNoDetailClamp() {
+        // #759 x #758: no mediaAspectRatio clamp re-crops opened media.
+        // Tall, wide and banner keep their real aspect; unknown gets
+        // the honest fit box, never an invented crop.
+        func plan(_ dimensions: CGSize?) -> PostMediaAspectPlan {
+            PostMediaAspectPolicy.plan(
+                items: [PostMediaAspectItem(dimensions: dimensions)],
+                containerWidth: 390, context: .detail,
+                clearance: PostMediaAspectPolicy.detailClearance(
+                    topClearance: 110, isCarousel: false, sheetOverlap: 28, typeSize: .large))
+        }
+        let tall = plan(CGSize(width: 900, height: 1_600))
+        XCTAssertEqual(tall.itemSizes[0].width / tall.itemSizes[0].height, 900.0 / 1_600, accuracy: 0.001)
+        XCTAssertGreaterThan(tall.topClearance, 110)
+        XCTAssertGreaterThanOrEqual(tall.bottomClearance, 28)
+        let wide = plan(CGSize(width: 2_560, height: 1_080))
+        XCTAssertEqual(wide.itemSizes[0].width / wide.itemSizes[0].height, 2_560.0 / 1_080, accuracy: 0.001)
+        XCTAssertEqual(plan(nil).mode, .singlePreserved)
+        XCTAssertNil(PostMediaAspectItem(dimensions: CGSize(width: CGFloat.nan, height: 100)).ratio)
+        // A conventional fill keeps the full-bleed hero.
+        let fill = plan(CGSize(width: 1_000, height: 1_000))
+        XCTAssertEqual(fill.mode, .singleFill)
+        XCTAssertEqual(fill.stageHeight, fill.mediaHeight)
+    }
+
+    func testSheetLapsAStillPictureNeverAPlayer() {
+        XCTAssertEqual(PostDetailLayoutPolicy.sheetOverlap(variant: .photo, isMissingMedia: false), 28)
+        XCTAssertEqual(PostDetailLayoutPolicy.sheetOverlap(variant: .gallery, isMissingMedia: false), 28)
+        XCTAssertEqual(PostDetailLayoutPolicy.sheetOverlap(variant: .video, isMissingMedia: false), 0)
+        XCTAssertEqual(PostDetailLayoutPolicy.sheetOverlap(variant: .gallery, isMissingMedia: false, containsVideo: true), 0)
+        XCTAssertEqual(PostDetailLayoutPolicy.sheetOverlap(variant: .photo, isMissingMedia: true), 0)
+        XCTAssertEqual(PostDetailLayoutPolicy.sheetOverlap(variant: .text, isMissingMedia: false), 0)
+    }
+
+    func testOnlyAnEstablishedAudienceIsNamed() {
+        XCTAssertEqual(PostDetailLayoutPolicy.visibilityLabel(.public)?.title, "Public")
+        XCTAssertEqual(PostDetailLayoutPolicy.visibilityLabel(.followers)?.title, "Followers")
+        XCTAssertEqual(PostDetailLayoutPolicy.visibilityLabel(.private)?.title, "Private")
+        XCTAssertNil(PostDetailLayoutPolicy.visibilityLabel(.unknown))
+    }
+
+    func testShortWritingIsDisplayLongWritingIsReading() {
+        XCTAssertFalse(PostDetailLayoutPolicy.usesDisplayText(characterCount: 0))
+        XCTAssertTrue(PostDetailLayoutPolicy.usesDisplayText(characterCount: 42))
+        XCTAssertTrue(PostDetailLayoutPolicy.usesDisplayText(characterCount: 180))
+        XCTAssertFalse(PostDetailLayoutPolicy.usesDisplayText(characterCount: 181))
+    }
+
+    func testCompactIdentityOnlyOnceThePostHasLeft() {
+        XCTAssertFalse(PostDetailLayoutPolicy.compactTitleVisible(headerMaxY: 640, topClearance: 111))
+        XCTAssertFalse(PostDetailLayoutPolicy.compactTitleVisible(headerMaxY: 120, topClearance: 111))
+        XCTAssertTrue(PostDetailLayoutPolicy.compactTitleVisible(headerMaxY: 111, topClearance: 111))
+        XCTAssertTrue(PostDetailLayoutPolicy.compactTitleVisible(headerMaxY: -80, topClearance: 111))
+        XCTAssertFalse(PostDetailLayoutPolicy.compactTitleVisible(headerMaxY: 0, topClearance: 0))
+    }
+
+    func testBarTakesTheHeroSchemeOnlyWhileOverTheHero() {
+        let clearance: CGFloat = 111
+        XCTAssertTrue(PostDetailLayoutPolicy.heroUnderChrome(
+            frame: CGRect(x: 0, y: 0, width: 440, height: 520), topClearance: clearance))
+        XCTAssertTrue(PostDetailLayoutPolicy.heroUnderChrome(
+            frame: CGRect(x: 0, y: -400, width: 440, height: 520), topClearance: clearance))
+        XCTAssertFalse(PostDetailLayoutPolicy.heroUnderChrome(
+            frame: CGRect(x: 0, y: -500, width: 440, height: 520), topClearance: clearance))
+        XCTAssertFalse(PostDetailLayoutPolicy.heroUnderChrome(
+            frame: CGRect(x: 0, y: 140, width: 440, height: 520), topClearance: clearance))
+    }
+
+    func testEyebrowsNameOnlyWhatNeedsNaming() {
+        XCTAssertNil(PostDetailVariant.photo.eyebrow)
+        XCTAssertNil(PostDetailVariant.text.eyebrow)
+        XCTAssertNil(PostDetailVariant.article.eyebrow)
+        XCTAssertEqual(PostDetailVariant.poll.eyebrow?.title, "Poll")
+        XCTAssertEqual(PostDetailVariant.document.eyebrow?.title, "File")
+    }
+}
+
+/// PR 758 review: the variant was right and the content was not. A
+/// shown community note vanished from a captioned photo with no poll
+/// or quote, an article dropped its PDF, a picture dropped its audio
+/// and files, a lone audio post lost its place and module, and a
+/// video inside a gallery lost full screen. These pin the plan the
+/// sheet actually draws, not just the variant it chooses.
+final class PostDetailContentPlanTests: XCTestCase {
+    private func attachment(
+        _ id: String,
+        _ kind: AttachmentKind,
+        state: AttachmentRemoteState? = .ready,
+        title: String? = nil,
+        hasURL: Bool = true
+    ) -> ModulaAttachment {
+        ModulaAttachment(
+            id: id,
+            kind: kind,
+            remoteURL: hasURL ? URL(string: "https://example.com/\(id)") : nil,
+            metadata: AttachmentMetadata(title: title),
+            remoteState: state)
+    }
+
+    private var module: SocialPostModule {
+        SocialPostModule(id: "notes", name: "Vault Notes", status: nil, publisher: nil)
+    }
+
+    private var link: PostContentBlock {
+        .link(.init(
+            destination: URL(string: "https://example.com/story"),
+            title: "Story", description: nil, domain: "example.com",
+            imageURL: nil, faviconURL: nil))
+    }
+
+    private func post(
+        _ blocks: [PostContentBlock],
+        location: String? = nil,
+        audioTitle: String? = nil,
+        module: SocialPostModule? = nil
+    ) -> ModulaPost {
+        ModulaPost(
+            id: "post",
+            author: nil,
+            createdAt: Date(timeIntervalSince1970: 0),
+            editedAt: nil,
+            body: nil,
+            content: blocks,
+            context: PostContext(
+                feed: nil, location: location, audience: nil, visibility: .public,
+                audioTitle: audioTitle, collection: nil, topic: nil, module: module),
+            engagement: PostEngagement(
+                liked: false, saved: false, reposted: false, viewerReaction: nil,
+                likeCount: 0, replyCount: 0, repostCount: 0, quoteCount: 0, reactionCount: 0))
+    }
+
+    private func resolve(
+        _ post: ModulaPost,
+        hero: [ModulaAttachment] = [],
+        variant: PostDetailVariant,
+        article: Bool = false,
+        text: Bool = false
+    ) -> PostDetailContentPlan {
+        PostDetailContentPlan.resolve(
+            post: post, heroPages: hero, variant: variant, hasArticle: article, hasText: text)
+    }
+
+    private func attachmentIDs(_ blocks: [PostContentBlock]) -> [String] {
+        blocks.flatMap { block -> [String] in
+            switch block {
+            case .imageGallery(let value): value.attachments.map(\.id)
+            case .link: []
+            default: block.attachment.map { [$0.id] } ?? []
+            }
+        }
+    }
+
+    private func hasLink(_ plan: PostDetailContentPlan) -> Bool {
+        plan.sheetBlocks.contains { if case .link = $0 { true } else { false } }
+    }
+
+    func testExtrasAreOneSlotInEveryVariantWithOrWithoutText() {
+        // The extras slot is PostExtras, the one renderer of the shown
+        // community note, the poll and the quote, and the text slot
+        // renders without its own copy. Text plus a note and no poll
+        // or quote was the shape that lost the note.
+        let photo = attachment("photo", .image)
+        let video = attachment("video", .video)
+        let plans = [
+            resolve(post([.image(.init(attachment: photo))]), hero: [photo], variant: .photo, text: true),
+            resolve(post([.image(.init(attachment: photo))]), hero: [photo], variant: .photo),
+            resolve(post([.video(.init(attachment: video))]), hero: [video], variant: .video, text: true),
+            resolve(post([]), variant: .text, text: true),
+            resolve(post([]), variant: .poll, text: true),
+            resolve(post([]), variant: .quote),
+            resolve(post([]), variant: .article, article: true, text: true),
+            resolve(post([.audio(.init(attachment: attachment("song", .audio)))]), variant: .audio, text: true),
+            resolve(post([.pdf(.init(attachment: attachment("file", .pdf)))]), variant: .document, text: true),
+            resolve(post([link]), variant: .link, text: true),
+            resolve(post([], module: module), variant: .module, text: true),
+        ]
+        for plan in plans {
+            XCTAssertEqual(plan.slots.filter { $0 == .extras }.count, 1)
+            XCTAssertEqual(Set(plan.slots.map(\.id)).count, plan.slots.count)
+        }
+    }
+
+    func testArticleKeepsEveryAttachmentLinkModuleAndPlace() {
+        let plan = resolve(
+            post([
+                .pdf(.init(attachment: attachment("pdf", .pdf))),
+                .audio(.init(attachment: attachment("song", .audio, title: "Song"))),
+                .document(.init(attachment: attachment("doc", .document))),
+                link,
+            ], location: "King's Lynn", audioTitle: "Song", module: module),
+            variant: .article, article: true, text: true)
+        XCTAssertEqual(plan.slots.first, .article)
+        XCTAssertFalse(plan.slots.contains(.text))
+        XCTAssertEqual(attachmentIDs(plan.sheetBlocks), ["pdf", "song", "doc"])
+        XCTAssertTrue(hasLink(plan))
+        XCTAssertTrue(plan.slots.contains(.sheetBlocks))
+        XCTAssertTrue(plan.slots.contains(.module(module)))
+        XCTAssertEqual(plan.location, "King's Lynn")
+        // One owner each: the canonical renderer cannot chip them again.
+        XCTAssertNil(plan.sheetPost.context.module)
+        XCTAssertNil(plan.sheetPost.context.location)
+        XCTAssertNil(plan.sheetPost.context.audioTitle)
+    }
+
+    func testPictureClaimsOnlyItselfAndCarriesTheRestOnce() {
+        let photo = attachment("photo", .image)
+        let plan = resolve(
+            post([
+                .image(.init(attachment: photo)),
+                .audio(.init(attachment: attachment("song", .audio, title: "Song"))),
+                .pdf(.init(attachment: attachment("pdf", .pdf))),
+                .document(.init(attachment: attachment("doc", .unknown))),
+                link,
+            ], location: "King's Lynn", audioTitle: "Song", module: module),
+            hero: [photo], variant: .photo, text: true)
+        XCTAssertEqual(plan.heroAttachmentIDs, ["photo"])
+        XCTAssertEqual(attachmentIDs(plan.sheetBlocks), ["song", "pdf", "doc"])
+        XCTAssertTrue(hasLink(plan))
+        XCTAssertTrue(plan.slots.contains(.module(module)))
+        XCTAssertEqual(plan.location, "King's Lynn")
+        // The audio title is named by its player, not chipped twice.
+        XCTAssertEqual(plan.sheetBlocks.first?.attachment?.metadata.title, "Song")
+        XCTAssertNil(plan.sheetPost.context.audioTitle)
+    }
+
+    func testHeroOverflowAndGalleryRemainderStayInTheSheet() {
+        let photos = (1...10).map { attachment("photo-\($0)", .image) }
+        let video = attachment("video", .video)
+        let overflow = resolve(
+            post(photos.map { .image(.init(attachment: $0)) }
+                + [.video(.init(attachment: video)), .pdf(.init(attachment: attachment("pdf", .pdf)))]),
+            hero: photos, variant: .gallery, text: true)
+        XCTAssertEqual(overflow.heroAttachmentIDs, photos.map(\.id))
+        XCTAssertEqual(attachmentIDs(overflow.sheetBlocks), ["video", "pdf"])
+
+        let gallery = (1...3).map { attachment("still-\($0)", .image) }
+        let remainder = resolve(
+            post([.imageGallery(.init(attachments: gallery))]),
+            hero: Array(gallery.prefix(2)), variant: .gallery)
+        XCTAssertEqual(remainder.sheetBlocks, [.image(.init(attachment: gallery[2]))])
+
+        // Detail maps an all-image post without the feed's ten-page
+        // limit, and the sheet remainder is chunked to the ten the
+        // canonical gallery really draws.
+        let many = (1...25).map { attachment("many-\($0)", .image) }
+        let long = resolve(
+            post([.imageGallery(.init(attachments: many))]),
+            hero: Array(many.prefix(10)), variant: .gallery)
+        XCTAssertEqual(long.heroAttachmentIDs, many.prefix(10).map(\.id))
+        XCTAssertEqual(attachmentIDs(long.sheetBlocks), many.dropFirst(10).map(\.id))
+        XCTAssertEqual(long.sheetBlocks.count, 2)
+
+        // Claiming is by occurrence: a repeated id keeps its copy.
+        let repeated = attachment("same", .image)
+        let copy = resolve(
+            post([.image(.init(attachment: repeated)), .image(.init(attachment: repeated))]),
+            hero: [repeated], variant: .photo)
+        XCTAssertEqual(attachmentIDs(copy.sheetBlocks), ["same"])
+    }
+
+    func testMediaBehindAFileIsNotLostWithoutAHero() {
+        let plan = resolve(
+            post([
+                .pdf(.init(attachment: attachment("pdf", .pdf))),
+                .image(.init(attachment: attachment("photo", .image))),
+                .video(.init(attachment: attachment("video", .video))),
+            ]),
+            variant: .document, text: true)
+        XCTAssertTrue(plan.heroAttachmentIDs.isEmpty)
+        XCTAssertEqual(attachmentIDs(plan.sheetBlocks), ["pdf", "photo", "video"])
+    }
+
+    func testLoneAudioKeepsItsPlayerPlaceAndModule() {
+        let song = attachment("song", .audio, title: "Song")
+        let plan = resolve(
+            post([.audio(.init(attachment: song))],
+                 location: "King's Lynn", audioTitle: "Song", module: module),
+            variant: .audio, text: true)
+        XCTAssertTrue(plan.slots.contains(.featuredAudio(song)))
+        XCTAssertTrue(plan.sheetBlocks.isEmpty)
+        XCTAssertTrue(plan.slots.contains(.module(module)))
+        XCTAssertEqual(plan.location, "King's Lynn")
+
+        // Still processing, or carrying a link, it is a canonical
+        // block instead: that renderer says what is happening and
+        // keeps the destination beside it.
+        let processing = attachment("song", .audio, state: .processing)
+        let waiting = resolve(post([.audio(.init(attachment: processing))]), variant: .audio)
+        XCTAssertFalse(waiting.slots.contains(.featuredAudio(processing)))
+        XCTAssertEqual(attachmentIDs(waiting.sheetBlocks), ["song"])
+
+        let withLink = resolve(post([.audio(.init(attachment: song)), link]), variant: .audio)
+        XCTAssertEqual(attachmentIDs(withLink.sheetBlocks), ["song"])
+        XCTAssertTrue(hasLink(withLink))
+    }
+
+    func testPictureWithAnArticleKeepsCaptionArticleAndFiles() {
+        let photo = attachment("photo", .image)
+        let plan = resolve(
+            post([.image(.init(attachment: photo)), .pdf(.init(attachment: attachment("pdf", .pdf)))]),
+            hero: [photo], variant: .photo, article: true, text: true)
+        XCTAssertEqual(plan.slots.map(\.id), ["text", "extras", "translation", "article", "blocks"])
+        XCTAssertEqual(attachmentIDs(plan.sheetBlocks), ["pdf"])
+    }
+
+    func testExpandBelongsToTheReadyVideoPageOnShow() {
+        // A gallery containing a video is still a gallery; the door
+        // follows the current page, and never opens an empty player.
+        XCTAssertTrue(PostDetailLayoutPolicy.showsVideoExpand(current: attachment("video", .video)))
+        XCTAssertFalse(PostDetailLayoutPolicy.showsVideoExpand(current: attachment("photo", .image)))
+        XCTAssertFalse(PostDetailLayoutPolicy.showsVideoExpand(
+            current: attachment("video", .video, state: .processing)))
+        XCTAssertFalse(PostDetailLayoutPolicy.showsVideoExpand(
+            current: attachment("video", .video, hasURL: false)))
+        XCTAssertFalse(PostDetailLayoutPolicy.showsVideoExpand(current: nil))
+    }
+
+    func testShortLandscapeIsNotLappedAndDotsKeepRealTargets() {
+        XCTAssertEqual(PostDetailLayoutPolicy.sheetOverlap(
+            variant: .photo, isMissingMedia: false, aspectRatio: 16.0 / 9), 0)
+        XCTAssertEqual(PostDetailLayoutPolicy.sheetOverlap(
+            variant: .photo, isMissingMedia: false, aspectRatio: 0.75), 28)
+        XCTAssertEqual(PostDetailLayoutPolicy.sheetOverlap(
+            variant: .gallery, isMissingMedia: false, aspectRatio: 1), 28)
+        XCTAssertEqual(PostDetailLayoutPolicy.pageDotTargetWidth(count: 2), 44)
+        XCTAssertEqual(PostDetailLayoutPolicy.pageDotTargetWidth(count: 8), 44)
+        XCTAssertEqual(PostDetailLayoutPolicy.pageDotTargetWidth(count: 10), 36)
+    }
+
+    func testArticleTranslationSlotSurvivesTheArticleOwningTheWriting() {
+        // PR 758 re-review: showsText is false for an article, and
+        // the translation slot used to follow it, so Translate
+        // flipped state no view rendered. The card still owns the
+        // visible writing; the post text beside it keeps its slot.
+        let article = resolve(post([]), variant: .article, article: true, text: true)
+        XCTAssertEqual(article.slots.map(\.id), ["article", "extras", "translation"])
+        XCTAssertFalse(article.slots.contains(.text))
+
+        // With everything an article can carry, translation is
+        // still exactly one slot and nothing else moved.
+        let loaded = resolve(
+            post([.pdf(.init(attachment: attachment("pdf", .pdf))), link],
+                 location: "King's Lynn", module: module),
+            variant: .article, article: true, text: true)
+        XCTAssertEqual(loaded.slots.filter { $0 == .translation }.count, 1)
+        XCTAssertEqual(attachmentIDs(loaded.sheetBlocks), ["pdf"])
+        XCTAssertTrue(hasLink(loaded))
+        XCTAssertTrue(loaded.slots.contains(.module(module)))
+
+        // An article published the normal way carries no post text:
+        // no slot, and the menu policy below offers no row either.
+        let bare = resolve(post([]), variant: .article, article: true)
+        XCTAssertEqual(bare.slots.map(\.id), ["article", "extras"])
+    }
+
+    func testEveryVariantWithWritingHasOneTranslationSlotAndNoneWithout() {
+        // The menu hook exists whenever the post text is
+        // translatable, in every variant, so every variant with
+        // writing must have the block that hook reveals, and a
+        // text-less post must have neither.
+        let photo = attachment("photo", .image)
+        let other = attachment("other", .image)
+        let video = attachment("video", .video)
+        let song = attachment("song", .audio)
+        let file = attachment("file", .pdf)
+        let shapes: [(ModulaPost, [ModulaAttachment], PostDetailVariant, Bool)] = [
+            (post([.image(.init(attachment: photo))]), [photo], .photo, false),
+            (post([.imageGallery(.init(attachments: [photo, other]))]), [photo, other], .gallery, false),
+            (post([.video(.init(attachment: video))]), [video], .video, false),
+            (post([]), [], .article, true),
+            (post([]), [], .poll, false),
+            (post([]), [], .quote, false),
+            (post([.audio(.init(attachment: song))]), [], .audio, false),
+            (post([.pdf(.init(attachment: file))]), [], .document, false),
+            (post([link]), [], .link, false),
+            (post([], module: module), [], .module, false),
+            (post([]), [], .text, false),
+        ]
+        XCTAssertEqual(shapes.count, 11)
+        for (shape, hero, variant, article) in shapes {
+            let written = resolve(shape, hero: hero, variant: variant, article: article, text: true)
+            XCTAssertEqual(written.slots.filter { $0 == .translation }.count, 1, "\(variant) with writing")
+            XCTAssertEqual(Set(written.slots.map(\.id)).count, written.slots.count, "\(variant) slot identity")
+            let bare = resolve(shape, hero: hero, variant: variant, article: article)
+            XCTAssertFalse(bare.slots.contains(.translation), "\(variant) without writing")
+        }
+    }
+
+    func testTranslateDoorIsJudgedOnTheStringTheBlockRenders() {
+        // No writing, no door, whatever the settings or locale.
+        XCTAssertNil(PostMenuTranslationPolicy.plainText(nil))
+        XCTAssertNil(PostMenuTranslationPolicy.plainText(""))
+        XCTAssertFalse(PostMenuTranslationPolicy.isOffered(text: nil, alreadyShowing: false))
+        XCTAssertFalse(PostMenuTranslationPolicy.isOffered(text: "", alreadyShowing: false))
+
+        // Length that is all markup is not writing: the raw string
+        // clears the translation floor, the rendered one does not,
+        // and judging the raw string was a second dead row.
+        let markup = "[x](https://example.com/a/very/long/path/that/is/not/writing)"
+        XCTAssertEqual(PostMenuTranslationPolicy.plainText(markup), "x")
+        XCTAssertFalse(PostMenuTranslationPolicy.isOffered(text: markup, alreadyShowing: false))
+
+        // Hidden content is redacted before either judging or
+        // rendering, so translation can never carry a spoiler.
+        let spoiler = PostMenuTranslationPolicy.plainText("The ending is ||the lighthouse keeper did it|| honestly")
+        XCTAssertEqual(spoiler, "The ending is Spoiler hidden honestly")
+
+        // Already on screen: the row goes away instead of stacking
+        // a second control. A positive offer is not pinned here,
+        // because it honestly depends on the device locale and the
+        // Translate setting; PostTranslationPolicy's own tests pin
+        // that decision with both injected.
+        XCTAssertFalse(PostMenuTranslationPolicy.isOffered(
+            text: "Bonjour tout le monde, ceci est un long message en francais",
+            alreadyShowing: true))
     }
 }

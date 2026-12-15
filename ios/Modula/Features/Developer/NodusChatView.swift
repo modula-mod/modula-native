@@ -103,7 +103,20 @@ struct NodusChatView: View {
     /// The §4.2 line for the current state, when the state has one.
     private var presenceLine: String? { MolibooChatPresence.statusLine(for: presenceState) }
 
-    private var presenceDNA: MolibooGenesisDNA? { genesisStore?.genesis?.dna }
+    /// A0 fix 3: the header resident is this account's Genesis
+    /// companion only (a store for any other account shows nothing),
+    /// drawn from its DNA. No catalogue kind, no outfit: DNA dressing
+    /// is not ready, and the figure is still until the A2 rig.
+    private var resident: MolibooGenesisCompanion? {
+        guard let genesisStore, genesisStore.accountID == app.auth.account?.accountId else { return nil }
+        return genesisStore.genesis
+    }
+
+    private var residentIdentityLine: String? {
+        resident.map { "\($0.displayName) · \($0.registryID)" }
+    }
+
+    private var presenceDNA: MolibooGenesisDNA? { resident?.dna }
 
     /// This conversation's own DNA stage sky (S1 derivation), when the
     /// server has returned DNA for the acting identity's companion.
@@ -113,7 +126,7 @@ struct NodusChatView: View {
 
     private var chatModeEffects: MolibooModeEffects {
         MolibooModeEffects.resolve(mode: chatMode, dna: presenceDNA,
-                                   equippedFaceItem: model.molibooIdentity.flatMap { MolibooOutfit.equipped(for: $0.kind).item(for: .face) },
+                                   equippedFaceItem: nil,   // DNA dressing not ready; no catalogue outfit
                                    owns: { MascotWardrobeStore.shared.owns($0) })
     }
 
@@ -206,6 +219,7 @@ struct NodusChatView: View {
                 genesisStore = created
                 await created.load()
             }
+            await model.applyGenesisPersona(genesisStore?.persona?.personaText)
             resolveChatMode()
             #if DEBUG
             // QA only (stripped from Release): `--uitest-nodus-tool <objective>`
@@ -428,14 +442,13 @@ struct NodusChatView: View {
 
     private var statusHeader: some View {
         HStack(spacing: ModulaSpacing.sm) {
-            if let identity = model.molibooIdentity {
-                // Presence S5 (§4.1): the companion at header scale — the
-                // same stage figure, small, over a strip of its own DNA
-                // sky, wearing the current mode's accent at its edge,
-                // expression live from the working state. A still pose:
-                // no animation loop runs in the header (free at rest).
+            if let dna = presenceDNA {
+                // Presence S5 (§4.1), A0: the Genesis resident at header
+                // scale — its DNA figure, small, over a strip of its own
+                // DNA sky, wearing the current mode's accent at its edge.
+                // Still until A2; the working state only leans the smile.
                 MolibooChatHeaderPresence(
-                    kind: identity.kind,
+                    dna: dna,
                     sky: presenceSky,
                     mood: MolibooChatPresence.mood(for: presenceState, mode: chatMode),
                     accent: chatModeAccent)
@@ -455,8 +468,8 @@ struct NodusChatView: View {
                 Text(presentation.showsDeveloperDiagnostics ? (model.modelIdentity?.displayName ?? "Nodus R7 Experimental") : "Nodus")
                     .font(.headline)
                     .accessibilityIdentifier("nodus.chat.screen")
-                if let identity = model.molibooIdentity {
-                    Text(identity.identityLine)
+                if let line = residentIdentityLine {
+                    Text(line)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("nodus.chat.moliboo-identity")
@@ -468,7 +481,7 @@ struct NodusChatView: View {
                     .animation(.easeInOut(duration: 0.25), value: statusText)
             }
             Spacer()
-            if model.molibooIdentity != nil {
+            if resident != nil {
                 MolibooChatModeControl(current: chatMode, accent: chatModeAccent) { userSelectedChatMode($0) }
             }
             if presentation.showsDeveloperDiagnostics {
@@ -1402,8 +1415,8 @@ struct NodusChatView: View {
                     VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                         Text("Nodus")
                             .font(.title2.weight(.semibold))
-                        if let identity = model.molibooIdentity {
-                            Text(identity.identityLine)
+                        if let line = residentIdentityLine {
+                            Text(line)
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }

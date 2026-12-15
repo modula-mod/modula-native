@@ -14,30 +14,36 @@ final class Round19Tests: XCTestCase {
     }
 
     func testEdgeBlurRampsFromFullToZeroWithNoHardEdge() {
-        for index in 0..<ModulaEdgeBlurRamp.layers {
-            let stops = ModulaEdgeBlurRamp.layerStops(index)
-            XCTAssertEqual(stops.first?.opacity, 1)
+        // 2026-12-12: one material layer under the base colour, not three
+        // stacked materials under a 38% tint. Both ramps still ease from
+        // the edge to nothing with no step.
+        for stops in [ModulaEdgeBlurRamp.materialStops(), ModulaEdgeBlurRamp.baseStops()] {
             XCTAssertEqual(stops.first?.location, 0)
             XCTAssertEqual(stops.last?.opacity ?? 1, 0, accuracy: 0.0001)
-            XCTAssertEqual(stops.last?.location ?? 0, ModulaEdgeBlurRamp.reach[index], accuracy: 0.0001)
-            // Monotonic and smooth: no step bigger than a quarter of the range between samples.
+            XCTAssertEqual(stops.last?.location ?? 0, 1, accuracy: 0.0001)
             for (a, b) in zip(stops, stops.dropFirst()) {
                 XCTAssertLessThanOrEqual(b.opacity, a.opacity)
                 XCTAssertLessThan(a.opacity - b.opacity, 0.25)
             }
         }
-        XCTAssertEqual(ModulaEdgeBlurRamp.reach, ModulaEdgeBlurRamp.reach.sorted(by: >), "each layer reaches less far in")
-        XCTAssertEqual(ModulaEdgeBlurRamp.tintStops.last?.opacity ?? 1, 0, accuracy: 0.0001)
+        XCTAssertEqual(ModulaEdgeBlurRamp.materialStops().first?.opacity, 1)
         XCTAssertEqual(ModulaEdgeBlurRamp.solidStops.last?.opacity, 0)
         XCTAssertEqual(ModulaEdgeBlurRamp.smoothstep(-1), 0)
         XCTAssertEqual(ModulaEdgeBlurRamp.smoothstep(2), 1)
     }
 
     func testBoardEdgesAndWallpaperTone() {
-        XCTAssertNil(BoardWallpaper.edgeTint("none"))
-        XCTAssertNotNil(BoardWallpaper.edgeTint("spectral"))
-        XCTAssertNotNil(BoardWallpaper.edgeTint("mesh.nebula"))
-        XCTAssertNotNil(BoardWallpaper.edgeTint("aurora"))
+        // 2026-12-14: the tint comes from the Board resolver in the
+        // scheme and canvas chosen, in both schemes; "None" and an
+        // unknown name settle into the canvas itself, never black.
+        for scheme in [ColorScheme.light, .dark] {
+            let context = BoardWallpaperContext(selection: .standard, scheme: scheme)
+            XCTAssertNil(BoardWallpaper.edgeTint("none", context: context))
+            XCTAssertNil(BoardWallpaper.edgeTint("no-such-wallpaper", context: context))
+            XCTAssertNotNil(BoardWallpaper.edgeTint("spectral", context: context))
+            XCTAssertNotNil(BoardWallpaper.edgeTint("mesh.nebula", context: context))
+            XCTAssertNotNil(BoardWallpaper.edgeTint("aurora", context: context))
+        }
         XCTAssertGreaterThan(BoardEdges.bottomClearance(safeBottom: 80, pages: 2), BoardEdges.bottomClearance(safeBottom: 80, pages: 1),
                              "room for the page dots so labels never sit under them")
     }

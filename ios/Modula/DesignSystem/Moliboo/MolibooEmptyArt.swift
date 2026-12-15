@@ -11,26 +11,29 @@ struct MolibooEmptyArt: View {
     var size: CGFloat = 52
     /// Gentle idle loop. Frozen to a still pose under Reduce Motion (system or Modula's own).
     var animated = true
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     /// Round 21 speed: the idle loop stops ticking when the app is not active or the art is scrolled away.
     @Environment(\.scenePhase) private var scenePhase
     @State private var onScreen = true
 
-    static func resolvedKind(_ raw: String) -> ModulaMascotKind {
-        guard let k = ModulaMascotKind(rawValue: raw), MascotEntitlements.canUse(k) else { return .pip }
-        return k
-    }
-
-    private var shown: ModulaMascotKind {
-        if let kind, MascotEntitlements.canUse(kind) { return kind }
-        return Self.resolvedKind(kindRaw)
-    }
-
     var body: some View {
+        // Explicit kind = catalogue art the caller asked for. No kind =
+        // the resident's DNA, or a plain pawprint: never a default Pip
+        // and never whatever a preview last wrote (A0 fix).
+        if kind == nil {
+            if let dna = MolibooResidentCenter.shared.state.companion?.dna {
+                MolibooGenesisDNAFigure(dna: dna, size: size * 1.6).accessibilityHidden(true)
+            } else {
+                Image(systemName: "pawprint.fill").font(.system(size: size)).foregroundStyle(.secondary).accessibilityHidden(true)
+            }
+        } else {
+            catalogueArt
+        }
+    }
+    @ViewBuilder private var catalogueArt: some View {
         let calm = ModulaEffectGate.reduceMotion(systemReduceMotion) || !animated
         let canvas = ModulaMascotFigure.canvas(size)
-        let k = shown
+        let k = kind ?? .pip // catalogueArt runs only with an explicit kind
         let paused = calm || scenePhase != .active || !onScreen
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: paused)) { ctx in
             ModulaMascotFigure(

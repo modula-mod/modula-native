@@ -308,7 +308,7 @@ final class ModuleHostEcosystemTests: XCTestCase {
         let presentation = ModuleDetailPresentation(
             product: try XCTUnwrap(relaunched.product("digital.modula.basic")),
             installation: relaunched.installations["digital.modula.basic"],
-            operation: nil, bundled: false, bundledVersion: nil, signedIn: true, declarativeHost: true
+            operation: nil, bundled: false, bundledVersion: nil, signedIn: true
         )
         XCTAssertEqual(presentation.primaryAction, .update)
         relaunched.dropAccountScope()

@@ -1,5 +1,43 @@
 import SwiftUI
 
+/// The one product sharing decision. Only a loaded, published registry
+/// record shares: loading, not-found, local-development, planned and
+/// placeholder records (no published version, no real name) mint no
+/// address, and the kind word is the Hub's own normaliser and titles.
+enum ProductShare {
+    static func payload(_ product: CatalogueProduct?) -> SharePayload? {
+        guard let product,
+              let version = product.latestVersion,
+              !version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              product.betaClassification != "local-development",
+              !product.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !product.moduleId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        let status = product.status.lowercased()
+        guard status != "planned", !status.contains("coming") else { return nil }
+        let normalized = ProductHubKinds.normalize(product.productKind)
+        let kind: ShareKind = switch normalized {
+        case "game": .game
+        case "panel": .panel
+        case "theme": .theme
+        case "tool": .tool
+        case "plugin": .plugin
+        case "extension": .browserExtension
+        case "widget": .widget
+        case "connector": .connector
+        case "addon": .addon
+        default: .module
+        }
+        return .content(.init(
+            kind: kind, title: product.name,
+            subtitle: product.publisherName.isEmpty ? nil : product.publisherName,
+            url: ModulaShareLink.module(product.moduleId),
+            imageURL: product.presentation?.icon?.source ?? product.presentation?.cover?.source,
+            kindTitle: ProductHubKinds.singular(normalized),
+            access: .link))
+    }
+}
+
 /// One product, in the Hub's continuous flow: the cell you tapped zooms
 /// into this header, install / versions / permissions are answered here,
 /// and back returns to the exact shelf. Kind-aware over one skeleton —
@@ -53,6 +91,14 @@ struct ModuleDetailV2View: View {
         return product.latestVersion != nil && product.betaClassification != "local-development"
     }
 
+    /// The one sharing sheet, kind-true (module, game, panel, theme)
+    /// with the registry art the listing already carries.
+    private func shareProduct() {
+        guard let payload = ProductShare.payload(product) else { return }
+        app.navigation.presented = .universalShare(payload)
+        HapticEngine.shared.play(.selection)
+    }
+
     var body: some View {
         Group {
             if let product {
@@ -96,10 +142,12 @@ struct ModuleDetailV2View: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 ModulaHeaderActionGroup {
-                    ShareLink(item: ModulaShareLink.module(moduleID)) {
-                        Image(systemName: "square.and.arrow.up")
+                    if ProductShare.payload(product) != nil {
+                        Button { shareProduct() } label: {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .accessibilityLabel("Share")
                     }
-                    .accessibilityLabel("Share")
                     Menu {
                         if let product { moreMenu(product) }
                     } label: {
@@ -229,8 +277,7 @@ struct ModuleDetailV2View: View {
             operation: app.catalogue.operations[moduleID],
             bundled: bundled,
             bundledVersion: manifest?.version,
-            signedIn: app.auth.account != nil,
-            declarativeHost: product.betaClassification == "local-development" || product.productKind == "game"
+            signedIn: app.auth.account != nil
         )
     }
 
@@ -455,7 +502,7 @@ struct ModuleDetailV2View: View {
             }
             return installedVersion.map { "Yours · version \($0)" } ?? "Yours"
         }
-        if !product.installable { return ProductHubCatalogue.unavailableReason(product) }
+        if !product.downloadable { return ProductHubCatalogue.unavailableReason(product) }
         if state.primaryAction == .unavailable {
             // A published panel, extension or other kind this app has no
             // host for yet: listed truthfully, never offered as installable.
@@ -587,10 +634,6 @@ struct ModuleDetailV2View: View {
     private func stars(_ value: Double) -> String {
         let full = min(5, max(0, Int(value.rounded())))
         return String(repeating: "★", count: full) + String(repeating: "☆", count: 5 - full)
-    }
-
-    private static func size(_ bytes: Int) -> String {
-        String(format: bytes >= 10_000_000 ? "%.0f" : "%.1f", Double(bytes) / 1_000_000)
     }
 
     // MARK: Sections
@@ -1241,7 +1284,7 @@ struct ModuleDetailV2View: View {
                 VStack(alignment: .leading, spacing: 10) {
                     info("Kind", ProductHubKinds.singular(ProductHubKinds.normalize(product.productKind)))
                     info("Publisher", listing?.publisherName ?? product.publisherName)
-                    if let bytes = listing?.sizeBytes { info("Size", "\(Self.size(bytes)) MB") }
+                    if let bytes = listing?.sizeBytes { info("Size", ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)) }
                     if let category = listing?.category { info("Category", category) }
                     info("Compatibility", compatibility(product))
                     if let age = listing?.ageRating { info("Age guidance", age) }
@@ -1461,9 +1504,30 @@ struct ModuleDetailV2View: View {
     /// cached frontend when the verified file has not been cached yet.
     private func openInstalledRelease() async {
         let installed = app.catalogue.installations[moduleID]?.version
+        if product?.productKind == "theme" {
+            // A theme is chosen in Appearance, never opened as a module.
+            // Missing local bytes go through the reviewed redownload.
+            let entry = app.catalogue.downloadedThemeEntry(moduleID)
+            if let installed, entry?.release.version != installed, entry?.pending?.version != installed {
+                do {
+                    if try await app.catalogue.preparePackagePlan(moduleID, version: installed) != nil {
+                        confirmRedownload = true
+                    }
+                } catch {
+                    app.catalogue.lifecycleErrors[moduleID] = error.localizedDescription
+                }
+                return
+            }
+            app.navigation.open(.settings(.appearance(.root)))
+            return
+        }
         let account = app.runtime.accountID ?? app.auth.account?.accountId
-        let cached = app.moduleActivation.active(accountID: account, moduleId: moduleID)?.version
-        if let installed, cached != installed {
+        // Missing bytes, not merely a different version (B1): a panel
+        // cached at the installed version without its panel package
+        // gets the same reviewed redownload as an absent cache.
+        let cached = app.moduleActivation.active(accountID: account, moduleId: moduleID)
+        if let installed, ProductHubStore.needsReviewedRedownload(
+            productKind: product?.productKind, installedVersion: installed, cached: cached) {
             if product?.betaClassification != "local-development" {
                 do {
                     if try await app.catalogue.preparePackagePlan(moduleID, version: installed) != nil {
@@ -1477,17 +1541,29 @@ struct ModuleDetailV2View: View {
             }
             await app.catalogue.activateVerifiedFrontend(moduleID, accountID: account)
         }
-        let ready = app.moduleActivation.active(accountID: account, moduleId: moduleID)?.version
-        guard installed == nil || ready == installed else { return }
+        let ready = app.moduleActivation.active(accountID: account, moduleId: moduleID)
+        // A plan-less activation stages no panel (B1), so the same
+        // missing-bytes test decides whether anything may open.
+        guard installed.map({ !ProductHubStore.needsReviewedRedownload(
+            productKind: product?.productKind, installedVersion: $0, cached: ready) }) ?? true
+        else { return }
         ProductHubRecents.note(moduleID)
-        app.navigation.open(.module(moduleID, localPath: nil))
+        if product?.productKind == "panel" {
+            app.navigation.openDownloadedPanel(moduleID)
+        } else {
+            app.navigation.open(.module(moduleID, localPath: nil))
+        }
     }
 
     private func runRedownload(approvedPlan: PackageInstallPlan?) async {
         if await app.catalogue.redownloadInstalledPackage(moduleID, approvedPlan: approvedPlan) {
             HapticEngine.shared.play(.success)
             ProductHubRecents.note(moduleID)
-            app.navigation.open(.module(moduleID, localPath: nil))
+            switch product?.productKind {
+            case "panel": app.navigation.openDownloadedPanel(moduleID)
+            case "theme": app.navigation.open(.settings(.appearance(.root)))
+            default: app.navigation.open(.module(moduleID, localPath: nil))
+            }
         } else {
             HapticEngine.shared.play(.failure)
         }
@@ -1673,6 +1749,15 @@ private struct ModulePermissionReviewSheet: View {
                         } else if !planLoaded {
                             ProgressView("Checking package dependencies…")
                         }
+                    }
+                    ForEach(PackageReviewNotices.notices(
+                        productKind: app.catalogue.product(moduleID)?.productKind,
+                        requiredCapabilities: plan?.package(moduleID)?.requiredCapabilities ?? []
+                    ), id: \.self) { notice in
+                        Text(notice)
+                            .font(.subheadline)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("module.install.packageNotice")
                     }
                     if permissions.isEmpty {
                         Text("No permissions are requested. Nothing will be granted.")

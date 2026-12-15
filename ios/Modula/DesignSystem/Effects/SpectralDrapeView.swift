@@ -206,6 +206,10 @@ struct SpectralRibbonsView: View {
     var intensity: Double = 1
     /// False for thumbnails: one static frame, no timeline.
     var animated = true
+    /// Palette in place of the scheme default. The Board passes its
+    /// luminous resolver colours; login, Settings and the rest keep the
+    /// deep default.
+    var paletteOverride: SpectralRibbonPalette? = nil
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
@@ -218,7 +222,7 @@ struct SpectralRibbonsView: View {
 
     var body: some View {
         let dark = scheme == .dark
-        let palette = SpectralRibbonPalette(accent: accent, dark: dark)
+        let palette = paletteOverride ?? SpectralRibbonPalette(accent: accent, dark: dark)
         ZStack {
             LinearGradient(colors: palette.base, startPoint: .top, endPoint: .bottom)
             // Static blooms (no per-frame cost) give the ribbons a soft glow to sit in.
@@ -236,7 +240,7 @@ struct SpectralRibbonsView: View {
             }
             // Vignette: every edge fades into the base, so nothing ends on a hard line.
             // Proportional to the box, so small cards fade as softly as full screens.
-            EllipticalGradient(colors: [.clear, .clear, palette.base[1].opacity(dark ? 0.85 : 0.65)],
+            EllipticalGradient(colors: [.clear, .clear, palette.base[1].opacity(palette.vignetteOpacity)],
                                center: .center, startRadiusFraction: 0, endRadiusFraction: 0.72)
         }
         .clipped()
@@ -300,12 +304,25 @@ struct SpectralRibbonsView: View {
 }
 
 struct SpectralRibbonPalette {
-    let base: [Color]
-    let bloom: Color
-    let bloom2: Color
+    var base: [Color]
+    var bloom: Color
+    var bloom2: Color
+    /// How far the edge vignette closes in.
+    var vignetteOpacity: Double
     private let hues: [[Color]]
 
+    /// The scheme ribbons over a caller's base and blooms (the Board's
+    /// luminous wallpaper), so the ribbons themselves never fork.
+    init(accent: Color, dark: Bool, base: [Color], bloom: Color, bloom2: Color, vignetteOpacity: Double) {
+        self.init(accent: accent, dark: dark)
+        if base.count >= 2 { self.base = base }
+        self.bloom = bloom
+        self.bloom2 = bloom2
+        self.vignetteOpacity = vignetteOpacity
+    }
+
     init(accent: Color, dark: Bool) {
+        vignetteOpacity = dark ? 0.85 : 0.65
         if dark {
             base = [Color(hex: "#07060F"), Color(hex: "#03030A")]
             bloom = Color(hex: "#3B2A8F")

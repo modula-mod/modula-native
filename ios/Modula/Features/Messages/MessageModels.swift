@@ -38,6 +38,9 @@ struct ConversationParticipant: Hashable, Sendable, Identifiable {
         return String(displayName.prefix(2)).uppercased()
     }
 
+    /// Identity routes resolve handles, not account ids (story-tap fault, 2026-12-13).
+    var routeID: String { handle.isEmpty ? id : handle }
+
     var asAuthor: SocialAuthor {
         SocialAuthor(id: id, handle: handle, displayName: displayName, avatarURL: avatarURL, affiliations: affiliations)
     }
@@ -49,6 +52,10 @@ struct MessagePreview: Hashable, Sendable {
     let sentAt: Date
     let senderID: String?
     var kind: MessageKind = .text
+    /// "Photo", "3 photos", "PDF · report.pdf" when the last message
+    /// carried attachments and the payload named them. Nil on older
+    /// servers, where the inbox keeps its generic media words.
+    var attachmentSummary: String? = nil
 }
 
 enum MessageDeliveryState: String, Hashable, Sendable {
@@ -87,9 +94,9 @@ struct Conversation: Identifiable, Hashable, Sendable {
     let id: ConversationID
     let kind: ConversationKind
     let participants: [ConversationParticipant]
-    let lastMessage: MessagePreview?
+    var lastMessage: MessagePreview?
     let unreadCount: Int
-    let updatedAt: Date
+    var updatedAt: Date
     let titleOverride: String?
     var isMuted = false
     var isArchived = false
@@ -150,6 +157,10 @@ struct Message: Identifiable, Hashable, Sendable {
 
     var previewText: String {
         if kind == .voice { return body.text.isEmpty ? "Voice note" : body.text }
+        if !attachments.isEmpty {
+            let label = ChatMediaPreview.label(attachments: attachments)
+            return body.text.isEmpty ? label : "\(label) · \(body.text)"
+        }
         return body.text
     }
 
@@ -231,9 +242,23 @@ struct MessagingBackendCapabilities: Sendable, Equatable {
     var voiceNotes = false
     var voiceNoteMaxMs = 0
     var voiceNoteMimeTypes: [String] = []
-    /// Native photo/video sending stays off even if a server ever reports it.
+    /// Photo and video in media messages, as the server reports it.
+    /// The native pipeline landed 2026-12-14; before that this was
+    /// forced off so no tray could offer a dead tile.
     var photoVideo = false
     var maxAttachmentsPerMessage = 0
+    /// Files (audio, PDF, documents) in media messages. Off until the
+    /// server advertises them; the mime list and byte cap are the
+    /// server's own, empty and zero when it sends neither.
+    var files = false
+    var attachmentMimeTypes: [String] = []
+    var attachmentMaxBytesByKind: [String: Int] = [:]
+    /// Encrypted media: sealed blobs referenced from E2EE envelopes.
+    /// Off unless the e2ee capability block says media, so an encrypted
+    /// chat never falls back to the plain pipeline.
+    var e2eeMedia = false
+    var e2eeMaxBlobBytes = 0
+    var e2eeMaxAttachmentsPerMessage = 0
     var reactionDetails = false
     var groupReadReceipts = false
     var historySearch = false
@@ -476,12 +501,14 @@ enum MessagingPayloadDecoder {
     static func preview(_ value: JSONValue) -> MessagePreview? {
         let id = value["id"]?.string ?? "preview"
         let body = value["body"]?.string ?? value["text"]?.string ?? ""
+        let attached = (value["attachments"]?.array ?? []).compactMap(attachment)
         return MessagePreview(
             id: id,
             body: body,
             sentAt: decodeDate(value["sentAt"]?.string ?? value["createdAt"]?.string) ?? Date(),
             senderID: value["senderId"]?.string,
-            kind: MessageKind(parsing: value["kind"]?.string)
+            kind: MessageKind(parsing: value["kind"]?.string),
+            attachmentSummary: attached.isEmpty ? nil : ChatMediaPreview.label(attachments: attached)
         )
     }
 
@@ -508,24 +535,38 @@ enum MessagingPayloadDecoder {
     }
 
     static func attachment(_ value: JSONValue) -> MessageAttachment? {
-        guard let id = value["id"]?.string else { return nil }
+        guard let id = value["id"]?.string ?? value["attachmentId"]?.string else { return nil }
+        let mime = value["mimeType"]?.string ?? ""
+        // An unknown kind is kept, not dropped: a message that carried
+        // something this build cannot render must say so in the bubble
+        // instead of looking like an empty message. The mime type is
+        // the fallback when the server names no kind we know.
         let kind: MessageAttachmentKind
         switch (value["kind"]?.string ?? "").lowercased() {
         case "audio": kind = .audio
-        case "image": kind = .image
+        case "image", "photo": kind = .image
         case "video": kind = .video
-        default: return nil
+        case "pdf": kind = .pdf
+        case "document", "file": kind = .document
+        default: kind = ChatAttachmentPolicy.kind(mimeType: mime) ?? .unknown
         }
+        let durationMs = value["durationMs"]?.int
+            ?? (value["durationSeconds"]?.number).map { Int(($0 * 1_000).rounded()) }
         return MessageAttachment(
             id: id,
             kind: kind,
-            mimeType: value["mimeType"]?.string ?? "",
-            byteSize: value["byteSize"]?.int ?? 0,
-            durationMs: value["durationMs"]?.int,
+            mimeType: mime,
+            byteSize: value["byteSize"]?.int ?? value["size"]?.int ?? 0,
+            durationMs: durationMs,
             waveform: (value["waveform"]?.array ?? []).compactMap(\.number),
             width: value["width"]?.int,
             height: value["height"]?.int,
-            url: value["url"]?.string.flatMap(URL.init(string:))
+            url: (value["url"]?.string ?? value["contentUrl"]?.string ?? value["originalURL"]?.string)
+                .flatMap(URL.init(string:)),
+            filename: emptyToNil(value["filename"]?.string ?? value["fileName"]?.string),
+            checksum: value["checksum"]?.string,
+            thumbnailURL: value["thumbnailUrl"]?.string.flatMap(URL.init(string:)),
+            previewURL: value["previewUrl"]?.string.flatMap(URL.init(string:))
         )
     }
 
@@ -544,7 +585,26 @@ enum MessagingPayloadDecoder {
         caps.voiceNotes = value["voiceNotes"]?.bool ?? false
         caps.voiceNoteMaxMs = value["voiceNoteMaxMs"]?.int ?? 0
         caps.voiceNoteMimeTypes = (value["voiceNoteMimeTypes"]?.array ?? []).compactMap(\.string)
-        caps.photoVideo = false
+        caps.photoVideo = value["photoVideo"]?.bool ?? false
+        // Server #489, exact shape: files is a boolean, the mime list
+        // covers every kind (no GIF, no octet-stream), and the caps
+        // are per kind. Absent on an older server, where files stay
+        // off and the built-in photo/video policy stands.
+        caps.files = value["files"]?.bool ?? false
+        caps.attachmentMimeTypes = (value["attachmentMimeTypes"]?.array ?? [])
+            .compactMap(\.string).map { $0.lowercased() }
+        if let limits = value["attachmentMaxBytesByKind"] {
+            for kind in ["image", "video", "audio", "pdf", "document"] {
+                if let bytes = limits[kind]?.int, bytes > 0 {
+                    caps.attachmentMaxBytesByKind[kind] = bytes
+                }
+            }
+        }
+        if let e2ee = value["e2ee"] {
+            caps.e2eeMedia = (e2ee["enabled"]?.bool ?? true) && (e2ee["media"]?.bool ?? false)
+            caps.e2eeMaxBlobBytes = e2ee["maxBlobBytes"]?.int ?? 0
+            caps.e2eeMaxAttachmentsPerMessage = e2ee["maxAttachmentsPerMessage"]?.int ?? 0
+        }
         caps.maxAttachmentsPerMessage = value["maxAttachmentsPerMessage"]?.int ?? 0
         caps.reactionDetails = value["reactionDetails"]?.bool ?? false
         caps.groupReadReceipts = value["groupReadReceipts"]?.bool ?? false
@@ -729,7 +789,7 @@ enum MessageKind: String, Hashable, Sendable {
     }
 }
 
-enum MessageAttachmentKind: String, Hashable, Sendable { case audio, image, video }
+enum MessageAttachmentKind: String, Hashable, Sendable { case audio, image, video, pdf, document, unknown }
 
 struct MessageAttachment: Hashable, Sendable, Identifiable {
     let id: String
@@ -741,14 +801,43 @@ struct MessageAttachment: Hashable, Sendable, Identifiable {
     var width: Int?
     var height: Int?
     var url: URL?
+    /// The sender's filename, when the server DTO carries one. For an
+    /// encrypted attachment this came from inside the ciphertext; the
+    /// relay only ever saw a generic blob name.
+    var filename: String? = nil
+    var checksum: String? = nil
+    var thumbnailURL: URL? = nil
+    var previewURL: URL? = nil
+    /// A sealed blob this device has not decrypted yet. In memory
+    /// only, like the envelope it arrived in: never persisted, never
+    /// logged, and gone with the thread on an account change.
+    var encrypted: EncryptedRef? = nil
+
+    struct EncryptedRef: Hashable, Sendable {
+        /// The server blob UUID, and nothing else to fetch by: no
+        /// sender-chosen URL is kept, so no caller can be talked into
+        /// fetching an external host (PR 751 review blocker).
+        var blobID: String
+        var fileKey: String // base64, from inside the ratchet envelope
+    }
 
     var waveformPercents: [Int] { waveform.map { Int((min(1, max(0, $0)) * 100).rounded()) } }
+
+    var isVisual: Bool { kind == .image || kind == .video }
 }
 
 struct MessageDraftAttachment: Hashable, Sendable {
     var attachmentId: String
-    var durationMs: Int
+    /// Voice notes and videos carry one; a photo or a file sends no
+    /// duration key at all rather than a made-up zero.
+    var durationMs: Int?
     var waveform: [Double]
+
+    init(attachmentId: String, durationMs: Int?, waveform: [Double] = []) {
+        self.attachmentId = attachmentId
+        self.durationMs = durationMs
+        self.waveform = waveform
+    }
 }
 
 struct MessageMention: Hashable, Sendable {

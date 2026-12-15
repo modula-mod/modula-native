@@ -101,12 +101,13 @@ enum ModulaPresence: String, CaseIterable, Sendable {
 struct ModulaPresenceIndicator: View {
     let presence: ModulaPresence
     var size: CGFloat = 11
+    @ModulaLivePalette private var palette
 
     var body: some View {
         Circle()
             .fill(presence.color)
             .frame(width: size, height: size)
-            .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2))
+            .overlay(Circle().stroke(palette.canvas, lineWidth: 2))
             .accessibilityLabel(presence.label)
     }
 }

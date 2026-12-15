@@ -220,7 +220,7 @@ enum InboxChatPreviewCache {
         let text: String
         switch message.kind {
         case .voice: text = "Voice note"
-        case .media: text = raw.isEmpty ? "Photo or video" : raw
+        case .media: text = raw.isEmpty ? "Attachment" : raw
         default: text = raw.isEmpty ? "Attachment" : raw
         }
         return InboxChatPreviewLine(id: message.id, text: text, isOwn: message.isOwn, expiresAt: message.expiresAt)
@@ -228,7 +228,9 @@ enum InboxChatPreviewCache {
 
     private static func line(from last: MessagePreview) -> InboxChatPreviewLine {
         let raw = MessagePreviewText.plain(last.body)
-        let text = last.kind == .voice ? "Voice note" : (raw.isEmpty ? "Attachment" : raw)
+        let text = last.kind == .voice ? "Voice note"
+            : last.attachmentSummary.map { raw.isEmpty ? $0 : "\($0) · \(raw)" }
+            ?? (raw.isEmpty ? "Attachment" : raw)
         return InboxChatPreviewLine(id: last.id, text: text, isOwn: false)
     }
 

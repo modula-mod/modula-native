@@ -4,7 +4,12 @@ struct PostCard: View {
     let post: SocialPost
     var showsCompactAuthor: Bool = false
     var showsActionRail: Bool = false
-    var isOwnPost: Bool = false
+    /// Resolved by a host that already proved the standing (the
+    /// identity screen). Nil -- every other host -- resolves from
+    /// the one real source instead of defaulting to a stranger:
+    /// the old non-optional `false` killed the rail's fallback for
+    /// any caller that omitted it.
+    var ownership: PostOwnership? = nil
     var onOpenPost: () -> Void
     var onOpenAuthor: () -> Void
     var onLike: () -> Void
@@ -34,11 +39,15 @@ struct PostCard: View {
         app.posts.resolved(post)
     }
 
+    private var resolvedOwnership: PostOwnership {
+        ownership ?? app.postOwnership(for: resolved)
+    }
+
     var body: some View {
         if style == .immersive {
             ImmersivePostCard(
                 post: resolved,
-                isOwnPost: isOwnPost,
+                ownership: resolvedOwnership,
                 onOpenPost: onOpenPost,
                 onOpenAuthor: onOpenAuthor,
                 onLike: onLike,
@@ -117,7 +126,8 @@ struct PostCard: View {
                         onSave: onSave,
                         onShare: { onShare?() ?? onRepost() },
                         onReactLongPress: onReactLongPress,
-                        onContextAction: onContextAction
+                        onContextAction: onContextAction,
+                        ownership: resolvedOwnership
                     )
                     .padding(.trailing, 8)
                 }
@@ -160,18 +170,13 @@ struct PostCard: View {
         // Preview/options live on post chrome; the like control owns reaction long-press.
         // Links in this post open in the Modula browser; the post itself becomes its drawer.
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frameBox.frame = $0 }
-        // Tap tracker: records the finger's touch-down point (global) so a link tap
-        // can morph out of the actual link. Simultaneous so scrolling and the body's
-        // own tap gesture are unaffected; onChanged fires on touch-down, before the
-        // link's openURL action runs.
-        // minimumDistance 8: see the card tap tracker.
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 8, coordinateSpace: .global)
-                .onChanged { value in
-                    frameBox.tapPoint = value.location
-                    frameBox.tapDate = Date()
-                }
-        )
+        // Tap tracker: records the finger's touch point (global) so a link tap
+        // can morph out of the actual link. UIKit simultaneous, never a
+        // SwiftUI DragGesture -- see ImmersivePostCard (2026-12-13 P0).
+        .gesture(ModulaSimultaneousDrag(onChanged: { value in
+            frameBox.tapPoint = value.location
+            frameBox.tapDate = Date()
+        }))
         .environment(\.modulaLinkSource, linkSource(for: post))
         .environment(\.openURL, OpenURLAction { url in
             if let route = PostTextLinks.route(for: url) {
@@ -196,7 +201,7 @@ struct PostCard: View {
     private func menuRequest(for post: SocialPost, anchor: CGRect) -> PostMenuRequest {
         PostMenuRequest(
             post: post,
-            isOwn: isOwnPost,
+            ownership: resolvedOwnership,
             anchor: anchor,
             hooks: PostMenuHooks(
                 onSave: onSave,
@@ -208,7 +213,7 @@ struct PostCard: View {
 
     private func menuActions(for post: SocialPost) -> [ModulaContextAction] {
         PostContextActions.menu(
-            isOwn: isOwnPost,
+            ownership: resolvedOwnership,
             saved: post.saved,
             capabilities: app.postActions.capabilities
         )
@@ -406,6 +411,17 @@ private struct PostCommentPrompt: View {
 struct PostBody: View {
     let post: SocialPost
     var allowsCollapse = true
+    /// Opened writing: short text is set large, because on a text post
+    /// the writing is the picture. A caption under a picture stays at
+    /// reading size, the caption-size preference still wins, and long
+    /// writing is never display text.
+    var detailDisplayText = false
+    /// The opened post renders the note, poll and quote as its own
+    /// plan slot, so its text must not carry a second copy.
+    var includesExtras = true
+    /// False once the menu's explicit translation block is on screen,
+    /// so one post never carries two translation controls.
+    var includesInlineTranslation = true
     @State private var expanded = false
     @Environment(\.modulaLinkSource) private var linkSource
     @Environment(AppEnvironment.self) private var app
@@ -413,8 +429,11 @@ struct PostBody: View {
 
 
     var body: some View {
-        if post.poll != nil || post.quoted != nil {
+        if includesExtras,
+           post.poll != nil || post.quoted != nil || post.communityNote?.isShown == true {
             // Round 11: poll results / voting and the quoted post sit under the text.
+            // A shown community note is moderation context, not an
+            // optional extra that needs a poll or quote to appear.
             VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                 textBody
                 PostExtras(post: post)
@@ -465,7 +484,7 @@ struct PostBody: View {
                     }
                 // Rich preview for the first web link when the post has no structured link card.
                 if post.link == nil, !post.hasMedia, let url = ModulaLinkDetector.firstWebURL(in: ModulaRichText.redactingHiddenContent(in: text)) {
-                    ModulaRichLinkCard(url: url)
+                    ModulaRichLinkCard(url: url, shareGate: .post(post.id))
                         .environment(\.openURL, OpenURLAction { ModulaLinkRouter.handle($0, source: linkSourceResolvingTap()) })
                 }
                 if allowsCollapse && text.count > collapseThreshold {
@@ -488,7 +507,9 @@ struct PostBody: View {
                         }
                     }
                 }
-                PostTranslationControl(text: ModulaRichText.plainText(text))
+                if includesInlineTranslation {
+                    PostTranslationControl(text: ModulaRichText.plainText(text))
+                }
             }
         }
     }
@@ -523,7 +544,11 @@ struct PostBody: View {
     }
 
     private var bodyFont: Font {
-        .system(captionSize == .compact ? .subheadline : .body, design: app.appearance.fontDesign)
+        if detailDisplayText, captionSize != .compact,
+           PostDetailLayoutPolicy.usesDisplayText(characterCount: post.text?.count ?? 0) {
+            return .system(.title3, design: app.appearance.fontDesign, weight: .regular)
+        }
+        return .system(captionSize == .compact ? .subheadline : .body, design: app.appearance.fontDesign)
     }
 }
 
@@ -871,6 +896,7 @@ struct DoubleTapHeartBurst: View {
     /// When set, hearts appear at this point in the view (TikTok-style). Nil = centre.
     var point: CGPoint? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.modulaFramelessFeedPost) private var frameless
     @State private var hearts: [Heart] = []
 
     private struct Heart: Identifiable, Equatable {
@@ -897,7 +923,7 @@ struct DoubleTapHeartBurst: View {
                         Image(systemName: "heart.fill")
                             .font(.system(size: 88, weight: .bold))
                             .foregroundStyle(.white)
-                            .shadow(color: .black.opacity(0.35), radius: 14, y: 4)
+                            .shadow(color: frameless ? .clear : .black.opacity(0.35), radius: 14, y: 4)
                             .rotationEffect(.degrees(heart.rotation))
                             .scaleEffect(heart.alive ? 1 : (calm ? 1 : 0.35))
                             .opacity(heart.alive ? 1 : 0)
@@ -969,6 +995,8 @@ final class ModulaFrameBox {
 /// The one post shell for every list outside Home (Discover, Search, shelves): the Home
 /// immersive card wired to the canonical PostActionController, so reactions, repost,
 /// bookmark, share, double-tap and the "…" menu behave exactly like Home.
+/// The frameless row owns its hairline and its Pinned context line: hosts add
+/// no Divider, no Pinned label and no scroll-reveal fade or scale around it.
 struct SharedFeedPostCard: View {
     let post: SocialPost
     var videoCoordinator: FeedVideoCoordinator? = nil
@@ -981,7 +1009,8 @@ struct SharedFeedPostCard: View {
         PostCard(
             post: resolved,
             showsActionRail: ModulaPostMapper.map(resolved).isMediaFirst,
-            isOwnPost: resolved.author?.id == app.auth.account?.accountId,
+            // No account-id guess: the card resolves primary,
+            // acting, owned and role-held authors from the lists.
             onOpenPost: { open(resolved, .root) },
             onOpenAuthor: {
                 guard let author = resolved.author else { return }
@@ -1033,7 +1062,7 @@ struct SharedFeedPostCard: View {
         .onAppear {
             CreatorImpressionTracker.shared.recordPost(
                 resolved.id,
-                isOwn: resolved.author?.id == app.auth.account?.accountId,
+                isOwn: app.postOwnership(for: resolved).isOwn,
                 app: app
             )
         }
@@ -1061,9 +1090,7 @@ struct SharedFeedPostCard: View {
             app.navigation.presented = .collectionPicker(postID: post.id)
             HapticEngine.shared.play(.contextOpen)
         case "copy-link":
-            UIPasteboard.general.string = post.shareURL.absoluteString
-            HapticEngine.shared.play(.lightImpact)
-            app.navigation.flash("Link copied", symbol: "link")
+            PostSharing.copyLink(post, app: app)
         case "share":
             app.navigation.presented = .universalShare(.post(
                 id: post.id, authorName: post.author?.displayName, excerpt: post.text, hasMedia: !post.media.isEmpty

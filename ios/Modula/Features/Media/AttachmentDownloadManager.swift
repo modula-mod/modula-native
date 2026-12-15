@@ -59,18 +59,38 @@ actor AttachmentDownloadManager {
         self.downloader = downloader
     }
 
-    func cachedURL(for attachment: ModulaAttachment) -> URL? {
+    /// A file already on disk. When the caller knows where the
+    /// attachment came from, that source is recorded with the stored
+    /// copy too — opening a legacy download from its post is how it
+    /// stops being unprovenanced. A local file that was never a
+    /// download records nothing.
+    func cachedURL(for attachment: ModulaAttachment, provenance: DownloadProvenance? = nil) -> URL? {
         if let local = attachment.localFileURL, FileManager.default.fileExists(atPath: local.path) {
             return local
         }
         let filename = cacheFilename(for: attachment)
-        return store.fileExists(filename: filename) ? store.url(filename: filename) : nil
+        guard store.fileExists(filename: filename) else { return nil }
+        if let provenance { record(attachment, filename: filename, provenance: provenance) }
+        return store.url(filename: filename)
     }
 
-    func download(_ attachment: ModulaAttachment) async throws -> URL {
-        if let cached = cachedURL(for: attachment) { return cached }
+    private func record(_ attachment: ModulaAttachment, filename: String, provenance: DownloadProvenance?) {
+        DownloadedMediaIndex(store: store).record(
+            filename: filename, title: attachment.filename, kind: attachment.kind.rawValue,
+            mimeType: attachment.mimeType, provenance: provenance)
+    }
+
+    func download(_ attachment: ModulaAttachment, provenance: DownloadProvenance? = nil) async throws -> URL {
+        if let cached = cachedURL(for: attachment, provenance: provenance) { return cached }
         guard let remoteURL = attachment.remoteURL else { throw AttachmentDownloadError.unavailable }
-        if let existing = inFlight[attachment.id] { return try await existing.value }
+        if let existing = inFlight[attachment.id] {
+            // Another surface is already fetching this file; its source
+            // was recorded by that fetch, and this caller's merges in
+            // fail-closed rather than being dropped.
+            let saved = try await existing.value
+            if let provenance { record(attachment, filename: cacheFilename(for: attachment), provenance: provenance) }
+            return saved
+        }
 
         let store = store
         let downloader = downloader
@@ -80,7 +100,7 @@ actor AttachmentDownloadManager {
             let temporaryURL = try await downloader.download(from: remoteURL)
             try Task.checkCancellation()
             let saved = try store.saveFile(at: temporaryURL, filename: filename)
-            DownloadedMediaIndex(store: store).record(filename: filename, title: attachment.filename, kind: attachment.kind.rawValue, mimeType: attachment.mimeType)
+            DownloadedMediaIndex(store: store).record(filename: filename, title: attachment.filename, kind: attachment.kind.rawValue, mimeType: attachment.mimeType, provenance: provenance)
             return saved
         }
         inFlight[attachment.id] = task
@@ -99,7 +119,9 @@ actor AttachmentDownloadManager {
 
     func remove(_ attachment: ModulaAttachment) throws {
         cancel(attachment.id)
-        try store.remove(filename: cacheFilename(for: attachment))
+        // Through the index, so a re-download never inherits the
+        // removed file's title or source.
+        try DownloadedMediaIndex(store: store).remove(filename: cacheFilename(for: attachment))
     }
 
     func activeDownloadCount() -> Int { inFlight.count }
@@ -140,16 +162,21 @@ final class AttachmentDownloadModel {
         self.manager = manager
     }
 
+    /// `shareGate` is where the attachment came from, recorded with
+    /// the download so Downloads re-checks the same audience. Blocked
+    /// by default: a caller that establishes nothing records nothing.
     func prepare(
         _ attachment: ModulaAttachment,
         downloadsRemote: Bool,
+        shareGate: ShareGate = .blocked,
         manager: AttachmentDownloadManager? = nil
     ) {
         if let manager { self.manager = manager }
         let activeManager = self.manager
         task?.cancel()
         task = Task {
-            if let local = await activeManager.cachedURL(for: attachment) {
+            let provenance = DownloadProvenance(gate: shareGate)
+            if let local = await activeManager.cachedURL(for: attachment, provenance: provenance) {
                 state = .downloaded(local)
                 return
             }
@@ -159,7 +186,7 @@ final class AttachmentDownloadModel {
             }
             state = .downloading
             do {
-                state = .downloaded(try await activeManager.download(attachment))
+                state = .downloaded(try await activeManager.download(attachment, provenance: provenance))
             } catch is CancellationError {
                 state = .notDownloaded
             } catch {
@@ -170,9 +197,10 @@ final class AttachmentDownloadModel {
 
     func retry(
         _ attachment: ModulaAttachment,
+        shareGate: ShareGate = .blocked,
         manager: AttachmentDownloadManager? = nil
     ) {
-        prepare(attachment, downloadsRemote: true, manager: manager)
+        prepare(attachment, downloadsRemote: true, shareGate: shareGate, manager: manager)
     }
 
     func cancel(_ attachmentID: AttachmentID) {

@@ -8,6 +8,122 @@ struct ReelAudio: Hashable, Sendable {
     let artist: String?
 }
 
+/// The server's own word on the video attachment. Nil on a reel means the
+/// payload said nothing (a legacy shape); an unrecognised word is
+/// `.unknown` and is never treated as ready.
+enum ReelVideoStatus: Hashable, Sendable {
+    case ready, processing, failed, unknown
+
+    init(parsing raw: String) {
+        switch raw.lowercased() {
+        case "ready": self = .ready
+        case "created", "uploading", "uploaded", "processing", "pending": self = .processing
+        case "failed", "expired", "rejected": self = .failed
+        default: self = .unknown
+        }
+    }
+}
+
+/// What a reel page may honestly offer.
+enum ReelVideoAvailability: Hashable, Sendable {
+    case playable, processing, unavailable
+
+    static func resolve(status: ReelVideoStatus?, hasURL: Bool) -> ReelVideoAvailability {
+        switch status {
+        case .processing: .processing
+        case .failed, .unknown: .unavailable
+        case .ready: hasURL ? .playable : .unavailable
+        // No status in the payload at all: the historical shape, where a
+        // URL was the only signal there was.
+        case nil: hasURL ? .playable : .unavailable
+        }
+    }
+}
+
+/// Fill only when the crop is small. A phone page is about 0.46 wide for
+/// its height, so a 9:16 reel fills it, while 4:5, square and landscape
+/// keep every pixel over a blurred backdrop instead of being cropped to
+/// a slit. Unknown ratios fit until the player reports the real size.
+enum ReelVideoLayout: Hashable, Sendable {
+    case fill, fitWithBackdrop
+
+    static func resolve(width: Double?, height: Double?) -> ReelVideoLayout {
+        guard let width, let height, width > 0, height > 0 else { return .fitWithBackdrop }
+        let ratio = width / height
+        return (0.40...0.62).contains(ratio) ? .fill : .fitWithBackdrop
+    }
+}
+
+/// Who the creator is to the viewer, from the server's author DTO
+/// (`actorId`, `isFollowing` — verified against the Greenfield profile
+/// mapper and hydrate, where `isFollowing` is computed for the viewer)
+/// and the signed-in identities. Never guessed: no server word on
+/// following means no follow badge, and a follow write is a primary-actor
+/// action on the server, so no badge is offered while acting as another
+/// identity either.
+enum ReelViewerRelationship: Hashable, Sendable {
+    case own, actingIdentity, following, notFollowing, unknown
+
+    var showsFollowBadge: Bool { self == .notFollowing }
+
+    static func resolve(
+        creatorID: String, creatorActorID: String?, creatorHandle: String,
+        serverIsFollowing: Bool?, isSignedIn: Bool,
+        ownID: String?, ownActorID: String?, ownHandle: String?,
+        actingActorID: String?, actingHandle: String?
+    ) -> ReelViewerRelationship {
+        func sameHandle(_ other: String?) -> Bool {
+            guard let other, !other.isEmpty, !creatorHandle.isEmpty else { return false }
+            return other.lowercased() == creatorHandle.lowercased()
+        }
+        if let actingActorID, creatorActorID == actingActorID || sameHandle(actingHandle) {
+            return .actingIdentity
+        }
+        if creatorID == ownID || (creatorActorID != nil && creatorActorID == ownActorID) || sameHandle(ownHandle) {
+            return .own
+        }
+        guard isSignedIn, actingActorID == nil, let serverIsFollowing else { return .unknown }
+        return serverIsFollowing ? .following : .notFollowing
+    }
+}
+
+/// Paging and page-merge decisions, pure so races and hides are testable.
+enum ReelPaging {
+    /// First copy of each id wins, order kept.
+    static func deduplicated(_ reels: [Reel]) -> [Reel] {
+        var seen = Set<ReelID>()
+        return reels.filter { seen.insert($0.id).inserted }
+    }
+
+    /// The cursor to ask for next, or nil when asking again could only
+    /// repeat: no cursor, an empty page, or the same cursor back.
+    static func nextCursor(requested: String?, returned: String?, pageIsEmpty: Bool) -> String? {
+        guard !pageIsEmpty, let returned, !returned.isEmpty, returned != requested else { return nil }
+        return returned
+    }
+
+    /// After a hide or a refresh, the page to land on: the current one if
+    /// it is still visible, otherwise the nearest visible reel after its
+    /// old position, then before it, then the first.
+    static func reconciledActiveID(current: ReelID?, allIDs: [ReelID], visibleIDs: [ReelID]) -> ReelID? {
+        guard !visibleIDs.isEmpty else { return nil }
+        guard let current else { return visibleIDs.first }
+        if visibleIDs.contains(current) { return current }
+        guard let index = allIDs.firstIndex(of: current) else { return visibleIDs.first }
+        let visible = Set(visibleIDs)
+        if let after = allIDs[(index + 1)...].first(where: { visible.contains($0) }) { return after }
+        if let before = allIDs[..<index].last(where: { visible.contains($0) }) { return before }
+        return visibleIDs.first
+    }
+
+    /// Whether paging to `activeID` should ask for the next page.
+    static func shouldLoadMore(activeID: ReelID?, visibleIDs: [ReelID], hasCursor: Bool, isLoading: Bool) -> Bool {
+        guard hasCursor, !isLoading, let activeID,
+              let index = visibleIDs.firstIndex(of: activeID) else { return false }
+        return index >= visibleIDs.count - 3
+    }
+}
+
 struct Reel: Identifiable, Hashable, Sendable {
     let id: ReelID
     let postID: SocialPostID?
@@ -19,11 +135,66 @@ struct Reel: Identifiable, Hashable, Sendable {
     let engagement: PostEngagement
     let createdAt: Date
     var canonicalPost: SocialPost? = nil
+    /// The author's actor id from the server DTO (a different id space
+    /// from `creator.id`, the profile id). Nil on older payloads.
+    var creatorActorID: String? = nil
+    /// The server's viewer-true `isFollowing`. Nil means it did not say.
+    var creatorIsFollowing: Bool? = nil
+    var videoStatus: ReelVideoStatus? = nil
 
+    /// The selected media alone decides. The canonical post keeps the
+    /// payload's unresolved spelling and may hold a different video
+    /// first (a processing one ahead of the ready one the decoder
+    /// picked), so counting its URL here made a refused HTTP or unsafe
+    /// URL read as playable with nothing to play.
+    var availability: ReelVideoAvailability {
+        ReelVideoAvailability.resolve(status: videoStatus, hasURL: media?.url != nil)
+    }
+
+    /// Built from the selected, resolved media only: every URL comes
+    /// from `media`, never from the canonical post, whose preview and
+    /// thumbnail are unresolved payload spellings that must not reach
+    /// an image loader. Canonical metadata (mime, name, size, title)
+    /// is borrowed only from the entry whose id is the selected one.
     var attachment: ModulaAttachment? {
-        if let media = canonicalPost?.media.first(where: \.isVideo) { return ModulaPostMapper.attachment(media) }
         guard let media else { return nil }
-        return ModulaAttachment(id: media.id, kind: .video, remoteURL: media.url, thumbnailURL: media.posterURL, duration: media.duration)
+        let canonical = canonicalPost?.media.first { $0.id == media.id && $0.isVideo }
+        return ModulaAttachment(
+            id: media.id, kind: .video, remoteURL: media.url,
+            previewURL: nil, thumbnailURL: media.posterURL,
+            localFileURL: nil, mimeType: canonical?.mimeType, filename: canonical?.filename,
+            byteSize: canonical?.byteSize,
+            dimensions: media.dimensions.map { CGSize(width: $0.width, height: $0.height) },
+            duration: media.duration ?? canonical?.duration,
+            accessibilityDescription: media.altText,
+            metadata: AttachmentMetadata(
+                title: canonical?.title, creator: canonical?.creator,
+                pageCount: canonical?.pageCount
+            ),
+            remoteState: canonical.map { AttachmentRemoteState(parsing: $0.status) }
+        )
+    }
+
+    /// The same reel with its media, poster and avatar URLs resolved
+    /// against the API origin (see `GreenfieldMediaURLResolver`).
+    func resolvingURLs(_ resolve: (URL?) -> URL?) -> Reel {
+        Reel(
+            id: id, postID: postID,
+            creator: SocialAuthor(
+                id: creator.id, handle: creator.handle, displayName: creator.displayName,
+                avatarURL: resolve(creator.avatarURL), isVerified: creator.isVerified,
+                verification: creator.verification, badges: creator.badges,
+                affiliations: creator.affiliations, page: creator.page
+            ),
+            media: media.map {
+                MediaResource(id: $0.id, kind: $0.kind, url: resolve($0.url), posterURL: resolve($0.posterURL),
+                              altText: $0.altText, dimensions: $0.dimensions, duration: $0.duration)
+            },
+            caption: caption, audio: audio, posterColor: posterColor,
+            engagement: engagement, createdAt: createdAt, canonicalPost: canonicalPost,
+            creatorActorID: creatorActorID, creatorIsFollowing: creatorIsFollowing,
+            videoStatus: videoStatus
+        )
     }
 
     var durationLabel: String? {
@@ -72,16 +243,26 @@ struct ReelBackendCapabilities: Sendable, Equatable {
 
     enum Paths {
         static let seed = "/v1/reels"
-        static func feed(scope: ReelFeedTab) -> String { "/v1/reels?scope=\(scope.rawValue)" }
+        static func feed(scope: ReelFeedTab, cursor: String? = nil) -> String {
+            // The cursor is opaque and only ever one the server itself
+            // returned; the historical /v1/reels sends none, so no cursor
+            // is ever invented here.
+            guard let cursor, !cursor.isEmpty else { return "/v1/reels?scope=\(scope.rawValue)" }
+            let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+            let encoded = cursor.addingPercentEncoding(withAllowedCharacters: allowed) ?? cursor
+            return "/v1/reels?scope=\(scope.rawValue)&cursor=\(encoded)"
+        }
         static func reel(_ id: String) -> String { "/v1/reels/\(escape(id))" }
-        /// P7 contract (sibling server PR 366, migration 141). Every call
-        /// below treats a 404 as "not live yet" and falls back to on-device
-        /// storage — the client never assumes these routes exist.
+        /// P7 contract. A missing route is typed unavailable; only a
+        /// never-sent series create may become device-only, and refusals,
+        /// unknown outcomes and 5xx never silently fall back.
         static let templates = "/v1/reels/templates"
         static let series = "/v1/reels/series"
         static func remix(_ id: String) -> String { "/v1/reels/\(escape(id))/remixes" }
+        static func remixSettings(_ id: String) -> String { "/v1/reels/\(escape(id))/remix-settings" }
         static func trial(_ id: String) -> String { "/v1/reels/\(escape(id))/trial" }
         static func seriesItems(_ id: String) -> String { "/v1/reels/series/\(escape(id))/items" }
+        static func seriesItem(_ id: String, reelID: String) -> String { "/v1/reels/series/\(escape(id))/items/\(escape(reelID))" }
         static func views(_ id: String) -> String { "/v1/reels/\(escape(id))/views" }
         private static func escape(_ value: String) -> String {
             value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? value
@@ -92,20 +273,46 @@ struct ReelBackendCapabilities: Sendable, Equatable {
 enum ReelPayloadDecoder {
     static func page(from value: JSONValue) -> ReelPage {
         let items = (value["items"]?.array ?? value["reels"]?.array ?? value.array ?? []).compactMap(reel)
-        return ReelPage(items: items, nextCursor: value["nextCursor"]?.string)
+        return ReelPage(items: ReelPaging.deduplicated(items), nextCursor: value["nextCursor"]?.string ?? value["next_cursor"]?.string)
+    }
+
+    /// Only a title the server actually sent. No audio object means no
+    /// sound pill and no disc — never a synthesised "Original audio".
+    private static func audio(_ value: JSONValue) -> ReelAudio? {
+        guard let title = value["audio"]?["title"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !title.isEmpty else { return nil }
+        let artist = value["audio"]?["artist"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ReelAudio(title: title, artist: (artist?.isEmpty ?? true) ? nil : artist)
+    }
+
+    private static func dimensions(_ video: SocialPostMedia) -> MediaDimensions? {
+        if let w = video.width, let h = video.height, w > 0, h > 0 {
+            return MediaDimensions(width: w, height: h)
+        }
+        guard let ratio = video.aspectRatio, ratio > 0 else { return nil }
+        return MediaDimensions(width: max(1, Int((ratio * 1_000).rounded())), height: 1_000)
     }
 
     static func reel(_ value: JSONValue) -> Reel? {
         if let payload = value["post"], let post = SocialPayloadDecoder.post(payload),
-           let author = post.author, let video = post.media.first(where: \.isVideo), video.url != nil {
+           let author = post.author,
+           // A ready video first, but a processing one is still a reel:
+           // dropping it (or requiring a URL) hid the honest state.
+           let video = post.media.first(where: { $0.isVideo && $0.status == "ready" })
+               ?? post.media.first(where: \.isVideo) {
+            let authorValue = payload["author"] ?? value["author"]
             return Reel(
                 id: post.id, postID: post.id, creator: author,
                 media: MediaResource(id: video.id, kind: .video, url: video.url,
                                      posterURL: video.thumbnailURL ?? video.previewURL, altText: video.altText,
-                                     dimensions: video.width.flatMap { w in video.height.map { MediaDimensions(width: w, height: $0) } },
+                                     dimensions: dimensions(video),
                                      duration: video.duration),
-                caption: post.text, audio: nil, posterColor: post.glowColour,
-                engagement: post.engagement, createdAt: post.createdAt, canonicalPost: post
+                caption: post.text, audio: audio(value),
+                posterColor: value["colour"]?.string ?? value["color"]?.string ?? post.glowColour,
+                engagement: post.engagement, createdAt: post.createdAt, canonicalPost: post,
+                creatorActorID: authorValue?["actorId"]?.string ?? authorValue?["actor_id"]?.string,
+                creatorIsFollowing: authorValue?["isFollowing"]?.bool ?? authorValue?["is_following"]?.bool,
+                videoStatus: video.status.map(ReelVideoStatus.init(parsing:))
             )
         }
         let id = value["id"]?.string
@@ -120,21 +327,15 @@ enum ReelPayloadDecoder {
             creator = SocialAuthor(id: "unknown", handle: "", displayName: "Creator", avatarURL: nil)
         }
         let media = value["media"].flatMap { MediaPayloadDecoder.resource(from: $0, fallbackID: id) }
-        let audio: ReelAudio?
-        if let title = value["audio"]?["title"]?.string {
-            audio = ReelAudio(title: title, artist: value["audio"]?["artist"]?.string)
-        } else {
-            audio = nil
-        }
         let liked = value["liked"]?.bool ?? false
         return Reel(
             id: id,
-            postID: value["postId"]?.string,
+            postID: value["postId"]?.string ?? value["post_id"]?.string,
             creator: creator,
             media: media,
             caption: value["caption"]?.string ?? value["text"]?.string,
-            audio: audio,
-            posterColor: value["colour"]?.string ?? value["color"]?.string ?? value["source"]?.string,
+            audio: audio(value),
+            posterColor: value["colour"]?.string ?? value["color"]?.string,
             engagement: PostEngagement(
                 liked: liked,
                 saved: value["saved"]?.bool ?? false,
@@ -146,7 +347,10 @@ enum ReelPayloadDecoder {
                 quoteCount: 0,
                 reactionCount: value["likeCount"]?.int ?? 0
             ),
-            createdAt: MessagingPayloadDecoder.decodeDate(value["createdAt"]?.string) ?? Date()
+            createdAt: MessagingPayloadDecoder.decodeDate(value["createdAt"]?.string) ?? Date(),
+            creatorActorID: authorValue?["actorId"]?.string ?? authorValue?["actor_id"]?.string,
+            creatorIsFollowing: authorValue?["isFollowing"]?.bool ?? authorValue?["is_following"]?.bool,
+            videoStatus: (value["media"]?["status"]?.string ?? value["status"]?.string).map(ReelVideoStatus.init(parsing:))
         )
     }
 }
@@ -179,14 +383,20 @@ actor GreenfieldReelRepository {
     /// follows (empty when the viewer is signed out). `client.json` sends
     /// the bearer when a session exists and falls back to a public fetch
     /// otherwise, so For You keeps working signed out.
-    func feed(scope: ReelFeedTab) async throws -> ReelPage {
+    func feed(scope: ReelFeedTab, cursor: String? = nil) async throws -> ReelPage {
         guard capabilities.seedList || capabilities.rankedFeed else {
             throw APIError.unavailable("Couldn't load this reel.")
         }
-        let value: JSONValue = try await client.json("GET", path: ReelBackendCapabilities.Paths.feed(scope: scope))
-        let page = ReelPayloadDecoder.page(from: value)
-        memory = page
-        memoryScope = scope
+        let value: JSONValue = try await client.json("GET", path: ReelBackendCapabilities.Paths.feed(scope: scope, cursor: cursor))
+        let resolve = await client.mediaURLResolver()
+        let decoded = ReelPayloadDecoder.page(from: value)
+        let page = ReelPage(items: decoded.items.map { $0.resolvingURLs(resolve) }, nextCursor: decoded.nextCursor)
+        // Only a first page is the offline fallback; a later page cached
+        // as the feed would reopen Reels in the middle of nowhere.
+        if cursor == nil {
+            memory = page
+            memoryScope = scope
+        }
         return page
     }
 
@@ -196,7 +406,8 @@ actor GreenfieldReelRepository {
     func reel(id: String) async -> Reel? {
         do {
             let value: JSONValue = try await client.json("GET", path: ReelBackendCapabilities.Paths.reel(id))
-            return ReelPayloadDecoder.reel(value["reel"] ?? value)
+            let resolve = await client.mediaURLResolver()
+            return ReelPayloadDecoder.reel(value["reel"] ?? value)?.resolvingURLs(resolve)
         } catch APIError.rejected(let status, _) where status == 404 {
             return nil
         } catch {
@@ -204,78 +415,100 @@ actor GreenfieldReelRepository {
         }
     }
 
-    /// P7: server-published templates, when the sibling server PR lands.
-    /// Nil means "not live yet" — the caller uses the built-in catalogue.
-    func templates() async -> [ReelTemplate]? {
+    /// CM2: every remix / trial / series call returns a typed outcome.
+    /// Flattening to false/nil hid the difference between a creator's "no",
+    /// a conflict, rejected details, a missing route and being offline.
+
+    /// The source creator's per-kind permission, checked before editing.
+    /// A response without all three flags is not permission.
+    func remixSettings(reelID: String) async -> ReelValueOutcome<ReelRemixSettings> {
+        do {
+            let value: JSONValue = try await client.json("GET", path: ReelBackendCapabilities.Paths.remixSettings(reelID))
+            guard let settings = ReelRemixSettings.decode(from: value, expectedReelID: reelID) else {
+                return .failed(.invalidResponse)
+            }
+            return .success(settings)
+        } catch {
+            return .failed(ReelServerFailure.from(error))
+        }
+    }
+
+    /// Server-published templates. An empty success is a real empty
+    /// catalogue; a failure is reported, not masked as built-ins.
+    func templates() async -> ReelValueOutcome<[ReelTemplate]> {
         do {
             let value: JSONValue = try await client.json("GET", path: ReelBackendCapabilities.Paths.templates)
-            let items = value["items"]?.array ?? value["templates"]?.array ?? value.array ?? []
-            let decoded = items.compactMap(ReelTemplate.decode(from:))
-            return decoded.isEmpty ? nil : decoded
-        } catch APIError.rejected(let status, _) where status == 404 {
-            return nil
+            guard let templates = ReelTemplate.decodeList(from: value) else { return .failed(.invalidResponse) }
+            return .success(templates)
         } catch {
-            return nil
+            return .failed(ReelServerFailure.from(error))
         }
     }
 
-    /// P7: link a published video post back to the reel it derives from.
-    /// False means the server does not have the route yet — the draft stays
-    /// local with `serverLinked == false`.
-    func linkRemix(sourceID: String, remixReelID: String, kind: ReelRemixKind) async -> Bool {
+    /// Link a published standalone video back to the reel it derives from.
+    /// This is a metadata link only: no original media is composed into the
+    /// published video, and no clip window is invented for a stitch (the
+    /// editor blocks that handoff until real composition exists).
+    func linkRemix(sourceID: String, remixReelID: String, kind: ReelRemixKind) async -> ReelActionOutcome {
         do {
-            // Canonical sibling route: POST /v1/reels/:id/remixes with reelId.
             let body: JSONValue = .object(["reelId": .string(remixReelID), "kind": .string(kind.rawValue)])
             _ = try await client.authenticatedJSON("POST", path: ReelBackendCapabilities.Paths.remix(sourceID), body: body)
-            return true
+            return .success
         } catch {
-            return false
+            return .failed(ReelServerFailure.from(error))
         }
     }
 
-    /// P7: ask the server to treat a reel as a Trial Reel (non-followers first).
-    func requestTrial(reelID: String, durationHours: Int = 24) async -> Bool {
+    /// Ask the server to treat a reel as a Trial Reel (non-followers first).
+    func requestTrial(reelID: String, durationHours: Int = 24) async -> ReelActionOutcome {
         do {
-            // Sibling route: POST /v1/reels/:id/trial with durationHours
-            // (the server defaults to 24 when omitted).
             let body: JSONValue = .object(["durationHours": .number(Double(durationHours))])
             _ = try await client.authenticatedJSON("POST", path: ReelBackendCapabilities.Paths.trial(reelID), body: body)
-            return true
+            return .success
         } catch {
-            return false
+            return .failed(ReelServerFailure.from(error))
         }
     }
 
-    /// P7: server-side series, when the sibling server PR lands.
-    func series() async -> [ReelSeries]? {
+    func series() async -> ReelValueOutcome<[ReelSeries]> {
         do {
             let value: JSONValue = try await client.authenticatedJSON("GET", path: ReelBackendCapabilities.Paths.series)
-            let items = value["items"]?.array ?? value["series"]?.array ?? value.array ?? []
-            return items.compactMap(ReelSeries.decode(from:))
-        } catch APIError.rejected(let status, _) where status == 404 {
-            return nil
+            guard let series = ReelSeries.decodeList(from: value) else { return .failed(.invalidResponse) }
+            return .success(series)
         } catch {
-            return nil
+            return .failed(ReelServerFailure.from(error))
         }
     }
 
-    func createSeries(title: String, detail: String) async -> ReelSeries? {
+    func createSeries(title: String, detail: String) async -> ReelValueOutcome<ReelSeries> {
         do {
             let body: JSONValue = .object(["title": .string(title), "description": .string(detail)])
             let value: JSONValue = try await client.authenticatedJSON("POST", path: ReelBackendCapabilities.Paths.series, body: body)
-            return ReelSeries.decode(from: value["series"] ?? value)
+            guard let series = ReelSeries.decode(from: value) else {
+                return .failed(.invalidResponse)
+            }
+            return .success(series)
         } catch {
-            return nil
+            return .failed(ReelServerFailure.from(error))
         }
     }
 
-    func addToSeries(seriesID: String, reelID: String) async -> Bool {
+    func addToSeries(seriesID: String, reelID: String) async -> ReelActionOutcome {
         do {
             let body: JSONValue = .object(["reelId": .string(reelID)])
             _ = try await client.authenticatedJSON("POST", path: ReelBackendCapabilities.Paths.seriesItems(seriesID), body: body)
-            return true
+            return .success
         } catch {
-            return false
+            return .failed(ReelServerFailure.from(error))
+        }
+    }
+
+    func removeFromSeries(seriesID: String, reelID: String) async -> ReelActionOutcome {
+        do {
+            _ = try await client.authenticatedJSON("DELETE", path: ReelBackendCapabilities.Paths.seriesItem(seriesID, reelID: reelID))
+            return .success
+        } catch {
+            return .failed(ReelServerFailure.from(error))
         }
     }
 
@@ -299,6 +532,8 @@ actor GreenfieldReelRepository {
 @MainActor @Observable
 final class ReelStore {
     private let repository: GreenfieldReelRepository
+    private let client: GreenfieldClient
+    private(set) var accountGeneration = 0
     let capabilities: ReelBackendCapabilities
     private(set) var items: [Reel] = []
     private(set) var loadState: MessagingLoadState = .idle
@@ -306,17 +541,40 @@ final class ReelStore {
     private(set) var scope: ReelFeedTab = .forYou
     private(set) var activeID: ReelID?
     var restoredID: ReelID?
+    /// The server's own next-page cursor, when it sent one. The
+    /// historical /v1/reels is one page and sends none, so this stays
+    /// nil there and no extra request is ever made.
+    private(set) var nextCursor: String?
+    private(set) var isLoadingMore = false
+    /// Bumped by every refresh, seed and account change. A response that
+    /// lands after a newer request started is dropped whole, so a slow
+    /// Following page can never overwrite For You (or the reverse).
+    private var requestGeneration = 0
 
     init(client: GreenfieldClient, capabilities: ReelBackendCapabilities = .production) {
         self.repository = GreenfieldReelRepository(client: client, capabilities: capabilities)
+        self.client = client
         self.capabilities = capabilities
     }
 
     func ingest(seed: [Reel]) {
         guard !seed.isEmpty else { return }
-        items = seed
+        requestGeneration += 1
+        let generation = requestGeneration
+        let account = accountGeneration
+        items = ReelPaging.deduplicated(seed)
+        nextCursor = nil
+        isLoadingMore = false
         loadState = .loaded
-        if activeID == nil { activeID = seed.first?.id }
+        if activeID == nil { activeID = items.first?.id }
+        // A seed from Discover or a feed card may carry relative API
+        // URLs; resolve them against the origin before they are played.
+        let client = client
+        Task { @MainActor [weak self] in
+            let resolve = await client.mediaURLResolver()
+            guard let self, generation == self.requestGeneration, account == self.accountGeneration else { return }
+            self.items = self.items.map { $0.resolvingURLs(resolve) }
+        }
     }
 
     func loadIfNeeded() async {
@@ -333,11 +591,15 @@ final class ReelStore {
     /// first reel publish inside the 4-hour window would consume it and mark the
     /// previous account's remix draft published with the new account's post id.
     func resetForAccountChange() {
+        accountGeneration += 1
         items = []
         loadState = .idle
         activeID = nil
         restoredID = nil
         pendingOwn = []
+        nextCursor = nil
+        isLoadingMore = false
+        requestGeneration += 1
         pendingRemixDraftID = nil
         pendingRemixHandoffAt = nil
         // The repository's cached page is the previous account's too: clear it
@@ -352,11 +614,18 @@ final class ReelStore {
 
     /// Optimistic insert after POST /v1/posts with a video. Reel id == post id on the server.
     func ingestPublished(_ post: SocialPost) {
-        guard let creator = post.author, post.media.contains(where: \.isVideo) else { return }
+        guard let creator = post.author, let video = post.media.first(where: \.isVideo) else { return }
+        // The post's own video and status, so a just-posted reel reads
+        // "processing" honestly instead of a blank unavailable page.
         let reel = Reel(
-            id: post.id, postID: post.id, creator: creator, media: nil,
+            id: post.id, postID: post.id, creator: creator,
+            media: MediaResource(id: video.id, kind: .video, url: video.url,
+                                 posterURL: video.thumbnailURL ?? video.previewURL, altText: video.altText,
+                                 dimensions: video.width.flatMap { w in video.height.map { MediaDimensions(width: w, height: $0) } },
+                                 duration: video.duration),
             caption: post.text, audio: nil, posterColor: post.glowColour,
-            engagement: post.engagement, createdAt: post.createdAt, canonicalPost: post
+            engagement: post.engagement, createdAt: post.createdAt, canonicalPost: post,
+            videoStatus: video.status.map(ReelVideoStatus.init(parsing:))
         )
         pendingOwn.removeAll { $0.id == reel.id }
         pendingOwn.insert(reel, at: 0)
@@ -371,7 +640,7 @@ final class ReelStore {
         let cutoff = Date().addingTimeInterval(-30 * 60)
         let serverIDs = Set(server.map(\.id))
         pendingOwn.removeAll { serverIDs.contains($0.id) || $0.createdAt < cutoff }
-        return pendingOwn + server
+        return ReelPaging.deduplicated(pendingOwn + server)
     }
 
     func refresh() async {
@@ -384,20 +653,63 @@ final class ReelStore {
     /// load only falls back to the cache of the same scope.
     func refresh(scope: ReelFeedTab) async {
         self.scope = scope
+        requestGeneration += 1
+        let generation = requestGeneration
+        let account = accountGeneration
+        isLoadingMore = false
         loadState = items.isEmpty ? .loading : .refreshing
+        func isCurrent() -> Bool {
+            generation == requestGeneration && account == accountGeneration && self.scope == scope
+        }
         do {
             let page = try await repository.feed(scope: scope)
+            guard isCurrent() else { return }
             items = scope == .following ? page.items : mergingPending(page.items)
+            nextCursor = ReelPaging.nextCursor(requested: nil, returned: page.nextCursor, pageIsEmpty: page.items.isEmpty)
             loadState = .loaded
             if !items.contains(where: { $0.id == activeID }) { activeID = items.first?.id }
         } catch {
+            guard isCurrent() else { return }
             if let cached = await repository.cached(scope: scope), !cached.items.isEmpty {
+                guard isCurrent() else { return }
                 items = scope == .following ? cached.items : mergingPending(cached.items)
+                nextCursor = nil
                 loadState = .loaded
             } else {
-                loadState = .failed("Couldn't load this reel.")
+                loadState = .failed((error as? APIError)?.userFacingMessage ?? "Couldn't load Reels. Check your connection and try again.")
             }
         }
+    }
+
+    /// The next page, only when the server gave a cursor. A failure
+    /// keeps the cursor and the reels on screen; paging near the end
+    /// again retries it. A refresh in the meantime wins whole.
+    func loadMore() async {
+        guard let cursor = nextCursor, !isLoadingMore else { return }
+        let generation = requestGeneration
+        let account = accountGeneration
+        let scope = scope
+        isLoadingMore = true
+        defer { if generation == requestGeneration { isLoadingMore = false } }
+        guard let page = try? await repository.feed(scope: scope, cursor: cursor),
+              generation == requestGeneration, account == accountGeneration, self.scope == scope
+        else { return }
+        items = ReelPaging.deduplicated(items + page.items)
+        nextCursor = ReelPaging.nextCursor(requested: cursor, returned: page.nextCursor, pageIsEmpty: page.items.isEmpty)
+    }
+
+    /// Re-read one reel from the server (a playback retry, a processing
+    /// check) and put the fresh copy in place. Nil when the server has
+    /// no such reel for this viewer — the caller keeps what it had and
+    /// says so, rather than retrying a dead address blind.
+    func refreshReel(id: ReelID) async -> Reel? {
+        let account = accountGeneration
+        guard let detail = await repository.reel(id: id), account == accountGeneration else { return nil }
+        if let index = items.firstIndex(where: { $0.id == detail.id }) {
+            items[index] = detail
+        }
+        pendingOwn.removeAll { $0.id == detail.id }
+        return detail
     }
 
     func activate(_ id: ReelID) {
@@ -416,7 +728,8 @@ final class ReelStore {
             activate(id)
             return true
         }
-        if let detail = await repository.reel(id: id) {
+        let account = accountGeneration
+        if let detail = await repository.reel(id: id), account == accountGeneration {
             items.removeAll { $0.id == detail.id }
             items.insert(detail, at: 0)
             loadState = .loaded
@@ -431,17 +744,32 @@ final class ReelStore {
         return false
     }
 
-    // MARK: - P7 server sync (best-effort; nil/false = not live yet)
+    // MARK: - Remix / trial / series (typed outcomes, CM2)
 
-    func fetchServerTemplates() async -> [ReelTemplate]? {
+    func captureAccountScope() async -> ReelAccountScope {
+        ReelAccountScope(generation: accountGeneration, binding: await client.currentAccountBinding())
+    }
+
+    /// Re-check after every await, immediately before a synchronous local
+    /// write. Generation is checked again after the client await.
+    func isCurrent(_ scope: ReelAccountScope) async -> Bool {
+        let binding = await client.currentAccountBinding()
+        return scope.matches(generation: accountGeneration, binding: binding)
+    }
+
+    func fetchRemixSettings(reelID: String) async -> ReelValueOutcome<ReelRemixSettings> {
+        await repository.remixSettings(reelID: reelID)
+    }
+
+    func fetchServerTemplates() async -> ReelValueOutcome<[ReelTemplate]> {
         await repository.templates()
     }
 
-    func linkRemix(sourceID: String, remixReelID: String, kind: ReelRemixKind) async -> Bool {
+    func linkRemix(sourceID: String, remixReelID: String, kind: ReelRemixKind) async -> ReelActionOutcome {
         await repository.linkRemix(sourceID: sourceID, remixReelID: remixReelID, kind: kind)
     }
 
-    func requestTrial(reelID: String, durationHours: Int = 24) async -> Bool {
+    func requestTrial(reelID: String, durationHours: Int = 24) async -> ReelActionOutcome {
         await repository.requestTrial(reelID: reelID, durationHours: durationHours)
     }
 
@@ -449,16 +777,20 @@ final class ReelStore {
         await repository.recordView(reelID: reelID, watchMs: watchMs, durationMs: durationMs)
     }
 
-    func fetchServerSeries() async -> [ReelSeries]? {
+    func fetchServerSeries() async -> ReelValueOutcome<[ReelSeries]> {
         await repository.series()
     }
 
-    func createServerSeries(title: String, detail: String) async -> ReelSeries? {
+    func createServerSeries(title: String, detail: String) async -> ReelValueOutcome<ReelSeries> {
         await repository.createSeries(title: title, detail: detail)
     }
 
-    func addToServerSeries(seriesID: String, reelID: String) async -> Bool {
+    func addToServerSeries(seriesID: String, reelID: String) async -> ReelActionOutcome {
         await repository.addToSeries(seriesID: seriesID, reelID: reelID)
+    }
+
+    func removeFromServerSeries(seriesID: String, reelID: String) async -> ReelActionOutcome {
+        await repository.removeFromSeries(seriesID: seriesID, reelID: reelID)
     }
 
     /// The remix draft waiting to be linked once its published reel lands.
@@ -474,36 +806,107 @@ final class ReelStore {
         pendingRemixHandoffAt = Date()
     }
 
-    /// Link a just-published reel back to the draft it was remixed from,
-    /// and start its Trial when the draft asked for one. No-op unless the
-    /// remix editor handed a draft off to the composer for this publish.
-    /// Returns true when the draft is now linked to the server.
+    /// Record a public publish as a link *candidate* only. The owned
+    /// composer reports public videos only, so a private/scheduled
+    /// publish leaves the handoff in place and the next public video may
+    /// be unrelated — it must never auto-link. The composer ingests the
+    /// published post immediately before this call, so the candidate is
+    /// snapshotted from that reel (caption, publish time, thumbnail and
+    /// duration when present); if the published reel is not here, nothing
+    /// is recorded, because an unidentified video must never be offered
+    /// for confirmation. Always returns false because nothing has linked:
+    /// the sole caller discards the result and flashes only that the post
+    /// was posted, never a link failure.
     @discardableResult
     func linkPublishedRemix(postID: String) async -> Bool {
         guard let draftID = pendingRemixDraftID else { return false }
         pendingRemixDraftID = nil
         let handoffAt = pendingRemixHandoffAt
         pendingRemixHandoffAt = nil
-        guard let handoffAt, Date().timeIntervalSince(handoffAt) < 4 * 60 * 60,
+        // Snapshot before any await, while the just-ingested reel is here.
+        let published = items.first { $0.id == postID } ?? pendingOwn.first { $0.id == postID }
+        let scope = await captureAccountScope()
+        guard await isCurrent(scope), let handoffAt, let published,
+              Date().timeIntervalSince(handoffAt) < 4 * 60 * 60,
               var draft = ReelRemixDraftStore.shared.draft(id: draftID),
-              !draft.serverLinked else { return false }
-        let linked = await linkRemix(sourceID: draft.sourceReelID, remixReelID: postID, kind: draft.kind)
-        draft.publishedPostID = postID
-        draft.serverLinked = linked
-        draft.status = linked ? .published : .serverPending
+              !draft.isImmutable else { return false }
+        draft.linkCandidate = ReelLinkCandidate(reel: published)
         ReelRemixDraftStore.shared.upsert(draft)
-        if linked, draft.trial {
-            _ = await requestTrial(reelID: postID)
-        }
-        return linked
+        return false
     }
 
-    /// Pull the server's series into the local store so the Series hub and
-    /// the add-to-series sheet show server series, not just local ones.
-    /// Nil (route not live yet) leaves the local list untouched.
-    func syncServerSeries() async {
-        guard let server = await fetchServerSeries() else { return }
-        for item in server { ReelSeriesStore.shared.upsert(item) }
+    func rejectRemixLinkCandidate(draftID: String) {
+        guard var draft = ReelRemixDraftStore.shared.draft(id: draftID),
+              draft.status == .draft else { return }
+        draft.linkCandidate = nil
+        ReelRemixDraftStore.shared.upsert(draft)
+    }
+
+    /// Link only after explicit confirmation of the identified candidate
+    /// video, and only inside its 24-hour window. An expired candidate is
+    /// refused locally and left visible until the person dismisses it.
+    /// Every post-await write re-checks account scope and that the exact
+    /// draft still exists, so a switch/purge/delete cannot resurrect it.
+    @discardableResult
+    func confirmRemixLink(draftID: String) async -> ReelServerFailure? {
+        let scope = await captureAccountScope()
+        guard scope.binding != nil else { return .unauthenticated }
+        guard let original = ReelRemixDraftStore.shared.draft(id: draftID),
+              original.status == .draft, let candidate = original.linkCandidate
+        else { return .notFound }
+        guard !candidate.isExpired() else { return .candidateExpired }
+        let postID = candidate.postID
+        let outcome = await linkRemix(sourceID: original.sourceReelID, remixReelID: postID, kind: original.kind)
+        guard await isCurrent(scope),
+              ReelRemixDraftStore.shared.draft(id: draftID) == original
+        else { return .accountChanged }
+        if outcome.failure == .accountChanged { return .accountChanged }
+        var draft = original
+        draft.linkCandidate = nil
+        draft.publishedPostID = postID
+        draft.serverLinked = outcome.succeeded
+        draft.linkFailure = outcome.failure
+        draft.status = outcome.succeeded ? .published : .serverPending
+        if draft.trial {
+            if outcome.succeeded {
+                let trial = await requestTrial(reelID: postID)
+                guard await isCurrent(scope),
+                      ReelRemixDraftStore.shared.draft(id: draftID) == original
+                else { return .accountChanged }
+                if trial.failure == .accountChanged { return .accountChanged }
+                draft.trialState = trial.succeeded ? .started : .notStarted
+                draft.trialFailure = trial.failure
+                draft.trialStartedAt = trial.succeeded ? Date() : nil
+            } else {
+                draft.trialState = .notAttempted
+                draft.trialFailure = nil
+            }
+        }
+        ReelRemixDraftStore.shared.upsert(draft)
+        return outcome.failure
+    }
+
+    /// Pull the server's complete series list and reconcile it. Pull only.
+    /// If a local mutation lands while fetching, the stale answer is
+    /// discarded and refetched rather than erasing a quick add.
+    @discardableResult
+    func syncServerSeries() async -> ReelServerFailure? {
+        let scope = await captureAccountScope()
+        guard scope.binding != nil else { return .unauthenticated }
+        for _ in 0..<3 {
+            let generation = ReelSeriesStore.shared.mutationGeneration
+            switch await fetchServerSeries() {
+            case .success(let server):
+                guard await isCurrent(scope) else { return .accountChanged }
+                guard ReelSeriesStore.shared.mutationGeneration == generation else { continue }
+                ReelSeriesStore.shared.replaceAll(
+                    ReelSeries.reconciled(local: ReelSeriesStore.shared.series, server: server))
+                return nil
+            case .failed(let failure):
+                return await isCurrent(scope) ? failure : .accountChanged
+            }
+        }
+        return .outcomeUnknown
     }
 
     func index(of id: ReelID) -> Int? { items.firstIndex { $0.id == id } }

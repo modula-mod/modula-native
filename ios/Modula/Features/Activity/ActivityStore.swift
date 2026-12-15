@@ -22,7 +22,7 @@ struct ActivityModeState: Equatable {
 
 @MainActor @Observable
 final class ActivityStore {
-    private let repository: GreenfieldActivityRepository
+    private let repository: any ActivityRepository
     private(set) var modes: [ActivityMode: ActivityModeState] = [
         .all: ActivityModeState(),
         .mentions: ActivityModeState(),
@@ -38,6 +38,65 @@ final class ActivityStore {
 
     init(client: GreenfieldClient) {
         self.repository = GreenfieldActivityRepository(client: client)
+    }
+
+    init(repository: any ActivityRepository) {
+        self.repository = repository
+    }
+
+    /// The Board's own read: the unfiltered All page, kept apart from
+    /// `modes`. The Activity screen can sit on a filter (Reactions,
+    /// Unread, People…), and that filter's page lives in the same mode
+    /// state — a tile reading it would show the subset under
+    /// "Notifications" and say "Nothing new." from an empty subset
+    /// while notifications exist. This snapshot is always fetched with
+    /// no filter and never moves the screen's list.
+    struct BoardSnapshot: Equatable, Sendable {
+        var events: [ActivityEvent] = []
+        var unreadCount: Int?
+    }
+
+    private(set) var boardSnapshot: BoardSnapshot?
+    private(set) var boardLoadError: String?
+    private var boardIsLoading = false
+    private var boardLoadedAt: Date?
+    /// Moved by account change, so a snapshot fetched for the departing
+    /// account can never land under the next one.
+    private var boardGeneration = 0
+
+    func loadBoardSnapshotIfNeeded(signedIn: Bool, now: Date = Date()) async {
+        guard signedIn else { return }
+        if let boardLoadedAt, boardSnapshot != nil, now.timeIntervalSince(boardLoadedAt) < 300 { return }
+        guard !boardIsLoading else { return }
+        boardIsLoading = true
+        let generation = boardGeneration
+        defer { if generation == boardGeneration { boardIsLoading = false } }
+        #if DEBUG
+        if ActivityDebugFixture.isEnabled {
+            let events = ActivityDebugFixture.events(mode: .all)
+                .filter { !dismissedIDs.contains($0.id) }
+            boardSnapshot = BoardSnapshot(events: events,
+                                          unreadCount: events.filter { !$0.isRead }.count)
+            boardLoadedAt = now
+            boardLoadError = nil
+            return
+        }
+        #endif
+        do {
+            let page = try await repository.page(mode: .all, cursor: nil, filter: nil)
+            guard generation == boardGeneration else { return }
+            // Dismissed rows are hidden on the Activity screen; the tile
+            // must not resurrect them. The unread count stays the
+            // server's, exactly as the screen's badge reads it.
+            boardSnapshot = BoardSnapshot(
+                events: page.events.filter { !dismissedIDs.contains($0.id) },
+                unreadCount: page.unreadCount)
+            boardLoadedAt = now
+            boardLoadError = nil
+        } catch {
+            guard generation == boardGeneration else { return }
+            boardLoadError = (error as? APIError)?.userFacingMessage ?? "Unable to load activity."
+        }
     }
 
     func state(for mode: ActivityMode) -> ActivityModeState {
@@ -222,6 +281,11 @@ final class ActivityStore {
         UserDefaults.standard.removeObject(forKey: "activity.dismissed.v1")
         actionError = nil
         isOfflineHint = false
+        boardSnapshot = nil
+        boardLoadError = nil
+        boardIsLoading = false
+        boardLoadedAt = nil
+        boardGeneration += 1
     }
 
     func clearActionError() { actionError = nil }
@@ -356,7 +420,7 @@ enum ActivityDebugFixture {
                 createdAt: now.addingTimeInterval(-minutes * 60), isRead: read,
                 subject: post.map { ActivitySubject(kind: .post, id: $0, title: text) },
                 preview: (text != nil || t != nil) ? ActivityPreview(text: text, thumbnailURL: t) : nil,
-                destination: post.map { .post($0) } ?? (actors.first.map { .profile($0.id) } ?? .none),
+                destination: post.map { .post($0) } ?? (actors.first.map { .profile($0.routeID) } ?? .none),
                 descriptionText: desc, groupHint: nil, requestID: kind.isRequest ? "fixture-\(id)" : nil
             )
         }

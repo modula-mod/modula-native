@@ -1,19 +1,142 @@
 import SwiftUI
 import UIKit
 
+/// Where the painted home art sits in its container, as pure numbers,
+/// anchored to the GROUND the being stands on, not only to the
+/// container rectangle (review 6321202910).
+///
+/// The previous frame proved coverage by moving the whole scene
+/// 170pt down, which put the Studio rug behind the facts sheet and
+/// left the figure floating in front of the shelves. Coverage and
+/// standing are two separate jobs, so they are solved separately:
+///
+/// 1. Standing. Each shipped painting (1120x2240, measured on the
+///    actual art) carries the band its ground occupies and the
+///    fraction inside that band where a figure stands: the Studio
+///    rug runs 0.746-0.923 of the height (standing 0.82), the
+///    Library rug 0.700-0.908 (standing 0.79), the Meadow clearing
+///    0.460-0.905 (standing 0.70, well into the clear grass with
+///    the horizon behind the being). The art is scaled no larger
+///    than full width needs (or than reaching the top needs) and
+///    lifted so that standing fraction lands exactly on the rig's
+///    contact shadow at rest: safe area, the header inset, the
+///    section bar, then the stage with its centred figure canvas.
+/// 2. Coverage. A ground-anchored painting ends above the bottom
+///    of a tall phone -- that part of the screen is under the facts
+///    sheet at rest, but it must still be painted, never a system
+///    strip (review 6321090676). The same art, mirrored vertically
+///    so its own bottom edge meets itself, extends below the seam.
+///    Scene-matched by construction, and it never moves the ground.
+enum MolibooHomeSceneGeometry {
+    /// Every home painting is 1120x2240.
+    static let artHeightOverWidth: CGFloat = 2
+    /// Stage and figure canvas, shared with the view below so the
+    /// anchor can never drift from the layout it anchors to.
+    static let stageHeight: CGFloat = 408
+    static let figureCanvasHeight: CGFloat = 300
+    /// Above the stage at rest: the header safe-area inset (44pt
+    /// buttons, 4pt above, 8pt below, 8pt inset spacing) and the
+    /// section bar (6pt above, 44pt). All fixed heights, so Dynamic
+    /// Type does not move the ground. A transient pre-selection
+    /// banner pushes the scroll content, not the home; the anchor
+    /// is the resting home.
+    static let headerInsetHeight: CGFloat = 64
+    static let sectionBarHeight: CGFloat = 50
+
+    /// The measured ground band of a scene's painting, as fractions
+    /// of the art height, and where in it the being stands.
+    /// Bands are measured on each painting in `MolibooHomeScene`.
+    static func groundBand(_ scene: MolibooHomeScene) -> ClosedRange<CGFloat> {
+        scene.groundBand
+    }
+    static func standingFraction(_ scene: MolibooHomeScene) -> CGFloat {
+        scene.standingFraction
+    }
+
+    struct Placement {
+        /// The stage at rest, in container coordinates. The facts
+        /// sheet begins at its bottom edge.
+        let stage: CGRect
+        /// Where the rig's contact shadow centres at rest.
+        let groundY: CGFloat
+        let art: CGRect
+        /// The mirrored scene below the art's own bottom edge.
+        let extensionBelow: CGRect
+    }
+
+    static func placement(container: CGSize, safeAreaTop: CGFloat,
+                          scene: MolibooHomeScene) -> Placement {
+        let stageTop = safeAreaTop + headerInsetHeight + sectionBarHeight
+        let stage = CGRect(x: 0, y: stageTop, width: container.width,
+                           height: stageHeight)
+        // The figure as the rig actually draws it on the compact
+        // stage: its own sizing and centre, then the middle of the
+        // contact shadow (0.455 of the figure below the centre,
+        // 0.105 tall -- AliveMolibooRigRenderer.draw).
+        let canvas = CGSize(width: container.width, height: figureCanvasHeight)
+        let figure = CGFloat(AliveMolibooRigRenderer.figureSize(in: canvas, largeFigure: true))
+        let centre = AliveMolibooRigRenderer.centre(in: canvas, fraction: 0.5, largeFigure: true)
+        let groundY = stageTop + (stageHeight - figureCanvasHeight) / 2
+            + centre.y + figure * (0.455 + 0.105 / 2)
+        let standing = standingFraction(scene)
+        // No larger than needed: full width at the art's own aspect,
+        // unless reaching the top from the ground needs more.
+        let artHeight = max(container.width * artHeightOverWidth, groundY / standing)
+        let artWidth = artHeight / artHeightOverWidth
+        let art = CGRect(x: (container.width - artWidth) / 2,
+                         y: groundY - standing * artHeight,
+                         width: artWidth, height: artHeight)
+        let extensionBelow = CGRect(
+            x: art.minX, y: art.maxY, width: artWidth,
+            height: max(artHeight, container.height - art.maxY))
+        return Placement(stage: stage, groundY: groundY, art: art,
+                         extensionBelow: extensionBelow)
+    }
+}
+
+/// What the home's scroll must clear, as pure numbers. An explicit
+/// bottom content margin replaces the safe-area one, so the old fixed
+/// 36pt both erased the shell's chrome reservation (RootView: "a
+/// screen that sets its own bottom margin still wins") and never
+/// counted the composer -- the last cards rested behind the chat
+/// field with nowhere left to scroll (Andrei's video, 2026-12-13).
+/// The margin is the shell's reserved chrome plus the composer's
+/// measured height plus breathing room, so a chat status line or a
+/// larger text size grows it with the field itself.
+enum MolibooHomeInsets {
+    static let breathingRoom: CGFloat = 16
+    /// The resting composer (46pt field, 10 above, 8 below), held
+    /// until the first measurement so the first layout is the layout.
+    static let restingComposerHeight: CGFloat = 64
+
+    static func bottomContentMargin(shellReserved: CGFloat, composerHeight: CGFloat,
+                                    composerShown: Bool) -> CGFloat {
+        shellReserved + (composerShown ? max(composerHeight, 0) : 0) + breathingRoom
+    }
+
+    /// Extra room on the edge notch's side, beyond the sheet's own
+    /// horizontal padding: the notch at its awake depth plus a gap,
+    /// so no card or action ever runs under the flag. Zero when no
+    /// notch is built (off, or accessibility sizes).
+    static func notchClearance(notchBuilt: Bool, sheetPadding: CGFloat) -> CGFloat {
+        notchBuilt ? max(0, ProductHubDistricts.notchAwakeDepth + 8 - sheetPadding) : 0
+    }
+}
+
 /// MOL-03 Living World: the Moliboo home. Sits inside Modula's real navigation (Settings → Moliboo / modula://moliboo);
 /// its own floating nav is a section switcher, not a second tab bar. Character data comes from the shared registry,
 /// selection is the existing mascot kind key, care state is `MolibooCareStore`, Studio/Wardrobe are the Living Studio.
 struct MolibooWorldView: View {
     enum Section: String, CaseIterable, Identifiable {
         // Home · Studio · Stickers. Wardrobe lives inside Studio; Care is Activities on Home.
-        case home, studio, stickers
+        case home, studio, inventory, stickers
         var id: String { rawValue }
         var title: String { rawValue.capitalized }
         var symbol: String {
             switch self {
             case .home: "house"
             case .studio: "paintbrush.pointed"
+            case .inventory: "backpack"
             case .stickers: "face.smiling"
             }
         }
@@ -21,6 +144,7 @@ struct MolibooWorldView: View {
             switch self {
             case .home: "house.fill"
             case .studio: "paintbrush.pointed.fill"
+            case .inventory: "backpack.fill"
             case .stickers: "face.smiling.inverse"
             }
         }
@@ -28,20 +152,41 @@ struct MolibooWorldView: View {
             switch self {
             case .home: "Your Moliboo's home"
             case .studio: "Opens the Studio and wardrobe"
+            case .inventory: "Opens your inventory"
             case .stickers: "Opens stickers"
             }
         }
     }
-    enum Route: Hashable { case studio(String), photo(String), collection, cards, settings, classicStudio(MascotStudioView.StudioTab) }
+    enum Route: Hashable { case studio, inventory, photo, together, preview(String), districts, cards, settings }
 
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.shellChromeMetrics) private var shellChromeMetrics
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.layoutDirection) private var layoutDirection
+    @State private var composerHeight: CGFloat = MolibooHomeInsets.restingComposerHeight
+    /// Catalogue preview is LOCAL state only (A0 fix): no AppStorage,
+    /// no kind key, nothing a resident surface can read.
+    @State private var preview: MolibooCataloguePreview?
     @AppStorage("moliboo.world.navCollapsed") private var navCollapsed = true
     @AppStorage("moliboo.studio.forceReduceMotion") private var forceReduceMotion = false
     @State private var care = MolibooCareStore.shared
+    @State private var wardrobe = MolibooResidentWardrobeStore.shared
+    /// The resident's cosmetic outfit and chosen scene, explicit values
+    /// from the account-keyed local store. Bare/Studio for any other body.
+    private var residentFamily: String {
+        AliveMolibooResidentFigure.resolve(dna: resident?.dna)?.rig.family ?? ""
+    }
+    private var residentOutfit: ResidentOutfit {
+        resident.map { wardrobe.outfit(registryID: $0.registryID, family: residentFamily,
+                                      spriteFamily: MolibooResidentWardrobeOffering.spriteFamily(dna: $0.dna)) } ?? .bare
+    }
+    private var residentScene: MolibooHomeScene {
+        resident.map { wardrobe.scene(registryID: $0.registryID) } ?? .studio
+    }
     @State private var chat: MolibooChatModel?
     @State private var stage = MolibooStageState()
     @State private var genesisStore: MolibooGenesisStore?
@@ -60,24 +205,49 @@ struct MolibooWorldView: View {
     /// state. Same `FocusSession` type the tab bar uses; the bar's own
     /// instance is private to it, so World loads its own read-back.
     @State private var focusSession = FocusSession()
+    /// Sound's own read-back, apart from motion's: it confirms the
+    /// server Focus AND Quiet Hours for this account or stays
+    /// unconfirmed, so the stage figure is quiet until both answer
+    /// -- the local fallback that keeps the figure moving honestly
+    /// can never sound it.
+    @State private var soundFenceSession = MolibooSoundFenceSession()
     // Presence S3 (§2): this visit's mode — a posture of this Moliboo,
     // resolved in the appear task (pre-selection → conversation → home
-    // default) and changed only by the user: the rail, the composer
+    // default) and changed only by the user: the edge reel, the composer
     // mode mark, or an accepted suggestion. Presentation state only.
     @State private var currentMode: MolibooMode = .companion
+    /// Whether arrival has actually resolved this visit's posture.
+    /// The Companion above is a presentation starting point only:
+    /// until `applyVisit` lands, every World-origin sound is quiet,
+    /// even when the parallel sound session confirms the server
+    /// first -- the visit it has not resolved yet may be Focus.
+    @State private var visitModeResolved = false
+    private var visitModeResolution: MolibooVisitModeResolution {
+        visitModeResolved ? .resolved(currentMode) : .unresolved
+    }
     @State private var activePreSelection: MolibooStagePreSelection?
     @State private var modeSuggestion = MolibooModeSuggestionState()
     private let modeStore = MolibooModeStore()
     /// The World conversation's stable id for per-conversation mode.
-    private var worldConversationID: String { "world.\(characterID)" }
+    private var worldConversationID: String { "world.\(resident?.registryID ?? "unresolved")" }
     /// What the current mode is allowed to change (§2.2), resolved from
     /// the DNA palette and the wardrobe truth (owned + equipped).
     private var modeEffects: MolibooModeEffects {
         MolibooModeEffects.resolve(mode: currentMode, dna: presenceDNA,
-                                   equippedFaceItem: kind.flatMap { MolibooOutfit.equipped(for: $0).item(for: .face) },
+                                   equippedFaceItem: nil, // no resident wardrobe exists yet; a preview never dresses them
                                    owns: { MascotWardrobeStore.shared.owns($0) })
     }
     private var modeAccent: Color { modeEffects.accent?.color ?? stageAccent }
+    /// The mode edge reel is the Product Hub's own shared notch, so it
+    /// reads the same stored hand: side (left / right / off), haptics
+    /// and sounds are the person's one choice in Settings > Gestures,
+    /// never a second set of toggles to keep in agreement. Off removes
+    /// the notch only -- the At home card's named menu and the composer
+    /// mode mark still switch posture.
+    @AppStorage(ProductHubSpinePreferences.sideKey) private var modeReelSide = ProductHubSpineSide.right.rawValue
+    @AppStorage(ProductHubSpinePreferences.hapticsKey) private var modeReelHaptics = true
+    @AppStorage(ProductHubSpinePreferences.soundsKey) private var modeReelSounds = true
+    @State private var modeReelPanelOpen = false
     @State private var gazeFollow: Double?
     @State private var gazeFollowAt: Date = .distantPast
     @State private var gazeDrift: Double = 0
@@ -86,6 +256,7 @@ struct MolibooWorldView: View {
     @State private var showSwitcher = false
     @State private var switcherQuery = ""
     @State private var showCareSheet = false
+    @State private var showAlivePlay = false
     /// Goals domain (modula-goals DESIGN §7): the goals surface is
     /// presented from Home, beside the care panel — not a new tab.
     @State private var showGoalsSheet = false
@@ -95,12 +266,6 @@ struct MolibooWorldView: View {
     @State private var game: MolibooMiniGame?
     @State private var sheet: Section?
     @State private var scrollY: CGFloat = 0
-    /// Global bottom of the pinned header and top of the inline family tabs: once the tabs reach the
-    /// header they stick under it (like a pinned section header) instead of fading out beneath it.
-    @State private var headerBottom: CGFloat = 0
-    @State private var headerHeight: CGFloat = 0
-    @State private var inlineTabsTop: CGFloat = .greatestFiniteMagnitude
-    private var tabsPinned: Bool { shows("collection") && inlineTabsTop < headerBottom + 4 }
     @State private var scrollPosition = ScrollPosition(edge: .top)
     @State private var toast: String?
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -119,19 +284,40 @@ struct MolibooWorldView: View {
     /// screens, so the capsule glides there first and glides back to Home when they close.
     @State private var navSelection: Section = .home
     @Namespace private var navNS
-    /// Family page shown in "Choose your Moliboo" (tab strip and pager share it).
-    @State private var pickerFamily: MolibooFamily?
-    @Namespace private var familyTabNS
     #if DEBUG
     @AppStorage("moliboo.world.debugHour") private var debugHour = -1
     #endif
 
-    private var characterID: String { kindRaw }
-    private var kind: ModulaMascotKind? { ModulaMascotKind(rawValue: kindRaw) }
-    private var displayName: String { MolibooRegistry.descriptor(for: characterID)?.displayName ?? kind?.name ?? "Moliboo" }
-    private var careState: MolibooCareState { care.state(for: characterID) }
+    /// A0: `kindRaw`/`characterID` are catalogue-PREVIEW only. The
+    /// resident, name and every care record come from Genesis alone;
+    /// unresolved means an honest placeholder and no care writes.
+    /// The ONE World input: every resident claim, care id and figure
+    /// below reads this state, never a kind key.
+    private var residentState: MolibooResidentState {
+        genesisStore?.residentState
+            ?? .resolve(accountID: app.auth.account?.accountId, phase: nil, companion: nil)
+    }
+    private var resident: MolibooGenesisCompanion? { residentState.companion }
+    private var careID: String { resident?.registryID ?? "" }
+    private var displayName: String { resident?.displayName ?? "Your Moliboo" }
+    /// Whether the mode notch is part of this visit's layout (the
+    /// stable half of the reel's own conditions: a sheet or route
+    /// opening must never re-pad the home underneath it).
+    private var notchInLayout: Bool {
+        (ProductHubSpineSide(rawValue: modeReelSide) ?? .right) != .off
+            && dynamicTypeSize < .accessibility1 && shows("stage") && residentState.isResident
+    }
+    private var notchClearance: CGFloat {
+        MolibooHomeInsets.notchClearance(notchBuilt: notchInLayout, sheetPadding: ModulaSpacing.lg)
+    }
+    /// The notch is physical (left / right), padding is leading /
+    /// trailing: map, never assume.
+    private var notchEdge: Edge.Set {
+        let right = (ProductHubSpineSide(rawValue: modeReelSide) ?? .right) == .right
+        return right == (layoutDirection == .leftToRight) ? .trailing : .leading
+    }
+    private var careState: MolibooCareState { careID.isEmpty ? MolibooCareState() : care.state(for: careID) }
     /// Shelf figurines: other registered characters only.
-    private var figurineIDs: [String] { MolibooRegistry.available3D.map(\.id).filter { $0 != characterID } }
     private let teal = Color(red: 0.22, green: 0.80, blue: 0.82)
     private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
     /// Animation runs only while foreground, not in Low Power Mode, not under Reduced Motion.
@@ -143,7 +329,7 @@ struct MolibooWorldView: View {
     /// The acting identity's revealed Personal Moliboo DNA, when the server
     /// has returned one — the stage sky derives from it (§1.2). Nil keeps
     /// today's stage; no DNA is ever invented locally.
-    private var presenceDNA: MolibooGenesisDNA? { genesisStore?.genesis?.dna }
+    private var presenceDNA: MolibooGenesisDNA? { resident?.dna }
     /// The figure's care energy (Presence S2, §1.3), derived only from the
     /// server bonding state. Quietens the figure; never saddens it.
     private var careProfile: MolibooCareEnergyProfile { bondingStore?.profile ?? .neutral }
@@ -151,7 +337,7 @@ struct MolibooWorldView: View {
     /// mascot streak, clock) — the same one Home resolves. Worn lightly by
     /// the figure as its resting expression (§1.3).
     private var dayMood: MolibooDayMood {
-        MolibooDayMood.resolve(now: Date(), kind: kind, streak: MascotProgressStore.shared.streak)
+        MolibooDayMood.resolve(now: Date(), resident: resident, streak: MascotProgressStore.shared.streak)
     }
     /// The Focus kind the companion mirrors: the server-confirmed
     /// read-back when one has loaded, else the local truth — which can
@@ -159,6 +345,41 @@ struct MolibooWorldView: View {
     /// Idle or Invisible.
     private var focusKind: ModulaFocusKind {
         focusSession.focus != nil ? focusSession.reachability : ModulaFocus.effective()
+    }
+    /// A3: the one real signal the alive figure may act on, from state
+    /// this view already holds. Quiet wins (Do Not Disturb or quiet
+    /// hours, verified the same way celebrations are suppressed), then a
+    /// presented real milestone by its idempotency key, then the chat run
+    /// actually in flight, then a failed or unavailable chat. No care
+    /// mood, streak or clock is dressed up as work, sleep or celebration.
+    /// With no signal the figure is alive on its stage (the ambient
+    /// cycle in the rig view); a signal stops that cycle and stands.
+    private var aliveSignal: AliveMolibooSignal {
+        if focusKind == .doNotDisturb || focusSession.quietActive(now: Date()) { return .quietHours }
+        if let presented = celebrationStore?.presented { return .milestone(id: presented.idempotencyKey) }
+        if let runID = chat?.activeRunID { return .working(runID: runID) }
+        if let phase = chat?.phase {
+            if case .failed = phase { return .blocked }
+            if case .unavailable = phase { return .blocked }
+        }
+        return .none
+    }
+    private var aliveFocusOrDND: Bool {
+        currentMode == .focus || focusKind == .doNotDisturb || focusKind == .invisible
+    }
+    /// The full fence every World stage sound is judged by: this
+    /// visit's resolution and the session's server confirmation,
+    /// with the motion fence allowed only to add quiet. Before the
+    /// session confirms -- or when its load fails -- this is
+    /// unconfirmed however online the local fallback reads, and
+    /// before arrival resolves the visit it is unresolved however
+    /// confirmed the session is: never the guessed Companion.
+    private var aliveSoundFences: MolibooSoundFences {
+        soundFenceSession.fences(registryID: resident?.registryID,
+                                 visitMode: visitModeResolution,
+                                 knownFocusOrDND: aliveFocusOrDND,
+                                 reduceMotion: reduceMotion,
+                                 sceneActive: scenePhase == .active)
     }
     private var dnaSky: MolibooStageSky? { MolibooStageSky(dna: presenceDNA, period: period) }
     /// Gaze (§1.3): the composer wins (looking down at the work), then a
@@ -184,7 +405,7 @@ struct MolibooWorldView: View {
         // the same local care state, plus the streak and the clock — is
         // the figure's resting expression. Characters with no mascot kind
         // keep the plain care emotion, exactly as before.
-        let resting = kind != nil ? dayMood.emotion : careState.emotion
+        let resting = careState.emotion
         // Presence S3 (§2.2): the mode's expression weighting leans the
         // RESTING expression only — every live state above is untouched,
         // and Companion returns the resting emotion exactly as before.
@@ -193,110 +414,120 @@ struct MolibooWorldView: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Color(uiColor: .systemBackground).ignoresSafeArea()
-            LinearGradient(
-                colors: [
-                    Color(uiColor: .systemBackground),
-                    Color(uiColor: .secondarySystemBackground).opacity(0.45),
-                    Color(uiColor: .systemBackground)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
-            // Scene art is drawn inside a fixed-size, clipped box: a bare `scaledToFill()` image widened the
-            // whole ZStack past the screen, clipping every Moliboo page off the left/right edges.
-            Color.clear
-                .frame(maxWidth: .infinity)
-                .frame(height: 220)
-                .overlay(alignment: .top) { ShellSceneImage(scene: .misty).scaledToFill() }
-                .clipped()
-                .mask(
-                    LinearGradient(colors: [.white, .white.opacity(0.92), .clear], startPoint: .top, endPoint: .bottom)
-                )
-                .ignoresSafeArea(edges: .top)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+            homeSceneBleed
             ScrollView {
-                VStack(spacing: ModulaSpacing.xl) {
+                VStack(spacing: 0) {
                     if shows("stage") {
-                        navBar.padding(.top, 6)
-                        if let activePreSelection { preSelectionBanner(activePreSelection) }
-                        stageArea.padding(.top, ModulaSpacing.sm)
+                        navBar.padding(.top, 6).padding(.horizontal, ModulaSpacing.lg)
+                        // The pre-selection banner floats over the
+                        // stage's own fixed height: arriving or leaving,
+                        // it never pushes the being, the ground or the
+                        // facts sheet (no-jump, 2026-12-13).
+                        stageArea
+                            .overlay(alignment: .top) {
+                                if let activePreSelection {
+                                    preSelectionBanner(activePreSelection)
+                                        .padding(.horizontal, ModulaSpacing.lg)
+                                        .padding(.top, ModulaSpacing.sm)
+                                }
+                            }
                     }
-                    if shows("identity") || shows("stage") { heroDashboardCard }
-                    if shows("stage") { atHomeCard }
-                    if let greetingLine = greetingStore?.line {
-                        // Presence S4 (§3): the ONE proactive line for
-                        // this arrival — rendered only when the pure
-                        // selector found a true fact; silence (nil)
-                        // renders nothing at all.
-                        greetingLineView(greetingLine)
+                    // The home's facts live on one sheet that scrolls
+                    // over the scene: painted room above, calm readable
+                    // surface below, no card floating on artwork.
+                    VStack(spacing: ModulaSpacing.xl) {
+                        if shows("identity") || shows("stage") { heroDashboardCard }
+                        if shows("stage"), residentState.isResident { atHomeCard }
+                        if residentState.isResident, let greetingLine = greetingStore?.line {
+                            // Presence S4 (§3): the ONE proactive line for
+                            // this arrival — rendered only when the pure
+                            // selector found a true fact; silence (nil)
+                            // renders nothing at all. No reserved void:
+                            // a permanent blank on every quiet arrival is
+                            // worse than the line arriving, and a fixed
+                            // reserve cannot hold accessibility sizes.
+                            // The arrival is animated below, not hidden:
+                            // this is a conscious trade, not no-jump.
+                            greetingLineView(greetingLine)
+                        }
+                        if genesisStore?.needsReveal == true,
+                           let genesis = genesisStore?.genesis,
+                           let genesisAccountID = app.auth.account?.accountId {
+                            // Re-offer for accounts that never saw the Genesis
+                            // reveal in FirstRun (e.g. created before it shipped,
+                            // or "Meet them later"). Hides itself once the
+                            // server says the reveal is done — no local invention.
+                            MolibooGenesisBanner(client: app.client, accountID: genesisAccountID, genesis: genesis)
+                        }
+                        if shows("activities"), residentState.isResident { careSections }
+                        if shows("collection") { collection.padding(.top, ModulaSpacing.sm) }
                     }
-                    if let genesisAccountID = app.auth.account?.accountId {
-                        // Re-offer for accounts that never saw the Genesis
-                        // reveal in FirstRun (e.g. created before it shipped,
-                        // or "Meet them later"). Hides itself once the
-                        // server says the reveal is done — no local invention.
-                        MolibooGenesisBanner(client: app.client, accountID: genesisAccountID)
-                    }
-                    if shows("activities") { careSections }
-                    if shows("collection") { collection.padding(.top, ModulaSpacing.sm).padding(.horizontal, -24) }
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.25),
+                               value: greetingStore?.line)
+                    .padding(.horizontal, ModulaSpacing.lg)
+                    // The mode flag owns its edge: cards and actions
+                    // stop clear of it instead of running underneath.
+                    .padding(notchEdge, notchClearance)
+                    .frame(maxWidth: 860)
+                    .padding(.top, ModulaSpacing.lg)
+                    // Extra bottom room so the last cards settle fully
+                    // above the floating chat field and tab bar: the
+                    // At home card used to end cut off behind the
+                    // composer with nowhere left to scroll.
+                    .padding(.bottom, 36)
+                    .frame(maxWidth: .infinity)
+                    .background(
+                        Color(uiColor: .systemBackground),
+                        in: UnevenRoundedRectangle(topLeadingRadius: 36, topTrailingRadius: 36,
+                                                   style: .continuous))
+                    .shadow(color: .black.opacity(0.14), radius: 24, y: -6)
                 }
-                // Extra bottom room so the last cards settle fully above the floating chat field.
-                .padding(.horizontal, ModulaSpacing.lg).padding(.bottom, 72)
             }
             .scrollIndicators(.hidden)
             // Find 41: sticky chat bar rides the keyboard safe area; a drag here
             // dismisses keyboard and bar together, interactively.
             .scrollDismissesKeyboard(.interactively)
             .scrollPosition($scrollPosition)
-            // Clear the floating tab bar so Activities / Choose your Moliboo never clip under it.
-            .contentMargins(.bottom, 36, for: .scrollContent)
+            // The whole truth, measured: shell chrome plus this
+            // home's composer, so the last card always rests clear
+            // of both (see MolibooHomeInsets).
+            .contentMargins(.bottom, MolibooHomeInsets.bottomContentMargin(
+                shellReserved: shellChromeMetrics.reservedBottomHeight,
+                composerHeight: composerHeight,
+                composerShown: shows("composer") && residentState.isResident),
+                for: .scrollContent)
             // Nothing scrolls under the clock: content fades out beneath a scene-coloured status-bar scrim.
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in if route == nil, abs(y - scrollY) >= 8 { scrollY = y } }
-            .modifier(MolibooSoftTopEdge())
-            // Sticky chat bar: pinned above the safe area / keyboard (safeAreaInset follows the keyboard), over a
-            // progressive bottom blur; the inset also pads the scroll content so nothing hides beneath it.
+            // Outside tap dismisses the mode reel's named panel, as in
+            // the Hub: simultaneous, so the home keeps every scroll and
+            // tap -- this only closes the panel above it.
+            .simultaneousGesture(TapGesture().onEnded { modeReelPanelOpen = false })
+            // Sticky chat bar: pinned above the safe area / keyboard
+            // (safeAreaInset follows the keyboard), floating as its own
+            // glass field. Andrei, 2026-12-13: no progressive blur at
+            // the chat input -- the home stays visible around it, and
+            // the inset still pads the scroll so nothing hides beneath.
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if shows("composer") {
+                if shows("composer"), residentState.isResident {
                     composer
                         .padding(.horizontal, ModulaSpacing.md).padding(.top, 10).padding(.bottom, ModulaSpacing.xs)
-                        // The inset reserves the composer's height at the end of
-                        // the scroll, but mid-scroll the care and feeling cards
-                        // showed straight through the floating field. The shared
-                        // bottom edge blur fades them out behind it.
-                        .background { ModulaEdgeBlur(edge: .bottom, solid: 0.72).padding(.top, -28) }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                            if abs($0 - composerHeight) > 0.5 { composerHeight = $0 }
+                        }
                 }
             }
-            // Header (back · moliboos title · sparkle · more) is pinned below the safe area (never under
-            // the Dynamic Island) and stays put while content scrolls, over a progressive blur strip.
+            // Header (back · moliboos title · sparkle · more) is pinned
+            // below the safe area (never under the Dynamic Island) and
+            // stays put while content scrolls: floating glass straight
+            // over the scene, no blur strip behind it.
             .safeAreaInset(edge: .top, spacing: 8) {
                 if shows("header") {
                     header
                         .padding(.horizontal, 20)
                         .padding(.bottom, ModulaSpacing.xs)
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { headerBottom = $0.maxY; headerHeight = $0.height }
-                        .background(alignment: .top) {
-                            // Round 20: the shared edge blur (behind the header, ramping out below it).
-                            ModulaEdgeBlur(edge: .top, solid: 0.55)
-                                .padding(.bottom, -36)
-                                .opacity(min(1, max(0, (scrollY - 8) / 28)))
-                        }
-                        .overlay(alignment: .top) {
-                            if tabsPinned {
-                                // Sticky family tabs just below the header. Overlay = layout-neutral, so the scroll
-                                // content never jumps when they pin / unpin.
-                                familyTabs
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .offset(y: headerHeight)
-                                    .transition(.opacity)
-                                    .accessibilityIdentifier("world.family.tabs.pinned")
-                            }
-                        }
                 }
             }
+            modeEdgeReel
             if let toast { toastView(toast) }
             if showWelcome {
                 // First visit: the welcome lives over the World; "Let's go" morphs its hero onto the pedestal.
@@ -304,14 +535,13 @@ struct MolibooWorldView: View {
                     .transition(.opacity)
                     .zIndex(10)
             }
-            if let presentedCelebration = celebrationStore?.presented {
+            if residentState.isResident, let presentedCelebration = celebrationStore?.presented {
                 // Presence S6 (§5): a celebration, full-screen, over the
                 // home it belongs to — presented only by the arrival-seam
                 // evaluation below, never over another surface.
                 MolibooCelebrationView(milestone: presentedCelebration,
-                                       characterID: characterID,
                                        sky: dnaSky,
-                                       genesis: genesisStore?.genesis,
+                                       genesis: resident,
                                        certificate: genesisStore?.originCertificate,
                                        bonding: bondingStore?.state) {
                     Task { await celebrationStore?.dismissPresented() }
@@ -333,9 +563,10 @@ struct MolibooWorldView: View {
             }
             .modulaSheetStyle()
         }
-        .sheet(item: $sheet) { s in 
+        .sheet(item: $sheet) { s in
             Group {
-                // Shared-sheet step 5.
+                // Shared-sheet step 5. Twelve real poses fill the
+                // sheet and scroll at accessibility sizes.
                 ModulaSheet(sizing: .form) {
                     sectionSheet(s)
                 }
@@ -346,9 +577,27 @@ struct MolibooWorldView: View {
             Group {
                 // Shared-sheet step 5.
                 ModulaSheet(sizing: .form) {
-                    MolibooCareSheet(characterID: characterID, name: displayName, care: care) { a in
+                    MolibooCareSheet(characterID: careID, name: displayName, care: care) { a in
                         if a == .photo { showCareSheet = false }
                         performAction(a)
+                    }
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showAlivePlay) {
+            Group {
+                ModulaSheet(sizing: .full) {
+                    ScrollView {
+                        if let resident {
+                            AliveMolibooResidentView(companion: resident, signal: aliveSignal,
+                                                     focusOrDND: aliveFocusOrDND,
+                                                     soundFences: aliveSoundFences,
+                                                     forceReduceMotion: forceReduceMotion,
+                                                     restingExpression: emotion.aliveExpression,
+                                                     dozing: stage.dozing, outfit: residentOutfit)
+                                .accessibilityIdentifier("world.alive.play")
+                        }
                     }
                 }
             }
@@ -358,7 +607,7 @@ struct MolibooWorldView: View {
             Group {
                 // Shared-sheet step 5.
                 ModulaSheet(sizing: .full) {
-                    GoalsListView(client: app.client) { goal in
+                    GoalsListView(client: app.client, companion: resident) { goal in
                         // Goals §6.3: the card routes to World with a
                         // SUGGESTED mode, through the S3 seam — the
                         // suggestion is requested here and applied
@@ -375,18 +624,26 @@ struct MolibooWorldView: View {
             if !isShown { applyPendingStagePreSelectionOnReturn() }
         }
         .task {
+            // Every arrival re-earns its resolution, like the sound
+            // session re-earns its confirmation: quiet until this
+            // run's applyVisit, never sounding on a posture an
+            // earlier visit left standing.
+            visitModeResolved = false
             #if DEBUG
-            if let k = MOL03DebugHarness.arg("-MOLWorldKind"), !didApplyDebugKind { didApplyDebugKind = true; kindRaw = k }
-            if let f = MOL03DebugHarness.arg("-MOLWorldFamily").flatMap(MolibooFamily.init(rawValue:)) { pickerFamily = f }
+            if let k = MOL03DebugHarness.arg("-MOLWorldKind"), !didApplyDebugKind { didApplyDebugKind = true; preview = MolibooCataloguePreview(kindRaw: k) }
             if let y = MOL03DebugHarness.arg("-MOLWorldScrollY").flatMap(Double.init) {
                 Task { try? await Task.sleep(for: .seconds(1.5)); scrollPosition.scrollTo(y: y) }
             }
-            if MOL03DebugHarness.arg("-MOLWorldPush") == "studio", route == nil { try? await Task.sleep(for: .seconds(2)); route = .studio(characterID) }
+            if MOL03DebugHarness.arg("-MOLWorldPush") == "studio", route == nil { try? await Task.sleep(for: .seconds(2)); route = .studio }
             #endif
+            // The composer exists before any network read, so its
+            // safe-area inset is in the first layout and the home
+            // never jumps when the chat model arrives.
+            if chat == nil { chat = MolibooChatModel(backend: MolibooIntelligenceChatBackend(service: app.intelligence, memory: app.nodusMemoryStore)) }
             if genesisStore == nil, let accountID = app.auth.account?.accountId {
                 let created = MolibooGenesisStore(client: app.client, accountID: accountID)
                 genesisStore = created
-                await created.load()
+                await created.load()   // adopts into the centre through the guarded store path
             }
             // Presence S2: the bonding read-back for the revealed
             // companion (keyed by the Genesis instance id the server
@@ -404,7 +661,6 @@ struct MolibooWorldView: View {
                 }
                 await focusSession.load()
             }
-            if chat == nil { chat = MolibooChatModel(backend: MolibooIntelligenceChatBackend(service: app.intelligence, memory: app.nodusMemoryStore)) }
             // Presence arrival order: the visit mode is resolved
             // BEFORE either arrival check, through MolibooWorldArrival.
             // currentMode starts at Companion, so checking first (the
@@ -425,12 +681,14 @@ struct MolibooWorldView: View {
             }
             if greetingStore == nil { greetingStore = MolibooGreetingStore() }
             await MolibooWorldArrival.run(
+                isResident: residentState.isResident,
                 modeStore: modeStore,
                 conversationID: worldConversationID,
                 doNotDisturbOrQuiet: { focusKind == .doNotDisturb || focusSession.quietActive(now: Date()) },
                 applyVisit: { visit in
                     if let preSelection = visit.preSelection { activePreSelection = preSelection }
                     currentMode = visit.mode
+                    visitModeResolved = true
                 },
                 evaluateCelebration: { suppressed in
                     guard !showWelcome, route == nil else { return }
@@ -444,15 +702,23 @@ struct MolibooWorldView: View {
                     guard !showWelcome, route == nil else { return }
                     await greetingStore?.evaluateAtWorldArrival(
                         client: app.client,
+                        resident: genesisStore?.genesis,
                         bonding: bondingStore?.state,
                         suppressed: suppressed)
                 })
-            care.refresh(characterID)
+            if !careID.isEmpty { care.refresh(careID) }
             stage.wake(allowed: idleMotionAllowed, for: MolibooStageState.launchWakeSeconds)   // brief hello, then settle
             stage.startAmbient { motionAllowed && route == nil && sheet == nil && stage.mayInitiateAmbient && modeEffects.allowsAmbientInitiation }
             // Prefetch static roster thumbs so family grids never ImageRenderer mid-scroll.
             let ids = MolibooFamily.allCases.filter { !$0.isDraft }.flatMap { $0.kinds.map(\.rawValue) }
             Task(priority: .utility) { MolibooPortrait.warmThumbs(ids: ids) }
+        }
+        .task(id: app.auth.account?.accountId) {
+            // Keyed by account: a new identity starts unconfirmed,
+            // and every arrival re-earns the Focus + Quiet Hours
+            // confirmation before the figure may sound.
+            await soundFenceSession.load(client: app.client,
+                                         accountID: app.auth.account?.accountId)
         }
         .task {
             // Presence S1 idle tick: low-frequency and coalescable (every
@@ -467,12 +733,12 @@ struct MolibooWorldView: View {
             }
         }
         .onChange(of: scenePhase) { _, p in
-            if p == .active { care.refresh(characterID); stage.wake(allowed: idleMotionAllowed, for: MolibooStageState.launchWakeSeconds) } else { stage.sleepNow() }
+            if p == .active { if !careID.isEmpty { care.refresh(careID) }; stage.wake(allowed: idleMotionAllowed, for: MolibooStageState.launchWakeSeconds) } else { stage.sleepNow() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
-        .onChange(of: kindRaw) { _, _ in care.refresh(characterID); stage.react(.happy, allowed: motionAllowed) }
+        // A0: changing the catalogue preview touches no care and no stage resident.
         .onChange(of: chat?.draft ?? "") { _, _ in stage.poke(allowed: motionAllowed) }
         .onDisappear { stage.sleepNow(); stage.stopAmbient(); chat?.cancel() }
         #if DEBUG
@@ -493,11 +759,34 @@ struct MolibooWorldView: View {
 
     // MARK: Header
 
+    /// The wordmark over painted art. In light themes the accent
+    /// letterforms read on all three scenes as they are. In dark
+    /// themes the wordmark is the original pastel artwork, and the
+    /// scenes do not go dark with the theme -- cream Studio shelves,
+    /// pale Meadow sky, lavender Library window -- so pastel sat on
+    /// pastel once the header blur went (review 6321090676). It gets
+    /// its own deep capsule instead: one floating mark, the same
+    /// width the bare 28pt logo had, no top strip and no blur back.
+    /// The buttons beside it keep the shared glass, which already
+    /// answers the scheme.
+    @ViewBuilder private var homeWordmark: some View {
+        if colorScheme == .dark {
+            MoliboosWordmark(height: 24, onDark: true)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(Color(red: 0.07, green: 0.09, blue: 0.16).opacity(0.84),
+                            in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 0.8))
+                .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+        } else {
+            MoliboosWordmark(height: 28)
+        }
+    }
+
     private var header: some View {
         ModulaGlassGroup(spacing: 10) {
             ZStack {
                 // 28 pt keeps the centred logo clear of the 44 pt back / sparkle / more buttons on every iPhone width.
-                MoliboosWordmark(height: 28)
+                homeWordmark
                     .accessibilityIdentifier("world.logo")
                 HStack(spacing: 10) {
                     MolibooWorldBackButton()
@@ -511,11 +800,11 @@ struct MolibooWorldView: View {
                     .accessibilityIdentifier("world.sparkle").accessibilityLabel("Surprise")
                     Menu {
                         Button { route = .settings } label: { Label("Moliboo settings", systemImage: "gearshape") }
-                        Button { route = .collection } label: { Label("Collection", systemImage: "square.grid.2x2") }
+                        Button { route = .districts } label: { Label("Districts", systemImage: "map") }
                         if MolibooCardFlags.enabled {
                             Button { route = .cards } label: { Label("Trading Cards", systemImage: "rectangle.portrait.on.rectangle.portrait.angled") }
                         }
-                        Button { showSwitcher = true } label: { Label("Switch Moliboo", systemImage: "arrow.left.arrow.right") }
+                        Button { showSwitcher = true } label: { Label("Preview a Moliboo", systemImage: "arrow.left.arrow.right") }
                     } label: {
                         Image(systemName: "ellipsis").font(.headline).frame(width: 44, height: 44)
                             .modulaGlass(in: Circle(), interactive: true, specular: true)
@@ -529,11 +818,12 @@ struct MolibooWorldView: View {
     }
 
     private func surprise() {
+        guard residentState.isResident else { return }
         let pick: MolibooEmotion = [.happy, .excited, .curious].randomElement() ?? .happy
         joyPulseTick += 1
         HapticEngine.shared.play(.lightImpact)
         stage.bounce(allowed: motionAllowed); stage.react(pick, allowed: motionAllowed)
-        care.interact(characterID, mood: 1, bond: 1)
+        care.interact(careID, mood: 1, bond: 1)
     }
 
     // MARK: Stage
@@ -543,40 +833,74 @@ struct MolibooWorldView: View {
 
     private var stageArea: some View {
         // Large unclipped pet + soft contact shadow. No platform glow, arches, or clip masks.
-        Color.clear.frame(maxWidth: .infinity).frame(height: 292)
-            // Soft tinted stage in the character's own colour fills what was an empty white area.
-            .background { stageBackdrop }
+        // No card and no backdrop of its own: the being stands in the
+        // full-bleed scene behind the whole home.
+        Color.clear.frame(maxWidth: .infinity).frame(height: MolibooHomeSceneGeometry.stageHeight)
             .overlay {
                 ZStack {
-                    Ellipse()
-                        .fill(Color.primary.opacity(0.10))
-                        .frame(width: 140, height: 26)
-                        .blur(radius: reduceMotion ? 0 : 8)
-                        .offset(y: 108)
-                        .allowsHitTesting(false)
-                    MolibooStageCharacter(characterID: characterID, emotion: emotion, stage: stage, animating: idleMotionAllowed && scrollY < 90,
-                                          gaze: stageGaze,
-                                          bounceHeight: 30 * careProfile.bounceScale,
-                                          breathPeriodScale: careProfile.breathPeriodScale)
-                        .frame(width: 248, height: 248)
+                    // Contact shadow lives in the rig renderer, at the body's real height.
+                    // The rig draws its own shadow and it travels with
+                    // the figure; a fixed ellipse would be left behind.
+                    if resident?.dna == nil {
+                        Ellipse()
+                            .fill(Color.primary.opacity(0.10))
+                            .frame(width: 140, height: 26)
+                            .blur(radius: reduceMotion ? 0 : 8)
+                            .offset(y: 108)
+                            .allowsHitTesting(false)
+                    }
+                    Group {
+                        if let resident, resident.dna != nil {
+                            // A3: the resident's own family rig, or the
+                            // static DNA figure for a body with no rig yet.
+                            // The World's own life goes in with it: the
+                            // real emotion to rest in, the gaze (finger,
+                            // composer, idle drift), dozing from the idle
+                            // machine, and care/game reactions as the
+                            // transient expression and the bounce counter.
+                            AliveMolibooResidentView(companion: resident, signal: aliveSignal,
+                                                     focusOrDND: aliveFocusOrDND,
+                                                     soundFences: aliveSoundFences, compact: true,
+                                                     forceReduceMotion: forceReduceMotion,
+                                                     restingExpression: emotion.aliveExpression,
+                                                     externalGaze: stageGaze,
+                                                     dozing: stage.dozing,
+                                                     transientExpression: stage.transient?.aliveExpression,
+                                                     bounceToken: stage.bounceToken,
+                                                     careReaction: stage.careReaction,
+                                                     outfit: residentOutfit,
+                                                     onReaction: { stage.noteReaction($0, for: $1) })
+                        } else {
+                            VStack(spacing: 8) {
+                                Image(systemName: "pawprint.fill").font(.system(size: 56)).foregroundStyle(.secondary)
+                                Text(residentState.unresolvedTitle ?? "Your Moliboo")
+                                    .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                        // The whole stage, not a 248pt square: a run needs
+                        // somewhere to run to.
+                        .frame(maxWidth: .infinity)
+                        .frame(height: MolibooHomeSceneGeometry.figureCanvasHeight)
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.9), value: stageGaze)
                         // Room for the tap ripple / joy wave: the effects only draw inside the view's
                         // bounds, so they ran into the 248pt square's edges. Pad, apply, un-pad.
                         .padding(Self.waveRoom)
-                        .molibooRipple(trigger: rippleTick, origin: CGPoint(x: 124 + Self.waveRoom, y: 130 + Self.waveRoom))
-                        .molibooJoyPulse(trigger: joyPulseTick, tint: kind?.palette.accent ?? teal)
+                        // 158, not the old 130: the same point on the figure, scaled from the 248pt square to the 300pt stage.
+                        .molibooRipple(trigger: rippleTick, origin: CGPoint(x: stageWidth / 2 + Self.waveRoom, y: 158 + Self.waveRoom))
+                        .molibooJoyPulse(trigger: joyPulseTick, tint: stageAccent)
                         .padding(-Self.waveRoom)
                         .opacity(showWelcome ? 0 : 1)
                         .modifier(MolibooHeroMorph(ns: showWelcome ? nil : heroNS))
-                        .id(characterID)
+                        .id(resident?.registryID ?? "unresolved")
                         .transition(.opacity)
                         .contentShape(Rectangle())
                         .onTapGesture(count: 2) { composerFocused = true; stage.react(.curious, allowed: motionAllowed) }
-                        .onTapGesture { rippleTick += 1; joyPulseTick += 1; stage.bounce(allowed: motionAllowed); care.interact(characterID, mood: 1, bond: 1); say(emotion.speech) }
+                        .onTapGesture { guard residentState.isResident else { return }; rippleTick += 1; joyPulseTick += 1; care.interact(careID, mood: 1, bond: 1); say(emotion.speech) }
                         .onLongPressGesture(minimumDuration: 0.5) { showSwitcher = true }
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("\(displayName), \(emotion.label)")
-                        .accessibilityHint("Tap to bounce, double-tap to chat, hold to switch Moliboo")
+                        .accessibilityLabel("\(displayName), \(stage.reactionLabel ?? emotion.label)")
+                        .accessibilityHint(residentState.isResident ? "Tap your Moliboo to poke or tickle it, tap the stage to send it there, double-tap to chat, hold to preview the catalogue." : "Hold to preview the catalogue")
                         .accessibilityAddTraits(.isButton)
                         .accessibilityIdentifier("world.stage")
                         .matchedTransitionSource(id: "world.hero", in: zoomNS)
@@ -591,28 +915,35 @@ struct MolibooWorldView: View {
                             .allowsHitTesting(false)
                             .accessibilityIdentifier("world.speech")
                     }
-                    // Round 30: the most pressing need floats by its head; tap for Care.
-                    if speech == nil, !showWelcome, let need = MolibooNeed.top(careState) {
-                        MolibooNeedBubble(need: need, animating: motionAllowed && scrollY < 90) { showCareSheet = true }
+                    // The most pressing need floats by its head, and
+                    // tapping it does the care it names -- a bath for
+                    // "Needs a bath" -- through the same store path
+                    // (cooldowns and all) as the Care sheet.
+                    if speech == nil, !showWelcome, residentState.isResident, let need = MolibooNeed.top(careState) {
+                        MolibooNeedBubble(need: need, animating: motionAllowed && scrollY < 90) {
+                            performAction(need.careAction)
+                        }
                             .offset(x: 92, y: -118)
                             .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.scale(scale: 0.6, anchor: .bottomLeading).combined(with: .opacity))
                     }
                 }
             }
-            .overlay(alignment: .trailing) {
-                // Presence S3 (§2.3): the modes rail — this Moliboo's own
-                // posture portraits on the stage's right edge, selected
-                // mode centred. Stage only: never the tab bar, never the
-                // Board. Re-ordering animates only when motion is allowed.
-                if !showWelcome {
-                    MolibooModeRail(kind: kind, outfit: kind.map { MolibooOutfit.equipped(for: $0) } ?? .empty,
-                                    selected: currentMode, accent: modeAccent,
-                                    animates: motionAllowed) { userSelectedMode($0) }
-                        .padding(.trailing, 2)
-                        .accessibilityIdentifier("world.mode.rail")
+            .overlay(alignment: .bottomLeading) {
+                // Play lives on the stage it plays on, not under the
+                // hero and the At home facts where nobody found it.
+                if !showWelcome, residentState.isResident {
+                    Button { showAlivePlay = true } label: {
+                        Label("Play together", systemImage: "hand.tap")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14).padding(.vertical, 9)
+                            .modulaGlass(in: Capsule(), interactive: true)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.leading, ModulaSpacing.lg).padding(.bottom, 18)
+                    .accessibilityIdentifier("world.stage.play")
+                    .accessibilityHint("Opens the stage where \(displayName) can move, be poked and tickled. Teasing can be turned off there.")
                 }
             }
-            .padding(.vertical, ModulaSpacing.md)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stageWidth = $0 }
             // Gaze follows a finger or tap near the figure (§1.3); a touch is
             // also stage interaction, so it wakes a dozing companion at once.
@@ -627,56 +958,71 @@ struct MolibooWorldView: View {
             )
     }
 
-    private var stageAccent: Color { kind?.palette.accent ?? teal }
+    private var stageAccent: Color { presenceDNA?.paletteAccent.map { Color(genesisHex: $0) } ?? teal }
 
-    /// The stage sky (§1.2): the DNA-derived gradient pair when the acting
-    /// identity's revealed companion carries DNA; otherwise today's accent
-    /// stage, unchanged. The equipped Scene image at the top of the page
-    /// still applies exactly as today, either way.
-    private var stageBackdropColors: [Color] {
-        if let dnaSky { return dnaSky.gradientColors }
-        // No DNA sky: the fallback stage wears the mode accent, which is
-        // itself the DNA accent when a palette exists and the character
-        // accent otherwise — never a themed colour (§2.2).
-        return [modeAccent.opacity(0.24), modeAccent.opacity(0.08)]
-    }
-
-    /// Static gradient stage (no blur, no animation): cheap to draw and calm behind the 2D rig.
-    private var stageBackdrop: some View {
-        let shape = RoundedRectangle(cornerRadius: 36, style: .continuous)
-        return shape
-            .fill(LinearGradient(colors: stageBackdropColors, startPoint: .top, endPoint: .bottom))
-            .overlay {
-                // The DNA particle field: static unless the sky itself
-                // changes (§1.4) — no TimelineView, no ambient loop.
+    /// The home itself, full screen (Andrei, 2026-12-13: "Delete the
+    /// top background... make scene full screen bleed"). The resident's
+    /// chosen scene, in the original painted portrait art made for it,
+    /// edge to edge and under the header; the old pastel strip and the
+    /// rounded stage card are gone. The art is lifted so its clear rug
+    /// or clearing sits where the being stands, and the facts scroll
+    /// over it on their sheet. DNA particles, care dimming and Focus
+    /// dimming compose on top exactly as they did on the card.
+    private var homeSceneBleed: some View {
+        GeometryReader { geo in
+            // Top-leading, and every layer sized outright, so the
+            // placement is exactly the pure geometry: the painting's
+            // standing fraction on the contact shadow, and the same
+            // scene mirrored below its own bottom edge for coverage
+            // (MolibooHomeSceneGeometry). This reader ignores the
+            // safe area, so its insets are the device's.
+            let place = MolibooHomeSceneGeometry.placement(
+                container: geo.size, safeAreaTop: geo.safeAreaInsets.top,
+                scene: residentScene)
+            ZStack(alignment: .topLeading) {
+                Color(uiColor: .systemBackground)
+                    .frame(width: geo.size.width, height: geo.size.height)
+                Image(residentScene.assetName)
+                    .resizable().interpolation(.high)
+                    .frame(width: place.extensionBelow.width,
+                           height: place.extensionBelow.height)
+                    .scaleEffect(x: 1, y: -1)
+                    .offset(x: place.extensionBelow.minX, y: place.extensionBelow.minY)
+                Image(residentScene.assetName)
+                    .resizable().interpolation(.high)
+                    .frame(width: place.art.width, height: place.art.height)
+                    .offset(x: place.art.minX, y: place.art.minY)
+                // The place's own air and the device's real time of
+                // day, under the DNA sky. One 12 fps Canvas, paused
+                // outright off screen, in Low Power and under Reduce
+                // Motion; the painting never moves, so nothing jumps.
+                MolibooSceneAmbience(scene: residentScene, period: period,
+                                     animating: motionAllowed && scrollY < 520)
+                    .frame(width: geo.size.width, height: geo.size.height)
                 if let dnaSky {
-                    MolibooStageParticleField(sky: dnaSky).clipShape(shape)
+                    MolibooStageParticleField(sky: dnaSky)
+                        .frame(width: geo.size.width, height: geo.size.height)
                 }
-            }
-            .overlay {
-                RadialGradient(colors: [Color.white.opacity(0.42), .clear], center: UnitPoint(x: 0.5, y: 0.42), startRadius: 8, endRadius: 170)
-                    .clipShape(shape)
-                    .opacity(0.35)
-            }
-            .overlay {
-                // Care reflection (§1.2/§1.3): a companion whose care has
-                // lapsed sits in a little dimmer light — at most ~8
-                // points of black, never a grey punishment world.
+                // Care reflection (§1.2/§1.3): a companion whose care
+                // has lapsed sits in a little dimmer light — at most
+                // ~8 points of black, never a grey punishment world.
                 if careProfile.stageDimAmount > 0 {
-                    shape.fill(Color.black.opacity(careProfile.stageDimAmount))
+                    Color.black.opacity(careProfile.stageDimAmount)
+                        .frame(width: geo.size.width, height: geo.size.height)
                 }
-            }
-            .overlay {
-                // Presence S3 (§2.1): Focus dims the stage a step, on top
-                // of any care dimming — the two truths compose.
+                // Presence S3 (§2.1): Focus dims the home a step, on
+                // top of any care dimming — the two truths compose.
                 if modeEffects.stageDimAmount > 0 {
-                    shape.fill(Color.black.opacity(modeEffects.stageDimAmount))
+                    Color.black.opacity(modeEffects.stageDimAmount)
+                        .frame(width: geo.size.width, height: geo.size.height)
                 }
             }
-            .overlay { shape.strokeBorder(stageAccent.opacity(0.18), lineWidth: 0.75) }
-            .padding(.horizontal, -8)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            .clipped()
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     /// Home · Studio · Stickers — Wardrobe is inside Studio; Care is Activities on Home.
@@ -687,7 +1033,7 @@ struct MolibooWorldView: View {
                                options: Section.allCases, symbol: { $0.symbol },
                                identifier: { "world.nav.\($0.rawValue)" }) { $0.title }
             .frame(height: 44)
-        .frame(maxWidth: 320)
+        .frame(maxWidth: 400)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Moliboo sections")
@@ -717,25 +1063,27 @@ struct MolibooWorldView: View {
     private var heroDashboardCard: some View {
         // The selected character's own catalogue number. 2D-only characters have no 3D descriptor,
         // and the old fallback (index in the Originals list, else 0 → "#001") pinned them all to #001.
-        let canonNum: Int? = kind?.number
-            ?? MolibooRegistry.descriptor(for: characterID)?.canonicalNumber
-            ?? MolibooCosmetics.originals.firstIndex(of: characterID).map { $0 + 1 }
-        let familyName = (kind?.family.displayTitle ?? "The Originals").uppercased()
+        let familyName = (resident?.displayFamilyLabel ?? "Modula Genesis").uppercased()
         return VStack(alignment: .center, spacing: ModulaSpacing.md) {
             if shows("identity") {
                 VStack(alignment: .center, spacing: 10) {
-                    Text(canonNum.map { String(format: "#%03d  ·  %@", $0, familyName) } ?? familyName)
+                    Text(residentState.isResident ? "YOURS · BONDED  ·  \(familyName)" : "YOUR MOLIBOO")
                         .font(.caption2.weight(.bold))
                         .tracking(0.8)
-                        .foregroundStyle(stageAccent)
+                        // Primary text, accent only as the wash: a pale
+                        // DNA accent (a light yellow lineage) made this
+                        // line near-unreadable on the sheet.
+                        .foregroundStyle(.primary)
                         .textCase(.uppercase)
                         .padding(.horizontal, 10).padding(.vertical, ModulaSpacing.xxs)
-                        .background(stageAccent.opacity(0.14), in: Capsule())
+                        .background(stageAccent.opacity(0.20), in: Capsule())
+                        .overlay(Capsule().strokeBorder(stageAccent.opacity(0.40), lineWidth: 0.75))
                         .accessibilityIdentifier("world.identity.caption")
-                    Text(displayName)
+                    Text(resident?.displayName ?? residentState.unresolvedTitle ?? "Your Moliboo")
                         .font(.system(.largeTitle, design: .rounded).weight(.bold))
+                        .multilineTextAlignment(.center)
                         .accessibilityIdentifier("world.identity.name")
-                    Text(kind?.personality ?? "A brand new Moliboo friend.")
+                    Text(resident.map { $0.isNamed ? "Born to you · one bond" : "Not named yet · born to you" } ?? residentState.unresolvedMessage ?? "")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -747,6 +1095,15 @@ struct MolibooWorldView: View {
                     let traitLayout = dynamicTypeSize.isAccessibilitySize
                         ? AnyLayout(VStackLayout(spacing: ModulaSpacing.xs))
                         : AnyLayout(HStackLayout(spacing: ModulaSpacing.xs))
+                    if residentState == .failed {
+                        Button("Try again") {
+                            Task { await genesisStore?.load() }   // guarded store adoption
+
+                        }
+                        .buttonStyle(.modulaSecondary)
+                        .accessibilityIdentifier("world.resident.retry")
+                    }
+                    if residentState.isResident {
                     traitLayout {
                         ForEach(traits, id: \.1) { t in
                             HStack(spacing: 5) {
@@ -765,6 +1122,7 @@ struct MolibooWorldView: View {
                     }
                     .padding(.top, ModulaSpacing.xxs)
                     .accessibilityIdentifier("world.identity.traits")
+                    }
                 }
             }
         }
@@ -776,7 +1134,7 @@ struct MolibooWorldView: View {
     /// The venue, in one card: where this Moliboo is, how it is present,
     /// and the doors that matter. Every fact is live state this view
     /// already holds — the chosen mode (a posture, switchable here as
-    /// well as on the stage rail), the identity's real Focus read-back,
+    /// well as on the edge reel), the identity's real Focus read-back,
     /// the time of day the stage is lit for, and the companion's current
     /// emotion. No other creatures are invented to make the World look
     /// busy: it is this Moliboo's home, honestly sparse.
@@ -802,13 +1160,13 @@ struct MolibooWorldView: View {
                     }
                 } label: {
                     homeFact(symbol: currentMode.symbol, title: currentMode.title,
-                             detail: "Mode · tap to change posture")
+                             detail: "Posture · tap to change")
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("world.home.mode")
                 .accessibilityHint("Companion, Planner, Coach or Focus. The same Moliboo in every posture.")
                 homeFact(symbol: focusKind.symbol, title: focusKind.title,
-                         detail: "Your Focus, mirrored here")
+                         detail: "How others can reach you")
                     .accessibilityIdentifier("world.home.focus")
                 homeFact(symbol: emotion.symbol, title: emotion.label,
                          detail: "How \(displayName) seems now")
@@ -817,11 +1175,11 @@ struct MolibooWorldView: View {
             Text("A mode is a posture, never a different Moliboo: name, face, colours and certificate stay exactly as they are.")
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            MolibooGenesisCertificateEntry(characterID: characterID)
+            MolibooGenesisCertificateEntry(characterID: careID)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(ModulaSpacing.md)
-        .background(Color.primary.opacity(0.04),
+        .background(Color(uiColor: .secondarySystemGroupedBackground),
                     in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
@@ -841,9 +1199,9 @@ struct MolibooWorldView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(2, reservesSpace: true)
                 Text(detail).font(.caption2).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(2, reservesSpace: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -881,8 +1239,8 @@ struct MolibooWorldView: View {
 
     private var compactHeader: some View {
         HStack(spacing: 10) {
-            if let img = MolibooPortrait.thumb(for: characterID, dressed: true) ?? MolibooPortrait.image(for: characterID) {
-                Image(uiImage: img).resizable().interpolation(.high).scaledToFit().frame(width: 34, height: 34)
+            if let dna = resident?.dna {
+                MolibooGenesisDNAFigure(dna: dna, size: 34).frame(width: 34, height: 34)
             }
             Text(displayName).font(.headline)
             Spacer()
@@ -902,13 +1260,18 @@ struct MolibooWorldView: View {
     // MARK: Identity
 
     private var traits: [(String, String, Color)] {
-        let mood = MolibooRegistry.descriptor(for: characterID).map { MolibooIdlePersonality.for($0).mood.capitalized } ?? "Gentle"
+        let mood = resident?.dna?.humour?.capitalized ?? "Gentle"
         return [("leaf.fill", mood, .green), (emotion.symbol, emotion.label, .pink), ("star.fill", "Always with you", .yellow)]
     }
 
     // MARK: Composer
 
     @ViewBuilder private var composer: some View {
+        if chat == nil {
+            // Same height as the real composer, so the inset never
+            // changes under the scroll.
+            Color.clear.frame(height: dynamicTypeSize.isAccessibilitySize ? 64 : 46).accessibilityHidden(true)
+        }
         if let chat {
             VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 if let pending = modeSuggestion.pending, pending.conversationID == worldConversationID {
@@ -925,7 +1288,7 @@ struct MolibooWorldView: View {
                     HStack(spacing: 10) {
                         // Presence S3 (§2.3): the chat surface's mode
                         // control — the current mode's mark; tap cycles.
-                        // Changing mode here is a user choice, like the rail.
+                        // Changing mode here is a user choice, like the reel.
                         Button { userSelectedMode(currentMode.next) } label: {
                             Image(systemName: currentMode.symbol)
                                 .font(.body.weight(.semibold))
@@ -953,6 +1316,7 @@ struct MolibooWorldView: View {
                                 if chat.draft.isEmpty {
                                     Text("Chat with \(displayName)…")
                                         .foregroundStyle(Color.secondary)
+                                        .lineLimit(1).minimumScaleFactor(0.75)
                                         .allowsHitTesting(false)
                                 }
                             }
@@ -972,6 +1336,12 @@ struct MolibooWorldView: View {
                         }
                         .padding(.leading, ModulaSpacing.md).padding(.trailing, 6)
                         .frame(minHeight: 46)
+                        // A near-solid theme surface under the glass:
+                        // scrolling facts must never read through the
+                        // field a person is typing in. No blur strip —
+                        // the home still shows around the capsule.
+                        .background(Color(uiColor: .systemBackground)
+                            .opacity(reduceTransparency ? 1 : 0.92), in: Capsule())
                         .modulaGlass(in: Capsule(), interactive: false, specular: true)
                         ModulaGlassSendButton(
                             ready: chat.canSend,
@@ -988,6 +1358,63 @@ struct MolibooWorldView: View {
     }
 
     // MARK: Presence S3 — mode selection (§2.4)
+
+    /// The modes on the shared edge notch reel (2026-12-13): flush in
+    /// the physical screen edge like the Product Hub's districts,
+    /// placed from the measured container and the shell's bottom
+    /// chrome plus this home's composer, so it sits where a thumb is
+    /// and can never reach either. It exists only on the resident's
+    /// home itself -- no welcome, celebration, pushed route or sheet
+    /// ever has a hole cut in its edge, because the reel (and with it
+    /// its registered shell window) simply is not built then. A drag
+    /// previews and ticks; the posture changes once, on release
+    /// (`ModulaEdgeReelSelectionTiming.onRelease`), so Focus, Do Not
+    /// Disturb and dozing fences are never toggled by a finger passing
+    /// through, and the tick itself is judged by the full
+    /// aliveSoundFences -- silent until the visit resolves and
+    /// the server confirms, and silent in Focus, Do Not Disturb,
+    /// Invisible and dozing alike. At accessibility type sizes it
+    /// is not built at all -- the same rule the Product Hub
+    /// follows -- because a flag that large would cover the
+    /// Moliboo it names; the At home card's named mode menu and
+    /// the composer mode mark remain, at full size.
+    @ViewBuilder private var modeEdgeReel: some View {
+        let side = ProductHubSpineSide(rawValue: modeReelSide) ?? .right
+        if side != .off, dynamicTypeSize < .accessibility1,
+           shows("stage"), residentState.isResident, !showWelcome,
+           celebrationStore?.presented == nil, route == nil, sheet == nil, game == nil,
+           !showSwitcher, !showCareSheet, !showAlivePlay, !showGoalsSheet {
+            GeometryReader { geometry in
+                ModulaEdgeNotchReel(
+                    items: MolibooMode.edgeReelItems,
+                    currentIndex: currentMode.edgeReelIndex, side: side,
+                    haptics: modeReelHaptics,
+                    sounds: modeReelSounds
+                        && aliveSoundFences.allowsModeReelTick(stageDozing: stage.dozing),
+                    panelOpen: $modeReelPanelOpen,
+                    selectionTiming: .onRelease,
+                    accessibilityLabel: "Moliboo mode",
+                    accessibilityHint: "Swipe up or down to change posture. The same Moliboo in every mode.",
+                    accessibilityIdentifier: "world.mode.edge",
+                    rowIdentifier: { "world.mode.edge.\($0)" }) { index in
+                    guard MolibooMode.allCases.indices.contains(index) else { return }
+                    userSelectedMode(MolibooMode.allCases[index])
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity,
+                       alignment: side == .left ? .topLeading : .topTrailing)
+                .padding(.top, ProductHubDistricts.notchTop(
+                    containerHeight: geometry.size.height,
+                    // The shell's chrome, and room for the sticky
+                    // composer riding above it on this home.
+                    bottomClearance: shellChromeMetrics.occupiedBottomHeight
+                        + shellChromeMetrics.opticalClearance + composerHeight + MolibooHomeInsets.breathingRoom))
+            }
+            .ignoresSafeArea(edges: [.leading, .trailing])
+            // Physical sides, not leading/trailing: a left-handed
+            // person in an RTL language is still left-handed.
+            .environment(\.layoutDirection, .leftToRight)
+        }
+    }
 
     /// The user shifts their Moliboo's posture (§2.4.1): the choice
     /// sticks for this conversation, becomes the home default, clears
@@ -1072,6 +1499,7 @@ struct MolibooWorldView: View {
     }
 
     private func send() {
+        guard residentState.isResident else { return }
         // The onSent hook fires only when a message actually sends, so
         // the server "chat" care action is recorded for real chats only.
         chat?.send(as: displayName) {
@@ -1095,7 +1523,7 @@ struct MolibooWorldView: View {
     // MARK: Care (status · activities · moments)
 
     private var careSections: some View {
-        let life = care.life(for: characterID)
+        let life = care.life(for: careID)
         return VStack(alignment: .leading, spacing: ModulaSpacing.md) {
             HStack {
                 Text("How \(displayName) is doing").font(.headline).accessibilityAddTraits(.isHeader)
@@ -1117,11 +1545,17 @@ struct MolibooWorldView: View {
                 .accessibilityIdentifier("world.goals.open").accessibilityHint("Opens your goals")
             }
             .padding(.top, ModulaSpacing.xs)
-            Button { showGoalsSheet = true } label: {
+            MolibooGoalsSummaryCard(client: app.client, goalsSheetOpen: showGoalsSheet) { showGoalsSheet = true }
+            Text("Activities").font(.headline).padding(.top, ModulaSpacing.xs).accessibilityAddTraits(.isHeader)
+            MolibooActionGrid(life: life, asleep: careState.asleep, columns: 4) { performAction($0) }
+            Button { route = .together } label: {
                 HStack(spacing: ModulaSpacing.sm) {
-                    Image(systemName: "target")
-                    Text("Goals you set, tracked together — progress, streaks and deadlines from your real goals.")
-                        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                    Image(systemName: "heart.circle.fill")
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Together").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                        Text("Your day noticed, tiny rituals, keepsakes, dress rehearsal and a photo.")
+                            .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                    }
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 }
@@ -1130,9 +1564,7 @@ struct MolibooWorldView: View {
                 .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: true)
             }
             .buttonStyle(.plain)
-            .accessibilityIdentifier("world.goals.card")
-            Text("Activities").font(.headline).padding(.top, ModulaSpacing.xs).accessibilityAddTraits(.isHeader)
-            MolibooActionGrid(life: life, asleep: careState.asleep, columns: 4) { performAction($0) }
+            .accessibilityIdentifier("world.together.open")
             Text("Mini-games").font(.headline).padding(.top, ModulaSpacing.xs).accessibilityAddTraits(.isHeader)
             MolibooGamesRow { game = $0 }
             Text("How are you feeling?").font(.headline).padding(.top, ModulaSpacing.xs).accessibilityAddTraits(.isHeader)
@@ -1157,7 +1589,7 @@ struct MolibooWorldView: View {
     }
 
     private func finishGame(_ g: MolibooMiniGame, score: Int) {
-        if care.recordGame(characterID, name: displayName, game: g.title, score: score) {
+        if care.recordGame(careID, name: displayName, game: g.title, score: score) {
             joyPulseTick += 1
             stage.bounce(allowed: motionAllowed)
             stage.react(score >= 8 ? .excited : .happy, allowed: motionAllowed)
@@ -1168,14 +1600,23 @@ struct MolibooWorldView: View {
     }
 
     private func shareFeeling(_ f: MolibooFeeling) {
-        care.shareFeeling(f, id: characterID, name: displayName)
+        guard residentState.isResident else { return }
+        care.shareFeeling(f, id: careID, name: displayName)
         stage.react(f.reaction, allowed: motionAllowed)
         say(f.line)
     }
 
     /// Runs a care action through the shared store and shows the pet's reaction (pose, pulse, speech, haptic).
     private func performAction(_ a: MolibooCareAction) {
-        switch care.perform(a, for: characterID, name: displayName) {
+        // Opening a camera is not care done: photo records nothing,
+        // celebrates nothing and logs no moment here. A picture really
+        // made in Together records the action at that moment.
+        if a == .photo {
+            if residentState.isResident { route = .photo }
+            else { flash("Your Moliboo is not here yet.") }
+            return
+        }
+        switch care.perform(a, for: careID, name: displayName) {
         case .done(let line):
             // Only a completed local action is recorded server-side, and
             // only where an honest counterpart exists (feed/play/bath).
@@ -1185,9 +1626,18 @@ struct MolibooWorldView: View {
             HapticEngine.shared.play(a == .dance || a == .play ? .mediumImpact : .drop)
             joyPulseTick += 1
             if a == .play || a == .dance || a == .feed { stage.bounce(allowed: motionAllowed) }
+            // Typed, completed care only: the sprite answers the real
+            // action. Play keeps its bounce, nap its sleepy face and
+            // photo its camera; no clip is invented for them.
+            switch a {
+            case .dance: stage.care(.dance, allowed: motionAllowed)
+            case .feed: stage.care(.feed, allowed: motionAllowed)
+            case .cuddle: stage.care(.cuddle, allowed: motionAllowed)
+            case .bath: stage.care(.bath, allowed: motionAllowed)
+            case .play, .nap, .photo: break
+            }
             stage.react(a == .nap ? (careState.asleep ? .sleepy : .happy) : a.reaction, allowed: motionAllowed)
             say(line)
-            if a == .photo { openStudio(.photo(characterID)) }
         case .blocked(let why):
             HapticEngine.shared.play(.warning)
             flash(why)
@@ -1195,11 +1645,11 @@ struct MolibooWorldView: View {
     }
 
     private func checkIn() {
-        if care.checkIn(characterID, name: displayName) {
+        if care.checkIn(careID, name: displayName) {
             HapticEngine.shared.play(.success)
             joyPulseTick += 1
             stage.react(.happy, allowed: motionAllowed)
-            say("You came back! Day \(care.life(for: characterID).streak)")
+            say("You came back! Day \(care.life(for: careID).streak)")
         }
     }
 
@@ -1215,144 +1665,14 @@ struct MolibooWorldView: View {
         }
     }
 
-    // MARK: Collection
+    // MARK: Citizens
 
-    /// Families with members, read from data (new families such as Legends appear automatically).
-    private var pickerFamilies: [MolibooFamily] { MolibooFamily.allCases.filter { !$0.isDraft && !$0.kinds.isEmpty } }
-    private var currentPickerFamily: MolibooFamily { pickerFamily ?? kind?.family ?? pickerFamilies.first ?? .originals }
-
-    private static let pickerColumns = 4
-    private static let pickerTileHeight: CGFloat = 112
-    private static let pickerSpacing: CGFloat = 10
-    private static let pickerPageHeader: CGFloat = 64
-
-    private func pickerPageHeight(_ f: MolibooFamily) -> CGFloat {
-        let rows = CGFloat((f.kinds.count + Self.pickerColumns - 1) / Self.pickerColumns)
-        return Self.pickerPageHeader + rows * Self.pickerTileHeight + max(0, rows - 1) * Self.pickerSpacing + 8
-    }
-
+    /// The citizens live in their districts now, behind one door. The
+    /// inline family pager that used to sit under the resident's home
+    /// was a second catalogue with the same truth; it is gone, and the
+    /// tiles it carried live in the district screens.
     private var collection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // "See all" was a duplicate of More → Collection, so the picker title stands alone.
-            Text("Choose your Moliboo").font(.headline)
-                .foregroundStyle(.primary)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, ModulaSpacing.lg)
-            familyTabs
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { inlineTabsTop = $0 }
-                .opacity(tabsPinned ? 0 : 1)
-                .accessibilityHidden(tabsPinned)
-            familyPages
-        }
-        .onAppear { if pickerFamily == nil { pickerFamily = kind?.family ?? pickerFamilies.first } }
-    }
-
-    /// Liquid Glass family tab strip, kept in sync with the pager below.
-    private var familyTabs: some View {
-        ModulaSegmentedControl("Families", selection: Binding(get: { currentPickerFamily }, set: { f in withAnimation(navAnimation) { pickerFamily = f } }),
-                               options: pickerFamilies, identifier: { "world.family.tab.\($0.rawValue)" }) { $0.displayTitle }
-            .padding(.horizontal, ModulaSpacing.lg)
-    }
-
-    /// One page per family, paged horizontally. Height follows the visible page so short families leave no gap.
-    private var familyPages: some View {
-        ScrollView(.horizontal) {
-            LazyHStack(alignment: .top, spacing: 0) {
-                ForEach(pickerFamilies) { f in
-                    familyPage(f)
-                        .padding(.horizontal, ModulaSpacing.lg)
-                        .containerRelativeFrame(.horizontal)
-                        .id(f)
-                }
-            }
-            .scrollTargetLayout()
-        }
-        .modulaHorizontalRail()
-        .scrollTargetBehavior(.paging)
-        .scrollIndicators(.hidden)
-        .scrollPosition(id: Binding(get: { Optional(currentPickerFamily) }, set: { if let f = $0 { withAnimation(navAnimation) { pickerFamily = f } } }))
-        .frame(height: pickerPageHeight(currentPickerFamily), alignment: .top)
-        .animation(navAnimation, value: currentPickerFamily)
-        .accessibilityIdentifier("world.family.pages")
-    }
-
-    private func familyPage(_ f: MolibooFamily) -> some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                MolibooFamilyTitle(text: f.displayTitle)
-                // Region under the title; skip it when it just repeats the title (The Underground).
-                let numbers = String(format: "#%03d–%03d", f.range.lowerBound, f.range.upperBound)
-                Text(f.world == f.displayTitle ? numbers : "\(f.world) · \(numbers)")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
-            .frame(height: Self.pickerPageHeader - 12, alignment: .bottomLeading)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-            // Tiles are static UIImage thumbs, never live figures (scroll performance).
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.pickerSpacing), count: Self.pickerColumns),
-                      spacing: Self.pickerSpacing) {
-                ForEach(f.kinds.map(\.rawValue), id: \.self) { id in collectionTile(id) }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .accessibilityIdentifier("world.family.page.\(f.rawValue)")
-    }
-
-    private func collectionTile(_ id: String) -> some View {
-        let selected = id == characterID
-        let kind = ModulaMascotKind(rawValue: id)
-        let num = kind?.number ?? MolibooRegistry.descriptor(for: id)?.canonicalNumber ?? 0
-        let premium = kind?.isPremium == true
-        return Button { kindRaw = id } label: {
-            VStack(spacing: ModulaSpacing.xxs) {
-                ZStack(alignment: .topTrailing) {
-                    Group {
-                        if let img = MolibooPortrait.thumb(for: id, dressed: id == characterID) ?? MolibooPortrait.image(for: id) {
-                            Image(uiImage: img).resizable().interpolation(.medium).scaledToFit()
-                        } else {
-                            Color(uiColor: .tertiarySystemFill)
-                        }
-                    }
-                    .frame(width: 60, height: 60)
-                    if premium {
-                        Image(systemName: "crown.fill")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.secondary)
-                            .padding(ModulaSpacing.xxs)
-                    }
-                }
-                Text(String(format: "#%03d", num))
-                    .font(.caption2.monospaced()).foregroundStyle(.secondary)
-                Text(kind?.name ?? id.capitalized)
-                    .font(.caption.weight(.semibold)).lineLimit(1)
-            }
-            .padding(.vertical, 10).padding(.horizontal, 6)
-            .frame(maxWidth: .infinity).frame(height: Self.pickerTileHeight)
-            .foregroundStyle(.primary)
-            .background(
-                RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
-                    .fill(Color(uiColor: .secondarySystemGroupedBackground))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
-                    .strokeBorder(selected ? teal.opacity(0.9) : Color.primary.opacity(0.06), lineWidth: selected ? 1.5 : 0.5)
-            )
-            .overlay(alignment: .topTrailing) {
-                if selected {
-                    Image(systemName: "checkmark.circle.fill").font(.body).foregroundStyle(.white, teal).padding(ModulaSpacing.xxs)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("world.collection.\(id)")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private func sectionTitle(_ t: String, seeAll: @escaping () -> Void) -> some View {
-        ModulaSectionHeader(title: t, action: seeAll, style: .compact,
-                            actionIdentifier: "world.seeall.\(t.lowercased().replacingOccurrences(of: " ", with: "-"))")
-        // Sections bleed edge to edge (padding -24), so the title restores the page margin.
-        .padding(.horizontal, ModulaSpacing.lg)
+        MolibooDistrictsDoor { route = .districts }
     }
 
     // MARK: Navigation
@@ -1360,35 +1680,70 @@ struct MolibooWorldView: View {
     private func open(_ s: Section) {
         switch s {
         case .home: break
-        case .studio: openStudio(.studio(characterID))  // Living Studio includes Wardrobe
-        case .stickers: sheet = .stickers
+        case .studio:
+            if residentState.isResident { route = .studio } else { flash(residentState.unresolvedTitle ?? "Your Moliboo is not here yet") }
+        case .inventory:
+            if residentState.isResident { route = .inventory } else { flash(residentState.unresolvedTitle ?? "Your Moliboo is not here yet") }
+        case .stickers:
+            if residentState.isResident { sheet = .stickers } else { flash(residentState.unresolvedTitle ?? "Your Moliboo is not here yet") }
         }
-    }
-
-    private func openStudio(_ r: Route) {
-        guard MolibooRegistry.descriptor(for: characterID) != nil else {
-            // Family 002+ Moliboos have no stage descriptor: open the full 2D Studio (wardrobe, emotes, photo).
-            route = .classicStudio(.wardrobe)
-            return
-        }
-        route = r
     }
 
     @ViewBuilder private func destination(_ r: Route) -> some View {
         switch r {
-        case .studio(let id): MolibooLivingStudioView(characterID: id).navigationTransition(.zoom(sourceID: "world.hero", in: zoomNS))
-        case .photo(let id): MolibooLivingStudioView(characterID: id, startInPhoto: true).navigationTransition(.zoom(sourceID: "world.hero", in: zoomNS))
-        case .collection: MolibooCollectionView()
+        case .studio:
+            if let resident { MolibooResidentStudioView(resident: resident, knownFocusOrDND: aliveFocusOrDND, visitMode: visitModeResolution) } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "pawprint") }
+        case .inventory:
+            if let resident { MolibooBagView(resident: resident, client: app.client, outfit: residentOutfit, scene: residentScene, family: residentFamily) } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "backpack") }
+        case .photo:
+            if let resident { MolibooResidentPhotoView(resident: resident) } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "pawprint") }
+        case .preview(let id):
+            if let kind = ModulaMascotKind(rawValue: id) { MolibooCharacterDetailView(kind: kind) } else { ContentUnavailableView("Not yet available", systemImage: "sparkles") }
+        case .together:
+            if let resident {
+                MolibooTogetherView(resident: resident, outfit: residentOutfit, family: residentFamily,
+                                    homeScene: residentScene, life: care.life(for: careID),
+                                    bonding: bondingStore?.state,
+                                    // Server-confirmed only, mapped directly:
+                                    // focusSession.reachability falls back to
+                                    // .online whenever reachabilityKind is
+                                    // nil, and nil covers a confirmed offline
+                                    // read-back as well as no read-back at
+                                    // all — so either way Together shows no
+                                    // Focus row rather than claiming Online
+                                    // Focus for someone the server says is
+                                    // offline.
+                                    confirmedFocusKind: ModulaFocus.reachabilityKind(
+                                        for: focusSession.focus?.effectiveStatus),
+                                    // One resolved fence set, Home's own
+                                    // rules: Invisible fences exactly as Do
+                                    // Not Disturb does, and reduceMotion is
+                                    // the system setting or the in-app choice.
+                                    fences: MolibooTogetherFences(
+                                        quiet: focusKind == .doNotDisturb
+                                            || focusKind == .invisible
+                                            || focusSession.quietActive(now: Date()),
+                                        focusPosture: currentMode == .focus,
+                                        resting: stage.dozing || careState.asleep,
+                                        reduceMotion: reduceMotion),
+                                    onPhotoMade: {
+                                        _ = care.perform(.photo, for: careID, name: displayName)
+                                    })
+                    // A resident change can never leave a previous
+                    // figure, picture or game standing.
+                    .id(resident.registryID)
+            } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "heart") }
+        case .districts: MolibooDistrictsView(resident: resident)
         case .cards: MolibooCardsHomeView()
         case .settings: MolibooSettingsView()
-        case .classicStudio(let tab): MascotStudioView(initialTab: tab)
         }
     }
 
     @ViewBuilder private func sectionSheet(_ s: Section) -> some View {
         switch s {
-        case .stickers: MolibooStickerSheet(characterID: characterID, name: displayName) { flash($0) }
-        case .home, .studio: EmptyView()
+        case .stickers:
+            if let resident { MolibooStickerSheet(resident: resident, outfit: residentOutfit, knownFocusOrDND: aliveFocusOrDND, visitMode: visitModeResolution) { flash($0) } }
+        case .home, .studio, .inventory: EmptyView()
         }
     }
 
@@ -1400,25 +1755,26 @@ struct MolibooWorldView: View {
             List(shown, id: \.self) { id in
                 Button {
                     HapticEngine.shared.play(.selection)
-                    kindRaw = id; showSwitcher = false
+                    preview = MolibooCataloguePreview(kindRaw: id); showSwitcher = false
+                    Task { try? await Task.sleep(for: .milliseconds(350)); route = .preview(id) }
                 } label: {
                     HStack(spacing: ModulaSpacing.sm) {
                         // Speed: the small cached thumb (64 pt) instead of rendering a 180 pt portrait per row.
                         if let img = MolibooPortrait.thumb(for: id) { Image(uiImage: img).resizable().scaledToFit().frame(width: 40, height: 40) }
                         Text(MolibooRegistry.descriptor(for: id)?.displayName ?? id).foregroundStyle(.primary)
                         Spacer()
-                        if id == characterID { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.primary) }
+                        if id == preview?.kindRaw { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(.primary) }
                     }
                     .contentShape(Rectangle())
                 }
-                .accessibilityAddTraits(id == characterID ? .isSelected : [])
+                .accessibilityAddTraits(id == preview?.kindRaw ? .isSelected : [])
                 .accessibilityIdentifier("world.switcher.\(id)")
             }
             .overlay {
                 if shown.isEmpty { ContentUnavailableView.search(text: q) }
             }
             .searchable(text: $switcherQuery, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Moliboos")
-            .navigationTitle("Switch Moliboo").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Preview — not your Moliboo").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showSwitcher = false } } }
         }
         .tint(.primary)
@@ -1438,11 +1794,28 @@ struct MolibooWorldView: View {
     #if DEBUG
     private var probe: some View {
         let s = careState
-        let v = "char=\(characterID) emotion=\(emotion.rawValue) period=\(period.rawValue) mood=\(Int(s.mood)) energy=\(Int(s.energy)) bond=\(s.bondLevel) xp=\(Int(s.bondXP)) asleep=\(s.asleep ? 1 : 0) chat=\(chat?.phase.key ?? "nil") awake=\(stage.awake ? 1 : 0) anim=\(motionAllowed && stage.awake ? 1 : 0) bounces=\(stage.bounces) nav=\(navCollapsed ? "collapsed" : "open") route=\(route.map { "\($0)" } ?? "none")"
+        let v = "resident=\(careID) preview=\(preview?.kindRaw ?? "none") emotion=\(emotion.rawValue) period=\(period.rawValue) mood=\(Int(s.mood)) energy=\(Int(s.energy)) bond=\(s.bondLevel) xp=\(Int(s.bondXP)) asleep=\(s.asleep ? 1 : 0) chat=\(chat?.phase.key ?? "nil") awake=\(stage.awake ? 1 : 0) anim=\(motionAllowed && stage.awake ? 1 : 0) bounces=\(stage.bounces) nav=\(navCollapsed ? "collapsed" : "open") route=\(route.map { "\($0)" } ?? "none")"
         return Text(v).font(.system(size: 1)).opacity(0.01).frame(width: 1, height: 1)
             .accessibilityIdentifier("world.state").accessibilityLabel(v)
     }
     #endif
+}
+
+extension MolibooEmotion {
+    /// This emotion in the alive rig's expression vocabulary. Only
+    /// clips the art actually carries: calm and happy wear the smile
+    /// the stage figure always had, excited laughs, sleepy and low
+    /// energy rest, and curious, thinking and lonely stay neutral —
+    /// there is no curious or thinking face yet, and no sad-face
+    /// punishment ever.
+    var aliveExpression: AliveMolibooExpression {
+        switch self {
+        case .calm, .happy: .smile
+        case .excited: .laugh
+        case .sleepy, .tired: .sleepy
+        case .curious, .thinking, .sad: .neutral
+        }
+    }
 }
 
 /// Short-lived stage reactions + idle settling. The stage is "awake" (animating) for a while after any
@@ -1461,6 +1834,21 @@ final class MolibooStageState {
     private(set) var awake = false
     private(set) var transient: MolibooEmotion?
     private(set) var bounceToken = 0
+    private(set) var careReaction: AliveMolibooCareReaction?
+    /// What the sprite is really doing, while it is doing it — the
+    /// World owns the stage's VoiceOver element, so the reaction
+    /// label has to reach here or it is never heard.
+    private(set) var reactionLabel: String?
+    @ObservationIgnored private var reactionTask: Task<Void, Never>?
+    func noteReaction(_ label: String, for seconds: Double) {
+        reactionLabel = label; reactionTask?.cancel()
+        reactionTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            self?.reactionLabel = nil
+        }
+    }
+    private var careToken = 0
     private(set) var bounces = 0
     private(set) var blinkToken = 0
     /// Presence S1 idle machine (sleep / Focus-calm / gaze), driven by the
@@ -1520,6 +1908,12 @@ final class MolibooStageState {
 
     func sleepNow() {
         awake = false; settleTask?.cancel(); blinkTask?.cancel(); blinkTask = nil
+    }
+
+    func care(_ kind: AliveMolibooCareReaction.Kind, allowed: Bool) {
+        careToken += 1
+        careReaction = AliveMolibooCareReaction(kind: kind, token: careToken)
+        wake(allowed: allowed)
     }
 
     func bounce(allowed: Bool) {
@@ -1596,16 +1990,6 @@ private struct MolibooWorldBackButton: View {
 }
 
 /// iOS 26 soft scroll edge at the top (content blurs out under the status bar); a fade mask on earlier systems.
-struct MolibooSoftTopEdge: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.scrollEdgeEffectStyle(.soft, for: .top)
-        } else {
-            content
-        }
-    }
-}
-
 extension MolibooFamily {
     /// Chip colour for the selected family tab: the family's first Moliboo's deep tone.
     var chipTint: Color { (kinds.first?.palette.dark ?? .accentColor).opacity(0.9) }

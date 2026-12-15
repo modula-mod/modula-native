@@ -412,7 +412,7 @@ actor FakeDraftFamilyRemote: DraftFamilyRemote {
         return existing
     }
 
-    func uploadAttachment(media: CreationMedia, fileURL: URL) async throws -> String {
+    func uploadAttachment(media: CreationMedia, fileURL: URL, expectedAccountID: String) async throws -> String {
         if failUploads { throw APIError.rejected(503, "UNAVAILABLE") }
         return nextID("attachment")
     }

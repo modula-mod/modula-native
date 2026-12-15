@@ -88,6 +88,45 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     var showsTrack = true
     func trackless() -> Self { var copy = self; copy.showsTrack = false; return copy }
 
+    /// Icon segments share the whole width evenly, however many there are,
+    /// with larger symbols and a 44 pt target height. Opt-in for the emoji
+    /// panel's category bar (Andrei, 2026-12-14: the bottom icons were too
+    /// small): eight categories passed the five-segment fixed limit, so the
+    /// row scrolled at intrinsic compact size and clustered at the leading
+    /// edge, leaving half the panel empty. The segment count no longer
+    /// decides the layout here; only a row that genuinely cannot fit (the
+    /// largest accessibility text sizes) still falls back to scrolling,
+    /// through the same ViewThatFits every fixed row uses. Icon-only
+    /// (compact) rows are the intended caller; the titles stay as the
+    /// VoiceOver labels either way.
+    var fillsWidth = false
+    func fullWidthIconBar() -> Self { var copy = self; copy.fillsWidth = true; return copy }
+
+    /// Segments stacked full width instead of a row: the Accessories
+    /// header at accessibility text sizes, where a horizontal row would
+    /// scroll under that header's own paging drag and hide a context.
+    /// Same segments, thumb, traits and identifiers; only the axis and
+    /// the track's corners change. Opt-in -- every other caller keeps
+    /// the row (and its scrolling fallback).
+    var isStacked = false
+    func stacked() -> Self { var copy = self; copy.isStacked = true; return copy }
+
+    /// The caller owns the selection haptic: the Accessories header's
+    /// is gated by the Custom navigation haptics choice, and its
+    /// paging drag fires the same one, so the control ticking too
+    /// would double it and ignore that choice. Opt-in -- every other
+    /// caller keeps the control's own tick.
+    var playsSelectionHaptic = true
+    func withoutSelectionHaptic() -> Self { var copy = self; copy.playsSelectionHaptic = false; return copy }
+
+    /// The caller animates what the selection changes, so this control
+    /// must not animate the change as well: two springs on one change was
+    /// the Board gallery's ghost (the thumb's spring interpolating the
+    /// preview's geometry while the preview ran its own). Opt-in -- the
+    /// selection then lands at once and the caller is the sole owner.
+    var animatesSelection = true
+    func withoutSelectionAnimation() -> Self { var copy = self; copy.animatesSelection = false; return copy }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -103,8 +142,8 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     /// asks for. At accessibility text sizes the labels are already large
     /// and the row scrolls rather than truncating, so the target grows to
     /// 44 instead of staying a small strip under big text (find 56).
-    static func minimumHeight(compact: Bool, accessibilitySize: Bool) -> CGFloat {
-        accessibilitySize ? 44 : (compact ? 32 : 36)
+    static func minimumHeight(compact: Bool, accessibilitySize: Bool, fillsWidth: Bool = false) -> CGFloat {
+        accessibilitySize || fillsWidth ? 44 : (compact ? 32 : 36)
     }
 
     init(segments: [Segment], selection: Binding<ID>, forceScroll: Bool = false, compact: Bool = false,
@@ -133,11 +172,13 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
                   compact: compact, accessibilityLabel: accessibilityLabel, identifier: identifier, onSelection: onSelection)
     }
 
-    private var scrolls: Bool { forceScroll || segments.count > Self.maxFixedSegments }
+    private var scrolls: Bool { !fillsWidth && (forceScroll || segments.count > Self.maxFixedSegments) }
 
     var body: some View {
         Group {
-            if scrolls {
+            if isStacked {
+                stackedColumn
+            } else if scrolls {
                 scrollingRow
             } else {
                 // Never truncate: share the width when every label fits at its natural size,
@@ -192,7 +233,7 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
                     }
                     .onAppear { proxy.scrollTo(selection, anchor: .center) }
                     .onChange(of: selection) { _, value in
-                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) { proxy.scrollTo(value, anchor: .center) }
+                        withAnimation(reduceMotion || !animatesSelection ? nil : .snappy(duration: 0.3)) { proxy.scrollTo(value, anchor: .center) }
                     }
                 }
     }
@@ -211,6 +252,35 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
         }
     }
 
+    /// The stacked axis: full-width segments on a rounded glass track,
+    /// labels leading like the list they now are. Never scrolls -- the
+    /// caller stacks precisely so every segment stays on screen.
+    private var stackedColumn: some View {
+        Group {
+            if showsTrack {
+                ModulaSegmentGlassContainer {
+                    segmentsColumn
+                        .padding(3)
+                        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large,
+                                                           style: .continuous),
+                                     interactive: false)
+                }
+            } else {
+                segmentsColumn
+            }
+        }
+    }
+
+    private var segmentsColumn: some View {
+        VStack(spacing: ModulaSpacing.hairline) {
+            ForEach(segments) { segment in
+                button(segment, scrolling: false)
+                    .frame(maxWidth: .infinity)
+                    .id(segment.id)
+            }
+        }
+    }
+
     private func segmentsRow(scrolling: Bool) -> some View {
         HStack(spacing: ModulaSpacing.hairline) {
             ForEach(segments) { segment in
@@ -225,15 +295,18 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
         let selected = selection == segment.id
         return Button {
             guard segment.isEnabled, !selected else { return }
-            withAnimation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.12)) { selection = segment.id }
-            HapticEngine.shared.play(.selection)
+            withAnimation(reduceMotion || !animatesSelection ? nil : .spring(duration: 0.32, bounce: 0.12)) { selection = segment.id }
+            if playsSelectionHaptic { HapticEngine.shared.play(.selection) }
             onSelection?(segment.id)
         } label: {
             HStack(spacing: 6) {
                 if let image = segment.systemImage {
                     Image(systemName: image)
                         .symbolVariant(selected ? .fill : .none)
-                        .font(.footnote.weight(.semibold))
+                        // A full-width icon bar is the panel's main navigation,
+                        // not chrome beside a label: title3 symbols, still
+                        // Dynamic Type, so they grow with the text size.
+                        .font(fillsWidth ? Font.title3.weight(.semibold) : Font.footnote.weight(.semibold))
                         .accessibilityHidden(true)
                 }
                 if !compact || segment.systemImage == nil {
@@ -247,8 +320,10 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
             // five icons inside the ~199 pt slot beside the Posts toggle on a
             // 375 pt phone (measured SE: 202 pt of content at 10 pt, Saved cut
             // off past the slot edge; ~152 pt at 5 pt). Wider tabs keep 14 pt.
-            .padding(.horizontal, compact ? 5 : 14)
-            .frame(maxWidth: scrolling ? nil : .infinity, minHeight: Self.minimumHeight(compact: compact, accessibilitySize: dynamicTypeSize.isAccessibilitySize))
+            .padding(.horizontal, fillsWidth ? 0 : (compact ? 5 : 14))
+            .frame(maxWidth: scrolling ? nil : .infinity,
+                   minHeight: Self.minimumHeight(compact: compact, accessibilitySize: dynamicTypeSize.isAccessibilitySize, fillsWidth: fillsWidth),
+                   alignment: isStacked ? .leading : .center)
             .background {
                 if selected {
                     ModulaSegmentThumb(dark: scheme == .dark)

@@ -71,6 +71,7 @@ struct AuthGlassField<Focus: Hashable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.scenePhase) private var scenePhase
+    @ModulaLivePalette private var palette
     @ScaledMetric(relativeTo: .body) private var height = 58.0
     @ScaledMetric(relativeTo: .body) private var iconWidth = 22.0
     @State private var revealed = false
@@ -180,14 +181,14 @@ struct AuthGlassField<Focus: Hashable>: View {
     @ViewBuilder
     private var surface: some View {
         if opaque {
-            Capsule().fill(Color(uiColor: .secondarySystemBackground))
+            Capsule().fill(palette.surface)
         } else if #available(iOS 26.0, *) {
             Color.clear
                 .glassEffect(.regular.tint(isFocused ? accent.opacity(0.14) : .clear).interactive(), in: Capsule())
                 .overlay { Capsule().fill(AuthFieldSurface.frost(scheme)).allowsHitTesting(false) }
         } else {
             // Below iOS 26 there is no system Liquid Glass: a solid fill, never a blur/material imitation.
-            Capsule().fill(Color(uiColor: .secondarySystemBackground))
+            Capsule().fill(palette.surface)
                 .overlay { Capsule().fill(accent.opacity(isFocused ? 0.10 : 0)).allowsHitTesting(false) }
         }
     }
@@ -231,12 +232,13 @@ struct AuthShakeEffect: GeometryEffect {
 /// iOS 26 and under Reduce Transparency. Never a blur or material imitation.
 struct AuthGlassCapsule: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @ModulaLivePalette private var palette
 
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *), !reduceTransparency {
             content.glassEffect(.regular.interactive(), in: Capsule())
         } else {
-            content.background(Capsule().fill(Color(uiColor: .secondarySystemBackground)))
+            content.background(Capsule().fill(palette.surface))
         }
     }
 }

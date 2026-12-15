@@ -81,6 +81,9 @@ struct ModulaComposerMediaPanel: View {
     /// Pick handler for extension tabs, wired in chat, comments and creation.
     /// Nil in stories, which has no handler: declarative tabs are not offered
     /// there at all, in the tab row or the + sheet.
+    /// Slice A: a Forge tool tapped in the dock asks for its tab by
+    /// extension id. An id that is not a live tab here changes nothing.
+    var requestedExtensionID: String? = nil
     var onPanelPick: ((PanelExtensionPick) -> Void)? = nil
 
     @State private var tab: PanelTab = .builtIn(.emoji)
@@ -203,7 +206,7 @@ struct ModulaComposerMediaPanel: View {
                 if reduceTransparency {
                     shape.fill(canvas)
                 } else {
-                    shape.fill(Color(uiColor: .systemBackground).opacity(0.55))
+                    shape.fill(canvas.opacity(0.55))
                 }
             }
             // Extend the fill under the home indicator without clipping it away.
@@ -213,7 +216,17 @@ struct ModulaComposerMediaPanel: View {
         .modulaGlass(in: shape, interactive: false)
         .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: selectedTab)
         .transition(reduceMotion ? .opacity : .offset(y: 40).combined(with: .opacity))
-        .onAppear { tab = restoredTab() }
+        .onAppear {
+            tab = restoredTab()
+            if let requestedExtensionID, let wanted = tabs.first(where: { $0.id == "ext." + requestedExtensionID }) {
+                tab = wanted
+            }
+        }
+        .onChange(of: requestedExtensionID) { _, requested in
+            if let requested, let wanted = tabs.first(where: { $0.id == "ext." + requested }) {
+                tab = wanted
+            }
+        }
         .task { await PanelExtensionFeedStore.shared.refreshIfNeeded(client: client) }
         // A refresh that removes the selected tab also cleans the held
         // state (and, through onChange(of: tab), the persisted value), so
@@ -280,12 +293,6 @@ struct ModulaEmojiGrid: View {
 
     private static let tones: [String] = ["", "\u{1F3FB}", "\u{1F3FC}", "\u{1F3FD}", "\u{1F3FE}", "\u{1F3FF}"]
     private static let columns = Array(repeating: GridItem(.flexible(minimum: 34), spacing: 0), count: 8)
-
-    /// Section-header progressive blur: the header text row is ~30 pt, so a 50 pt
-    /// blur with a 0.6 solid hold keeps full strength behind the text and fades
-    /// over ~20 pt into the rows scrolling underneath.
-    static let sectionHeaderBlurHeight: CGFloat = 50
-    static let sectionHeaderBlurSolid: CGFloat = 0.6
 
     private static let sections: [(String, String, [ClosedRange<UInt32>])] = [
         ("Smileys & people", "face.smiling", [0x1F600...0x1F64F, 0x1F910...0x1F92F, 0x1F970...0x1F97F, 0x1F44A...0x1F450, 0x1F466...0x1F469, 0x1F590...0x1F596]),
@@ -435,6 +442,12 @@ struct ModulaEmojiGrid: View {
                     .scrollTargetLayout()
                 }
                 .scrollIndicators(.hidden)
+                // No edge blur of any kind over the grid (Andrei,
+                // 2026-12-14): the pinned label carries its own small
+                // capsule, and the shell's soft edge leaks into descendant
+                // scroll views, so hide the system top effect here too --
+                // otherwise it would draw the band we just deleted.
+                .modulaCustomScrollEdge(.top)
                 // Framework-driven position: no per-frame state writes while scrolling, so the
                 // lazy grid is never re-laid-out underneath the scroll.
                 .scrollPosition(id: $scrollPosition, anchor: .top)
@@ -457,7 +470,7 @@ struct ModulaEmojiGrid: View {
                     // Trackless segmented control: no background of its own, the
                     // sliding thumb marks the selected category.
                     categoryBar
-                        .padding(.top, 6)
+                        .padding(.top, ModulaSpacing.xxs)
                         .padding(.bottom, ModulaSpacing.hairline)
                 }
             }
@@ -510,28 +523,47 @@ struct ModulaEmojiGrid: View {
             }
         } header: {
             // The header pins to the top while its section scrolls, so it never clips
-            // half-way. A progressive blur sits behind it instead of a flat material
-            // slab: full strength behind the ~30 pt text row, then a ~20 pt fade
-            // into the rows scrolling underneath.
+            // half-way -- but only the label itself is backed, by a small frosted
+            // capsule (Andrei, 2026-12-14: delete the progressive blur, still
+            // readable, but better). The old header drew ModulaEdgeBlur at its
+            // default base: a full-width rectangle settling to the opaque page
+            // canvas at 94%, held over 60% of 50 pt. That component is built for
+            // content scrolling under a page header, where the canvas is what is
+            // actually behind it; inside this panel the backing is canvas at 0.55
+            // under glass, so the plateau could only ever read as a harsh black
+            // band across the glass, in every section, pinned or not. A capsule
+            // around the words alone leaves the emoji scrolling visibly past it,
+            // and modulaChromePanel is the shared answer for real text over live
+            // content: frosted material under the glass (never clear glass, so a
+            // yellow emoji behind the label cannot fight it), opaque under Reduce
+            // Transparency from either source, a real border at increased
+            // contrast, and the same in light and dark. Primary text, not
+            // secondary: the label is the one thing that has to stay readable.
             Text(title)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .modulaChromePanel(in: Capsule())
+                .padding(.top, 6)
+                .padding(.bottom, ModulaSpacing.hairline)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, ModulaSpacing.xxs)
-                .padding(.top, 10)
-                .padding(.bottom, 4)
-                .background(alignment: .top) {
-                    ModulaEdgeBlur(edge: .top, extendsIntoSafeArea: false, solid: Self.sectionHeaderBlurSolid)
-                        .frame(height: Self.sectionHeaderBlurHeight)
-                }
+                .accessibilityAddTraits(.isHeader)
         }
         .id("section.\(title)")
     }
 
     /// The category strip is a segmented control like the tab row above it, with no
     /// background behind it: the sliding thumb alone marks the selected category.
-    /// Tap jumps the grid; scrolling the grid moves the selection the same way
-    /// the bespoke row did (scroll position drives `visibleSection`).
+    /// Full width (Andrei, 2026-12-14): the categories share the panel evenly
+    /// with larger symbols and a 44 pt target height, instead of the intrinsic
+    /// scrolling row eight segments used to trigger. Eight across a phone panel
+    /// is ~43 pt each -- as close to a 44 pt width as the panel allows, and past
+    /// it on wider phones and in the reaction sheet; at the largest
+    /// accessibility text sizes the row scrolls rather than crowding. The panel
+    /// height is fixed, so the taller bar comes out of the grid, never the
+    /// keyboard. Tap jumps the grid; scrolling the grid moves the selection the
+    /// same way the bespoke row did (scroll position drives `visibleSection`).
     private var categoryBar: some View {
         let items: [(String, String)] = (frequent.isEmpty ? [] : [("Frequently used", "clock")]) + Self.emoji.map { ($0.0, $0.1) }
         return ModulaSegmentedControl(
@@ -544,7 +576,8 @@ struct ModulaEmojiGrid: View {
             onSelection: { jumpToSection($0) }
         ) { $0 }
         .trackless()
-        .scrollInset(ModulaSpacing.sm)
+        .fullWidthIconBar()
+        .scrollInset(ModulaSpacing.xxs)
     }
 
     /// Jumps the grid to a section via `scrollPosition` — the framework scrolls to the
@@ -825,10 +858,13 @@ struct ModulaStickerPicker: View {
                             HapticEngine.shared.play(.selection)
                         } label: {
                             Group {
-                                if section.isSymbol { Image(systemName: section.icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(selected == section.id ? Color.modulaOnPrimary : Color.primary) }
+                                if section.isSymbol { Image(systemName: section.icon).font(.title3.weight(.semibold)).foregroundStyle(selected == section.id ? Color.modulaOnPrimary : Color.primary) }
                                 else { Text(section.icon).font(.title2) }
                             }
-                            .frame(width: 44, height: 38)
+                            // Packs are unbounded, so this row legitimately
+                            // scrolls where the emoji categories now share the
+                            // width; the target is the same 44 pt either way.
+                            .frame(width: 44, height: 44)
                         }
                         .buttonStyle(.plain)
                         // No pill: the icons float on the panel; the selected

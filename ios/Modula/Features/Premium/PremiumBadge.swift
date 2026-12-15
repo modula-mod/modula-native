@@ -169,7 +169,7 @@ struct PremiumBadgeSettingsView: View {
                 if let asset = PremiumBadgeAsset.profileMark(for: store.plan) {
                     PremiumBadgeImage(asset: asset, size: 96)
                     Text(asset.title).font(.title3.weight(.semibold))
-                    Text("Shown on your profile for \(store.plan.title).")
+                    Text(store.isPreviewing ? "Debug preview only — this is not a membership you hold." : "Shown on your identity for your confirmed \(store.plan.title) membership.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -185,18 +185,18 @@ struct PremiumBadgeSettingsView: View {
             .accessibilityIdentifier("premium.badge.preview")
 
             SettingsToggleCard {
-                Toggle("Show badge on profile", isOn: visibility)
-                    .disabled(saving || !store.plan.showsBadge)
+                Toggle("Show mark on identity", isOn: visibility)
+                    .disabled(saving || !store.plan.showsBadge || store.isPreviewing)
                     .accessibilityIdentifier("premium.badge.toggle")
             }
             Text(store.plan.showsBadge
-                 ? "Hiding the mark never removes features."
+                 ? (store.isPreviewing ? "A Debug preview cannot change your real mark." : "Hiding the mark never removes a confirmed membership.")
                  : "A mark appears when a paid plan is active.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
 
             VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-                Text("Marks by tier").font(.headline)
+                Text("Membership marks").font(.headline)
                 HStack(spacing: ModulaSpacing.xs) {
                     ForEach(PremiumBadgeAsset.tierMarks) { asset in
                         VStack(spacing: 6) {
@@ -220,27 +220,8 @@ struct PremiumBadgeSettingsView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-                Text("Artwork").font(.headline)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: ModulaSpacing.gutter)], spacing: ModulaSpacing.gutter) {
-                    ForEach(PremiumBadgeAsset.gallery) { asset in
-                        VStack(spacing: 6) {
-                            PremiumBadgeImage(asset: asset, size: 48)
-                            Text(asset.title)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                                .multilineTextAlignment(.center)
-                                .frame(minHeight: 28, alignment: .top)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-                Text("These marks are artwork. They are not live counts, and the membership mark is not verification.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
+            Text("A mark means a confirmed paid membership — nothing else. It is not verification, status or decoration you can claim.")
+                .font(.footnote).foregroundStyle(.secondary)
 
             if let error {
                 ModulaNotice(tone: .error, message: error)

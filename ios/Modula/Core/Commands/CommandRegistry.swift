@@ -357,7 +357,7 @@ enum CommandRegistry {
         var items = SettingsRegistry.commands(signedIn: capabilities.signedIn, developerMode: capabilities.developerMode)
         items.append(.init(
             id: "manage.edit-profile",
-            title: "Edit Profile",
+            title: "Edit Identity",
             icon: .init("pencil"),
             category: .manage,
             availability: capabilities.signedIn ? .available : .requiresSignIn,
@@ -422,7 +422,7 @@ enum CommandRegistry {
                 category: .share,
                 availability: capabilities.signedIn ? .available : .requiresSignIn,
                 action: .shareStart(.profile("me")),
-                accessibilityHint: "Shares your profile"
+                accessibilityHint: "Shares your identity"
             )
         ]
     }

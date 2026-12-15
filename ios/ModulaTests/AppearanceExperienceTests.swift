@@ -29,6 +29,7 @@ final class AppearanceExperienceTests: XCTestCase {
         XCTAssertEqual(AppearanceStore.hex(from: store.liveAccent), "#D66056")
         store.selectCustomAccent(hex: "nope")
         XCTAssertEqual(store.customAccentHex, "#D66056")
+        store.flushPendingSave() // writes debounce 200 ms
 
         let restored = AppearanceStore(defaults: defaults)
         XCTAssertEqual(restored.theme, .light)
@@ -262,5 +263,538 @@ final class ModulaGlassAccessibilityTests: XCTestCase {
     func testIncreasedContrastBorderIsOneTunableConstant() {
         XCTAssertEqual(ModulaGlassAccessibility.increasedContrastBorderOpacity, 0.4)
         XCTAssertEqual(ModulaGlassAccessibility.increasedContrastBorderWidth, 1)
+    }
+
+    /// Spaces (2026-12-14): a text panel is regular Liquid Glass, never
+    /// clear glass over the feed and never material under glass. Controls
+    /// keep the user's Clear choice exactly as before.
+    func testClearGlassNeverCarriesReadableText() {
+        XCTAssertTrue(ModulaGlassAccessibility.usesClearGlass(
+            intensity: .clear, increasedContrast: false, neverClear: false))
+        XCTAssertFalse(ModulaGlassAccessibility.usesClearGlass(
+            intensity: .clear, increasedContrast: false, neverClear: true),
+            "Readable rows got clear glass")
+        XCTAssertFalse(ModulaGlassAccessibility.usesClearGlass(
+            intensity: .clear, increasedContrast: true, neverClear: false))
+        for intensity in [ModulaGlassIntensity.standard, .frosted] {
+            XCTAssertFalse(ModulaGlassAccessibility.usesClearGlass(
+                intensity: intensity, increasedContrast: false, neverClear: false))
+        }
+    }
+}
+
+/// 2026-12-12 blur + themes overhaul. Ratios were computed independently
+/// from the hex values below (WCAG relative luminance) before being
+/// written here; the drawing itself is a phone check.
+@MainActor
+final class AppearanceCanvasTests: XCTestCase {
+    /// canvas, surface, elevated, primary, secondary, secondary HC, tertiary
+    private let expected: [(name: String, scheme: ColorScheme,
+                            light: AppearanceStore.LightStyle, dark: AppearanceStore.DarkStyle,
+                            hexes: [String])] = [
+        ("light", .light, .standard, .standard,
+         ["#F6F8FA", "#FFFFFF", "#E9EEF2", "#11161B", "#4E5A63", "#333E47", "#5F6D78"]),
+        ("paper", .light, .paper, .standard,
+         ["#FAF6EE", "#FFFCF5", "#F0E7D8", "#221C13", "#5C5140", "#403727", "#6E624D"]),
+        ("standard", .dark, .standard, .standard,
+         ["#16181D", "#1E2128", "#282D36", "#F2F4F7", "#B7BFC9", "#D3DAE2", "#929DAB"]),
+        ("dim", .dark, .standard, .dim,
+         ["#1D242E", "#26303C", "#313D4B", "#EEF2F6", "#C0CAD5", "#DCE4EC", "#A2B1BF"]),
+        ("oled", .dark, .standard, .oled,
+         ["#000000", "#0D0E10", "#17191D", "#FFFFFF", "#B9BEC6", "#D8DCE2", "#8E959F"]),
+        ("midnight", .dark, .standard, .midnight,
+         ["#0B1220", "#121C30", "#1A2740", "#EEF3FF", "#B2C2E0", "#D6E0F2", "#8A9CC0"]),
+        ("forest", .dark, .standard, .forest,
+         ["#0D1712", "#14211A", "#1C2E23", "#EDF5EE", "#B1C6B5", "#D7E6DA", "#879D8C"]),
+        ("plum", .dark, .standard, .plum,
+         ["#191118", "#221822", "#2E2130", "#F7EEF4", "#CFB6C8", "#E8D7E3", "#A68BA0"]),
+    ]
+
+    private func palette(_ row: (name: String, scheme: ColorScheme,
+                                 light: AppearanceStore.LightStyle, dark: AppearanceStore.DarkStyle,
+                                 hexes: [String]), increased: Bool = false) -> ModulaPalette {
+        ModulaPalette.resolve(scheme: row.scheme, light: row.light, dark: row.dark,
+                              accent: Color(hex: "#369CAA"), increasedContrast: increased)
+    }
+
+    func testEveryCanvasResolvesItsOwnOpaquePalette() {
+        XCTAssertEqual(expected.count,
+                       AppearanceStore.LightStyle.allCases.count + AppearanceStore.DarkStyle.allCases.count)
+        for row in expected {
+            let p = palette(row)
+            XCTAssertEqual([p.canvas, p.surface, p.elevated, p.primary, p.secondary, p.tertiary]
+                            .map(AppearanceStore.hex(from:)),
+                           [row.hexes[0], row.hexes[1], row.hexes[2], row.hexes[3], row.hexes[4], row.hexes[6]],
+                           row.name)
+            // Higher contrast is a real change on every canvas, not a no-op.
+            let hc = palette(row, increased: true)
+            XCTAssertEqual(AppearanceStore.hex(from: hc.secondary), row.hexes[5], row.name)
+            XCTAssertNotEqual(hc.separator, p.separator, row.name)
+        }
+    }
+
+    func testStandardDimAndOLEDareThreeDifferentCanvases() {
+        let canvases = [AppearanceStore.DarkStyle.standard, .dim, .oled].map {
+            AppearanceStore.hex(from: ModulaPalette.resolve(scheme: .dark, light: .standard, dark: $0,
+                                                             accent: .teal).canvas)
+        }
+        XCTAssertEqual(canvases, ["#16181D", "#1D242E", "#000000"])
+        XCTAssertEqual(Set(canvases).count, 3, "Standard was the system background: identical to OLED")
+    }
+
+    func testTextClearsFourAndAHalfOnEverySurfaceOfEveryCanvas() {
+        for row in expected {
+            for text in row.hexes[3...6] {
+                for background in row.hexes[0...2] {
+                    XCTAssertGreaterThanOrEqual(AppearanceStore.contrastRatio(text, background) ?? 0, 4.5,
+                                                "\(row.name) \(text) on \(background)")
+                }
+            }
+        }
+    }
+
+    func testNamedAccentsClearThreeOnTheBoundingCanvases() {
+        XCTAssertEqual(AppearanceStore.accentCanvases, ["#FFFFFF", "#FAF6EE", "#1D242E"])
+        for accent in AppearanceStore.Accent.allCases {
+            XCTAssertTrue(AppearanceStore.isReadableAccent(hex: accent.hex), accent.rawValue)
+            for canvas in expected.map({ $0.hexes[0] }) {
+                XCTAssertGreaterThanOrEqual(AppearanceStore.contrastRatio(accent.hex, canvas) ?? 0, 3.0,
+                                            "\(accent.rawValue) on \(canvas)")
+            }
+        }
+        // The tightest pair in the whole set, named rather than rounded away.
+        XCTAssertEqual(AppearanceStore.contrastRatio("#369CAA", "#FAF6EE") ?? 0, 3.00, accuracy: 0.01)
+    }
+
+    func testBlurBaseIsTheThemeColourOnEveryCanvas() {
+        for row in expected {
+            let p = palette(row)
+            XCTAssertEqual(ModulaEdgeBlurBase.canvas.color(in: p), p.canvas, row.name)
+            XCTAssertEqual(ModulaEdgeBlurBase.surface.color(in: p), p.surface, row.name)
+            XCTAssertEqual(ModulaEdgeBlurBase.elevated.color(in: p), p.elevated, row.name)
+            XCTAssertEqual(AppearanceStore.hex(from: ModulaEdgeBlurBase.canvas.color(in: p)), row.hexes[0], row.name)
+        }
+        XCTAssertEqual(ModulaEdgeBlurBase.custom(.red).color(in: palette(expected[0])), .red)
+    }
+
+    func testBlurColourNeverLeavesBeforeTheMaterial() {
+        for increased in [false, true] {
+            let material = ModulaEdgeBlurRamp.materialStops(increasedContrast: increased)
+            let base = ModulaEdgeBlurRamp.baseStops(increasedContrast: increased)
+            XCTAssertEqual(material.count, base.count)
+            XCTAssertGreaterThanOrEqual(base.first!.opacity, 0.9, "the edge is the canvas")
+            for (m, b) in zip(material, base) {
+                XCTAssertEqual(m.location, b.location)
+                // Normalised to their own edge opacities: the old tint
+                // decayed faster, which is exactly the grey band.
+                XCTAssertGreaterThanOrEqual(b.opacity / base.first!.opacity + 0.0001,
+                                            m.opacity / material.first!.opacity)
+            }
+            XCTAssertEqual(base.last!.opacity, 0, accuracy: 0.0001)
+            XCTAssertEqual(material.last!.opacity, 0, accuracy: 0.0001)
+        }
+        // Increased contrast: fully the base at the edge, half the frost.
+        XCTAssertEqual(ModulaEdgeBlurRamp.baseStops(increasedContrast: true).first?.opacity, 1)
+        XCTAssertEqual(ModulaEdgeBlurRamp.materialStops(increasedContrast: true).first?.opacity, 0.5)
+        // Reduce Transparency: solid at the edge, still no hard line.
+        XCTAssertEqual(ModulaEdgeBlurRamp.solidStops.first?.opacity, 1)
+        XCTAssertEqual(ModulaEdgeBlurRamp.solidStops.last?.opacity, 0)
+        // A hold keeps the ramp's own edge opacity, not a forced 1.
+        XCTAssertEqual(ModulaEdgeBlurRamp.held(ModulaEdgeBlurRamp.baseStops(), solid: 0.45).first?.opacity,
+                       ModulaEdgeBlurRamp.baseStops().first?.opacity)
+    }
+
+    func testOldBlobWithoutLightStyleAndUnknownCanvasKeepEveryOtherChoice() {
+        func store(_ json: String) -> AppearanceStore {
+            let defaults = UserDefaults(suiteName: "appearance.canvas.\(UUID().uuidString)")!
+            defaults.set(json.data(using: .utf8)!, forKey: "modula.native.appearance.v2")
+            return AppearanceStore(defaults: defaults)
+        }
+        let tail = #""accent":"coral","fontFamily":"editorial","textSize":"large","appIcon":"default","density":"compact","motion":"calm","haptics":"strong","contrastTransparency":"higherContrast","iconStyle":"filled","interfaceShape":"soft","moduleBranding":"blend"}"#
+        let old = store(#"{"theme":"dark","darkStyle":"dim","# + tail)
+        XCTAssertEqual(old.darkStyle, .dim)
+        XCTAssertEqual(old.lightStyle, .standard)
+        XCTAssertEqual(old.accent, .coral)
+
+        let future = store(#"{"theme":"dark","darkStyle":"aurora","lightStyle":"linen","# + tail)
+        XCTAssertEqual(future.darkStyle, .standard, "an unknown canvas falls back alone")
+        XCTAssertEqual(future.lightStyle, .standard)
+        XCTAssertEqual(future.theme, .dark)
+        XCTAssertEqual(future.accent, .coral)
+        XCTAssertEqual(future.fontFamily, .editorial)
+        XCTAssertEqual(future.density, .compact)
+        XCTAssertEqual(future.haptics, .strong)
+    }
+
+    func testEveryCanvasRoundTripsAndResetClearsTheSeparateDials() {
+        let defaults = UserDefaults(suiteName: "appearance.roundtrip.\(UUID().uuidString)")!
+        let store = AppearanceStore(defaults: defaults)
+        for dark in AppearanceStore.DarkStyle.allCases {
+            for light in AppearanceStore.LightStyle.allCases {
+                store.darkStyle = dark; store.lightStyle = light; store.flushPendingSave()
+                let restored = AppearanceStore(defaults: defaults)
+                XCTAssertEqual(restored.darkStyle, dark)
+                XCTAssertEqual(restored.lightStyle, light)
+            }
+        }
+        defaults.set("frosted", forKey: ModulaGlassIntensity.storageKey)
+        defaults.set("off", forKey: ModulaEffectsIntensity.storageKey)
+        defaults.set("compact", forKey: ModulaGridSize.storageKey)
+        defaults.set(false, forKey: ModulaReadableWidthPreference.storageKey)
+        store.reset()
+        XCTAssertEqual(store.darkStyle, .standard)
+        XCTAssertEqual(store.lightStyle, .standard)
+        for key in [ModulaGlassIntensity.storageKey, ModulaEffectsIntensity.storageKey,
+                    ModulaGridSize.storageKey, ModulaReadableWidthPreference.storageKey] {
+            XCTAssertNil(defaults.object(forKey: key), key)
+        }
+    }
+
+    func testFocusedRoutesLandOnTheOnePageAndFontLabelsAreHonest() {
+        XCTAssertNil(AppearanceSettingsView.anchor(for: .root))
+        XCTAssertEqual(AppearanceSettingsView.anchor(for: .darkStyle), "appearance.theme")
+        XCTAssertEqual(AppearanceSettingsView.anchor(for: .contrastTransparency), "appearance.contrastTransparency")
+        XCTAssertEqual(AppearanceSettingsView.anchor(for: .moduleBranding), "appearance.moduleBranding")
+        XCTAssertEqual(AppearanceSettingsView.fontLabel(.humanist), "Humanist (System)")
+        XCTAssertEqual(AppearanceSettingsView.fontLabel(.geometric), "Geometric (Rounded)")
+    }
+}
+
+/// Review blockers on #708: the palette resolves at the leaf, every root
+/// is injected, and a custom edge blur never stacks on Apple's. The
+/// drawing is a phone check; the resolver is pure and pinned here, and
+/// the root/edge wiring is pinned by source structure (the pattern
+/// N4ETests uses for entitlements), because no unit test can mount the
+/// toast window or read a scroll edge effect back.
+@MainActor
+final class ModulaPaletteRootTests: XCTestCase {
+    private func source(_ relative: String) throws -> String {
+        try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent(relative))
+    }
+
+    func testForcedDarkLeafInALightAppGetsTheChosenDarkCanvas() {
+        // Paper app, Plum dark choice: Reels/calls/Stories force dark, so
+        // their opaque glass is Plum's surface, never near-white Paper.
+        let selection = ModulaPaletteSelection(light: .paper, dark: .plum, accent: Color(hex: "#369CAA"))
+        let forcedDark = selection.palette(scheme: .dark)
+        XCTAssertEqual(AppearanceStore.hex(from: forcedDark.canvas), "#191118")
+        XCTAssertEqual(AppearanceStore.hex(from: forcedDark.surface), "#221822")
+        XCTAssertEqual(AppearanceStore.hex(from: selection.palette(scheme: .light).canvas), "#FAF6EE")
+        XCTAssertEqual(AppearanceStore.hex(from: selection.palette(scheme: .light).surface), "#FFFCF5")
+    }
+
+    func testEverySelectionResolvesByLeafSchemeAlone() {
+        for light in AppearanceStore.LightStyle.allCases {
+            for dark in AppearanceStore.DarkStyle.allCases {
+                let selection = ModulaPaletteSelection(light: light, dark: dark, accent: .teal)
+                XCTAssertEqual(selection.palette(scheme: .light),
+                               ModulaPalette.resolve(scheme: .light, light: light, dark: dark, accent: .teal),
+                               "\(light)/\(dark) light leaf")
+                XCTAssertEqual(selection.palette(scheme: .dark),
+                               ModulaPalette.resolve(scheme: .dark, light: light, dark: dark, accent: .teal),
+                               "\(light)/\(dark) dark leaf")
+                XCTAssertNotEqual(selection.palette(scheme: .light).canvas,
+                                  selection.palette(scheme: .dark).canvas)
+            }
+        }
+    }
+
+    func testContrastStateTravelsWithTheLeaf() {
+        let selection = ModulaPaletteSelection(light: .paper, dark: .dim, accent: .teal)
+        // Either source picks the high-contrast tokens, in the leaf's scheme.
+        XCTAssertEqual(AppearanceStore.hex(from: selection.palette(scheme: .dark, inApp: .higherContrast).secondary), "#DCE4EC")
+        XCTAssertEqual(AppearanceStore.hex(from: selection.palette(scheme: .dark, systemContrast: .increased).secondary), "#DCE4EC")
+        XCTAssertEqual(AppearanceStore.hex(from: selection.palette(scheme: .light, inApp: .higherContrast).secondary), "#403727")
+        // Reduce Transparency is opacity, not contrast: standard tokens.
+        XCTAssertEqual(selection.palette(scheme: .dark, inApp: .reduceTransparency),
+                       selection.palette(scheme: .dark))
+        XCTAssertNotEqual(selection.palette(scheme: .dark, inApp: .higherContrast).separator,
+                          selection.palette(scheme: .dark).separator)
+    }
+
+    func testUninjectedFallbackIsSchemeCorrectNotLight() {
+        XCTAssertEqual(AppearanceStore.hex(from: ModulaPaletteSelection.standard.palette(scheme: .dark).canvas), "#16181D")
+        XCTAssertEqual(AppearanceStore.hex(from: ModulaPaletteSelection.standard.palette(scheme: .light).canvas), "#F6F8FA")
+    }
+
+    func testSelectionFromTheStoreCarriesBothCanvasesAndTheLiveAccent() {
+        let defaults = UserDefaults(suiteName: "appearance.roots.\(UUID().uuidString)")!
+        let store = AppearanceStore(defaults: defaults)
+        store.lightStyle = .paper; store.darkStyle = .oled; store.selectCustomAccent(hex: "d66056")
+        let selection = ModulaPaletteSelection(store: store)
+        XCTAssertEqual(selection.light, .paper)
+        XCTAssertEqual(selection.dark, .oled)
+        XCTAssertEqual(AppearanceStore.hex(from: selection.palette(scheme: .dark).canvas), "#000000")
+        XCTAssertEqual(AppearanceStore.hex(from: selection.palette(scheme: .light).accent), "#D66056")
+    }
+
+    func testEveryRootIsInjectedAndNoLeafReadsARootResolvedPalette() throws {
+        let app = try source("Modula/App/ModulaApp.swift")
+        let call = try XCTUnwrap(app.range(of: "CallOverlayHost()"))
+        let injection = try XCTUnwrap(app.range(of: ".modulaAppearanceEnvironment(environment.appearance)"))
+        XCTAssertGreaterThan(injection.lowerBound, call.lowerBound,
+                             "the injection must sit above (after) the call overlay")
+        XCTAssertTrue(app.contains("ModulaLiveAppearance.shared.store = environment.appearance"))
+        XCTAssertTrue(try source("Modula/Features/Browser/ModulaInAppBrowser.swift")
+            .contains(".modulaAppearanceEnvironment(environment.appearance, appliesPreferredColorScheme: true)"))
+        XCTAssertTrue(try source("Modula/DesignSystem/Glass/ModulaIslandBanner.swift")
+            .contains("UIHostingController(rootView: ModulaToastHost().modulaSeparateAppearanceRoot())"))
+        // The only two UIHostingController roots in the app are those two.
+        for relative in ["Modula/DesignSystem/Glass/ModulaGlass.swift",
+                         "Modula/DesignSystem/Glass/ModulaEdgeBlur.swift",
+                         "Modula/Core/AppGate/AppGateHost.swift"] {
+            let text = try source(relative)
+            XCTAssertFalse(text.contains("@Environment(\\.modulaPalette)"), relative)
+            XCTAssertFalse(text.contains(".environment(\\.modulaPalette,"), relative)
+        }
+        XCTAssertTrue(try source("Modula/DesignSystem/Glass/ModulaGlass.swift").contains("@ModulaLivePalette"))
+        XCTAssertTrue(try source("Modula/DesignSystem/Glass/ModulaEdgeBlur.swift").contains("@ModulaLivePalette"))
+    }
+
+    func testCustomEdgesHideTheSystemEffectOnTheirEdge() throws {
+        let share = try source("Modula/Features/UniversalShare/ModulaShareSheet.swift")
+        XCTAssertTrue(share.contains(".modulaSoftScrollEdge(edges: .top)\n            .modulaCustomScrollEdge(.bottom)"),
+                      "share: soft top, custom bottom, never both")
+        let versions = try source("Modula/Features/ProductHub/ModuleDetail/ModuleVersionsSection.swift")
+        XCTAssertTrue(versions.contains(".modulaCustomScrollEdge(.bottom)"), "version confirm bar")
+        let composer = try source("Modula/DesignSystem/AdvancedInteraction/ModulaComposerMediaPanel.swift")
+        XCTAssertTrue(composer.contains(".modulaCustomScrollEdge(.top)"), "emoji pinned header")
+    }
+
+    // MARK: - Downloadable themes
+
+    private func themeJSON(version: String = "1.0.0") -> String {
+        """
+        {"schema":"modula.theme.1","id":"digital.modula.themes.north-sea","version":"\(version)","themeAPI":1,
+         "name":{"en-GB":"North Sea","ro":"Marea Nordului"},
+         "summary":{"en-GB":"Deep teal water and sea-glass light."},
+         "accent":"#2F7F8C","onAccent":"#FFFFFF",
+         "light":{"canvas":"#EEF5F6","surface":"#FFFFFF","elevated":"#DEECEE","textPrimary":"#10242A","textSecondary":"#3E5A61","textSecondaryHighContrast":"#243E45","textTertiary":"#506C73"},
+         "dark":{"canvas":"#0C1B20","surface":"#14282F","elevated":"#172E37","textPrimary":"#EAF5F7","textSecondary":"#B9D2D8","textSecondaryHighContrast":"#D8E9ED","textTertiary":"#93B3BB"}}
+        """
+    }
+
+    private func temporaryThemeStore() -> DownloadedThemeStore {
+        DownloadedThemeStore(root: FileManager.default.temporaryDirectory
+            .appendingPathComponent("themes-\(UUID().uuidString)", isDirectory: true))
+    }
+
+    @discardableResult
+    private func installTheme(_ store: DownloadedThemeStore, version: String = "1.0.0") throws -> Data {
+        let data = Data(themeJSON(version: version).utf8)
+        try store.install(data: data, expectedSHA256: DownloadedThemeStore.sha256(data),
+                          expectedID: "digital.modula.themes.north-sea", expectedVersion: version,
+                          trustVerified: true, revoked: false)
+        return data
+    }
+
+    func testThemeValidatorAcceptsTheFirstPackageAndFailsClosedOnBadTokens() throws {
+        let theme = try DownloadedThemeValidator.decode(Data(themeJSON().utf8))
+        XCTAssertEqual(theme.displayName, "North Sea")
+        XCTAssertEqual(theme.dark.canvas, "#0C1B20")
+        // Unknown token (a theme may never repaint danger), unreadable
+        // text, a dark "light" canvas, a weak onAccent, a future API.
+        for bad in [
+            themeJSON().replacingOccurrences(of: "\"textTertiary\":\"#506C73\"",
+                                             with: "\"textTertiary\":\"#506C73\",\"danger\":\"#00FF00\""),
+            themeJSON().replacingOccurrences(of: "#EAF5F7", with: "#223333"),
+            themeJSON().replacingOccurrences(of: "#EEF5F6", with: "#101418"),
+            themeJSON().replacingOccurrences(of: "\"onAccent\":\"#FFFFFF\"", with: "\"onAccent\":\"#2F7F8C\""),
+            themeJSON().replacingOccurrences(of: "\"themeAPI\":1", with: "\"themeAPI\":2"),
+            themeJSON().replacingOccurrences(of: "#2F7F8C", with: "#2F7F8C80"),
+        ] {
+            XCTAssertThrowsError(try DownloadedThemeValidator.decode(Data(bad.utf8)), bad)
+        }
+    }
+
+    func testThemeInstallRequiresVerifiedExactBytes() throws {
+        let store = temporaryThemeStore()
+        let data = Data(themeJSON().utf8)
+        let digest = DownloadedThemeStore.sha256(data)
+        for (sha, id, version, trusted, revoked) in [
+            (digest, "digital.modula.themes.north-sea", "1.0.0", false, false),
+            (digest, "digital.modula.themes.north-sea", "1.0.0", true, true),
+            (String(repeating: "0", count: 64), "digital.modula.themes.north-sea", "1.0.0", true, false),
+            (digest, "digital.modula.themes.other", "1.0.0", true, false),
+            (digest, "digital.modula.themes.north-sea", "9.9.9", true, false),
+        ] {
+            XCTAssertThrowsError(try store.install(
+                data: data, expectedSHA256: sha, expectedID: id, expectedVersion: version,
+                trustVerified: trusted, revoked: revoked))
+        }
+        XCTAssertTrue(store.entries().isEmpty)
+        XCTAssertNil(store.applied())
+    }
+
+    func testThemeUpdateRollbackRevocationRemoveAndTamper() throws {
+        let store = temporaryThemeStore()
+        let id = "digital.modula.themes.north-sea"
+        let v1 = try installTheme(store)
+        try store.apply(id: id)
+        XCTAssertEqual(store.applied()?.version, "1.0.0")
+        // An update to the applied theme is installed, never imposed: the
+        // drawn palette stays 1.0.0 until the person chooses 1.1.0.
+        try installTheme(store, version: "1.1.0")
+        XCTAssertEqual(store.applied()?.version, "1.0.0")
+        XCTAssertEqual(store.entries().first?.theme.version, "1.0.0")
+        XCTAssertEqual(store.entries().first?.pending?.version, "1.1.0")
+        XCTAssertEqual(try store.usePendingUpdate(id: id).version, "1.1.0")
+        XCTAssertEqual(store.applied()?.version, "1.1.0")
+        XCTAssertNil(store.entries().first?.pending)
+        XCTAssertEqual(try store.rollback(id: id).version, "1.0.0")
+        XCTAssertEqual(store.applied()?.version, "1.0.0")
+        // Revocation stops it running and it can never reapply or reinstall.
+        try store.revoke(id: id, sha256: DownloadedThemeStore.sha256(v1))
+        XCTAssertNil(store.applied())
+        XCTAssertThrowsError(try store.apply(id: id))
+        XCTAssertThrowsError(try installTheme(store))
+        try store.remove(id: id)
+        XCTAssertTrue(store.entries().isEmpty)
+
+        // Tampered bytes on disk resolve to no theme, never to a guess.
+        try installTheme(store, version: "1.1.0")
+        try store.apply(id: id)
+        let files = FileManager.default.enumerator(at: store.root, includingPropertiesForKeys: nil)!
+            .compactMap { $0 as? URL }.filter { $0.lastPathComponent == "theme.json" }
+        XCTAssertEqual(files.count, 1)
+        try Data(themeJSON(version: "1.1.0").replacingOccurrences(of: "#0C1B20", with: "#0C1B21").utf8)
+            .write(to: files[0])
+        XCTAssertNil(store.applied())
+        XCTAssertTrue(store.entries().isEmpty)
+    }
+
+    func testAppliedThemeOwnsThePaletteAndBlurButNotSemantics() throws {
+        let defaults = UserDefaults(suiteName: "appearance.themes.\(UUID().uuidString)")!
+        let store = AppearanceStore(defaults: defaults, downloadedThemeStore: temporaryThemeStore())
+        store.lightStyle = .paper; store.darkStyle = .oled
+        let data = Data(themeJSON().utf8)
+        try store.installDownloadedTheme(
+            data: data, expectedSHA256: DownloadedThemeStore.sha256(data),
+            expectedID: "digital.modula.themes.north-sea", expectedVersion: "1.0.0",
+            trustVerified: true, revoked: false)
+        // Installing does not apply: built-ins until the person chooses.
+        XCTAssertEqual(AppearanceStore.hex(from: ModulaPalette.resolve(store, scheme: .dark).canvas), "#000000")
+        try store.applyDownloadedTheme(id: "digital.modula.themes.north-sea")
+        let selection = ModulaPaletteSelection(store: store)
+        XCTAssertEqual(AppearanceStore.hex(from: selection.palette(scheme: .dark).canvas), "#0C1B20")
+        XCTAssertEqual(AppearanceStore.hex(from: selection.palette(scheme: .light).canvas), "#EEF5F6")
+        XCTAssertEqual(AppearanceStore.hex(from: selection.palette(scheme: .dark, inApp: .higherContrast).secondary), "#D8E9ED")
+        XCTAssertEqual(store.liveAccentHex, "#2F7F8C")
+        // The progressive blur settles into the theme canvas, and danger
+        // is still the shell's.
+        let dark = selection.palette(scheme: .dark)
+        XCTAssertEqual(ModulaEdgeBlurBase.canvas.color(in: dark), dark.canvas)
+        XCTAssertEqual(dark.danger, GeneratedDesignContract.Theme.dark.danger)
+        XCTAssertEqual(dark.success, GeneratedDesignContract.Theme.dark.success)
+        // Reset returns to the built-in canvases without deleting the theme.
+        store.reset()
+        XCTAssertNil(store.appliedDownloadedTheme)
+        XCTAssertEqual(store.downloadedThemeEntries.count, 1)
+        XCTAssertEqual(AppearanceStore.hex(from: ModulaPalette.resolve(store, scheme: .dark).canvas), "#16181D")
+        store.clearDownloadedThemesForAccountChange()
+        XCTAssertTrue(store.downloadedThemeEntries.isEmpty)
+    }
+
+    func testThemeCannotSwallowTheShellSemantics() throws {
+        // The reviewer's crafted package: saturated orange light canvases
+        // that clear every text and accent floor (primary 9.55, accent 3.02)
+        // while sitting on the shell warning colour. It must not install.
+        let orange = """
+        {"schema":"modula.theme.1","id":"digital.modula.themes.orange","version":"1.0.0","themeAPI":1,
+         "name":{"en-GB":"Orange"},"summary":{"en-GB":"Adversarial."},
+         "accent":"#14685C","onAccent":"#FFFFFF",
+         "light":{"canvas":"#FF9500","surface":"#FFA51F","elevated":"#FFC266","textPrimary":"#000000","textSecondary":"#333333","textSecondaryHighContrast":"#1A1A1A","textTertiary":"#333333"},
+         "dark":{"canvas":"#0C1B20","surface":"#14282F","elevated":"#172E37","textPrimary":"#EAF5F7","textSecondary":"#B9D2D8","textSecondaryHighContrast":"#D8E9ED","textTertiary":"#93B3BB"}}
+        """
+        XCTAssertThrowsError(try DownloadedThemeValidator.decode(Data(orange.utf8))) {
+            XCTAssertEqual($0 as? DownloadedThemeError, .invalid("light shell success contrast"))
+        }
+        // Accent is floored on elevated too: the first North Sea dark
+        // elevated was 2.67:1 against its accent.
+        XCTAssertThrowsError(try DownloadedThemeValidator.decode(
+            Data(themeJSON().replacingOccurrences(of: "#172E37", with: "#1D363F").utf8)))
+        // And the shipped package clears every shell floor in both schemes.
+        let theme = try DownloadedThemeValidator.decode(Data(themeJSON().utf8))
+        for (tokens, dark) in [(theme.light, false), (theme.dark, true)] {
+            for background in [tokens.canvas, tokens.surface, tokens.elevated] {
+                XCTAssertGreaterThanOrEqual(DownloadedThemeValidator.contrast(theme.accent, background), 3)
+                for semantic in DownloadedThemeValidator.shellSemantics(dark: dark) {
+                    XCTAssertGreaterThanOrEqual(
+                        DownloadedThemeValidator.contrast(semantic.hex, background), semantic.floor,
+                        "\(semantic.field) on \(background)")
+                }
+            }
+        }
+    }
+
+    func testCorruptIndexAndPendingPurgeFailClosed() throws {
+        let store = temporaryThemeStore()
+        let id = "digital.modula.themes.north-sea"
+        try installTheme(store)
+        try store.apply(id: id)
+        // A purge that did not finish leaves its marker: nothing runs,
+        // nothing writes, and purging again is the way out.
+        try Data().write(to: store.purgeMarker)
+        XCTAssertNil(store.applied())
+        XCTAssertThrowsError(try store.snapshot()) {
+            XCTAssertEqual($0 as? DownloadedThemeError, .purgePending)
+        }
+        XCTAssertThrowsError(try installTheme(store, version: "1.1.0"))
+        try store.purge()
+        XCTAssertTrue(store.entries().isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.purgeMarker.path))
+
+        // A corrupt index is not an empty one: no theme runs and no save
+        // may overwrite the revocation list it failed to read.
+        try installTheme(store)
+        try store.apply(id: id)
+        let indexFile = store.root.appendingPathComponent("index.json")
+        try Data("not json".utf8).write(to: indexFile)
+        XCTAssertNil(store.applied())
+        XCTAssertThrowsError(try store.snapshot()) {
+            XCTAssertEqual($0 as? DownloadedThemeError, .corruptIndex)
+        }
+        XCTAssertThrowsError(try installTheme(store, version: "1.1.0"))
+        XCTAssertThrowsError(try store.apply(id: nil))
+        XCTAssertThrowsError(try store.remove(id: id))
+        XCTAssertEqual(try Data(contentsOf: indexFile), Data("not json".utf8))
+        try store.purge()
+        XCTAssertTrue(store.entries().isEmpty)
+    }
+
+    func testFailedThemeDeleteThrowsAndKeepsTheEntry() throws {
+        let store = temporaryThemeStore()
+        let id = "digital.modula.themes.north-sea"
+        try installTheme(store)
+        // Read-only directories make the byte delete fail for real, before
+        // any file goes (a read-only root alone would let the recursive
+        // delete empty the theme first and only then fail).
+        let directories = [store.root] + FileManager.default
+            .enumerator(at: store.root, includingPropertiesForKeys: [.isDirectoryKey])!
+            .compactMap { $0 as? URL }
+            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true }
+        for directory in directories {
+            try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+        }
+        defer {
+            for directory in directories {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
+            }
+        }
+        XCTAssertThrowsError(try store.remove(id: id))
+        XCTAssertEqual(store.entries().count, 1, "the entry stays while its bytes stay")
+    }
+
+    func testAppearanceNeverPresentsBuiltInsAsSelectedUnderATheme() throws {
+        let view = try source("Modula/Features/Settings/AppearanceSettingsView.swift")
+        XCTAssertTrue(view.contains("selected: store.appliedDownloadedTheme == nil && store.lightStyle == style"))
+        XCTAssertTrue(view.contains("selected: store.appliedDownloadedTheme == nil && store.darkStyle == style"))
+        XCTAssertTrue(view.contains("downloaded: store.appliedDownloadedTheme"),
+                      "mode cards draw the theme palettes")
+        XCTAssertTrue(view.contains(".disabled(themeApplied)"), "the accent picker does not pretend to work")
+        XCTAssertTrue(view.contains("let selected = !themeApplied"), "no stored swatch reads selected")
+        XCTAssertTrue(view.contains("usePendingDownloadedThemeUpdate"), "a waiting update is a choice")
     }
 }

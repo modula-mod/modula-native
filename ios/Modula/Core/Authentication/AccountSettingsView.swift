@@ -1,6 +1,13 @@
 import SwiftUI
 
 /// Signed-in account surface for `/settings/account`. Never shows the login form while authenticated.
+///
+/// One Settings flow: every row here pushes the next page on the same
+/// stack, on the shared Settings canvas, so Account, Username, Email,
+/// Password and Sessions read as one place rather than five stops.
+/// The account is always the personal account — acting as a company
+/// identity never changes whose username, email or sessions these are,
+/// and the page says so whenever an acting identity is live.
 struct AccountSettingsView: View {
     @Environment(AppEnvironment.self) private var app
     let route: AccountSettingsRoute
@@ -20,23 +27,19 @@ struct AccountSettingsView: View {
         }
         .accessibilityIdentifier("settings.account.\(route.rawValue)")
     }
-
-    private var title: String {
-        route.rawValue.replacingOccurrences(of: "-", with: " ").capitalized
-    }
 }
 
 private struct AccountRootView: View {
     @Environment(AppEnvironment.self) private var app
+    @ModulaLivePalette private var palette
+    @State private var confirmSignOut = false
 
     var body: some View {
         if let account = app.auth.account {
             SettingsScrollCanvas {
-                // Identity lives in the Settings header row; this page lists each fact once.
-                SettingsGroup(title: "Account") {
-                    SettingsTileRow(title: "Name", value: account.displayName ?? "—", symbol: "person.fill", showsChevron: false) {}
-                        .disabled(true)
-                    SettingsDivider()
+                identityCard(account)
+
+                SettingsGroup(title: "Account details") {
                     SettingsTileRow(title: "Username", value: "@\(account.primaryHandle)", symbol: "at") {
                         app.navigation.open(.settings(.account(.username)))
                     }
@@ -45,112 +48,224 @@ private struct AccountRootView: View {
                         app.navigation.open(.settings(.account(.email)))
                     }
                     SettingsDivider()
-                    SettingsTileRow(title: "Status", value: account.status.capitalized, symbol: "checkmark.seal.fill", showsChevron: false) {}
-                        .disabled(true)
+                    // A fact, not a control: a plain row, never a disabled
+                    // button greyed out as if it were unavailable.
+                    AccountFactRow(title: "Status", value: account.status.capitalized, symbol: "checkmark.seal.fill")
                 }
-                SettingsGroup(title: "Security") {
-                    SettingsTileRow(title: "Password", value: "Reset by email", symbol: "key.fill") {
+
+                SettingsGroup(title: "Security", subtitle: "Password, signed-in devices and this iPhone's lock.") {
+                    SettingsTileRow(title: "Password", subtitle: "Reset by email", symbol: "key.fill") {
                         app.navigation.open(.settings(.account(.password)))
                     }
                     SettingsDivider()
-                    SettingsTileRow(title: "Sessions", symbol: "laptopcomputer.and.iphone") {
+                    SettingsTileRow(title: "Sessions", subtitle: "Where this account is signed in", symbol: "laptopcomputer.and.iphone") {
                         app.navigation.open(.settings(.account(.sessions)))
                     }
                     SettingsDivider()
+                    SettingsTileRow(title: "Security Centre", subtitle: "Passkeys, two-factor and recovery codes", symbol: "lock.shield.fill") {
+                        app.navigation.open(.settings(.privacy(.security)))
+                    }
+                    SettingsDivider()
                     SettingsTileRow(title: "App Lock & Face ID", symbol: "lock.fill") {
-                        app.navigation.open(.settings(.privacy(.root)))
+                        app.navigation.open(.settings(.privacy(.appLock)))
                     }
                 }
-                SettingsGroup(title: "") {
+
+                SettingsGroup(title: "Session") {
+                    Button("Sign Out", role: .destructive) { confirmSignOut = true }
+                        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                        .contentShape(Rectangle())
+                        .disabled(app.auth.busy)
+                        .accessibilityIdentifier("account.sign-out")
+                    SettingsDivider()
                     SettingsTileRow(title: "Delete Account", symbol: "trash.fill") {
                         app.navigation.open(.settings(.account(.deleteAccount)))
                     }
                 }
+
+                if let error = app.auth.error {
+                    ModulaNotice(tone: .error, message: error)
+                }
+                SettingsAPIFootnote(text: "Signing out clears the Keychain session on this device. Modules never receive account credentials.")
+            }
+            .navigationTitle("Account")
+            .navigationBarTitleDisplayMode(.inline)
+            // The same confirmation the Settings root asks for: this page
+            // used to sign out on the first tap.
+            .confirmationDialog("Sign out of Modula?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                 Button("Sign Out", role: .destructive) {
                     Task { await app.performSignOut() }
                 }
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .disabled(app.auth.busy)
-                .accessibilityIdentifier("account.sign-out")
-                SettingsAPIFootnote(text: "Signing out clears the Keychain session on this device. Modules never receive account credentials.")
-                if let error = app.auth.error {
-                    Text(error).font(.footnote).foregroundStyle(.red)
-                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Signing out clears the session on this device. You can sign back in any time.")
             }
-            .modulaSoftScrollEdge()
+            .overlay { if app.auth.busy { ProgressView() } }
+            .task(id: account.accountId) {
+                // A deep link can land here before the Settings root has
+                // loaded the personal identity; the card must not sit on
+                // initials just because of the door it came through.
+                await app.profile.loadIfNeeded(
+                    .me,
+                    handleHint: nil,
+                    accountHandle: account.primaryHandle,
+                    catalogue: app.catalogue.products
+                )
+            }
+        } else {
+            SettingsScrollCanvas {
+                ModulaEmptyState(
+                    title: "Sign in required",
+                    message: "Sign in to manage your Modula account.",
+                    symbol: "person.crop.circle.badge.questionmark",
+                    primaryTitle: "Sign In",
+                    primaryAction: { app.navigation.requestAuthentication(returningTo: .settings(.account(.root))) },
+                    fillsHeight: false,
+                    primaryIdentifier: "account.sign-in-cta"
+                )
+                .frame(maxWidth: .infinity, minHeight: 280)
+            }
             .navigationTitle("Account")
             .navigationBarTitleDisplayMode(.inline)
-            .overlay { if app.auth.busy { ProgressView() } }
-        } else {
-            ContentUnavailableView {
-                Label("Sign in required", systemImage: "person.crop.circle.badge.questionmark")
-            } description: {
-                Text("Sign in to manage your Modula account.")
-            } actions: {
-                Button("Sign In") {
-                    app.navigation.requestAuthentication(returningTo: .settings(.account(.root)))
+        }
+    }
+
+    /// The personal identity this account belongs to, from the loaded
+    /// identity only when it really is the primary handle — a stale or
+    /// acting identity's photo must never be worn by this account.
+    private func personalIdentity(_ account: GreenfieldAccount) -> ModulaProfile? {
+        guard let own = app.profile.ownProfile,
+              own.handle.trimmingCharacters(in: CharacterSet(charactersIn: "@")).lowercased()
+                == account.primaryHandle.lowercased() else { return nil }
+        return own
+    }
+
+    private func displayName(_ account: GreenfieldAccount) -> String {
+        if let name = account.displayName, !name.isEmpty { return name }
+        if let name = personalIdentity(account)?.displayName, !name.isEmpty { return name }
+        return account.primaryHandle
+    }
+
+    /// Who this account is, once, at the top: real photo, real name and
+    /// handle, the account's own status, and — while another identity is
+    /// live — exactly who is being acted as. Opaque theme surface with a
+    /// quiet accent wash; glass stays on the controls.
+    private func identityCard(_ account: GreenfieldAccount) -> some View {
+        let identity = personalIdentity(account)
+        let shape = RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous)
+        return VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+            HStack(alignment: .center, spacing: ModulaSpacing.md) {
+                ModulaAvatar(
+                    initials: ProfileTabAvatarRenderer.initials(profile: identity, account: account),
+                    url: identity?.avatarURL,
+                    size: 68,
+                    name: displayName(account)
+                )
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(displayName(account))
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(palette.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("@\(account.primaryHandle)")
+                        .font(.subheadline)
+                        .foregroundStyle(palette.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(account.status.lowercased() == "active" ? palette.success : palette.secondary)
+                            .frame(width: 7, height: 7)
+                            .accessibilityHidden(true)
+                        Text("Personal account · \(account.status.capitalized)")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(palette.secondary)
+                    }
+                    .padding(.top, 2)
                 }
-                .accessibilityIdentifier("account.sign-in-cta")
+                Spacer(minLength: 0)
             }
-            .modulaSoftScrollEdge()
-            .navigationTitle("Account")
+
+            if app.actingActor.actingActorId != nil {
+                Rectangle().fill(palette.separator).frame(height: 1)
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(actingLabel, systemImage: "person.2.badge.gearshape")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(palette.primary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Posting and replies use that identity. Everything on this page is still your personal account.")
+                        .font(.footnote)
+                        .foregroundStyle(palette.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Act as yourself") { app.actingActor.setActingAsPrimary() }
+                        .buttonStyle(.modulaSecondary)
+                        .controlSize(.small)
+                        .accessibilityIdentifier("account.acting.stop")
+                }
+            }
+
+            Button {
+                // The editor edits the personal identity, and the label
+                // says so; pushed, so Back returns to Account.
+                app.navigation.push(.me(.edit))
+            } label: {
+                Label("Edit personal identity", systemImage: "pencil")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 36)
+            }
+            .buttonStyle(.modulaSecondary)
+            .accessibilityIdentifier("account.edit-identity")
         }
+        .padding(ModulaSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            shape.fill(palette.surface)
+            shape.fill(
+                LinearGradient(
+                    colors: [palette.accent.opacity(0.13), palette.accent.opacity(0.02)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+        }
+        .overlay { shape.strokeBorder(palette.separator, lineWidth: 1) }
+        .accessibilityIdentifier("account.identity")
     }
 
-    private func accountFact(_ title: String, _ value: String, _ symbol: String) -> some View {
-        HStack(spacing: 13) {
-            Image(systemName: symbol).frame(width: 28).foregroundStyle(.tint)
-            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                Text(title).font(.caption).foregroundStyle(.secondary)
-                Text(value).font(.body.weight(.medium))
+    private var actingLabel: String {
+        let acting = app.actingActor
+        if let name = acting.actingIdentityName, !name.isEmpty {
+            if let handle = acting.actingHandle, !handle.isEmpty {
+                return "Acting as \(name) (@\(handle.trimmingCharacters(in: CharacterSet(charactersIn: "@"))))"
             }
-            Spacer(minLength: 0)
+            return "Acting as \(name)"
         }
-        .frame(minHeight: 52)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func redact(_ id: String) -> String {
-        guard id.count > 8 else { return "••••" }
-        return String(id.prefix(4)) + "…" + String(id.suffix(4))
+        if let handle = acting.actingHandle, !handle.isEmpty {
+            return "Acting as @\(handle.trimmingCharacters(in: CharacterSet(charactersIn: "@")))"
+        }
+        return "Acting as another identity"
     }
 }
 
-private struct AccountIdentityGraphic: View {
-    var name: String
-    var handle: String
-    var status: String
-    var avatarURL: URL?
-    @Environment(AppEnvironment.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var appeared = false
+/// One read-only account fact in the shared row rhythm. Facts are not
+/// buttons: no chevron, no press state, no disabled grey.
+private struct AccountFactRow: View {
+    var title: String
+    var value: String
+    var symbol: String
 
     var body: some View {
-        SettingsGraphicFrame(caption: "\(status) session on this device") {
-            VStack(spacing: ModulaSpacing.sm) {
-                ZStack {
-                    Circle()
-                        .stroke(app.appearance.liveAccent.opacity(0.35), lineWidth: 1.5)
-                        .frame(width: 108, height: 108)
-                        .scaleEffect(appeared && !reduceMotion ? 1 : 0.86)
-                    Circle()
-                        .stroke(app.appearance.liveAccent.opacity(0.7), lineWidth: 2)
-                        .frame(width: 92, height: 92)
-                    ModulaAvatar(initials: String(name.prefix(1)), url: avatarURL, size: 72)
-                        .scaleEffect(appeared ? 1 : 0.9)
-                }
-                VStack(spacing: ModulaSpacing.hairline) {
-                    Text(name).font(.title3.weight(.semibold))
-                    Text(handle).font(.subheadline).foregroundStyle(.secondary)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .onAppear {
-                withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { appeared = true }
-            }
+        HStack(spacing: 12) {
+            SettingsIconTile(symbol: symbol)
+            Text(title).foregroundStyle(.primary)
+            Spacer(minLength: 8)
+            Text(value)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(minHeight: 52)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(name), \(handle), \(status)")
     }
 }
 
@@ -159,24 +274,33 @@ private struct AccountPasswordView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsGroup(title: "") {
-                SettingsToggleCard {
-                    Text("We’ll email you a link to reset your password. Your password is never stored on this device.")
+            SettingsGroup(title: "Password", subtitle: "Your password is never stored on this device, so Modula cannot show it or change it here.") {
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                    Text("Start a reset and we’ll email you a link. Following it sets a new password; nothing changes until you do.")
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
-            
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8)
+                    Button {
+                        app.navigation.open(.auth(.forgotPassword))
+                    } label: {
+                        Text("Start password reset")
+                            .font(.body.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.modulaSecondary)
+                    .padding(.bottom, 8)
+                    .accessibilityIdentifier("account.password.reset")
                 }
             }
-            SettingsGroup(title: "") {
-                SettingsToggleCard {
-                    Button("Forgot Password") {
-                        app.navigation.open(.auth(.forgotPassword))
-                    }
-            
+            SettingsGroup(title: "More ways to sign in") {
+                SettingsTileRow(title: "Security Centre", subtitle: "Passkeys, two-factor and recovery codes", symbol: "lock.shield.fill") {
+                    app.navigation.open(.settings(.privacy(.security)))
                 }
             }
         }
-        .modulaSoftScrollEdge()
         .navigationTitle("Password")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -188,6 +312,9 @@ private struct AccountSessionsView: View {
     private var groupedSessions: [GreenfieldSessionGroup] {
         GreenfieldSessionGrouping.others(sessions)
     }
+    /// Sign-out controls exist only when the server identifies this
+    /// device; otherwise a row here could be this iPhone.
+    private var identifiesCurrent: Bool { GreenfieldSessionDecoder.identifiesCurrent(sessions) }
 
     private func deviceName(_ s: GreenfieldSessionInfo) -> String {
         if let p = s.platform, !p.isEmpty, p.lowercased() != "unknown" { return p }
@@ -213,19 +340,13 @@ private struct AccountSessionsView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsGroup(title: "This device") {
-                SettingsToggleCard {
-                    LabeledContent("Session", value: app.auth.account == nil ? "Signed out" : "Active")
-                    LabeledContent("Storage", value: "Keychain (this device only)")
-            
-                }
+            SettingsGroup(title: "This device", subtitle: "This session is stored in the Keychain, on this device only.") {
+                AccountFactRow(title: "Session", value: app.auth.account == nil ? "Signed out" : "Active", symbol: "iphone")
             }
-            SettingsGroup(title: "Other sessions") {
-                SettingsToggleCard {
+            SettingsGroup(title: identifiesCurrent ? "Other sessions" : "Signed-in sessions") {
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                     if !loaded {
                         ModulaSkeletonCards(cards: 2)
-                            .listRowInsets(EdgeInsets())
-                            .listRowBackground(Color.clear)
                     } else if let error, groupedSessions.isEmpty {
                         ModulaNotice(
                             tone: .error,
@@ -233,8 +354,9 @@ private struct AccountSessionsView: View {
                             actionTitle: "Try Again",
                             action: { Task { await load() } }
                         )
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
+                    } else if !identifiesCurrent && groupedSessions.isEmpty {
+                        ModulaNotice(tone: .info,
+                                     message: "The server does not identify which session is this iPhone yet, so session sign-out is unavailable here.")
                     } else if groupedSessions.isEmpty {
                         ModulaEmptyState(
                             title: "Just this device",
@@ -242,9 +364,6 @@ private struct AccountSessionsView: View {
                             symbol: "iphone",
                             fillsHeight: false
                         )
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
                     } else {
                         // Find 111: a failed sign-out is shown beside the
                         // sessions still signed in, never instead of them.
@@ -252,9 +371,13 @@ private struct AccountSessionsView: View {
                             ModulaNotice(tone: .error, message: error, actionTitle: "Try Again",
                                          action: { Task { await load() } })
                         }
+                        if !identifiesCurrent {
+                            ModulaNotice(tone: .info,
+                                         message: "The server does not identify which session is this iPhone yet, so these sessions are shown read-only. Sign-out controls return when it does.")
+                        }
                         // Client-side grouping: identical device/agent/location rows collapse into one
                         // with a count; missing platform reads as "Unknown device".
-                        ForEach(groupedSessions, id: \.key) { group in
+                        ForEach(Array(groupedSessions.enumerated()), id: \.element.key) { index, group in
                             let session = group.first
                             HStack(alignment: .top, spacing: ModulaSpacing.sm) {
                                 Image(systemName: deviceSymbol(session))
@@ -278,9 +401,10 @@ private struct AccountSessionsView: View {
                                         Text(GreenfieldTimestamp.parse(last).map { "Last active " + $0.formatted(date: .abbreviated, time: .shortened) } ?? last)
                                             .font(.caption).foregroundStyle(.secondary)
                                     }
-                                    if let location = session.location { Text(location).font(.caption).foregroundStyle(.secondary) }
+                                    // No location line: device and last-active are enough to recognise a session.
                                 }
                                 Spacer(minLength: 8)
+                                if identifiesCurrent {
                                 Button("Sign out", role: .destructive) {
                                     Task { await revoke(group) }
                                 }
@@ -289,28 +413,22 @@ private struct AccountSessionsView: View {
                                 .accessibilityLabel(group.count > 1
                                     ? "Sign out all \(group.count) sessions on this device"
                                     : "Sign out this session")
-                            }
-                        }
-                        Button("Sign Out All Other Sessions", role: .destructive) {
-                            Task {
-                                do {
-                                    try await app.client.revokeOtherSessions()
-                                    await load()
-                                } catch let api as APIError {
-                                    error = api.userFacingMessage
-                                } catch {
-                                    self.error = "Could not revoke other sessions."
                                 }
                             }
+                            .frame(minHeight: 52)
+                            if index < groupedSessions.count - 1 { SettingsDivider() }
                         }
+                        Text("Signing out all other devices at once is unavailable until the server can do it without also signing out this iPhone.")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
-            
                 }
+                .padding(.vertical, 6)
             }
         }
-        .modulaSoftScrollEdge()
         .navigationTitle("Sessions")
+        .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
+        .refreshable { await load() }
     }
 
     private func load() async {
@@ -348,46 +466,32 @@ private struct AccountSessionsView: View {
     }
 }
 
-private struct AccountPersonalInformationView: View {
-    @Environment(AppEnvironment.self) private var app
-    var body: some View {
-        SettingsScrollCanvas {
-            SettingsGroup(title: "") {
-                SettingsToggleCard {
-                    if let account = app.auth.account {
-                                    LabeledContent("Name", value: account.displayName ?? "—")
-                                    LabeledContent("Email", value: account.email ?? "Not provided on this session")
-                                    Text("These details are private account metadata. They never appear on Profile.")
-                                        .foregroundStyle(.secondary)
-                                }
-                }
-            }
-        }
-        .modulaSoftScrollEdge()
-        .navigationTitle("Personal Information")
-    }
-
-    private func redact(_ id: String) -> String {
-        guard id.count > 8 else { return "••••" }
-        return String(id.prefix(4)) + "…" + String(id.suffix(4))
-    }
-}
-
 private struct AccountEmailView: View {
     @Environment(AppEnvironment.self) private var app
+
     var body: some View {
         let dest = SettingsRegistry.destination(for: .account(.email))
         SettingsScrollCanvas {
-            SettingsGroup(title: "") {
-                SettingsToggleCard {
-                    LabeledContent("Current email", value: app.auth.account?.email ?? "Not provided")
-                    Text(dest?.unavailableReason ?? "Email cannot be changed in this client.")
-                    .foregroundStyle(.secondary)
+            SettingsGroup(title: "Email", subtitle: dest?.unavailableReason ?? "Email cannot be changed in this client.") {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Current email")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .textCase(.uppercase)
+                    // The whole address, selectable: the Account row may
+                    // shorten a long one, this page never does.
+                    Text(app.auth.account?.email ?? "Not provided")
+                        .font(.body.weight(.medium))
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                .padding(.vertical, 6)
+                .accessibilityElement(children: .combine)
             }
+            SettingsAPIFootnote(text: "Password resets and account notices go to this address.")
         }
-        .modulaSoftScrollEdge()
         .navigationTitle("Email")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
-

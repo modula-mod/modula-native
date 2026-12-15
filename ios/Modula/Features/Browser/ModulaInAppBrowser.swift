@@ -139,7 +139,9 @@ final class ModulaBrowserPresenter {
         }
         .environment(environment)
         .tint(.primary)
-        .preferredColorScheme(environment.appearance.colorScheme)
+        // A fresh hosting root: the live canvases, contrast choice and
+        // preferred scheme, live rather than snapshotted at present time.
+        .modulaAppearanceEnvironment(environment.appearance, appliesPreferredColorScheme: true)
         let controller = UIHostingController(rootView: root)
         controller.modalPresentationStyle = .overFullScreen
         controller.view.backgroundColor = .clear
@@ -721,6 +723,7 @@ struct ModulaInAppBrowserView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @ModulaLivePalette private var palette
 
     init(initialURL: URL, source: ModulaBrowserSource?, chat: ModulaChatLinkContext? = nil, preloadedWebView: WKWebView? = nil, onClose: @escaping () -> Void) {
         self.initialURL = initialURL
@@ -890,9 +893,9 @@ struct ModulaInAppBrowserView: View {
             Group {
                 // Shared-sheet step 3 (F1): ModulaShareSheet no longer sets its
                 // own detents, so this non-central host owns the sizing —
-                // .form opens the share sheet at half, like the central path.
-                ModulaSheet(sizing: .form) {
-                    ModulaShareSheet(payload: .link(url: page.url, title: page.title))
+                // Measured content, like the central path.
+                ModulaSheet(sizing: .content()) {
+                    ModulaShareSheet(payload: .webLink(page.url, title: page.title))
                 }
             }
             .modulaSheetStyle()
@@ -1232,7 +1235,7 @@ struct ModulaInAppBrowserView: View {
                 Text(ModulaRichText.attributed(text, revealSpoilers: false)).font(.subheadline).lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
             }
             // The link card folds away as the post turns into the compact sheet.
-            ModulaRichLinkCard(url: initialURL)
+            ModulaRichLinkCard(url: initialURL, shareGate: .post(post.id))
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mediaHeight = $0 }
                 .frame(height: mediaHeight * (1 - p), alignment: .top)
@@ -1270,7 +1273,7 @@ struct ModulaInAppBrowserView: View {
         .background(alignment: .top) {
             UnevenRoundedRectangle(topLeadingRadius: 24 * p, topTrailingRadius: 24 * p, style: .continuous)
                 // Glass like the app's sheets once docked; solid with Reduce Transparency.
-                .fill(reduceTransparency || p < 0.5 ? AnyShapeStyle(Color(uiColor: .systemBackground)) : AnyShapeStyle(.regularMaterial))
+                .fill(reduceTransparency || p < 0.5 ? AnyShapeStyle(palette.canvas) : AnyShapeStyle(.regularMaterial))
                 .shadow(color: .black.opacity(0.2 * Double(p)), radius: 18, y: -4)
                 // Below the post the drawer fills to the bottom edge as it opens (plus rubber-band room).
                 .frame(height: drawerHeight + max(0, layout.height - top - drawerHeight + 120) * p)
@@ -1454,8 +1457,7 @@ struct ModulaInAppBrowserView: View {
         Menu {
             Section {
                 Button { copyLink() } label: { Label("Copy link", systemImage: "link") }
-                ShareLink(item: page.url) { Label("Share", systemImage: "square.and.arrow.up") }
-                Button { showModulaShare = true } label: { Label("Share to Modula…", systemImage: "paperplane") }
+                Button { showModulaShare = true } label: { Label("Share", systemImage: "square.and.arrow.up") }
                 Button { UIApplication.shared.open(page.url) } label: { Label("Open in Safari", systemImage: "safari") }
                 Button { copyMarkdownLink() } label: { Label("Copy as Markdown", systemImage: "text.badge.plus") }
                 Button { addToReadingList() } label: { Label("Add to Reading List", systemImage: "eyeglasses") }
@@ -2072,6 +2074,7 @@ private struct ModulaBrowserHistoryView: View {
     @State private var entries = ModulaBrowserHistory.load()
     @State private var query = ""
     @State private var confirmsClear = false
+    @State private var shareItem: ShareSheetItem?
     @AppStorage(ModulaBrowserRetention.defaultsKey) private var keepBrowsingData = false
     @Environment(\.dismiss) private var dismiss
 
@@ -2097,6 +2100,7 @@ private struct ModulaBrowserHistoryView: View {
                 }
             }
             .searchable(text: $query, prompt: "Search history")
+            .modulaShareSheet(item: $shareItem)
             .navigationTitle("History")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -2144,7 +2148,9 @@ private struct ModulaBrowserHistoryView: View {
         }
         .contextMenu {
             Button { UIPasteboard.general.url = entry.url } label: { Label("Copy link", systemImage: "link") }
-            ShareLink(item: entry.url) { Label("Share", systemImage: "square.and.arrow.up") }
+            Button {
+                shareItem = ShareSheetItem(.webLink(entry.url, title: entry.displayTitle))
+            } label: { Label("Share", systemImage: "square.and.arrow.up") }
         }
     }
 }
@@ -2154,6 +2160,9 @@ private struct ModulaBrowserHistoryView: View {
 struct ModulaRichLinkCard: View {
     let url: URL
     var compact = false
+    /// A link inside a post inherits that post's audience.
+    var shareGate: ShareGate = .established
+    @State private var shareItem: ShareSheetItem?
     @State private var preview: ModulaLinkPreviewData?
     @State private var loaded = false
     @Environment(AppEnvironment.self) private var app
@@ -2162,6 +2171,12 @@ struct ModulaRichLinkCard: View {
 
     /// In a chat the preview card goes straight to the browser (with the chat context);
     /// elsewhere it follows the surrounding openURL (post source etc.).
+    private func explainGate() {
+        if case .post(let id) = shareGate {
+            shareItem = ShareSheetItem(.post(id: id, authorName: nil, excerpt: nil, hasMedia: false))
+        }
+    }
+
     private func openCard() {
         if let chatContext { ModulaLinkRouter.open(url, source: nil, chat: chatContext) } else { openURL(url) }
     }
@@ -2175,8 +2190,16 @@ struct ModulaRichLinkCard: View {
                     .contextMenu {
                         Button { openCard() } label: { Label("Open", systemImage: "arrow.up.forward.app") }
                         Button { UIApplication.shared.open(url) } label: { Label("Open in Safari", systemImage: "safari") }
-                        Button { UIPasteboard.general.url = url } label: { Label("Copy link", systemImage: "link") }
-                        ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
+                        Button {
+                            PostSharing.run(shareGate, app: app, otherwise: { _ in explainGate() }) {
+                                UIPasteboard.general.url = url
+                            }
+                        } label: { Label("Copy link", systemImage: "link") }
+                        Button {
+                            PostSharing.run(shareGate, app: app, otherwise: { _ in explainGate() }) {
+                                shareItem = ShareSheetItem(.webLink(url, title: preview.title, imageURL: preview.imageURL))
+                            }
+                        } label: { Label("Share", systemImage: "square.and.arrow.up") }
                     } preview: {
                         ModulaLinkPeek(preview: preview)
                     }
@@ -2186,6 +2209,7 @@ struct ModulaRichLinkCard: View {
                     .accessibilityIdentifier("link.card")
             }
         }
+        .modulaShareSheet(item: $shareItem)
         .task(id: url) {
             // Speed: a link on screen spins up the web processes so the tap opens instantly.
             if ModulaPreferences.openLinksInApp { ModulaBrowserWarmup.warm() }

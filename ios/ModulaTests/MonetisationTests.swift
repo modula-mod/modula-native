@@ -30,8 +30,9 @@ final class MonetisationTests: XCTestCase {
         )
         XCTAssertTrue(status.creatorEnabled)
         XCTAssertEqual(status.tiers.count, 2)
-        XCTAssertEqual(status.tiers.first?.formattedPrice, SettingsMoney.format(minor: 299, currency: "USD", locale: Locale(identifier: "en_GB")))
-        XCTAssertEqual(status.balances.first?.formattedAmount, SettingsMoney.format(minor: 12345, currency: "USD", locale: Locale(identifier: "en_GB")))
+        XCTAssertEqual(status.tiers.first?.formattedPrice, SettingsMoney.format(minor: 299, currency: "USD"))
+        XCTAssertEqual(SettingsMoney.format(minor: 299, currency: "USD", locale: Locale(identifier: "en_GB")), "US$2.99")
+        XCTAssertEqual(status.balances.first?.formattedAmount, SettingsMoney.format(minor: 12345, currency: "USD"))
         XCTAssertNil(status.publishableKey, "The server does not send a publishable key yet")
     }
 
@@ -69,7 +70,7 @@ final class MonetisationTests: XCTestCase {
         )
         XCTAssertEqual(response.gifts.count, 2)
         XCTAssertEqual(response.gifts[0].id, "g-rose", "The gift id is the server giftId")
-        XCTAssertEqual(response.gifts[0].formattedPrice, SettingsMoney.format(minor: 100, currency: "USD", locale: Locale(identifier: "en_GB")))
+        XCTAssertEqual(response.gifts[0].formattedPrice, SettingsMoney.format(minor: 100, currency: "USD"))
     }
 
     // MARK: ClientSecret confirmation rule

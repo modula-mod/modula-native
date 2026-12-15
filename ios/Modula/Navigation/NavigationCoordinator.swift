@@ -34,11 +34,21 @@ final class NavigationCoordinator {
     /// Where the open composer was launched from. `.reels` = Reels → Create: the composer posts
     /// publicly (GET /v1/reels lists public posts with a ready video) and routes back to Reels.
     var composeOrigin: ComposeOrigin?
+    /// The downloaded panel up as a full-body panel, if any. Panels are
+    /// never sheets, pushes or the immersive module host (doctrine,
+    /// 2026-12-06/13): RootView slides this up over the shell and close
+    /// takes it down first.
+    var downloadedPanelID: String?
     var banner: ModulaBanner?
     /// Gesture Navigation System: the one owner of Sidebar / Profile sheet / Modules Dock.
     let spatial = SpatialNavigationCoordinator()
     /// Tests pin this; otherwise follows `SpatialNavigationFeature` (on by default; dev toggle turns it off).
     @ObservationIgnored var spatialEnabledOverride: Bool?
+    /// Who "my identity" is right now, injected by AppEnvironment from
+    /// the acting-as store: the acting identity while acting, the
+    /// primary otherwise. Nil only in tests that never inject it.
+    @ObservationIgnored var currentIdentityTarget: (@MainActor () -> SpatialProfileTarget)?
+    var identityPanelTarget: SpatialProfileTarget { currentIdentityTarget?() ?? .me }
     var spatialEnabled: Bool { spatialEnabledOverride ?? SpatialNavigationFeature.enabled() }
     /// Leading global sidebar. Not a sixth tab and not Edge Picker. Backed by `spatial`, so
     /// opening it closes the profile sheet or dock (one primary sheet at a time).
@@ -103,7 +113,7 @@ final class NavigationCoordinator {
         }
         // Profile is a sheet from the right, not a tab root swap, when spatial navigation is on.
         if tab == .profile, spatialEnabled {
-            spatial.openProfile(.me)
+            spatial.openProfile(identityPanelTarget)
             return
         }
         // Not in the bar (Custom navigation): show its screen on the current tab instead.
@@ -270,7 +280,17 @@ final class NavigationCoordinator {
         }
         appendDeduplicatingSearch(route)
     }
+    /// Opens an installed downloaded panel full-body. Any layer or sheet
+    /// that was up (the Modules dock it was chosen from) goes away first,
+    /// so nothing stands behind the panel.
+    func openDownloadedPanel(_ id: String) {
+        spatial.close()
+        presented = nil
+        downloadedPanelID = id
+    }
+
     func close() {
+        if downloadedPanelID != nil { downloadedPanelID = nil; return }
         // Topmost first, the shape `SpatialNavigationCoordinator.back()`
         // already had: closing while a layer is up closes that layer
         // (or pops inside it), never a screen the person cannot see.
@@ -818,12 +838,15 @@ enum ShellTabBarMetrics {
 }
 
 /// One source of truth for content clearance around persistent shell chrome.
-/// RootView reserves `reservedBottomHeight` as real layout -- bottom
-/// padding on the TabView itself, so the tabs end where the resting bar
-/// begins. A `safeAreaInset` outside the TabView and scroll content
-/// margins were both tried and both left scroll views running full-bleed
-/// underneath the capsules (2026-12-11 and 2026-12-12 phone videos);
-/// screens add only the optical clearance, never the bar again.
+/// RootView applies `scrollBottomContentMargin` as bottom scroll content
+/// margins inside each tab stack: scroll views run full-bleed underneath
+/// the floating capsules (Andrei, 2026-12-13 -- no opaque background
+/// behind the tab bar) and only the END of each scroll is padded, so the
+/// last content rests clear of the glass. Padding the TabView itself was
+/// tried (309497e4) and clipped content where the chrome begins, leaving
+/// the root canvas as a solid slab behind the bar; a `safeAreaInset`
+/// outside the TabView does not propagate into the tabs' scroll views.
+/// Screens add only the optical clearance, never the bar again.
 struct ShellChromeMetrics: Equatable, Sendable {
     let bottomBarHeight: CGFloat
     let accessoryHeight: CGFloat
@@ -836,12 +859,21 @@ struct ShellChromeMetrics: Equatable, Sendable {
     /// this one; it does not grow when the pill appears.
     var occupiedBottomHeight: CGFloat { bottomBarHeight + accessoryHeight }
     /// Everything the resting chrome draws, pill included: what RootView
-    /// reserves below the tabs, and what anything floating over the shell
-    /// (the video tile, the right-edge strip) has to clear.
+    /// reserves as scroll content margin, and what anything floating
+    /// over the shell (the video tile, the right-edge strip) has to clear.
     var reservedBottomHeight: CGFloat { occupiedBottomHeight + actingAsPillHeight }
+    /// The bottom scroll content margin RootView applies inside each tab
+    /// stack. Visible chrome reserves its full resting height (pill
+    /// included) as empty scroll space only -- the scroll viewport is
+    /// never shrunk, so no canvas slab can appear behind the glass.
+    /// Hidden chrome (focused route, keyboard) reserves nothing.
+    func scrollBottomContentMargin(chromeVisible: Bool) -> CGFloat {
+        chromeVisible ? reservedBottomHeight : 0
+    }
     var contentBottomInset: CGFloat {
-        // RootView reserves the whole occupied region, so a screen adding
-        // the accessory height again would double-count it.
+        // RootView reserves the whole occupied region as scroll content
+        // margin, so a screen adding the accessory height again would
+        // double-count it.
         containerReservesOccupiedRegion ? opticalClearance : occupiedBottomHeight + opticalClearance
     }
 

@@ -63,6 +63,8 @@ struct MolibooComposerCard: Identifiable, Hashable, Sendable {
     let excerpt: String?
     let handle: String?
     let link: URL
+    /// Post cards only: re-checked against the server before inserting.
+    var postID: String? = nil
 
     /// Provenance, in the words the contract can prove. Search carries no
     /// sponsored or promoted field and no rating or price, so no card
@@ -115,7 +117,7 @@ enum MolibooComposerCards {
                     id: "post:\(hit.id)", kind: .post,
                     title: hit.handle.map { "Post by @\($0)" } ?? "Modula post",
                     excerpt: hit.excerpt, handle: hit.handle,
-                    link: ModulaShareLink.post(hit.id))
+                    link: ModulaShareLink.post(hit.id), postID: hit.id)
             case "module", "module-release":
                 // Fail closed: a release hit's own id is the release id,
                 // so without the decoder's real moduleID there is no
@@ -167,6 +169,7 @@ struct MolibooComposerSheet: View {
     @State private var molibooName: String?
     @State private var searchTask: Task<Void, Never>?
     @FocusState private var fieldFocused: Bool
+    @State private var shareItem: ShareSheetItem?
 
     private var visibleCards: [MolibooComposerCard] {
         cards.filter { !dismissedIDs.contains($0.id) }
@@ -190,6 +193,7 @@ struct MolibooComposerSheet: View {
             .padding(.vertical, ModulaSpacing.md)
         }
         .scrollDismissesKeyboard(.interactively)
+        .modulaShareSheet(item: $shareItem)
         .accessibilityIdentifier("messages.composer.moliboo.sheet")
         .task {
             fieldFocused = true
@@ -342,9 +346,22 @@ struct MolibooComposerSheet: View {
                     .accessibilityLabel("Source: \(card.provenance)")
                 Spacer(minLength: ModulaSpacing.sm)
                 Button("Insert") {
-                    onInsert(card.insertedText)
-                    HapticEngine.shared.play(.confirmation)
-                    dismiss()
+                    // A post link only enters a draft once the server copy
+                    // is established public; search visibility is not an
+                    // audience.
+                    if let postID = card.postID {
+                        PostSharing.ifPublic(postID: postID, app: app, otherwise: { _ in
+                            shareItem = ShareSheetItem(.post(id: postID, authorName: nil, excerpt: nil, hasMedia: false))
+                        }) { _ in
+                            onInsert(card.insertedText)
+                            HapticEngine.shared.play(.confirmation)
+                            dismiss()
+                        }
+                    } else {
+                        onInsert(card.insertedText)
+                        HapticEngine.shared.play(.confirmation)
+                        dismiss()
+                    }
                 }
                 .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 16)

@@ -9,10 +9,6 @@ import VisionKit
 /// Profile share: the universal Modula share sheet with the profile's own code card.
 struct ProfileShareSheet: View {
     let profile: ModulaProfile
-    var onCopy: () -> Void
-    var onShare: () -> Void
-    var onShowCode: () -> Void
-    var onDismiss: () -> Void
 
     var body: some View {
         ModulaShareSheet(
@@ -46,7 +42,7 @@ struct ModulaCodeSubject: Equatable {
     var initials: String
     var isVerified = false
     var verification = VerificationBadge.unverified
-    var kind: String = "Profile"
+    var kind: String = "Identity"
 
     /// The badge to render. The server's `verification` object wins; a legacy
     /// `isVerified: true` subject falls back to the standard blue seal.
@@ -78,7 +74,7 @@ struct ModulaCodeSubject: Equatable {
         return copy
     }
 
-    init(title: String, subtitle: String?, url: URL, avatarURL: URL? = nil, initials: String, isVerified: Bool = false, verification: VerificationBadge = .unverified, kind: String = "Profile") {
+    init(title: String, subtitle: String?, url: URL, avatarURL: URL? = nil, initials: String, isVerified: Bool = false, verification: VerificationBadge = .unverified, kind: String = "Identity") {
         self.title = title
         self.subtitle = subtitle
         self.url = url
@@ -143,6 +139,8 @@ struct ModulaCodeSubject: Equatable {
             kind = "Module"; subtitle = publisher
         case .link(let url, _):
             kind = "Link"; subtitle = url.host
+        case .content(let content):
+            kind = content.kind.title; subtitle = content.subtitle; avatar = content.imageURL
         }
         let title = payload.title
         self.init(

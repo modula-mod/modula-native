@@ -2,6 +2,26 @@ import Foundation
 import Observation
 import UIKit
 
+/// When a modules shelf has honestly failed. The repository only
+/// resolves featured ids against the catalogue it was handed, so it
+/// cannot throw: a catalogue that failed to load resolved to an
+/// empty list and rendered the empty state, and the shelf's error
+/// and retry were unreachable (independent review of #762). The
+/// catalogue's own failure is the real source, threaded in by the
+/// caller. No featured ids is a real empty whatever the catalogue
+/// did, and ids a loaded catalogue no longer carries (unpublished,
+/// removed) are an empty shelf, not a retryable failure. Some ids
+/// resolving from an offline catalogue stands as loaded; there is
+/// no partial modules surface to name it on.
+enum ProfileModulesLoadPolicy {
+    static func failure(featuredIDs: [String], resolvedCount: Int,
+                        catalogueError: String?) -> String? {
+        guard !featuredIDs.isEmpty, resolvedCount == 0,
+              let catalogueError, !catalogueError.isEmpty else { return nil }
+        return "Unable to load modules."
+    }
+}
+
 @MainActor @Observable
 final class ProfileStore {
     private let repository: GreenfieldProfileRepository
@@ -62,19 +82,22 @@ final class ProfileStore {
         _ identity: ProfileIdentity,
         handleHint: String?,
         accountHandle: String?,
-        catalogue: [CatalogueProduct]
+        catalogue: [CatalogueProduct],
+        catalogueError: String? = nil
     ) async {
         let key = sessionKey(identity, handleHint: handleHint ?? accountHandle)
+        let epoch = accountEpoch
         var state = sessions[key] ?? ProfileSessionState()
         if let cached = await repository.cachedProfile(key: cacheLookupKey(identity, handleHint: handleHint ?? accountHandle)) {
+            guard epoch == accountEpoch else { return }
             state.profile = cached
             state.loadState = .loaded
             sessions[key] = state
-            await refresh(identity, handleHint: handleHint, accountHandle: accountHandle, catalogue: catalogue, background: true)
+            await refresh(identity, handleHint: handleHint, accountHandle: accountHandle, catalogue: catalogue, catalogueError: catalogueError, background: true)
             return
         }
         guard state.loadState == .idle || state.profile == nil else { return }
-        await refresh(identity, handleHint: handleHint, accountHandle: accountHandle, catalogue: catalogue, background: false)
+        await refresh(identity, handleHint: handleHint, accountHandle: accountHandle, catalogue: catalogue, catalogueError: catalogueError, background: false)
     }
 
     /// Refreshes the profile. Returns true when the first posts page was fetched
@@ -86,9 +109,15 @@ final class ProfileStore {
         handleHint: String?,
         accountHandle: String?,
         catalogue: [CatalogueProduct],
+        catalogueError: String? = nil,
         background: Bool = false
     ) async -> Bool {
         let key = sessionKey(identity, handleHint: handleHint ?? accountHandle)
+        // Sessions are keyed by identity, so an acting switch can never
+        // land one identity's load in another's session; the epoch is
+        // the account fence on top of it (the next account recreates
+        // the same keys, so a load still out must not write into them).
+        let epoch = accountEpoch
         var state = sessions[key] ?? ProfileSessionState()
         let hasContent = state.profile != nil
         if !background {
@@ -99,6 +128,7 @@ final class ProfileStore {
         do {
             let resolvedHint = handleHint ?? accountHandle
             let profile = try await repository.profile(identity, handleHint: identity == .me ? accountHandle : resolvedHint)
+            guard epoch == accountEpoch else { return false }
             state.profile = profile
             state.loadState = .loaded
             state.lastError = nil
@@ -117,6 +147,7 @@ final class ProfileStore {
                 let postsStarted = Date()
                 do {
                     let page = try await repository.posts(identity, handle: profile.handle, cursor: nil)
+                    guard epoch == accountEpoch else { return false }
                     let postsElapsedMs = Int(Date().timeIntervalSince(postsStarted) * 1_000)
                     ModulaLog.network.notice(
                         "profile posts \(profile.handle, privacy: .public) → \(page.items.count, privacy: .public) items \(postsElapsedMs, privacy: .public)ms"
@@ -148,7 +179,7 @@ final class ProfileStore {
                     ModulaLog.network.error(
                         "profile posts \(profile.handle, privacy: .public) failed \(cancelled ? "cancelled" : "error", privacy: .public) \(postsElapsedMs, privacy: .public)ms \(detail, privacy: .public)"
                     )
-                    if !cancelled, state.posts.items.isEmpty {
+                    if epoch == accountEpoch, !cancelled, state.posts.items.isEmpty {
                         var posts = state.posts
                         posts.loadState = .failed("Unable to load posts.")
                         posts.lastError = "Unable to load posts."
@@ -158,21 +189,24 @@ final class ProfileStore {
                 }
             }
             let modules = await modulesFetch
-            state.modules.items = modules.items
-            state.modules.loadState = .loaded
+            guard epoch == accountEpoch else { return false }
+            applyModules(modules.items, featuredIDs: featuredIDs,
+                         catalogueError: catalogueError, to: &state)
             sessions[key] = state
             return postsPageApplied
         } catch ProfileRepositoryError.notFound {
+            guard epoch == accountEpoch else { return false }
             if hasContent {
                 state.loadState = .loaded
                 sessions[key] = state
-                actionError = "Profile could not be refreshed."
+                actionError = "Identity could not be refreshed."
             } else {
                 state.loadState = .notFound
                 state.profile = nil
                 sessions[key] = state
             }
         } catch let api as APIError {
+            guard epoch == accountEpoch else { return false }
             if case .rejected(_, let code) = api, code == "NOT_FOUND" || code == "FORBIDDEN" {
                 state.loadState = hasContent ? .loaded : .unavailable
                 if !hasContent { state.profile = nil }
@@ -192,13 +226,14 @@ final class ProfileStore {
             }
         } catch {
             // Pull-to-refresh used to cancel its own request (the refresh task is torn down
-            // when the view re-renders), which surfaced as a bogus "Unable to load profile."
+            // when the view re-renders), which surfaced as a bogus "Unable to load identity."
             // Cancellation and transient failures over cached content are silent.
+            guard epoch == accountEpoch else { return false }
             let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
             #if DEBUG
             print("[Profile] refresh failed (\(cancelled ? "cancelled" : "error")): \(error)")
             #endif
-            let message = "Unable to load profile."
+            let message = "Unable to load identity."
             if hasContent || cancelled {
                 state.loadState = hasContent ? .loaded : .idle
                 sessions[key] = state
@@ -290,17 +325,38 @@ final class ProfileStore {
         _ identity: ProfileIdentity,
         handle: String,
         featuredIDs: [String],
-        catalogue: [CatalogueProduct]
+        catalogue: [CatalogueProduct],
+        catalogueError: String? = nil
     ) async {
         let key = sessionKey(identity, handleHint: handle)
+        let epoch = accountEpoch
         var state = sessions[key] ?? ProfileSessionState()
+        // A failed shelf has no items, so the retry re-runs here
+        // after the caller has reloaded the catalogue itself.
         guard state.modules.loadState == .idle || state.modules.items.isEmpty else { return }
         state.modules.loadState = .loading
         sessions[key] = state
         let page = await repository.modules(featuredIDs: featuredIDs, catalogue: catalogue)
-        state.modules.items = page.items
-        state.modules.loadState = .loaded
+        guard epoch == accountEpoch else { return }
+        state = sessions[key] ?? state
+        applyModules(page.items, featuredIDs: featuredIDs,
+                     catalogueError: catalogueError, to: &state)
         sessions[key] = state
+    }
+
+    private func applyModules(_ items: [CatalogueProduct], featuredIDs: [String],
+                              catalogueError: String?,
+                              to state: inout ProfileSessionState) {
+        state.modules.items = items
+        if let failure = ProfileModulesLoadPolicy.failure(
+            featuredIDs: featuredIDs, resolvedCount: items.count,
+            catalogueError: catalogueError) {
+            state.modules.loadState = .failed(failure)
+            state.modules.lastError = failure
+        } else {
+            state.modules.loadState = .loaded
+            state.modules.lastError = nil
+        }
     }
 
     func loadFollowersIfNeeded(_ identity: ProfileIdentity, handle: String) async {
@@ -425,7 +481,7 @@ final class ProfileStore {
             sessions[key] = state
             HapticEngine.shared.play(.mediumImpact)
         } catch {
-            actionError = "Could not block this profile."
+            actionError = "Could not block this identity."
             HapticEngine.shared.play(.failure)
         }
     }
@@ -437,7 +493,7 @@ final class ProfileStore {
             try await repository.mute(profileID: profile.id)
             HapticEngine.shared.play(.mediumImpact)
         } catch {
-            actionError = "Could not mute this profile."
+            actionError = "Could not mute this identity."
             HapticEngine.shared.play(.failure)
         }
     }
@@ -451,7 +507,7 @@ final class ProfileStore {
             HapticEngine.shared.play(.mediumImpact)
             return true
         } catch {
-            actionError = "Could not mute this profile."
+            actionError = "Could not mute this identity."
             HapticEngine.shared.play(.failure)
             return false
         }
@@ -478,7 +534,7 @@ final class ProfileStore {
             HapticEngine.shared.play(.mediumImpact)
             return true
         } catch {
-            actionError = "Could not block this profile."
+            actionError = "Could not block this identity."
             HapticEngine.shared.play(.failure)
             return false
         }
@@ -512,30 +568,61 @@ final class ProfileStore {
     }
 
     func beginEditing(from profile: ModulaProfile) {
-        // Keep an in-progress edit of the same profile (e.g. returning from the frames sheet).
-        if let current = editing.draft, editing.status == .dirty, current.expectedVersion == profile.version {
+        // Keep an in-progress edit of the SAME identity (e.g. returning
+        // from the frames sheet). Version alone was never identity: two
+        // accounts can share a version, and a draft must never cross.
+        if editing.profileID == profile.id, editing.draft != nil,
+           editing.status == .dirty || editing.status == .failed {
             return
         }
         var draft = ProfileEditDraft.from(profile)
         var status: ProfileEditingState.Status = .idle
-        // Restore an autosaved draft for this profile version (survives relaunch).
+        var recoveryNotice: String?
+        // Restore an autosaved draft for this identity (survives relaunch),
+        // whatever version it was written against. Gating on an exact
+        // version match silently dropped it whenever the identity had
+        // moved since -- or the first profile this task saw carried a
+        // different version -- and the clean editor that replaced it
+        // cleared the autosave for good on Cancel. The draft started from
+        // the current profile, so expectedVersion is already the current
+        // one; the saved version must never overwrite it. A mismatched
+        // restore can differ from current in fields changed elsewhere,
+        // which is exactly why it comes back dirty, with a notice and the
+        // changed-field chips, and is never saved without an explicit Save.
         if let data = UserDefaults.standard.data(forKey: Self.draftKey(profile)),
-           let saved = try? JSONDecoder().decode(AutosavedDraft.self, from: data),
-           saved.version == profile.version {
+           let saved = try? JSONDecoder().decode(AutosavedDraft.self, from: data) {
             draft.displayName = saved.displayName
             draft.bio = saved.bio
-            draft.headline = saved.headline
-            if draft != .from(profile) { status = .dirty }
+            draft.pronouns = saved.pronouns ?? draft.pronouns
+            draft.location = saved.location ?? draft.location
+            draft.website = saved.website ?? draft.website
+            if let visibility = saved.visibility {
+                draft.visibility = ProfileVisibility(parsing: visibility)
+            }
+            if draft != .from(profile) {
+                status = .dirty
+                if saved.version != profile.version {
+                    recoveryNotice = "Recovered unsaved changes. Your identity changed since you wrote them, so check them before saving."
+                }
+            }
         }
         editingKey = Self.draftKey(profile)
-        editing = ProfileEditingState(draft: draft, status: status)
+        editing = ProfileEditingState(
+            draft: draft, original: .from(profile), profileID: profile.id,
+            status: status, recoveryNotice: recoveryNotice
+        )
     }
 
     private struct AutosavedDraft: Codable {
         var version: Int?
         var displayName: String
         var bio: String
-        var headline: String
+        // Optional so a draft autosaved by an older build still decodes.
+        var headline: String?
+        var pronouns: String?
+        var location: String?
+        var website: String?
+        var visibility: String?
     }
 
     private var editingKey: String?
@@ -546,7 +633,19 @@ final class ProfileStore {
 
     private func autosaveDraft() {
         guard let key = editingKey, let draft = editing.draft else { return }
-        let saved = AutosavedDraft(version: draft.expectedVersion, displayName: draft.displayName, bio: draft.bio, headline: draft.headline)
+        // A clean draft is not an autosave. Keeping one -- after a
+        // successful save rebased through applyOwn, or after putting
+        // every field back -- would let a later change made elsewhere
+        // resurrect it as recovered unsaved work that never existed.
+        if draft == editing.original {
+            UserDefaults.standard.removeObject(forKey: key)
+            return
+        }
+        let saved = AutosavedDraft(
+            version: draft.expectedVersion, displayName: draft.displayName, bio: draft.bio,
+            headline: nil, pronouns: draft.pronouns, location: draft.location,
+            website: draft.website, visibility: draft.visibility.rawValue
+        )
         if let data = try? JSONEncoder().encode(saved) {
             UserDefaults.standard.set(data, forKey: key)
         }
@@ -564,30 +663,41 @@ final class ProfileStore {
         if draft != previous, editing.status != .saving {
             editing.status = .dirty
             editing.error = nil
+            // recoveryNotice deliberately stays: editing one recovered
+            // field does not mean the rest have been checked.
             autosaveDraft()
         }
     }
 
     func discardEditing() {
         clearAutosavedDraft()
+        editingKey = nil
         editing = ProfileEditingState()
     }
 
     func saveEdits() async -> Bool {
-        guard var draft = editing.draft else { return false }
+        guard editing.status != .saving, var draft = editing.draft else { return false }
         editing.status = .saving
         editing.error = nil
         draft.displayName = draft.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !draft.displayName.isEmpty else {
             editing.status = .failed
-            editing.error = "Display name is required."
+            editing.error = "Your name is required."
+            return false
+        }
+        guard draft.website == editing.original?.website || ProfileWebsiteRule.isValid(draft.website) else {
+            editing.status = .failed
+            editing.error = "That website doesn’t look like a web address."
             return false
         }
         do {
-            let profile = try await repository.updateMe(draft)
+            let profile = try await repository.updateMe(draft, original: editing.original)
             editing.status = .saved
+            editing.recoveryNotice = nil
             clearAutosavedDraft()
             editing.draft = .from(profile)
+            editing.original = .from(profile)
+            editing.profileID = profile.id
             applyOwn(profile)
             HapticEngine.shared.play(.saveComplete)
             return true
@@ -598,7 +708,7 @@ final class ProfileStore {
             return false
         } catch {
             editing.status = .failed
-            editing.error = "Could not save profile."
+            editing.error = "Could not save identity."
             HapticEngine.shared.play(.failure)
             return false
         }
@@ -623,7 +733,7 @@ final class ProfileStore {
             }
             var draft = ProfileEditDraft.from(base)
             draft.displayName = trimmed
-            let profile = try await repository.updateMe(draft)
+            let profile = try await repository.updateMe(draft, original: .from(base))
             applyOwn(profile)
             return nil
         } catch let api as APIError {
@@ -648,6 +758,11 @@ final class ProfileStore {
         sessions = [:]
         actionError = nil
         visitorPreviewActive = false
+        // An unsaved identity draft belongs to the account that wrote it.
+        editing = ProfileEditingState()
+        editingKey = nil
+        let repository = self.repository
+        Task { await repository.clearCaches() }
     }
 
     func clearActionError() { actionError = nil }
@@ -706,7 +821,14 @@ final class ProfileStore {
     private func applyOwn(_ profile: ModulaProfile) {
         // Media mutations increment the same profile version as text edits.
         // Keep unsaved fields, but rebase their optimistic concurrency token.
-        editing.draft?.expectedVersion = profile.version
+        if editing.profileID == profile.id {
+            editing.draft?.expectedVersion = profile.version
+            editing.original?.expectedVersion = profile.version
+            // The stored autosave must carry the rebased version too, or
+            // genuine unsaved text comes back after a relaunch with a
+            // recovery warning it never earned.
+            if editing.draft != nil { autosaveDraft() }
+        }
         let key = sessionKey(.me, handleHint: profile.handle)
         var state = sessions[key] ?? ProfileSessionState()
         state.profile = profile
@@ -847,7 +969,9 @@ final class ProfileStore {
         }
     }
 
-    private func sessionKey(_ identity: ProfileIdentity, handleHint: String?) -> String {
+    /// Internal so tests can pin the identity fence: the primary and
+    /// every other identity are different sessions, always.
+    func sessionKey(_ identity: ProfileIdentity, handleHint: String?) -> String {
         switch identity {
         case .me: "me"
         case .handle(let handle): handle.lowercased()
@@ -881,9 +1005,15 @@ final class ProfileStore {
     func ingestPublished(_ post: SocialPost) {
         posts?.upsert(post)
         for (key, var state) in sessions {
-            let matchesAuthor = state.profile?.id == post.author?.id
-                || state.profile?.handle.lowercased() == post.author?.handle.lowercased()
-            guard key == "me" || matchesAuthor else { continue }
+            // The author's own session only: this used to insert every
+            // published post into "me" as well, so a post made while
+            // acting as a company identity appeared on the main
+            // account's identity too.
+            guard let profile = state.profile, let author = post.author else { continue }
+            let matchesAuthor = profile.id == author.id
+                || (!profile.handle.isEmpty
+                    && profile.handle.caseInsensitiveCompare(author.handle) == .orderedSame)
+            guard matchesAuthor else { continue }
             if !state.posts.items.contains(where: { $0.id == post.id }) {
                 state.posts.items.insert(post, at: 0)
             }
@@ -900,8 +1030,16 @@ final class ProfileStore {
 
 struct ProfileEditingState: Equatable {
     var draft: ProfileEditDraft?
+    /// The identity as the server last gave it: dirty, revert and the
+    /// save payload all compare against this, never a sticky status.
+    var original: ProfileEditDraft?
+    var profileID: String?
     var status: Status = .idle
     var error: String?
+    /// Set when an autosave written against an older identity version is
+    /// recovered with real differences. Survives edits; cleared by a
+    /// successful save or by discarding the whole editing state.
+    var recoveryNotice: String?
 
     enum Status: Equatable {
         case idle, dirty, saving, saved, failed

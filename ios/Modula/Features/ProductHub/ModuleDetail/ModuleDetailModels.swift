@@ -99,6 +99,9 @@ enum ModulePrimaryAction: Equatable, Sendable {
     case unavailable
     case incompatible
     case comingSoon
+    /// A real record that cannot be had: revoked, quarantined or
+    /// unverified. Never dressed as Coming Soon.
+    case notAvailable
 
     var title: String {
         switch self {
@@ -112,6 +115,7 @@ enum ModulePrimaryAction: Equatable, Sendable {
         case .unavailable: "Not on iOS yet"
         case .incompatible: "Incompatible"
         case .comingSoon: "Coming Soon"
+        case .notAvailable: "Not Available"
         }
     }
 
@@ -159,6 +163,61 @@ enum ModuleVersion {
     }
 }
 
+/// What this build can actually run, stated as a runtime capability —
+/// never as a list of bundled module ids (Andrei, 2026-12-12). A properly
+/// published Forge module used to read "Not on iOS yet" simply because no
+/// bundled manifest carried its id, while the install flow already held
+/// the real verifier: the signed package plan is dispatched through
+/// PackageMediaCompatibility, every required capability must be
+/// host-supported, and bytes are digest-checked before activation
+/// (ProductHubStore.validateSupportedPackagePlan). This gate therefore
+/// answers only what the catalogue row itself proves:
+/// - the product is for iOS, when it declares platforms at all;
+/// - its kind has a package shape this host dispatches (module content,
+///   panel content, theme, Gubic game + runtime), or code for it
+///   genuinely ships in the app. Panel and theme joined only with their
+///   complete verifiers, lifecycle and surfaces, never before.
+/// Anything else stays fail-closed, and a module whose signed plan this
+/// build cannot verify is refused at review with the real reason — the
+/// button never guesses from an id.
+enum ModuleHostRuntime {
+    /// Kinds with a complete native package verifier in this build.
+    static let packagedKinds: Set<String> = ["module", "game", "panel", "theme"]
+
+    static func canRun(_ product: CatalogueProduct, hasBundledCode: Bool) -> Bool {
+        let platforms = product.platforms.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        if !platforms.isEmpty, !platforms.contains("ios") { return false }
+        if packagedKinds.contains(ProductHubKinds.normalize(product.productKind)) { return true }
+        return hasBundledCode
+    }
+}
+
+/// What the install review must say plainly for panel and theme plans,
+/// beyond the permission list (#717 N7). A utility's private state is
+/// real storage even though declaring the capability is its grant, and
+/// a theme requests nothing and never applies itself.
+enum PackageReviewNotices {
+    static let utilityCapabilities: Set<String> = [
+        "ui.utilityTimer@1", "ui.utilityCalculator@1", "ui.utilityConverter@1",
+    ]
+
+    static func notices(productKind: String?, requiredCapabilities: [String]) -> [String] {
+        switch productKind {
+        case "theme":
+            return ["This theme requests nothing: no permissions, no data, no network. "
+                + "Installing it changes nothing you see — you choose it in Appearance, "
+                + "and an update waits until you choose it too."]
+        case "panel" where !utilityCapabilities.isDisjoint(with: requiredCapabilities):
+            return ["This panel keeps its own small private state on this iPhone "
+                + "(for example a timer, calculator history or converter amount), "
+                + "only for your account. It is deleted with the panel or the account. "
+                + "Declaring the utility is the grant; it reaches no network or other module."]
+        default:
+            return []
+        }
+    }
+}
+
 struct ModuleDetailPresentation: Equatable {
     var product: CatalogueProduct
     var installation: ModuleInstallation?
@@ -167,13 +226,12 @@ struct ModuleDetailPresentation: Equatable {
     var bundled: Bool
     var bundledVersion: String?
     var signedIn: Bool = true
-    /// Declarative Product UI packages the host can run without bundled React Native code.
-    var declarativeHost: Bool = false
 
     var installed: Bool { installation?.isPresent == true }
 
-    /// The store button. Install state comes from the server; "bundled" only means the
-    /// app can run it — a bundled module still has to be installed for the account,
+    /// The store button. Install state comes from the server; whether this
+    /// build can run the product is ModuleHostRuntime, not a bundled-id
+    /// list. A bundled module still has to be installed for the account,
     /// because its records are scoped to the installation.
     var primaryAction: ModulePrimaryAction {
         switch operation {
@@ -191,21 +249,26 @@ struct ModuleDetailPresentation: Equatable {
                 default: return .installing
                 }
             }
-            guard bundled || declarativeHost else { return .unavailable }
+            guard ModuleHostRuntime.canRun(product, hasBundledCode: bundled) else { return .unavailable }
             if updateAvailable { return .update }
             return .open
         }
+        if product.latestRevoked || product.latestQuarantined { return .notAvailable }
         if status.contains("incompatible") { return .incompatible }
-        if status.contains("coming") || !product.installable { return .comingSoon }
-        guard bundled || declarativeHost else { return .unavailable }
+        if status.contains("coming") || product.status.lowercased() == "planned" { return .comingSoon }
+        if !product.downloadable { return .notAvailable }
+        guard ModuleHostRuntime.canRun(product, hasBundledCode: bundled) else { return .unavailable }
         return signedIn ? .install : .signIn
     }
 
-    /// An update is offered when the registry has a newer release than the account's
-    /// installation. Host compatibility is the registry's decision (`ModulaHost.version`),
-    /// not a comparison with the bundled module code's version label.
+    /// An update is offered when the registry has a newer, downloadable
+    /// release than the account's installation: a revoked, quarantined or
+    /// unverified latest is never an Update button. Host compatibility is
+    /// the registry's decision (`ModulaHost.version`), not a comparison
+    /// with the bundled module code's version label.
     var updateAvailable: Bool {
-        guard let current = installation?.version, let latest = product.latestVersion else { return false }
+        guard product.downloadable,
+              let current = installation?.version, let latest = product.latestVersion else { return false }
         return ModuleVersion.isOlder(current, than: latest)
     }
 
@@ -215,7 +278,7 @@ struct ModuleDetailPresentation: Equatable {
         var values: [String] = []
         if !product.productKind.isEmpty { values.append(product.productKind.capitalized) }
         values.append(contentsOf: product.platforms.map { $0.uppercased() == "IOS" ? "iOS" : $0.capitalized })
-        if product.installable { values.append("Installable") }
+        if product.downloadable, ModuleHostRuntime.canRun(product, hasBundledCode: bundled) { values.append("Installable") }
         return values
     }
 }

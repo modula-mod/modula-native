@@ -1,5 +1,7 @@
+import AVFoundation
 import Foundation
 import Observation
+import UniformTypeIdentifiers
 import SwiftUI
 
 /// Audit I02: one chat send, detached from the composer the moment it is
@@ -171,6 +173,27 @@ final class MessagingStore {
     /// Local unmute deadlines for timed mute. The server mute flag is still boolean.
     private var muteUntil: [ConversationID: Date] = MessagingDateStore.load("messages.muteUntil.v1")
     private(set) var sendingIDs: Set<MessageID> = []
+    /// Attachments waiting in each composer (2026-12-14). In memory
+    /// plus account-scoped files, never in the draft store: a draft's
+    /// words survive relaunch, a staged photo honestly does not, and
+    /// the strip says so while it is staged.
+    private(set) var stagedChatAttachments: [ConversationID: [ChatStagedAttachment]] = [:]
+    /// Upload fraction per sending media bubble, bytes-weighted across
+    /// its files. Absent once the send settles.
+    private(set) var chatMediaProgress: [MessageID: Double] = [:]
+    /// The attempts behind sending and failed media bubbles, so cancel
+    /// reaches the upload and retry is the same logical send.
+    @ObservationIgnored private var chatMediaAttempts: [MessageID: ChatMediaAttempt] = [:]
+    @ObservationIgnored private var chatMediaTasks: [MessageID: Task<MessageID?, Never>] = [:]
+    /// Attachment downloads and decrypts in flight, so an account
+    /// change cancels them as well as refusing their landings: a tile
+    /// fetch is the previous account plaintext on its way to disk.
+    @ObservationIgnored private var chatAttachmentFetchTasks: [UUID: Task<URL, Error>] = [:]
+    /// People blocked in this session. The server is authoritative and
+    /// its 403s are mapped honestly; this only stops the composer
+    /// offering doors it already knows are shut. In memory only, so it
+    /// can never outlive the account that blocked them.
+    private(set) var blockedParticipantIDs: Set<String> = []
     /// Audit I02: the words of an edit the server did not accept, keyed by
     /// conversation and message. Held here, never written back into the
     /// live draft, so a late failure cannot replace the next message being
@@ -654,8 +677,14 @@ final class MessagingStore {
         inboxConversations(includeArchived: false, includeHidden: false)
     }
 
+    /// The Board's chats: the inbox as it is, never narrowed by whatever
+    /// is typed in the inbox search field, and never archived or hidden.
+    var boardConversations: [Conversation] {
+        inboxConversations(includeArchived: false, includeHidden: false, applyingQuery: false)
+    }
+
     /// Open inbox rows, with pinned chats first. Archived and hidden chats are listed in their own folders.
-    func inboxConversations(includeArchived: Bool, includeHidden: Bool) -> [Conversation] {
+    func inboxConversations(includeArchived: Bool, includeHidden: Bool, applyingQuery: Bool = true) -> [Conversation] {
         let pool = conversations.filter { conversation in
             (includeArchived || !isArchived(conversation.id))
             && (includeHidden || !isHidden(conversation.id))
@@ -672,7 +701,7 @@ final class MessagingStore {
         // Speed: one pass with a lookup table instead of a linear search per pin (O(n·p) → O(n)).
         let ordered = MessagingOrdering.pinnedFirst(newest, pinnedIDs: pinnedIDs)
         let query = conversationQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return ordered }
+        guard applyingQuery, !query.isEmpty else { return ordered }
         return ordered.filter { matchesInboxQuery($0, query: query) }
     }
 
@@ -748,6 +777,9 @@ final class MessagingStore {
     /// state (the live Conversation value first, then the persisted
     /// E2EEServerEncryptionStore record) OR the local enablement
     /// record says so. Plaintext is allowed only when both say off.
+    static let encryptedRouteUnavailableCopy =
+        "This chat is encrypted, but Modula can't reach the person to encrypt to right now. Nothing was sent."
+
     func isTreatedAsEncrypted(_ id: ConversationID) -> Bool {
         E2EERoutingRule.isTreatedAsEncrypted(
             serverEncryption: conversation(id: id)?.encryption ?? E2EEServerEncryptionStore.encryption(for: id),
@@ -808,7 +840,15 @@ final class MessagingStore {
         // "e2ee-") are both kept across plaintext refreshes: the server
         // page can never contain either, so without this they would
         // vanish on the next poll.
-        let locals = existing.filter { $0.id.hasPrefix("local-") || $0.id.hasPrefix("e2ee-") }
+        let confirmedClientIDs = Set(fresh.compactMap(\.clientMessageId))
+        let locals = existing.filter { message in
+            guard message.id.hasPrefix("local-") || message.id.hasPrefix("e2ee-") else { return false }
+            // The server page already carries this send (its response is
+            // still on its way back, or was lost): the confirmed copy
+            // wins and the optimistic bubble retires.
+            if let clientID = message.clientMessageId, confirmedClientIDs.contains(clientID) { return false }
+            return true
+        }
         threads[id] = olderKept + fresh + locals
         if olderKept.isEmpty {
             threadCursors[id] = page.nextCursor
@@ -860,8 +900,20 @@ final class MessagingStore {
             // Fetch the sealed blob, decrypt it on this device, and
             // hand the player a local file URL — the existing player
             // already plays file URLs without any network fetch.
-            if envelope.contentType == "message", let payload = E2EEVoicePayload.decode(from: envelope.text) {
-                input.voiceAttachment = await decryptedVoiceAttachment(payload: payload, envelopeID: envelope.envelopeID)
+            // Encrypted media (2026-12-14), checked BEFORE voice: its
+            // descriptor deliberately wears the voice marker so an old
+            // client skips the envelope instead of rendering file keys
+            // as text (see E2EEMediaPayload). Deliberately NOT fetched
+            // here either. Receive re-delivers every envelope on every
+            // pass, and a 50 MiB sealed video must not download because
+            // a thread was polled. The bubble carries the sealed
+            // reference and decrypts when the person taps it.
+            if envelope.contentType == "message" {
+                input.mediaPayload = E2EEMediaPayload.decode(from: envelope.text)
+            }
+            if input.mediaPayload == nil, envelope.contentType == "message",
+               let payload = E2EEVoicePayload.decode(from: envelope.text) {
+                input.voiceAttachment = await decryptedVoiceAttachment(payload: payload, envelopeID: envelope.envelopeID, generation: generation)
                 if input.voiceAttachment == nil { continue }
             }
             inputs.append(input)
@@ -913,11 +965,19 @@ final class MessagingStore {
     /// cannot be fetched or decrypted — the message is then skipped
     /// rather than shown as something it is not. Idempotent: a blob
     /// already decrypted for this envelope is reused.
-    private func decryptedVoiceAttachment(payload: E2EEVoicePayload, envelopeID: String) async -> MessageAttachment? {
-        guard let fileKey = Data(base64Encoded: payload.fileKey) else { return nil }
-        let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-        let fileURL = directory?.appendingPathComponent("e2ee-voice-\(envelopeID).m4a")
-        if let fileURL, FileManager.default.fileExists(atPath: fileURL.path) {
+    private func decryptedVoiceAttachment(payload: E2EEVoicePayload, envelopeID: String, generation: Int) async -> MessageAttachment? {
+        guard isCurrentAccountGeneration(generation),
+              let fileKey = Data(base64Encoded: payload.fileKey),
+              let binding = await client.currentAccountBinding(),
+              await isCurrentChatMedia(generation: generation, binding: binding) else { return nil }
+        // Account-scoped and protected (2026-12-14): decrypted audio
+        // used to sit unscoped in Caches under its envelope id, where
+        // the next account on this phone could have found it.
+        let fileURL = ChatAttachmentFiles.decryptedURL(
+            blobID: "voice-\(envelopeID)", filename: "voice.m4a",
+            mimeType: "audio/mp4", accountID: binding.accountID
+        )
+        if FileManager.default.fileExists(atPath: fileURL.path) {
             return MessageAttachment(
                 id: "e2ee-voice-\(envelopeID)", kind: .audio, mimeType: "audio/mp4",
                 byteSize: 0, durationMs: payload.durationMs,
@@ -925,13 +985,15 @@ final class MessagingStore {
                 width: nil, height: nil, url: fileURL
             )
         }
-        guard let urlString = payload.url, let url = URL(string: urlString),
+        // Id-only, configured origin, exactly as sealed media: the
+        // url inside the sender ciphertext is never fetched.
+        guard let url = await client.attachmentURL(id: payload.attachmentID, variant: "content"),
+              await isCurrentChatMedia(generation: generation, binding: binding),
               let sealed = try? await client.mediaData(from: url, maximumBytes: 20_000_000),
+              await isCurrentChatMedia(generation: generation, binding: binding),
               let audio = try? E2EEFileCrypto.decrypt(sealed, fileKey: fileKey),
-              let fileURL else { return nil }
-        do {
-            try audio.write(to: fileURL, options: [.atomic])
-        } catch { return nil }
+              (try? landChatAttachmentData(audio, to: fileURL, generation: generation)) == true
+        else { return nil }
         return MessageAttachment(
             id: "e2ee-voice-\(envelopeID)", kind: .audio, mimeType: "audio/mp4",
             byteSize: audio.count, durationMs: payload.durationMs,
@@ -964,8 +1026,13 @@ final class MessagingStore {
     /// is only the no-socket fallback (30 s safety net while connected). Returns how many
     /// new incoming messages arrived.
     func pollThread(_ id: ConversationID) async -> Int {
-        guard capabilities.listMessages, threadState[id] == .loaded, !id.hasPrefix("pending-direct:"),
-              sendingIDs.isEmpty else { return 0 }
+        // A send in flight no longer pauses the thread: a 100 MiB video
+        // upload used to freeze refresh, typing and incoming messages
+        // for its whole duration. mergeLatest keeps local bubbles and
+        // retires one the server page already carries under its
+        // clientMessageId, so polling through a send shows no duplicate.
+        guard capabilities.listMessages, threadState[id] == .loaded,
+              !id.hasPrefix("pending-direct:") else { return 0 }
         guard let page = try? await repository.conversation(id, cursor: nil) else { return 0 }
         if capabilities.typing {
             typingPeople[id] = (try? await repository.typing(conversation: id)) ?? []
@@ -1006,7 +1073,6 @@ final class MessagingStore {
         Task { await E2EEService(client: client).performKeyMaintenance() }
         if let v3 = await repository.probeV3() {
             var merged = v3
-            merged.photoVideo = false
             merged.report = true
             merged.block = true
             capabilities = merged
@@ -1251,6 +1317,7 @@ final class MessagingStore {
         guard capabilities.block else { return false }
         do {
             try await repository.block(profile: person.handle.isEmpty ? person.id : person.handle)
+            blockedParticipantIDs.insert(person.id)
             if let request = requests.first(where: { $0.sender.id == person.id }) { await declineRequest(request) }
             HapticEngine.shared.play(.success)
             return true
@@ -1579,6 +1646,8 @@ final class MessagingStore {
         } catch {
             if (error as? E2EECryptoError) == .identityKeyChanged {
                 actionError = "Sending is paused until you accept the new security code. Open the encryption info for this chat to review it."
+            } else if (error as? E2EECryptoError) == .encryptedRouteUnavailable {
+                actionError = Self.encryptedRouteUnavailableCopy
             } else {
                 actionError = "Couldn't send message."
             }
@@ -1698,6 +1767,8 @@ final class MessagingStore {
                 // a retry once the code is accepted, and nothing was
                 // sent in plaintext instead.
                 actionError = "Sending is paused until you accept the new security code. Open the encryption info for this chat to review it."
+            } else if (error as? E2EECryptoError) == .encryptedRouteUnavailable {
+                actionError = Self.encryptedRouteUnavailableCopy
             } else {
                 actionError = "Couldn't send message."
             }
@@ -1886,6 +1957,10 @@ final class MessagingStore {
         // fire for them — they retry from the locally stored recording.
         if message.kind == .voice {
             await retryVoice(message: message, viewer: viewer)
+            return
+        }
+        if message.kind == .media || chatMediaAttempts[message.id] != nil {
+            await retryChatMedia(message: message, viewer: viewer)
             return
         }
         // Audit I02: the attempt is rebuilt from the failed bubble alone,
@@ -2132,6 +2207,20 @@ final class MessagingStore {
         // them back; the didSet also replaces any save already pending.
         drafts = [:]
         failedEditTexts = [:]
+        // Chat media is the previous account's plaintext: cancel any
+        // upload still running, drop every staged row and attempt, and
+        // purge the account-scoped files (staged, decrypted and
+        // downloaded) outright.
+        for task in chatMediaTasks.values { task.cancel() }
+        chatMediaTasks = [:]
+        for task in chatAttachmentFetchTasks.values { task.cancel() }
+        chatAttachmentFetchTasks = [:]
+        chatMediaAttempts = [:]
+        chatMediaProgress = [:]
+        stagedChatAttachments = [:]
+        blockedParticipantIDs = []
+        sendingIDs = []
+        ChatAttachmentFiles.purgeAll()
         threadCursors = [:]
         threadHasMore = [:]
         threadState = [:]
@@ -2262,18 +2351,17 @@ final class MessagingStore {
 
     private func noteLocalSend(_ message: Message, preview: String) {
         guard let index = conversations.firstIndex(where: { $0.id == message.conversationID }) else { return }
-        let current = conversations[index]
-        conversations[index] = Conversation(
-            id: current.id,
-            kind: current.kind,
-            participants: current.participants,
-            lastMessage: MessagePreview(id: message.id, body: preview, sentAt: message.sentAt, senderID: message.sender.id),
-            unreadCount: current.unreadCount,
-            updatedAt: message.sentAt,
-            titleOverride: current.titleOverride,
-            isMuted: current.isMuted,
-            isArchived: current.isArchived
+        // Mutated, never rebuilt: rebuilding dropped the encryption
+        // state, the group summary, the theme and every other field
+        // the initializer call did not name.
+        var current = conversations[index]
+        current.lastMessage = MessagePreview(
+            id: message.id, body: preview, sentAt: message.sentAt,
+            senderID: message.sender.id, kind: message.kind,
+            attachmentSummary: message.attachments.isEmpty ? nil : ChatMediaPreview.label(attachments: message.attachments)
         )
+        current.updatedAt = message.sentAt
+        conversations[index] = current
     }
 
     private func replace(localID: MessageID, in conversation: ConversationID, with message: Message) {
@@ -3177,6 +3265,707 @@ extension MessagingStore {
         threadSearchState = .idle; threadSearchQuery = ""; threadSearchConversationID = nil
     }
 
+    // MARK: Chat photos, videos and files (2026-12-14)
+
+    /// A chat still waiting on the person's decision. Its attachments
+    /// are never auto-downloaded and its composer offers no media
+    /// doors: the server answers 403 until the request is accepted,
+    /// and the client does not spend the person's data proving it.
+    func isPendingRequest(_ id: ConversationID) -> Bool {
+        conversation(id: id)?.kind == .request
+            || requests.contains { $0.conversationID == id }
+    }
+
+    /// A direct chat with someone blocked in this session.
+    func isBlockedDirect(_ id: ConversationID) -> Bool {
+        guard let chat = conversation(id: id), chat.kind == .direct else { return false }
+        return chat.participants.contains { blockedParticipantIDs.contains($0.id) }
+    }
+
+    /// Which media doors this conversation may show, right now.
+    func chatMediaAccess(for id: ConversationID) -> ChatMediaAccess {
+        var access = ChatMediaAccess.resolve(
+            capabilities: capabilities, encrypted: isTreatedAsEncrypted(id)
+        )
+        if isPendingRequest(id) || isBlockedDirect(id) {
+            access.photoVideo = false
+            access.files = false
+            access.maxAttachments = 0
+        }
+        return access
+    }
+
+    func noteChatMediaRefusal(_ message: String) {
+        actionError = message
+        HapticEngine.shared.play(.warning)
+    }
+
+    func stagedAttachments(for id: ConversationID) -> [ChatStagedAttachment] {
+        stagedChatAttachments[id] ?? []
+    }
+
+    /// Capacity is reserved synchronously, before any reading or
+    /// preparing, exactly as comment media does: concurrent picks
+    /// count the same rows and can never exceed the server's limit.
+    @discardableResult
+    func reserveChatAttachment(kind: MessageAttachmentKind, conversation id: ConversationID) -> String? {
+        let access = chatMediaAccess(for: id)
+        guard access.any else { return nil }
+        guard stagedAttachments(for: id).count < access.maxAttachments else {
+            actionError = "A message can have up to \(access.maxAttachments) attachments."
+            return nil
+        }
+        let row = ChatStagedAttachment(id: UUID().uuidString, kind: kind)
+        stagedChatAttachments[id, default: []].append(row)
+        return row.id
+    }
+
+    func removeStagedAttachment(_ rowID: String, conversation id: ConversationID) {
+        if let row = stagedAttachments(for: id).first(where: { $0.id == rowID }),
+           let url = row.localURL {
+            try? FileManager.default.removeItem(at: url)
+        }
+        stagedChatAttachments[id]?.removeAll { $0.id == rowID }
+        if stagedChatAttachments[id]?.isEmpty == true { stagedChatAttachments[id] = nil }
+    }
+
+    /// The one landing for a prepared row: refused when the row was
+    /// removed while it prepared, or the account changed under it, so
+    /// a slow photo can never resurrect itself for the next account.
+    private func landStaged(_ row: ChatStagedAttachment, conversation id: ConversationID, generation: Int) {
+        guard isCurrentAccountGeneration(generation),
+              var rows = stagedChatAttachments[id],
+              let index = rows.firstIndex(where: { $0.id == row.id }) else {
+            if let url = row.localURL { try? FileManager.default.removeItem(at: url) }
+            return
+        }
+        rows[index] = row
+        stagedChatAttachments[id] = rows
+    }
+
+    private func refuseStaged(_ rowID: String, conversation id: ConversationID, message: String, generation: Int) {
+        guard isCurrentAccountGeneration(generation) else { return }
+        removeStagedAttachment(rowID, conversation: id)
+        actionError = message
+        HapticEngine.shared.play(.warning)
+    }
+
+    /// A picked or captured photo. Always re-encoded metadata-free —
+    /// no kept-original exception in chat, where the other person is
+    /// the audience — and fail closed: a photo that cannot be prepared
+    /// is not added, never uploaded with its location intact.
+    func prepareChatPhoto(data: Data, reservedID: String, conversation id: ConversationID) async {
+        let generation = accountGeneration
+        let encrypted = isTreatedAsEncrypted(id)
+        do {
+            let prepared = try await MediaPreparation.jpegFitting(
+                data,
+                maxBytes: ModulaPreferences.highResolutionUploads ? 14_000_000 : 1_800_000,
+                maxPixel: ModulaPreferences.highResolutionUploads ? 4_096 : 2_048,
+                minPixel: ModulaPreferences.highResolutionUploads ? 2_048 : 1_440
+            )
+            if let refusal = ChatAttachmentPolicy.refusal(
+                kind: .image, mimeType: "image/jpeg", byteCount: prepared.data.count,
+                capabilities: capabilities, encrypted: encrypted
+            ) {
+                refuseStaged(reservedID, conversation: id, message: refusal.message, generation: generation)
+                return
+            }
+            let url = try ChatAttachmentFiles.stagedURL(
+                id: reservedID, filename: "Photo.jpg", accountID: await client.currentAccountID()
+            )
+            try ChatAttachmentFiles.writeProtected(prepared.data, to: url)
+            var row = ChatStagedAttachment(id: reservedID, kind: .image, state: .ready)
+            row.localURL = url
+            row.mimeType = "image/jpeg"
+            row.filename = "Photo.jpg"
+            row.byteSize = prepared.data.count
+            row.width = prepared.width
+            row.height = prepared.height
+            row.checksum = await ChatAttachmentFiles.sha256(of: url)
+            landStaged(row, conversation: id, generation: generation)
+        } catch {
+            refuseStaged(reservedID, conversation: id,
+                         message: "That photo couldn't be prepared, so it wasn't added.",
+                         generation: generation)
+        }
+    }
+
+    /// A library or camera video, copied file-backed as it is. Photos
+    /// are re-encoded; a video is not transcoded here, so its container
+    /// metadata travels with it — stated in the PR, not hidden.
+    func prepareChatVideo(fileAt source: URL, reservedID: String, conversation id: ConversationID) async {
+        let generation = accountGeneration
+        defer { try? FileManager.default.removeItem(at: source) }
+        let ext = source.pathExtension.lowercased()
+        let mime = ext == "mov" ? "video/quicktime" : "video/mp4"
+        let filename = "Video.\(ext.isEmpty ? "mov" : ext)"
+        await prepareChatFile(
+            copying: source, reservedID: reservedID, conversation: id,
+            kind: .video, mimeType: mime, filename: filename, generation: generation
+        )
+    }
+
+    /// Files from the system importer: every slot reserved first, in
+    /// pick order, then each file copied under its own row.
+    func stageChatFiles(_ urls: [URL], conversation id: ConversationID) async {
+        var reserved: [(URL, String)] = []
+        for url in urls {
+            let type = UTType(filenameExtension: url.pathExtension) ?? .data
+            let kind = ChatAttachmentPolicy.kind(mimeType: type.preferredMIMEType ?? "") ?? .document
+            guard let rowID = reserveChatAttachment(kind: kind, conversation: id) else { break }
+            reserved.append((url, rowID))
+        }
+        for (url, rowID) in reserved {
+            let scoped = url.startAccessingSecurityScopedResource()
+            let values = try? url.resourceValues(forKeys: [.contentTypeKey, .nameKey])
+            let type = values?.contentType ?? UTType(filenameExtension: url.pathExtension) ?? .data
+            let mime = type.preferredMIMEType ?? "application/octet-stream"
+            if let kind = ChatAttachmentPolicy.kind(mimeType: mime) {
+                await prepareChatFile(
+                    copying: url, reservedID: rowID, conversation: id, kind: kind,
+                    mimeType: mime, filename: values?.name ?? url.lastPathComponent,
+                    generation: accountGeneration
+                )
+            } else {
+                refuseStaged(rowID, conversation: id,
+                             message: ChatAttachmentPolicy.Refusal.unsupportedType.message,
+                             generation: accountGeneration)
+            }
+            if scoped { url.stopAccessingSecurityScopedResource() }
+        }
+    }
+
+    private func prepareChatFile(
+        copying source: URL, reservedID: String, conversation id: ConversationID,
+        kind: MessageAttachmentKind, mimeType: String, filename: String, generation: Int
+    ) async {
+        let encrypted = isTreatedAsEncrypted(id)
+        let byteCount = (try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        if let refusal = ChatAttachmentPolicy.refusal(
+            kind: kind, mimeType: mimeType, byteCount: byteCount,
+            capabilities: capabilities, encrypted: encrypted
+        ) {
+            refuseStaged(reservedID, conversation: id, message: refusal.message, generation: generation)
+            return
+        }
+        do {
+            let url = try ChatAttachmentFiles.stagedURL(
+                id: reservedID, filename: filename, accountID: await client.currentAccountID()
+            )
+            try? FileManager.default.removeItem(at: url)
+            try await Task.detached(priority: .userInitiated) {
+                try FileManager.default.copyItem(at: source, to: url)
+                try? FileManager.default.setAttributes(
+                    [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                    ofItemAtPath: url.path
+                )
+            }.value
+            var row = ChatStagedAttachment(id: reservedID, kind: kind, state: .ready)
+            row.localURL = url
+            row.mimeType = mimeType
+            row.filename = filename
+            row.byteSize = byteCount
+            if kind == .video || kind == .audio {
+                let asset = AVURLAsset(url: url)
+                if let seconds = try? await asset.load(.duration).seconds, seconds.isFinite, seconds > 0 {
+                    row.durationMs = Int((seconds * 1_000).rounded())
+                }
+                if kind == .video,
+                   let size = try? await asset.loadTracks(withMediaType: .video).first?.load(.naturalSize) {
+                    row.width = Int(abs(size.width))
+                    row.height = Int(abs(size.height))
+                }
+            }
+            row.checksum = await ChatAttachmentFiles.sha256(of: url)
+            landStaged(row, conversation: id, generation: generation)
+        } catch {
+            refuseStaged(reservedID, conversation: id,
+                         message: "That file couldn't be added. Try again.",
+                         generation: generation)
+        }
+    }
+
+    /// Hand the composer's staged files to one send, here and now.
+    /// Synchronous like takeDraftForSend: files picked after the tap
+    /// belong to the next message. Nil, strip untouched, while anything
+    /// is still preparing.
+    func takeStagedAttachments(conversation id: ConversationID) -> [ChatStagedAttachment]? {
+        let rows = stagedAttachments(for: id)
+        guard !rows.isEmpty, rows.allSatisfy(\.isReady) else { return nil }
+        stagedChatAttachments[id] = nil
+        return rows
+    }
+
+    /// Send photos, videos or files, with an optional caption and
+    /// reply. The bubble is on screen from the first moment, with the
+    /// local files in it and the upload's real progress on it; cancel
+    /// reaches the upload, and a failure keeps the whole attempt for
+    /// its retry. Encrypted chats seal every file under a fresh key
+    /// and send the keys inside the ratchet envelope — or refuse.
+    @discardableResult
+    func sendChatMedia(
+        items: [ChatStagedAttachment], text rawText: String, conversation id: ConversationID,
+        viewer: ConversationParticipant, replyTo: Message? = nil
+    ) async -> Message? {
+        let access = chatMediaAccess(for: id)
+        guard capabilities.send, access.any, !items.isEmpty,
+              items.count <= access.maxAttachments, items.allSatisfy(\.isReady) else {
+            // Refused before anything started: the files go back to the
+            // strip exactly as they were, never into the bin. This is
+            // also the new-chat case where the created conversation
+            // turns out to be encrypted and this server has no
+            // encrypted media yet.
+            stagedChatAttachments[id] = items + stagedAttachments(for: id)
+            actionError = isPendingRequest(id)
+                ? "Accept this request before sending attachments."
+                : "Attachments can't be sent in this chat yet."
+            return nil
+        }
+        if let refusal = items.lazy.compactMap({ item in
+            ChatAttachmentPolicy.refusal(
+                kind: item.kind, mimeType: item.mimeType, byteCount: item.byteSize,
+                capabilities: self.capabilities, encrypted: access.encrypted
+            )
+        }).first {
+            stagedChatAttachments[id] = items + stagedAttachments(for: id)
+            actionError = refusal.message
+            return nil
+        }
+        let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let attempt = ChatMediaAttempt(
+            conversationID: id, text: text,
+            replyTo: replyTo.map {
+                MessageReplyPreview(id: $0.id, senderName: $0.sender.displayName,
+                                    body: $0.previewText, deleted: $0.isDeleted)
+            },
+            clientMessageId: freshClientMessageId(),
+            clientEnvelopeId: UUID().uuidString,
+            items: items
+        )
+        let localID = "local-\(UUID().uuidString)"
+        let optimistic = Message(
+            id: localID, conversationID: id, sender: viewer, body: .text(text),
+            sentAt: Date(), delivery: .sending, isOwn: true, localDraft: text,
+            replyTo: attempt.replyTo, kind: .media,
+            attachments: items.map(\.messageAttachment),
+            clientMessageId: attempt.clientMessageId
+        )
+        threads[id] = (threads[id] ?? []) + [optimistic]
+        chatMediaAttempts[localID] = attempt
+        guard let settledID = await runChatMedia(localID: localID) else { return nil }
+        return threads[id]?.first { $0.id == settledID }
+    }
+
+    /// First message to someone with no chat yet, carrying files. The
+    /// conversation is created with NO text and no files, its
+    /// encryption state is recorded from the server's answer, and only
+    /// then does the media send route — so a chat that turns out to
+    /// exist and be encrypted can never receive the files plain.
+    func startDirectMedia(
+        handle: String, items: [ChatStagedAttachment], text: String,
+        viewer: ConversationParticipant
+    ) async -> Conversation? {
+        guard let conversation = await startConversation(handle: handle, text: nil) else {
+            // The files go back to the new-chat strip, not into the bin.
+            stagedChatAttachments[Self.pendingDirectKey(handle)] = items
+            return nil
+        }
+        let key = Self.pendingDirectKey(handle)
+        drafts[key] = ""
+        threads[conversation.id] = threads[conversation.id] ?? []
+        threadState[conversation.id] = .loaded
+        _ = await sendChatMedia(items: items, text: text, conversation: conversation.id, viewer: viewer)
+        Task { await self.refreshThread(conversation.id) }
+        return conversation
+    }
+
+    func cancelChatMedia(_ messageID: MessageID) {
+        chatMediaTasks[messageID]?.cancel()
+    }
+
+    func retryChatMedia(message: Message, viewer: ConversationParticipant) async {
+        guard message.delivery == .failed, let attempt = chatMediaAttempts[message.id] else {
+            actionError = "Couldn't retry this message — its files are no longer on this device."
+            return
+        }
+        guard attempt.items.allSatisfy({ item in
+            item.localURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        }) else {
+            actionError = "Couldn't retry this message — its files are no longer on this device."
+            HapticEngine.shared.play(.failure)
+            return
+        }
+        markSending(localID: message.id, in: attempt.conversationID)
+        await runChatMedia(localID: message.id)
+    }
+
+    @discardableResult
+    private func runChatMedia(localID: MessageID) async -> MessageID? {
+        guard chatMediaTasks[localID] == nil else { return nil }
+        sendingIDs.insert(localID)
+        chatMediaProgress[localID] = 0
+        let task = Task { await self.performChatMedia(localID: localID) }
+        chatMediaTasks[localID] = task
+        let settled = await task.value
+        chatMediaTasks[localID] = nil
+        sendingIDs.remove(localID)
+        chatMediaProgress[localID] = nil
+        return settled
+    }
+
+    private func performChatMedia(localID: MessageID) async -> MessageID? {
+        guard var attempt = chatMediaAttempts[localID] else { return nil }
+        let id = attempt.conversationID
+        let generation = accountGeneration
+        do {
+            let binding = await client.currentAccountBinding()
+            guard isCurrentAccountGeneration(generation) else { return nil }
+            let settled: MessageID
+            if isTreatedAsEncrypted(id) {
+                settled = try await sendEncryptedChatMedia(&attempt, localID: localID, binding: binding, generation: generation)
+            } else {
+                settled = try await sendPlainChatMedia(&attempt, localID: localID, binding: binding, generation: generation)
+            }
+            guard isCurrentAccountGeneration(generation) else { return nil }
+            chatMediaAttempts[localID] = nil
+            HapticEngine.shared.play(.success)
+            NotificationCenter.default.post(name: .modulaPushMoment, object: PushPrePromptMoment.messageSent.rawValue)
+            return settled
+        } catch {
+            // The generation guard comes FIRST (PR 751 review
+            // blocker): restoring the attempt before it re-inserted a
+            // cancelled previous-account attempt, sealed file keys
+            // included, into the next account store. Whatever landed
+            // under this account stays on the attempt, so the retry
+            // uploads only what is missing and reuses both keys.
+            guard isCurrentAccountGeneration(generation) else { return nil }
+            landChatMediaAttempt(attempt, localID: localID, generation: generation)
+            markFailed(localID: localID, in: id)
+            if Task.isCancelled || error is CancellationError {
+                actionError = "Upload cancelled. Tap Retry to send it again."
+            } else if (error as? E2EECryptoError) == .identityKeyChanged {
+                actionError = "Sending is paused until you accept the new security code. Open the encryption info for this chat to review it."
+            } else if (error as? E2EECryptoError) == .encryptedRouteUnavailable {
+                actionError = Self.encryptedRouteUnavailableCopy
+            } else if case APIError.rejected(403, _) = error {
+                actionError = isPendingRequest(id)
+                    ? "Accept this request before sending attachments."
+                    : "This chat can't receive attachments right now. You may be blocked, or no longer a member."
+            } else if case APIError.rejected(409, _) = error {
+                actionError = "This chat's encryption changed, so nothing was sent. Open the chat again and retry."
+            } else if (error as? APIError) == .accountChanged {
+                return nil
+            } else {
+                actionError = "Couldn't send the attachment. Tap Retry to try again."
+            }
+            HapticEngine.shared.play(.failure)
+            return nil
+        }
+    }
+
+    /// Bytes-weighted progress across the attempt's files.
+    private func noteChatMediaProgress(localID: MessageID, attempt: ChatMediaAttempt, doneBytes: Int, current: ChatStagedAttachment, fraction: Double, generation: Int) {
+        guard isCurrentAccountGeneration(generation) else { return }
+        let sent = Double(doneBytes) + Double(current.byteSize) * min(1, max(0, fraction))
+        chatMediaProgress[localID] = min(0.99, sent / Double(attempt.totalBytes))
+    }
+
+    private func sendPlainChatMedia(
+        _ attempt: inout ChatMediaAttempt, localID: MessageID,
+        binding: GreenfieldClient.AccountBinding?, generation: Int
+    ) async throws -> MessageID {
+        let id = attempt.conversationID
+        var doneBytes = attempt.items.filter { attempt.uploaded[$0.id] != nil }.reduce(0) { $0 + $1.byteSize }
+        for index in attempt.items.indices {
+            let item = attempt.items[index]
+            if attempt.uploaded[item.id] != nil { continue }
+            try Task.checkCancellation()
+            guard let url = item.localURL else { throw MediaUploadError.failed }
+            // Re-asked at send time, not only at pick time: capabilities
+            // may have been re-probed while the files sat staged.
+            if ChatAttachmentPolicy.refusal(
+                kind: item.kind, mimeType: item.mimeType, byteCount: item.byteSize,
+                capabilities: capabilities, encrypted: false
+            ) != nil { throw MediaUploadError.unavailable }
+            let snapshot = attempt
+            let done = doneBytes
+            let prepared = PreparedMedia(
+                id: item.id, kind: item.creationKind, fileURL: url, mimeType: item.mimeType,
+                filename: item.filename, altText: "", byteCount: item.byteSize,
+                checksum: item.checksum, width: item.width, height: item.height,
+                duration: item.durationMs.map { Double($0) / 1_000 }, pageCount: nil,
+                uploadSessionID: item.uploadSessionID, pendingAttachmentID: item.pendingAttachmentID
+            )
+            let session = ChatUploadSessionBox()
+            let uploaded = try await GreenfieldMediaUploader(client: client, expectedAccount: binding).upload(
+                prepared,
+                progress: { value in
+                    Task { @MainActor [weak self] in
+                        self?.noteChatMediaProgress(localID: localID, attempt: snapshot, doneBytes: done, current: item, fraction: value, generation: generation)
+                    }
+                },
+                sessionCreated: { uploadID, attachmentID in session.record(uploadID, attachmentID) }
+            )
+            if let recorded = session.value {
+                attempt.items[index].uploadSessionID = recorded.0
+                attempt.items[index].pendingAttachmentID = recorded.1
+            }
+            attempt.uploaded[item.id] = uploaded.remoteID
+            guard landChatMediaAttempt(attempt, localID: localID, generation: generation) else { throw APIError.accountChanged }
+            doneBytes += item.byteSize
+            chatMediaProgress[localID] = min(0.99, Double(doneBytes) / Double(attempt.totalBytes))
+        }
+        try Task.checkCancellation()
+        let confirmed = try await repository.send(
+            conversation: id,
+            message: MessageDraft(
+                conversationID: id, text: attempt.text,
+                replyToID: capabilities.reply ? attempt.replyTo?.id : nil,
+                kind: .media, clientMessageId: attempt.clientMessageId,
+                attachments: attempt.items.compactMap { item in
+                    attempt.uploaded[item.id].map {
+                        MessageDraftAttachment(
+                            attachmentId: $0,
+                            durationMs: (item.kind == .video || item.kind == .audio) ? item.durationMs : nil
+                        )
+                    }
+                }
+            )
+        )
+        guard isCurrentAccountGeneration(generation) else { throw APIError.accountChanged }
+        let settled = confirmedWithDelivery(confirmed, fallbackReply: attempt.replyTo)
+        replace(localID: localID, in: id, with: settled)
+        noteLocalSend(settled, preview: attempt.text)
+        for item in attempt.items {
+            if let url = item.localURL { try? FileManager.default.removeItem(at: url) }
+        }
+        return settled.id
+    }
+
+    private func sendEncryptedChatMedia(
+        _ attempt: inout ChatMediaAttempt, localID: MessageID,
+        binding: GreenfieldClient.AccountBinding?, generation: Int
+    ) async throws -> MessageID {
+        let id = attempt.conversationID
+        guard capabilities.e2eeMedia else { throw E2EECryptoError.encryptedRouteUnavailable }
+        guard let chat = conversation(id: id), chat.kind == .direct,
+              let remote = chat.participants.first, !remote.id.isEmpty else {
+            throw E2EECryptoError.encryptedRouteUnavailable
+        }
+        var doneBytes = attempt.items.filter { attempt.sealed[$0.id] != nil }.reduce(0) { $0 + $1.byteSize }
+        for item in attempt.items {
+            if attempt.sealed[item.id] != nil { continue }
+            try Task.checkCancellation()
+            guard let url = item.localURL else { throw MediaUploadError.failed }
+            if ChatAttachmentPolicy.refusal(
+                kind: item.kind, mimeType: item.mimeType, byteCount: item.byteSize,
+                capabilities: capabilities, encrypted: true
+            ) != nil { throw MediaUploadError.unavailable }
+            // Whole-file seal, off the main actor. The plaintext is read
+            // once, sealed under a fresh key, and only the sealed blob
+            // leaves the device — under a generic name, as opaque
+            // octet-stream, with no checksum of the plaintext.
+            let (fileKey, sealed) = try await Task.detached(priority: .userInitiated) {
+                try E2EEFileCrypto.encrypt(Data(contentsOf: url))
+            }.value
+            let snapshot = attempt
+            let done = doneBytes
+            let prepared = PreparedMedia(
+                id: item.id, kind: .unknown, data: sealed,
+                mimeType: "application/octet-stream", filename: "attachment.bin", altText: ""
+            )
+            let uploaded = try await GreenfieldMediaUploader(client: client, expectedAccount: binding).upload(
+                prepared,
+                progress: { value in
+                    Task { @MainActor [weak self] in
+                        self?.noteChatMediaProgress(localID: localID, attempt: snapshot, doneBytes: done, current: item, fraction: value, generation: generation)
+                    }
+                },
+                sessionCreated: { _, _ in }
+            )
+            attempt.sealed[item.id] = E2EEMediaPayload.Item(
+                attachmentID: uploaded.remoteID, url: nil,
+                fileKey: fileKey.base64EncodedString(), kind: item.kind.rawValue,
+                mimeType: item.mimeType, filename: item.filename, byteSize: item.byteSize,
+                width: item.width, height: item.height, durationMs: item.durationMs
+            )
+            guard landChatMediaAttempt(attempt, localID: localID, generation: generation) else { throw APIError.accountChanged }
+            doneBytes += item.byteSize
+            chatMediaProgress[localID] = min(0.99, Double(doneBytes) / Double(attempt.totalBytes))
+        }
+        try Task.checkCancellation()
+        let payload = E2EEMediaPayload(
+            caption: attempt.text,
+            items: attempt.items.compactMap { attempt.sealed[$0.id] },
+            replyToID: attempt.replyTo?.id,
+            replyToName: attempt.replyTo?.senderName,
+            replyToBody: attempt.replyTo?.body
+        )
+        let service = E2EEService(client: client)
+        if attempt.preparedEnvelope == nil {
+            attempt.preparedEnvelope = try await service.prepareText(
+                payload.encodedText(), conversationID: id, remoteActorID: remote.id,
+                disappearingSeconds: chat.disappearingTtlSeconds,
+                attachmentIDs: payload.items.map(\.attachmentID),
+                clientEnvelopeId: attempt.clientEnvelopeId
+            )
+            guard landChatMediaAttempt(attempt, localID: localID, generation: generation) else { throw APIError.accountChanged }
+        }
+        guard let prepared = attempt.preparedEnvelope else { throw E2EECryptoError.noSession }
+        let envelopeID = try await service.postEnvelope(conversationID: id, body: prepared)
+        guard isCurrentAccountGeneration(generation) else { throw APIError.accountChanged }
+        updateMessage(localID, in: id) { $0.delivery = .sent; $0.localDraft = nil }
+        if let envelopeID { renameLocalMessage(localID, in: id, toEnvelopeID: envelopeID) }
+        let settledID = envelopeID.map { E2EEEnvelopeMerger.localID(forEnvelopeID: $0) } ?? localID
+        if let sent = threads[id]?.first(where: { $0.id == settledID }) {
+            noteLocalSend(sent, preview: attempt.text)
+        }
+        return settledID
+    }
+
+    /// The one attempt write for a media send begun under a
+    /// generation, refused once the account has changed, so a
+    /// cancelled previous-account attempt and its sealed file keys
+    /// can never be re-inserted into the next account store.
+    @discardableResult
+    func landChatMediaAttempt(_ attempt: ChatMediaAttempt, localID: MessageID, generation: Int) -> Bool {
+        guard isCurrentAccountGeneration(generation) else { return false }
+        chatMediaAttempts[localID] = attempt
+        return true
+    }
+
+    /// The one decrypted-plaintext write, on the same terms: the
+    /// check and the write are one synchronous main-actor step, so a
+    /// reset cannot slip between them and have its purge undone.
+    func landChatAttachmentData(_ data: Data, to url: URL, generation: Int) throws -> Bool {
+        guard isCurrentAccountGeneration(generation) else { return false }
+        try ChatAttachmentFiles.writeProtected(data, to: url)
+        return true
+    }
+
+    /// The downloaded-file landing. On a mismatch the temporary is
+    /// deleted rather than moved: the previous account file does not
+    /// survive anywhere on disk.
+    func landDownloadedChatAttachment(from temporary: URL, to url: URL, generation: Int) throws -> Bool {
+        guard isCurrentAccountGeneration(generation) else {
+            try? FileManager.default.removeItem(at: temporary)
+            return false
+        }
+        try ChatAttachmentFiles.moveProtected(from: temporary, to: url)
+        return true
+    }
+
+    /// Whether chat-media work begun under a generation and an account
+    /// binding may still land. The generation is re-asked after the
+    /// client await, so a switch during that hop is caught too.
+    private func isCurrentChatMedia(generation: Int, binding: GreenfieldClient.AccountBinding) async -> Bool {
+        guard isCurrentAccountGeneration(generation) else { return false }
+        let current = await client.isCurrent(binding)
+        return current && isCurrentAccountGeneration(generation)
+    }
+
+    private func requireCurrentChatMedia(generation: Int, binding: GreenfieldClient.AccountBinding) async throws {
+        guard await isCurrentChatMedia(generation: generation, binding: binding) else {
+            throw APIError.accountChanged
+        }
+    }
+
+    /// The local file behind one chat attachment, fetching it if the
+    /// person asked. Plain attachments download authenticated to an
+    /// account-scoped file (production has no byte ranges, and a
+    /// protected URL is never handed to AVPlayer); sealed ones fetch
+    /// the blob and decrypt on this device. A pending request fetches
+    /// nothing.
+    func chatAttachmentFile(_ attachment: MessageAttachment, conversation id: ConversationID) async throws -> URL {
+        // Captured at entry, before any await (PR 751 review blocker):
+        // the fetch is registered so an account change cancels it, and
+        // every landing inside re-checks this generation, so a switch
+        // mid-download can neither recreate the previous account
+        // plaintext after the purge nor hand it to the next account.
+        let generation = accountGeneration
+        let fetchID = UUID()
+        let task = Task {
+            try await self.performChatAttachmentFile(attachment, conversation: id, generation: generation)
+        }
+        chatAttachmentFetchTasks[fetchID] = task
+        defer { chatAttachmentFetchTasks[fetchID] = nil }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    private func performChatAttachmentFile(_ attachment: MessageAttachment, conversation id: ConversationID, generation: Int) async throws -> URL {
+        guard isCurrentAccountGeneration(generation) else { throw APIError.accountChanged }
+        if let url = attachment.url, url.isFileURL, FileManager.default.fileExists(atPath: url.path) {
+            return url
+        }
+        guard !isPendingRequest(id) else { throw APIError.rejected(403, "FORBIDDEN") }
+        guard let binding = await client.currentAccountBinding() else { throw APIError.unauthenticated }
+        try await requireCurrentChatMedia(generation: generation, binding: binding)
+        if let sealed = attachment.encrypted {
+            let destination = ChatAttachmentFiles.decryptedURL(
+                blobID: sealed.blobID, filename: attachment.filename,
+                mimeType: attachment.mimeType, accountID: binding.accountID
+            )
+            if FileManager.default.fileExists(atPath: destination.path) { return destination }
+            // Id-only, configured origin, or refuse: the descriptor was
+            // already held to a server UUID at decode, and no
+            // sender-chosen URL exists to fall back to.
+            guard UUID(uuidString: sealed.blobID) != nil,
+                  let fileKey = Data(base64Encoded: sealed.fileKey),
+                  let url = await client.attachmentURL(id: sealed.blobID, variant: "content")
+            else { throw APIError.invalidResponse }
+            try await requireCurrentChatMedia(generation: generation, binding: binding)
+            let limit = (capabilities.e2eeMaxBlobBytes > 0 ? capabilities.e2eeMaxBlobBytes : 50 * 1_024 * 1_024)
+                + ChatAttachmentPolicy.sealedOverheadBytes
+            let blob = try await client.mediaData(from: url, maximumBytes: limit)
+            try await requireCurrentChatMedia(generation: generation, binding: binding)
+            let plain = try await Task.detached(priority: .userInitiated) {
+                try E2EEFileCrypto.decrypt(blob, fileKey: fileKey)
+            }.value
+            try await requireCurrentChatMedia(generation: generation, binding: binding)
+            // The descriptor declared this size inside the ciphertext;
+            // plaintext of any other size is not what was described.
+            guard plain.count == attachment.byteSize else { throw APIError.invalidResponse }
+            guard try landChatAttachmentData(plain, to: destination, generation: generation) else {
+                throw APIError.accountChanged
+            }
+            return destination
+        }
+        let destination = ChatAttachmentFiles.downloadedURL(
+            attachmentID: attachment.id, filename: attachment.filename,
+            mimeType: attachment.mimeType, accountID: binding.accountID
+        )
+        if FileManager.default.fileExists(atPath: destination.path) { return destination }
+        guard let url = await client.attachmentURL(id: attachment.id, variant: "content") ?? attachment.url
+        else { throw APIError.invalidResponse }
+        try await requireCurrentChatMedia(generation: generation, binding: binding)
+        let temporary = try await client.downloadMedia(from: url)
+        do {
+            try await requireCurrentChatMedia(generation: generation, binding: binding)
+        } catch {
+            try? FileManager.default.removeItem(at: temporary)
+            throw error
+        }
+        guard try landDownloadedChatAttachment(from: temporary, to: destination, generation: generation) else {
+            throw APIError.accountChanged
+        }
+        return destination
+    }
+
+    /// A poster for a plain chat attachment: the server thumbnail when
+    /// there is one, fetched authenticated. Never for a sealed blob —
+    /// the server has no thumbnail of ciphertext, and pretending
+    /// otherwise would mean it had the plaintext.
+    func chatAttachmentThumbnailURL(_ attachment: MessageAttachment) async -> URL? {
+        guard attachment.encrypted == nil else { return nil }
+        if let thumbnail = attachment.thumbnailURL ?? attachment.previewURL { return thumbnail }
+        return await client.attachmentURL(id: attachment.id, variant: "thumbnail")
+    }
+
     // MARK: Presence
 
     func presence(for actorID: String) -> PresenceItem? { presenceByActor[actorID] }
@@ -3247,8 +4036,17 @@ extension MessagingStore {
             // there is no fallback to the pipeline below when this
             // branch is taken: a failure (including the key-change
             // gate) fails the send honestly.
-            if isTreatedAsEncrypted(id), let encryptedConversation = conversation(id: id),
-               encryptedConversation.kind == .direct, let remote = encryptedConversation.participants.first {
+            if isTreatedAsEncrypted(id) {
+                // Fail closed (2026-12-14 audit): this used to be one
+                // combined condition, so an encrypted chat with no
+                // participant loaded, or a group carrying an encryption
+                // record, fell through to the plaintext pipeline below
+                // with the recording in the clear.
+                guard let encryptedConversation = conversation(id: id),
+                      encryptedConversation.kind == .direct,
+                      let remote = encryptedConversation.participants.first, !remote.id.isEmpty else {
+                    throw E2EECryptoError.encryptedRouteUnavailable
+                }
                 let data = try Data(contentsOf: note.fileURL)
                 let voiceEnvelopeID = try await E2EEService(client: client).sendVoiceNote(
                     audio: data, durationMs: note.durationMs, waveform: note.waveform,
@@ -3286,6 +4084,8 @@ extension MessagingStore {
             sendingIDs.remove(localID)
             if (error as? E2EECryptoError) == .identityKeyChanged {
                 actionError = "Sending is paused until you accept the new security code. Open the encryption info for this chat to review it."
+            } else if (error as? E2EECryptoError) == .encryptedRouteUnavailable {
+                actionError = Self.encryptedRouteUnavailableCopy
             } else {
                 actionError = "Couldn't send voice note."
             }
@@ -3439,6 +4239,9 @@ enum E2EEEnvelopeMerger {
         /// decrypt is async and lives in the store); nil for every
         /// other kind.
         var voiceAttachment: MessageAttachment? = nil
+        /// A decoded sealed-media payload. The blobs are not fetched
+        /// by the merge; the bubble decrypts lazily.
+        var mediaPayload: E2EEMediaPayload? = nil
     }
 
     struct Result: Sendable {
@@ -3506,7 +4309,22 @@ enum E2EEEnvelopeMerger {
                 changed = true
             case "message":
                 guard !known else { continue }
-                if let attachment = envelope.voiceAttachment {
+                if let payload = envelope.mediaPayload {
+                    items.append(Message(
+                        id: messageID, conversationID: conversationID, sender: remote,
+                        body: .text(payload.caption), sentAt: envelope.createdAt,
+                        delivery: .delivered, isOwn: false,
+                        replyTo: payload.replyToID.map {
+                            MessageReplyPreview(id: $0, senderName: payload.replyToName ?? "",
+                                                body: payload.replyToBody ?? "", deleted: false)
+                        },
+                        kind: .media,
+                        attachments: payload.messageAttachments(envelopeID: envelope.envelopeID)
+                    ))
+                    added += 1
+                    changed = true
+                    readable.append(envelope.envelopeID)
+                } else if let attachment = envelope.voiceAttachment {
                     items.append(Message(
                         id: messageID, conversationID: conversationID, sender: remote,
                         body: .text(""), sentAt: envelope.createdAt, delivery: .delivered, isOwn: false,
@@ -3515,7 +4333,8 @@ enum E2EEEnvelopeMerger {
                     added += 1
                     changed = true
                     readable.append(envelope.envelopeID)
-                } else if let text = envelope.text, E2EEVoicePayload.decode(from: text) == nil {
+                } else if let text = envelope.text, E2EEVoicePayload.decode(from: text) == nil,
+                          !text.hasPrefix(E2EEMediaPayload.marker) {
                     items.append(Message(
                         id: messageID, conversationID: conversationID, sender: remote,
                         body: .text(text), sentAt: envelope.createdAt, delivery: .delivered, isOwn: false

@@ -14,10 +14,11 @@ import SwiftUI
 /// Section 13 decisions (recorded in the PR body):
 /// - Q2 Panels: no tile in v1 — no Panels route or Product Hub panels
 ///   collection exists, so there is no honest destination.
-/// - Q3 Forge: always opens the Product Hub developer section. No Builder
-///   Module id exists in the client or the server repo, so an installed-check
-///   cannot be evaluated honestly; the developer section is where the Builder
-///   Module will live when it ships.
+/// - Q3 Forge: superseded 2026-12-12. Forge is reserved for the real
+///   submission pipeline, which has no native screen yet, and the old tile
+///   opened a developer collection that changed nothing. The honest door
+///   is Developer Studio, under that name; a Forge tile returns only with
+///   a real submissions destination.
 /// - Q4 Recent chats: yes, max 3, in-memory only.
 /// - Q6 iPad/landscape: superseded — the dock is a full-body panel on every
 ///   width (Andrei, 2026-12-06; see SpatialDockLayer). The 600 pt cap is gone.
@@ -38,21 +39,20 @@ import SwiftUI
 struct QuickAccessMolibooRow: View {
     let closePanel: () -> Void
     @Environment(AppEnvironment.self) private var app
-    @AppStorage(ModulaMascotSettings.kindKey) private var mascotKindRaw = ModulaMascotKind.pip.rawValue
 
     var body: some View {
         // Signed out there is no "your Moliboo" to show, even though the
         // local mascot kind still has a default.
-        let kind = app.auth.isSignedIn ? ModulaMascotKind(rawValue: mascotKindRaw) : nil
-        let dayMood = MolibooDayMood.resolve(now: Date(), kind: kind, streak: MascotProgressStore.shared.streak)
+        let resident = app.auth.isSignedIn ? MolibooResidentCenter.shared.state.companion : nil
+        let dayMood = MolibooDayMood.resolve(now: Date(), resident: resident, streak: MascotProgressStore.shared.streak)
         Button {
             closePanel()
             app.navigation.open(MolibooWorldEntry.route)
             HapticEngine.shared.play(.navigation)
         } label: {
             HStack(spacing: ModulaSpacing.sm) {
-                if let kind {
-                    ModulaMascotFigure(kind: kind, pose: .still(dayMood.mascotMood), size: 24)
+                if let dna = resident?.dna {
+                    MolibooGenesisDNAFigure(dna: dna, size: 28, smiling: dayMood.emotion != .sleepy)
                         .frame(width: 28)
                         .accessibilityHidden(true)
                 } else {
@@ -76,9 +76,10 @@ struct QuickAccessMolibooRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.panelRow)
-        .accessibilityLabel(kind.map { "\(MolibooWorldEntry.title), \($0.name)" } ?? MolibooWorldEntry.title)
+        .accessibilityLabel(resident.map { "\(MolibooWorldEntry.title), \($0.displayName)" } ?? MolibooWorldEntry.title)
         .accessibilityHint(MolibooWorldEntry.blurb)
         .accessibilityIdentifier("quickaccess.moliboo")
+        .task { await MolibooResidentCenter.shared.load(client: app.client, accountID: app.auth.account?.accountId) }
     }
 }
 
@@ -156,11 +157,10 @@ struct QuickAccessRecentChats: View {
 /// the Moliboo figure first, then SF Symbols in quiet flat squares, so
 /// they read as Modula's destinations and never as installed modules.
 /// Every tile closes the dock first, then navigates an existing route.
-/// Settings lives in the identity footer when one is present; the
-/// central-sheet host, which has no footer, keeps the tile.
+/// No Settings tile in any host (2026-12-14): Settings and identity
+/// already have their homes, and Modules is for modules.
 struct QuickAccessModulaGrid: View {
     let closePanel: () -> Void
-    var showsSettings = false
     @Environment(AppEnvironment.self) private var app
 
     private struct Tile: Identifiable {
@@ -173,19 +173,16 @@ struct QuickAccessModulaGrid: View {
 
     /// Games is always shown (Q8, decided by Andrei 2026-12-04: games are
     /// live from launch, never hidden). Panels is deferred: no Panels
-    /// route exists (Q2). Forge opens the Product Hub developer section —
-    /// the Builder Module has no client-visible id yet (see the file
-    /// header). Extensions opens Settings › Chats › Previews, the page
+    /// route exists (Q2). No Forge tile until submissions are real (Q3,
+    /// see the file header); Developer Studio is the work door. Extensions opens Settings › Chats › Previews, the page
     /// that holds the Browser extensions entry. The hub tile is named
     /// Product Hub — a Modules tile inside Modules is a riddle — and keeps
     /// its identifier.
     private var tiles: [Tile] {
-        var tiles = [
+        [
             Tile(id: "games", title: "Games", symbol: "gamecontroller",
                  route: .productHub(.gubic)),
-            Tile(id: "forge", title: "Forge", symbol: "hammer",
-                 route: .productHub(.collection(.developer))),
-            Tile(id: "studio", title: "Studio", symbol: "paintpalette",
+            Tile(id: "studio", title: "Developer Studio", symbol: "hammer",
                  route: .developer(.studio)),
             Tile(id: "saved", title: "Saved", symbol: "bookmark",
                  route: .saved(.root)),
@@ -194,11 +191,6 @@ struct QuickAccessModulaGrid: View {
             Tile(id: "extensions", title: "Extensions", symbol: "puzzlepiece.extension",
                  route: .settings(.chats(.previews))),
         ]
-        if showsSettings {
-            tiles.append(Tile(id: "settings", title: "Settings", symbol: "gearshape",
-                              route: .settings(.root)))
-        }
-        return tiles
     }
 
     var body: some View {
@@ -242,23 +234,22 @@ struct QuickAccessModulaGrid: View {
 struct QuickAccessMolibooTile: View {
     let closePanel: () -> Void
     @Environment(AppEnvironment.self) private var app
-    @AppStorage(ModulaMascotSettings.kindKey) private var mascotKindRaw = ModulaMascotKind.pip.rawValue
 
     var body: some View {
-        let kind = app.auth.isSignedIn ? ModulaMascotKind(rawValue: mascotKindRaw) : nil
-        let dayMood = MolibooDayMood.resolve(now: Date(), kind: kind, streak: MascotProgressStore.shared.streak)
+        let resident = app.auth.isSignedIn ? MolibooResidentCenter.shared.state.companion : nil
+        let dayMood = MolibooDayMood.resolve(now: Date(), resident: resident, streak: MascotProgressStore.shared.streak)
         ModulesDockDestinationTile(
             title: MolibooWorldEntry.title,
             identifier: "quickaccess.moliboo",
-            accessibilityLabel: kind.map { "\(MolibooWorldEntry.title), \($0.name)" } ?? MolibooWorldEntry.title,
+            accessibilityLabel: resident.map { "\(MolibooWorldEntry.title), \($0.displayName)" } ?? MolibooWorldEntry.title,
             hint: MolibooWorldEntry.blurb,
             action: {
                 closePanel()
                 app.navigation.open(MolibooWorldEntry.route)
                 HapticEngine.shared.play(.navigation)
             }) {
-            if let kind {
-                ModulaMascotFigure(kind: kind, pose: .still(dayMood.mascotMood), size: 44)
+            if let dna = resident?.dna {
+                MolibooGenesisDNAFigure(dna: dna, size: 48, smiling: dayMood.emotion != .sleepy)
                     .accessibilityHidden(true)
             } else {
                 Image(systemName: "sparkles")
@@ -267,6 +258,7 @@ struct QuickAccessMolibooTile: View {
                     .accessibilityHidden(true)
             }
         }
+        .task { await MolibooResidentCenter.shared.load(client: app.client, accountID: app.auth.account?.accountId) }
     }
 }
 

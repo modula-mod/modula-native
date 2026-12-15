@@ -31,6 +31,7 @@ struct CommunicationDock: View {
     let morphNamespace: Namespace.ID
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ModulaLivePalette private var palette
 
     /// One `.dragThreshold` tick per swipe: latched when the drag first
     /// reaches the commit line, cleared when the gesture ends, so holding
@@ -74,7 +75,7 @@ struct CommunicationDock: View {
         .modulaGlass(in: Capsule(), interactive: false)
         // Opaque backing: the glass alone is translucent by design, so list
         // text scrolling underneath showed through the pill.
-        .background(Color(uiColor: .systemBackground), in: Capsule())
+        .background(palette.canvas, in: Capsule())
         .padding(.horizontal, ModulaLayout.contentInset)
         .padding(.bottom, 6)
         // Round 62: the capsule follows the finger at a fifth of the drag,

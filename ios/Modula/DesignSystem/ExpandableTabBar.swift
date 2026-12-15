@@ -22,8 +22,8 @@ import SwiftUI
 /// navigation or a policy change; Suppressed restores Resting only.
 enum ExpandableBarState: Equatable, Sendable {
     case resting
-    /// The accessory bar grown into its panel: every enabled context at
-    /// once, anchored where the bar was. Never open at the same time as
+    /// The accessory bar grown into its blurred region, rising from
+    /// where the bar was. Never open at the same time as
     /// the identity panel: one state means the expansions exclude each
     /// other. (Was `.tools`, the hidden tray; renamed honestly in v2.)
     case accessories
@@ -34,6 +34,49 @@ enum ExpandableBarState: Equatable, Sendable {
     case panel
     case menu
     case suppressed
+
+    /// The slim accessory capsule stands down while Spaces is open
+    /// (2026-12-14 phone QA): Spaces, the Modules/Product Hub pill and
+    /// the tab bar were three bars piled at the bottom of the screen.
+    /// The tab capsule itself always stays, so the spaces glyph that
+    /// opened the panel is still the one that closes it, and no gesture
+    /// or tab changes hands. Accessories open already replaces the
+    /// capsule with its blurred region, as before.
+    var showsAccessoryCapsule: Bool {
+        self != .accessories && self != .spaces
+    }
+}
+
+/// Spaces panel geometry, pure so the void cannot come back unnoticed
+/// (2026-12-14 phone QA: two rows floating in the middle of a dark slab
+/// more than half the screen tall). The old list was a ViewThatFits
+/// around a ScrollView inside a maxHeight frame, and the flexible
+/// scroll view claimed the whole cap whatever the rows needed. The list
+/// is now exactly as tall as its measured rows, bounded at half the
+/// screen, inside which it scrolls -- many spaces and accessibility
+/// text sizes scroll, two spaces are two rows.
+enum SpacesPanelLayout {
+    /// One row at rest: a little over a minimum touch target, so the
+    /// active row's pill has air around its two lines.
+    static let rowMinimumHeight: CGFloat = 56
+    static let rowSpacing: CGFloat = 2
+    /// The list never takes more than half the screen; the header and
+    /// Manage spaces stay fixed outside it.
+    static let listScreenFraction: CGFloat = 0.5
+
+    /// Before the first measurement, the rows' own minimums -- never
+    /// zero (a panel that flashes empty) and never the cap (the void).
+    static func estimatedListHeight(rowCount: Int) -> CGFloat {
+        guard rowCount > 0 else { return 0 }
+        return CGFloat(rowCount) * rowMinimumHeight
+            + CGFloat(rowCount - 1) * rowSpacing
+    }
+
+    static func listHeight(measured: CGFloat, rowCount: Int,
+                           screenHeight: CGFloat) -> CGFloat {
+        let content = measured > 0 ? measured : estimatedListHeight(rowCount: rowCount)
+        return min(max(content, 0), max(screenHeight, 0) * listScreenFraction)
+    }
 }
 
 @MainActor @Observable
@@ -48,6 +91,15 @@ final class ExpandableTabBarStore {
     /// confirmed (DESIGN §2.2 failure honesty).
     var actingIdentityName: String?
     var actingIdentityAvatarURL: URL?
+
+    /// The accessory context the user swiped or tapped to, this visit.
+    /// Nil means the resting one: the first enabled context this route
+    /// can perform, because order is the default. Reset on navigation
+    /// and on a customisation change, never stored. On the store, not
+    /// the bar, because the blurred Accessories region is hosted by the
+    /// shell (it bleeds behind the capsule) and the two must never
+    /// disagree about the current context.
+    var accessoryContext: AccessoryBarContext?
 
     func toggleAccessories() {
         switch state {
@@ -563,18 +615,42 @@ struct ActingAsPill: View {
     let name: String
     @Environment(AppEnvironment.self) private var app
 
+    /// The acting identity's own DTO, when it is the one named: its
+    /// silhouette travels with the pill, so a company never wears a
+    /// person glyph in the shell or the composer.
+    private var acting: ModulaProfile? {
+        guard let profile = app.actingActor.actingProfile,
+              profile.displayName == name else { return nil }
+        return profile
+    }
+
     var body: some View {
-        Label("Acting as \(name)", systemImage: "person.crop.circle.badge.checkmark")
-            .font(.caption.weight(.semibold))
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(app.appearance.liveAccent.opacity(0.16), in: Capsule())
-            .foregroundStyle(app.appearance.liveAccent)
-            .accessibilityElement(children: .combine)
-            // Truncation is visual only: VoiceOver always hears the whole identity.
-            .accessibilityLabel("Acting as \(name)")
+        HStack(spacing: 6) {
+            if let acting {
+                IdentityMarkView(shape: acting.presentation().markShape,
+                                 name: acting.displayName, handle: acting.handle,
+                                 imageURL: acting.avatarURL, size: 18)
+            } else {
+                Image(systemName: "person.crop.circle.badge.checkmark")
+            }
+            Text("Acting as \(name)")
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if let acting, !acting.presentation().isPersonal {
+                Text("· \(acting.presentation().kindLabel)")
+                    .lineLimit(1)
+                    .foregroundStyle(app.appearance.liveAccent.opacity(0.75))
+            }
+        }
+        .font(.caption.weight(.semibold))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(app.appearance.liveAccent.opacity(0.16), in: Capsule())
+        .foregroundStyle(app.appearance.liveAccent)
+        .accessibilityElement(children: .combine)
+        // Truncation is visual only: VoiceOver always hears the whole identity.
+        .accessibilityLabel(acting.map { "Acting as \(name), \($0.presentation().kindLabel)" }
+                            ?? "Acting as \(name)")
     }
 }
 
@@ -651,6 +727,180 @@ struct ExpandableBottomChrome: View {
     }
 }
 
+// MARK: - Accessories blurred region, hosted by the shell
+
+/// Hosts the open Accessories region at shell level, between the tabs
+/// and the chrome: the frost has to bleed to both screen edges and
+/// behind the tab capsule, which the chrome's own margins and bottom
+/// offset would have cut into a card again. The capsule is drawn after
+/// this layer and stays cleanly present and interactive in front of
+/// the blur; the sharp app above the fade is covered by one clear
+/// catcher, so a tap there closes instead of triggering what is
+/// underneath, and the tiles -- drawn after the catcher -- keep every
+/// tap of their own.
+///
+/// Motion is the full-body family's: one progress number, the panel
+/// spring in and out, content arriving faded and blurred then
+/// sharpening, Reduce Motion a plain fade. The region stays mounted
+/// for its close, on a snapshot of the route and contexts it opened
+/// with, so a tile that navigates never re-pages the frost mid-fade.
+struct AccessoriesBlurLayer: View {
+    let route: AppRoute
+    let showsAccessory: Bool
+    let store: ExpandableTabBarStore
+
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var progress: CGFloat = 0
+    @State private var shown = false
+    @State private var hideGeneration = 0
+    /// Bumped on every open, so a quick reopen during the 700 ms
+    /// close -- same mounted panel, replaced snapshot -- is a new
+    /// open the panel refreezes for, never the previous one's pages.
+    @State private var openGeneration = 0
+    @State private var snapshot: Snapshot?
+
+    private struct Snapshot {
+        var route: AppRoute
+        var contexts: [AccessoryBarContext]
+        var current: AccessoryBarContext
+        var generation: Int
+    }
+
+    private func takeSnapshot(current: AccessoryBarContext) {
+        openGeneration += 1
+        snapshot = Snapshot(route: route, contexts: contexts,
+                            current: current, generation: openGeneration)
+    }
+
+    private var isHome: Bool {
+        if case .home = route { return true }
+        return false
+    }
+    private var contexts: [AccessoryBarContext] {
+        app.appearance.accessoryBar.availableContexts(isHome: isHome)
+    }
+    private var current: AccessoryBarContext? {
+        AccessoriesRegionLayout.selected(store.accessoryContext, in: contexts)
+    }
+    private var isOpen: Bool { showsAccessory && store.state == .accessories && current != nil }
+
+    /// What the content must clear, from the same metrics the chrome
+    /// draws with: the capsule, the offset it floats at, the accessory
+    /// gap, and the acting-as pill while one is actually shown above it.
+    private var bottomClearance: CGFloat {
+        ShellTabBarMetrics.barHeight(for: dynamicTypeSize)
+            + ShellTabBarMetrics.bottomOffset
+            + ShellTabBarMetrics.accessoryGap
+            + (app.actingActor.actingIdentityName != nil
+                ? ShellChromeMetrics.actingPillHeight(for: dynamicTypeSize) : 0)
+    }
+
+    private func barHaptic(_ semantic: HapticSemantic) {
+        if TabBarCustomization.shared.haptics { HapticEngine.shared.play(semantic) }
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .bottom) {
+                if shown || isOpen, let shownSnapshot = snapshot {
+                    if isOpen {
+                        // The sharp app above the fade: tappable to close,
+                        // never through to the content underneath. Clear,
+                        // so nothing dims; the region below is drawn after
+                        // it and keeps its own taps.
+                        Color.clear
+                            .contentShape(Rectangle())
+                            .onTapGesture { close() }
+                            .accessibilityLabel("Hide tools")
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityAction { close() }
+                    }
+                    AccessoryBarPanel(
+                        route: shownSnapshot.route, contexts: shownSnapshot.contexts,
+                        current: shownSnapshot.current,
+                        openGeneration: shownSnapshot.generation,
+                        bottomClearance: bottomClearance,
+                        containerHeight: geometry.size.height,
+                        bottomInset: geometry.safeAreaInsets.bottom,
+                        progress: progress,
+                        onSelectContext: { context in
+                            store.accessoryContext = context
+                            // The @State, not the rendered copy above:
+                            // paging rewrites the snapshot the region
+                            // will close on.
+                            if var updated = snapshot {
+                                updated.current = context
+                                snapshot = updated
+                            }
+                            barHaptic(.selection)
+                        },
+                        onClose: { close() },
+                        onAction: { run in
+                            store.collapse()
+                            run()
+                        }
+                    )
+                    .frame(maxWidth: .infinity)
+                    // Modal only while open, like the full-body panels: a
+                    // region on its way out must not hold the tree.
+                    .accessibilityHidden(!isOpen)
+                    // And no finger either: the region stays mounted
+                    // for its 700 ms close over the destination, and
+                    // fading tiles, segments or the header drag must
+                    // never fire over the new screen. The clear
+                    // catcher above exists only while open, so a
+                    // closing region takes nothing at all and the
+                    // destination is live immediately.
+                    .allowsHitTesting(isOpen)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        }
+        .onChange(of: isOpen) { _, open in
+            if open {
+                if let current { takeSnapshot(current: current) }
+                shown = true
+                withAnimation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade
+                                           : SpatialSheetMetrics.panelSpring) { progress = 1 }
+            } else {
+                withAnimation(reduceMotion ? SpatialSheetMetrics.reduceMotionFade
+                                           : SpatialSheetMetrics.panelSpring) { progress = 0 }
+                scheduleHide()
+            }
+        }
+        .onAppear {
+            if isOpen, let current {
+                takeSnapshot(current: current)
+                shown = true
+                progress = 1
+            }
+        }
+    }
+
+    private func close() {
+        store.dismiss()
+        barHaptic(.lightImpact)
+    }
+
+    /// Leaves the region mounted until its spring has finished, then
+    /// unmounts it. The generation keeps an earlier close's timer from
+    /// unmounting a region that was reopened and closed again -- the
+    /// full-body panel's own rule.
+    private func scheduleHide() {
+        hideGeneration += 1
+        let generation = hideGeneration
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(700))
+            if generation == hideGeneration, !isOpen, progress == 0 {
+                shown = false
+                snapshot = nil
+            }
+        }
+    }
+}
+
 // MARK: - The bar
 
 struct ExpandableTabBar: View {
@@ -669,7 +919,11 @@ struct ExpandableTabBar: View {
     @State private var switchingSpaceId: String?
     @State private var spaceSwitchError: String?
     @AccessibilityFocusState private var spacesHeaderFocused: Bool
+    /// Measured height of the Spaces rows, so the glass fits its
+    /// content instead of claiming a cap (SpacesPanelLayout).
+    @State private var spacesRowsHeight: CGFloat = 0
     @State private var showsIdentities = false
+    @State private var showsDimonWallet = false
     @State private var scrubbedRow: Int?
     /// Measured height of the Focus rows stack (scrub geometry, §4.3).
     @State private var focusRowsHeight: CGFloat = 0
@@ -683,11 +937,6 @@ struct ExpandableTabBar: View {
     /// window expired mid-hold: holding past about 1.05 s collapsed the
     /// panel the long-press had just opened.
     @State private var homeReleaseSuppressed = false
-    /// The accessory context the user swiped or tapped to, this visit.
-    /// Nil means the resting one: the first enabled context this route
-    /// can perform, because order is the default. Reset on navigation
-    /// and on a customisation change, never stored.
-    @State private var accessoryContext: AccessoryBarContext?
 
     private var navigation: NavigationCoordinator { app.navigation }
     private var expanded: Bool { store.state == .panel || store.state == .menu }
@@ -720,10 +969,7 @@ struct ExpandableTabBar: View {
         app.appearance.accessoryBar.availableContexts(isHome: isHome)
     }
     private var currentAccessoryContext: AccessoryBarContext? {
-        if let accessoryContext, accessoryContexts.contains(accessoryContext) {
-            return accessoryContext
-        }
-        return accessoryContexts.first
+        AccessoriesRegionLayout.selected(store.accessoryContext, in: accessoryContexts)
     }
 
     /// Every bar haptic, gated by the user's Custom navigation haptics
@@ -778,53 +1024,49 @@ struct ExpandableTabBar: View {
                     // splitting the row (the #594 width lesson).
                     spacesPanel
                         .frame(maxWidth: ShellTabBarMetrics.spacesPanelMaximumWidth)
-                        .modulaChromePanel(
-                            in: RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous)
+                        // True Liquid Glass, the tab capsule's own answer
+                        // (Andrei, 2026-12-14: "make it glass, Liquid
+                        // Glass"). modulaChromePanel lays regularMaterial
+                        // and a canvas wash UNDER the glass, so the glass
+                        // sampled pre-blurred grey and the panel read as
+                        // an opaque slab. modulaGlass alone is real
+                        // glassEffect on iOS 26 inside this same
+                        // ModulaGlassGroup, a material before it, and the
+                        // theme palette's opaque surface under Reduce
+                        // Transparency -- all eight themes, one kit.
+                        // neverClear: real rows over the live feed are
+                        // regular Liquid Glass even under the Clear
+                        // intensity, so the text stays readable without
+                        // a material slab under the glass.
+                        .modulaGlass(
+                            in: RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous),
+                            interactive: false,
+                            neverClear: true
                         )
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.bottom, ShellTabBarMetrics.expansionGap)
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
                 }
-                if showsAccessory, let current = currentAccessoryContext {
+                if showsAccessory, store.state.showsAccessoryCapsule, let current = currentAccessoryContext {
                     // The accessory layer, visible at rest (v2): a slim
-                    // capsule above the tab capsule, or that same capsule
-                    // grown into its panel — exactly one of the two in the
-                    // hierarchy, sharing one glass identity so it morphs
-                    // rather than teleports. No scrim either way: RootView's
-                    // outside-tap catcher is clear, and the content scrolls
-                    // sharp behind and between all three glass shapes.
-                    Group {
-                        if store.state == .accessories {
-                            AccessoryBarPanel(
-                                route: route, contexts: accessoryContexts, current: current,
-                                onSelectContext: { context in
-                                    accessoryContext = context
-                                    store.dismiss()
-                                    barHaptic(.selection)
-                                },
-                                onClose: {
-                                    store.dismiss()
-                                    barHaptic(.lightImpact)
-                                },
-                                onAction: { run in
-                                    store.collapse()
-                                    run()
-                                }
-                            )
-                        } else {
-                            AccessoryBarView(
-                                route: route, contexts: accessoryContexts, current: current,
-                                onSelect: { context in
-                                    accessoryContext = context
-                                    barHaptic(.selection)
-                                },
-                                onExpand: {
-                                    store.openAccessories()
-                                    barHaptic(.lightImpact)
-                                }
-                            )
+                    // capsule above the tab capsule. Open, it is not here
+                    // at all: the blurred region is hosted by the shell
+                    // (AccessoriesBlurLayer), because its frost bleeds to
+                    // the screen edges and behind this capsule, and the
+                    // chrome's margins would have cut it into a card.
+                    // The capsule below stays present in front of the
+                    // blur either way.
+                    AccessoryBarView(
+                        route: route, contexts: accessoryContexts, current: current,
+                        onSelect: { context in
+                            store.accessoryContext = context
+                            barHaptic(.selection)
+                        },
+                        onExpand: {
+                            store.openAccessories()
+                            barHaptic(.lightImpact)
                         }
-                    }
+                    )
                     .modifier(ExpandableBarMorphID(id: "tab-bar-accessory",
                                                    active: !reduceMotion, namespace: glassMorph))
                     .frame(maxWidth: .infinity)
@@ -851,10 +1093,10 @@ struct ExpandableTabBar: View {
         }
         .onChange(of: route) { _, _ in
             // Order is the default: a new route rests on its first context.
-            accessoryContext = nil
+            store.accessoryContext = nil
         }
         .onChange(of: app.appearance.accessoryBar) { _, _ in
-            accessoryContext = nil
+            store.accessoryContext = nil
         }
         .onChange(of: showsAccessory) { _, shows in
             // The bar the user just turned off (or policy just hid) does
@@ -946,6 +1188,14 @@ struct ExpandableTabBar: View {
             }
             .modulaSheetStyle()
         }
+        .sheet(isPresented: $showsDimonWallet) {
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack { DimonWalletView(accountId: app.auth.account?.accountId) }
+                }
+            }
+            .modulaSheetStyle()
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Global navigation")
     }
@@ -1027,8 +1277,12 @@ struct ExpandableTabBar: View {
     /// content language at anchored scale — check on the current space,
     /// and only the metadata the switcher already shows: no invented
     /// member counts or activity, because a space is an arrangement, not
-    /// a room. The list scrolls inside a cap; the header and footer do
-    /// not, so the swipe-down close lives on the header alone.
+    /// a room. A space carries no art or image in the store, so none is
+    /// invented here. The glass fits the measured rows and the list
+    /// scrolls only past half the screen; the header and footer do not,
+    /// so the swipe-down close lives on the header alone. Create,
+    /// rename and the rest stay in the one management surface the
+    /// footer opens -- no second, partial spaces UI.
     private var spacesPanel: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: ModulaSpacing.sm) {
@@ -1053,11 +1307,21 @@ struct ExpandableTabBar: View {
                 .accessibilityIdentifier("tabbar.spaces.close")
             }
             .modifier(PanelHeaderSwipeDown(enabled: true) { store.collapse() })
-            ViewThatFits(in: .vertical) {
+            // Content-fitted, then bounded: the rows measure themselves
+            // and the scroll view is exactly that tall, up to half the
+            // screen. No ViewThatFits, no maxHeight for a flexible scroll
+            // view to claim -- that pair was the giant empty slab.
+            ScrollView {
                 spacesRows
-                ScrollView { spacesRows }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        spacesRowsHeight = height
+                    }
             }
-            .frame(maxHeight: UIScreen.main.bounds.height * 0.5)
+            .frame(height: SpacesPanelLayout.listHeight(
+                measured: spacesRowsHeight,
+                rowCount: app.profileAssemblies.profiles.count,
+                screenHeight: UIScreen.main.bounds.height))
+            .scrollBounceBehavior(.basedOnSize)
             if let spaceSwitchError {
                 // Failure honesty, where the tap happened: the panel stays
                 // open, the check stays on the space the server confirmed.
@@ -1096,11 +1360,16 @@ struct ExpandableTabBar: View {
         .accessibilityIdentifier("tabbar.spaces.panel")
         .accessibilityAction(.escape) { store.dismiss() }
         .onAppear { spacesHeaderFocused = true }
+        .onChange(of: app.profileAssemblies.profiles.count) { _, _ in
+            // A space arrived or left: re-measure rather than fit the
+            // glass to a list that is no longer there.
+            spacesRowsHeight = 0
+        }
     }
 
     private var spacesRows: some View {
         let spaces = app.profileAssemblies
-        return VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: SpacesPanelLayout.rowSpacing) {
             ForEach(spaces.profiles) { space in
                 let isActive = space.id == spaces.activeProfileId
                 Button {
@@ -1113,16 +1382,26 @@ struct ExpandableTabBar: View {
                             ProgressView()
                         } else if isActive {
                             Image(systemName: "checkmark")
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(size: 13, weight: .bold))
                                 .foregroundStyle(app.appearance.liveAccent)
+                                .accessibilityHidden(true)
                         }
                     }
-                    .frame(minHeight: 52)
+                    .padding(.horizontal, ModulaSpacing.xs)
+                    .frame(minHeight: SpacesPanelLayout.rowMinimumHeight)
+                    // The current space is a quiet accent pill inside the
+                    // glass, never colour alone: the check, the Active
+                    // subtitle and the selected trait all say it too.
+                    // Accent and primary come from the live theme, so the
+                    // pill is right on all eight, glass or opaque.
+                    .background(
+                        isActive ? app.appearance.liveAccent.opacity(contrast == .increased ? 0.24 : 0.15) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
                 .disabled(switchingSpaceId != nil)
-                .accessibilityLabel(space.name)
+                .accessibilityLabel("\(space.name), \(ProfileAssemblyRowLabel.subtitle(space, isActive: isActive))")
                 .accessibilityValue(isActive ? "Current space" : "")
                 .accessibilityAddTraits(isActive ? [.isSelected, .isButton] : .isButton)
                 .accessibilityIdentifier("tabbar.spaces.row.\(space.id)")
@@ -1430,8 +1709,7 @@ struct ExpandableTabBar: View {
         return "Identity, \(name), \(focus)"
     }
 
-    /// The shared identity image (IdentityImageView) — the capsule and
-    /// the Modules Dock footer render the same resolution, never two.
+    /// The shared identity image (IdentityImageView), one resolution.
     private func capsuleAvatar(size: CGFloat) -> some View {
         IdentityImageView(actingName: store.actingIdentityName,
                           actingAvatarURL: store.actingIdentityAvatarURL,
@@ -1493,6 +1771,10 @@ struct ExpandableTabBar: View {
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
             }
             Divider()
+            DimonWalletPanelRow(accountId: app.auth.account?.accountId) {
+                store.collapse()
+                showsDimonWallet = true
+            }
             panelFooter
         }
         .padding(ModulaSpacing.md)
@@ -1601,7 +1883,10 @@ struct ExpandableTabBar: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
             let acting = app.actingActor
-            let identities = app.identities.identities
+            // Only what acting-as can really hold: a bot row tried to
+            // resolve an empty handle, and an unknown kind is not
+            // offered on a guess.
+            let identities = app.identities.identities.filter(\.isActableIdentity)
             if identities.isEmpty {
                 identityRow(name: headerName, detail: "You", isCurrent: acting.actingActorId == nil) {
                     acting.setActingAsPrimary()
@@ -1612,7 +1897,8 @@ struct ExpandableTabBar: View {
                     if identity.isPrimary {
                         identityRow(
                             name: identity.displayName,
-                            detail: "You",
+                            detail: "@\(identity.handle) · You",
+                            shape: .circle, handle: identity.handle,
                             isCurrent: acting.actingActorId == nil
                         ) {
                             acting.setActingAsPrimary()
@@ -1622,6 +1908,8 @@ struct ExpandableTabBar: View {
                         identityRow(
                             name: identity.displayName,
                             detail: switcherDetail(for: identity),
+                            shape: switcherPresentation(for: identity).markShape,
+                            handle: identity.handle,
                             isCurrent: acting.actingActorId == identity.actorId
                         ) {
                             Task { await acting.setActingActor(actorId: identity.actorId, handle: identity.handle) }
@@ -1635,7 +1923,11 @@ struct ExpandableTabBar: View {
                 ForEach(acting.pages.filter { !$0.isOwned && !ownedIds.contains($0.actorId) }) { page in
                     identityRow(
                         name: page.displayName,
-                        detail: "\(page.accessLabel) · \(PageCategory.label(for: page.category)) page",
+                        detail: "@\(page.handle) · \(PageCategory.label(for: page.category)) page · \(page.accessLabel)",
+                        // The pages list carries no underlying kind, so
+                        // the page seal stands rather than a guessed
+                        // cluster.
+                        shape: .seal, handle: page.handle,
                         isCurrent: acting.actingActorId == page.actorId
                     ) {
                         Task { await acting.setActingActor(actorId: page.actorId, handle: page.handle) }
@@ -1653,16 +1945,24 @@ struct ExpandableTabBar: View {
 
     /// An owned identity's switcher detail: its page standing when it
     /// has a page (from `/v1/me/pages`), else its identity kind.
-    private func switcherDetail(for identity: OwnedIdentity) -> String {
-        if let page = app.actingActor.pageAccess(actorId: identity.actorId) {
-            return "\(PageCategory.label(for: page.category)) page · \(page.accessLabel)"
-        }
-        return kindLabel(identity.kind)
+    private func switcherPresentation(for identity: OwnedIdentity) -> IdentityPresentation {
+        .resolve(rawKind: identity.kind,
+                 pageCategory: app.actingActor.pageAccess(actorId: identity.actorId)?.category,
+                 isPrimary: identity.isPrimary)
     }
 
-    private func identityRow(name: String, detail: String, isCurrent: Bool, action: @escaping () -> Void) -> some View {
+    private func switcherDetail(for identity: OwnedIdentity) -> String {
+        if let page = app.actingActor.pageAccess(actorId: identity.actorId) {
+            return "@\(identity.handle) · \(switcherPresentation(for: identity).kindLabel) · \(page.accessLabel)"
+        }
+        return "@\(identity.handle) · \(identity.presentation.kindLabel) · Owner"
+    }
+
+    private func identityRow(name: String, detail: String, shape: IdentityMarkShape = .circle,
+                             handle: String = "", isCurrent: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: ModulaSpacing.sm) {
+                IdentityMarkView(shape: shape, name: name, handle: handle, size: 32)
                 Image(systemName: isCurrent ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(isCurrent ? app.appearance.liveAccent : .secondary)
                     .accessibilityHidden(true)
@@ -1679,14 +1979,6 @@ struct ExpandableTabBar: View {
         .accessibilityLabel(isCurrent ? "\(name), \(detail), current identity" : "Act as \(name), \(detail)")
     }
 
-    private func kindLabel(_ kind: String) -> String {
-        switch kind {
-        case "organisation": "Organisation"
-        case "team": "Team"
-        case "service": "Service"
-        default: "Identity"
-        }
-    }
 
     /// "View identity" opens the identity currently being acted as.
     /// Selecting the profile tab always shows the primary identity, so
@@ -1939,6 +2231,11 @@ struct ExpandableTabBar: View {
         }
         Task {
             if await focusSession.applyReachability(kind) {
+                // The shared sound fence adopts the state the server
+                // just confirmed, so Invisible quiets every Moliboo
+                // cue now, not at the next account load.
+                MolibooSoundFenceSession.shared.adoptConfirmedFocus(
+                    focusSession.focus, accountID: app.auth.account?.accountId)
                 // Selection haptic on the confirmed change only
                 // (DESIGN §4.1): after the server confirmed, so a
                 // failed apply — menu stays open — stays silent.

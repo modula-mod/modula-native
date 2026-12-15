@@ -5,7 +5,33 @@ import Observation
 @MainActor @Observable
 final class AppearanceStore {
     enum Theme: String, CaseIterable, Codable, Identifiable { case system, light, dark; var id: Self { self } }
-    enum DarkStyle: String, CaseIterable, Codable, Identifiable { case standard, dim, oled; var id: Self { self } }
+    /// The dark canvas. Standard, Dim and OLED used to be the whole list,
+    /// and Standard resolved to the system background — pure black in
+    /// dark mode, identical to OLED. Every style now owns an opaque
+    /// palette in the design contract (dark = Standard there), and
+    /// Midnight / Forest / Plum are real tinted canvases, not washes.
+    enum DarkStyle: String, CaseIterable, Codable, Identifiable {
+        case standard, dim, oled, midnight, forest, plum
+        var id: Self { self }
+        var title: String { self == .oled ? "OLED" : rawValue.capitalized }
+        var character: String {
+            switch self {
+            case .standard: "Charcoal, the everyday dark"
+            case .dim: "Softer blue-grey, easier at night"
+            case .oled: "True black, pixels off"
+            case .midnight: "Deep navy"
+            case .forest: "Dark green, calm"
+            case .plum: "Warm dark violet"
+            }
+        }
+    }
+    /// The light canvas. Paper is a warm off-white; Standard stays cool.
+    enum LightStyle: String, CaseIterable, Codable, Identifiable {
+        case standard, paper
+        var id: Self { self }
+        var title: String { rawValue.capitalized }
+        var character: String { self == .paper ? "Warm, like a page" : "Cool and clean" }
+    }
     enum Accent: String, CaseIterable, Codable, Identifiable {
         case modulaTeal, ocean, violet, coral, moss, graphite
         var id: Self { self }
@@ -51,6 +77,7 @@ final class AppearanceStore {
     private let key = "modula.native.appearance.v2"
     var theme: Theme { didSet { save() } }
     var darkStyle: DarkStyle { didSet { save() } }
+    var lightStyle: LightStyle { didSet { save() } }
     var accent: Accent { didSet { save() } }
     var fontFamily: FontFamily { didSet { save() } }
     var textSize: TextSize { didSet { save() } }
@@ -76,6 +103,16 @@ final class AppearanceStore {
     /// where it shows and which real contexts it carries, in order.
     /// Same store (and same scoping) as the tab set it sits beside.
     var accessoryBar: AccessoryBarCustomization { didSet { save() } }
+    /// Installed downloadable themes and the applied one, if any. Bytes
+    /// live in DownloadedThemeStore (re-verified on every load), never in
+    /// this snapshot; nil applied means the eight built-in canvases.
+    let downloadedThemeStore: DownloadedThemeStore
+    var appliedDownloadedTheme: DownloadedTheme?
+    var downloadedThemeEntries: [DownloadedThemeStore.Entry] = []
+    /// Why downloaded themes are not running, when the data itself is the
+    /// problem (damaged index, a purge that did not finish). Shown in
+    /// Appearance with a way to discard the data — never swallowed.
+    var downloadedThemeError: String?
 
     var colorScheme: ColorScheme? { switch theme { case .system: nil; case .light: .light; case .dark: .dark } }
     /// Named swatch, or the wheel colour when one is stored. This is the one
@@ -83,8 +120,14 @@ final class AppearanceStore {
     /// module environment alike. Modules used to be handed `accent.hex`, the
     /// named swatch, so a wheel colour showed everywhere except inside them.
     var liveAccentHex: String {
-        customAccentHex.flatMap(Self.normalizedHex) ?? accent.hex
+        // An applied theme owns the accent while it is applied: its accent
+        // was validated against its own canvases, a wheel colour was not.
+        appliedDownloadedTheme?.accent ?? storedAccentHex
     }
+    /// The person's own accent, theme or no theme: what the built-in
+    /// canvases draw, and what returns when a theme is left.
+    var storedAccentHex: String { customAccentHex.flatMap(Self.normalizedHex) ?? accent.hex }
+    var storedAccent: Color { Color(hex: storedAccentHex) }
     var liveAccent: Color { Color(hex: liveAccentHex) }
     var accentTitle: String { customAccentHex == nil ? accent.title : "Custom" }
 
@@ -109,10 +152,13 @@ final class AppearanceStore {
     /// It is not small-text compliance, and accent must never be the only
     /// signal — every accent use keeps its label, icon or shape.
     static let accentContrastFloor = 3.0
-    /// The light canvas, and the dark preview canvas (0.11/0.12/0.14) the
-    /// Appearance page draws. A colour that clears the dark canvas clears
-    /// OLED black by more, so these two bound the real surfaces.
-    static let accentCanvases = ["#FFFFFF", "#1C1F24"]
+    /// The canvases an accent has to survive: the light surface, Paper
+    /// (the warm light canvas — Modula Teal clears it at exactly 3.00:1)
+    /// and Dim, the lightest dark canvas. A colour that clears Dim clears
+    /// every darker canvas by more, and one that clears white and Paper
+    /// clears the cool light canvas between them. Raised surfaces are
+    /// closer to mid-tone, so accent there is never the only signal.
+    static let accentCanvases = ["#FFFFFF", "#FAF6EE", "#1D242E"]
 
     static func isReadableAccent(hex: String) -> Bool {
         guard let normalized = normalizedHex(hex) else { return false }
@@ -175,11 +221,12 @@ final class AppearanceStore {
     }
     enum LegacyAppearance: String, CaseIterable, Codable { case system, light, dark, oled }
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, downloadedThemeStore: DownloadedThemeStore = DownloadedThemeStore()) {
         self.defaults = defaults
         let saved = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
         theme = saved?.theme ?? .system
-        darkStyle = saved?.darkStyle ?? .standard
+        darkStyle = saved?.darkStyle.flatMap(DarkStyle.init(rawValue:)) ?? .standard
+        lightStyle = saved?.lightStyle.flatMap(LightStyle.init(rawValue:)) ?? .standard
         accent = saved?.accent ?? .modulaTeal
         fontFamily = saved?.fontFamily ?? .system
         textSize = saved?.textSize ?? .standard
@@ -198,12 +245,15 @@ final class AppearanceStore {
         edgePicker = saved?.edgePicker ?? .default
         tabBar = AppTab.sanitizedBar((saved?.tabBar ?? []).compactMap(AppTab.init(rawValue:)))
         accessoryBar = (saved?.accessoryBar ?? .default).sanitized
+        self.downloadedThemeStore = downloadedThemeStore
+        appliedDownloadedTheme = nil
         if saved == nil, let legacy = LegacyAppearance(rawValue: defaults.string(forKey: "modula.native.appearance.v1") ?? "") { appearance = legacy }
+        refreshDownloadedThemes()
     }
 
     /// Full Appearance reset — includes Edge Picker defaults.
     func reset() {
-        theme = .system; darkStyle = .standard; accent = .modulaTeal; fontFamily = .system; textSize = .standard
+        theme = .system; darkStyle = .standard; lightStyle = .standard; accent = .modulaTeal; fontFamily = .system; textSize = .standard
         appIcon = .default; density = .standard; motion = .standard; haptics = .standard
         contrastTransparency = .standard; iconStyle = .balanced; interfaceShape = .balanced; moduleBranding = .blend
         brandWordmark = .modula; progressStyle = .plain; writingSurface = .standard
@@ -211,6 +261,22 @@ final class AppearanceStore {
         edgePicker = .default
         tabBar = AppTab.defaultBar
         accessoryBar = .default
+        // The dials that live outside this snapshot are Appearance too:
+        // glass intensity, effects, media grid and centre-wide layouts.
+        // "Restore defaults" used to leave every one of them where it was.
+        // Defaults are the built-in canvases; installed themes stay
+        // installed, just no longer applied. A failure is said, not hidden:
+        // refresh then shows whatever is actually still applied.
+        var failure: String?
+        do { try downloadedThemeStore.apply(id: nil) }
+        catch { failure = Self.themeErrorText(error) }
+        refreshDownloadedThemes()
+        if let failure { downloadedThemeError = failure }
+        defaults.removeObject(forKey: ModulaGlassIntensity.storageKey)
+        defaults.removeObject(forKey: ModulaEffectsIntensity.storageKey)
+        defaults.removeObject(forKey: ModulaGridSize.storageKey)
+        defaults.removeObject(forKey: ModulaReadableWidthPreference.storageKey)
+        ModulaGlassSettings.shared.read()
         flushPendingSave()
     }
 
@@ -225,6 +291,94 @@ final class AppearanceStore {
     func resetEdgePicker() {
         edgePicker = .default
         flushPendingSave()
+    }
+
+    // MARK: Downloadable themes
+
+    static func themeErrorText(_ error: Error) -> String {
+        (error as? LocalizedError)?.errorDescription ?? "Downloaded theme data could not be read."
+    }
+
+    /// One store read. Damaged data means no theme runs and the reason is
+    /// kept for Appearance to show, not an empty shelf pretending nothing
+    /// was ever installed.
+    func refreshDownloadedThemes() {
+        do {
+            let snapshot = try downloadedThemeStore.snapshot()
+            appliedDownloadedTheme = snapshot.applied
+            downloadedThemeEntries = snapshot.entries
+            downloadedThemeError = nil
+        } catch {
+            appliedDownloadedTheme = nil
+            downloadedThemeEntries = []
+            downloadedThemeError = Self.themeErrorText(error)
+        }
+    }
+
+    /// The one install entry point, for the Hub path once server theme
+    /// distribution exists: only registry-verified bytes, exact digest and
+    /// id/version, never a revoked release. Installing changes nothing that
+    /// is drawn — a first install stays unapplied and an update to an
+    /// installed theme waits until the person chooses it.
+    @discardableResult
+    func installDownloadedTheme(data: Data, expectedSHA256: String, expectedID: String,
+                                expectedVersion: String, trustVerified: Bool, revoked: Bool) throws -> DownloadedTheme {
+        let theme = try downloadedThemeStore.install(
+            data: data, expectedSHA256: expectedSHA256, expectedID: expectedID,
+            expectedVersion: expectedVersion, trustVerified: trustVerified, revoked: revoked)
+        refreshDownloadedThemes()
+        return theme
+    }
+
+    func applyDownloadedTheme(id: String?) throws {
+        try downloadedThemeStore.apply(id: id)
+        refreshDownloadedThemes()
+    }
+
+    /// The explicit choice to move to a waiting update.
+    func usePendingDownloadedThemeUpdate(id: String) throws {
+        try downloadedThemeStore.usePendingUpdate(id: id)
+        refreshDownloadedThemes()
+    }
+
+    func rollbackDownloadedTheme(id: String) throws {
+        try downloadedThemeStore.rollback(id: id)
+        refreshDownloadedThemes()
+    }
+
+    func removeDownloadedTheme(id: String) throws {
+        try downloadedThemeStore.remove(id: id)
+        refreshDownloadedThemes()
+    }
+
+    /// A registry revocation: the release stops running at once and the
+    /// built-in canvas takes over.
+    func revokeDownloadedTheme(id: String, sha256: String) throws {
+        try downloadedThemeStore.revoke(id: id, sha256: sha256)
+        refreshDownloadedThemes()
+    }
+
+    /// One identity per device: installed themes go with the account. The
+    /// store's purge marker lands before the delete, so a delete that fails
+    /// still cannot resurrect them; the failure is kept and shown, and
+    /// discarding the data from Appearance retries the purge.
+    func clearDownloadedThemesForAccountChange() {
+        var failure: String?
+        do { try downloadedThemeStore.purge() }
+        catch { failure = Self.themeErrorText(error) }
+        refreshDownloadedThemes()
+        if let failure {
+            // Whatever is still on disk, the next identity does not draw it.
+            appliedDownloadedTheme = nil
+            downloadedThemeEntries = []
+            if downloadedThemeError == nil { downloadedThemeError = failure }
+        }
+    }
+
+    /// The person's way out of damaged or half-purged theme data.
+    func discardDownloadedThemeData() throws {
+        try downloadedThemeStore.purge()
+        refreshDownloadedThemes()
     }
 
     /// Coalesces the per-`didSet` writes: flipping accent → tab bar → density
@@ -253,7 +407,7 @@ final class AppearanceStore {
 
     private func writeSnapshot() {
         let value = Snapshot(
-            theme: theme, darkStyle: darkStyle, accent: accent, fontFamily: fontFamily, textSize: textSize,
+            theme: theme, darkStyle: darkStyle.rawValue, lightStyle: lightStyle.rawValue, accent: accent, fontFamily: fontFamily, textSize: textSize,
             appIcon: appIcon, density: density, motion: motion, haptics: haptics,
             contrastTransparency: contrastTransparency, iconStyle: iconStyle,
             interfaceShape: interfaceShape, moduleBranding: moduleBranding,
@@ -265,7 +419,15 @@ final class AppearanceStore {
     }
 
     private struct Snapshot: Codable {
-        var theme: Theme; var darkStyle: DarkStyle; var accent: Accent; var fontFamily: FontFamily; var textSize: TextSize
+        var theme: Theme
+        /// Raw strings, optional: a blob from a build that knows a canvas
+        /// this one does not (or an older blob with no lightStyle at all)
+        /// falls back to Standard instead of failing the whole snapshot
+        /// decode and losing every other appearance choice. The JSON shape
+        /// is unchanged — darkStyle was already its raw string.
+        var darkStyle: String?
+        var lightStyle: String?
+        var accent: Accent; var fontFamily: FontFamily; var textSize: TextSize
         var appIcon: AppIcon; var density: Density; var motion: MotionPersonality; var haptics: HapticIntensity
         var contrastTransparency: ContrastTransparency; var iconStyle: IconStyle; var interfaceShape: InterfaceShape
         var moduleBranding: ModuleBranding
@@ -286,14 +448,14 @@ final class AppearanceStore {
         var writingSurface: String?
 
         init(
-            theme: Theme, darkStyle: DarkStyle, accent: Accent, fontFamily: FontFamily, textSize: TextSize,
+            theme: Theme, darkStyle: String?, lightStyle: String? = nil, accent: Accent, fontFamily: FontFamily, textSize: TextSize,
             appIcon: AppIcon, density: Density, motion: MotionPersonality, haptics: HapticIntensity,
             contrastTransparency: ContrastTransparency, iconStyle: IconStyle, interfaceShape: InterfaceShape,
             moduleBranding: ModuleBranding, brandWordmark: BrandWordmark, customAccentHex: String?, edgePicker: EdgePickerPreferences,
             tabBar: [String]? = nil, accessoryBar: AccessoryBarCustomization? = nil,
             progressStyle: String? = nil, writingSurface: String? = nil
         ) {
-            self.theme = theme; self.darkStyle = darkStyle; self.accent = accent
+            self.theme = theme; self.darkStyle = darkStyle; self.lightStyle = lightStyle; self.accent = accent
             self.fontFamily = fontFamily; self.textSize = textSize; self.appIcon = appIcon
             self.density = density; self.motion = motion; self.haptics = haptics
             self.contrastTransparency = contrastTransparency; self.iconStyle = iconStyle

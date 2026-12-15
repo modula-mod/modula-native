@@ -175,11 +175,20 @@ final class CollectionStore {
     /// files, so the in-memory copies and the queued mutation replay must
     /// go too — otherwise the next persist would resurrect them, and the
     /// replay queue would push the previous account's mutations under the
-    /// new account. Any already-queued background persist is cancelled;
-    /// `ensureDefaultSaved()` restores the store's normal empty state (the
-    /// local "Saved" default, exactly as at first launch). Server-synced
-    /// collections re-download on the next refresh.
+    /// new account. Every queued background persist is invalidated at the
+    /// gate (cancelling only the latest task in the chain never stopped
+    /// the older ones it awaited) and any write already in flight is
+    /// waited out. The store's normal empty state (the local "Saved"
+    /// default, exactly as at first launch) is restored in memory only:
+    /// queueing a write for it here would create a new writer between
+    /// the reset and the account-change purge that follows, and a
+    /// failing write could put bytes read before the purge back after
+    /// it (review B1b). The default reaches disk with the next real
+    /// persist, or is recreated on the next launch — it is the same
+    /// fixed-id default either way. Server-synced collections
+    /// re-download on the next refresh.
     func resetForAccountChange() {
+        persistGate.invalidateAll()
         pendingPersistTask?.cancel()
         pendingPersistTask = nil
         collections = []
@@ -187,7 +196,22 @@ final class CollectionStore {
         error = nil
         isRefreshing = false
         isReplaying = false
-        ensureDefaultSaved()
+        ensureDefault()
+    }
+
+    /// Deletes every collection file inside the persist gate, not
+    /// beside it (review B1b). Queued snapshots are invalidated first
+    /// and the deletion then takes the same write lock every snapshot
+    /// holds for its whole write, so a write already in flight —
+    /// including one that fails and restores the previous bytes it
+    /// read before the purge — finishes before the files go, and
+    /// nothing can land or be restored after them. AppEnvironment's
+    /// generic domain purge must not also delete this domain outside
+    /// the gate.
+    func purgeFilesForAccountChange() {
+        persistGate.invalidateAllAndRun {
+            try? fileStore.removeAllFiles()
+        }
     }
 
     func refresh() async {
@@ -249,7 +273,36 @@ final class CollectionStore {
         if accountID != nil, syncEnabled {
             pendingMutations.append(CollectionMutation(kind: .create, collectionID: collection.id, name: trimmed))
         }
-        persist()
+        // Create is an explicit action whose caller reports success, so
+        // it writes now. The async persist claimed success before the
+        // write was even attempted.
+        switch persistNow() {
+        case .saved:
+            break
+        case .failed(restored: true):
+            // Disk is back to (or never left) the bytes it held before
+            // this write — which is not necessarily the current state
+            // minus this collection. Claiming the synchronous generation
+            // superseded every queued snapshot for this destination, so
+            // earlier mutations that had not landed yet are in memory
+            // only and their queued tasks will be refused at the gate.
+            // Roll this collection back, then queue the rolled-back
+            // current state, or that earlier burst is stranded until
+            // some later mutation happens to persist (review B1a).
+            collections.removeAll { $0.id == collection.id }
+            pendingMutations.removeAll { $0.collectionID == collection.id }
+            persist()
+            return nil
+        case .failed(restored: false):
+            // The previous snapshot could not be confirmed back in
+            // place, so a file may have landed: disk may already hold
+            // this collection. Removing it
+            // from memory would only make it resurrect on relaunch, so
+            // it stays visible, success is not claimed, and another full
+            // snapshot is queued to heal the pair if the failure passes.
+            persist()
+            return nil
+        }
         replaySoon()
         return collection
     }
@@ -493,13 +546,20 @@ final class CollectionStore {
     }
 
     private func ensureDefaultSaved() {
-        guard !collections.contains(where: \.isDefault) else { return }
+        if ensureDefault() { persist() }
+    }
+
+    /// In-memory half of `ensureDefaultSaved()`, for the account-change
+    /// reset, which must not queue a writer ahead of the purge.
+    @discardableResult
+    private func ensureDefault() -> Bool {
+        guard !collections.contains(where: \.isDefault) else { return false }
         let now = Date()
         collections.insert(ModulaCollection(
             id: "saved-default", name: "Saved", storage: .local, itemIDs: [],
             createdAt: now, updatedAt: now, isDefault: true, syncState: .localOnly
         ), at: 0)
-        _ = persist()
+        return true
     }
 
     private var collectionsFilename: String {
@@ -523,39 +583,183 @@ final class CollectionStore {
         } else { pendingMutations = [] }
     }
 
+    /// The one serialisation mechanism every collection write honours,
+    /// async and synchronous alike (see `CollectionPersistGate`).
+    private let persistGate = CollectionPersistGate()
+
+    /// Queued background writes, chained so a burst of edits runs one
+    /// detached task at a time and tests can drain the whole queue
+    /// through the latest handle. The chain alone never ordered anything
+    /// against the synchronous path — a detached task past its
+    /// cancellation check kept writing, and cancelling the latest task
+    /// did not cancel the older one it awaited. What may land is the
+    /// gate's decision, not the chain's.
+    private var pendingPersistTask: Task<Void, Never>?
+
+    /// Test seam: run on the background task just before a queued
+    /// snapshot reaches the gate, so a test can hold one snapshot
+    /// queued while a synchronous write supersedes it. Nil in the app.
+    @ObservationIgnored var beforeBackgroundPersistForTesting: (@Sendable () -> Void)?
+
+    private enum PersistOutcome {
+        case saved
+        /// `restored` is true when disk holds the previous snapshot
+        /// again (or was never touched), false when that could not be
+        /// confirmed — a file may have landed, or the restore itself
+        /// may have failed before writing.
+        case failed(restored: Bool)
+    }
+
+    /// Synchronous write for explicit actions that report success.
+    /// Claiming a generation first supersedes every snapshot queued
+    /// for this destination, and the write itself goes through the
+    /// same lock as the async path: an older snapshot either finished
+    /// before this one starts or is refused at the gate, so it can
+    /// never land afterwards and silently drop what was just saved.
+    private func persistNow() -> PersistOutcome {
+        let collectionsFilename = collectionsFilename
+        let syncFilename = syncFilename
+        let destination = Self.persistDestination(
+            collectionsFilename: collectionsFilename, syncFilename: syncFilename
+        )
+        let generation = persistGate.claim(destination: destination)
+        let collectionsSnapshot = collections
+        let mutationsSnapshot = pendingMutations
+        let fileStore = fileStore
+        let outcome = persistGate.write(generation: generation, destination: destination) {
+            Self.writeSnapshot(
+                collections: collectionsSnapshot, mutations: mutationsSnapshot,
+                collectionsFilename: collectionsFilename, syncFilename: syncFilename,
+                fileStore: fileStore
+            )
+        }
+        switch outcome {
+        case .saved?:
+            return .saved
+        case .failed(let restored)?:
+            error = restored
+                ? "Couldn’t save the collection cache on this iPhone. Free up storage and try again."
+                : "Couldn’t confirm the collection cache on this iPhone. Free up storage and try again."
+            return .failed(restored: restored)
+        case nil:
+            // Claims only happen on the main actor and this runs
+            // synchronously, so nothing can supersede this generation
+            // mid-call. If that ever changes, fail without claiming the
+            // disk is clean.
+            error = "Couldn’t confirm the collection cache on this iPhone. Free up storage and try again."
+            return .failed(restored: false)
+        }
+    }
+
     /// Queues the whole-file encode + write on a background task. The write
     /// used to run synchronously on the main actor on every mutation, and the
     /// cost grows with the size of the collections file.
     ///
-    /// Semantics change (deliberate): `persist()` no longer reports success
-    /// synchronously, so `create()` no longer rolls the in-memory collection
-    /// back and `add()` no longer returns false when the disk write fails.
-    /// The mutation stays in memory (and in the server replay queue) and a
-    /// failed write surfaces via `error`, which the collections UI already
-    /// displays. Writes are chained — each queued write awaits the previous
-    /// one — so a burst of edits can't reorder two snapshots of the same file.
-    private var pendingPersistTask: Task<Void, Never>?
-
+    /// Semantics: `persist()` does not report success synchronously, so
+    /// `add()` does not return false when the disk write fails; the
+    /// mutation stays in memory (and in the server replay queue) and a
+    /// failed write surfaces via `error`, which the collections UI
+    /// already displays. `create()` is the exception — it writes through
+    /// `persistNow()` and rolls back when the disk is cleanly restored.
+    /// The generation is claimed here, on the main actor, in mutation
+    /// order; the detached task only writes if it is still the latest
+    /// snapshot for its destination when it reaches the gate.
     private func persist() {
         let collectionsSnapshot = collections
         let mutationsSnapshot = pendingMutations
         let collectionsFilename = collectionsFilename
         let syncFilename = syncFilename
+        let destination = Self.persistDestination(
+            collectionsFilename: collectionsFilename, syncFilename: syncFilename
+        )
+        let generation = persistGate.claim(destination: destination)
+        let gate = persistGate
         let fileStore = fileStore
         let previous = pendingPersistTask
+        let beforeWriteForTesting = beforeBackgroundPersistForTesting
         pendingPersistTask = Task.detached(priority: .utility) { [weak self] in
             _ = await previous?.value
-            // Cancelled by an account change while queued behind the previous
-            // write: drop this snapshot instead of rewriting the old files.
-            guard !Task.isCancelled else { return }
-            do {
-                try fileStore.saveData(try JSONEncoder().encode(collectionsSnapshot), filename: collectionsFilename)
-                try fileStore.saveData(try JSONEncoder().encode(SyncCache(mutations: mutationsSnapshot)), filename: syncFilename)
-            } catch {
+            beforeWriteForTesting?()
+            let outcome = gate.write(generation: generation, destination: destination) {
+                CollectionStore.writeSnapshot(
+                    collections: collectionsSnapshot, mutations: mutationsSnapshot,
+                    collectionsFilename: collectionsFilename, syncFilename: syncFilename,
+                    fileStore: fileStore
+                )
+            }
+            // nil is a superseded or invalidated snapshot: a newer write
+            // owns the destination and reports its own failure.
+            if case .failed(_)? = outcome {
                 await MainActor.run {
                     self?.error = "Couldn’t save the collection cache on this iPhone. Free up storage and try again."
                 }
             }
+        }
+    }
+
+    /// Test seam: waits until every queued background persist has run
+    /// (or been refused at the gate), so a test can assert what is
+    /// actually on disk instead of sleeping.
+    func drainPendingPersistsForTesting() async {
+        await pendingPersistTask?.value
+    }
+
+    /// A destination is the file pair, not the store: an account switch
+    /// queues the old account's snapshot and then the new account's, and
+    /// the new one must not supersede a write to different files.
+    nonisolated private static func persistDestination(
+        collectionsFilename: String, syncFilename: String
+    ) -> String {
+        "\(collectionsFilename)\u{1}\(syncFilename)"
+    }
+
+    /// Writes both files of one snapshot. They are not one transaction —
+    /// `saveData` is atomic per file, and can even throw after its file
+    /// landed (the backup-flag verification) — so the previous bytes are
+    /// read first, under the gate's lock, and put back on any failure.
+    /// The outcome says honestly whether that restore worked.
+    nonisolated private static func writeSnapshot(
+        collections: [ModulaCollection],
+        mutations: [CollectionMutation],
+        collectionsFilename: String,
+        syncFilename: String,
+        fileStore: PrivateFileStore
+    ) -> PersistOutcome {
+        let collectionsData: Data
+        let syncData: Data
+        let previousCollections: Data?
+        let previousSync: Data?
+        do {
+            collectionsData = try JSONEncoder().encode(collections)
+            syncData = try JSONEncoder().encode(SyncCache(mutations: mutations))
+            previousCollections = try fileStore.loadData(filename: collectionsFilename)
+            previousSync = try fileStore.loadData(filename: syncFilename)
+        } catch {
+            // Nothing was written; an unreadable previous file is left
+            // exactly as it was rather than overwritten blind.
+            return .failed(restored: true)
+        }
+        do {
+            try fileStore.saveData(collectionsData, filename: collectionsFilename)
+            try fileStore.saveData(syncData, filename: syncFilename)
+            return .saved
+        } catch {
+            let restoredCollections = restore(previousCollections, filename: collectionsFilename, fileStore: fileStore)
+            let restoredSync = restore(previousSync, filename: syncFilename, fileStore: fileStore)
+            return .failed(restored: restoredCollections && restoredSync)
+        }
+    }
+
+    nonisolated private static func restore(_ data: Data?, filename: String, fileStore: PrivateFileStore) -> Bool {
+        do {
+            if let data {
+                try fileStore.saveData(data, filename: filename)
+            } else {
+                try fileStore.remove(filename: filename)
+            }
+            return true
+        } catch {
+            return false
         }
     }
 
@@ -578,5 +782,69 @@ final class CollectionStore {
     private static func isNotFound(_ error: APIError) -> Bool {
         if case .rejected(404, _) = error { return true }
         return false
+    }
+}
+
+/// Serialises every collection snapshot write — the detached async
+/// persist and the synchronous `persistNow()` alike.
+///
+/// Each snapshot claims a generation for its destination when it is
+/// queued, in mutation order on the main actor. A write then runs only
+/// if its generation is still the latest for that destination, checked
+/// under the write lock that is held for the whole write. So a
+/// superseded snapshot can never land: it either finished before the
+/// newer snapshot took the lock, or it is refused when it gets there.
+/// Cancellation is not part of the mechanism — a detached task past its
+/// cancellation check keeps writing, which is exactly the race this
+/// replaces.
+///
+/// The generation state has its own short lock so claiming one on the
+/// main actor never waits for a file write in flight.
+private final class CollectionPersistGate: @unchecked Sendable {
+    private let stateLock = NSLock()
+    private let writeLock = NSLock()
+    private var nextGeneration: UInt64 = 0
+    private var latestByDestination: [String: UInt64] = [:]
+
+    func claim(destination: String) -> UInt64 {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        nextGeneration += 1
+        latestByDestination[destination] = nextGeneration
+        return nextGeneration
+    }
+
+    /// Runs `body` under the write lock if `generation` is still the
+    /// latest for `destination`; returns nil without running it when
+    /// the snapshot was superseded or invalidated.
+    func write<T>(generation: UInt64, destination: String, _ body: () -> T) -> T? {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        stateLock.lock()
+        let isLatest = latestByDestination[destination] == generation
+        stateLock.unlock()
+        guard isLatest else { return nil }
+        return body()
+    }
+
+    /// Account change: no queued snapshot may land after this, whatever
+    /// destination it was for, and a write already in flight is waited
+    /// out before the store moves on.
+    func invalidateAll() {
+        invalidateAllAndRun {}
+    }
+
+    /// `invalidateAll()`, with `body` run under the write lock once any
+    /// write in flight has finished. The account-change purge goes
+    /// through here so the deletion is ordered against every snapshot
+    /// write by the one lock, instead of racing them from outside.
+    @discardableResult
+    func invalidateAllAndRun<T>(_ body: () -> T) -> T {
+        stateLock.lock()
+        latestByDestination = [:]
+        stateLock.unlock()
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        return body()
     }
 }

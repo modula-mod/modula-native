@@ -23,7 +23,6 @@ enum ProfileShowcaseStore {
 
 struct ProfileShowcaseShelf: View {
     @AppStorage(ProfileShowcaseStore.key) private var raw = ""
-    @AppStorage(ModulaMascotSettings.kindKey) private var companionRaw = ModulaMascotKind.pip.rawValue
     @Environment(AppEnvironment.self) private var app
     @State private var editing = false
 
@@ -71,7 +70,7 @@ struct ProfileShowcaseShelf: View {
         Button { editing = true } label: {
             VStack(spacing: ModulaSpacing.xxs) {
                 if let kind {
-                    MolibooEmptyArt(kind: kind, mood: kind.rawValue == companionRaw ? .happy : .idle, size: 24, animated: false)
+                    MolibooEmptyArt(kind: kind, mood: .idle, size: 24, animated: false)
                         .frame(height: 52)
                     Text(kind.name).font(.caption.weight(.semibold)).lineLimit(2).multilineTextAlignment(.center)
                 } else {
@@ -129,7 +128,7 @@ struct ProfileShowcasePicker: View {
         let shape = RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous)
         return Button { toggle(kind) } label: {
             VStack(spacing: ModulaSpacing.xxs) {
-                MolibooEmptyArt(kind: usable ? kind : nil, mood: index != nil ? .happy : .idle, size: 22, animated: false)
+                MolibooEmptyArt(kind: kind, mood: index != nil ? .happy : .idle, size: 22, animated: false)
                     .frame(height: 48)
                     .opacity(usable ? 1 : 0.35)
                 Text(kind.name).font(.caption.weight(.semibold)).lineLimit(2).multilineTextAlignment(.center)

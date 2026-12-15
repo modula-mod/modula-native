@@ -104,6 +104,8 @@ final class CustomMascotStore {
         items = decoded
     }
 
+    func resetForAccountChange() { items = [] }
+
     func mascot(id: String) -> CustomMascot? { items.first { $0.id == id } }
 
     @discardableResult
@@ -121,7 +123,7 @@ final class CustomMascotStore {
     func delete(id: String) {
         items.removeAll { $0.id == id }
         if UserDefaults.standard.string(forKey: ModulaMascotSettings.kindKey) == id {
-            UserDefaults.standard.set(ModulaMascotKind.pip.rawValue, forKey: ModulaMascotSettings.kindKey)
+            UserDefaults.standard.set(ModulaMascotSettings.off, forKey: ModulaMascotSettings.kindKey) // never a Pip resident (A0)
         }
         persist()
     }
@@ -143,12 +145,12 @@ enum MascotSelection: Equatable {
     static func resolve(raw: String) -> MascotSelection {
         if raw == ModulaMascotSettings.off || raw.isEmpty { return .off }
         if let kind = ModulaMascotKind(rawValue: raw) {
-            return MascotEntitlements.canUse(kind) ? .stock(kind) : .stock(.pip)
+            return MascotEntitlements.canUse(kind) ? .stock(kind) : .off // never a default Pip (A0)
         }
         if raw.hasPrefix("custom:"), let custom = CustomMascotStore.shared.mascot(id: raw) {
             return .custom(custom)
         }
-        return .stock(.pip)
+        return .off
     }
 
     var displayName: String {

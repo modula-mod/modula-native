@@ -15,10 +15,35 @@ private enum PackagePlanningError: LocalizedError {
     }
 }
 
+/// How long an online eligibility outcome may be reused (Andrei,
+/// 2026-12-12: revoked should mean revoked). The cache used to live for
+/// the whole session, so a server-side revocation of the active release
+/// was not noticed until a version/install change or a relaunch. Now an
+/// outcome older than this is re-checked against the registry on the
+/// next catalogue load; a failed re-check leaves the release ineligible
+/// (fail-closed), and offline launch still uses only the previously
+/// verified account-scoped bytes, as before.
+enum ModuleEligibilityFreshness {
+    static let maxAge: TimeInterval = 15 * 60
+    static func isFresh(checkedAt: Date, now: Date = Date()) -> Bool {
+        let age = now.timeIntervalSince(checkedAt)
+        return age >= 0 && age < maxAge
+    }
+}
+
 @MainActor @Observable
 final class ProductHubStore {
     private let client: GreenfieldClient
     var activation: ModuleActivationController?
+    /// The one Appearance authority, supplied by AppEnvironment. Theme
+    /// installs and revocations go through it; without it a theme plan
+    /// fails closed instead of writing theme bytes anywhere else.
+    var appearance: AppearanceStore?
+    /// Module ids whose code ships in the app, supplied by AppEnvironment
+    /// from the runtime's bundled manifests. Only these may install
+    /// without a signed package plan; every other product must present a
+    /// plan this build can verify (see ModuleHostRuntime).
+    var bundledCodeIDs: Set<String> = []
     /// Assigning a different account is itself the scope change: the previous
     /// account's in-memory data is cleared and its reviewed-grants file is
     /// deleted at the moment of assignment, before the new account's load
@@ -65,9 +90,10 @@ final class ProductHubStore {
     /// version, rollback candidate). A hit means nothing about the installation
     /// changed since the last check, so the descriptor + package-plan round trips
     /// are skipped entirely; re-checks happen only on a version/install change.
-    /// Trade-off, by design: a server-side revocation of the active release is
-    /// not noticed until the next version/install change. The launch gate stays
-    /// fail-closed — a release with no cached outcome is not eligible.
+    /// An outcome is reused only while fresh (ModuleEligibilityFreshness),
+    /// so a server-side revocation is noticed within minutes, not at the
+    /// next version change. The launch gate stays fail-closed — a release
+    /// with no fresh outcome is not eligible.
     private struct EligibilityCacheKey: Hashable {
         var accountID: String?
         var moduleId: String
@@ -79,6 +105,7 @@ final class ProductHubStore {
         var gameReleaseId: String? = nil
         var moduleReleaseId: String? = nil
         var rollbackReleaseId: String? = nil
+        var checkedAt: Date = Date()
     }
     private var eligibilityCache: [EligibilityCacheKey: EligibilityCacheValue] = [:]
     /// In-flight eligibility pass, shared so concurrent loads coalesce onto one pass.
@@ -94,9 +121,14 @@ final class ProductHubStore {
     private struct EligibilityWorkItem {
         var moduleId: String
         var isGame: Bool
+        var isTheme: Bool = false
         var active: ModuleCachedRelease?
         var installedVersion: String?
         var rollbackCandidate: ModuleCachedRelease?
+        /// The kind-matching package digest snapshotted in phase 0 (N1):
+        /// a panel's module digest, or a module's panel digest, is never
+        /// the digest eligibility proves.
+        var packageDigest: String? = nil
         var cacheKey: EligibilityCacheKey
     }
     /// A package-closure check the descriptor pass decided is needed.
@@ -107,6 +139,14 @@ final class ProductHubStore {
     }
     private(set) var loading = false
     private(set) var loaded = false
+    /// The installations fetch itself has actually succeeded at least
+    /// once for this account. `loaded` goes true as soon as the
+    /// catalogue lands, before installations are fetched, and a
+    /// transient installations failure keeps the previous (possibly
+    /// empty) set -- so neither can back a count. Only this can.
+    /// Cleared with the account; a later transient failure keeps the
+    /// last known set known rather than blinking counts away.
+    private(set) var installationsLoaded = false
     var error: String?
     /// First poll delay while the server settles a lifecycle change; later polls
     /// double it (capped at 2.4 s, so a full wait is ~31 s). Tests shorten it.
@@ -169,6 +209,7 @@ final class ProductHubStore {
             mergeLocalDevModules()
             loadReviewedGrants()
             restoreLocalDevelopmentInstallations()
+            installationsLoaded = true
             return
         }
         #endif
@@ -177,7 +218,9 @@ final class ProductHubStore {
             products = catalogue.products
             catalogueTruncated = catalogue.truncated
             loaded = true
-            installations = await Self.installations(client: client, previous: installations)
+            let fetched = await Self.installationsResult(client: client, previous: installations)
+            installations = fetched.installations
+            if let known = fetched.known { installationsLoaded = known }
             // The cheap part (products + installed IDs) is what the UI needs to
             // paint. Eligibility (descriptors + package plans) runs off the
             // critical path in the background; the launch gate stays fail-closed
@@ -242,6 +285,9 @@ final class ProductHubStore {
         // Keep `loaded` false: offline launch uses the verified local release,
         // while install/update and online revocation decisions still need the registry.
         loaded = false
+        // Verified offline games are not the account's installation
+        // list, so they back no count either.
+        installationsLoaded = false
     }
 
     /// Clears every account-derived in-memory field in one place, so sign-out
@@ -273,6 +319,7 @@ final class ProductHubStore {
         reviewedGrants = [:]
         loading = false
         loaded = false
+        installationsLoaded = false
         error = nil
         loadTask?.cancel()
         loadTask = nil
@@ -343,6 +390,43 @@ final class ProductHubStore {
         eligibleRollbackReleases[id] = candidate.releaseId
     }
 
+    /// The one package digest that counts for a product kind (N1). A
+    /// panel counts only its panel package and a module only its module
+    /// package; any other kind has no packaged frontend here, so a
+    /// digest cached under it proves nothing.
+    static func kindMatchingPackageDigest(productKind: String?,
+                                          release: ModuleCachedRelease) -> String? {
+        switch productKind {
+        case "module": release.modulePackageSha256
+        case "panel": release.panelPackageSha256
+        default: nil
+        }
+    }
+
+    /// Whether the installed release's verified bytes are missing from
+    /// this device, so the reviewed redownload is the recovery (B1).
+    /// A panel cached at the installed version without its panel
+    /// package — frontend-only, or a module/game package under a panel
+    /// id — is missing bytes, never a dead end that merely looks
+    /// cached. Detail and the launch choke point share this one test.
+    static func needsReviewedRedownload(productKind: String?, installedVersion: String,
+                                        cached: ModuleCachedRelease?) -> Bool {
+        guard let cached, cached.version == installedVersion else { return true }
+        guard productKind == "panel" else { return false }
+        return cached.panelPackageSha256 == nil
+            || cached.modulePackageSha256 != nil || cached.gameSha256 != nil
+    }
+
+    /// A plan the person reviewed that is really a panel plan for this
+    /// id: panel-category root and the full root-only shape check. No
+    /// plan, another category, or a malformed shape is not reviewed
+    /// panel authority, whatever is sitting in `packagePlans`.
+    static func hasReviewedPanelPlan(_ plan: PackageInstallPlan?, moduleID: String) -> Bool {
+        guard let plan, plan.package(moduleID)?.category == "panel" else { return false }
+        return (try? validateSupportedPackagePlan(plan, moduleID: moduleID,
+                                                  productKind: "panel")) != nil
+    }
+
     /// Whether `/module/<id>` may open for this account. Before the catalogue has loaded
     /// (offline launch) the host can't decide and defers to the backend, which still
     /// rejects records for modules that aren't installed.
@@ -357,11 +441,26 @@ final class ProductHubStore {
                     if installation.version != cached.version {
                         return .runnable(descriptor: cached.descriptor)
                     }
-                } else if cached.modulePackageSha256 != nil {
+                } else if product(id)?.productKind == "panel" {
+                    // Only a verified panel package may open a panel: a
+                    // frontend-only or module-package cache at the right
+                    // version is missing bytes (B1), not a runnable panel.
+                    guard !Self.needsReviewedRedownload(
+                              productKind: "panel",
+                              installedVersion: installation.version ?? cached.version,
+                              cached: cached),
+                          eligibleModulePackageReleases[id] == cached.releaseId else {
+                        return .untrustedRelease
+                    }
+                } else if Self.kindMatchingPackageDigest(
+                              productKind: product(id)?.productKind, release: cached) != nil {
                     guard installation.version == cached.version,
                           eligibleModulePackageReleases[id] == cached.releaseId else {
                         return .untrustedRelease
                     }
+                } else if cached.modulePackageSha256 != nil || cached.panelPackageSha256 != nil {
+                    // A package digest that does not match the kind (N1).
+                    return .untrustedRelease
                 } else if installation.version != cached.version {
                     return .notInstalled
                 }
@@ -385,7 +484,9 @@ final class ProductHubStore {
     }
 
     func refreshInstallations() async {
-        installations = await Self.installations(client: client, previous: installations)
+        let fetched = await Self.installationsResult(client: client, previous: installations)
+        installations = fetched.installations
+        if let known = fetched.known { installationsLoaded = known }
         await refreshPackageEligibility(forceFresh: true)
         restoreLocalDevelopmentInstallations()
     }
@@ -444,7 +545,11 @@ final class ProductHubStore {
         var newRollbackEligible: [String: String] = [:]
         var misses: [EligibilityWorkItem] = []
         for product in snapshotProducts where product.betaClassification != "local-development" {
-            guard snapshotInstallations[product.moduleId]?.isRunnable == true else { continue }
+            // A revoked theme may no longer be runnable, but its local
+            // bytes still need the revocation; everything else must run.
+            guard snapshotInstallations[product.moduleId]?.isRunnable == true
+                    || (product.productKind == "theme"
+                        && snapshotInstallations[product.moduleId]?.isPresent == true) else { continue }
             let active = activation?.active(accountID: accountID, moduleId: product.moduleId)
             let installedVersion = snapshotInstallations[product.moduleId]?.version
             if product.productKind == "game" {
@@ -459,7 +564,7 @@ final class ProductHubStore {
                 let key = EligibilityCacheKey(accountID: accountID, moduleId: product.moduleId,
                                               releaseId: active?.releaseId, version: installedVersion,
                                               rollbackReleaseId: candidate?.releaseId)
-                if let cached = eligibilityCache[key] {
+                if let cached = eligibilityCache[key], ModuleEligibilityFreshness.isFresh(checkedAt: cached.checkedAt) {
                     if let releaseId = cached.gameReleaseId { newGameEligible[product.moduleId] = releaseId }
                     if let releaseId = cached.rollbackReleaseId { newRollbackEligible[product.moduleId] = releaseId }
                 } else {
@@ -467,22 +572,35 @@ final class ProductHubStore {
                                                       installedVersion: installedVersion, rollbackCandidate: candidate,
                                                       cacheKey: key))
                 }
-            } else if product.productKind == "module" {
+            } else if product.productKind == "module" || product.productKind == "panel" {
                 // Local pre-checks mirror the network pass: without an active
                 // release, a package digest, or a matching version there is
                 // nothing to verify, and no descriptor fetch is spent on it.
-                guard let active, active.modulePackageSha256 != nil,
+                guard let active,
+                      let packageDigest = Self.kindMatchingPackageDigest(
+                          productKind: product.productKind, release: active),
                       active.version == installedVersion else { continue }
                 let key = EligibilityCacheKey(accountID: accountID, moduleId: product.moduleId,
                                               releaseId: active.releaseId, version: installedVersion,
                                               rollbackReleaseId: nil)
-                if let cached = eligibilityCache[key] {
+                if let cached = eligibilityCache[key], ModuleEligibilityFreshness.isFresh(checkedAt: cached.checkedAt) {
                     if let releaseId = cached.moduleReleaseId { newModuleEligible[product.moduleId] = releaseId }
                 } else {
                     misses.append(EligibilityWorkItem(moduleId: product.moduleId, isGame: false, active: active,
                                                       installedVersion: installedVersion, rollbackCandidate: nil,
-                                                      cacheKey: key))
+                                                      packageDigest: packageDigest, cacheKey: key))
                 }
+            } else if product.productKind == "theme" {
+                // No cached outcome: every pass re-reads the descriptor, so
+                // a revocation stops the theme within the same freshness
+                // discipline as modules. Nothing local, no fetch.
+                guard downloadedThemeEntry(product.moduleId) != nil else { continue }
+                let key = EligibilityCacheKey(accountID: accountID, moduleId: product.moduleId,
+                                              releaseId: nil, version: installedVersion,
+                                              rollbackReleaseId: nil)
+                misses.append(EligibilityWorkItem(moduleId: product.moduleId, isGame: false, isTheme: true,
+                                                  active: nil, installedVersion: installedVersion,
+                                                  rollbackCandidate: nil, cacheKey: key))
             }
         }
 
@@ -513,7 +631,14 @@ final class ProductHubStore {
         var closureNeeds: [EligibilityClosureNeed] = []
         for item in misses {
             guard let descriptor = descriptors[item.moduleId] else { continue }
-            if item.isGame {
+            if item.isTheme {
+                // Theme bytes are mutated here, in phase 2, so the
+                // snapshot account is checked here too (N2) — a pass
+                // that started under another account changes nothing.
+                if self.accountID == accountID {
+                    applyThemeRevocationFreshness(item.moduleId, descriptor: descriptor)
+                }
+            } else if item.isGame {
                 guard descriptor["moduleId"]?.string == item.moduleId,
                       descriptor["launchEligible"]?.bool == true,
                       descriptor["currentRelease"]?["trust"]?["verified"]?.bool == true,
@@ -537,7 +662,7 @@ final class ProductHubStore {
                 }
             } else {
                 guard let active = item.active,
-                      let packageDigest = active.modulePackageSha256,
+                      let packageDigest = item.packageDigest,
                       active.version == item.installedVersion,
                       descriptor["moduleId"]?.string == item.moduleId,
                       descriptor["launchEligible"]?.bool == true,
@@ -644,14 +769,24 @@ final class ProductHubStore {
     /// Previously a failed fetch always kept the old set, so after signing out (or into
     /// another account) the hub still showed the previous account's modules as "Open".
     static func installations(client: GreenfieldClient, previous: [String: ModuleInstallation]) async -> [String: ModuleInstallation] {
-        guard await client.hasSession() else { return [:] }
+        await installationsResult(client: client, previous: previous).installations
+    }
+
+    /// The same fetch, saying whether the server actually answered.
+    /// `known` is true only on a successful installed-modules read,
+    /// false when the set was cleared without one (no session, a
+    /// rejected session -- an empty set that must not read as "0
+    /// installed"), and nil on a transient failure, which keeps the
+    /// previous set and whatever was already known about it.
+    static func installationsResult(client: GreenfieldClient, previous: [String: ModuleInstallation]) async -> (installations: [String: ModuleInstallation], known: Bool?) {
+        guard await client.hasSession() else { return ([:], false) }
         do {
             let items = try await client.installedModules()
-            return Dictionary(items.map { ($0.moduleId, $0) }, uniquingKeysWith: { first, _ in first })
+            return (Dictionary(items.map { ($0.moduleId, $0) }, uniquingKeysWith: { first, _ in first }), true)
         } catch APIError.unauthenticated, APIError.rejected(401, _), APIError.rejected(403, _), APIError.accountChanged {
-            return [:]
+            return ([:], false)
         } catch {
-            return previous
+            return (previous, nil)
         }
     }
 
@@ -707,9 +842,7 @@ final class ProductHubStore {
             }
             packagePlans[id] = approvedPlan
             await activateVerifiedFrontend(id)
-            guard let accountID, let active = activation?.active(accountID: accountID, moduleId: id),
-                  active.version == version,
-                  activeReleaseMatches(active, plan: approvedPlan, moduleID: id) else {
+            guard accountID != nil, packageInstallMatches(plan: approvedPlan, moduleID: id) else {
                 packagePlans[id] = nil
                 lifecycleErrors[id] = lifecycleErrors[id] ?? "The reviewed package could not be activated."
                 return false
@@ -725,10 +858,33 @@ final class ProductHubStore {
     /// Dispatch only package shapes whose bytes have a complete native verifier.
     /// Unknown categories and dependency graphs remain fail-closed.
     func validateSupportedPackagePlan(_ plan: PackageInstallPlan, moduleID: String) throws {
-        guard let product = product(moduleID), let root = plan.package(moduleID) else {
-            throw ModuleActivationError.incompatible
+        guard let product = product(moduleID) else { throw ModuleActivationError.incompatible }
+        try Self.validateSupportedPackagePlan(plan, moduleID: moduleID, productKind: product.productKind)
+    }
+
+    static func validateSupportedPackagePlan(_ plan: PackageInstallPlan, moduleID: String,
+                                             productKind: String) throws {
+        guard let root = plan.package(moduleID) else { throw ModuleActivationError.incompatible }
+        if productKind == "panel" || productKind == "theme" {
+            // Root-only, exactly as the server admits them (#474): one
+            // package, the thing requested, no dependencies — a panel or
+            // theme can never be pulled in behind a permission review,
+            // and no dependency can ride in behind one either. A theme
+            // requires nothing; a panel's capabilities must be hosted.
+            guard PackageMediaCompatibility.dispatch(
+                schemaVersion: PackageMediaCompatibility.packageSchemaVersion,
+                category: root.category, mediaType: root.mediaType
+            ) == (productKind == "panel" ? .panelContent : .themeContent),
+                  plan.packages.count == 1, plan.packages.first?.id == moduleID,
+                  plan.requested == moduleID, root.dependencies.isEmpty,
+                  productKind == "theme"
+                    ? root.requiredCapabilities.isEmpty
+                    : root.requiredCapabilities.allSatisfy(ModuleCapabilityBroker.hostSupports) else {
+                throw ModuleActivationError.incompatible
+            }
+            return
         }
-        if product.productKind == "game" {
+        if productKind == "game" {
             guard PackageMediaCompatibility.dispatch(
                 schemaVersion: PackageMediaCompatibility.packageSchemaVersion,
                 category: root.category, mediaType: root.mediaType
@@ -746,7 +902,7 @@ final class ProductHubStore {
             }
             return
         }
-        guard product.productKind == "module",
+        guard productKind == "module",
               PackageMediaCompatibility.dispatch(
                 schemaVersion: PackageMediaCompatibility.packageSchemaVersion,
                 category: root.category, mediaType: root.mediaType
@@ -793,11 +949,65 @@ final class ProductHubStore {
             return release.modulePackageSha256 == root.sha256 &&
                 (try? activation.store.verifiedModuleFrontend(for: release)) != nil
         }
+        if root.category == "panel" {
+            return release.panelPackageSha256 == root.sha256 &&
+                (try? activation.store.verifiedPanelFrontend(for: release)) != nil
+        }
+        if root.category == "theme" { return themeInstallMatches(root) }
         guard root.category == "game-content", release.gameSha256 == root.sha256,
               root.dependencies.count == 1, let runtime = plan.package(root.dependencies[0]),
               release.runtimeSha256 == runtime.sha256 else { return false }
         return (try? SharedWebRuntimeStore(moduleCacheRoot: activation.store.root)
             .verifiedEngine(sha256: runtime.sha256)) != nil
+    }
+
+    func downloadedThemeEntry(_ id: String) -> DownloadedThemeStore.Entry? {
+        appearance?.downloadedThemeEntries.first { $0.id == id }
+    }
+
+    /// The reviewed theme release is on this device: installed, or waiting
+    /// as a pending update the person has not chosen. Version identity is
+    /// the signed release's; the store re-verifies the bytes on every read.
+    /// This proves version, not the theme.json digest (N3): the plan
+    /// carries only the archive digest, which the theme store has never
+    /// seen, and releases are immutable — the digest binding happens in
+    /// `installVerifiedTheme`, where the archive is actually verified.
+    func themeInstallMatches(_ root: PackageInstallPlan.Package) -> Bool {
+        guard root.category == "theme", let entry = downloadedThemeEntry(root.id),
+              !entry.isRevoked else { return false }
+        return entry.release.version == root.version || entry.pending?.version == root.version
+    }
+
+    /// Whether a reviewed plan actually landed, per category. Themes have
+    /// no cached module release, so callers must not demand one.
+    func packageInstallMatches(plan: PackageInstallPlan, moduleID: String) -> Bool {
+        guard let root = plan.package(moduleID) else { return false }
+        if root.category == "theme" { return themeInstallMatches(root) }
+        guard let accountID, let active = activation?.active(accountID: accountID, moduleId: moduleID),
+              active.version == root.version else { return false }
+        return activeReleaseMatches(active, plan: plan, moduleID: moduleID)
+    }
+
+    /// The theme.json digest a revocation must name for one version —
+    /// never the archive digest, which the theme store has never seen.
+    static func themeRevocationDigest(entry: DownloadedThemeStore.Entry, version: String) -> String? {
+        if entry.release.version == version { return entry.release.sha256 }
+        if entry.pending?.version == version { return entry.pending?.sha256 }
+        return nil
+    }
+
+    /// Revocation freshness for an installed theme. Only an explicit
+    /// registry answer acts: revoked, or trust no longer verified, for
+    /// the exact local version. A failed fetch never reaches here, so
+    /// offline keeps the previously verified theme, as modules do.
+    func applyThemeRevocationFreshness(_ id: String, descriptor: JSONValue) {
+        guard descriptor["moduleId"]?.string == id,
+              let release = descriptor["currentRelease"],
+              let version = release["version"]?.string,
+              release["revoked"]?.bool == true || release["trust"]?["verified"]?.bool == false,
+              let entry = downloadedThemeEntry(id),
+              let digest = Self.themeRevocationDigest(entry: entry, version: version) else { return }
+        try? appearance?.revokeDownloadedTheme(id: id, sha256: digest)
     }
 
     private func requireDiskCapacity(for plan: PackageInstallPlan) throws {
@@ -839,6 +1049,14 @@ final class ProductHubStore {
             }
             let packagePlan = approvedPlan
             if let packagePlan { packagePlans[id] = packagePlan }
+            // No signed plan and no code in the app means nothing this
+            // build could ever open: refuse before the account gains an
+            // installation that only looks installed. Bundled modules
+            // keep their plan-less path; local development returned above.
+            guard packagePlan != nil || bundledCodeIDs.contains(id) else {
+                lifecycleErrors[id] = "This product has no signed package this version of Modula can run yet."
+                return false
+            }
             _ = try await client.installModule(id, version: product(id)?.latestVersion, approvedPermissions: permissions,
                                                idempotencyKey: Self.key("install", id),
                                                packageLockSha256: packagePlan?.lockSha256,
@@ -847,8 +1065,7 @@ final class ProductHubStore {
             if settled {
                 await activateVerifiedFrontend(id)
                 if let packagePlan {
-                    guard let accountID, let active = activation?.active(accountID: accountID, moduleId: id),
-                          activeReleaseMatches(active, plan: packagePlan, moduleID: id) else {
+                    guard accountID != nil, packageInstallMatches(plan: packagePlan, moduleID: id) else {
                         lifecycleErrors[id] = "The signed package could not be activated on this device. Its previous verified content remains available."
                         return false
                     }
@@ -980,8 +1197,7 @@ final class ProductHubStore {
                 if let approvedPlan { packagePlans[id] = approvedPlan }
                 await activateVerifiedFrontend(id)
                 if let approvedPlan {
-                    guard let accountID, let active = activation?.active(accountID: accountID, moduleId: id),
-                          activeReleaseMatches(active, plan: approvedPlan, moduleID: id) else {
+                    guard accountID != nil, packageInstallMatches(plan: approvedPlan, moduleID: id) else {
                         lifecycleErrors[id] = "The signed update could not be activated on this device. Its previous verified content remains available."
                         return false
                     }
@@ -1104,6 +1320,9 @@ final class ProductHubStore {
             if removed, let activation, let accountID {
                 try activation.store.removeModule(accountID: accountID, moduleId: id)
             }
+            if removed, product(id)?.productKind == "theme", downloadedThemeEntry(id) != nil {
+                try appearance?.removeDownloadedTheme(id: id)
+            }
             restoreLocalDevelopmentInstallations()
             return removed ? .removed : .failed
         } catch {
@@ -1205,6 +1424,82 @@ final class ProductHubStore {
         )
     }
 
+    /// The installed descriptor must prove the reviewed plan's exact
+    /// release before any bytes download: enabled, launch-eligible,
+    /// approved review, same signature and statement, verified publisher,
+    /// not revoked, and the plan's artifact immutable and required
+    /// offline. One check for module, panel and theme; only a theme has
+    /// no frontend digest to bind.
+    private func verifiedInstalledRelease(
+        _ id: String, root: PackageInstallPlan.Package, version: String,
+        requireFrontend: Bool
+    ) async throws -> (installed: JSONValue, frontendDigest: String?) {
+        let installed = try await client.installedDistributionDescriptor(id)
+        let release = installed["currentRelease"]
+        guard installed["moduleId"]?.string == id,
+              installed["enabled"]?.bool == true,
+              installed["launchEligible"]?.bool == true,
+              installed["permissionReview"]?["status"]?.string == "approved",
+              release?["releaseId"]?.string == root.releaseID,
+              release?["moduleId"]?.string == id,
+              release?["version"]?.string == version,
+              installed["permissionReview"]?["releaseId"]?.string == root.releaseID,
+              release?["signature"]?["algorithm"]?.string == "Ed25519",
+              release?["signature"]?["keyId"]?.string == root.signatureKeyID,
+              release?["signature"]?["statementDigest"]?.string == root.statementDigest,
+              release?["trust"]?["verified"]?.bool == true,
+              release?["trust"]?["signatureState"]?.string == "verified",
+              release?["trust"]?["publisherVerified"]?.bool == true,
+              release?["revoked"]?.bool == false,
+              let artifact = release?["artifacts"]?.array?.first(where: {
+                  $0["digest"]?.string == root.sha256 &&
+                  $0["contentType"]?.string == root.mediaType &&
+                  Int64($0["size"]?.number ?? -1) == root.compressedBytes &&
+                  $0["immutable"]?.bool == true &&
+                  $0["requiredForOfflineLaunch"]?.bool == true
+              }),
+              artifact["access"]?.string == (root.sharing == "public-immutable" ? "public" : "installation") else {
+            throw ModuleActivationError.untrusted
+        }
+        let frontendDigest = release?["frontendDigest"]?.string
+        if requireFrontend {
+            guard let frontendDigest, InstallDescriptorVerifier.isHex64(frontendDigest) else {
+                throw ModuleActivationError.untrusted
+            }
+        }
+        return (installed, frontendDigest)
+    }
+
+    /// The Theme Hub caller: reviewed plan → descriptor proof → verified
+    /// download → theme archive verifier → AppearanceStore. The plan
+    /// parser already required trust verified / publisher verified / not
+    /// revoked / Ed25519, and the descriptor re-proves it, so those facts
+    /// pass through — no second trust source. Installing never applies;
+    /// an update waits as pending until the person chooses it.
+    private func installVerifiedTheme(_ id: String, version: String) async {
+        guard let appearance, let plan = packagePlans[id], let root = plan.package(id),
+              root.category == "theme" else {
+            lifecycleErrors[id] = "Review this theme’s package plan before downloading it."
+            return
+        }
+        do {
+            try validateSupportedPackagePlan(plan, moduleID: id)
+            guard root.version == version else { throw ModuleActivationError.untrusted }
+            _ = try await verifiedInstalledRelease(id, root: root, version: version, requireFrontend: false)
+            let archive = try await client.downloadVerifiedArtifact(
+                ref: root.downloadRef, expectedSha256: root.sha256,
+                maximumBytes: WebGamePackage.maximumCompressedBytes)
+            let package = try ThemeContentPackage(archive: archive, expectedSha256: root.sha256)
+            try appearance.installDownloadedTheme(
+                data: package.themeJSON, expectedSHA256: package.themeSHA256,
+                expectedID: root.id, expectedVersion: root.version,
+                trustVerified: true, revoked: false)
+            lifecycleErrors[id] = nil
+        } catch {
+            lifecycleErrors[id] = "The verified theme package could not be downloaded and validated."
+        }
+    }
+
     /// Cache-first activation of a verified Product UI frontend. Bundled RN modules stay
     /// runnable if no frontend artifact is published.
     func activateVerifiedFrontend(_ id: String, accountID: String? = nil) async {
@@ -1215,6 +1510,36 @@ final class ProductHubStore {
         let descriptor = verifiedDescriptors[id].flatMap { $0.version == version ? $0 : nil }
         let registryProduct = product(id)?.betaClassification != "local-development"
         let isWebGame = product(id)?.productKind == "game" && registryProduct
+        if product(id)?.productKind == "theme" {
+            // A theme has no frontend and no cached module release.
+            guard accountID ?? self.accountID != nil else { return }
+            await installVerifiedTheme(id, version: version)
+            return
+        }
+        if product(id)?.productKind == "panel",
+           !Self.hasReviewedPanelPlan(packagePlans[id], moduleID: id) {
+            // B1: a panel is only ever staged from a reviewed
+            // panel-category plan, through the descriptor proof and
+            // PanelContentPackage below — never frontend-only from the
+            // hosted/descriptor bytes the module path accepts. Plans
+            // are ephemeral, so permission approval, a plan-less
+            // update or version switch, and detail open with no plan
+            // all land here. Bytes already verified as this exact
+            // panel package stay exactly as they are; anything else
+            // fails closed and detail offers the reviewed redownload
+            // (needsReviewedRedownload), instead of staging a panel
+            // the surface must then refuse with no way back.
+            guard let account = accountID ?? self.accountID else { return }
+            if let cached = activation.active(accountID: account, moduleId: id),
+               !Self.needsReviewedRedownload(productKind: "panel",
+                                             installedVersion: version, cached: cached),
+               (try? activation.store.frontendData(for: cached)) != nil {
+                lifecycleErrors[id] = nil
+            } else {
+                lifecycleErrors[id] = "Review this panel’s package plan before downloading it."
+            }
+            return
+        }
         var hosted: HostedModuleFrontend?
         if registryProduct, let fetched = try? await client.installedProductFrontend(id),
            fetched.productId == id, fetched.version == version {
@@ -1230,45 +1555,22 @@ final class ProductHubStore {
         var moduleReleaseID: String?
         var moduleFrontendSha256: String?
         var moduleGrants: [String] = []
-        if let plan = packagePlans[id], let root = plan.package(id), root.category == "module" {
+        if let plan = packagePlans[id], let root = plan.package(id),
+           root.category == "module" || root.category == "panel" {
             do {
                 try validateSupportedPackagePlan(plan, moduleID: id)
                 guard root.version == version else { throw ModuleActivationError.untrusted }
-                let installed = try await client.installedDistributionDescriptor(id)
-                let release = installed["currentRelease"]
-                guard installed["moduleId"]?.string == id,
-                      installed["enabled"]?.bool == true,
-                      installed["launchEligible"]?.bool == true,
-                      installed["permissionReview"]?["status"]?.string == "approved",
-                      release?["releaseId"]?.string == root.releaseID,
-                      release?["moduleId"]?.string == id,
-                      release?["version"]?.string == version,
-                      installed["permissionReview"]?["releaseId"]?.string == root.releaseID,
-                      release?["signature"]?["algorithm"]?.string == "Ed25519",
-                      release?["signature"]?["keyId"]?.string == root.signatureKeyID,
-                      release?["signature"]?["statementDigest"]?.string == root.statementDigest,
-                      release?["trust"]?["verified"]?.bool == true,
-                      release?["trust"]?["signatureState"]?.string == "verified",
-                      release?["trust"]?["publisherVerified"]?.bool == true,
-                      release?["revoked"]?.bool == false,
-                      let frontendDigest = release?["frontendDigest"]?.string,
-                      InstallDescriptorVerifier.isHex64(frontendDigest),
-                      let artifact = release?["artifacts"]?.array?.first(where: {
-                          $0["digest"]?.string == root.sha256 &&
-                          $0["contentType"]?.string == root.mediaType &&
-                          Int64($0["size"]?.number ?? -1) == root.compressedBytes &&
-                          $0["immutable"]?.bool == true &&
-                          $0["requiredForOfflineLaunch"]?.bool == true
-                      }) else { throw ModuleActivationError.untrusted }
-                guard artifact["access"]?.string == (root.sharing == "public-immutable" ? "public" : "installation") else {
+                let verified = try await verifiedInstalledRelease(
+                    id, root: root, version: version, requireFrontend: true)
+                guard let frontendDigest = verified.frontendDigest else {
                     throw ModuleActivationError.untrusted
                 }
                 modulePackage = root
                 moduleReleaseID = root.releaseID
                 moduleFrontendSha256 = frontendDigest
-                moduleGrants = installed["permissionReview"]?["effectiveCapabilities"]?.array?.compactMap(\.string) ?? []
+                moduleGrants = verified.installed["permissionReview"]?["effectiveCapabilities"]?.array?.compactMap(\.string) ?? []
             } catch {
-                lifecycleErrors[id] = "The signed module release is not eligible to launch. Review its package plan again."
+                lifecycleErrors[id] = "The signed release is not eligible to launch. Review its package plan again."
                 return
             }
         }
@@ -1354,7 +1656,9 @@ final class ProductHubStore {
            cached.version == version, cached.frontendSha256 == declaredSha,
            (try? activation.store.frontendData(for: cached)) != nil,
            (!isWebGame || cached.gameSha256 == gameSha256 && cached.runtimeSha256 == runtimePackage?.sha256),
-           (modulePackage == nil || cached.modulePackageSha256 == modulePackage?.sha256) {
+           (modulePackage == nil || (modulePackage?.category == "panel"
+                ? cached.panelPackageSha256 == modulePackage?.sha256
+                : cached.modulePackageSha256 == modulePackage?.sha256)) {
             lifecycleErrors[id] = nil
             if isWebGame { saveOfflineGameCatalogue() }
             return
@@ -1368,16 +1672,21 @@ final class ProductHubStore {
                     ref: modulePackage.downloadRef, expectedSha256: modulePackage.sha256,
                     maximumBytes: WebGamePackage.maximumCompressedBytes
                 )
-                let parsed = try ModuleContentPackage(
-                    archive: archive, expectedSha256: modulePackage.sha256
-                )
-                guard VerifiedFrontendSelection.sha256(parsed.frontend) == declaredSha else {
-                    throw ModuleActivationError.digestMismatch("module package frontend")
+                let frontend: Data
+                if modulePackage.category == "panel" {
+                    frontend = try PanelContentPackage(
+                        archive: archive, expectedSha256: modulePackage.sha256).frontend
+                } else {
+                    frontend = try ModuleContentPackage(
+                        archive: archive, expectedSha256: modulePackage.sha256).frontend
+                }
+                guard VerifiedFrontendSelection.sha256(frontend) == declaredSha else {
+                    throw ModuleActivationError.digestMismatch("package frontend")
                 }
                 moduleArchive = archive
-                bytes = parsed.frontend
+                bytes = frontend
             } catch {
-                lifecycleErrors[id] = "The verified module package could not be downloaded and validated."
+                lifecycleErrors[id] = "The verified package could not be downloaded and validated."
                 return
             }
         } else {
@@ -1447,7 +1756,10 @@ final class ProductHubStore {
                 hostManifest: manifest, descriptor: descriptor,
                 gameArchive: gameArchive, gameSha256: gameSha256,
                 runtimeArchive: runtimeArchive, runtimeSha256: runtimePackage?.sha256,
-                moduleArchive: moduleArchive, modulePackageSha256: modulePackage?.sha256
+                moduleArchive: modulePackage?.category == "panel" ? nil : moduleArchive,
+                modulePackageSha256: modulePackage?.category == "panel" ? nil : modulePackage?.sha256,
+                panelArchive: modulePackage?.category == "panel" ? moduleArchive : nil,
+                panelPackageSha256: modulePackage?.category == "panel" ? modulePackage?.sha256 : nil
             )
             _ = try activation.activate(accountID: account, moduleId: id)
             if let gameReleaseID { eligibleGameReleases[id] = gameReleaseID }
@@ -2013,12 +2325,26 @@ struct ProductHubView: View {
     // off in Settings > Gestures; ambient audio means the silent switch
     // still wins (see ProductHubSpineTick).
     @AppStorage(ProductHubSpinePreferences.soundsKey) private var spineSounds = true
-    @State private var session: ProductHubSession
+    @State private var ownSession = ProductHubSession()
+    /// Only the tab's own Hub (featured) shares the session that
+    /// remembers where you left it; any other Hub gets its own, so it
+    /// can never mutate the Hub underneath or need restoring. This
+    /// must follow the route, not the first init: a tab root's
+    /// SwiftUI state survives root route changes, so a Hub first
+    /// mounted as Installed would otherwise keep that private
+    /// session when the root later becomes featured — and an explicit
+    /// reset of the shared session (What's New) would never reach it.
+    private var session: ProductHubSession { route == .featured ? .shared : ownSession }
     @State private var gubic: GubicStore?
     @State private var gubicAccount: String??
     @State private var isSearchPresented = false
     @State private var spinePanelOpen = false
-    @State private var appliedRoute = false
+    @State private var appliedRoute: ProductHubRoute?
+    /// Which shared Discover landing this mounted view has already
+    /// acted on (review 6319466392); baselined at mount, so only a
+    /// landing requested while it exists can move it, and only once.
+    @State private var discoverLanding = ProductHubDiscoverLandingTracker(
+        request: ProductHubSession.shared.discoverLandingRequest)
     /// Non-observable scroll observation (P1): frames arrive every
     /// scroll frame and invalidate nothing; the session is written
     /// only when a user scroll settles.
@@ -2029,10 +2355,6 @@ struct ProductHubView: View {
 
     init(route: ProductHubRoute) {
         self.route = route
-        // Only the tab's own Hub shares the session that remembers where you
-        // left it. A pushed Hub (Installed, a kind, search) gets its own, so
-        // it can never mutate the Hub underneath or need restoring.
-        _session = State(initialValue: route == .featured ? .shared : ProductHubSession())
     }
 
     private var items: [ProductHubItem] {
@@ -2057,6 +2379,7 @@ struct ProductHubView: View {
                     .id(ProductHubScrollAnchors.topTarget)
                 sessionState
                 chrome(all, spine: spine, proxy: proxy)
+                handlesDoor
                 content(all, spinePresent: spine != nil, proxy: proxy)
             }
             // Full width, normal inset only (Andrei, 2026-12-12: "the
@@ -2067,13 +2390,13 @@ struct ProductHubView: View {
             // nothing about the shelf's width.
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.top, 10)
-            // The last section rests clear of the floating tab
-            // capsule by the shell's own measured chrome -- occupied
-            // height plus optical clearance, derived, not the old
-            // magic 72 -- so nothing is ever trapped under the glass
-            // at the end of the scroll. No blur band.
-            .padding(.bottom, shellChromeMetrics.occupiedBottomHeight
-                     + shellChromeMetrics.opticalClearance)
+            // Optical clearance only: RootView already reserves the
+            // shell's measured chrome height as bottom scroll content
+            // margin, so adding the occupied height here again would
+            // leave a second bar-height of empty scroll at the end.
+            // Content scrolls under the floating capsule; the last
+            // section still rests clear of it. No blur band.
+            .padding(.bottom, shellChromeMetrics.contentBottomInset)
             .modulaPullContentEffects()
             .modulaScrollsToTopOnReselect(.modules)
         }
@@ -2191,9 +2514,28 @@ struct ProductHubView: View {
         }
         .accessibilityIdentifier("product-hub")
         .modulaCanvas()
-        .onAppear { prepare() }
+        .onAppear {
+            prepare()
+            handlePendingDiscoverLanding(proxy: proxy)
+        }
+        // A tab root can change route under the same mounted view;
+        // the new route must be applied, not the first one kept. A
+        // landing requested while another route was showing (What's
+        // New bumps the shared session, then opens featured) is
+        // consumed here, after prepare() — and an ordinary route
+        // change with no new request consumes nothing.
+        .onChange(of: route) {
+            prepare()
+            handlePendingDiscoverLanding(proxy: proxy)
+        }
         // The panel never outlives the state it named.
         .onChange(of: session.place) { spinePanelOpen = false }
+        // The shared request directly, never the current session's:
+        // the session follows the route, so its counter changes on a
+        // plain session swap too (review 6319466392).
+        .onChange(of: ProductHubSession.shared.discoverLandingRequest) {
+            handlePendingDiscoverLanding(proxy: proxy)
+        }
         .onChange(of: session.kind) { spinePanelOpen = false }
         .onChange(of: session.query) { spinePanelOpen = false }
         .onChange(of: isSearchPresented) { spinePanelOpen = false }
@@ -2205,6 +2547,29 @@ struct ProductHubView: View {
     }
 
     // MARK: Per-district scroll anchors (POLISH-SELECTION P1)
+
+    /// An explicit unfiltered-Discover landing (What's New), acted
+    /// on once and only for featured: search and the district panel
+    /// close and the shelf returns to the top, where the Handles
+    /// door is. One frame for the cleared shelf to lay out first, no
+    /// scroll animation of its own. No new request — an ordinary
+    /// return to featured, a search route arriving — does nothing,
+    /// so the district anchor and the search field keep their say.
+    private func handlePendingDiscoverLanding(proxy: ScrollViewProxy) {
+        guard discoverLanding.consume(
+            request: ProductHubSession.shared.discoverLandingRequest,
+            route: route) else { return }
+        spinePanelOpen = false
+        isSearchPresented = false
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(16))
+            var transaction = Transaction()
+            transaction.animation = nil
+            withTransaction(transaction) {
+                proxy.scrollTo(ProductHubScrollAnchors.topTarget, anchor: .top)
+            }
+        }
+    }
 
     /// One settled user scroll, recorded by item id. Anything else —
     /// a restore, a crossfade, an empty shelf — records nothing, so a
@@ -2544,13 +2909,30 @@ struct ProductHubView: View {
         .accessibilityIdentifier(identifier)
     }
 
+    /// Handles near the top of Discover (2026-12-13 visibility fix): it
+    /// was a quiet row at the very end of the shelf, so nobody found it.
+    /// Same real entry and screen as before, no new data and nothing for
+    /// sale; shown only on unfiltered Discover, and above the catalogue
+    /// so a loading or failed catalogue cannot hide it.
+    @ViewBuilder private var handlesDoor: some View {
+        if session.place == .discover, session.queryIsBlank, !session.isWaiting, session.kind == nil {
+            HandlesProductHubEntry()
+        }
+    }
+
     /// The real doors at the end of Discover: Gubic itself when games are in
-    /// view, Apps, Handles, and the work threshold. Quiet rows, not shelves.
+    /// view, Apps, and the work threshold. Quiet rows, not shelves.
+    /// Handles moved near the top of Discover (handlesDoor).
+    /// Hub shape (Andrei, 2026-12-12): Developer Studio is the work door and
+    /// Forge is reserved for the real submission pipeline; Mini Apps is a
+    /// separate named door, not a district, until search, counts, detail
+    /// and permissions truth are unified; there is no paid Featured — no
+    /// shelf here is for sale, and publisher pages are provenance.
     /// Handles is a door, not a district: districts are places and catalogue
     /// kinds with real counts, and a handle is none of those — nothing there
     /// is a catalogue item, and nothing is for sale.
     @ViewBuilder private var doors: some View {
-        if session.place == .discover, session.query.isEmpty, !session.isWaiting {
+        if session.place == .discover, session.queryIsBlank, !session.isWaiting {
             if session.kind == "game", GubicFeature.enabled() {
                 NavigationLink {
                     GubicHubView(client: app.client)
@@ -2563,7 +2945,6 @@ struct ProductHubView: View {
             }
             if session.kind == nil {
                 MiniAppsProductHubEntry()
-                HandlesProductHubEntry()
                 Button {
                     app.navigation.open(.developer(.studio))
                 } label: {
@@ -2683,13 +3064,17 @@ struct ProductHubView: View {
             VStack(spacing: 14) {
                 ModulaEmptyState(
                     title: "The Hub is empty",
-                    message: "Nothing is published right now. When the first products arrive, they will live here.",
+                    message: "Nothing is published right now. When the first products arrive, they will live here. Handles above is the place for names, and Developer Studio is where products are made.",
                     symbol: "shippingbox",
                     illustration: .builder)
                 Button("Try again") { Task { await reload() } }
                     .font(.subheadline.weight(.semibold))
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("product-hub.empty.retry")
+                Button("Open Developer Studio") { app.navigation.open(.developer(.studio)) }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("product-hub.empty.studio")
             }
             .frame(maxWidth: .infinity)
             .accessibilityIdentifier("product-hub.empty")
@@ -2712,12 +3097,15 @@ struct ProductHubView: View {
     /// route defines every layer (`ProductHubSession.apply`).
     private func prepare() {
         if session.adopt(accountID: app.auth.account?.accountId) {
-            appliedRoute = false
+            appliedRoute = nil
         }
         spineHintSeen = ProductHubSpineHintStore().isSeen(accountID: app.auth.account?.accountId)
-        guard !appliedRoute else { return }
-        appliedRoute = true
-        if session.apply(route) { isSearchPresented = true }
+        guard appliedRoute != route else { return }
+        appliedRoute = route
+        // apply() says whether this route wants the search field;
+        // a route that does not (featured included) closes one left
+        // presented by the route before it.
+        isSearchPresented = session.apply(route)
     }
 
     /// Gubic data for the unified list, respecting the existing feature

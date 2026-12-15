@@ -14,9 +14,11 @@ struct NodusMemoryRetriever: Sendable {
         conversationID: UUID?,
         topK: Int = 5,
         partition: NodusMemoryPartition = .personal,
-        door: MolibooDoorAccess = .allowed
+        door: MolibooDoorAccess = .denied
     ) -> [NodusMemoryMatch] {
-        // Doors (187): never retrieves nothing; ask-first is prompted-only,
+        // Doors (187), fail closed: the default is denied, so a caller
+        // that forgets the door retrieves nothing rather than everything.
+        // A never door also retrieves nothing; ask-first is prompted-only,
         // so pinned memories are not injected unprompted and only what the
         // person's own words matched can surface.
         guard topK > 0, partition.isValid, door != .denied else { return [] }

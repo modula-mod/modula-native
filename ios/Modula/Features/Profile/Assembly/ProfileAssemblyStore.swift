@@ -476,7 +476,13 @@ final class ProfileAssemblyApplier {
         case "dark", "dim", "oled":
             appearance.theme = .dark
             appearance.darkStyle = server.mode == "oled" ? .oled : (server.mode == "dim" ? .dim : .standard)
-        default: appearance.theme = .system
+        case "system": appearance.theme = .system
+        default:
+            // The server vocabulary is light / dark / dim / oled today;
+            // it has no Paper, Midnight, Forest or Plum yet. A mode this
+            // build does not know leaves the person's local canvas
+            // alone rather than snapping it to System.
+            break
         }
         if let custom = server.customAccent {
             appearance.selectCustomAccent(hex: custom)

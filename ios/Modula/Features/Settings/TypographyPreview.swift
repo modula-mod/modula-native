@@ -33,25 +33,26 @@ struct TypographyPreviewCard: View {
     var family: AppearanceStore.FontFamily
     @State private var sample: FontSampleKind = .letters
     @Environment(AppEnvironment.self) private var app
+    @ScaledMetric(relativeTo: .largeTitle) private var heroSize: CGFloat = 42
 
     var body: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             VStack(alignment: .leading, spacing: 10) {
                 Text(sampleTitle)
-                    .font(.system(size: 42, weight: .bold, design: design))
+                    .font(.system(size: heroSize * app.appearance.textSize.scale, weight: .bold, design: design))
                     .foregroundStyle(.primary)
                     .minimumScaleFactor(0.6)
                     .lineLimit(2)
                     .accessibilityIdentifier("typography.sample.hero")
                 Text(sampleBody)
-                    .font(.system(size: 17, weight: .regular, design: design))
+                    .font(.system(.body, design: design))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(family.rawValue.replacingOccurrences(of: "-", with: " ").capitalized)
+                Text("\(AppearanceSettingsView.fontLabel(family)) · \(app.appearance.textSize.rawValue.capitalized) text · follows Dynamic Type")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.tertiary)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
 
             // Standard segmented control (replaces the retired ContainedLoopPicker / EdgeLoop reel).
             ModulaSegmentedControl("Sample", selection: $sample, options: FontSampleKind.allCases) { $0.label }
@@ -93,7 +94,7 @@ struct TypographyPreviewCard: View {
         case .body:
             "Your digital world, your way. Clear type, deliberate rhythm, comfortable reading."
         case .symbols:
-            "#modula  @handle  —  ★  ✓  →"
+            "#modula  @identity  —  ★  ✓  →"
         }
     }
 }

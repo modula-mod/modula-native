@@ -55,16 +55,29 @@ final class ModulaScrollActivity {
     func set(_ scrolling: Bool) { if isScrolling != scrolling { isScrolling = scrolling } }
 }
 
-extension View {
+/// A modifier, not a plain extension, so the opaque fill can read the
+/// leaf palette: Reduce Transparency chrome settles into the chosen
+/// canvas's surface, not a system grey that ignores Dim/Paper/Plum.
+private struct ModulaChromeModifier<S: Shape>: ViewModifier {
+    var shape: S
+    var opaque: Bool
+    @ModulaLivePalette private var palette
+
     @ViewBuilder
-    func modulaChrome<S: Shape>(in shape: S, opaque: Bool) -> some View {
+    func body(content: Content) -> some View {
         if #available(iOS 26.0, *), !opaque {
-            self.glassEffect(.regular.interactive(), in: shape)
+            content.glassEffect(.regular.interactive(), in: shape)
         } else {
-            self
-                .background(opaque ? AnyShapeStyle(Color(uiColor: .secondarySystemBackground)) : AnyShapeStyle(.regularMaterial), in: shape)
+            content
+                .background(opaque ? AnyShapeStyle(palette.surface) : AnyShapeStyle(.regularMaterial), in: shape)
                 .overlay(shape.stroke(.primary.opacity(opaque ? 0.14 : 0.08), lineWidth: 0.75))
         }
+    }
+}
+
+extension View {
+    func modulaChrome<S: Shape>(in shape: S, opaque: Bool) -> some View {
+        modifier(ModulaChromeModifier(shape: shape, opaque: opaque))
     }
 
     @ViewBuilder
@@ -249,26 +262,21 @@ struct Lab30MascotRefreshTrick: ViewModifier {
     @State private var trick: MascotMood = .idle
     @State private var spin = 0.0
     @State private var showing = false
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let tricks: [MascotMood] = [.excited, .celebrate, .dance, .laughing, .wave, .surprised]
 
     func body(content: Content) -> some View {
         content
             .overlay(alignment: .top) {
-                if showing, let kind = ModulaMascotKind(rawValue: kindRaw) {
-                    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { ctx in
-                        ModulaMascotFigure(kind: kind, pose: MascotPose(t: ctx.date.timeIntervalSinceReferenceDate, mood: trick, amp: reduceMotion ? 0 : 1), size: 34)
-                    }
-                    .rotationEffect(.degrees(spin))
-                    .transition(.scale.combined(with: .opacity))
-                    .allowsHitTesting(false)
+                if showing, let dna = MolibooResidentCenter.shared.state.companion?.dna {
+                    MolibooGenesisDNAFigure(dna: dna, size: 56)
+                        .transition(.opacity)
+                        .allowsHitTesting(false)
                 }
             }
             .refreshable {
                 trick = Self.tricks.randomElement() ?? .excited
                 withAnimation(.spring) { showing = true }
-                if !reduceMotion { withAnimation(.easeInOut(duration: 0.8)) { spin += 360 } }
                 await MainActor.run { Lab30Sound.play(.pop) }
                 await action()
                 try? await Task.sleep(for: .milliseconds(450))
@@ -1038,41 +1046,6 @@ struct Lab30CollectionsDeck: View {
                     drag = .zero
                 }
             })
-    }
-}
-
-// MARK: 29) Glass share sheet
-struct Lab30GlassShareSheet: View {
-    var url: URL
-    var people: [Lab30PeekProfile]
-    var onSendTo: (Lab30PeekProfile) -> Void   // PLACEHOLDER: route to Messages when wired.
-    @State private var copied = false
-    var body: some View {
-        VStack(spacing: 18) {
-            ModulaSheetHandle(bottomPadding: 0)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: ModulaSpacing.md) {
-                    ForEach(people) { p in
-                        Button { onSendTo(p) } label: { VStack { ModulaAvatar(initials: ModulaAvatar.initials(from: p.name), url: p.avatarURL, size: 56, name: p.name); Text(p.name).font(.caption).lineLimit(1) }.frame(width: 64) }
-                            .buttonStyle(.plain)
-                    }
-                }.padding(.horizontal, 20)
-            }
-            HStack(spacing: 14) {
-                shareButton(copied ? "Copied" : "Copy link", copied ? "checkmark" : "link") { UIPasteboard.general.url = url; if !copied { HapticEngine.shared.play(.success) }; copied = true; Lab30Sound.play(.success) }
-                ShareLink(item: url) { VStack(spacing: 6) { Image(systemName: "square.and.arrow.up").font(.title3).frame(width: 56, height: 56).modulaGlass(in: Circle()); Text("More").font(.caption) } }
-                    .buttonStyle(.plain)
-            }
-            .padding(.bottom, ModulaSpacing.sm)
-        }
-        .frame(maxWidth: .infinity)
-        .presentationBackground(.clear)
-        .background(Color.clear.modulaGlass(in: RoundedRectangle(cornerRadius: 32, style: .continuous), interactive: false).ignoresSafeArea())
-    }
-    private func shareButton(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 6) { Image(systemName: symbol).font(.title3).contentTransition(.symbolEffect(.replace)).frame(width: 56, height: 56).modulaGlass(in: Circle()); Text(title).font(.caption) }
-        }.buttonStyle(.plain)
     }
 }
 

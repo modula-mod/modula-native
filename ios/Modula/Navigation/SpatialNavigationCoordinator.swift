@@ -9,36 +9,49 @@ import SwiftUI
 // ever open, every gesture has a button equivalent, and views never attach their own
 // competing swipe handlers. Pure state + math: views read it and feed it drag values.
 
-/// Debug: on by default. Release: off unless switched on (Settings → Labs), matching GUBIC.
+/// The panel doctrine, in every build (Andrei, 2026-12-12): Modules is a
+/// full-body panel up from the bottom, Search a full-body panel down from
+/// the top, and identity a full-body panel from the right — in Release
+/// exactly as in Debug, never detented sheets or pushes by default.
+/// The Settings switch remains the person's own choice: only an explicit
+/// stored off turns gesture navigation off, an untouched switch is on.
 enum SpatialNavigationFeature {
     static let enabledKey = "dev.spatialNavigation.enabled"
 
-    /// Value used when the switch was never touched (Settings → Labs binds to the same key).
-    static var defaultValue: Bool {
-        #if DEBUG
-        return true
-        #else
-        return false
-        #endif
-    }
+    /// Value used when the switch was never touched (Settings binds to the same key).
+    static var defaultValue: Bool { true }
 
     static func enabled(defaults: UserDefaults = .standard) -> Bool {
         if ProcessInfo.processInfo.arguments.contains("--spatial-navigation-disabled") { return false }
-        #if DEBUG
-        return defaults.object(forKey: enabledKey) as? Bool ?? true
-        #else
-        return defaults.bool(forKey: enabledKey)
-        #endif
+        return defaults.object(forKey: enabledKey) as? Bool ?? defaultValue
     }
 }
 
 /// Whose profile the right-hand sheet shows.
 struct SpatialProfileTarget: Hashable, Sendable {
-    /// `nil` = the signed-in account (`.me`).
+    /// `nil` = the signed-in account (`.me`), unless
+    /// `actingUnavailable` says an acting identity exists whose handle
+    /// could not be resolved -- that panel says so, with a retry, and
+    /// never silently shows the main account instead.
     var userID: String?
     var section: ProfileSection = .overview
+    var actingUnavailable = false
 
     static let me = SpatialProfileTarget(userID: nil)
+    static let actingUnavailableTarget = SpatialProfileTarget(userID: nil, actingUnavailable: true)
+
+    /// Who the identity panel opens for the person themselves (Andrei,
+    /// 2026-12-14: "when acting with another identity it should open
+    /// the acting one"). No acting context is the primary identity;
+    /// an acting context is that identity by its own handle, whatever
+    /// its kind; an acting context with no resolvable handle is the
+    /// honest unavailable target, never `.me`.
+    static func current(actingActorID: String?, actingHandle: String?) -> SpatialProfileTarget {
+        guard let actingActorID, !actingActorID.isEmpty else { return .me }
+        guard let handle = actingHandle?.trimmingCharacters(in: .whitespaces),
+              !handle.isEmpty else { return .actingUnavailableTarget }
+        return SpatialProfileTarget(userID: handle)
+    }
 
     var route: AppRoute {
         if let userID { return .profile(userID, section) }
@@ -333,28 +346,11 @@ final class SpatialNavigationCoordinator {
         }
     }
 
-    // MARK: Settle math (velocity-aware)
-
-    /// Decides open/closed when a horizontal drag ends. `progress` and `predicted` are 0…1
-    /// fractions of the sheet's travel; a strong flick beats raw distance.
-    nonisolated static func settlesOpen(progress: CGFloat, predicted: CGFloat) -> Bool {
-        if abs(predicted - progress) > 0.25 { return predicted > 0.5 }
-        return progress > 0.5
-    }
-
-    /// Converts a horizontal drag into sheet progress. Sheets entering from the right open with
-    /// negative translation; from the left with positive.
-    nonisolated static func progress(
-        translation: CGFloat,
-        width: CGFloat,
-        startOpen: Bool,
-        fromTrailing: Bool
-    ) -> CGFloat {
-        guard width > 0 else { return startOpen ? 1 : 0 }
-        let signed = fromTrailing ? -translation : translation
-        let base: CGFloat = startOpen ? 1 : 0
-        return min(max(base + signed / width, 0), 1)
-    }
+    // MARK: Summon math
+    //
+    // Identity used to carry its own horizontal progress and predicted-end
+    // settle here. It is a FullBodyPanel now, so the one shared
+    // FullBodyPanelMath below owns every edge, trailing included.
 
     /// Converts the bottom-bar summon drag into dock progress: 0 while the
     /// finger is at rest, 1 once it has travelled the panel interaction
@@ -386,13 +382,29 @@ enum SpatialDockGeometry {
 /// Which screen edge a full-body panel's content arrives from: Modules
 /// rises from the bottom, Search descends from the top (Andrei, 2026-12-06),
 /// the sidebar comes in from the left (2026-12-11, the whole sidebar redone
-/// the same blurry full-body way). One math for all three, mirrored — the
-/// feel must be identical whichever edge it is.
+/// the same blurry full-body way), and identity from the right (2026-12-13:
+/// Andrei filmed it sliding in as an opaque slab over a sharp Home while
+/// every other panel frosted the app in place). One math for all four,
+/// mirrored — the feel must be identical whichever edge it is.
 enum FullBodyPanelEdge: Sendable {
-    case bottom, top, leading
+    case bottom, top, leading, trailing
 
-    /// The sidebar travels and drags along x; Modules and Search along y.
-    var isHorizontal: Bool { self == .leading }
+    /// The sidebar and identity travel and drag along x; Modules and
+    /// Search along y.
+    var isHorizontal: Bool { self == .leading || self == .trailing }
+
+    /// Sign of a translation (or velocity) along the panel's axis that
+    /// moves towards closed: down for Modules and right for identity are
+    /// positive, up for Search and left for the sidebar negative. Every
+    /// mirrored rule below reads this one sign instead of testing a
+    /// single edge, which is exactly how a naive `.trailing` case would
+    /// have moved and dismissed the wrong way.
+    var towardClosedSign: CGFloat {
+        switch self {
+        case .bottom, .trailing: 1
+        case .top, .leading: -1
+        }
+    }
 }
 
 /// Pure drag / settle / focus math for the full-body panels. Progress is
@@ -422,6 +434,20 @@ enum FullBodyPanelMath {
     static let maxContentBlur: CGFloat = 8
     /// Rubber band past the settled edge never gives more than this.
     static let rubberBandLimit: CGFloat = 48
+    /// A travelling surface's leading corners at full morph (Andrei,
+    /// 2026-12-13 22:24: "when opening the profile ( swipe right ) I want
+    /// to open nicely, some rounded corners, more nicer effect"). Close
+    /// to the phone's own corner, so the page reads as a second screen
+    /// sliding over the first, never as a card or a sheet detent.
+    static let surfaceCornerRadius: CGFloat = 38
+    /// How far a travelling surface pulls in from the top and bottom
+    /// while it is in flight, melting back to full bleed as it settles.
+    /// Clip only -- the page inside never re-lays itself out.
+    static let surfaceVerticalInset: CGFloat = 10
+    /// The last fraction of travel over which corners and inset melt
+    /// away. Short enough that the corners are plainly there for almost
+    /// the whole journey, long enough that they never pop off at rest.
+    static let surfaceMorphSpan: CGFloat = 0.22
 
     static func clamped(_ progress: CGFloat) -> CGFloat { min(max(progress, 0), 1) }
 
@@ -441,11 +467,24 @@ enum FullBodyPanelMath {
 
     /// Content offset from its settled place, along the panel's axis:
     /// Modules a little below, Search a little above, the sidebar a little
-    /// to the left, exactly settled at 1. Progress over 1 (rubber band)
-    /// carries it a few points past settled.
+    /// to the left, identity a little to the right, exactly settled at 1.
+    /// Progress over 1 (rubber band) carries it a few points past settled.
     static func contentOffset(progress: CGFloat, edge: FullBodyPanelEdge) -> CGFloat {
-        let away = (1 - max(progress, 0)) * contentTravel
-        return edge == .bottom ? away : -away
+        (1 - max(progress, 0)) * contentTravel * edge.towardClosedSign
+    }
+
+    /// Progress while an edge summon drag tracks the finger, anchored at
+    /// the gesture's minimum distance so the frosting starts from nothing
+    /// under the finger. `translation` is along the panel's axis, so
+    /// identity summoned leftwards is the exact mirror of the sidebar
+    /// summoned rightwards; a finger that comes back to where it started
+    /// is honestly 0, which is what makes the summon cancellable.
+    static func summonProgress(translation: CGFloat, distance: CGFloat,
+                               edge: FullBodyPanelEdge,
+                               minimumDistance: CGFloat = 8) -> CGFloat {
+        guard distance > 0 else { return 0 }
+        let towardOpen = -translation * edge.towardClosedSign
+        return clamped((towardOpen - minimumDistance) / distance)
     }
 
     /// The full-screen frosted material, cross-faded over the sharp app:
@@ -459,6 +498,84 @@ enum FullBodyPanelMath {
         maxContentBlur * (1 - clamped(progress))
     }
 
+    // MARK: Travelling surface (identity)
+    //
+    // The frost-in-place crossfade above is right for menus -- the
+    // sidebar, Modules, Search -- where plain rows coming into focus
+    // over a blurred app is the reference Andrei pointed at. Filmed on
+    // identity (2026-12-13, build 11c2d52f) the same maths was a double
+    // exposure: a cover, a name and a grid of cards at half opacity,
+    // 32 pt from home, with Home's own text still sharp through them,
+    // because content opacity and backdrop opacity ramped together and
+    // the page painted no surface of its own. A page is not a menu. So
+    // a horizontal panel may instead travel as one opaque surface: the
+    // same one progress, the same drag, settle and cancel rules, but
+    // the surface itself crosses the screen with the finger, its
+    // leading corners rounded in flight and melting to full bleed as
+    // it lands, the app behind frosting and dimming in place. Content
+    // opacity is 1 at every progress, so ghost text is impossible by
+    // construction, not by tuning. Mirrored for the leading edge, so
+    // the sidebar can take it the day Andrei asks; today it keeps the
+    // blurry in-place treatment he asked for by name.
+
+    /// Finger distance for a travelling surface: its own width, so the
+    /// leading edge stays under the finger one for one, summon and
+    /// dismiss alike -- the interactive-pop feel, not a focus change
+    /// mapped over a shorter distance.
+    static func surfaceInteractionDistance(container: CGFloat) -> CGFloat {
+        max(container, 1)
+    }
+
+    /// Surface offset from settled, along the panel's axis: a whole
+    /// container out at 0, exactly settled at 1, and clamped there --
+    /// a spring's overshoot or a rubber-banded over-drag must never
+    /// pull the surface past settled and open a gap at its own edge.
+    static func surfaceOffset(progress: CGFloat, edge: FullBodyPanelEdge,
+                              container: CGFloat) -> CGFloat {
+        (1 - clamped(progress)) * max(container, 0) * edge.towardClosedSign
+    }
+
+    /// 1 in flight, 0 settled: how much of the corner-and-inset morph
+    /// is on. Full until the last `surfaceMorphSpan` of travel, then a
+    /// smoothstep to nothing, so the melt has no kink at either end.
+    static func surfaceMorph(progress: CGFloat) -> CGFloat {
+        let remaining = min(max((1 - clamped(progress)) / surfaceMorphSpan, 0), 1)
+        return remaining * remaining * (3 - 2 * remaining)
+    }
+
+    static func surfaceCornerRadius(progress: CGFloat) -> CGFloat {
+        surfaceCornerRadius * surfaceMorph(progress: progress)
+    }
+
+    static func surfaceVerticalInset(progress: CGFloat) -> CGFloat {
+        surfaceVerticalInset * surfaceMorph(progress: progress)
+    }
+
+    /// The travelling surface is opaque at every progress. Named, and
+    /// held by a test, because the filmed fault was exactly this number
+    /// ramping with the backdrop's.
+    static func surfaceOpacity(progress: CGFloat) -> Double { 1 }
+
+    /// Frost over the app behind a travelling surface: ahead of the
+    /// surface, so Home is already soft where it is still visible,
+    /// and full well before the surface lands.
+    static func surfaceBackdropOpacity(progress: CGFloat) -> Double {
+        Double(min(clamped(progress) * 1.6, 1))
+    }
+
+    /// Depth dim over that frost, so the surface's shadow has something
+    /// to fall on and an opaque Reduce Transparency backdrop still
+    /// reads as behind the page, not as the page.
+    static func surfaceDimOpacity(progress: CGFloat) -> Double {
+        0.22 * Double(clamped(progress))
+    }
+
+    /// Shadow strength follows the morph: a settled full-bleed page
+    /// casts nothing, a page in flight floats.
+    static func surfaceShadowOpacity(progress: CGFloat) -> Double {
+        0.35 * Double(surfaceMorph(progress: progress))
+    }
+
     /// Resistance past the settled edge: the first points give almost
     /// freely, then it stiffens, and it never reaches `rubberBandLimit`.
     /// 30 pt of finger gives ~10 pt of panel, 120 pt gives 24.
@@ -469,23 +586,23 @@ enum FullBodyPanelMath {
 
     /// Progress while a settled panel is dragged. `translation` is the
     /// gesture's value along the panel's axis (positive = finger moving
-    /// down, or right for the sidebar), already
+    /// down, or right for the sidebar and identity), already
     /// anchored where the drag engaged, so the panel follows the finger
     /// continuously towards closed and rubber-bands the other way.
     static func dismissProgress(translation: CGFloat, distance: CGFloat, edge: FullBodyPanelEdge) -> CGFloat {
         guard distance > 0 else { return 1 }
-        let towardClosed = edge == .bottom ? translation : -translation
+        let towardClosed = translation * edge.towardClosedSign
         if towardClosed >= 0 { return max(0, 1 - towardClosed / distance) }
         return 1 + rubberBandedOvershoot(-towardClosed) / distance
     }
 
     /// Whether a released drag settles open. `velocity` is the gesture's
     /// velocity along the panel's axis in pt/s (positive = moving down, or
-    /// right for the sidebar). A flick decides
+    /// right for the sidebar and identity). A flick decides
     /// first; otherwise the distance rules above, by where the drag started.
     static func settlesOpen(progress: CGFloat, velocity: CGFloat,
                             edge: FullBodyPanelEdge, startingOpen: Bool) -> Bool {
-        let towardClosed = edge == .bottom ? velocity : -velocity
+        let towardClosed = velocity * edge.towardClosedSign
         if towardClosed > flickVelocity { return false }
         if towardClosed < -flickVelocity { return true }
         return startingOpen ? progress > dismissProgress : progress > openProgress
@@ -495,7 +612,7 @@ enum FullBodyPanelMath {
     /// that leaves at the speed the finger left it.
     static func progressVelocity(velocity: CGFloat, distance: CGFloat, edge: FullBodyPanelEdge) -> CGFloat {
         guard distance > 0 else { return 0 }
-        let towardClosed = edge == .bottom ? velocity : -velocity
+        let towardClosed = velocity * edge.towardClosedSign
         return min(max(-towardClosed / distance, -4), 4)
     }
 
@@ -516,20 +633,12 @@ enum FullBodyPanelMath {
 
 // MARK: - Layout tokens
 
-/// Sheet geometry from the spec: ~97–98 % width, an 8–12 pt Home strip, 28–36 pt corners.
+/// Identity panel geometry and the panels' shared motion. Identity joined
+/// the full-body doctrine on 2026-12-12: no Home strip, no floating-card
+/// corners, no vertical gap — the whole safe area, like Modules and Search.
 enum SpatialSheetMetrics {
-    static let gutter: CGFloat = 10
-    static let cornerRadius: CGFloat = 32
-    /// Small float gap below the status bar / island and above the home indicator (Andy t194u).
-    static let verticalGap: CGFloat = 9
     /// Wide enough to catch a casual thumb swipe from the right bezel (20 pt missed often).
     static let edgeActivationWidth: CGFloat = 28
-    static let travelPadding: CGFloat = 36
-
-    nonisolated static func sheetWidth(for total: CGFloat) -> CGFloat {
-        // The profile sheet covers 95% of the screen width. (The sidebar is a full-body panel now.)
-        max(total * 0.95, 0)
-    }
 
     /// Quick and crisp, no bounce at rest; same curve as the sidebar so both sheets feel alike.
     static var settleSpring: Animation { .spring(duration: 0.3, bounce: 0) }
@@ -547,10 +656,5 @@ enum SpatialSheetMetrics {
                              initialVelocity: Double(FullBodyPanelMath.relativeSpringVelocity(
                                 progressVelocity: progressVelocity, progress: progress, target: target)))
     }
-    /// Softer entrance for the profile sheet (motion step 5): matches `modulaAppear`
-    /// (response 0.45, damping 0.85) so the sheet arrives as one surface instead of
-    /// a card shoved in. The settle spring stays crisp for gestures, the dock and
-    /// the sidebar.
-    static var sheetEntranceSpring: Animation { .spring(response: 0.45, dampingFraction: 0.85) }
     static var reduceMotionFade: Animation { .easeInOut(duration: 0.2) }
 }

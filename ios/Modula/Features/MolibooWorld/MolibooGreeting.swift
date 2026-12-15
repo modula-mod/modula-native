@@ -390,25 +390,32 @@ final class MolibooGreetingStore {
     /// still recorded — the absence fact is about arrivals, not
     /// about lines shown.
     func evaluateAtWorldArrival(client: GreenfieldClient,
+                                resident: MolibooGenesisCompanion?,
                                 bonding: MolibooBondingState?,
                                 suppressed: Bool,
                                 now: Date = Date()) async {
+        // A0 fix 2: no resident, no greeting, and nothing consumed —
+        // not even the arrival stamp, so failed/not-born loses no line.
+        guard resident != nil else { line = nil; return }
         let previousArrival = visits.lastArrival()
         defer { visits.recordArrival(now) }
         guard !suppressed else { line = nil; return }
 
-        // Doors (187): the server answers and audits; a failed ask falls
-        // back to the last known states, so a set door holds offline and
-        // an unset one keeps the status quo. A closed source is not even
-        // read -- policy before retrieval, not filtering after.
+        // Doors (187), fail closed: the server answers and audits. A
+        // network failure falls back to the last server-confirmed
+        // states; an absent, unknown or unconfirmed state is closed,
+        // and a missing route or unreadable answer has already evicted
+        // these domains inside the API, so this fallback cannot reopen
+        // them. A closed source is not even read -- policy before
+        // retrieval, not filtering after.
         let doorAccess: [MolibooDoorDomain: MolibooDoorAccess]
         do {
             doorAccess = try await MolibooDoorsAPI(client: client)
-                .evaluate(purpose: "greeting", domains: [.goals, .care])
+                .evaluate(purpose: .greeting, domains: [.goals, .care])
         } catch {
             doorAccess = [
-                .goals: MolibooDoorsCache.state(.goals) == .open ? .allowed : .denied,
-                .care: MolibooDoorsCache.state(.care) == .open ? .allowed : .denied,
+                .goals: MolibooDoorsCache.access(.goals, purpose: .greeting),
+                .care: MolibooDoorsCache.access(.care, purpose: .greeting),
             ]
         }
         let goalsOpen = doorAccess[.goals] == .allowed

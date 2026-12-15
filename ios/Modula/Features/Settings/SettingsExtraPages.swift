@@ -12,7 +12,7 @@ struct HelpSettingsHost: View {
         switch route {
         case .root:
             SettingsScrollCanvas {
-                SettingsHeroBanner(title: "Help", subtitle: "Guides, support requests, and live service status.", symbol: "questionmark.circle")
+                SettingsHeroBanner(title: "Help", subtitle: "Guides, support requests, and live service status.", symbol: "questionmark.circle", showsTitle: false)
                 SettingsSceneGraphic(style: .badges)
                 SettingsGroup(title: "Get help", subtitle: "Start with a guide; if it doesn’t answer your question, open a case and a person replies by email. Check Status first if something looks broken for everyone.") {
                     VStack(spacing: 0) {
@@ -77,18 +77,70 @@ struct WhatsNewSettingsHost: View {
         switch route {
         case .root:
             SettingsScrollCanvas {
-                SettingsHeroBanner(title: "What’s New", subtitle: "Release highlights for this build.", symbol: "sparkles")
+                SettingsHeroBanner(title: "What’s New", subtitle: "12–13 December, honestly: what you can see, where it is, and what changed where you can’t see it.", symbol: "sparkles", showsTitle: false)
                 SettingsSceneGraphic(style: .ribbon)
-                SettingsGroup(title: "In this version") {
+                SettingsGroup(title: "See it now", subtitle: "Each row opens the real place. Nothing here needs fake content to exist.") {
+                    VStack(spacing: 0) {
+                        SettingsNavigationRow(title: "Eight canvases", subtitle: "Appearance — tap Midnight, Forest, Plum or Paper and it applies straight away, including from System", symbol: "paintpalette") {
+                            app.navigation.open(.settings(.appearance(.root)))
+                        }
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "Handles, near the top", subtitle: "Product Hub, Discover with no filters — find a handle and, where the server provides it, see how rare its shape is. Handles can’t be bought or sold", symbol: "at.circle") {
+                            // The featured route keeps wherever the Hub
+                            // was left (Yours, a kind, a search, Coming
+                            // soon), so this explicit tap clears the
+                            // shared session to unfiltered Discover
+                            // first — the row must land where it says.
+                            ProductHubSession.shared.landUnfilteredDiscover()
+                            app.navigation.open(.productHub(.collection(.featured)))
+                        }
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "Break Reminder", subtitle: "Gestures, Typing and Sharing — off until you turn it on", symbol: "cup.and.saucer") {
+                            app.navigation.open(.settings(.gestures(.root)))
+                        }
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "Downloads", subtitle: "What you have actually downloaded — empty until you download something", symbol: "arrow.down.to.line") {
+                            app.navigation.open(.settings(.dataStorage(.downloads)))
+                        }
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "Board", subtitle: "If the Focus timer widget is on your Board, starting it is the step that should put it on the Lock Screen", symbol: "square.grid.2x2") {
+                            app.navigation.open(.board)
+                        }
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "Your notification rules", subtitle: "Notifications, signed in — the corrections you made from Activity, viewable and deletable. Empty until you make one", symbol: "bell.badge") {
+                            app.navigation.open(.settings(.notifications(.root)))
+                        }
+                    }
+                }
+                SettingsGroup(title: "When the moment comes", subtitle: "Real, but they only appear with the right content in front of you.") {
                     VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                        bullet("Live service status in Help, measured from Modula’s servers")
-                        bullet("Open support requests from the app, with optional diagnostics you can review")
-                        bullet("Export a copy of your account data from Data & Storage")
-                        bullet("Smoother Settings motion that follows Reduce Motion")
+                        bullet("Gather images: a post with several photos, in Home or Discover")
+                        bullet("Share Safely: create a post, attach a still photo, long-press it, then Share Safely to cover sensitive parts on this iPhone")
+                        bullet("Live Text: open a still image that contains text and select the text in the viewer")
+                        bullet("Identity panel: with Gesture Navigation on, Identity now fills the whole width with square edges")
+                        bullet("Canvas-true blur: scroll content under a header — the grey wash should settle into your canvas colour")
+                        bullet("Notification reasons: new notifications in Activity carry their tier and a plain-language reason, and a long-press on a single notification that is not an announcement corrects it; stacked rows and announcements offer no correction. Older notifications gain neither — no reason is invented for them")
+                        bullet("Gubic activity sharing: with Gubic on (on by default in Debug unless switched off; off in Release unless switched on) and signed in, Library — recently played and achievements are shared only if you turn them on, and an Invisible Focus hides your activity either way")
                     }
                     .padding(.vertical, ModulaSpacing.xs)
                 }
-                SettingsAPIFootnote(text: "Highlights from this version of Modula.")
+                SettingsGroup(title: "Work you won’t see", subtitle: "Most of 12–13 December was this kind of work. A normal session should look the same, so we won’t sell it as new screens.") {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                        bullet("Privacy and account-change purges, so one identity leaves nothing behind for the next")
+                        bullet("Fail-closed install and lock checks, and honest empty states instead of invented shelves")
+                        bullet("Invented trending removed — Discover may look emptier, correctly")
+                        bullet("Encryption and reliability fixes under the hood, with no screen change")
+                    }
+                    .padding(.vertical, ModulaSpacing.xs)
+                }
+                SettingsGroup(title: "Not yet", subtitle: "Named here so nobody has to go hunting for them.") {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                        bullet("Finance is not available to install until it is a real published product")
+                        bullet("More installable modules and games need signed, published packages — the Hub only shows what is really there")
+                    }
+                    .padding(.vertical, ModulaSpacing.xs)
+                }
+                SettingsAPIFootnote(text: "Written from what actually merged on 12–13 December. If a row above does not show what it promises, that is a bug worth reporting.")
             }
             .navigationTitle("What’s New")
             .navigationBarTitleDisplayMode(.inline)
@@ -114,32 +166,14 @@ struct CreatorSettingsHost: View {
 
     var body: some View {
         switch route {
-        case .root:
+        case .insights:
+            CreatorInsightsView()
+        case .root, .studio:
+            // Studio defaults were one picker and one switch behind a menu.
             SettingsScrollCanvas {
-                SettingsHeroBanner(title: "Creator", subtitle: "Studio defaults for people who publish.", symbol: "paintbrush.pointed")
+                SettingsHeroBanner(title: "Creator", subtitle: "Studio defaults for people who publish.", symbol: "paintbrush.pointed", showsTitle: false)
                 SproutIllustrationView(illustration: .painter, height: 148)
-                SettingsGroup(title: "Open") {
-                    VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Studio defaults", subtitle: "Audience and hints", symbol: "slider.horizontal.2.square") {
-                            app.navigation.open(.settings(.creator(.studio)))
-                        }
-                        SettingsDivider()
-                        SettingsNavigationRow(title: "Insights", subtitle: "Reach overview", symbol: "chart.line.uptrend.xyaxis") {
-                            app.navigation.open(.settings(.creator(.insights)))
-                        }
-                        SettingsDivider()
-                        SettingsNavigationRow(title: "Open Creator Studio", subtitle: "Create, reply, analytics and earnings", symbol: "chart.line.uptrend.xyaxis") {
-                            app.navigation.open(.creatorStudio)
-                        }
-                    }
-                }
-                SettingsAPIFootnote(text: "These are defaults for new posts. Insights appear only when real data is available.")
-            }
-            .navigationTitle("Creator")
-            .navigationBarTitleDisplayMode(.inline)
-        case .studio:
-            SettingsScrollCanvas {
-                SettingsGroup(title: "", subtitle: "New posts start with this audience. You can still change it in the composer.") {
+                SettingsGroup(title: "New posts", subtitle: "New posts start with this audience. You can still change it in the composer.") {
                     SettingsToggleCard {
                         Picker("Default audience", selection: $audience) {
                             Text("Everyone").tag("public")
@@ -147,15 +181,24 @@ struct CreatorSettingsHost: View {
                             Text("Only me").tag("private")
                         }.settingsAnchor("settings.creator.defaultAudience")
                         Toggle("Show insights tip after publish", isOn: $insightsHint).settingsAnchor("settings.creator.showInsightsHint")
-                
                     }
                 }
+                SettingsGroup(title: "Your work") {
+                    VStack(spacing: 0) {
+                        SettingsNavigationRow(title: "Insights", subtitle: "Reach overview, when real data is available", symbol: "chart.line.uptrend.xyaxis") {
+                            app.navigation.open(.settings(.creator(.insights)))
+                        }
+                        SettingsDivider()
+                        SettingsNavigationRow(title: "Open Creator Studio", subtitle: "Create, reply, analytics and earnings", symbol: "paintbrush.pointed") {
+                            app.navigation.open(.creatorStudio)
+                        }
+                    }
+                }
+                SettingsAPIFootnote(text: "These are defaults for new posts. Insights appear only when real data is available.")
             }
-            .modulaSoftScrollEdge()
-            .navigationTitle("Studio defaults")
+            .navigationTitle(route == .studio ? "Studio defaults" : "Creator")
             .navigationBarTitleDisplayMode(.inline)
-        case .insights:
-            CreatorInsightsView()
+            .accessibilityIdentifier("settings.creator")
         }
     }
 }
@@ -172,7 +215,7 @@ struct FocusSettingsHost: View {
         switch route {
         case .root:
             SettingsScrollCanvas {
-                SettingsHeroBanner(title: "Focus", subtitle: "How Modula behaves when iOS Focus is on.", symbol: "moon.stars")
+                SettingsHeroBanner(title: "Focus", subtitle: "How Modula behaves when iOS Focus is on.", symbol: "moon.stars", showsTitle: false)
                 FocusAdaptationGraphic(dimActivity: dimActivity, hideBadges: hideBadges, allowMentions: allowMentions)
                 SettingsToggleCard {
                     Toggle("Hide tab badges during Focus", isOn: $hideBadges)
@@ -236,9 +279,10 @@ struct TranslateSettingsHost: View {
         switch route {
         case .root:
             SettingsScrollCanvas {
-                SettingsHeroBanner(title: "Translate", subtitle: "On-device translation hints for posts.", symbol: "character.book.closed")
+                SettingsHeroBanner(title: "Translate", subtitle: "On-device translation hints for posts.", symbol: "character.book.closed", showsTitle: false)
                 SettingsSceneGraphic(style: .ribbon)
-                SettingsToggleCard {
+                SettingsGroup(title: "Posts in other languages") {
+                  SettingsToggleCard {
                     Toggle("Auto-detect language", isOn: $autoDetect).settingsAnchor("settings.translate.autoDetect")
                     Toggle("Show Translate on posts", isOn: $showButton).settingsAnchor("settings.translate.showButton")
                     LabeledContent("Target language") {
@@ -252,6 +296,7 @@ struct TranslateSettingsHost: View {
                         .labelsHidden()
                         .pickerStyle(.menu).settingsAnchor("settings.translate.target")
                     }
+                  }
                 }
                 SettingsAPIFootnote(text: "Posts are translated on your iPhone with Apple Translation — the text isn’t sent anywhere. iOS may ask to download a language the first time. “Keep original” hides Translate.")
             }
@@ -279,11 +324,11 @@ struct QRCodeSettingsHost: View {
         switch route {
         case .root:
             SettingsScrollCanvas {
-                SettingsHeroBanner(title: "Modula Code", subtitle: "Your profile QR and scanner.", symbol: "qrcode")
+                SettingsHeroBanner(title: "Modula Code", subtitle: "Your identity code and scanner.", symbol: "qrcode", showsTitle: false)
                 preview
                 SettingsGroup(title: "Actions") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Show My Modula Code", subtitle: "Share, save or copy your profile code", symbol: "qrcode") {
+                        SettingsNavigationRow(title: "Show My Modula Code", subtitle: "Share, save or copy your identity code", symbol: "qrcode") {
                             presentedMode = .myCode
                         }
                         SettingsDivider()
@@ -292,7 +337,7 @@ struct QRCodeSettingsHost: View {
                         }
                     }
                 }
-                SettingsAPIFootnote(text: "Your code only contains your public profile link.")
+                SettingsAPIFootnote(text: "Your code only contains your public identity link.")
             }
             .navigationTitle("Modula Code")
             .navigationBarTitleDisplayMode(.inline)
@@ -374,11 +419,16 @@ struct TimeUnitsSettingsHost: View {
         switch route {
         case .root:
             SettingsScrollCanvas {
-                SettingsHeroBanner(title: "Time & Units", subtitle: "Clocks and measurement on this device.", symbol: "clock")
+                SettingsHeroBanner(title: "Time & Units", subtitle: "Clocks and measurement on this device.", symbol: "clock", showsTitle: false)
                 SettingsSceneGraphic(style: .orbit)
-                SettingsToggleCard {
+                SettingsGroup(title: "Time") {
+                  SettingsToggleCard {
                     Toggle("24-hour time", isOn: $use24h).settingsAnchor("settings.time.use24h")
                     Toggle("Relative timestamps", isOn: $relative).settingsAnchor("settings.time.relative")
+                  }
+                }
+                SettingsGroup(title: "Units") {
+                  SettingsToggleCard {
                     LabeledContent("Distance") {
                         Picker("Distance", selection: $distance) {
                             Text("Metric").tag("metric")
@@ -395,6 +445,7 @@ struct TimeUnitsSettingsHost: View {
                         .labelsHidden()
                         .pickerStyle(.menu).settingsAnchor("settings.units.temperature")
                     }
+                  }
                 }
                 SettingsAPIFootnote(text: "Applies to timestamps across Modula (feed, comments, chats, Activity, drafts) and is shared with modules for distances and temperatures. Doesn’t change your iOS region settings.")
             }
@@ -415,7 +466,7 @@ struct KeyboardSettingsHost: View {
         switch route {
         case .root:
             SettingsScrollCanvas {
-                SettingsHeroBanner(title: "Keyboard", subtitle: "Typing shortcuts inside Modula.", symbol: "keyboard")
+                SettingsHeroBanner(title: "Keyboard", subtitle: "Typing shortcuts inside Modula.", symbol: "keyboard", showsTitle: false)
                 SettingsSceneGraphic(style: .pulse)
                 SettingsToggleCard {
                     Toggle("Autocorrect in composers", isOn: $periodShortcut)
@@ -486,7 +537,7 @@ private struct MigrationOverviewPage: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsHeroBanner(title: "Migration Overview", subtitle: "Your account, with a choice of home.", symbol: "arrow.triangle.swap")
+            SettingsHeroBanner(title: "Migration Overview", subtitle: "Your account, with a choice of home.", symbol: "arrow.triangle.swap", showsTitle: false)
             SettingsGroup(title: "Status") {
                 VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                     Label("Not yet available", systemImage: "clock.badge.questionmark")
@@ -515,16 +566,21 @@ private struct MigrationOverviewPage: View {
             SettingsGroup(title: "About migration") {
                 VStack(spacing: 0) {
                     SettingsNavigationRow(title: "What is Migration?", subtitle: "Changing your account’s home node", symbol: "info.circle") { showsWhat = true }
+                    SettingsDivider()
                     SettingsNavigationRow(title: "Why isn’t migration available?", subtitle: "Stage MX-00 — Explain", symbol: "questionmark.circle") { showsWhyNot = true }
+                    SettingsDivider()
                     SettingsNavigationRow(title: "My GreenField Node", subtitle: "What this app connects to", symbol: "server.rack") {
                         app.navigation.open(.settings(.migration(.node)))
                     }
+                    SettingsDivider()
                     SettingsNavigationRow(title: "Data Portability", subtitle: "What a transfer would and wouldn’t include", symbol: "tray.and.arrow.up") {
                         app.navigation.open(.settings(.migration(.data)))
                     }
+                    SettingsDivider()
                     SettingsNavigationRow(title: "Identity & Recovery", subtitle: "Portable identity explained", symbol: "person.badge.shield.checkmark") {
                         app.navigation.open(.settings(.migration(.identity)))
                     }
+                    SettingsDivider()
                     SettingsNavigationRow(title: "Migration Help", subtitle: "Nodes, federation and moving", symbol: "book") {
                         app.navigation.open(.settings(.migration(.help)))
                     }
@@ -543,13 +599,11 @@ private struct MigrationOverviewPage: View {
             }
             SettingsGroup(title: "Move My Account") {
                 VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-                    Button {} label: {
-                        Label("Move My Account", systemImage: "arrow.right.circle")
-                            .font(.headline)
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                    }
-                    .buttonStyle(.modulaSecondary)
-                    .disabled(true)
+                    // Not a disabled button: there is no action to enable,
+                    // so this is a status, not a control that looks tappable.
+                    Label("Moving your account isn’t available yet", systemImage: "clock.badge.questionmark")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                     .accessibilityLabel("Move My Account, unavailable")
                     .accessibilityHint("Not available yet. It needs portable identity and a secure node handoff.")
                     .accessibilityIdentifier("settings.migration.move")
@@ -604,7 +658,7 @@ private struct MigrationNodePage: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsHeroBanner(title: "My GreenField Node", subtitle: "The node responsible for your account’s home-node records.", symbol: "server.rack")
+            SettingsHeroBanner(title: "My GreenField Node", subtitle: "The node responsible for your account’s home-node records.", symbol: "server.rack", showsTitle: false)
             SettingsGroup(title: "This app connects to", subtitle: "Set in this build of the app. It is the server address in use, not a signed node identity.") {
                 MigrationFactRow(label: "Server", value: configuredHost ?? "Not available")
             }
@@ -629,7 +683,7 @@ private struct MigrationDataPage: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsHeroBanner(title: "Data Portability", subtitle: "Exporting records does not change your account’s home node.", symbol: "tray.and.arrow.up")
+            SettingsHeroBanner(title: "Data Portability", subtitle: "Exporting records does not change your account’s home node.", symbol: "tray.and.arrow.up", showsTitle: false)
             SettingsGroup(title: "Export isn’t migration") {
                 Text("A migration plan must separately verify identity, destination acceptance and supported data. Portability support hasn’t been verified for your account’s data.")
                     .font(.subheadline)
@@ -638,7 +692,7 @@ private struct MigrationDataPage: View {
             }
             SettingsGroup(title: "How each kind of data would be handled", subtitle: "Intended handling, not a check of your account.") {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(rows, id: \.0) { row in
+                    ForEach(Array(rows.enumerated()), id: \.element.0) { index, row in
                         VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                             Text(row.0).font(.subheadline.weight(.semibold))
                             Text(row.1).font(.footnote).foregroundStyle(.secondary)
@@ -647,7 +701,7 @@ private struct MigrationDataPage: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, ModulaSpacing.xs)
                         .accessibilityElement(children: .combine)
-                        Divider()
+                        if index < rows.count - 1 { Divider() }
                     }
                 }
             }
@@ -663,7 +717,7 @@ private struct MigrationIdentityPage: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsHeroBanner(title: "Identity & Recovery", subtitle: "Your portable principal identifies you across supported nodes.", symbol: "person.badge.shield.checkmark")
+            SettingsHeroBanner(title: "Identity & Recovery", subtitle: "Your portable principal identifies you across supported nodes.", symbol: "person.badge.shield.checkmark", showsTitle: false)
             SettingsGroup(title: "How identity would work") {
                 Text("A node’s local account ID can differ from your portable principal, and your handle may need to change. " + MigrationCopy.addressContinuity + " Private signing keys are never stored in identity data or shown here.")
                     .font(.subheadline)
@@ -714,12 +768,12 @@ private struct MigrationHelpPage: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsHeroBanner(title: "Migration Help", subtitle: "Nodes, federation and what moving would mean.", symbol: "book")
+            SettingsHeroBanner(title: "Migration Help", subtitle: "Nodes, federation and what moving would mean.", symbol: "book", showsTitle: false)
             SettingsGroup(title: "Questions") {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(faqs, id: \.0) { faq in
+                    ForEach(Array(faqs.enumerated()), id: \.element.0) { index, faq in
                         MigrationDisclosure(title: faq.0, text: faq.1)
-                        Divider()
+                        if index < faqs.count - 1 { Divider() }
                     }
                 }
             }
@@ -807,6 +861,8 @@ private struct MigrationInfoSheet: View {
                 }
                 .padding(20)
             }
+            .settingsFlowPage()
+            .modulaSoftScrollEdge()
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

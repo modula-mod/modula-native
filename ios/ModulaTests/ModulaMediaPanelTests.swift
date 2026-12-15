@@ -130,13 +130,34 @@ final class ModulaMediaPanelTests: XCTestCase {
         XCTAssertTrue(control.compact)
     }
 
-    func testSectionHeaderBlurCoversTheTextRowAndFadesBelow() {
-        // The header text row is ~30 pt: the solid hold must cover it, with ~20 pt of fade below.
-        let height = ModulaEmojiGrid.sectionHeaderBlurHeight
-        let solid = ModulaEmojiGrid.sectionHeaderBlurSolid
-        XCTAssertEqual(solid * height, 30, accuracy: 0.001)
-        XCTAssertEqual(height - solid * height, 20, accuracy: 0.001)
-        XCTAssertGreaterThan(height, 30)
+    func testFullWidthIconBarIsOptInAndKeepsTheTracklessRow() {
+        // Andrei, 2026-12-14: the emoji categories share the panel width.
+        // Every existing caller keeps the layout it had.
+        let plain = ModulaSegmentedControl("Tabs", selection: .constant("a"), segments: [("a", "A"), ("b", "B")], compact: true)
+        XCTAssertFalse(plain.fillsWidth)
+        let bar = plain.trackless().fullWidthIconBar()
+        XCTAssertTrue(bar.fillsWidth)
+        XCTAssertFalse(bar.showsTrack, "No pill or opaque track behind the category row")
+        XCTAssertTrue(bar.compact, "Icon-only: the titles stay the VoiceOver labels")
+        XCTAssertEqual(bar.segments.map(\.id), ["a", "b"])
+        XCTAssertEqual(bar.selection, "a")
+    }
+
+    func testFullWidthIconBarTargetHeightIs44() {
+        XCTAssertEqual(ModulaSegmentedControl<String>.minimumHeight(compact: true, accessibilitySize: false, fillsWidth: true), 44)
+        XCTAssertEqual(ModulaSegmentedControl<String>.minimumHeight(compact: true, accessibilitySize: true, fillsWidth: true), 44)
+        // The compact chrome rows that did not opt in are untouched.
+        XCTAssertEqual(ModulaSegmentedControl<String>.minimumHeight(compact: true, accessibilitySize: false), 32)
+    }
+
+    func testCommentComposerHeadroomOnlyWhileMolibooPerches() {
+        // At rest with the mascot shown: his perch. Keyboard, tray or panel
+        // up (composing), the media stage up, or the mascot off: no empty
+        // band above the field.
+        XCTAssertEqual(PostCommentsView.composerHeadroom(mascotShown: true, composing: false, mediaStageExpanded: false), 48)
+        XCTAssertEqual(PostCommentsView.composerHeadroom(mascotShown: true, composing: true, mediaStageExpanded: false), 6)
+        XCTAssertEqual(PostCommentsView.composerHeadroom(mascotShown: true, composing: false, mediaStageExpanded: true), 6)
+        XCTAssertEqual(PostCommentsView.composerHeadroom(mascotShown: false, composing: false, mediaStageExpanded: false), 6)
     }
 }
 
@@ -337,6 +358,27 @@ final class PanelExtensionFeedTests: XCTestCase {
         XCTAssertTrue(ModulaMediaPanelExtensionRegistry.extensions(for: .chat).isEmpty)
         XCTAssertEqual(ModulaMediaPanelExtensionRegistry.extensions(for: .comments).map(\.id),
                        ["com.example.polls.comment-polls"])
+        store.resetForAccountChange()
+    }
+
+
+    /// Install/uninstall must not wait out the minute throttle: a local
+    /// installation change makes the next panel open refetch, so a new
+    /// composer panel appears and a removed one goes away.
+    func testInstallationChangeBypassesPanelThrottle() async throws {
+        let store = PanelExtensionFeedStore()
+        store.apply([row()])
+        await store.refreshIfNeeded { [self.commentsRow()] }
+        XCTAssertEqual(store.contributions.map(\.id), ["polls"], "throttle still holds without a change")
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("panel-change-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        // The real uninstall seam, including a module with no cached bytes.
+        try ModuleArtifactStore(root: root).removeModule(accountID: "a", moduleId: "com.example.polls")
+        await store.refreshIfNeeded { [self.commentsRow()] }
+        XCTAssertEqual(store.contributions.map(\.id), ["comment-polls"])
+        ModuleInstallationChanges.shared.record()
+        await store.refreshIfNeeded { [] }
+        XCTAssertTrue(store.contributions.isEmpty)
         store.resetForAccountChange()
     }
 
@@ -779,4 +821,64 @@ private final class PanelMediaStubProtocol: URLProtocol, @unchecked Sendable {
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
+}
+
+/// Composer + Library overhaul (2026-12-14): measured tray and library
+/// geometry, and the real PhotoKit filter predicates.
+final class ComposerLibraryOverhaulTests: XCTestCase {
+    func testTrayIsExactlyAsTallAsItsRows() {
+        XCTAssertEqual(ComposerTrayLayout.rows(optionCount: 0), 0)
+        XCTAssertEqual(ComposerTrayLayout.rows(optionCount: 3), 1)
+        XCTAssertEqual(ComposerTrayLayout.rows(optionCount: 4), 1)
+        XCTAssertEqual(ComposerTrayLayout.rows(optionCount: 5), 2)
+        XCTAssertEqual(ComposerTrayLayout.rows(optionCount: 17), 2, "pages hold eight; a tray never grows a third row")
+        XCTAssertEqual(ComposerTrayLayout.height(optionCount: 0), 0)
+        XCTAssertLessThan(ComposerTrayLayout.height(optionCount: 3),
+                          ComposerTrayLayout.height(optionCount: 6),
+                          "three actions must not sit in a two-row tray")
+        XCTAssertGreaterThan(ComposerTrayLayout.height(optionCount: 6, accessibilitySize: true),
+                             ComposerTrayLayout.height(optionCount: 6),
+                             "accessibility text gets taller rows, not clipped labels")
+    }
+
+    func testLibraryTilesStayReadable() {
+        XCTAssertEqual(ModulaPhotoGridLayout.columns(width: 350), 3, "a phone dock gets three readable tiles")
+        XCTAssertEqual(ModulaPhotoGridLayout.columns(width: 0), 3)
+        XCTAssertEqual(ModulaPhotoGridLayout.columns(width: 900), 6)
+        XCTAssertEqual(ModulaPhotoGridLayout.columns(width: 350, explicit: 4), 4)
+        let side = ModulaPhotoGridLayout.tileSide(width: 350, columns: 3)
+        XCTAssertGreaterThan(side, 100)
+        XCTAssertEqual(side * 3 + ModulaPhotoGridLayout.spacing * 2, 350, accuracy: 0.001)
+    }
+
+    func testDockedLibraryIsMeasuredAndBounded() {
+        XCTAssertEqual(ModulaPhotoGridLayout.dockedHeight(available: 0), 380)
+        XCTAssertEqual(ModulaPhotoGridLayout.dockedHeight(available: 400), 320, "never a short slab")
+        XCTAssertEqual(ModulaPhotoGridLayout.dockedHeight(available: 2_000), 560, "never the whole screen")
+        let phone = ModulaPhotoGridLayout.dockedHeight(available: 760)
+        XCTAssertGreaterThan(phone, 380)
+        XCTAssertLessThan(phone, 760 * 0.65, "the words being written stay visible")
+    }
+
+    func testMediaFilterPredicatesAreReal() {
+        let all = ModulaPhotoLibraryModel.predicate(includeVideos: true, filter: .all).predicateFormat
+        let photos = ModulaPhotoLibraryModel.predicate(includeVideos: true, filter: .photos).predicateFormat
+        let videos = ModulaPhotoLibraryModel.predicate(includeVideos: true, filter: .videos).predicateFormat
+        XCTAssertTrue(all.contains("OR") || all.contains("||"), all)
+        XCTAssertNotEqual(photos, videos)
+        XCTAssertTrue(photos.contains("\(PHAssetMediaType.image.rawValue)"), photos)
+        XCTAssertTrue(videos.contains("\(PHAssetMediaType.video.rawValue)"), videos)
+        // A destination without videos can never fetch them, whatever it asks.
+        XCTAssertEqual(ModulaPhotoLibraryModel.predicate(includeVideos: false, filter: .videos).predicateFormat, photos)
+        XCTAssertEqual(ModulaPhotoMediaFilter.available(includeVideos: false), [.all])
+        XCTAssertEqual(ModulaPhotoMediaFilter.available(includeVideos: true), [.all, .photos, .videos])
+    }
+
+    func testDockStillHoldsOneThingAtATime() {
+        var state = ComposerDockState(focused: true, attachTrayOpen: false, mediaPanelOpen: false)
+        state = state.togglingAttachTray()
+        XCTAssertTrue(state.attachTrayOpen)
+        XCTAssertFalse(state.focused, "opening the tray turns the keyboard off")
+        XCTAssertFalse(state.mediaPanelOpen)
+    }
 }

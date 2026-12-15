@@ -613,7 +613,7 @@ struct NotificationDetailView: View {
                             .font(.subheadline.weight(.semibold))
                         ForEach(uniqueActors(event)) { actor in
                             Button {
-                                app.navigation.push(.profile(actor.id, .overview))
+                                app.navigation.push(.profile(actor.routeID, .overview))
                                 HapticEngine.shared.play(.navigation)
                             } label: {
                                 HStack(spacing: 10) {

@@ -286,6 +286,95 @@ final class VaultModulePackageTests: XCTestCase {
         ))
     }
 
+
+    /// Downloadable vertical slice at the native seam: the verified
+    /// frontend, not a synthesised Hub manifest, decides record types;
+    /// tampered and revoked updates leave the active release alone; a
+    /// record-free update carries no invented collection; rollback restores
+    /// the explicit types; purge removes the account bytes.
+    @MainActor
+    func testExplicitRecordTypesSurviveActivationUpdateRollbackAndPurge() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("record-types-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let controller = ModuleActivationController(store: ModuleArtifactStore(root: root))
+        let account = "record-types-account"
+        let records = Data("""
+            {"schema":"modula.frontend.1.0","frontendSchemaVersion":"1.0.0","mpsVersion":"1.0","productId":"digital.modula.vault-notes","releaseVersion":"3.0.0","mode":"declarative","entry":"home","hostRuntime":{"versionRange":">=1.0.0"},"routes":[{"path":"/","viewId":"home"}],"views":[{"id":"home","kind":"collection","title":"Notes","bindings":[{"id":"notes","source":"record.query","recordType":"note"},{"id":"folders","source":"record.query","recordType":"folder"}],"root":{"type":"section","children":[{"type":"recordList","binding":"notes"},{"type":"field","id":"tagPicker","field":{"recordType":"tag"}}]}}],"actions":[{"id":"createNote","family":"record.create","label":"New","recordType":"note"},{"id":"bad","family":"record.create","label":"Bad","recordType":"Bad_Type"}],"accessibility":{"declaration":"host-baseline-with-product-semantics","screenReader":true,"scalableText":true,"keyboardNavigation":true,"reduceMotion":true}}
+            """.utf8)
+        // manifest(version:) is the synthesised shape: a single generic collection.
+        let active = try controller.installLocalPackage(
+            accountID: account, moduleId: moduleID, version: "3.0.0", releaseId: "records-1",
+            frontend: records, hostManifest: manifest(version: "3.0.0"))
+        XCTAssertEqual(active.hostManifest.collections, ["note", "folder", "tag"])
+        XCTAssertEqual(controller.active(accountID: account, moduleId: moduleID)?.hostManifest.collections,
+                       ["note", "folder", "tag"], "explicit types must persist, not only return")
+
+        XCTAssertThrowsError(try controller.stageVerified(
+            accountID: account, moduleId: moduleID, version: "3.0.0", releaseId: "tampered",
+            frontend: records, frontendSha256: String(repeating: "0", count: 64),
+            mediaType: ProductUIDocument.mediaType, hostManifest: manifest(version: "3.0.0"),
+            descriptor: nil), "tampered digest")
+        let revokedJSON: JSONValue = .object([
+            "descriptorVersion": .string("1.0.0"), "moduleId": .string(moduleID),
+            "version": .string("3.0.0"), "registryReleaseId": .string("records-1"),
+            "descriptorSha256": .string(String(repeating: "a", count: 64)),
+            "trust": .object(["revoked": .bool(true), "quarantined": .bool(false)]),
+        ])
+        XCTAssertThrowsError(try controller.stageVerified(
+            accountID: account, moduleId: moduleID, version: "3.0.0", releaseId: "records-1",
+            frontend: records, frontendSha256: WebGamePackage.digest(records),
+            mediaType: ProductUIDocument.mediaType, hostManifest: manifest(version: "3.0.0"),
+            descriptor: XCTUnwrap(ModuleInstallDescriptor(json: revokedJSON))), "revoked release")
+        XCTAssertEqual(controller.active(accountID: account, moduleId: moduleID)?.releaseId, "records-1")
+
+        let plain = Data("""
+            {"schema":"modula.frontend.1.0","frontendSchemaVersion":"1.0.0","mpsVersion":"1.0","productId":"digital.modula.vault-notes","releaseVersion":"3.1.0","mode":"declarative","entry":"home","hostRuntime":{"versionRange":">=1.0.0"},"routes":[{"path":"/","viewId":"home"}],"views":[{"id":"home","kind":"dashboard","root":{"type":"section","children":[{"type":"text","text":"Ready"}]}}],"accessibility":{"declaration":"host-baseline-with-product-semantics","screenReader":true,"scalableText":true,"keyboardNavigation":true,"reduceMotion":true}}
+            """.utf8)
+        let updated = try controller.installLocalPackage(
+            accountID: account, moduleId: moduleID, version: "3.1.0", releaseId: "records-2",
+            frontend: plain, hostManifest: manifest(version: "3.1.0"))
+        XCTAssertEqual(updated.hostManifest.collections, [], "no record surface, no invented collection")
+        let restored = try XCTUnwrap(controller.rollback(accountID: account, moduleId: moduleID, reason: "test"))
+        XCTAssertEqual(restored.releaseId, "records-1")
+        XCTAssertEqual(restored.hostManifest.collections, ["note", "folder", "tag"])
+
+        try controller.store.purgeAccount(account)
+        XCTAssertNil(controller.active(accountID: account, moduleId: moduleID))
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: controller.store.moduleRoot(accountID: account, moduleId: moduleID).path))
+    }
+
+    /// Reference fields live under the view root, not on the view itself
+    /// (the CRM picker bug): nested root children are found in first-seen
+    /// order without duplicates, a legacy view with no root still walks,
+    /// and no view means no referenced types.
+    func testReferencedRecordTypesWalksViewRoot() {
+        func field(_ type: String) -> JSONValue {
+            .object(["type": .string("field"),
+                     "field": .object(["recordType": .string(type)])])
+        }
+        let crmShaped: JSONValue = .object([
+            "id": .string("deals-new"),
+            "field": .object(["recordType": .string("deal")]),
+            "root": .object([
+                "type": .string("section"),
+                "children": .array([
+                    .object(["type": .string("form"), "children": .array([
+                        field("contact"),
+                        .object(["type": .string("section"),
+                                 "children": .array([field("company")])]),
+                        field("contact"),
+                    ])]),
+                ]),
+            ]),
+        ])
+        XCTAssertEqual(ProductUILayout.referencedRecordTypes(in: crmShaped),
+                       ["contact", "company"])
+        let legacy: JSONValue = .object(["children": .array([field("company")])])
+        XCTAssertEqual(ProductUILayout.referencedRecordTypes(in: legacy), ["company"])
+        XCTAssertEqual(ProductUILayout.referencedRecordTypes(in: nil), [])
+    }
+
     func testPackagePlanRequiresSignedIOSModuleDescriptor() throws {
         let digest = String(repeating: "a", count: 64)
         let statement = String(repeating: "b", count: 64)
@@ -5075,12 +5164,10 @@ final class ModuleStoreTests: XCTestCase {
         platforms: ["ios"], betaClassification: nil, installability: .init(status: "available", reasonCode: nil, reason: nil))
 
     private func state(_ status: String?, version: String? = "1.7.0", op: ModuleOperation? = nil, bundled: Bool = true,
-                       bundledVersion: String? = "1.7.0", signedIn: Bool = true, product: CatalogueProduct = vault,
-                       declarativeHost: Bool = false) -> ModulePrimaryAction {
+                       bundledVersion: String? = "1.7.0", signedIn: Bool = true, product: CatalogueProduct = vault) -> ModulePrimaryAction {
         ModuleDetailPresentation(product: product,
                                  installation: status.map { ModuleInstallation(moduleId: product.moduleId, status: $0, version: version) },
-                                 operation: op, bundled: bundled, bundledVersion: bundledVersion, signedIn: signedIn,
-                                 declarativeHost: declarativeHost).primaryAction
+                                 operation: op, bundled: bundled, bundledVersion: bundledVersion, signedIn: signedIn).primaryAction
     }
 
     func testPrimaryActionFollowsServerInstallState() {
@@ -5096,22 +5183,62 @@ final class ModuleStoreTests: XCTestCase {
                        "A newer registry release is offered even when the bundled module code is labelled older")
         XCTAssertEqual(state("enabled", version: "1.7.0", bundledVersion: "1.6.0"), .open, "Up to date with the registry's latest")
         XCTAssertEqual(state(nil, op: .installing), .installing)
-        XCTAssertEqual(state(nil, bundled: false), .unavailable)
+        XCTAssertEqual(state(nil, bundled: false), .install,
+                       "A published iOS module installs on runtime capability, not a bundled id")
+        XCTAssertEqual(state("enabled", bundled: false), .open)
         let local = CatalogueProduct(
             moduleId: "digital.modula.basic-echo", productKind: "module", name: "Basic Echo", description: "Local",
             publisherId: "modula", publisherName: "Modula", latestVersion: "0.1.0", status: "published", installable: true,
             platforms: ["ios"], betaClassification: "local-development", installability: .init(status: "installable", reasonCode: nil, reason: nil))
-        XCTAssertEqual(state(nil, bundled: false, product: local, declarativeHost: true), .install,
+        XCTAssertEqual(state(nil, bundled: false, product: local ), .install,
                        "A declarative local package can install without bundled React Native code")
-        XCTAssertEqual(state(nil, bundled: false, signedIn: false, product: local, declarativeHost: true), .signIn)
-        XCTAssertEqual(state("enabled", version: "0.1.0", bundled: false, product: local, declarativeHost: true), .open)
+        XCTAssertEqual(state(nil, bundled: false, signedIn: false, product: local ), .signIn)
+        XCTAssertEqual(state("enabled", version: "0.1.0", bundled: false, product: local ), .open)
         XCTAssertEqual(state("enabled", version: "0.1.0", bundled: false, bundledVersion: nil, product: CatalogueProduct(
             moduleId: local.moduleId, productKind: local.productKind, name: local.name, description: local.description,
             publisherId: local.publisherId, publisherName: local.publisherName, latestVersion: "0.1.1", status: local.status,
             installable: true, platforms: local.platforms, betaClassification: "local-development",
-            installability: local.installability), declarativeHost: true), .update)
+            installability: local.installability) ), .update)
         XCTAssertTrue(ModuleVersion.isOlder("1.9.2", than: "1.10.0"))
         XCTAssertFalse(ModuleVersion.isOlder("1.7.0", than: "1.7"))
+    }
+
+    func testRuntimeCapabilityGate() {
+        func product(kind: String, platforms: [String]) -> CatalogueProduct {
+            CatalogueProduct(moduleId: "example.thing", productKind: kind, name: "Thing", description: "",
+                             publisherId: "example", publisherName: "Example", latestVersion: "1.0.0",
+                             status: "published", installable: true, platforms: platforms,
+                             betaClassification: nil,
+                             installability: .init(status: "available", reasonCode: nil, reason: nil))
+        }
+        // Packaged kinds this host dispatches, bundled or not.
+        XCTAssertTrue(ModuleHostRuntime.canRun(product(kind: "module", platforms: ["ios"]), hasBundledCode: false))
+        XCTAssertTrue(ModuleHostRuntime.canRun(product(kind: "game", platforms: ["iOS"]), hasBundledCode: false))
+        XCTAssertTrue(ModuleHostRuntime.canRun(product(kind: "modules", platforms: []), hasBundledCode: false),
+                      "No declared platforms is not a declaration against iOS")
+        // Declared for other platforms only: never offered here.
+        XCTAssertFalse(ModuleHostRuntime.canRun(product(kind: "module", platforms: ["android"]), hasBundledCode: false))
+        XCTAssertFalse(ModuleHostRuntime.canRun(product(kind: "module", platforms: ["web"]), hasBundledCode: true))
+        // Panel and theme gained a complete native package verifier
+        // (#717), so they run packaged like modules and games. Kinds
+        // still without one stay fail-closed unless code for them
+        // genuinely ships in the app.
+        XCTAssertTrue(ModuleHostRuntime.canRun(product(kind: "panel", platforms: ["ios"]), hasBundledCode: false))
+        XCTAssertTrue(ModuleHostRuntime.canRun(product(kind: "theme", platforms: ["ios"]), hasBundledCode: false))
+        XCTAssertFalse(ModuleHostRuntime.canRun(product(kind: "plugin", platforms: ["ios"]), hasBundledCode: false))
+        XCTAssertTrue(ModuleHostRuntime.canRun(product(kind: "plugin", platforms: ["ios"]), hasBundledCode: true))
+        XCTAssertEqual(state(nil, bundled: false, product: product(kind: "module", platforms: ["android"])), .unavailable)
+        XCTAssertEqual(state(nil, bundled: false, product: product(kind: "plugin", platforms: ["ios"])), .unavailable)
+    }
+
+    func testEligibilityFreshnessExpires() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertTrue(ModuleEligibilityFreshness.isFresh(checkedAt: now, now: now))
+        XCTAssertTrue(ModuleEligibilityFreshness.isFresh(checkedAt: now.addingTimeInterval(-14 * 60), now: now))
+        XCTAssertFalse(ModuleEligibilityFreshness.isFresh(checkedAt: now.addingTimeInterval(-15 * 60), now: now),
+                       "A revocation must be noticed, not cached for the session")
+        XCTAssertFalse(ModuleEligibilityFreshness.isFresh(checkedAt: now.addingTimeInterval(60), now: now),
+                       "A future stamp is not fresh evidence")
     }
 
     func testListingDecodesMarketplaceAndToleratesMissingFields() throws {
@@ -5238,6 +5365,7 @@ final class ModuleStoreTests: XCTestCase {
         }
         _ = try await client.signIn(email: "a@b.c", password: "pw")
         let store = ProductHubStore(client: client)
+        store.bundledCodeIDs = ["digital.modula.vault-notes"]
         store.settlePollInterval = .milliseconds(5)
 
         let installed = await store.install("digital.modula.vault-notes", permissions: ["functions:register"])
@@ -5277,6 +5405,7 @@ final class ModuleStoreTests: XCTestCase {
         }
         _ = try await client.signIn(email: "a@b.c", password: "pw")
         let store = ProductHubStore(client: client)
+        store.bundledCodeIDs = ["digital.modula.vault-notes"]
         let ok = await store.install("digital.modula.vault-notes", permissions: [])
         XCTAssertFalse(ok)
         XCTAssertNil(store.operations["digital.modula.vault-notes"])
@@ -5291,7 +5420,7 @@ final class MessagingV3ContractTests: XCTestCase {
         XCTAssertNil(MessagingPayloadDecoder.capabilitiesV3(from: try decode(#"{"groups":true}"#)))
     }
 
-    func testCapabilitiesV3ForcesPhotoVideoOffAndKeepsV2Flags() throws {
+    func testCapabilitiesV3ReadsPhotoVideoAndKeepsV2Flags() throws {
         let json = """
         {"version":3,"groups":true,"maxGroupMembers":32,"mentions":true,"voiceNotes":true,
          "voiceNoteMaxMs":900000,"voiceNoteMimeTypes":["audio/mp4"],"photoVideo":true,
@@ -5306,7 +5435,9 @@ final class MessagingV3ContractTests: XCTestCase {
         XCTAssertEqual(caps.maxGroupMembers, 32)
         XCTAssertTrue(caps.mentions)
         XCTAssertTrue(caps.voiceNotes)
-        XCTAssertFalse(caps.photoVideo)
+        XCTAssertTrue(caps.photoVideo, "the native pipeline landed 2026-12-14; the server flag is read, not forced off")
+        XCTAssertFalse(caps.files, "files stay off until the server advertises them")
+        XCTAssertFalse(caps.e2eeMedia)
         XCTAssertTrue(caps.reactionDetails)
         XCTAssertTrue(caps.historySearch)
         XCTAssertTrue(caps.presence)
@@ -5935,5 +6066,692 @@ final class InMailPlainTextLinksTests: XCTestCase {
     func testPlainTextIsUnchanged() {
         let text = "*not markup* https://example.com/a.  Next line"
         XCTAssertEqual(String(InMailPlainTextLinks.attributed(text).characters), text)
+    }
+}
+
+final class UtilityPanelHostTests: XCTestCase {
+    func testBoundedArithmeticAndConversions() {
+        XCTAssertEqual(UtilityPanelLogic.calculate(2, "+", 3), 5)
+        XCTAssertNil(UtilityPanelLogic.calculate(1, "÷", 0))
+        XCTAssertNil(UtilityPanelLogic.calculate(1, "eval", 1))
+        XCTAssertEqual(UtilityPanelLogic.convert(1, from: "km", to: "m"), 1_000)
+        XCTAssertEqual(UtilityPanelLogic.convert(0, from: "°C", to: "°F"), 32)
+        XCTAssertNil(UtilityPanelLogic.convert(.greatestFiniteMagnitude, from: "°C", to: "°F"))
+        XCTAssertNil(UtilityPanelLogic.convert(1, from: "km", to: "kg"))
+        // Every admitted category renders units, symbols never repeat
+        // across categories, and definitions hold exactly.
+        XCTAssertEqual(UtilityPanelLogic.converterCategories.count, 12)
+        let allUnits = UtilityPanelLogic.converterCategories.flatMap { UtilityPanelLogic.units(for: $0) }
+        XCTAssertTrue(UtilityPanelLogic.converterCategories.allSatisfy { !UtilityPanelLogic.units(for: $0).isEmpty })
+        XCTAssertEqual(Set(allUnits).count, allUnits.count)
+        XCTAssertTrue(UtilityPanelLogic.units(for: "currency").isEmpty)
+        XCTAssertEqual(UtilityPanelLogic.convert(1, from: "US gal", to: "US fl oz") ?? 0, 128, accuracy: 1e-9)
+        XCTAssertEqual(UtilityPanelLogic.convert(1, from: "ha", to: "m\u{00B2}"), 10_000)
+        XCTAssertEqual(UtilityPanelLogic.convert(1, from: "acre", to: "ft\u{00B2}") ?? 0, 43_560, accuracy: 1e-6)
+        XCTAssertEqual(UtilityPanelLogic.convert(36, from: "km/h", to: "m/s") ?? 0, 10, accuracy: 1e-12)
+        XCTAssertEqual(UtilityPanelLogic.convert(1, from: "week", to: "day"), 7)
+        XCTAssertEqual(UtilityPanelLogic.convert(1, from: "GiB", to: "B"), 1_073_741_824)
+        XCTAssertEqual(UtilityPanelLogic.convert(1, from: "GB", to: "B"), 1_000_000_000)
+        XCTAssertEqual(UtilityPanelLogic.convert(1, from: "atm", to: "Pa"), 101_325)
+        XCTAssertEqual(UtilityPanelLogic.convert(1, from: "kWh", to: "kJ"), 3_600)
+        XCTAssertEqual(UtilityPanelLogic.convert(1, from: "hp (mech)", to: "W") ?? 0,
+                       745.6998715822702, accuracy: 1e-9)
+        XCTAssertEqual(UtilityPanelLogic.convert(1, from: "turn", to: "\u{00B0}"), 360)
+        XCTAssertEqual(UtilityPanelLogic.convert(Double.pi, from: "rad", to: "\u{00B0}") ?? 0, 180, accuracy: 1e-12)
+        XCTAssertNil(UtilityPanelLogic.convert(1, from: "L", to: "m\u{00B2}"))
+        XCTAssertNil(UtilityPanelLogic.convert(1, from: "unknown", to: "unknown"))
+        XCTAssertNil(UtilityPanelLogic.convert(.greatestFiniteMagnitude, from: "TB", to: "B"))
+        XCTAssertEqual(UtilityPanelLogic.clock(61), "01:01")
+        // Huge results stay bounded and parseable, and history drops whole
+        // oldest lines rather than truncating one at the state cap.
+        XCTAssertLessThan(UtilityPanelLogic.format(1e308).count, 24)
+        XCTAssertNotNil(Double(UtilityPanelLogic.format(1e308)))
+        let long = (0..<10).map { String(repeating: "\($0)", count: 80) }.joined(separator: "\n")
+        let history = UtilityPanelLogic.history(adding: "1 + 1 = 2", to: long)
+        XCTAssertLessThanOrEqual(history.count, 500)
+        XCTAssertTrue(history.hasPrefix("1 + 1 = 2\n"))
+        XCTAssertTrue(history.split(separator: "\n").dropFirst().allSatisfy { $0.count == 80 })
+    }
+
+    func testPrivateStateIsScopedAndPurgedWithAccount() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = UtilityPanelStateStore(accountID: "a", moduleID: "timer", cacheRoot: root)
+        store.update(["timer.end": "123"], current: [:])
+        XCTAssertEqual(store.load()["timer.end"], "123")
+        XCTAssertTrue(UtilityPanelStateStore(accountID: "b", moduleID: "timer", cacheRoot: root).load().isEmpty)
+        XCTAssertTrue(UtilityPanelStateStore(accountID: nil, moduleID: "timer", cacheRoot: root).load().isEmpty)
+        try ModuleArtifactStore(root: root).purgeAllAccounts()
+        XCTAssertTrue(store.load().isEmpty)
+    }
+
+    /// Two utilities alive at once hold stale snapshots; a merge-on-save
+    /// must never let the second write delete the first's state.
+    func testSiblingUtilitiesDoNotClobberEachOther() {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let timer = UtilityPanelStateStore(accountID: "a", moduleID: "m", cacheRoot: root)
+        let calc = UtilityPanelStateStore(accountID: "a", moduleID: "m", cacheRoot: root)
+        let timerSnapshot = timer.load()
+        let calcSnapshot = calc.load()
+        timer.update(["timer.end": "999"], current: timerSnapshot)
+        let merged = calc.update(["calc.history": "1 + 1 = 2"], current: calcSnapshot)
+        XCTAssertEqual(merged["timer.end"], "999")
+        XCTAssertEqual(timer.load(), ["timer.end": "999", "calc.history": "1 + 1 = 2"])
+        // A nil change deletes only its own key.
+        timer.update(["timer.end": nil], current: timerSnapshot)
+        XCTAssertEqual(timer.load(), ["calc.history": "1 + 1 = 2"])
+        // Over the 64-key cap the just-written key survives, deterministically.
+        var many: [String: String?] = [:]
+        for index in 0..<70 { many[String(format: "k%02d", index)] = "v" }
+        timer.update(many, current: [:])
+        let after = timer.update(["zz.end": "1"], current: [:])
+        XCTAssertEqual(after.count, 64)
+        XCTAssertEqual(after["zz.end"], "1")
+        XCTAssertEqual(timer.load(), after)
+    }
+
+    /// The server validator's contract, enforced again at parse: a package
+    /// that never passed ingest gets no softer host.
+    func testUtilityParseIsFailClosed() throws {
+        func frontend(children: [[String: Any]], states: [String: Any]? = nil,
+                      capabilities: [String] = ["ui.utilityTimer@1", "ui.utilityCalculator@1", "ui.utilityConverter@1"]) throws -> Data {
+            var view: [String: Any] = ["id": "home", "kind": "dashboard",
+                                       "root": ["type": "section", "children": children]]
+            if let states { view["states"] = states }
+            return try JSONSerialization.data(withJSONObject: [
+                "schema": "modula.frontend.1.0", "frontendSchemaVersion": "1.0.0",
+                "productId": "p", "releaseVersion": "1.0.0", "entry": "home",
+                "accessibility": ["declaration": "host-baseline-with-product-semantics",
+                                  "screenReader": true, "scalableText": true,
+                                  "keyboardNavigation": true, "reduceMotion": true],
+                "capabilities": ["required": capabilities], "views": [view],
+            ])
+        }
+        func parse(_ data: Data) throws -> ProductUIDocument {
+            try ProductUIDocument.parse(data: data, productId: "p", version: "1.0.0")
+        }
+        let timer: [String: Any] = ["id": "timer", "type": "utilityTimer", "text": "Timer", "presets": [60, 300]]
+        let calc: [String: Any] = ["id": "calc", "type": "utilityCalculator", "text": "Calculator",
+                                   "accessibility": ["label": "Calculator", "role": "group"]]
+        let conv: [String: Any] = ["id": "conv", "type": "utilityConverter", "category": "length"]
+        XCTAssertNoThrow(try parse(frontend(children: [timer, calc, conv])))
+        XCTAssertNoThrow(try parse(frontend(children: [], states: ["empty": timer])))
+        for category in UtilityPanelLogic.converterCategories {
+            var node = conv; node["category"] = category
+            XCTAssertNoThrow(try parse(frontend(children: [node])), category)
+        }
+
+        func with(_ node: [String: Any], _ key: String, _ value: Any) -> [String: Any] {
+            var copy = node; copy[key] = value; return copy
+        }
+        let rejected: [(String, [[String: Any]])] = [
+            ("duplicate id", [timer, with(calc, "id", "timer")]),
+            ("17 utilities", (0..<17).map { ["id": "u\($0)", "type": "utilityTimer"] }),
+            ("per-record template", [["type": "recordList", "children": [timer]]]),
+            ("list template", [["type": "list", "children": [timer]]]),
+            ("fallback is walked", [["type": "section", "fallback": with(timer, "presets", [999_999])]]),
+            ("presets not an array", [with(timer, "presets", "60")]),
+            ("empty presets", [with(timer, "presets", [Int]())]),
+            ("fractional preset", [with(timer, "presets", [1.5])]),
+            ("duplicate presets", [with(timer, "presets", [60, 60])]),
+            ("smuggled formula", [with(calc, "formula", "1+1")]),
+            ("smuggled factor", [with(conv, "factor", 2)]),
+            ("smuggled children", [with(timer, "children", [[String: Any]]())]),
+            ("presets on a calculator", [with(calc, "presets", [60])]),
+            ("category on a timer", [with(timer, "category", "length")]),
+            ("currency category", [with(conv, "category", "currency")]),
+            ("text is an object", [with(timer, "text", ["en": "Timer"])]),
+            ("text too long", [with(timer, "text", String(repeating: "x", count: 121))]),
+            ("accessibility tree", [with(timer, "accessibility", ["label": "T", "tree": ["deep": true]])]),
+            ("accessibility label too long", [with(timer, "accessibility", ["label": String(repeating: "x", count: 201)])]),
+            ("unknown utility kind", [["id": "x", "type": "utilityClock"]]),
+            ("unsafe id", [with(timer, "id", "../timer")]),
+        ]
+        for (name, children) in rejected {
+            XCTAssertThrowsError(try parse(frontend(children: children)), name) { error in
+                guard case ProductUIDocument.ParseError.invalidUtility = error else {
+                    return XCTFail("\(name): wrong error \(error)")
+                }
+            }
+        }
+        // Document-wide: a state cannot reuse a root id, and an undeclared
+        // capability is rejected however well-formed the node is.
+        XCTAssertThrowsError(try parse(frontend(children: [timer], states: ["empty": timer])))
+        XCTAssertThrowsError(try parse(frontend(children: [timer], capabilities: [])))
+    }
+}
+
+// MARK: - Downloadable panels and themes (2026-12-13)
+
+final class PanelThemePackageTests: XCTestCase {
+    private let panelID = "digital.modula.panel.calculator"
+    private let themeID = "digital.modula.themes.north-sea"
+
+    private func frontend(version: String) throws -> Data {
+        try JSONSerialization.data(withJSONObject: [
+            "schema": "modula.frontend.1.0", "frontendSchemaVersion": "1.0.0",
+            "productId": panelID, "releaseVersion": version, "entry": "home",
+            "accessibility": ["declaration": "host-baseline-with-product-semantics",
+                              "screenReader": true, "scalableText": true,
+                              "keyboardNavigation": true, "reduceMotion": true],
+            "capabilities": ["required": ["ui.utilityCalculator@1"]],
+            "views": [["id": "home", "kind": "dashboard",
+                       "root": ["type": "section", "children": [[
+                           "id": "calc", "type": "utilityCalculator", "text": "Calculator",
+                           "accessibility": ["label": "Calculator", "role": "group"],
+                       ]]]]],
+        ], options: [.sortedKeys])
+    }
+
+    private func themeJSON(version: String = "1.0.0") -> Data {
+        Data("""
+        {"schema":"modula.theme.1","id":"\(themeID)","version":"\(version)","themeAPI":1,
+         "name":{"en-GB":"North Sea","ro":"Marea Nordului"},
+         "summary":{"en-GB":"Deep teal water and sea-glass light."},
+         "accent":"#2F7F8C","onAccent":"#FFFFFF",
+         "light":{"canvas":"#EEF5F6","surface":"#FFFFFF","elevated":"#DEECEE","textPrimary":"#10242A","textSecondary":"#3E5A61","textSecondaryHighContrast":"#243E45","textTertiary":"#506C73"},
+         "dark":{"canvas":"#0C1B20","surface":"#14282F","elevated":"#172E37","textPrimary":"#EAF5F7","textSecondary":"#B9D2D8","textSecondaryHighContrast":"#D8E9ED","textTertiary":"#93B3BB"}}
+        """.utf8)
+    }
+
+    /// A real ustar archive with a `modula.package-files.1` inventory.
+    private func archive(_ files: [String: Data]) throws -> Data {
+        var all = files
+        let inventory: [String: Any] = ["schema": "modula.package-files.1",
+                                        "files": files.mapValues(WebGamePackage.digest)]
+        all["package.files.json"] = try JSONSerialization.data(withJSONObject: inventory, options: [.sortedKeys])
+        var tar = Data()
+        for path in all.keys.sorted() {
+            let bytes = all[path]!
+            tar.append(Self.header(path, size: bytes.count))
+            tar.append(bytes)
+            tar.append(Data(count: (512 - bytes.count % 512) % 512))
+        }
+        tar.append(Data(count: 1_024))
+        var length = compressBound(uLong(tar.count))
+        var output = [UInt8](repeating: 0, count: Int(length))
+        let status = tar.withUnsafeBytes { raw in
+            compress2(&output, &length, raw.bindMemory(to: Bytef.self).baseAddress, uLong(tar.count), Z_BEST_COMPRESSION)
+        }
+        guard status == Z_OK else { throw WebGamePackageError.invalid("fixture compression") }
+        return Data(output.prefix(Int(length)))
+    }
+
+    private static func header(_ path: String, size: Int) -> Data {
+        var bytes = [UInt8](repeating: 0, count: 512)
+        func put(_ text: String, _ offset: Int) { for (index, byte) in text.utf8.enumerated() { bytes[offset + index] = byte } }
+        func octal(_ value: Int, _ width: Int) -> String {
+            let digits = String(value, radix: 8)
+            return String(repeating: "0", count: max(0, width - digits.count)) + digits
+        }
+        put(path, 0); put("0000644\0", 100); put("0000000\0", 108); put("0000000\0", 116)
+        put(octal(size, 11) + "\0", 124); put("00000000000\0", 136); put("        ", 148)
+        put("0", 156); put("ustar\0", 257); put("00", 263)
+        put(octal(bytes.reduce(0) { $0 + Int($1) }, 6) + "\0 ", 148)
+        return Data(bytes)
+    }
+
+    private func plan(requested: String, rows: [(id: String, category: String, media: String,
+                                                 deps: [String], caps: [String])]) throws -> PackageInstallPlan {
+        let signature = Data(repeating: 251, count: 64).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        let packages: [JSONValue] = rows.enumerated().map { index, row in
+            let digest = String(repeating: String(index + 1), count: 64)
+            return .object([
+                "schemaVersion": .string("modula.package.1"), "packageId": .string(row.id),
+                "publisherId": .string("modula"), "category": .string(row.category),
+                "version": .string("1.0.0"), "releaseId": .string("release-\(row.id)"),
+                "artifact": .object([
+                    "sha256": .string(digest), "compressedSizeBytes": .number(1024),
+                    "installedSizeEstimateBytes": .number(4096), "mediaType": .string(row.media),
+                    "download": .object(["pathOrUrl": .string("/v1/registry/artifacts/\(digest)"),
+                                           "authorization": .string("bearer"), "range": .bool(true)]),
+                ]),
+                "signature": .object(["algorithm": .string("Ed25519"), "keyId": .string("qa-key"),
+                                       "signature": .string(signature),
+                                       "statementDigest": .string(String(repeating: "b", count: 64))]),
+                "trust": .object(["verified": .bool(true), "publisherVerified": .bool(true), "revoked": .bool(false)]),
+                "minimumHostVersion": .string(">=1.0.0"), "platforms": .array([.string("ios")]),
+                "dependencies": .array(row.deps.map { .object(["packageId": .string($0)]) }),
+                "requiredCapabilities": .array(row.caps.map(JSONValue.string)),
+                "cachePolicy": .string("retain-while-owned"), "sharing": .string("account-private"),
+            ])
+        }
+        let lock: JSONValue = .object([
+            "schemaVersion": .string("modula.package-lock.1"), "requested": .array([.string(requested)]),
+            "packages": .array(packages), "aggregateCompressedBytes": .number(1024),
+            "aggregateInstalledEstimateBytes": .number(4096), "newDownloadBytes": .number(1024),
+            "reusedArtifactDigests": .array([]),
+        ])
+        return try XCTUnwrap(PackageInstallPlan(
+            json: .object(["lock": lock, "lockSha256": .string(CanonicalJSON.sha256Hex(lock))]),
+            requested: requested))
+    }
+
+    @MainActor
+    func testPlanShapesAreRootOnlyAndFailClosed() throws {
+        let gzip = "application/gzip"
+        func valid(_ plan: PackageInstallPlan, _ id: String, _ kind: String) -> Bool {
+            (try? ProductHubStore.validateSupportedPackagePlan(plan, moduleID: id, productKind: kind)) != nil
+        }
+        // The parser admits the new categories, and root-only plans pass.
+        XCTAssertTrue(valid(try plan(requested: panelID, rows: [
+            (panelID, "panel", gzip, [], ["ui.utilityCalculator@1"])]), panelID, "panel"))
+        XCTAssertTrue(valid(try plan(requested: themeID, rows: [
+            (themeID, "theme", gzip, [], [])]), themeID, "theme"))
+        // A panel or theme as a module dependency, an extra package, a
+        // dependency of their own, wrong media, a theme requiring
+        // anything, and an unhosted panel capability all fail closed.
+        let moduleID = "digital.modula.module"
+        XCTAssertFalse(valid(try plan(requested: moduleID, rows: [
+            (moduleID, "module", gzip, [panelID], []), (panelID, "panel", gzip, [], [])]), moduleID, "module"))
+        XCTAssertFalse(valid(try plan(requested: moduleID, rows: [
+            (moduleID, "module", gzip, [themeID], []), (themeID, "theme", gzip, [], [])]), moduleID, "module"))
+        XCTAssertFalse(valid(try plan(requested: panelID, rows: [
+            (panelID, "panel", gzip, [], []), (moduleID, "module", gzip, [], [])]), panelID, "panel"))
+        XCTAssertFalse(valid(try plan(requested: themeID, rows: [
+            (themeID, "theme", "application/zip", [], [])]), themeID, "theme"))
+        XCTAssertFalse(valid(try plan(requested: themeID, rows: [
+            (themeID, "theme", gzip, [], ["ui.utilityTimer@1"])]), themeID, "theme"))
+        XCTAssertFalse(valid(try plan(requested: panelID, rows: [
+            (panelID, "panel", gzip, [], ["ui.unknown@9"])]), panelID, "panel"))
+        XCTAssertEqual(PackageMediaCompatibility.dispatch(
+            schemaVersion: PackageMediaCompatibility.packageSchemaVersion,
+            category: "panel", mediaType: gzip), .panelContent)
+        XCTAssertNil(PackageMediaCompatibility.dispatch(
+            schemaVersion: PackageMediaCompatibility.packageSchemaVersion,
+            category: "theme", mediaType: "application/json"))
+    }
+
+    @MainActor
+    func testPanelArchiveLifecycleRollbackAndPurge() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("panel-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = try frontend(version: "1.0.0")
+        let firstArchive = try archive([
+            PanelContentPackage.frontendPath: first, "LICENSE": Data("MIT".utf8),
+            "art/icon.png": Data([137, 80, 78, 71]),
+        ])
+        let package = try PanelContentPackage(archive: firstArchive,
+                                              expectedSha256: WebGamePackage.digest(firstArchive))
+        // Script, HTML, CSS, SVG and text members are refused however
+        // valid the inventory; tampered bytes never parse.
+        for member in ["app.js", "index.html", "style.css", "art.svg", "readme.txt"] {
+            let bad = try archive([PanelContentPackage.frontendPath: first, member: Data("x".utf8)])
+            XCTAssertThrowsError(try PanelContentPackage(
+                archive: bad, expectedSha256: WebGamePackage.digest(bad)), member)
+        }
+        var tampered = firstArchive; tampered[tampered.startIndex] ^= 0xff
+        XCTAssertThrowsError(try PanelContentPackage(
+            archive: tampered, expectedSha256: WebGamePackage.digest(tampered)))
+
+        func manifest(_ version: String) -> ModuleManifest {
+            ModuleManifest(id: panelID, name: "Calculator", version: version, runtime: "declarative",
+                           entry: "product-ui", permissions: [], minHostVersion: ">=1.0.0",
+                           minBridgeVersion: "0.1.0", collections: [])
+        }
+        let controller = ModuleActivationController(store: ModuleArtifactStore(root: root))
+        let second = try frontend(version: "1.1.0")
+        // Frontend substitution: another release's frontend over this archive.
+        XCTAssertThrowsError(try controller.stageVerified(
+            accountID: "a", moduleId: panelID, version: "1.1.0", releaseId: "sub",
+            frontend: second, frontendSha256: WebGamePackage.digest(second),
+            mediaType: ProductUIDocument.mediaType, hostManifest: manifest("1.1.0"), descriptor: nil,
+            panelArchive: firstArchive, panelPackageSha256: package.sha256))
+        try controller.stageVerified(
+            accountID: "a", moduleId: panelID, version: "1.0.0", releaseId: "panel-1",
+            frontend: first, frontendSha256: WebGamePackage.digest(first),
+            mediaType: ProductUIDocument.mediaType, hostManifest: manifest("1.0.0"), descriptor: nil,
+            panelArchive: firstArchive, panelPackageSha256: package.sha256)
+        let active = try controller.activate(accountID: "a", moduleId: panelID)
+        XCTAssertEqual(active.panelPackageSha256, package.sha256)
+        XCTAssertNil(active.modulePackageSha256)
+        XCTAssertEqual(try controller.store.frontendData(for: active), first)
+
+        let secondArchive = try archive([PanelContentPackage.frontendPath: second])
+        try controller.stageVerified(
+            accountID: "a", moduleId: panelID, version: "1.1.0", releaseId: "panel-2",
+            frontend: second, frontendSha256: WebGamePackage.digest(second),
+            mediaType: ProductUIDocument.mediaType, hostManifest: manifest("1.1.0"), descriptor: nil,
+            panelArchive: secondArchive, panelPackageSha256: WebGamePackage.digest(secondArchive))
+        controller.failNextActivationHealth = true
+        XCTAssertThrowsError(try controller.activate(accountID: "a", moduleId: panelID))
+        XCTAssertEqual(controller.active(accountID: "a", moduleId: panelID)?.releaseId, "panel-1")
+        try controller.store.purgeAccount("a")
+        XCTAssertNil(controller.active(accountID: "a", moduleId: panelID))
+    }
+
+    @MainActor
+    func testThemeArchiveUpdateWaitsAndRevocationNamesThemeJSON() throws {
+        let bytes = themeJSON()
+        let good = try archive(["theme.json": bytes, "LICENSE": Data("MIT".utf8)])
+        let package = try ThemeContentPackage(archive: good, expectedSha256: WebGamePackage.digest(good))
+        XCTAssertEqual(package.themeJSON, bytes)
+        XCTAssertEqual(package.themeSHA256, WebGamePackage.digest(bytes))
+        XCTAssertNotEqual(package.themeSHA256, package.sha256, "theme.json digest, never the archive")
+        // Artwork and frontends never ride in a theme archive.
+        for member in ["cover.png", "frontend/frontend.manifest.json", "app.js"] {
+            let bad = try archive(["theme.json": bytes, member: Data("x".utf8)])
+            XCTAssertThrowsError(try ThemeContentPackage(
+                archive: bad, expectedSha256: WebGamePackage.digest(bad)), member)
+        }
+
+        let store = DownloadedThemeStore(root: FileManager.default.temporaryDirectory
+            .appendingPathComponent("theme-hub-\(UUID().uuidString)", isDirectory: true))
+        try store.install(data: package.themeJSON, expectedSHA256: package.themeSHA256,
+                          expectedID: themeID, expectedVersion: "1.0.0",
+                          trustVerified: true, revoked: false)
+        XCTAssertNil(try store.snapshot().applied, "installing never applies")
+        let update = themeJSON(version: "1.1.0")
+        let updateArchive = try archive(["theme.json": update])
+        let updatePackage = try ThemeContentPackage(
+            archive: updateArchive, expectedSha256: WebGamePackage.digest(updateArchive))
+        try store.install(data: updatePackage.themeJSON, expectedSHA256: updatePackage.themeSHA256,
+                          expectedID: themeID, expectedVersion: "1.1.0",
+                          trustVerified: true, revoked: false)
+        var entry = try XCTUnwrap(store.snapshot().entries.first)
+        XCTAssertEqual(entry.release.version, "1.0.0", "the update waits")
+        XCTAssertEqual(entry.pending?.version, "1.1.0")
+        XCTAssertEqual(ProductHubStore.themeRevocationDigest(entry: entry, version: "1.1.0"),
+                       updatePackage.themeSHA256)
+        XCTAssertNotEqual(ProductHubStore.themeRevocationDigest(entry: entry, version: "1.1.0"),
+                          updatePackage.sha256)
+        try store.revoke(id: themeID,
+                         sha256: try XCTUnwrap(ProductHubStore.themeRevocationDigest(entry: entry, version: "1.1.0")))
+        entry = try XCTUnwrap(store.snapshot().entries.first)
+        XCTAssertNil(entry.pending, "a revoked update stops waiting")
+        XCTAssertEqual(entry.release.version, "1.0.0")
+    }
+
+    func testReviewNoticesNameUtilityStateAndThemeNothing() {
+        let panel = PackageReviewNotices.notices(productKind: "panel",
+                                                 requiredCapabilities: ["ui.utilityTimer@1"])
+        XCTAssertEqual(panel.count, 1)
+        XCTAssertTrue(panel[0].contains("private state"))
+        XCTAssertTrue(panel[0].contains("deleted with the panel or the account"))
+        XCTAssertTrue(PackageReviewNotices.notices(productKind: "theme", requiredCapabilities: [])
+            .first?.contains("requests nothing") == true)
+        XCTAssertTrue(PackageReviewNotices.notices(productKind: "module",
+                                                   requiredCapabilities: ["ui.utilityTimer@1"]).isEmpty)
+    }
+
+    // MARK: B1 — a panel is never staged frontend-only
+
+    /// One panel on a stub registry whose hosted frontend WOULD stage
+    /// through the old module path (real frontend, matching digest),
+    /// and whose package plan is always absent (404). Every plan-less
+    /// caller below therefore proves the gate, not a broken fixture.
+    private final class PanelServer: @unchecked Sendable {
+        let id: String
+        let frontends: [String: Data]
+        let latest: String
+        private let lock = NSLock()
+        private var installed: String
+        private(set) var frontendRequests = 0
+
+        init(id: String, frontends: [String: Data], installed: String, latest: String) {
+            self.id = id; self.frontends = frontends
+            self.installed = installed; self.latest = latest
+        }
+
+        static func text(_ value: JSONValue) -> String {
+            String(decoding: (try? JSONEncoder().encode(value)) ?? Data(), as: UTF8.self)
+        }
+        static func ok(_ data: JSONValue) -> (Int, String) {
+            (200, text(.object(["ok": .bool(true), "data": data])))
+        }
+        static func descriptor(id: String, version: String) -> JSONValue {
+            var body: [String: JSONValue] = [
+                "descriptorVersion": .string("1.0.0"), "moduleId": .string(id),
+                "version": .string(version),
+                "registryReleaseId": .string("panel-\(version)"),
+                "trust": .object(["signatureState": .string("verified"),
+                                  "revoked": .bool(false), "quarantined": .bool(false)]),
+            ]
+            body["descriptorSha256"] = .string(CanonicalJSON.sha256Hex(.object(body)))
+            return .object(body)
+        }
+
+        func response(_ request: URLRequest) -> (Int, String) {
+            lock.lock(); defer { lock.unlock() }
+            let path = request.url?.path ?? ""
+            let method = request.httpMethod ?? ""
+            if method == "POST", path == "/v1/sessions" {
+                let f = ISO8601DateFormatter()
+                f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+                return (201, Self.text(.object(["ok": .bool(true), "data": .object([
+                    "accessToken": .string("a"), "refreshToken": .string("r"),
+                    "sessionId": .string("s"),
+                    "accessExpiresAt": .string(f.string(from: Date().addingTimeInterval(900))),
+                    "refreshExpiresAt": .string(f.string(from: Date().addingTimeInterval(86_400))),
+                ])])))
+            }
+            if path == "/v1/accounts/me" {
+                return Self.ok(.object(["accountId": .string("acct-panel"),
+                                        "primaryHandle": .string("me"),
+                                        "status": .string("active")]))
+            }
+            if path == "/v1/registry/products" {
+                return Self.ok(.object(["items": .array([.object([
+                    "moduleId": .string(id), "productKind": .string("panel"),
+                    "name": .string("Calculator"), "description": .string("A panel."),
+                    "publisherId": .string("modula"), "publisherName": .string("Modula"),
+                    "latestVersion": .string(latest), "status": .string("published"),
+                    "installable": .bool(true), "platforms": .array([.string("ios")]),
+                ])])]))
+            }
+            if path == "/v1/modules/installed" {
+                return Self.ok(.object(["items": .array([.object([
+                    "moduleId": .string(id), "status": .string("enabled"),
+                    "version": .string(installed)])])]))
+            }
+            if path == "/v1/modules/\(id)/installation-descriptor" {
+                return Self.ok(.object([
+                    "moduleId": .string(id), "enabled": .bool(true),
+                    "currentRelease": .object(["version": .string(installed),
+                                               "releaseId": .string("panel-\(installed)")])]))
+            }
+            if path == "/v1/modules/\(id)/frontend" {
+                frontendRequests += 1
+                guard let data = frontends[installed],
+                      let json = try? JSONDecoder().decode(JSONValue.self, from: data),
+                      let hosted = HostedModuleFrontend(json: .object([
+                          "productId": .string(id), "version": .string(installed),
+                          "frontend": json])) else { return (404, "{}") }
+                return Self.ok(.object([
+                    "productId": .string(id), "version": .string(installed),
+                    "frontend": json,
+                    "artifact": .object(["sha256": .string(WebGamePackage.digest(hosted.frontend))])]))
+            }
+            if method == "POST", path == "/v1/modules/\(id)/update" {
+                if let version = SessionRouterProtocol.bodyString(request, key: "version") {
+                    installed = version
+                }
+                return Self.ok(.object(["status": .string("enabled"),
+                                        "descriptor": Self.descriptor(id: id, version: installed)]))
+            }
+            if method == "POST", path == "/v1/modules/\(id)/permissions/review" {
+                return Self.ok(.object([:]))
+            }
+            // No package plan, no versions list: the plan-less world.
+            return (404, #"{"ok":false,"error":{"code":"NOT_FOUND"}}"#)
+        }
+    }
+
+    @MainActor
+    private func panelFixture(installed: String, latest: String) async throws
+        -> (store: ProductHubStore, controller: ModuleActivationController,
+            server: PanelServer, root: URL) {
+        let server = PanelServer(
+            id: panelID,
+            frontends: ["1.0.0": try frontend(version: "1.0.0"),
+                        "1.1.0": try frontend(version: "1.1.0")],
+            installed: installed, latest: latest)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SessionRouterProtocol.self]
+        SessionRouterProtocol.handler = { server.response($0) }
+        let client = GreenfieldClient(
+            baseURL: URL(string: "https://panel-b1-\(UUID().uuidString.prefix(8)).modula.test")!,
+            transport: URLSession(configuration: config))
+        _ = try await client.signIn(email: "a@b.c", password: "pw")
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("panel-b1-\(UUID().uuidString)")
+        let controller = ModuleActivationController(store: ModuleArtifactStore(root: root))
+        let store = ProductHubStore(client: client)
+        store.accountID = "acct-panel"
+        store.activation = controller
+        store.localDevRoots = []
+        store.offlineGameCatalogueRoot = root.appendingPathComponent("offline")
+        store.settlePollInterval = .milliseconds(5)
+        await store.load()
+        XCTAssertEqual(store.product(panelID)?.productKind, "panel")
+        XCTAssertEqual(store.installations[panelID]?.version, installed)
+        return (store, controller, server, root)
+    }
+
+    @MainActor
+    private func stagePanelCache(_ controller: ModuleActivationController, version: String,
+                                 panelPackage: Bool = false,
+                                 modulePackage: Bool = false) throws {
+        let bytes = try frontend(version: version)
+        let packageArchive = try archive([PanelContentPackage.frontendPath: bytes,
+                                   "LICENSE": Data("MIT".utf8)])
+        let digest = WebGamePackage.digest(packageArchive)
+        try controller.stageVerified(
+            accountID: "acct-panel", moduleId: panelID, version: version,
+            releaseId: "panel-\(version)", frontend: bytes,
+            frontendSha256: WebGamePackage.digest(bytes),
+            mediaType: ProductUIDocument.mediaType,
+            hostManifest: ModuleManifest(
+                id: panelID, name: "Calculator", version: version, runtime: "declarative",
+                entry: "product-ui", permissions: [], minHostVersion: ">=1.0.0",
+                minBridgeVersion: "0.1.0", collections: []),
+            descriptor: nil,
+            moduleArchive: modulePackage ? packageArchive : nil,
+            modulePackageSha256: modulePackage ? digest : nil,
+            panelArchive: panelPackage ? packageArchive : nil,
+            panelPackageSha256: panelPackage ? digest : nil)
+        _ = try controller.activate(accountID: "acct-panel", moduleId: panelID)
+    }
+
+    /// B1, every reachable plan-less caller: permission approval, update,
+    /// version switch and the detail-open sequence (missing bytes →
+    /// `preparePackagePlan` nil → `activateVerifiedFrontend`). None may
+    /// fetch the hosted frontend, stage anything, or leave a cache that
+    /// looks ready; a same-version frontend-only cache counts as missing
+    /// bytes for the reviewed redownload detail and the choke point share.
+    @MainActor
+    func testPanelWithoutReviewedPlanNeverStagesFrontendOnly() async throws {
+        defer { SessionRouterProtocol.handler = nil }
+        var roots: [URL] = []
+        defer { roots.forEach { try? FileManager.default.removeItem(at: $0) } }
+
+        // allowPermissions: plans are ephemeral, refresh restores none.
+        var f = try await panelFixture(installed: "1.0.0", latest: "1.0.0"); roots.append(f.root)
+        _ = await f.store.allowPermissions(panelID, permissions: ["ui.utilityCalculator@1"])
+        XCTAssertNil(f.controller.active(accountID: "acct-panel", moduleId: panelID),
+                     "permission approval staged a frontend-only panel")
+        XCTAssertEqual(f.server.frontendRequests, 0)
+        XCTAssertNotNil(f.store.lifecycleErrors[panelID])
+
+        // Already-verified panel bytes stay exactly as they are.
+        try stagePanelCache(f.controller, version: "1.0.0", panelPackage: true)
+        let verified = try XCTUnwrap(f.controller.active(accountID: "acct-panel", moduleId: panelID))
+        _ = await f.store.allowPermissions(panelID, permissions: ["ui.utilityCalculator@1"])
+        XCTAssertEqual(f.controller.active(accountID: "acct-panel", moduleId: panelID)?.panelPackageSha256,
+                       verified.panelPackageSha256)
+        XCTAssertEqual(f.server.frontendRequests, 0)
+        XCTAssertNil(f.store.lifecycleErrors[panelID])
+        XCTAssertFalse(ProductHubStore.needsReviewedRedownload(
+            productKind: "panel", installedVersion: "1.0.0", cached: verified))
+
+        // update with no discovered plan (404): the server moves, no
+        // frontend-only 1.1.0 is staged behind it.
+        f = try await panelFixture(installed: "1.0.0", latest: "1.1.0"); roots.append(f.root)
+        _ = await f.store.update(panelID)
+        XCTAssertEqual(f.store.installations[panelID]?.version, "1.1.0")
+        XCTAssertNil(f.controller.active(accountID: "acct-panel", moduleId: panelID),
+                     "a plan-less update staged a frontend-only panel")
+        XCTAssertEqual(f.server.frontendRequests, 0)
+        XCTAssertNotNil(f.store.lifecycleErrors[panelID])
+
+        // switchVersion with no approved or discovered plan.
+        f = try await panelFixture(installed: "1.0.0", latest: "1.1.0"); roots.append(f.root)
+        let preview = try XCTUnwrap(ModuleVersionPreview(json: .object([
+            "moduleId": .string(panelID), "fromVersion": .string("1.0.0"),
+            "toVersion": .string("1.1.0"), "direction": .string("upgrade"),
+            "allowed": .bool(true),
+            "descriptor": PanelServer.descriptor(id: panelID, version: "1.1.0"),
+        ])))
+        _ = await f.store.switchVersion(panelID, preview: preview)
+        XCTAssertEqual(f.store.installations[panelID]?.version, "1.1.0")
+        XCTAssertNil(f.controller.active(accountID: "acct-panel", moduleId: panelID),
+                     "a plan-less switch staged a frontend-only panel")
+        XCTAssertEqual(f.server.frontendRequests, 0)
+        XCTAssertNotNil(f.store.lifecycleErrors[panelID])
+
+        // Detail open / choke point: a frontend-only cache AT the
+        // installed version is missing bytes, so detail offers the
+        // reviewed redownload and the choke point routes to the page.
+        // With no plan to review, activation stages nothing and the
+        // post-activation test still refuses to open it.
+        f = try await panelFixture(installed: "1.0.0", latest: "1.0.0"); roots.append(f.root)
+        try stagePanelCache(f.controller, version: "1.0.0")
+        var cached = try XCTUnwrap(f.controller.active(accountID: "acct-panel", moduleId: panelID))
+        XCTAssertNil(cached.panelPackageSha256)
+        XCTAssertTrue(ProductHubStore.needsReviewedRedownload(
+            productKind: "panel", installedVersion: "1.0.0", cached: cached),
+            "same-version frontend-only panel must count as missing bytes")
+        XCTAssertEqual(f.store.installGate(for: panelID), .untrustedRelease)
+        let plan = try await f.store.preparePackagePlan(panelID, version: "1.0.0")
+        XCTAssertNil(plan)
+        await f.store.activateVerifiedFrontend(panelID, accountID: "acct-panel")
+        XCTAssertEqual(f.server.frontendRequests, 0)
+        cached = try XCTUnwrap(f.controller.active(accountID: "acct-panel", moduleId: panelID))
+        XCTAssertNil(cached.panelPackageSha256, "nothing was staged over it")
+        XCTAssertTrue(ProductHubStore.needsReviewedRedownload(
+            productKind: "panel", installedVersion: "1.0.0", cached: cached),
+            "detail must still refuse to open it")
+
+        // A module package under a panel id is missing panel bytes too,
+        // and digests only ever count for their own kind (N1).
+        f = try await panelFixture(installed: "1.0.0", latest: "1.0.0"); roots.append(f.root)
+        try stagePanelCache(f.controller, version: "1.0.0", modulePackage: true)
+        cached = try XCTUnwrap(f.controller.active(accountID: "acct-panel", moduleId: panelID))
+        XCTAssertTrue(ProductHubStore.needsReviewedRedownload(
+            productKind: "panel", installedVersion: "1.0.0", cached: cached))
+        XCTAssertEqual(f.store.installGate(for: panelID), .untrustedRelease)
+        XCTAssertNil(ProductHubStore.kindMatchingPackageDigest(productKind: "panel", release: cached))
+        XCTAssertEqual(ProductHubStore.kindMatchingPackageDigest(productKind: "module", release: cached),
+                       cached.modulePackageSha256)
+        XCTAssertNil(ProductHubStore.kindMatchingPackageDigest(productKind: "theme", release: cached))
+        XCTAssertNil(ProductHubStore.kindMatchingPackageDigest(productKind: nil, release: cached))
+        // Modules keep their plan-less same-version cache; absent and
+        // other-version caches are missing for every kind.
+        XCTAssertFalse(ProductHubStore.needsReviewedRedownload(
+            productKind: "module", installedVersion: "1.0.0", cached: cached))
+        XCTAssertTrue(ProductHubStore.needsReviewedRedownload(
+            productKind: "module", installedVersion: "1.1.0", cached: cached))
+        XCTAssertTrue(ProductHubStore.needsReviewedRedownload(
+            productKind: "panel", installedVersion: "1.0.0", cached: nil))
+
+        // The plan gate itself: only a real panel-category root-only
+        // plan for this id is reviewed panel authority.
+        let gzip = "application/gzip"
+        XCTAssertFalse(ProductHubStore.hasReviewedPanelPlan(nil, moduleID: panelID))
+        XCTAssertTrue(ProductHubStore.hasReviewedPanelPlan(
+            try self.plan(requested: panelID, rows: [(panelID, "panel", gzip, [], [])]),
+            moduleID: panelID))
+        XCTAssertFalse(ProductHubStore.hasReviewedPanelPlan(
+            try self.plan(requested: panelID, rows: [(panelID, "module", gzip, [], [])]),
+            moduleID: panelID))
+        XCTAssertFalse(ProductHubStore.hasReviewedPanelPlan(
+            try self.plan(requested: panelID, rows: [(panelID, "theme", gzip, [], [])]),
+            moduleID: panelID))
+        XCTAssertFalse(ProductHubStore.hasReviewedPanelPlan(
+            try self.plan(requested: panelID, rows: [
+                (panelID, "panel", gzip, [], []),
+                ("digital.modula.module", "module", gzip, [], [])]),
+            moduleID: panelID), "an extra package is not a reviewed panel plan")
     }
 }

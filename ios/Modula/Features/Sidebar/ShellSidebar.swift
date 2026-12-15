@@ -390,7 +390,6 @@ struct ShellSidebarView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
-    @AppStorage(ModulaMascotSettings.kindKey) private var mascotRaw = ModulaMascotKind.pip.rawValue
     @AppStorage("shell.sidebar.developerExpanded") private var developerExpanded = false
     @State private var query = ""
     /// Bumped on this view's own recent-search writes only; the terms
@@ -464,7 +463,15 @@ struct ShellSidebarView: View {
             }
             .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.immediately)
-            .modulaSoftScrollEdge()
+            // A little progressive blur top and bottom (Andrei,
+            // 2026-12-13): the panel's own exact-theme frost, not the
+            // untintable system soft edge, so rows dissolve under the
+            // fixed header and footer instead of hard-clipping -- the
+            // Builder row was cut in half behind the footer. Each fade
+            // shows only while content is hidden beyond its edge, so
+            // the first and last rows rest fully readable and nothing
+            // about the layout or insets moves.
+            .fullBodyPanelEdgeFades()
 
             footer
                 .padding(.horizontal, ModulaLayout.contentInset)
@@ -483,9 +490,7 @@ struct ShellSidebarView: View {
 
     // MARK: Header
 
-    private var mascot: ModulaMascotKind? {
-        mascotRaw == ModulaMascotSettings.off ? nil : ModulaMascotKind(rawValue: mascotRaw)
-    }
+    private var mascotName: String? { MolibooResidentCenter.shared.state.companion?.personalName }
 
     private var greeting: String {
         switch Calendar.current.component(.hour, from: Date()) {
@@ -508,8 +513,8 @@ struct ShellSidebarView: View {
                 .frame(maxWidth: max(width - 176, 80), alignment: .leading)
                 .padding(.vertical, ModulaSpacing.xxs)
                 .accessibilityAddTraits(.isHeader)
-                if let mascot, app.auth.isSignedIn {
-                    Text("\(greeting) from \(mascot.name)")
+                if let mascotName, app.auth.isSignedIn {
+                    Text("\(greeting) from \(mascotName)")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -526,7 +531,9 @@ struct ShellSidebarView: View {
                     .foregroundStyle(.primary)
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 40, height: 40)
-                    .modulaGlass(in: Circle(), interactive: true, specular: true)
+                    // Same rule as the close button beside it: interactive
+                    // glass balloons on press and can swallow the tap.
+                    .modulaGlass(in: Circle(), interactive: false, specular: true)
                     .frame(width: 44, height: 44)
                     .contentShape(Circle())
             }

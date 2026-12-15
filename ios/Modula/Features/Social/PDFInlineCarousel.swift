@@ -59,15 +59,16 @@ enum PDFCarouselMath {
         "\(url.standardizedFileURL.path)#\(page)@\(quality.rawValue):\(Int(pixelWidth))"
     }
 
-    /// Trailing/leading peek so the next (and previous) page is actually visible.
-    /// `containerRelativeFrame(.horizontal)` ignores contentMargins, so pages must be
-    /// narrower than the carousel or the side-page strip never paints.
-    static let sidePeek: CGFloat = 44
     static let pageSpacing: CGFloat = 10
 
-    static func pageWidth(containerWidth: CGFloat, peek: CGFloat = sidePeek) -> CGFloat {
-        let available = containerWidth - (peek * 2)
-        return min(max(available, min(containerWidth, 220)), containerWidth)
+    /// One page, whole, at the carousel's width. The old 44 pt peek on
+    /// both sides, with no content margins to centre a page and a 3D
+    /// rotation on anything not at rest, filmed 2026-12-14 as pages
+    /// with their sides cut off ("antee" for Plantee), a duplicate
+    /// strip of the next page, and the file name clipped to
+    /// "tee Innovations.pdf". A document page is read, not peeked at.
+    static func pageWidth(containerWidth: CGFloat) -> CGFloat {
+        max(containerWidth, 0)
     }
 }
 
@@ -164,6 +165,7 @@ struct ModulaPDFInlineCarousel: View {
     var onRetry: () -> Void = {}
     /// Bumped by the host when the reader closes so "Continue reading" refreshes.
     var readingVersion = 0
+    var shareGate: ShareGate = .blocked
     var onOpen: (Int) -> Void
 
     @State private var pageCount = 0
@@ -176,6 +178,7 @@ struct ModulaPDFInlineCarousel: View {
     @State private var lastPage = 0
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.modulaFramelessFeedPost) private var frameless
 
     private var knownPages: Int { pageCount > 0 ? pageCount : (attachment.metadata.pageCount ?? 0) }
     private var currentSlide: Int { slide ?? 0 }
@@ -224,17 +227,6 @@ struct ModulaPDFInlineCarousel: View {
                             PDFInlinePageView(url: fileURL, page: index)
                                 .frame(width: pageWidth)
                                 .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
-                                .scrollTransition(.interactive, axis: .horizontal) { content, phase in
-                                    content
-                                        .scaleEffect(reduceMotion || phase.isIdentity ? 1 : 0.92)
-                                        .rotation3DEffect(
-                                            .degrees(reduceMotion ? 0 : phase.value * 8),
-                                            axis: (x: 0, y: 1, z: 0),
-                                            perspective: 0.7
-                                        )
-                                        .offset(x: reduceMotion ? 0 : phase.value * -14)
-                                        .opacity(phase.isIdentity ? 1 : 0.82)
-                                }
                                 .contentShape(Rectangle())
                                 .onTapGesture { onOpen(index) }
                                 .accessibilityElement(children: .ignore)
@@ -261,18 +253,23 @@ struct ModulaPDFInlineCarousel: View {
 
     private var cover: some View {
         ZStack(alignment: .bottom) {
-            if let coverBackdrop {
+            if frameless {
+                Color(uiColor: .secondarySystemBackground)
+                    .accessibilityHidden(true)
+            } else if let coverBackdrop {
                 Image(uiImage: coverBackdrop).resizable().interpolation(.medium).scaledToFill()
                     .opacity(0.55)
                     .clipped()
                     .accessibilityHidden(true)
             }
-            LinearGradient(
-                colors: [accent.opacity(0.28), .black.opacity(0.18), .black.opacity(0.55)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .accessibilityHidden(true)
+            if !frameless {
+                LinearGradient(
+                    colors: [accent.opacity(0.28), .black.opacity(0.18), .black.opacity(0.55)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .accessibilityHidden(true)
+            }
             VStack(spacing: 10) {
                 Spacer(minLength: 40)
                 coverThumb
@@ -301,9 +298,10 @@ struct ModulaPDFInlineCarousel: View {
         .frame(maxWidth: .infinity, maxHeight: height - 148)
         .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
         .background(
-            // Static faux shadow (no offscreen shadow pass while the feed scrolls).
+            // Static faux shadow (no offscreen shadow pass while the feed scrolls);
+            // none at all in the frameless feed.
             RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous)
-                .fill(.black.opacity(0.28))
+                .fill(frameless ? Color.clear : .black.opacity(0.28))
                 .padding(-3)
                 .offset(y: 5)
         )
@@ -320,24 +318,29 @@ struct ModulaPDFInlineCarousel: View {
                     Button("Retry", systemImage: "arrow.clockwise", action: onRetry)
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .modulaGlass(in: Capsule())
+                        .modulaPostMediaControl(in: Capsule(), interactive: true)
                 } else if fileURL == nil {
-                    ProgressView().controlSize(.small).tint(.white)
+                    ProgressView().controlSize(.small).tint(frameless ? Color.secondary : .white)
                 } else {
                     Label("Swipe to read", systemImage: "hand.draw")
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10).padding(.vertical, 5)
-                        .modulaGlass(in: Capsule(), interactive: false)
+                        .modulaPostMediaControl(in: Capsule())
                 }
             }
             Text(attachment.displayName)
                 .font(.subheadline.weight(.semibold))
-                .lineLimit(2)
+                // The whole name where it fits, and the start of it
+                // where it does not -- never a clipped tail.
+                .lineLimit(3)
+                .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
             Text(coverDetail)
                 .font(.caption)
-                .foregroundStyle(.white.opacity(0.82))
+                .foregroundStyle(frameless ? Color.secondary : .white.opacity(0.82))
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(frameless ? Color.primary : .white)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -362,22 +365,28 @@ struct ModulaPDFInlineCarousel: View {
                     .font(.caption.monospacedDigit().weight(.semibold))
                     .contentTransition(.numericText())
                     .padding(.horizontal, 10).padding(.vertical, 5)
-                    .modulaGlass(in: Capsule(), interactive: false)
+                    .modulaPostMediaControl(in: Capsule())
                     .accessibilityIdentifier("pdf.inline.counter")
                 Spacer()
                 if let fileURL {
                     ModulaGlassGroup(spacing: 6) {
                         HStack(spacing: 6) {
-                            ShareLink(item: fileURL) {
+                            if shareGate != .blocked {
+                            Button {
+                                PostSharing.run(shareGate, app: app) {
+                                    _ = PostSharing.presentSystemSheet(items: [fileURL])
+                                }
+                            } label: {
                                 Image(systemName: "arrow.down.to.line")
                                     .font(.system(size: 15, weight: .semibold))
                                     .frame(width: 34, height: 34)
                                     .contentShape(Circle())
                             }
                             .buttonStyle(.plain)
-                            .modulaGlass(in: Circle(), specular: true)
+                            .modulaPostMediaControl(in: Circle(), interactive: true, specular: true)
                             .accessibilityLabel("Save or share PDF")
                             .accessibilityIdentifier("pdf.inline.save")
+                            }
                             Button { onOpen(PDFCarouselMath.pageIndex(forSlide: currentSlide) ?? 0) } label: {
                                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                                     .font(.system(size: 14, weight: .semibold))
@@ -385,7 +394,7 @@ struct ModulaPDFInlineCarousel: View {
                                     .contentShape(Circle())
                             }
                             .buttonStyle(.plain)
-                            .modulaGlass(in: Circle(), specular: true)
+                            .modulaPostMediaControl(in: Circle(), interactive: true, specular: true)
                             .accessibilityLabel("Open full screen")
                             .accessibilityIdentifier("pdf.inline.expand")
                         }
@@ -433,7 +442,7 @@ struct ModulaPDFInlineCarousel: View {
                 .animation(reduceMotion ? nil : .snappy, value: currentSlide)
             }
         }
-        .modulaGlass(in: Capsule(), interactive: false)
+        .modulaPostMediaControl(in: Capsule())
         .accessibilityElement()
         .accessibilityLabel("Reading progress")
         .accessibilityValue(PDFCarouselMath.counterText(slide: currentSlide, pageCount: knownPages))
@@ -471,7 +480,7 @@ struct ModulaPDFInlineCarousel: View {
                         .padding(.horizontal, 10).padding(.vertical, 6)
                 }
                 .buttonStyle(.plain)
-                .modulaGlass(in: Capsule(), tint: accent)
+                .modulaPostInnerSurface(in: Capsule(), interactive: true, tint: accent)
                 .accessibilityLabel("Continue reading from page \(lastPage + 1)")
                 .accessibilityIdentifier("pdf.inline.continue")
             }
@@ -488,6 +497,7 @@ struct PDFInlinePageView: View {
     let page: Int
     @State private var image: UIImage?
     @State private var isSharp = false
+    @State private var failed = false
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
@@ -504,6 +514,19 @@ struct PDFInlinePageView: View {
                         .padding(.vertical, 28)
                         .padding(.horizontal, 6)
                         .transition(.opacity)
+                } else if failed {
+                    // A page that could not be rendered says so, instead
+                    // of a blank white slab or a spinner for ever.
+                    VStack(spacing: 8) {
+                        Image(systemName: "doc.richtext")
+                            .font(.title2)
+                            .foregroundStyle(.secondary)
+                        Text("This page could not be shown.")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .padding()
                 } else {
                     ProgressView().controlSize(.small)
                 }
@@ -530,6 +553,8 @@ struct PDFInlinePageView: View {
         guard !Task.isCancelled else { return }
         if let sharp = try? await renderer.render(url: url, page: page, quality: .sharp, pixelWidth: sharpWidth), !Task.isCancelled {
             withAnimation(.easeOut(duration: 0.15)) { image = sharp; isSharp = true }
+        } else if image == nil, !Task.isCancelled {
+            failed = true
         }
     }
 }

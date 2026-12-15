@@ -26,6 +26,27 @@ test('theme follows density, shape, contrast and Dynamic Type', () => {
   assert.equal(moduleTheme({colorScheme: 'light', oled: false, accent: '#1B4F72', reduceMotion: false, textScale: 1}).colors.onAccent, '#FFFFFF');
 });
 
+test('modules draw the shell canvas, not a private palette', () => {
+  const base = {oled: false, accent: '#369CAA', reduceMotion: false, textScale: 1};
+  const canvases = [
+    [{colorScheme: 'light'}, '#F6F8FA'],
+    [{colorScheme: 'light', lightStyle: 'paper'}, '#FAF6EE'],
+    [{colorScheme: 'dark'}, '#16181D'],
+    [{colorScheme: 'dark', darkStyle: 'dim'}, '#1D242E'],
+    [{colorScheme: 'dark', darkStyle: 'oled'}, '#000000'],
+    [{colorScheme: 'dark', darkStyle: 'midnight'}, '#0B1220'],
+    [{colorScheme: 'dark', darkStyle: 'forest'}, '#0D1712'],
+    [{colorScheme: 'dark', darkStyle: 'plum'}, '#191118'],
+  ] as const;
+  for (const [env, canvas] of canvases) {
+    assert.equal(moduleTheme({...base, ...env}).colors.canvas, canvas, JSON.stringify(env));
+  }
+  const dim = moduleTheme({...base, colorScheme: 'dark', darkStyle: 'dim'});
+  assert.equal(dim.colors.surface, '#26303C');
+  assert.equal(dim.colors.border, 'rgba(255,255,255,0.10)');
+  assert.equal(moduleTheme({...base, colorScheme: 'dark', darkStyle: 'dim', contrastPreference: 'higherContrast'}).colors.textSecondary, '#DCE4EC');
+});
+
 test('block renderer maps every known block and falls back for unknown or malformed ones', () => {
   const models = blockModels({schemaVersion: '1.0.0', blocks: [
     {id: 'h', type: 'heading', text: 'Title', level: 9},

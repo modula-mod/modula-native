@@ -23,6 +23,7 @@ struct SettingsHapticsPreview: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(AppEnvironment.self) private var app
     @State private var played: String?
     @State private var ripple = 0
 
@@ -30,7 +31,7 @@ struct SettingsHapticsPreview: View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             Label("Haptics", systemImage: "waveform.path")
                 .font(.headline)
-            Text("Tap a tile to feel it.")
+            Text(app.appearance.haptics == .off ? "Haptics are off above, so tiles will not buzz. Turn them on to feel each one." : "Tap a tile to feel it at your \(app.appearance.haptics.rawValue) setting.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -76,12 +77,12 @@ struct SettingsHapticsPreview: View {
             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
             .background {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.primary.opacity(active ? 0.14 : 0.05))
+                    .fill(active ? app.appearance.liveAccent.opacity(0.18) : Color.primary.opacity(0.05))
             }
             .overlay {
-                if active && !reduceMotion {
+                if active {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.35), lineWidth: 1.5)
+                        .strokeBorder(app.appearance.liveAccent, lineWidth: 1.5)
                         .transition(.scale(scale: 0.92).combined(with: .opacity))
                 }
             }

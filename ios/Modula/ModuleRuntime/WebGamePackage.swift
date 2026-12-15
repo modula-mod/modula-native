@@ -8,7 +8,7 @@ import zlib
 enum PackageMediaCompatibility {
     enum PayloadKind: String, CaseIterable, Hashable, Sendable {
         case molibooContent, stickerManifest, stickerAsset
-        case moduleContent, gubicGame, gubicRuntime
+        case moduleContent, panelContent, themeContent, gubicGame, gubicRuntime
     }
 
     struct Rule: Equatable, Sendable {
@@ -36,6 +36,14 @@ enum PackageMediaCompatibility {
         kind: .moduleContent, schemaVersion: packageSchemaVersion, category: "module",
         mediaType: "application/gzip"
     )
+    static let panel = Rule(
+        kind: .panelContent, schemaVersion: packageSchemaVersion, category: "panel",
+        mediaType: "application/gzip"
+    )
+    static let theme = Rule(
+        kind: .themeContent, schemaVersion: packageSchemaVersion, category: "theme",
+        mediaType: "application/gzip"
+    )
     static let gubicGame = Rule(
         kind: .gubicGame, schemaVersion: packageSchemaVersion, category: "game-content",
         mediaType: "application/vnd.modula.game-web+tgz"
@@ -45,7 +53,7 @@ enum PackageMediaCompatibility {
         mediaType: "application/vnd.modula.web-runtime+tgz"
     )
 
-    static let rules = [moliboo, stickerManifest, stickerAsset, module, gubicGame, gubicRuntime]
+    static let rules = [moliboo, stickerManifest, stickerAsset, module, panel, theme, gubicGame, gubicRuntime]
     static let legacyGubicArchiveMediaType = "application/gzip"
     static let gubicInstalledArtifactMediaTypes = Set([legacyGubicArchiveMediaType, gubicGame.mediaType])
     /// Migration 077 introduced these generic blob types. Native does not execute
@@ -622,5 +630,89 @@ struct ModuleContentPackage {
             }
         }
         return trusted.frontend
+    }
+}
+
+/// A downloadable panel: the module content archive rules (strict ustar,
+/// exact digest inventory, no native payload) tightened to the server's
+/// panel member allowlist (2026-12-13, #474 parity). It is its own type,
+/// never module content relabelled: a module archive carrying a script,
+/// HTML, CSS, SVG or text member is refused here however valid its
+/// inventory is. The only entry is the declarative Product UI frontend.
+struct PanelContentPackage {
+    static let mediaType = PackageMediaCompatibility.panel.mediaType
+    static let frontendPath = ModuleContentPackage.frontendPath
+
+    private let content: ModuleContentPackage
+    var sha256: String { content.sha256 }
+    var archive: Data { content.archive }
+    var files: [String: Data] { content.files }
+    var frontend: Data { content.frontend }
+
+    init(archive: Data, expectedSha256: String) throws {
+        let parsed = try ModuleContentPackage(archive: archive, expectedSha256: expectedSha256)
+        for path in parsed.files.keys where !Self.allowedMember(path) {
+            throw WebGamePackageError.invalid("panel member: \(path)")
+        }
+        content = parsed
+    }
+
+    /// The server admission allowlist, exactly: the declarative frontend
+    /// plus JSON/PNG/JPG/WebP content and an optional LICENSE. No script,
+    /// HTML, CSS or SVG member can ride in unreviewed.
+    static func allowedMember(_ path: String) -> Bool {
+        if path == "LICENSE" { return true }
+        let lower = path.lowercased()
+        return [".json", ".png", ".jpg", ".jpeg", ".webp"].contains { lower.hasSuffix($0) }
+    }
+
+    func install(in parent: URL) throws -> URL { try content.install(in: parent) }
+
+    /// Revalidates the immutable archive as a panel (allowlist included)
+    /// and every extracted member on each open, as modules already do.
+    static func verifyInstalled(at directory: URL, archiveURL: URL, expectedSha256: String) throws -> Data {
+        let values = try archiveURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true else {
+            throw WebGamePackageError.invalid("panel archive type")
+        }
+        _ = try PanelContentPackage(archive: Data(contentsOf: archiveURL), expectedSha256: expectedSha256)
+        return try ModuleContentPackage.verifyInstalled(
+            at: directory, archiveURL: archiveURL, expectedSha256: expectedSha256)
+    }
+}
+
+/// A downloadable theme archive (#474 parity): an exact digest inventory
+/// over `theme.json` plus an optional LICENSE, nothing else. Presentation
+/// artwork is a separately verified release asset, never archive content.
+/// The digest handed to the theme store is the inventory's theme.json
+/// digest, not the archive digest, so revocation names the exact bytes
+/// the store runs.
+struct ThemeContentPackage {
+    static let mediaType = PackageMediaCompatibility.theme.mediaType
+
+    let sha256: String
+    let archive: Data
+    let themeJSON: Data
+    /// SHA-256 of theme.json itself, from the verified inventory.
+    let themeSHA256: String
+
+    init(archive: Data, expectedSha256: String) throws {
+        var members = try WebGamePackage.members(archive: archive, expectedSha256: expectedSha256)
+        guard let inventoryData = members.removeValue(forKey: "package.files.json"),
+              let inventory = try? JSONDecoder().decode(WebGamePackage.Inventory.self, from: inventoryData),
+              inventory.schema == "modula.package-files.1",
+              Set(inventory.files.keys) == Set(members.keys),
+              let theme = members["theme.json"],
+              members.keys.allSatisfy({ $0 == "theme.json" || $0 == "LICENSE" }),
+              let themeDigest = inventory.files["theme.json"] else {
+            throw WebGamePackageError.invalid("theme inventory or members")
+        }
+        for (path, bytes) in members where inventory.files[path] != WebGamePackage.digest(bytes) {
+            throw WebGamePackageError.invalid("theme member digest: \(path)")
+        }
+        self.sha256 = expectedSha256
+        self.archive = archive
+        themeJSON = theme
+        themeSHA256 = themeDigest
     }
 }

@@ -6,11 +6,21 @@ import SwiftUI
 // What your Moliboo may bring up, per structured source that exists:
 // goals, care and personal memory. The server is the authority and
 // audits every evaluation content-free; this file asks it, caches the
-// last known states for the synchronous on-device retrieval path, and
-// renders the settings rows. A closed door hides a subject from the
-// companion, never from its owner: the memory centre, sync and export
-// do not consult doors. There are no topic doors -- nothing tags a
-// memory with a topic, and guessing from words would leak.
+// last server-confirmed states for the synchronous on-device retrieval
+// path, and renders the settings rows.
+//
+// Fail closed, with no exceptions invented on the client: an absent,
+// unknown, malformed or unconfirmed state is CLOSED. A door opens only
+// on a state this server actually returned for this account. Until the
+// Doors routes are deployed that means goals, care and personal memory
+// stay out of greetings and companion retrieval, and Settings says the
+// feature is not available on this server yet -- never a local toggle
+// or a row of fabricated "Open" states pretending the server agreed.
+//
+// A closed door hides a subject from the companion, never from its
+// owner: the memory centre, sync and export do not consult doors.
+// There are no topic doors -- nothing tags a memory with a topic, and
+// guessing from words would leak.
 
 enum MolibooDoorDomain: String, CaseIterable, Sendable {
     case goals, care
@@ -53,114 +63,343 @@ enum MolibooDoorAccess: String, Sendable {
     case denied
 }
 
-/// Last known door states, for the synchronous retrieval path and for a
-/// greeting whose evaluation cannot reach the server. Absent cache is
-/// the pre-Doors status quo (open); a state the person set is never
-/// forgotten by a failed request. Purged on account change with the
-/// memory it governs.
-enum MolibooDoorsCache {
-    private static let key = "moliboo.doors.states.v1"
+/// Why the door is being asked about. The server audits the purpose;
+/// the client also uses it to refuse a decision whose access does not
+/// match its state (a "never" door answering "allowed" is not a door
+/// opening, it is a response that cannot be trusted).
+enum MolibooDoorPurpose: String, Sendable {
+    case greeting, proactive, retrieval
 
-    static func states() -> [MolibooDoorDomain: MolibooDoorState] {
-        let raw = UserDefaults.standard.dictionary(forKey: key) as? [String: String] ?? [:]
-        return Dictionary(uniqueKeysWithValues: raw.compactMap { domain, state in
-            guard let d = MolibooDoorDomain(rawValue: domain),
-                  let s = MolibooDoorState(rawValue: state) else { return nil }
-            return (d, s)
-        })
-    }
-
-    static func store(_ states: [MolibooDoorDomain: MolibooDoorState]) {
-        var merged = self.states()
-        for (domain, state) in states { merged[domain] = state }
-        UserDefaults.standard.set(
-            Dictionary(uniqueKeysWithValues: merged.map { ($0.key.rawValue, $0.value.rawValue) }),
-            forKey: key)
-    }
-
-    static func state(_ domain: MolibooDoorDomain) -> MolibooDoorState {
-        states()[domain] ?? .open
-    }
-
-    /// Retrieval access from cache, mirroring the server rule: open is
-    /// free, ask-first is prompted-only (what the person asked about,
-    /// no pinned injection), never is denied.
-    static func retrievalAccess(_ domain: MolibooDoorDomain) -> MolibooDoorAccess {
-        switch state(domain) {
-        case .open: .allowed
-        case .askFirst: .promptedOnly
-        case .never: .denied
+    /// The one access a state may honestly produce for this purpose,
+    /// mirroring the server rule: proactive purposes may use only an
+    /// open door; retrieval may use open freely, ask-first only for
+    /// what the person actually asked about, and never not at all.
+    func access(for state: MolibooDoorState) -> MolibooDoorAccess {
+        switch (self, state) {
+        case (_, .open): .allowed
+        case (.retrieval, .askFirst): .promptedOnly
+        case (.greeting, .askFirst), (.proactive, .askFirst), (_, .never): .denied
         }
     }
+}
 
-    static func purgeForAccountChange() {
-        UserDefaults.standard.removeObject(forKey: key)
+/// Last server-confirmed door states, for the synchronous retrieval
+/// path and for a greeting whose evaluation cannot reach the server.
+///
+/// Absent is closed. So is anything this build does not recognise: an
+/// unknown domain, an unknown state, or a stored value that is not a
+/// plain string dictionary all read as no confirmed state at all.
+/// Only a validated server response writes here, and the central
+/// account purge (`AccountScopedDefaultsPurge`) removes the key on
+/// every sign-out and account switch, so one account's doors can
+/// never govern -- or open -- the next account's companion.
+enum MolibooDoorsCache {
+    static let defaultsKey = "moliboo.doors.states.v1"
+
+    static func states(defaults: UserDefaults = .standard) -> [MolibooDoorDomain: MolibooDoorState] {
+        // A value that is not exactly [String: String] is unknown, and
+        // unknown is closed -- not partially salvaged.
+        guard let raw = defaults.dictionary(forKey: defaultsKey) as? [String: String] else { return [:] }
+        var states: [MolibooDoorDomain: MolibooDoorState] = [:]
+        for (domain, state) in raw {
+            guard let domain = MolibooDoorDomain(rawValue: domain),
+                  let state = MolibooDoorState(rawValue: state) else { continue }
+            states[domain] = state
+        }
+        return states
+    }
+
+    /// The confirmed state, or nil when the server has never confirmed
+    /// one. Callers must not substitute a default: nil is closed.
+    static func state(
+        _ domain: MolibooDoorDomain, defaults: UserDefaults = .standard
+    ) -> MolibooDoorState? {
+        states(defaults: defaults)[domain]
+    }
+
+    static func access(
+        _ domain: MolibooDoorDomain, purpose: MolibooDoorPurpose,
+        defaults: UserDefaults = .standard
+    ) -> MolibooDoorAccess {
+        guard let state = state(domain, defaults: defaults) else { return .denied }
+        return purpose.access(for: state)
+    }
+
+    static func retrievalAccess(
+        _ domain: MolibooDoorDomain, defaults: UserDefaults = .standard
+    ) -> MolibooDoorAccess {
+        access(domain, purpose: .retrieval, defaults: defaults)
+    }
+
+    static func proactiveAccess(
+        _ domain: MolibooDoorDomain, defaults: UserDefaults = .standard
+    ) -> MolibooDoorAccess {
+        access(domain, purpose: .proactive, defaults: defaults)
+    }
+
+    /// A complete, validated server answer replaces the cache whole:
+    /// a domain the server no longer confirms does not linger open.
+    static func replaceAll(
+        _ states: [MolibooDoorDomain: MolibooDoorState], defaults: UserDefaults = .standard
+    ) {
+        save(states, defaults: defaults)
+    }
+
+    /// A partial evaluation updates the domains it honestly answered
+    /// and evicts the ones it did not (missing, conflicting or
+    /// inconsistent), so an untrusted answer closes a door rather
+    /// than leaving a stale open state in charge.
+    static func apply(
+        _ updates: [MolibooDoorDomain: MolibooDoorState],
+        evicting untrusted: Set<MolibooDoorDomain>,
+        defaults: UserDefaults = .standard
+    ) {
+        var states = states(defaults: defaults)
+        for domain in untrusted { states[domain] = nil }
+        for (domain, state) in updates where !untrusted.contains(domain) {
+            states[domain] = state
+        }
+        save(states, defaults: defaults)
+    }
+
+    static func purgeForAccountChange(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: defaultsKey)
+    }
+
+    private static func save(
+        _ states: [MolibooDoorDomain: MolibooDoorState], defaults: UserDefaults
+    ) {
+        guard !states.isEmpty else {
+            defaults.removeObject(forKey: defaultsKey)
+            return
+        }
+        var raw: [String: String] = [:]
+        for (domain, state) in states { raw[domain.rawValue] = state.rawValue }
+        defaults.set(raw, forKey: defaultsKey)
     }
 }
+
+// MARK: - Wire validation
+
+/// One evaluated answer: access for every requested domain (denied
+/// wherever the answer was not trustworthy), the states that may be
+/// cached, and the domains whose cached state must be evicted.
+struct MolibooDoorEvaluation: Equatable, Sendable {
+    var access: [MolibooDoorDomain: MolibooDoorAccess]
+    var confirmedStates: [MolibooDoorDomain: MolibooDoorState]
+    var untrusted: Set<MolibooDoorDomain>
+}
+
+/// Parsing that can neither crash nor invent. Duplicate rows are
+/// deduped when they agree and distrusted when they conflict -- the
+/// previous `Dictionary(uniqueKeysWithValues:)` trapped on any repeat
+/// and a "last row wins" rule would let a stray row open a door.
+enum MolibooDoorsWire {
+
+    /// The complete doors list, or nil. Every known domain must be
+    /// present exactly once in effect: a missing domain, an unknown
+    /// domain or state, a malformed row or conflicting duplicates
+    /// make the whole answer untrusted, because Settings must never
+    /// fill a gap with a guessed state.
+    static func completeStates(rows: [JSONValue]) -> [MolibooDoorDomain: MolibooDoorState]? {
+        var states: [MolibooDoorDomain: MolibooDoorState] = [:]
+        for row in rows {
+            guard let domain = row["domain"]?.string.flatMap(MolibooDoorDomain.init(rawValue:)),
+                  let state = row["state"]?.string.flatMap(MolibooDoorState.init(rawValue:))
+            else { return nil }
+            if let existing = states[domain], existing != state { return nil }
+            states[domain] = state
+        }
+        guard MolibooDoorDomain.allCases.allSatisfy({ states[$0] != nil }) else { return nil }
+        return states
+    }
+
+    /// An evaluation for exactly the domains asked about. A row for a
+    /// domain nobody asked about, or one this build cannot read,
+    /// distrusts the whole answer. Within a readable answer, each
+    /// domain stands on its own: missing, conflicting or
+    /// state-inconsistent is denied and evicted, the rest stand.
+    static func evaluation(
+        rows: [JSONValue], purpose: MolibooDoorPurpose, requested: [MolibooDoorDomain]
+    ) -> MolibooDoorEvaluation {
+        var ordered: [MolibooDoorDomain] = []
+        for domain in requested where !ordered.contains(domain) { ordered.append(domain) }
+        let asked = Set(ordered)
+        func distrustAll() -> MolibooDoorEvaluation {
+            var denied: [MolibooDoorDomain: MolibooDoorAccess] = [:]
+            for domain in ordered { denied[domain] = .denied }
+            return MolibooDoorEvaluation(access: denied, confirmedStates: [:], untrusted: asked)
+        }
+
+        var seen: [MolibooDoorDomain: (state: MolibooDoorState, access: MolibooDoorAccess)] = [:]
+        var conflicting: Set<MolibooDoorDomain> = []
+        for row in rows {
+            guard let domain = row["domain"]?.string.flatMap(MolibooDoorDomain.init(rawValue:)),
+                  let state = row["state"]?.string.flatMap(MolibooDoorState.init(rawValue:)),
+                  let access = row["access"]?.string.flatMap(MolibooDoorAccess.init(rawValue:)),
+                  asked.contains(domain)
+            else { return distrustAll() }
+            guard access == purpose.access(for: state) else {
+                conflicting.insert(domain)
+                continue
+            }
+            if let existing = seen[domain], existing.state != state || existing.access != access {
+                conflicting.insert(domain)
+            } else {
+                seen[domain] = (state, access)
+            }
+        }
+
+        var result = MolibooDoorEvaluation(access: [:], confirmedStates: [:], untrusted: [])
+        for domain in ordered {
+            if let decision = seen[domain], !conflicting.contains(domain) {
+                result.access[domain] = decision.access
+                result.confirmedStates[domain] = decision.state
+            } else {
+                result.access[domain] = .denied
+                result.untrusted.insert(domain)
+            }
+        }
+        return result
+    }
+}
+
+// MARK: - Server
 
 struct MolibooDoorsAPI: Sendable {
     let client: GreenfieldClient
 
+    /// The complete server-confirmed list. Throws `routeNotFound`
+    /// while the Doors routes are not deployed, and
+    /// `invalidResponse` for an answer that is not the complete list;
+    /// both clear the cache first, so neither a missing route nor a
+    /// malformed answer leaves a stale door open. A plain network
+    /// failure keeps the last confirmed states: offline is not the
+    /// server changing its mind.
     func doors() async throws -> [MolibooDoorDomain: MolibooDoorState] {
-        let value = try await client.authenticatedJSON("GET", path: "/v1/me/moliboo/doors")
-        let states = Self.parse(value["doors"]?.array ?? [])
-        MolibooDoorsCache.store(states)
+        let binding = try await requireBinding()
+        let value: JSONValue
+        do {
+            value = try await client.authenticatedJSON(
+                "GET", path: "/v1/me/moliboo/doors",
+                coalesceGET: false, expectedAccount: binding)
+        } catch APIError.routeNotFound {
+            MolibooDoorsCache.purgeForAccountChange()
+            throw APIError.routeNotFound
+        }
+        guard let rows = value["doors"]?.array,
+              let states = MolibooDoorsWire.completeStates(rows: rows)
+        else {
+            MolibooDoorsCache.purgeForAccountChange()
+            throw APIError.invalidResponse
+        }
+        try await requireCurrent(binding)
+        MolibooDoorsCache.replaceAll(states)
         return states
     }
 
-    func set(_ domain: MolibooDoorDomain, to state: MolibooDoorState) async throws {
-        let value = try await client.authenticatedJSON(
-            "PUT", path: "/v1/me/moliboo/doors/\(domain.rawValue)",
-            body: .object(["state": .string(state.rawValue)]))
-        MolibooDoorsCache.store(Self.parse(value["doors"]?.array ?? []))
-    }
-
-    /// The audited policy ask. On failure the caller falls back to the
-    /// cache, so a set door still holds offline and an unset one keeps
-    /// the status quo.
-    func evaluate(purpose: String, domains: [MolibooDoorDomain]) async throws -> [MolibooDoorDomain: MolibooDoorAccess] {
-        let value = try await client.authenticatedJSON(
-            "POST", path: "/v1/me/moliboo/doors/evaluate",
-            body: .object([
-                "purpose": .string(purpose),
-                "domains": .array(domains.map { .string($0.rawValue) }),
-            ]))
-        var access: [MolibooDoorDomain: MolibooDoorAccess] = [:]
-        var states: [MolibooDoorDomain: MolibooDoorState] = [:]
-        for row in value["decisions"]?.array ?? [] {
-            guard let domain = row["domain"]?.string.flatMap(MolibooDoorDomain.init(rawValue:))
-            else { continue }
-            if let a = row["access"]?.string.flatMap(MolibooDoorAccess.init(rawValue:)) {
-                access[domain] = a
-            }
-            if let s = row["state"]?.string.flatMap(MolibooDoorState.init(rawValue:)) {
-                states[domain] = s
-            }
+    /// Set one door and return the complete list the server answered
+    /// with -- the row moves only to a state the server confirmed,
+    /// and an answer confirming something else is not trusted.
+    @discardableResult
+    func set(
+        _ domain: MolibooDoorDomain, to state: MolibooDoorState
+    ) async throws -> [MolibooDoorDomain: MolibooDoorState] {
+        let binding = try await requireBinding()
+        let value: JSONValue
+        do {
+            value = try await client.authenticatedJSON(
+                "PUT", path: "/v1/me/moliboo/doors/\(domain.rawValue)",
+                body: .object(["state": .string(state.rawValue)]),
+                expectedAccount: binding)
+        } catch APIError.routeNotFound {
+            MolibooDoorsCache.purgeForAccountChange()
+            throw APIError.routeNotFound
         }
-        MolibooDoorsCache.store(states)
-        return access
+        guard let rows = value["doors"]?.array,
+              let states = MolibooDoorsWire.completeStates(rows: rows),
+              states[domain] == state
+        else {
+            MolibooDoorsCache.purgeForAccountChange()
+            throw APIError.invalidResponse
+        }
+        try await requireCurrent(binding)
+        MolibooDoorsCache.replaceAll(states)
+        return states
     }
 
-    private static func parse(_ rows: [JSONValue]) -> [MolibooDoorDomain: MolibooDoorState] {
-        Dictionary(uniqueKeysWithValues: rows.compactMap { row in
-            guard let d = row["domain"]?.string.flatMap(MolibooDoorDomain.init(rawValue:)),
-                  let s = row["state"]?.string.flatMap(MolibooDoorState.init(rawValue:))
-            else { return nil }
-            return (d, s)
-        })
+    /// The audited policy ask. Every requested domain is answered:
+    /// denied wherever the response was missing, conflicting or
+    /// inconsistent, with that domain's cached state evicted. A
+    /// missing route or an unreadable envelope closes the requested
+    /// domains before throwing, so a caller's cache fallback cannot
+    /// reopen them; a plain network failure leaves the last
+    /// confirmed states to fall back to.
+    func evaluate(
+        purpose: MolibooDoorPurpose, domains: [MolibooDoorDomain]
+    ) async throws -> [MolibooDoorDomain: MolibooDoorAccess] {
+        let binding = try await requireBinding()
+        let value: JSONValue
+        do {
+            value = try await client.authenticatedJSON(
+                "POST", path: "/v1/me/moliboo/doors/evaluate",
+                body: .object([
+                    "purpose": .string(purpose.rawValue),
+                    "domains": .array(domains.map { .string($0.rawValue) }),
+                ]),
+                expectedAccount: binding)
+        } catch APIError.routeNotFound {
+            MolibooDoorsCache.apply([:], evicting: Set(domains))
+            throw APIError.routeNotFound
+        }
+        guard value["purpose"]?.string == purpose.rawValue,
+              let rows = value["decisions"]?.array
+        else {
+            MolibooDoorsCache.apply([:], evicting: Set(domains))
+            throw APIError.invalidResponse
+        }
+        let evaluation = MolibooDoorsWire.evaluation(rows: rows, purpose: purpose, requested: domains)
+        try await requireCurrent(binding)
+        MolibooDoorsCache.apply(evaluation.confirmedStates, evicting: evaluation.untrusted)
+        return evaluation.access
+    }
+
+    /// Doors are one account's policy. Binding every request -- and
+    /// re-checking before the cache write -- means an answer asked
+    /// for under one account can never be cached for the next one
+    /// because it landed after a switch.
+    private func requireBinding() async throws -> GreenfieldClient.AccountBinding {
+        guard let binding = await client.currentAccountBinding() else {
+            throw APIError.unauthenticated
+        }
+        return binding
+    }
+
+    private func requireCurrent(_ binding: GreenfieldClient.AccountBinding) async throws {
+        guard await client.isCurrent(binding) else { throw APIError.accountChanged }
     }
 }
 
 // MARK: - Settings rows
 
-/// Doors in Settings -> Moliboo. Honest states: loading, the real server
-/// rows, or a plain failure with retry -- never a local toggle that
-/// pretends the server agreed.
+/// Doors in Settings -> Moliboo. Honest states only: loading, the
+/// complete list the server confirmed, "not available on this server
+/// yet" while the routes are undeployed, or a plain failure with
+/// retry. There is no local state to toggle and no default row: if
+/// the server has not answered, there is nothing to show but that.
 struct MolibooDoorsSettingsSection: View {
     @Environment(AppEnvironment.self) private var app
-    @State private var states: [MolibooDoorDomain: MolibooDoorState]?
-    @State private var failed = false
+
+    private enum Phase: Equatable {
+        case loading
+        case unavailable
+        case failed
+        case loaded([MolibooDoorDomain: MolibooDoorState])
+    }
+
+    @State private var phase: Phase = .loading
     @State private var saving: MolibooDoorDomain?
+    @State private var saveFailed = false
 
     var body: some View {
         SettingsGroup(
@@ -168,27 +407,44 @@ struct MolibooDoorsSettingsSection: View {
             subtitle: "What your Moliboo may bring up. Ask first means only when you raise it; never mention keeps it out of greetings and conversation. Your own memory centre and export always show everything."
         ) {
             SettingsToggleCard {
-                if let states {
-                    ForEach(Array(MolibooDoorDomain.allCases.enumerated()), id: \.element) { index, domain in
-                        if index > 0 { SettingsDivider() }
-                        row(domain, state: states[domain] ?? .open)
+                switch phase {
+                case .loaded(let states):
+                    ForEach(MolibooDoorDomain.allCases, id: \.self) { domain in
+                        if domain != MolibooDoorDomain.allCases.first { SettingsDivider() }
+                        // completeStates guarantees every domain; a gap
+                        // here would render nothing, never a guessed row.
+                        if let state = states[domain] {
+                            row(domain, state: state)
+                        }
                     }
-                } else if failed {
-                    HStack {
-                        Text("Doors could not be loaded.")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Retry") { Task { await load() } }
-                            .font(.subheadline.weight(.semibold))
+                    if saveFailed {
+                        SettingsDivider()
+                        Text("That change was not saved. The doors above are the last ones the server confirmed.")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .frame(minHeight: 52)
                     }
-                    .frame(minHeight: 52)
-                } else {
+                case .unavailable:
+                    message(
+                        "Doors are not available on this server yet. Until they are, goals, care and personal memory stay closed to your Moliboo.")
+                case .failed:
+                    message("Doors could not be loaded, so they stay closed.")
+                case .loading:
                     HStack { ProgressView(); Text("Loading doors…").font(.subheadline).foregroundStyle(.secondary) }
                         .frame(minHeight: 52)
                 }
             }
         }
         .task { await load() }
+    }
+
+    private func message(_ text: String) -> some View {
+        HStack(spacing: 12) {
+            Text(text).font(.subheadline).foregroundStyle(.secondary)
+            Spacer()
+            Button("Retry") { Task { await load() } }
+                .font(.subheadline.weight(.semibold))
+        }
+        .frame(minHeight: 52)
     }
 
     private func row(_ domain: MolibooDoorDomain, state: MolibooDoorState) -> some View {
@@ -214,20 +470,33 @@ struct MolibooDoorsSettingsSection: View {
     }
 
     private func load() async {
-        failed = false
-        do { states = try await MolibooDoorsAPI(client: app.client).doors() }
-        catch { failed = true }
+        phase = .loading
+        saveFailed = false
+        do {
+            phase = .loaded(try await MolibooDoorsAPI(client: app.client).doors())
+        } catch APIError.routeNotFound {
+            phase = .unavailable
+        } catch {
+            phase = .failed
+        }
     }
 
     private func save(_ domain: MolibooDoorDomain, _ state: MolibooDoorState) async {
         saving = domain
+        saveFailed = false
         defer { saving = nil }
         do {
-            try await MolibooDoorsAPI(client: app.client).set(domain, to: state)
-            states?[domain] = state
+            // The rows become exactly what the server answered with.
+            phase = .loaded(try await MolibooDoorsAPI(client: app.client).set(domain, to: state))
+        } catch APIError.routeNotFound {
+            phase = .unavailable
+        } catch APIError.invalidResponse {
+            // The answer could not be trusted and the cache was
+            // cleared with it; showing the old rows would be a lie.
+            phase = .failed
         } catch {
             // The server did not agree, so the row does not move.
-            failed = states == nil
+            saveFailed = true
         }
     }
 }

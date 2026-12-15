@@ -11,10 +11,13 @@ const load = p => JSON.parse(readFileSync(new URL(p, import.meta.url)))
 const grounded = load('../examples/grounded-blob.rig.json')
 const wisp = load('../examples/wisp-drop.rig.json')
 const golden = load('./golden-frames.json')
+const floating = load('../examples/floating-blob.rig.json')
+const sprite = load('../examples/sprite-winged.rig.json')
+const cub = load('../examples/cub.rig.json')
 const clone = o => structuredClone(o)
 
 test('both example rigs validate, with the incomplete face set said plainly', () => {
-  for (const rig of [grounded, wisp]) {
+  for (const rig of [grounded, wisp, floating, sprite, cub]) {
     const r = validateRig(rig)
     assert.deepEqual(r.errors, [])
     assert.match(r.warnings[0].message, /face set incomplete/)
@@ -345,5 +348,19 @@ test('prototype keys are refused with paths, never a throw or an inherited membe
     assert.ok(Number.isFinite(world[id].x) && Number.isFinite(world[id].y), `${id} world is numbers`)
     const stepped = stepSprings(rig, {}, 1 / 60, JSON.parse(`{"${id}": 2}`))
     assert.ok(Number.isFinite(stepped.offsets[id]) && stepped.offsets[id] !== 0, `${id} spring steps`)
+  }
+})
+
+test('A3: every DNA body has a real family rig, and bodies stay themselves', () => {
+  const byFamily = Object.fromEntries([floating, wisp, sprite, cub].map(r => [r.family, r]))
+  for (const body of ['puff', 'sprite', 'orb', 'wisp', 'cub']) {
+    assert.ok(byFamily[familyForDNA({body}).family], body)
+  }
+  assert.equal(floating.bones.some(b => b.id.startsWith('foot')), false)
+  assert.ok(sprite.bones.some(b => b.id === 'wingL') && !sprite.clips.some(c => c.id === 'run'))
+  assert.ok(['earL', 'earR', 'tail', 'footL'].every(id => cub.bones.some(b => b.id === id)))
+  for (const rig of [floating, wisp, sprite, cub]) {
+    assert.equal(rig.expressions.includes('sad'), false, rig.id)
+    assert.ok(evaluateRig(rig, {playing: [{clip: 'idle', time: 0.5}]}).world.body, rig.id)
   }
 })

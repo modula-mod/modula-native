@@ -31,9 +31,6 @@ struct HomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.modulaHeroScope) private var heroScope
     @Environment(\.colorScheme) private var colorScheme
-    /// Ambient colour: the post most on screen tints the page background.
-    /// Isolated in its own observable so ambient changes never re-run this (large) body mid-scroll.
-    @State private var ambient = HomeAmbientModel()
     /// Round 42: read once per screen life, so the divider doesn't jump while you scroll.
     @State private var lastVisitCutoff: Date? = HomeLastVisit.previous()
     /// Comments pulled down collapse into this floating bubble; tap it to reopen.
@@ -55,9 +52,7 @@ struct HomeView: View {
     /// Header bottom edge in global space: the scroll view's top + its top safe-area inset (the
     /// nav bar with search/bell/chat). Passed to post cards so their action rail stays below it.
     @State private var topChromeBottom: CGFloat = 0
-    /// The equipped Moliboo's kind (same UserDefaults key the Home companion
-    /// reads). Nil when the mascot is off or the value is unknown.
-    @AppStorage(ModulaMascotSettings.kindKey) private var mascotKindRaw = ModulaMascotKind.pip.rawValue
+    private var residentCenter: MolibooResidentCenter { .shared }
 
     /// The social timeline behind this feed, if it is one of the three Home
     /// modes. Nil for server feeds (Video, Discover, …), whose items come
@@ -183,8 +178,11 @@ struct HomeView: View {
             }
         }
         .overlay(alignment: .bottom) {
+            // Companion rests with the hero only: once the feed is what
+            // fills the screen it steps away, so it can never cover a
+            // post action (2026-12-13 video: bookmark under the Moliboo).
             if visibleSections.contains(.moliboo) {
-                HomeMascotCompanion(hidden: commentsPost != nil || editingHome)
+                HomeMascotCompanion(hidden: commentsPost != nil || editingHome || feedSwitcherCollapsed)
                     .padding(.horizontal, 8)
                     .frame(height: 260)
                     .frame(maxHeight: .infinity, alignment: .bottom)
@@ -214,7 +212,7 @@ struct HomeView: View {
             guard failed || app.home.isOfflineHint else { return }
             Task { await refreshCurrentFeed() }
         }
-        .background { HomeAmbientLayer(model: ambient, update: updateAmbient) }
+        // Clean canvas (2026-12-14): no ambient colour wash behind the feed.
         .modulaCanvas()
         // No .modulaSoftScrollEdge() here: the ScrollView above already applies it, and a
         // second application on the whole page re-anchors the bottom fade away from the
@@ -545,6 +543,7 @@ struct HomeView: View {
         TimelineView(.everyMinute) { context in
             greetingHeroContent(now: context.date)
         }
+        .task { await MolibooResidentCenter.shared.load(client: app.client, accountID: app.auth.account?.accountId) }
     }
 
     private func greetingHeroContent(now: Date) -> some View {
@@ -554,9 +553,8 @@ struct HomeView: View {
         )
         let hour = Calendar.current.component(.hour, from: now)
         let scene = (hour >= 20 || hour < 6) ? "SceneMoonLake" : "SceneMountainLake"
-        let kind = ModulaMascotKind(rawValue: mascotKindRaw)
         let streak = MascotProgressStore.shared.streak
-        let dayMood = MolibooDayMood.resolve(now: now, kind: kind, streak: streak)
+        let dayMood = MolibooDayMood.resolve(now: now, resident: residentCenter.state.companion, streak: streak)
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .center) {
@@ -1017,13 +1015,14 @@ struct HomeView: View {
                         HomeLastVisitDivider(since: lastVisitCutoff)
                     }
                     let resolved = app.posts.resolved(post)
+                    let ownership = app.postOwnership(for: resolved)
                     // Speed: the card's body only re-runs when this row's inputs change (post state,
-                    // ownership, mode) — not on every unrelated feed body pass (ambient, chips, pills).
-                    ModulaEquatableRow(key: HomeFeedRowKey(post: resolved, mode: mode, ownID: app.auth.account?.accountId)) {
+                    // ownership, mode) — not on every unrelated feed body pass (chips, pills).
+                    ModulaEquatableRow(key: HomeFeedRowKey(post: resolved, mode: mode, ownID: app.auth.account?.accountId, ownership: ownership)) {
                         PostCard(
                             post: resolved,
                             showsActionRail: ModulaPostMapper.map(resolved).isMediaFirst,
-                            isOwnPost: resolved.author?.id == app.auth.account?.accountId,
+                            ownership: ownership,
                             onOpenPost: { openPost(resolved) },
                             onOpenAuthor: { openAuthor(resolved) },
                             onLike: {
@@ -1077,10 +1076,8 @@ struct HomeView: View {
                         }
                     ))
                     .padding(.horizontal, ModulaLayout.postBleedGutter)
-                    .modulaScrollReveal()
-                    .onScrollVisibilityChange(threshold: 0.55) { visible in
-                        if visible, ambient.postID != resolved.id { ambient.postID = resolved.id }
-                    }
+                    // Frameless rows sit still: no scroll-reveal scale or fade
+                    // bending the hairlines, and no per-row visibility work.
                     .onAppear {
                         ModulaPerf.mark("firstFeedRow")
                         prefetchAhead(from: rowIndex[post.id], in: visiblePosts)
@@ -1455,25 +1452,6 @@ struct HomeView: View {
         }
     }
 
-    // MARK: Ambient colour
-
-    private func updateAmbient() async {
-        // Ambient colour comes from the social feed's posts; a server feed
-        // has no ambient post on screen.
-        guard !isServerFeed, !ModulaEffectGate.reduceMotion(reduceMotion), let id = ambient.postID,
-              let post = app.home.visiblePosts(for: mode).first(where: { $0.id == id }) else { return }
-        // Debounce flings: only settle on posts that stay on screen.
-        try? await Task.sleep(for: .milliseconds(220))
-        guard !Task.isCancelled else { return }
-        let media = app.posts.resolved(post).media.first
-        guard let media, let url = media.thumbnailURL ?? media.previewURL ?? (media.isVideo ? nil : media.url) else {
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.9)) { ambient.color = nil }
-            return
-        }
-        let colour = await ModulaImageTint.tint(for: url, cacheKey: "ambient:\(url.path)", client: app.client)
-        guard !Task.isCancelled else { return }
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.9)) { ambient.color = colour }
-    }
 
     private func openPost(_ post: SocialPost) {
         app.postActions.ingest(post)
@@ -1520,9 +1498,7 @@ struct HomeView: View {
             app.navigation.presented = .collectionPicker(postID: post.id)
             HapticEngine.shared.play(.contextOpen)
         case "copy-link":
-            UIPasteboard.general.string = post.shareURL.absoluteString
-            HapticEngine.shared.play(.lightImpact)
-            app.navigation.flash("Link copied", symbol: "link")
+            PostSharing.copyLink(post, app: app)
         case "share":
             app.navigation.presented = .universalShare(.post(
                 id: post.id,
@@ -1589,22 +1565,37 @@ extension HomeView {
             if let url = next.author?.avatarURL {
                 ModulaImagePrefetcher.prefetch(url: url, cacheKey: "avatar:\(url.path)", maximumPixelSize: 160, client: app.client)
             }
-            for media in next.media.prefix(2) {
-                let attachment = ModulaPostMapper.attachment(media)
+            // The card's actual media set and clearance, through the
+            // card's own seams (review 6339124461): planning a lone
+            // clearance-free item prefetched originals under a key the
+            // carousel never asked for. Original-tier cards are not
+            // prefetched at all; they load on screen.
+            let canonical = ModulaPostMapper.map(next)
+            let pages = ImmersivePostCard.mediaPages(canonical)
+            guard !pages.isEmpty else { continue }
+            // The frameless row overlays no chrome, so its clearance
+            // is zero, and its media column is the avatar-offset
+            // width -- the exact plan the card will draw.
+            let clearance = PostMediaChromeClearance.zero
+            for (index, attachment) in pages.prefix(2).enumerated() {
                 // Round 12: video posters too, so a video card scrolls in with its
-                // frame instead of a grey placeholder. 800 px is the size the
-                // player actually asks for (ModulaVideoPlayer); prefetching at
-                // 1,600 decoded four times the pixels into the shared cache.
+                // frame instead of a grey placeholder, from the 1,280 px
+                // preview the post player actually asks for.
                 if attachment.kind == .video {
-                    ModulaImagePrefetcher.prefetch(url: attachment.bestPreviewURL, cacheKey: "media:\(attachment.id):poster",
-                                                   maximumPixelSize: 800, client: app.client)
+                    ModulaImagePrefetcher.prefetch(url: attachment.previewURL ?? attachment.thumbnailURL, cacheKey: "media:\(attachment.id):poster-v2",
+                                                   maximumPixelSize: 1_280, client: app.client)
                     continue
                 }
-                guard attachment.kind == .image else { continue }
+                guard attachment.kind == .image,
+                      let request = PostMediaAspectPolicy.prefetchImageRequest(
+                        attachments: pages, index: index,
+                        containerWidth: FramelessFeedPostPolicy.mediaWidth(rowWidth: UIScreen.main.bounds.width),
+                        clearance: clearance, scale: UIScreen.main.scale)
+                else { continue }
                 ModulaImagePrefetcher.prefetch(
-                    url: attachment.bestPreviewURL ?? attachment.playableURL,
-                    cacheKey: "attachment:\(attachment.id):feed-image",
-                    maximumPixelSize: ModulaFeedImage.maxPixels,
+                    url: request.url,
+                    cacheKey: request.cacheKey,
+                    maximumPixelSize: request.maximumPixelSize,
                     client: app.client
                 )
             }
@@ -1648,17 +1639,12 @@ struct PostSwipeActions: ViewModifier {
     /// every terminal path so the next pan can post again.
     @State private var takeoverNotified = false
     private var threshold: CGFloat { PostGestureThresholds.swipeCommitDistance }
-    /// Share/save pan is live only when settings allow it and no reaction picker is up.
-    private var swipeArmed: Bool { enabled && allowed && !reactionPickerPresented }
-
-    /// Horizontal dominance, mirroring `PostSwipePan.Coordinator`
-    /// `gestureRecognizerShouldBegin` (velocity ratio 2): a drag only counts as a
-    /// swipe when its horizontal translation is at least twice its vertical one.
-    /// A diagonal scroll (near 45 degrees) never satisfies this, so it can neither
-    /// slide the card nor commit a save/share.
-    private func isHorizontalDominant(_ translation: CGPoint) -> Bool {
-        abs(translation.x) > abs(translation.y) * 2
-    }
+    /// The recognizer stays live while a reaction picker is up: disabling
+    /// it then meant the takeover close below could never fire, so a
+    /// latched picker also latched the swipe (2026-12-13 P0). The axis
+    /// decision is the recognizer's, taken once from translation --
+    /// no second dominance test here can dead-end a won swipe.
+    private var swipeArmed: Bool { enabled && allowed }
 
     /// Tell the card to close the reaction picker (H-S1). Posted at most once per
     /// pan: the card owns `showsReactions` and this modifier cannot close it
@@ -1738,13 +1724,6 @@ struct PostSwipeActions: ViewModifier {
             }
             return
         }
-        // Diagonal drift while scrolling must not slide the card or arm a commit:
-        // only horizontal-dominant movement drives the swipe (H-S2 guard).
-        guard isHorizontalDominant(translation) else {
-            if offset != 0 { offset = 0 }
-            if armed { armed = false }
-            return
-        }
         let dx = translation.x
         offset = abs(dx) > threshold ? (dx > 0 ? 1 : -1) * (threshold + (abs(dx) - threshold) * 0.3) : dx
         let now = abs(dx) > threshold
@@ -1768,11 +1747,9 @@ struct PostSwipeActions: ViewModifier {
         }
         takeoverNotified = false
         let dx = translation.x
-        // Commit only when the whole drag was horizontal-dominant (H-S2 guard):
-        // a diagonal scroll that drifted past the commit distance must not save
-        // or share. Cancelled/failed pans arrive as zero translation and never commit.
-        let commit = isHorizontalDominant(translation)
-            && (abs(dx) > threshold || (abs(dx) > 50 && abs(velocity.x) > 1000))
+        // Only a finger the recognizer already decided was horizontal
+        // reaches here; cancelled swipes arrive as zero and never commit.
+        let commit = PostGestureArbitration.commits(translationX: dx, velocityX: velocity.x, threshold: threshold)
         if commit {
             if dx < 0 { onShare() } else { onSave() }
         }
@@ -1796,6 +1773,22 @@ struct PostSwipeActions: ViewModifier {
     }
 }
 
+/// The post swipe, rebuilt on the 2026-12-13 P0 rules (see
+/// PostGestureArbitration). Not a UIPanGestureRecognizer: a pan in a
+/// scroll view's subtree must either fight the scroll pan or wait for
+/// it to fail, and the old failure requirement misclassified the
+/// vertical feed as a horizontal gallery, so the swipe never began.
+/// This is a zero-duration UIKit long-press that recognizes alongside
+/// everything, decides its axis once from translation, and then:
+///
+/// - vertical or diagonal: it does nothing at all, for the whole
+///   finger, so the feed scrolls exactly as if the card were plain;
+/// - horizontal, away from both shell edges, not starting inside a
+///   real horizontal gallery (PDF pages, media carousels): it drives
+///   the card and holds the enclosing scroll view still for the rest
+///   of that one finger, re-enabling it on every terminal path --
+///   end, cancel, failure and the recognizer being disabled -- so
+///   scrolling can never latch off.
 struct PostSwipePan: UIGestureRecognizerRepresentable {
     var isEnabled: Bool = true
     var onChange: (CGPoint) -> Void
@@ -1803,64 +1796,130 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
 
-    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
-        let pan = UIPanGestureRecognizer()
-        pan.delegate = context.coordinator
-        pan.maximumNumberOfTouches = 1
-        pan.isEnabled = isEnabled
-        return pan
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let recognizer = UILongPressGestureRecognizer()
+        recognizer.minimumPressDuration = 0
+        recognizer.allowableMovement = .greatestFiniteMagnitude
+        recognizer.cancelsTouchesInView = false
+        recognizer.delegate = context.coordinator
+        recognizer.isEnabled = isEnabled
+        return recognizer
     }
 
-    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
-        context.coordinator.isEnabled = isEnabled
+    func updateUIGestureRecognizer(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        if !isEnabled { context.coordinator.unlockScroll() }
         recognizer.isEnabled = isEnabled
     }
 
-    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
-        // Full translation, not just .x: the commit decision needs vertical
-        // movement too, so a diagonal scroll cannot commit a save/share (H-S2).
-        let translation = recognizer.translation(in: recognizer.view)
+    func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        let coordinator = context.coordinator
+        let location = recognizer.location(in: recognizer.view?.window)
         switch recognizer.state {
-        case .changed: onChange(translation)
-        case .ended: onEnd(translation, recognizer.velocity(in: recognizer.view))
-        case .cancelled, .failed: onEnd(.zero, .zero)
-        default: break
+        case .began:
+            coordinator.begin(at: location, in: recognizer.view)
+        case .changed:
+            if let translation = coordinator.track(location, in: recognizer.view) {
+                onChange(translation)
+            }
+        case .ended:
+            let result = coordinator.finish(at: location)
+            if let result { onEnd(result.translation, result.velocity) }
+        case .cancelled, .failed:
+            // A cancelled swipe never commits, and the scroll view it
+            // was holding is always handed back.
+            if coordinator.finish(at: location) != nil { onEnd(.zero, .zero) }
+        default:
+            break
         }
     }
 
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        var isEnabled = true
+        private var start: CGPoint?
+        private var axis: PostGestureArbitration.Axis = .undecided
+        private var rejected = false
+        private var lastLocation: CGPoint?
+        private var lastTime: TimeInterval = 0
+        private var velocity: CGPoint = .zero
+        /// The scroll view this finger is holding still, only ever one
+        /// that was enabled when the swipe won its axis.
+        private weak var lockedScroll: UIScrollView?
 
-        func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-            guard isEnabled else { return false }
-            guard let pan = gesture as? UIPanGestureRecognizer, let window = pan.view?.window else { return false }
-            let start = pan.location(in: window).x
-            // Leave both edges to system back-swipe and the Edge Picker.
-            if start < PostGestureThresholds.swipeLeadingExclusion
-                || start > window.bounds.width - PostGestureThresholds.swipeTrailingExclusion {
-                return false
-            }
-            let v = pan.velocity(in: pan.view)
-            return abs(v.x) > abs(v.y) * 2
+        func begin(at location: CGPoint, in view: UIView?) {
+            unlockScroll()
+            start = location
+            axis = .undecided
+            velocity = .zero
+            lastLocation = location
+            lastTime = Date().timeIntervalSinceReferenceDate
+            let width = view?.window?.bounds.width ?? 0
+            rejected = width <= 0
+                || PostGestureArbitration.startIsExcluded(x: location.x, windowWidth: width)
+                || Self.startsInHorizontalGallery(location, under: view)
         }
 
-        /// PDF page sliding and media carousels own horizontal pans; this waits for them to fail.
-        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer) -> Bool {
-            if let scroll = other.view as? UIScrollView, other == scroll.panGestureRecognizer {
-                return scroll.contentSize.width > scroll.bounds.width + 1
+        /// The card's translation while this finger is a horizontal
+        /// swipe, nil while undecided, rejected, or scrolling's.
+        func track(_ location: CGPoint, in view: UIView?) -> CGPoint? {
+            guard !rejected, let start else { return nil }
+            let now = Date().timeIntervalSinceReferenceDate
+            if let lastLocation, now - lastTime > 0.001 {
+                velocity = CGPoint(x: (location.x - lastLocation.x) / (now - lastTime),
+                                   y: (location.y - lastLocation.y) / (now - lastTime))
             }
-            return false
+            lastLocation = location
+            lastTime = now
+            let translation = CGSize(width: location.x - start.x, height: location.y - start.y)
+            axis = PostGestureArbitration.axis(translation: translation, current: axis)
+            guard axis == .horizontal else { return nil }
+            if lockedScroll == nil, let scroll = Self.enclosingScrollView(of: view), scroll.isScrollEnabled {
+                scroll.isScrollEnabled = false
+                lockedScroll = scroll
+            }
+            return CGPoint(x: translation.width, y: translation.height)
         }
 
-        /// Let the feed's vertical ScrollView pan recognize alongside this pan:
-        /// without it the ScrollView claims every drag first and this pan is
-        /// forced to fail, so swipe-to-save/share never fires. Simultaneous
-        /// recognition is safe because the swipe only acts on horizontal-dominant
-        /// movement (`isHorizontalDominant` in `changed`/`ended`): a vertical or
-        /// diagonal scroll leaves it idle and can never commit a save/share.
-        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-            if let scroll = other.view as? UIScrollView, other == scroll.panGestureRecognizer {
-                return true
+        func finish(at location: CGPoint) -> (translation: CGPoint, velocity: CGPoint)? {
+            defer {
+                unlockScroll()
+                start = nil
+                axis = .undecided
+                rejected = false
+                velocity = .zero
+            }
+            guard !rejected, axis == .horizontal, let start else { return nil }
+            return (CGPoint(x: location.x - start.x, y: location.y - start.y), velocity)
+        }
+
+        func unlockScroll() {
+            lockedScroll?.isScrollEnabled = true
+            lockedScroll = nil
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+        private static func enclosingScrollView(of view: UIView?) -> UIScrollView? {
+            var node = view?.superview
+            while let current = node {
+                if let scroll = current as? UIScrollView { return scroll }
+                node = current.superview
+            }
+            return nil
+        }
+
+        /// PDF pages and media carousels own the horizontal fingers
+        /// that start inside them. Only a scroll view that truly
+        /// scrolls sideways counts -- never the vertical feed.
+        private static func startsInHorizontalGallery(_ location: CGPoint, under view: UIView?) -> Bool {
+            guard let view else { return false }
+            for subview in view.subviews where !subview.isHidden && subview.alpha > 0.01 {
+                if let scroll = subview as? UIScrollView,
+                   PostGestureArbitration.isHorizontalScroll(contentSize: scroll.contentSize,
+                                                             boundsSize: scroll.bounds.size),
+                   scroll.bounds.contains(scroll.convert(location, from: nil)) {
+                    return true
+                }
+                if startsInHorizontalGallery(location, under: subview) { return true }
             }
             return false
         }
@@ -1918,42 +1977,6 @@ struct CommentsFloatingBubble: View {
         .accessibilityHint("Reopens the comments you were reading")
         .accessibilityAction(named: "Dismiss", onClose)
         .accessibilityIdentifier("home.comments.bubble")
-    }
-}
-
-/// Ambient tint state, observed only by `HomeAmbientLayer`.
-@MainActor @Observable
-final class HomeAmbientModel {
-    var postID: SocialPostID?
-    var color: Color?
-}
-
-/// Soft wash of the on-screen post's dominant colour. Sampled from a tiny thumbnail
-/// through the shared image pipeline and cached (`ModulaImageTint`). Off with Reduce Motion.
-private struct HomeAmbientLayer: View {
-    let model: HomeAmbientModel
-    let update: () async -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        ZStack {
-            if let color = model.color, !ModulaEffectGate.reduceMotion(reduceMotion) {
-                Rectangle()
-                    .fill(color.opacity(colorScheme == .dark ? 0.26 : 0.16))
-                    .mask(
-                        LinearGradient(
-                            stops: [.init(color: .black, location: 0), .init(color: .black.opacity(0.45), location: 0.45), .init(color: .clear, location: 1)],
-                            startPoint: .top, endPoint: .bottom
-                        )
-                    )
-                    .ignoresSafeArea()
-                    .transition(.opacity)
-            }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-        .task(id: model.postID) { await update() }
     }
 }
 
@@ -3246,6 +3269,10 @@ struct HomeFeedRowKey: Equatable, Sendable {
     let post: SocialPost
     let mode: HomeMode
     let ownID: String?
+    /// In the key on purpose: when the owned/pages lists land (or
+    /// the acting context moves) a managed row must re-run and lose
+    /// the stranger menu it was first drawn with.
+    let ownership: PostOwnership
 }
 
 
@@ -3260,7 +3287,6 @@ struct HomeBriefingCard: View {
     @AppStorage("home.briefing.expanded") private var expanded = false
     @AppStorage("board.habit.v1") private var habitRaw = ""
     @AppStorage("board.water.v1") private var waterRaw = ""
-    @AppStorage(ModulaMascotSettings.kindKey) private var kindRaw = ModulaMascotKind.pip.rawValue
 
     private struct Item: Identifiable { let id: String; let symbol: String; let text: String; var action: (() -> Void)? = nil }
 
@@ -3301,13 +3327,14 @@ struct HomeBriefingCard: View {
             }.first ?? 0
             out.append(Item(id: "water", symbol: "drop", text: n >= goal ? "Water goal met (\(n))" : "\(n) of \(goal) glasses of water"))
         }
-        // Moliboo check-in.
-        let name = MolibooRegistry.descriptor(for: kindRaw)?.displayName ?? "Moliboo"
-        let life = MolibooCareStore.shared.life(for: kindRaw)
-        let streak = life.currentStreak(at: now)
-        out.append(Item(id: "moliboo", symbol: life.checkedIn(on: now) ? "flame.fill" : "flame",
-                        text: life.checkedIn(on: now) ? "Checked in with \(name) · \(streak)-day streak" : (streak > 0 ? "Check in with \(name) to keep your \(streak)-day streak" : "Say hi to \(name) today"),
-                        action: { app.navigation.push(.settings(.moliboo)) }))
+        // Resident check-in only: unresolved adds no invented row.
+        if let resident = MolibooResidentCenter.shared.state.companion {
+            let life = MolibooCareStore.shared.life(for: resident.registryID)
+            let streak = life.currentStreak(at: now)
+            out.append(Item(id: "moliboo", symbol: life.checkedIn(on: now) ? "flame.fill" : "flame",
+                            text: life.checkedIn(on: now) ? "Checked in with \(resident.displayName) · \(streak)-day streak" : (streak > 0 ? "Check in with \(resident.displayName) to keep your \(streak)-day streak" : "Say hi to \(resident.displayName) today"),
+                            action: { app.navigation.push(.settings(.moliboo)) }))
+        }
         return out
     }
 
@@ -3410,14 +3437,16 @@ struct MolibooDayMood {
     }
 
     @MainActor
-    static func resolve(now: Date, kind: ModulaMascotKind?, streak: Int, calendar: Calendar = .current) -> MolibooDayMood {
+    static func resolve(now: Date, resident: MolibooGenesisCompanion?, streak: Int, calendar: Calendar = .current) -> MolibooDayMood {
         let hour = calendar.component(.hour, from: now)
-        guard let kind else {
-            return MolibooDayMood(tone: .calm, line: HomeMolibooGreeting.mood(hour: hour, streak: streak), emotion: .calm)
+        guard let resident else {
+            // No resident claim at all — a plain day line, no sleepy Moliboo.
+            let line = (5..<12).contains(hour) ? "Fresh start. What will you build today?" : (12..<17).contains(hour) ? "Build. Create. Explore." : (17..<21).contains(hour) ? "Golden hour. Catch up with your people." : "Winding down."
+            return MolibooDayMood(tone: .calm, line: line, emotion: .calm)
         }
-        let name = kind.name
-        let care = MolibooCareStore.shared.state(for: kind.rawValue)
-        let life = MolibooCareStore.shared.life(for: kind.rawValue)
+        let name = resident.displayName
+        let care = MolibooCareStore.shared.state(for: resident.registryID)
+        let life = MolibooCareStore.shared.life(for: resident.registryID)
         if care.asleep {
             return MolibooDayMood(tone: .sleepy, line: "Zzz…", emotion: .sleepy)
         }
@@ -3469,14 +3498,14 @@ struct MolibooBriefing {
     var missedCount: Int { unreadChats + unreadAlerts + unseenStories }
 
     @MainActor
-    static func snapshot(app: AppEnvironment, kind: ModulaMascotKind?, now: Date = Date()) -> MolibooBriefing {
+    static func snapshot(app: AppEnvironment, resident: MolibooGenesisCompanion?, now: Date = Date()) -> MolibooBriefing {
         let chats = app.messaging.accountUnreadCount ?? 0
         let alerts = app.activity.state(for: .all).unreadCount ?? 0
         let stories = app.stories.trayGroups.reduce(0) { $0 + ((!$1.isOwn && $1.hasStories && $1.ring == .unseen) ? 1 : 0) }
         var careEmotion: MolibooEmotion = .calm
         var needsCare = false
-        if let kind {
-            let care = MolibooCareStore.shared.state(for: kind.rawValue)
+        if let resident {
+            let care = MolibooCareStore.shared.state(for: resident.registryID)
             careEmotion = care.emotion
             needsCare = care.emotion == .sad || care.emotion == .tired
         }
@@ -3490,13 +3519,13 @@ struct MolibooBriefing {
 
     /// One composed line, or nil when there is nothing real to report (the mood
     /// line already covers the quiet case, so the hero stays uncluttered).
-    static func line(for briefing: MolibooBriefing, kind: ModulaMascotKind?) -> String? {
+    static func line(for briefing: MolibooBriefing, resident: MolibooGenesisCompanion?) -> String? {
         var missed: [String] = []
         if briefing.unreadChats > 0 { missed.append("\(briefing.unreadChats) chat\(briefing.unreadChats == 1 ? "" : "s")") }
         if briefing.unreadAlerts > 0 { missed.append("\(briefing.unreadAlerts) alert\(briefing.unreadAlerts == 1 ? "" : "s")") }
         if briefing.unseenStories > 0 { missed.append("\(briefing.unseenStories) new stor\(briefing.unseenStories == 1 ? "y" : "ies")") }
         let missedText = missed.isEmpty ? nil : "\(missed.joined(separator: " and ")) waiting."
-        let name = kind?.name
+        let name = resident?.displayName
         let focus: String?
         if briefing.careNeedsAttention, let name {
             focus = "\(name) could use a little care today."
@@ -3534,25 +3563,26 @@ enum MolibooSaysFlags {
 
 struct MolibooSaysCard: View {
     @Environment(AppEnvironment.self) private var app
-    @AppStorage(ModulaMascotSettings.kindKey) private var mascotKindRaw = ModulaMascotKind.pip.rawValue
 
     var body: some View {
-        let kind = ModulaMascotKind(rawValue: mascotKindRaw)
+        let residentState = MolibooResidentCenter.shared.state
+        let resident = residentState.companion
         let now = Date()
-        let dayMood = MolibooDayMood.resolve(now: now, kind: kind, streak: MascotProgressStore.shared.streak)
-        let note = MolibooSaysNote.today(kind: kind, dayMood: dayMood, now: now)
+        let dayMood = MolibooDayMood.resolve(now: now, resident: resident, streak: MascotProgressStore.shared.streak)
+        let note = resident.map { MolibooSaysNote.today(resident: $0, dayMood: dayMood, now: now) } ?? (residentState.unresolvedMessage ?? "")
         Button {
             HapticEngine.shared.play(.navigation)
             app.navigation.open(.settings(.moliboo))
         } label: {
             HStack(alignment: .top, spacing: 12) {
-                if let kind {
-                    ModulaMascotFigure(kind: kind, pose: .still(dayMood.mascotMood), size: 40)
-                        .accessibilityHidden(true)
+                if let dna = resident?.dna {
+                    MolibooGenesisDNAFigure(dna: dna, size: 52).accessibilityHidden(true)
+                } else {
+                    Image(systemName: "pawprint.fill").font(.title2).foregroundStyle(.secondary).accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text(kind.map { "\($0.name) says" } ?? "Your Moliboo says")
+                        Text(resident.map { "\($0.displayName) says" } ?? residentState.unresolvedTitle ?? "Your Moliboo")
                             .font(.headline)
                         Spacer()
                         Image(systemName: dayMood.emotion.symbol)
@@ -3570,6 +3600,7 @@ struct MolibooSaysCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("home.molibooSays")
+        .task { await MolibooResidentCenter.shared.load(client: app.client, accountID: app.auth.account?.accountId) }
     }
 }
 
@@ -3579,10 +3610,9 @@ enum MolibooSaysNote {
     /// day's mood first, then the latest care moment, then the streak and
     /// bond, then a small daily rotation of warm lines.
     @MainActor
-    static func today(kind: ModulaMascotKind?, dayMood: MolibooDayMood, now: Date = Date()) -> String {
-        guard let kind else { return "Your Moliboo is waiting to meet you." }
-        let care = MolibooCareStore.shared.state(for: kind.rawValue)
-        let life = MolibooCareStore.shared.life(for: kind.rawValue)
+    static func today(resident: MolibooGenesisCompanion, dayMood: MolibooDayMood, now: Date = Date()) -> String {
+        let care = MolibooCareStore.shared.state(for: resident.registryID)
+        let life = MolibooCareStore.shared.life(for: resident.registryID)
         let streak = MascotProgressStore.shared.streak
         // Never the hero's own line: the mood line is already on screen
         // a few cards up, and this card repeated it word for word
@@ -3591,19 +3621,19 @@ enum MolibooSaysNote {
         if let moment = life.moments.first {
             return moment.text
         }
-        if streak >= 3 { return "Day \(streak) together — \(kind.name) is proud of the streak." }
-        if care.bondLevel > 1 { return "\(kind.name) is growing with you — bond level \(care.bondLevel)." }
+        if streak >= 3 { return "Day \(streak) together — \(resident.displayName) is proud of the streak." }
+        if care.bondLevel > 1 { return "\(resident.displayName) is growing with you — bond level \(care.bondLevel)." }
         let lines = [
-            "\(kind.name) is here whenever you need a hand.",
+            "\(resident.displayName) is here whenever you need a hand.",
             "A quiet day is a good day for building something small.",
-            "\(kind.name) saved you a sunny spot for later.",
+            "\(resident.displayName) saved you a sunny spot for later.",
         ]
-        return lines[Self.dayIndex(for: now, kind: kind, count: lines.count)]
+        return lines[Self.dayIndex(for: now, resident: resident, count: lines.count)]
     }
 
     /// Stable day index: the same (day, Moliboo) always picks the same line.
-    private static func dayIndex(for now: Date, kind: ModulaMascotKind, count: Int) -> Int {
-        let key = Self.dayKey(now) + kind.rawValue
+    private static func dayIndex(for now: Date, resident: MolibooGenesisCompanion, count: Int) -> Int {
+        let key = Self.dayKey(now) + resident.registryID
         var hash = 0
         for scalar in key.unicodeScalars { hash = (hash &* 31) &+ Int(scalar.value) }
         return abs(hash) % max(count, 1)
@@ -3623,14 +3653,18 @@ private extension View {
     /// screen while shrinking.
     @ViewBuilder
     func modulaPinnedTopBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+        // One full-width backdrop on every OS (2026-12-13 video: the
+        // iOS 26 safeAreaBar had none, so the centred Following pill
+        // floated bare over post text passing underneath). The bar
+        // content is centred in a full-width strip; the shared edge
+        // blur holds through it and fades below.
+        let strip = bar()
+            .frame(maxWidth: .infinity)
+            .background { ModulaEdgeBlur(edge: .top, solid: 0.65).padding(.bottom, -ModulaEdgeBlur.restingFade) }
         if #available(iOS 26.0, *) {
-            let content = bar()
-            self.safeAreaBar(edge: .top, spacing: 0) { content }
+            self.safeAreaBar(edge: .top, spacing: 0) { strip }
         } else {
-            let content = bar()
-            self.safeAreaInset(edge: .top, spacing: 0) {
-                content.background { ModulaEdgeBlur(edge: .top, solid: 0.6).padding(.bottom, -ModulaEdgeBlur.restingFade) }
-            }
+            self.safeAreaInset(edge: .top, spacing: 0) { strip }
         }
     }
 }

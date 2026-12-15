@@ -95,7 +95,9 @@ final class FeedsPayloadDecoderTests: XCTestCase {
                     "rankedAt": .string("2026-12-02T20:50:16.180Z"),
                     "payload": .object([
                         "id": .string("topic-profile-os"), "label": .string("Profile OS"),
-                        "postCount": .number(1840)
+                        // Blank beats stale (2026-12-12): only a positive
+                        // computed score is evidence anything is trending.
+                        "postCount": .number(1840), "score": .number(18)
                     ])
                 ])
             ]),
@@ -106,6 +108,7 @@ final class FeedsPayloadDecoderTests: XCTestCase {
         ])
         let page = FeedsPayloadDecoder.feedPage(from: value)
         XCTAssertEqual(page.items.count, 2)
+        guard page.items.count == 2 else { return } // a drop must fail, not crash the suite
         XCTAssertEqual(page.nextCursor, "cursor-2")
         XCTAssertTrue(page.hasMore)
         XCTAssertEqual(page.feedId, "for-you")

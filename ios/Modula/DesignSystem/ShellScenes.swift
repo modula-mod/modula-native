@@ -1,5 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
 import UIKit
+#endif
 
 /// Display-size scene art. The multi-megabyte source files are not in the app.
 /// Greenfield has no catalogue route for these pictures, so they are not fetched.
@@ -45,11 +47,24 @@ enum ShellScene: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// The Moliboo home's original painted portrait art for the three
+    /// scenes a resident can choose (2026-12-13): centre clear for the
+    /// being, detail at the edges. Any other scene keeps its own art.
+    var molibooHomeAssetName: String {
+        switch self {
+        case .studio: "MolibooHomeStudio"
+        case .meadow: "MolibooHomeMeadow"
+        case .library: "MolibooHomeLibrary"
+        default: assetName
+        }
+    }
+
     /// Opaque landscapes offered as a profile cover. The banner and the cloud stay local headers.
     static var coverChoices: [ShellScene] {
         [.meadow, .studio, .mountainLake, .library, .moonLake, .unitLake, .sunrise]
     }
 
+    #if canImport(UIKit)
     /// JPEG for `POST /v1/attachments/uploads` and then `POST /v1/profiles/me/cover`.
     func coverJPEG() -> Data? {
         guard Self.coverChoices.contains(self),
@@ -58,6 +73,7 @@ enum ShellScene: String, CaseIterable, Identifiable, Sendable {
               !data.isEmpty else { return nil }
         return data
     }
+    #endif
 }
 
 struct ShellSceneImage: View {
@@ -70,6 +86,7 @@ struct ShellSceneImage: View {
     }
 }
 
+#if canImport(UIKit)
 /// Seven cover choices. One labelled grid, not a second settings tree (Hick’s law).
 struct ShellSceneCoverPicker: View {
     var onPick: (Data) -> Void
@@ -117,3 +134,4 @@ struct ShellSceneCoverPicker: View {
         .accessibilityIdentifier("profile.cover.scenes")
     }
 }
+#endif

@@ -146,7 +146,6 @@ struct DiscoverScreen: View {
             // nothing sits behind the header.
             ModulaEdgeBlur(
                 edge: .top,
-                tint: ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas,
                 extendsIntoSafeArea: false,
                 solid: 0.45,
                 reduceTransparency: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency

@@ -1,0 +1,34 @@
+{
+  "schema": "modula.theme.1",
+  "id": "digital.modula.themes.ember",
+  "version": "1.0.0",
+  "themeAPI": 1,
+  "name": {
+    "en-GB": "Ember",
+    "ro": "Jăratec"
+  },
+  "summary": {
+    "en-GB": "Warm clay light and a banked fire at night.",
+    "ro": "Lumină caldă de lut și foc mocnit noaptea."
+  },
+  "accent": "#B95A30",
+  "onAccent": "#000000",
+  "light": {
+    "canvas": "#FAF1E9",
+    "surface": "#FFF9F3",
+    "elevated": "#F4E8DA",
+    "textPrimary": "#2B1A10",
+    "textSecondary": "#644636",
+    "textSecondaryHighContrast": "#463024",
+    "textTertiary": "#775845"
+  },
+  "dark": {
+    "canvas": "#1E120C",
+    "surface": "#2A1A12",
+    "elevated": "#38241A",
+    "textPrimary": "#FAEDE2",
+    "textSecondary": "#DEC2AE",
+    "textSecondaryHighContrast": "#F0DCCB",
+    "textTertiary": "#BE9C84"
+  }
+}

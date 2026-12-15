@@ -23,6 +23,10 @@ final class ActingActorStore {
     /// fetched from `GET /v1/profiles/:handle` when the context is set —
     /// the capsule and composer render this, never a local guess.
     private(set) var actingProfile: ModulaProfile?
+    /// The acting identity's handle, committed with the context itself
+    /// so the identity panel can always address the acting identity by
+    /// its own handle -- never by falling back to the main account.
+    private(set) var actingHandle: String?
     /// Pages the caller can act on (`GET /v1/me/pages`): the switcher's
     /// source of truth alongside the identities list.
     private(set) var pages: [MyPage] = []
@@ -34,6 +38,7 @@ final class ActingActorStore {
     private(set) var fallbackNotice: String?
 
     @ObservationIgnored private let client: GreenfieldClient
+    @ObservationIgnored private var contextGuard = ActingActorContextGuard()
 
     init(client: GreenfieldClient) {
         self.client = client
@@ -60,6 +65,17 @@ final class ActingActorStore {
 
     var actingAvatarURL: URL? { actingProfile?.avatarURL }
 
+    /// The identity panel's target for the person themselves: the
+    /// acting identity while acting (any kind), the primary otherwise,
+    /// and the honest unavailable target if an acting context somehow
+    /// has no handle. The pages list is a second source for the handle,
+    /// never the main account's.
+    var identityPanelTarget: SpatialProfileTarget {
+        .current(actingActorID: actingActorId,
+                 actingHandle: actingHandle ?? actingProfile?.handle
+                     ?? actingActorId.flatMap { pageAccess(actorId: $0)?.handle })
+    }
+
     /// The caller's standing on a page, from the switcher list.
     func pageAccess(actorId: String) -> MyPage? {
         pages.first(where: { $0.actorId == actorId })
@@ -68,15 +84,22 @@ final class ActingActorStore {
     // MARK: Loading
 
     func loadPagesIfNeeded() async {
-        guard pages.isEmpty, !isLoadingPages else { return }
+        // Not only-when-empty: a revoked page must not stay in the
+        // switcher or composer dropdown all session. Callers open a
+        // switcher/dropdown, so one refresh then is the honest cost.
+        guard !isLoadingPages else { return }
         await loadPages()
     }
 
     func loadPages() async {
+        guard !isLoadingPages else { return }
         isLoadingPages = true
         defer { isLoadingPages = false }
+        let generation = contextGuard.accountGeneration
         do {
-            pages = try await client.listMyPages()
+            let loaded = try await client.listMyPages()
+            guard generation == contextGuard.accountGeneration else { return }
+            pages = loaded
             pagesError = nil
             // If the acting PAGE vanished from the list (role revoked,
             // page deleted, identity transferred), the context is stale:
@@ -92,6 +115,7 @@ final class ActingActorStore {
                 dropToPrimary(notice: "You no longer act as \(actingProfile?.displayName ?? "that page"), so you're acting as yourself again.")
             }
         } catch {
+            guard generation == contextGuard.accountGeneration else { return }
             pagesError = IdentityStore.message(error, fallback: "Unable to load your pages.")
         }
     }
@@ -108,22 +132,33 @@ final class ActingActorStore {
     /// the UI is not currently showing (§3.2 invariant, §8 rule 3).
     func setActingActor(actorId: String, handle: String) async {
         guard actorId != actingActorId else { return }
-        let contextAtStart = actingActorId
+        let token = contextGuard.token(actorID: actingActorId)
+        let previousName = actingProfile?.displayName
         let resolved: ModulaProfile?
         do {
             resolved = try await client.companyPageProfile(handle: handle)
         } catch {
             resolved = nil
         }
-        // A reset or another switch committed while resolving owns the
-        // context now — do not overwrite it with this stale resolution.
-        guard actingActorId == contextAtStart else { return }
-        guard let resolved else {
-            dropToPrimary(notice: "That identity couldn't be loaded, so you're acting as yourself again.")
+        // Account generation + context generation + the actor at
+        // start: a reset during the await is rejected even when both
+        // contexts are nil, and a newer switch owns the context.
+        guard contextGuard.accepts(token, currentActorID: actingActorId) else { return }
+        guard let resolved,
+              ActingActorContextGuard.resolvedMatches(requested: actorId, resolvedActorID: resolved.actorID)
+        else {
+            // Keep the previous context exactly as it was — dropping
+            // a page to primary on a load failure left its draft
+            // under a primary screen. Say so visibly.
+            fallbackNotice = previousName.map {
+                "That identity couldn't be loaded, so you're still acting as \($0)."
+            } ?? "That identity couldn't be loaded, so you're still acting as yourself."
             return
         }
+        contextGuard.invalidateContext()
         actingActorId = actorId
         actingProfile = resolved
+        actingHandle = resolved.handle.isEmpty ? handle : resolved.handle
         fallbackNotice = nil
         await client.setActingActorId(actorId)
     }
@@ -131,11 +166,25 @@ final class ActingActorStore {
     /// Back to the account's primary actor. User-chosen switches are
     /// quiet; only server-forced fallbacks carry a notice.
     func setActingAsPrimary() {
+        contextGuard.invalidateContext()
         actingActorId = nil
         actingProfile = nil
+        actingHandle = nil
         fallbackNotice = nil
         let client = self.client
         Task { await client.setActingActorId(nil) }
+    }
+
+    /// Awaited primary switch for the composer: the client header is
+    /// cleared before any draft is rebound, so an immediate publish
+    /// can never see a stale page.
+    func setActingAsPrimaryAndWait() async {
+        contextGuard.invalidateContext()
+        actingActorId = nil
+        actingProfile = nil
+        actingHandle = nil
+        fallbackNotice = nil
+        await client.setActingActorId(nil)
     }
 
     /// Server refused an acting-as write: drop back to the primary
@@ -147,8 +196,10 @@ final class ActingActorStore {
     }
 
     private func dropToPrimary(notice: String) {
+        contextGuard.invalidateContext()
         actingActorId = nil
         actingProfile = nil
+        actingHandle = nil
         fallbackNotice = notice
         let client = self.client
         Task { await client.setActingActorId(nil) }
@@ -162,14 +213,52 @@ final class ActingActorStore {
     /// account's primary, and no page context or roster cache of the
     /// previous account survives.
     func resetForAccountChange() {
+        contextGuard.resetForAccountChange()
         actingActorId = nil
         actingProfile = nil
+        actingHandle = nil
         pages = []
         isLoadingPages = false
         pagesError = nil
         fallbackNotice = nil
         let client = self.client
         Task { await client.setActingActorId(nil) }
+    }
+}
+
+/// Pure race guard for acting-identity switches, testable without a
+/// client. Account generation rejects a resolution started for one
+/// account landing in another (including nil == nil); context
+/// generation rejects a resolution overtaken by a newer switch,
+/// primary switch or forced fallback.
+struct ActingActorContextGuard: Equatable {
+    struct Token: Equatable {
+        var accountGeneration: Int
+        var contextGeneration: Int
+        var actorAtStart: String?
+    }
+    private(set) var accountGeneration = 0
+    private(set) var contextGeneration = 0
+
+    func token(actorID: String?) -> Token {
+        Token(accountGeneration: accountGeneration, contextGeneration: contextGeneration, actorAtStart: actorID)
+    }
+    func accepts(_ token: Token, currentActorID: String?) -> Bool {
+        token.accountGeneration == accountGeneration
+            && token.contextGeneration == contextGeneration
+            && token.actorAtStart == currentActorID
+    }
+    mutating func invalidateContext() { contextGeneration += 1 }
+    mutating func resetForAccountChange() {
+        accountGeneration += 1
+        contextGeneration += 1
+    }
+    /// A resolved profile that names a different actor (stale or
+    /// reassigned handle) must never be shown over another header.
+    /// Older servers may omit the id; absence is not a mismatch.
+    static func resolvedMatches(requested: String, resolvedActorID: String?) -> Bool {
+        guard let resolvedActorID, !resolvedActorID.isEmpty else { return true }
+        return resolvedActorID == requested
     }
 }
 

@@ -1,0 +1,2087 @@
+{
+  "schemaVersion": "modula.moliboo.rig.1",
+  "rigVersion": "1.0.0",
+  "id": "cub",
+  "family": "cub",
+  "modules": [
+    "ears",
+    "tail"
+  ],
+  "bones": [
+    {
+      "id": "root",
+      "rest": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "body",
+      "parent": "root",
+      "rest": {
+        "x": 0,
+        "y": 0.06
+      },
+      "limits": {
+        "rotationDeg": [
+          -24,
+          24
+        ],
+        "scaleY": [
+          0.78,
+          1.22
+        ]
+      }
+    },
+    {
+      "id": "face",
+      "parent": "body",
+      "rest": {
+        "x": 0,
+        "y": 0
+      },
+      "limits": {
+        "rotationDeg": [
+          -18,
+          18
+        ]
+      }
+    },
+    {
+      "id": "eyeL",
+      "parent": "face",
+      "rest": {
+        "x": -0.185,
+        "y": -0.01
+      }
+    },
+    {
+      "id": "eyeR",
+      "parent": "face",
+      "rest": {
+        "x": 0.185,
+        "y": -0.01
+      }
+    },
+    {
+      "id": "browL",
+      "parent": "face",
+      "rest": {
+        "x": -0.185,
+        "y": -0.15
+      }
+    },
+    {
+      "id": "browR",
+      "parent": "face",
+      "rest": {
+        "x": 0.185,
+        "y": -0.15
+      }
+    },
+    {
+      "id": "mouth",
+      "parent": "face",
+      "rest": {
+        "x": 0,
+        "y": 0.15
+      }
+    },
+    {
+      "id": "armL",
+      "parent": "body",
+      "rest": {
+        "x": -0.46,
+        "y": 0.2,
+        "rotationDeg": -30
+      },
+      "limits": {
+        "rotationDeg": [
+          -130,
+          130
+        ]
+      }
+    },
+    {
+      "id": "armR",
+      "parent": "body",
+      "rest": {
+        "x": 0.46,
+        "y": 0.2,
+        "rotationDeg": 30
+      },
+      "limits": {
+        "rotationDeg": [
+          -130,
+          130
+        ]
+      }
+    },
+    {
+      "id": "handL",
+      "parent": "armL",
+      "rest": {
+        "x": -0.08,
+        "y": 0.12
+      }
+    },
+    {
+      "id": "handR",
+      "parent": "armR",
+      "rest": {
+        "x": 0.08,
+        "y": 0.12
+      }
+    },
+    {
+      "id": "footL",
+      "parent": "root",
+      "rest": {
+        "x": -0.25,
+        "y": 0.5
+      },
+      "limits": {
+        "y": [
+          0.34,
+          0.54
+        ]
+      }
+    },
+    {
+      "id": "footR",
+      "parent": "root",
+      "rest": {
+        "x": 0.25,
+        "y": 0.5
+      },
+      "limits": {
+        "y": [
+          0.34,
+          0.54
+        ]
+      }
+    },
+    {
+      "id": "earL",
+      "parent": "body",
+      "rest": {
+        "x": -0.36,
+        "y": -0.4
+      },
+      "limits": {
+        "rotationDeg": [
+          -24,
+          24
+        ]
+      }
+    },
+    {
+      "id": "earR",
+      "parent": "body",
+      "rest": {
+        "x": 0.36,
+        "y": -0.4
+      },
+      "limits": {
+        "rotationDeg": [
+          -24,
+          24
+        ]
+      }
+    },
+    {
+      "id": "tail",
+      "parent": "body",
+      "rest": {
+        "x": 0.48,
+        "y": 0.3,
+        "rotationDeg": 28
+      },
+      "limits": {
+        "rotationDeg": [
+          -35,
+          65
+        ]
+      }
+    }
+  ],
+  "parts": [
+    {
+      "id": "bodyMain",
+      "kind": "nativeShape",
+      "ref": "native:ellipse",
+      "size": [
+        1.04,
+        0.86
+      ],
+      "paletteRole": "mid"
+    },
+    {
+      "id": "eyeBead",
+      "kind": "nativeShape",
+      "ref": "native:eye/bead",
+      "size": [
+        0.15,
+        0.21
+      ],
+      "paletteRole": "iris"
+    },
+    {
+      "id": "eyeHappy",
+      "kind": "nativeShape",
+      "ref": "native:eye/happy",
+      "size": [
+        0.16,
+        0.1
+      ],
+      "paletteRole": "outline"
+    },
+    {
+      "id": "eyeNarrow",
+      "kind": "nativeShape",
+      "ref": "native:eye/narrow",
+      "size": [
+        0.16,
+        0.08
+      ],
+      "paletteRole": "outline"
+    },
+    {
+      "id": "mouthSmile",
+      "kind": "nativeShape",
+      "ref": "native:mouth/smile",
+      "size": [
+        0.115,
+        0.095
+      ],
+      "paletteRole": "outline"
+    },
+    {
+      "id": "mouthGrin",
+      "kind": "nativeShape",
+      "ref": "native:mouth/open-smile",
+      "size": [
+        0.16,
+        0.13
+      ],
+      "paletteRole": "outline"
+    },
+    {
+      "id": "mouthSmall",
+      "kind": "nativeShape",
+      "ref": "native:mouth/small",
+      "size": [
+        0.08,
+        0.04
+      ],
+      "paletteRole": "outline"
+    },
+    {
+      "id": "brow",
+      "kind": "nativeShape",
+      "ref": "native:brow",
+      "size": [
+        0.12,
+        0.03
+      ],
+      "paletteRole": "outline"
+    },
+    {
+      "id": "armNub",
+      "kind": "nativeShape",
+      "ref": "native:ellipse",
+      "size": [
+        0.14,
+        0.26
+      ],
+      "paletteRole": "dark"
+    },
+    {
+      "id": "foot",
+      "kind": "nativeShape",
+      "ref": "native:ellipse",
+      "size": [
+        0.27,
+        0.13
+      ],
+      "paletteRole": "dark"
+    },
+    {
+      "id": "ear",
+      "kind": "nativeShape",
+      "ref": "native:ear",
+      "size": [
+        0.27,
+        0.27
+      ],
+      "paletteRole": "dark"
+    },
+    {
+      "id": "tailPart",
+      "kind": "nativeShape",
+      "ref": "native:tail",
+      "size": [
+        0.34,
+        0.14
+      ],
+      "paletteRole": "accent"
+    }
+  ],
+  "slots": [
+    {
+      "id": "body",
+      "bone": "body",
+      "drawOrder": 0,
+      "defaultPart": "bodyMain"
+    },
+    {
+      "id": "eyeL",
+      "bone": "eyeL",
+      "drawOrder": 20,
+      "defaultPart": "eyeBead"
+    },
+    {
+      "id": "eyeR",
+      "bone": "eyeR",
+      "drawOrder": 20,
+      "defaultPart": "eyeBead"
+    },
+    {
+      "id": "browL",
+      "bone": "browL",
+      "drawOrder": 21,
+      "defaultPart": "brow"
+    },
+    {
+      "id": "browR",
+      "bone": "browR",
+      "drawOrder": 21,
+      "defaultPart": "brow"
+    },
+    {
+      "id": "mouth",
+      "bone": "mouth",
+      "drawOrder": 20,
+      "defaultPart": "mouthSmile"
+    },
+    {
+      "id": "armL",
+      "bone": "armL",
+      "drawOrder": 10,
+      "defaultPart": "armNub"
+    },
+    {
+      "id": "armR",
+      "bone": "armR",
+      "drawOrder": 10,
+      "defaultPart": "armNub"
+    },
+    {
+      "id": "footL",
+      "bone": "footL",
+      "drawOrder": -10,
+      "defaultPart": "foot"
+    },
+    {
+      "id": "footR",
+      "bone": "footR",
+      "drawOrder": -10,
+      "defaultPart": "foot"
+    },
+    {
+      "id": "earL",
+      "bone": "earL",
+      "drawOrder": -8,
+      "defaultPart": "ear"
+    },
+    {
+      "id": "earR",
+      "bone": "earR",
+      "drawOrder": -8,
+      "defaultPart": "ear"
+    },
+    {
+      "id": "tail",
+      "bone": "tail",
+      "drawOrder": -18,
+      "defaultPart": "tailPart"
+    }
+  ],
+  "anchors": [
+    {
+      "id": "ground",
+      "bone": "root",
+      "x": 0,
+      "y": 0.52,
+      "drawOrder": 0,
+      "inheritSpring": false
+    },
+    {
+      "id": "headTop",
+      "bone": "body",
+      "x": 0,
+      "y": -0.42,
+      "drawOrder": 40,
+      "inheritSpring": true
+    },
+    {
+      "id": "face",
+      "bone": "face",
+      "x": 0,
+      "y": 0,
+      "drawOrder": 35,
+      "inheritSpring": false
+    },
+    {
+      "id": "neck",
+      "bone": "body",
+      "x": 0,
+      "y": 0.14,
+      "drawOrder": 30,
+      "inheritSpring": false
+    },
+    {
+      "id": "chest",
+      "bone": "body",
+      "x": 0,
+      "y": 0.2,
+      "drawOrder": 25,
+      "inheritSpring": false
+    },
+    {
+      "id": "back",
+      "bone": "body",
+      "x": 0,
+      "y": -0.05,
+      "drawOrder": -20,
+      "inheritSpring": true
+    },
+    {
+      "id": "aura",
+      "bone": "root",
+      "x": 0,
+      "y": 0,
+      "drawOrder": -30,
+      "inheritSpring": false
+    },
+    {
+      "id": "handL",
+      "bone": "handL",
+      "x": 0,
+      "y": 0,
+      "drawOrder": 30,
+      "inheritSpring": false
+    },
+    {
+      "id": "handR",
+      "bone": "handR",
+      "x": 0,
+      "y": 0,
+      "drawOrder": 30,
+      "inheritSpring": false
+    },
+    {
+      "id": "feet",
+      "bone": "root",
+      "x": 0,
+      "y": 0.5,
+      "drawOrder": -10,
+      "inheritSpring": false
+    },
+    {
+      "id": "waist",
+      "bone": "body",
+      "x": 0,
+      "y": 0.3,
+      "drawOrder": 15,
+      "inheritSpring": false
+    },
+    {
+      "id": "tailTip",
+      "bone": "tail",
+      "x": 0.16,
+      "y": -0.08,
+      "drawOrder": -5,
+      "inheritSpring": true
+    }
+  ],
+  "hitRegions": [
+    {
+      "id": "head",
+      "bone": "face",
+      "priority": 3,
+      "shape": {
+        "type": "ellipse",
+        "y": -0.08,
+        "w": 0.62,
+        "h": 0.4
+      }
+    },
+    {
+      "id": "belly",
+      "bone": "body",
+      "priority": 2,
+      "shape": {
+        "type": "ellipse",
+        "y": 0.18,
+        "w": 0.7,
+        "h": 0.48
+      }
+    },
+    {
+      "id": "feet",
+      "bone": "root",
+      "priority": 1,
+      "shape": {
+        "type": "rect",
+        "y": 0.5,
+        "w": 0.66,
+        "h": 0.16
+      }
+    }
+  ],
+  "springs": [
+    {
+      "id": "bodySquash",
+      "bone": "body",
+      "channel": "scaleY",
+      "stiffness": 180,
+      "damping": 11,
+      "max": 0.16
+    },
+    {
+      "id": "faceLag",
+      "bone": "face",
+      "channel": "rotationDeg",
+      "stiffness": 120,
+      "damping": 9,
+      "max": 10
+    },
+    {
+      "id": "armFollowL",
+      "bone": "armL",
+      "channel": "rotationDeg",
+      "stiffness": 90,
+      "damping": 7,
+      "max": 26
+    },
+    {
+      "id": "armFollowR",
+      "bone": "armR",
+      "channel": "rotationDeg",
+      "stiffness": 90,
+      "damping": 7,
+      "max": 26
+    },
+    {
+      "id": "tailLag",
+      "bone": "tail",
+      "channel": "rotationDeg",
+      "stiffness": 70,
+      "damping": 6,
+      "max": 24
+    }
+  ],
+  "gaze": {
+    "pupilBones": [
+      "eyeL",
+      "eyeR"
+    ],
+    "faceBone": "face",
+    "maxPupil": 0.035,
+    "maxFace": 0.02,
+    "maxFaceDeg": 4
+  },
+  "blink": {
+    "bones": [
+      "eyeL",
+      "eyeR"
+    ],
+    "closedScaleY": 0.08
+  },
+  "expressions": [
+    "neutral",
+    "smile",
+    "grin",
+    "laugh",
+    "tease",
+    "shy",
+    "sleepy"
+  ],
+  "clips": [
+    {
+      "id": "idle",
+      "layer": "locomotion",
+      "blend": "additive",
+      "duration": 2.8,
+      "loop": true,
+      "tempoScaled": true,
+      "personalityScaled": true,
+      "tracks": [
+        {
+          "bone": "body",
+          "channel": "y",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 1.4,
+              "v": -0.012,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 2.8,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "body",
+          "channel": "scaleY",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 1.4,
+              "v": 0.014,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 2.8,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "armL",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 1.4,
+              "v": 3,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 2.8,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "armR",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 1.4,
+              "v": -3,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 2.8,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "earL",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 1.4,
+              "v": -7,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 2.8,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "earR",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 1.4,
+              "v": 7,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 2.8,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "tail",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 1.4,
+              "v": 9.799999999999999,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 2.8,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "walk",
+      "layer": "locomotion",
+      "blend": "additive",
+      "duration": 0.72,
+      "loop": true,
+      "tempoScaled": true,
+      "personalityScaled": true,
+      "tracks": [
+        {
+          "bone": "footL",
+          "channel": "x",
+          "keys": [
+            {
+              "t": 0,
+              "v": -0.09,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.36,
+              "v": 0.09,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.72,
+              "v": -0.09,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "footL",
+          "channel": "y",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.18,
+              "v": -0.055,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.36,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.72,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "footR",
+          "channel": "x",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0.09,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.36,
+              "v": -0.09,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.72,
+              "v": 0.09,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "footR",
+          "channel": "y",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.36,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.54,
+              "v": -0.055,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.72,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "body",
+          "channel": "y",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.18,
+              "v": -0.025,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.36,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.54,
+              "v": -0.025,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.72,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "body",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": -3,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.36,
+              "v": 3,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.72,
+              "v": -3,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "armL",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 18,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.36,
+              "v": -18,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.72,
+              "v": 18,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "armR",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": -18,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.36,
+              "v": 18,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.72,
+              "v": -18,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "earL",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.36,
+              "v": -15,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.72,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "earR",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.36,
+              "v": 15,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.72,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "tail",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.36,
+              "v": 21.0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.72,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "run",
+      "layer": "locomotion",
+      "blend": "additive",
+      "duration": 0.44,
+      "loop": true,
+      "tempoScaled": true,
+      "personalityScaled": true,
+      "tracks": [
+        {
+          "bone": "footL",
+          "channel": "x",
+          "keys": [
+            {
+              "t": 0,
+              "v": -0.15,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.22,
+              "v": 0.15,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.44,
+              "v": -0.15,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "footL",
+          "channel": "y",
+          "keys": [
+            {
+              "t": 0,
+              "v": -0.02,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.11,
+              "v": -0.11,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.22,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.44,
+              "v": -0.02,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "footR",
+          "channel": "x",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0.15,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.22,
+              "v": -0.15,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.44,
+              "v": 0.15,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "footR",
+          "channel": "y",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.22,
+              "v": -0.02,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.33,
+              "v": -0.11,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.44,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "body",
+          "channel": "y",
+          "keys": [
+            {
+              "t": 0,
+              "v": -0.02,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.11,
+              "v": -0.07,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.22,
+              "v": -0.02,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.33,
+              "v": -0.07,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.44,
+              "v": -0.02,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "body",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 6,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.44,
+              "v": 6,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "body",
+          "channel": "scaleY",
+          "keys": [
+            {
+              "t": 0,
+              "v": -0.02,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.11,
+              "v": 0.035,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.22,
+              "v": -0.02,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.33,
+              "v": 0.035,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.44,
+              "v": -0.02,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "armL",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 38,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.22,
+              "v": -38,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.44,
+              "v": 38,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "armR",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": -38,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.22,
+              "v": 38,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.44,
+              "v": -38,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "earL",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.22,
+              "v": -15,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.44,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "earR",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.22,
+              "v": 15,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.44,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "tail",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.22,
+              "v": 21.0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.44,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "jump",
+      "layer": "locomotion",
+      "blend": "additive",
+      "duration": 0.8,
+      "loop": false,
+      "tempoScaled": true,
+      "personalityScaled": true,
+      "tracks": [
+        {
+          "bone": "body",
+          "channel": "y",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.16,
+              "v": 0.045,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.38,
+              "v": -0.24,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.58,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.8,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "body",
+          "channel": "scaleY",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.16,
+              "v": -0.13,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.3,
+              "v": 0.1,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.58,
+              "v": -0.1,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.72,
+              "v": 0.03,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.8,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "footL",
+          "channel": "y",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.16,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.38,
+              "v": -0.18,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.58,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.8,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "footR",
+          "channel": "y",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.16,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.38,
+              "v": -0.15,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.58,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.8,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "armL",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.38,
+              "v": -55,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.8,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "armR",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.38,
+              "v": 55,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.8,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "earL",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.4,
+              "v": -15,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.8,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "earR",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.4,
+              "v": 15,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.8,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "tail",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.4,
+              "v": 21.0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.8,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "smile",
+      "layer": "expression",
+      "blend": "additive",
+      "duration": 0.4,
+      "loop": false,
+      "tempoScaled": false,
+      "personalityScaled": true,
+      "tracks": [
+        {
+          "bone": "face",
+          "channel": "y",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.4,
+              "v": -0.015,
+              "ease": "easeInOut"
+            }
+          ]
+        }
+      ],
+      "slotTracks": [
+        {
+          "slot": "eyeL",
+          "keys": [
+            {
+              "t": 0,
+              "part": "eyeBead"
+            }
+          ]
+        },
+        {
+          "slot": "eyeR",
+          "keys": [
+            {
+              "t": 0,
+              "part": "eyeBead"
+            }
+          ]
+        },
+        {
+          "slot": "mouth",
+          "keys": [
+            {
+              "t": 0,
+              "part": "mouthGrin"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "grin",
+      "layer": "expression",
+      "blend": "additive",
+      "duration": 0.4,
+      "loop": false,
+      "tempoScaled": false,
+      "personalityScaled": true,
+      "tracks": [
+        {
+          "bone": "face",
+          "channel": "y",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.4,
+              "v": -0.025,
+              "ease": "easeInOut"
+            }
+          ]
+        }
+      ],
+      "slotTracks": [
+        {
+          "slot": "eyeL",
+          "keys": [
+            {
+              "t": 0,
+              "part": "eyeHappy"
+            }
+          ]
+        },
+        {
+          "slot": "eyeR",
+          "keys": [
+            {
+              "t": 0,
+              "part": "eyeHappy"
+            }
+          ]
+        },
+        {
+          "slot": "mouth",
+          "keys": [
+            {
+              "t": 0,
+              "part": "mouthGrin"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "laugh",
+      "layer": "expression",
+      "blend": "additive",
+      "duration": 0.5,
+      "loop": true,
+      "tempoScaled": true,
+      "personalityScaled": true,
+      "tracks": [
+        {
+          "bone": "body",
+          "channel": "y",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.125,
+              "v": -0.02,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.25,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.375,
+              "v": -0.02,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.5,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "face",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.25,
+              "v": -4,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.5,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        }
+      ],
+      "slotTracks": [
+        {
+          "slot": "eyeL",
+          "keys": [
+            {
+              "t": 0,
+              "part": "eyeHappy"
+            }
+          ]
+        },
+        {
+          "slot": "eyeR",
+          "keys": [
+            {
+              "t": 0,
+              "part": "eyeHappy"
+            }
+          ]
+        },
+        {
+          "slot": "mouth",
+          "keys": [
+            {
+              "t": 0,
+              "part": "mouthGrin"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tease",
+      "layer": "expression",
+      "blend": "additive",
+      "duration": 0.9,
+      "loop": false,
+      "tempoScaled": true,
+      "personalityScaled": true,
+      "tracks": [
+        {
+          "bone": "face",
+          "channel": "x",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.25,
+              "v": 0.035,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.6,
+              "v": 0.035,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.9,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "face",
+          "channel": "rotationDeg",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.25,
+              "v": 7,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.6,
+              "v": 7,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.9,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "browR",
+          "channel": "y",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.25,
+              "v": -0.025,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.9,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        }
+      ],
+      "slotTracks": [
+        {
+          "slot": "eyeL",
+          "keys": [
+            {
+              "t": 0,
+              "part": "eyeNarrow"
+            }
+          ]
+        },
+        {
+          "slot": "eyeR",
+          "keys": [
+            {
+              "t": 0,
+              "part": "eyeBead"
+            }
+          ]
+        },
+        {
+          "slot": "mouth",
+          "keys": [
+            {
+              "t": 0,
+              "part": "mouthGrin"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shy",
+      "layer": "expression",
+      "blend": "additive",
+      "duration": 0.6,
+      "loop": false,
+      "tempoScaled": false,
+      "personalityScaled": true,
+      "tracks": [
+        {
+          "bone": "face",
+          "channel": "y",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.6,
+              "v": 0.03,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "face",
+          "channel": "x",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 0.6,
+              "v": -0.025,
+              "ease": "easeInOut"
+            }
+          ]
+        }
+      ],
+      "slotTracks": [
+        {
+          "slot": "eyeL",
+          "keys": [
+            {
+              "t": 0,
+              "part": "eyeBead"
+            }
+          ]
+        },
+        {
+          "slot": "eyeR",
+          "keys": [
+            {
+              "t": 0,
+              "part": "eyeBead"
+            }
+          ]
+        },
+        {
+          "slot": "mouth",
+          "keys": [
+            {
+              "t": 0,
+              "part": "mouthSmall"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sleepy",
+      "layer": "expression",
+      "blend": "additive",
+      "duration": 2.4,
+      "loop": true,
+      "tempoScaled": true,
+      "personalityScaled": true,
+      "tracks": [
+        {
+          "bone": "body",
+          "channel": "scaleY",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 1.2,
+              "v": -0.03,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 2.4,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        },
+        {
+          "bone": "face",
+          "channel": "y",
+          "keys": [
+            {
+              "t": 0,
+              "v": 0,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 1.2,
+              "v": 0.02,
+              "ease": "easeInOut"
+            },
+            {
+              "t": 2.4,
+              "v": 0,
+              "ease": "easeInOut"
+            }
+          ]
+        }
+      ],
+      "slotTracks": [
+        {
+          "slot": "eyeL",
+          "keys": [
+            {
+              "t": 0,
+              "part": "eyeNarrow"
+            }
+          ]
+        },
+        {
+          "slot": "eyeR",
+          "keys": [
+            {
+              "t": 0,
+              "part": "eyeNarrow"
+            }
+          ]
+        },
+        {
+          "slot": "mouth",
+          "keys": [
+            {
+              "t": 0,
+              "part": "mouthSmall"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "stateGraph": {
+    "states": [
+      {
+        "id": "rest",
+        "clip": "idle"
+      },
+      {
+        "id": "walking",
+        "clip": "walk"
+      },
+      {
+        "id": "running",
+        "clip": "run"
+      },
+      {
+        "id": "jumping",
+        "clip": "jump"
+      }
+    ],
+    "transitions": [
+      {
+        "from": "rest",
+        "to": "walking",
+        "crossFade": 0.18,
+        "condition": "moveSlow"
+      },
+      {
+        "from": "walking",
+        "to": "running",
+        "crossFade": 0.14,
+        "condition": "moveFast"
+      },
+      {
+        "from": "running",
+        "to": "rest",
+        "crossFade": 0.22,
+        "condition": "arrived"
+      },
+      {
+        "from": "rest",
+        "to": "jumping",
+        "crossFade": 0.05,
+        "condition": "hop"
+      }
+    ]
+  },
+  "provenance": {
+    "source": "A3 DNA cub family from A1 audit: upright eared cub, paws ears and tail as real bones",
+    "artStatus": "2026-12-13 soft-shaded art overhaul: lower wider face, paws/fins, no rest brows; charm judged on phone"
+  }
+}

@@ -104,6 +104,10 @@ final class AppEnvironment {
         if launchArguments.contains("--ui-standard-dark") { appearance.theme = .dark; appearance.darkStyle = .standard }
         if launchArguments.contains("--ui-dim") { appearance.theme = .dark; appearance.darkStyle = .dim }
         if launchArguments.contains("--ui-oled") { appearance.theme = .dark; appearance.darkStyle = .oled }
+        if launchArguments.contains("--ui-paper") { appearance.theme = .light; appearance.lightStyle = .paper }
+        if launchArguments.contains("--ui-midnight") { appearance.theme = .dark; appearance.darkStyle = .midnight }
+        if launchArguments.contains("--ui-forest") { appearance.theme = .dark; appearance.darkStyle = .forest }
+        if launchArguments.contains("--ui-plum") { appearance.theme = .dark; appearance.darkStyle = .plum }
         if launchArguments.contains("--ui-compact") { appearance.density = .compact }
         if launchArguments.contains("--ui-large-text") { appearance.textSize = .large }
         if launchArguments.contains("--ui-higher-contrast") { appearance.contrastTransparency = .higherContrast }
@@ -126,6 +130,8 @@ final class AppEnvironment {
         }
         catalogue = ProductHubStore(client: client)
         catalogue.activation = moduleActivation
+        catalogue.appearance = appearance
+        catalogue.bundledCodeIDs = Set(runtime.manifests.map(\.id))
         #if DEBUG
         if let index = launchArguments.firstIndex(of: "--modula-dev-modules-root"),
            launchArguments.indices.contains(launchArguments.index(after: index)) {
@@ -167,6 +173,8 @@ final class AppEnvironment {
         profileTabs = ProfileTabStore(client: client)
         identities = IdentityStore(client: client)
         actingActor = ActingActorStore(client: client)
+        let acting = actingActor
+        navigation.currentIdentityTarget = { acting.identityPanelTarget }
         companyPages = CompanyPagesStore(client: client)
         draftMedia = DraftMediaStore()
         drafts = DraftStore(client: client, mediaStore: draftMedia)
@@ -270,6 +278,33 @@ final class AppEnvironment {
                     await self?.molibooOwnership.refresh()
                 }
                 await MainActor.run { self?.refreshLaunchState() }
+            }
+            // A0 fix 2: the resident loads with the account, so surfaces
+            // with no client of their own (empty art, composer host) read
+            // a real state instead of waiting for Home to appear.
+            if let self, let accountID = account?.accountId {
+                // Synchronous bind first: every Genesis store result is
+                // checked against this account and generation, so a
+                // departed identity's late load/rename/reveal never lands.
+                // The purge dropped the departing account's open
+                // time-in-Modula interval; this account's starts now,
+                // rather than at the next backgrounding.
+                if UIApplication.shared.applicationState == .active { BoardStore.shared.appBecameActive() }
+                MolibooResidentCenter.shared.activate(accountID: accountID)
+                MolibooResidentWardrobeStore.shared.activate(accountID: accountID)
+                MolibooSoundSettingsStore.shared.activate(accountID: accountID)
+                // Bound synchronously and fail-closed: no legacy mascot
+                // cue sounds on the departed identity's Focus, or on an
+                // unconfirmed one, while the load below is in flight.
+                MolibooSoundFenceSession.shared.activate(accountID: accountID)
+                let client = self.client
+                Task { await MolibooResidentCenter.shared.load(client: client, accountID: accountID) }
+                Task { await MolibooSoundFenceSession.shared.load(client: client, accountID: accountID) }
+            } else if account == nil {
+                MolibooResidentCenter.shared.resetForAccountChange()
+                MolibooResidentWardrobeStore.shared.resetForAccountChange()
+                MolibooSoundSettingsStore.shared.resetForAccountChange()
+                MolibooSoundFenceSession.shared.resetForAccountChange()
             }
         }
         ModulaBridge.shared.client = client
@@ -568,20 +603,34 @@ final class AppEnvironment {
             drafts.flush()
             // The Board view's own flush only runs while that view is in the
             // hierarchy; flush here too so a pending coalesced Board save is
-            // never lost to a kill inside its 350 ms window.
-            BoardStore.shared.flush()
+            // never lost to a kill inside its 350 ms window. Resigning also
+            // banks the open time-in-Modula interval, wherever in the app
+            // the person was when they left.
+            BoardStore.shared.appResigned()
             appLock.recordBackground()
             refreshLaunchState()
             Task { [intelligence] in await intelligence.unloadNodus() }
         case .inactive:
-            break
+            // Not in Modula any more (app switcher, a call, the shade):
+            // bank the interval rather than counting time spent elsewhere.
+            BoardStore.shared.appResigned()
         case .active:
+            // Signed-out time belongs to no account; signing in starts
+            // the interval (see the account bind above).
+            if auth.isSignedIn { BoardStore.shared.appBecameActive() }
             appLock.evaluateForeground()
             refreshLaunchState()
             resumePendingSignupIfNeeded()
             // Drafts Sync §4.2: pull on foreground when the last pull is
             // stale, so cross-device draft changes reconcile.
-            Task { await drafts.refreshIfStale() }
+            Task {
+                await drafts.refreshIfStale()
+                // Slice C: posts queued offline retry when the person
+                // comes back, after drafts have reconciled, so a draft
+                // changed on another device is seen before anything
+                // posts. Only due items; backoff is honoured.
+                await drafts.retryOfflineQueue(publisher: publishing)
+            }
         @unknown default:
             break
         }
@@ -634,6 +683,7 @@ final class AppEnvironment {
         actingActor.resetForAccountChange()
         companyPages.resetForAccountChange()
         molibooOwnership.resetForAccountChange()
+        MolibooResidentCenter.shared.resetForAccountChange()
         // P14 E2E: an account switch destroys E2E keys, sessions and trust
         // records, so nothing encrypted for the previous account survives.
         E2EEKeyStore.purgeAll()
@@ -660,6 +710,13 @@ final class AppEnvironment {
         // account's enabled/kind/autoSend/rules/context in memory first, then
         // the purge below removes the keys its didSets wrote.
         MascotAssistantStore.shared.resetForAccountChange()
+        MolibooCareStore.shared.resetForAccountChange()
+        MascotWardrobeStore.shared.resetForAccountChange()
+        MolibooResidentWardrobeStore.shared.resetForAccountChange()
+        MolibooSoundSettingsStore.shared.resetForAccountChange()
+        MolibooSoundFenceSession.shared.resetForAccountChange()
+        MascotProgressStore.shared.resetForAccountChange()
+        CustomMascotStore.shared.resetForAccountChange()
         // Find 76: the VoiceTranscripts directory was purged below, but the
         // shared singleton kept the words in memory (and an in-flight
         // recognition could re-cache them after the purge).
@@ -669,6 +726,18 @@ final class AppEnvironment {
         MessagingExtras.shared.resetForAccountChange()
         SpatialRecents.clear()
         commandRecents.clear()
+        // Board device singletons: the next event's title and place, a
+        // photo from the library and what was playing are this iPhone's,
+        // but they were read under the departing account and must not be
+        // sitting in memory for the next one. Each reloads only when its
+        // widget is shown again.
+        BoardCalendarModel.shared.resetForAccountChange()
+        BoardMemoriesModel.shared.resetForAccountChange()
+        BoardNowPlayingModel.shared.resetForAccountChange()
+        // Composer dock layouts: drop the departing account's in-memory
+        // copy before the purge removes composer.dock.v1, or the live
+        // singleton could rewrite the old layouts on its next save.
+        ComposerDockStore.shared.resetForAccountChange()
         AccountScopedDefaultsPurge.purge()
     }
 
@@ -705,10 +774,21 @@ final class AppEnvironment {
     /// On landing with PR #511, these two removals fold into that PR's
     /// central `AccountScopedDefaultsPurge` lists.
     private func purgeAccountScopedFiles() {
-        for domain: PrivateFileStore.Domain in [.drafts, .draftMedia, .collections, .molibooOwnership] {
+        for domain: PrivateFileStore.Domain in [.drafts, .draftMedia, .molibooOwnership] {
             try? PrivateFileStore(domain: domain).removeAllFiles()
         }
+        // Collections are not in the loop above: their writes are
+        // serialised by the store's persist gate, so the deletion has
+        // to go through that gate too — deleting the domain from
+        // outside it could be undone by a failing write in flight
+        // restoring the previous bytes it read before the purge
+        // (PR #727 review B1b).
+        collections.purgeFilesForAccountChange()
         try? moduleActivation.store.purgeAllAccounts()
+        // Downloaded themes are the departing identity's installs: bytes,
+        // applied state and the in-memory palette all go, so the next
+        // identity starts on the built-in canvases.
+        appearance.clearDownloadedThemesForAccountChange()
         // AttachmentDownloadManager is an actor; its removeAllDownloads()
         // (previously reachable only from the manual Settings screen) runs
         // fire-and-forget, the same pattern as the sibling purges.

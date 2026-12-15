@@ -1,10 +1,45 @@
 import SwiftUI
 
+/// The flow's one header: the shared icon tile, a name and one plain
+/// line. No animated banner, so a pushed page arrives already settled
+/// and reads as the same place as Account and Insights.
+private struct IdentityFlowHeader: View {
+    var title: String
+    var subtitle: String
+    var symbol: String
+    @ModulaLivePalette private var palette
+
+    var body: some View {
+        HStack(alignment: .center, spacing: ModulaSpacing.sm) {
+            SettingsIconTile(symbol: symbol, size: 46)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(palette.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Text(subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// The Identities surface (identity-transfer DESIGN.md §8): the account's
 /// identities, creating a company identity, outgoing and incoming
 /// ownership transfers, and the transfer history (the deeds). Built on the
-/// canonical Settings design system. Entry points: the Profile tab's
-/// context actions and the Settings root row; both present this view.
+/// canonical Settings design system. Entry points: the identity panel's
+/// context actions and the Settings root row; both present this view
+/// inside a navigation stack, and everything from here PUSHES on that
+/// stack — detail, create, transfers, page and team alike. This used to
+/// stack a full sheet on a full sheet on a full sheet, each with its own
+/// Done, which is exactly the jump the Settings flow is meant to lose.
+/// The only sheet left in the flow is the password step-up, which really
+/// is an interruption.
 ///
 /// Every control wires to the real endpoint through `IdentityStore` —
 /// there are no placeholder actions. Step-up follows the Security Center
@@ -12,72 +47,92 @@ import SwiftUI
 /// the action retries once confirmed.
 struct IdentitiesView: View {
     @Environment(AppEnvironment.self) private var app
-    @State private var detailIdentity: OwnedIdentity?
-    @State private var incomingDetail: IdentityTransfer?
-    @State private var outgoingDetail: IdentityTransfer?
-    @State private var showsCreate = false
+    /// One pushed route for the whole page. A single item destination,
+    /// because incoming and outgoing transfers are the same type and two
+    /// type-keyed destinations would fight over which one a tap meant.
+    private enum Route: Identifiable, Hashable {
+        case detail(OwnedIdentity)
+        case incoming(IdentityTransfer)
+        case outgoing(IdentityTransfer)
+        case create
+
+        var id: String {
+            switch self {
+            case .detail(let identity): "detail:\(identity.actorId)"
+            case .incoming(let transfer): "incoming:\(transfer.transferId)"
+            case .outgoing(let transfer): "outgoing:\(transfer.transferId)"
+            case .create: "create"
+            }
+        }
+
+        // Identity is the route id: the payloads are server records,
+        // not hashable values, and a refreshed record is the same route.
+        static func == (lhs: Route, rhs: Route) -> Bool { lhs.id == rhs.id }
+        func hash(into hasher: inout Hasher) { hasher.combine(id) }
+    }
+
+    @State private var route: Route?
 
     private var store: IdentityStore { app.identities }
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsHeroBanner(
+            IdentityFlowHeader(
                 title: "Identities",
                 subtitle: "The identities this account owns. A company identity can be transferred to another account; your personal identity never can.",
                 symbol: "person.2.badge.gearshape"
             )
 
+            if let notice = app.actingActor.fallbackNotice {
+                ModulaNotice(tone: .info, message: notice)
+            }
+
             if let error = store.lastError {
-                SettingsGroup(title: "Something went wrong") {
-                    Text(error)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .padding(.vertical, 6)
-                    SettingsTileRow(title: "Try Again", symbol: "arrow.clockwise", showsChevron: false) {
-                        Task { await store.load() }
-                    }
-                }
+                ModulaNotice(tone: .error, message: error, actionTitle: "Try Again", action: { Task { await store.load() } })
             }
 
             SettingsGroup(title: "Your identities") {
                 if store.isLoading && store.identities.isEmpty {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text("Loading identities…").font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 8)
+                    ModulaSkeletonCards(cards: 2, height: 56)
+                        .padding(.vertical, 6)
+                        .accessibilityLabel("Loading identities")
                 } else if store.identities.isEmpty && store.lastError == nil {
-                    Text("No identities found for this account yet.")
+                    Text(app.auth.account == nil
+                        ? "Sign in to see the identities this account owns."
+                        : "No identities found for this account yet.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .padding(.vertical, 6)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 10)
                 }
-                ForEach(store.identities) { identity in
+                // Bots are not identities a person lists or opens: a
+                // service actor has no profile and an empty handle,
+                // and its row went nowhere. They still count against
+                // the ten secondaries, which the founding flow states.
+                let listed = store.identities.filter(\.isListedIdentity)
+                ForEach(listed) { identity in
                     SettingsTileRow(
                         title: identity.displayName,
                         subtitle: identitySubtitle(identity),
-                        value: identity.isPrimary ? "Personal" : kindLabel(identity.kind),
+                        value: isActing(identity) ? "Acting" : identity.presentation.kindLabel,
                         symbol: symbol(for: identity)
                     ) {
-                        detailIdentity = identity
+                        route = .detail(identity)
                     }
-                    if identity.actorId != store.identities.last?.actorId { SettingsDivider() }
+                    if identity.actorId != listed.last?.actorId { SettingsDivider() }
                 }
             }
 
             SettingsGroup(title: "Create", subtitle: "A company identity is an asset of this account: it has its own handle, followers and posts, and it can be transferred later.") {
-                SettingsTileRow(title: "Create Company Identity", subtitle: "Organisation or team", symbol: "building.2") {
-                    showsCreate = true
+                SettingsTileRow(title: "Found an Identity", subtitle: "Organisation or team, with a page if you want one", symbol: "building.2") {
+                    route = .create
                 }
             }
 
+            // An empty inbox is not a card: this group exists only when
+            // someone has really offered an identity.
+            if !store.incomingTransfers.isEmpty {
             SettingsGroup(title: "Incoming transfers") {
-                if store.incomingTransfers.isEmpty {
-                    Text("No one has offered you an identity.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .padding(.vertical, 6)
-                }
                 ForEach(store.incomingTransfers) { transfer in
                     SettingsTileRow(
                         title: transfer.identityDisplayName,
@@ -85,10 +140,11 @@ struct IdentitiesView: View {
                         value: transfer.isPending ? "Action needed" : nil,
                         symbol: "tray.and.arrow.down"
                     ) {
-                        incomingDetail = transfer
+                        route = .incoming(transfer)
                     }
                     if transfer.transferId != store.incomingTransfers.last?.transferId { SettingsDivider() }
                 }
+            }
             }
 
             // Company Pages §7: the affiliation invites inbox sits
@@ -98,10 +154,10 @@ struct IdentitiesView: View {
 
             SettingsGroup(title: "Transfer history", subtitle: "Completed transfers are the permanent record of the change of ownership — the deed — visible to both parties.") {
                 if store.transfers.isEmpty {
-                    Text("No transfers yet.")
+                    Text("No transfers yet, in either direction.")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .padding(.vertical, 6)
+                        .padding(.vertical, 10)
                 }
                 ForEach(store.transfers) { transfer in
                     transferHistoryRow(transfer)
@@ -113,54 +169,43 @@ struct IdentitiesView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await store.loadIfNeeded() }
         .refreshable { await store.load() }
-        .sheet(item: $detailIdentity) { identity in
-            Group {
-                ModulaSheet(sizing: .full) {
-                    NavigationStack {
-                        IdentityDetailView(identity: identity)
-                    }
-                }
+        .navigationDestination(item: $route) { route in
+            switch route {
+            case .detail(let identity):
+                // Pushed, so Back is the way out; Done belongs only to the
+                // identity panel, which presents the detail on its own.
+                IdentityDetailView(identity: identity, showsDone: false)
+            case .incoming(let transfer):
+                IncomingTransferDetailView(transfer: transfer)
+            case .outgoing(let transfer):
+                OutgoingTransferDetailView(transfer: transfer)
+            case .create:
+                CreateIdentityView()
             }
-            .modulaSheetStyle()
-        }
-        .sheet(item: $incomingDetail) { transfer in
-            Group {
-                ModulaSheet(sizing: .full) {
-                    NavigationStack {
-                        IncomingTransferDetailView(transfer: transfer)
-                    }
-                }
-            }
-            .modulaSheetStyle()
-        }
-        .sheet(item: $outgoingDetail) { transfer in
-            Group {
-                ModulaSheet(sizing: .full) {
-                    NavigationStack {
-                        OutgoingTransferDetailView(transfer: transfer)
-                    }
-                }
-            }
-            .modulaSheetStyle()
-        }
-        .sheet(isPresented: $showsCreate) {
-            Group {
-                ModulaSheet(sizing: .full) {
-                    NavigationStack {
-                        CreateIdentityView()
-                    }
-                }
-            }
-            .modulaSheetStyle()
         }
         .accessibilityIdentifier("settings.identities")
+    }
+
+    /// The identity posting and replies use right now. The primary is
+    /// live whenever no acting identity is set (#744's rule, preserved:
+    /// acting is a context within this one account, never a switch of
+    /// account, and one identity per device still holds).
+    private func isActing(_ identity: OwnedIdentity) -> Bool {
+        identity.isPrimary
+            ? app.actingActor.actingActorId == nil
+            : app.actingActor.actingActorId == identity.actorId
     }
 
     private func identitySubtitle(_ identity: OwnedIdentity) -> String {
         if identity.isPrimary {
             return "@\(identity.handle) · Personal — cannot be transferred"
         }
-        return "@\(identity.handle) · \(identity.followerCount) followers · \(identity.postCount) posts"
+        // Counts only when the read sent them: this list sends none,
+        // and "0 followers · 0 posts" was a fabrication.
+        var parts = ["@\(identity.handle)"]
+        if let followers = identity.followerCount { parts.append("\(followers) followers") }
+        if let posts = identity.postCount { parts.append("\(posts) posts") }
+        return parts.joined(separator: " · ")
     }
 
     private func symbol(for identity: OwnedIdentity) -> String {
@@ -168,14 +213,6 @@ struct IdentitiesView: View {
         return identity.kind == "team" ? "person.3.fill" : "building.2.fill"
     }
 
-    private func kindLabel(_ kind: String) -> String {
-        switch kind {
-        case "organisation": return "Organisation"
-        case "team": return "Team"
-        case "person": return "Personal"
-        default: return kind.capitalized
-        }
-    }
 
     @ViewBuilder
     private func transferHistoryRow(_ transfer: IdentityTransfer) -> some View {
@@ -186,7 +223,7 @@ struct IdentitiesView: View {
                 value: Self.dayLabel(transfer.completedAt ?? transfer.initiatedAt),
                 symbol: transfer.state == "accepted" ? "doc.text.fill" : "arrow.left.arrow.right"
             ) {
-                incomingDetail = transfer
+                route = .incoming(transfer)
             }
         } else if transfer.isPending {
             // A pending outgoing transfer is still actionable: the
@@ -198,7 +235,7 @@ struct IdentitiesView: View {
                 value: "Action needed",
                 symbol: "arrow.left.arrow.right"
             ) {
-                outgoingDetail = transfer
+                route = .outgoing(transfer)
             }
         } else {
             // Closed outgoing deeds are records, not actions: a plain row,
@@ -237,14 +274,21 @@ struct IdentitiesView: View {
 /// the Transfer ownership action.
 struct IdentityDetailView: View {
     let identity: OwnedIdentity
+    /// True only when presented on its own (the identity panel's sheet).
+    /// Pushed from Identities, Back is the way out and a Done beside it
+    /// would be a second answer to the same question.
+    var showsDone = true
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var summary: IdentitySummary?
     @State private var summaryFailed = false
-    @State private var showsTransfer = false
-    @State private var showsPageManagement = false
-    @State private var showsTeam = false
-    @State private var showsPeople = false
+    private enum Route: String, Identifiable {
+        case transfer, page, team, people
+        var id: String { rawValue }
+    }
+
+    @State private var route: Route?
+    @State private var switching = false
 
     private var store: IdentityStore { app.identities }
     private var pagesStore: CompanyPagesStore { app.companyPages }
@@ -255,11 +299,13 @@ struct IdentityDetailView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsHeroBanner(
+            IdentityFlowHeader(
                 title: identity.displayName,
                 subtitle: "@\(identity.handle)",
-                symbol: identity.isPrimary ? "person.fill" : "building.2.fill"
+                symbol: identity.isPrimary ? "person.fill" : (identity.kindValue == .team ? "person.3.fill" : "building.2.fill")
             )
+
+            actingGroup
 
             if identity.isPrimary {
                 SettingsGroup(title: "Personal identity") {
@@ -267,6 +313,52 @@ struct IdentityDetailView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 6)
+                }
+            }
+
+            if !identity.isPrimary {
+                // Kind-true management: the facts the server holds,
+                // and the honest reason there is no editor for them.
+                // No disabled text fields pretending to be editable,
+                // no logo picker that cannot save -- the monogram
+                // seal is the mark until a server write path exists.
+                SettingsGroup(title: "Identity") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 12) {
+                            IdentityMarkView(shape: identity.presentation.markShape,
+                                             name: identity.displayName,
+                                             handle: identity.handle, size: 48)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(identity.presentation.kindLabel)
+                                    .font(.subheadline.weight(.semibold))
+                                Text("@\(identity.handle) · Public")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        Text("Its name, bio and handle were set when it was founded and cannot be edited yet. Page fields below can.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 8)
+                    SettingsDivider()
+                    SettingsTileRow(title: "View Identity", subtitle: "Its own surface", symbol: "eye") {
+                        dismiss()
+                        app.navigation.open(.profile(identity.handle, .overview))
+                    }
+                    if identity.isActableIdentity {
+                        SettingsDivider()
+                        if app.actingActor.actingActorId == identity.actorId {
+                            SettingsTileRow(title: "Act as Yourself", subtitle: "Posts and comments carry your own name again", symbol: "person.crop.circle") {
+                                app.actingActor.setActingAsPrimary()
+                            }
+                        } else {
+                            SettingsTileRow(title: "Act as \(identity.displayName)", subtitle: "Posts and comments will carry this name", symbol: "person.crop.circle.badge.checkmark") {
+                                Task { await app.actingActor.setActingActor(actorId: identity.actorId, handle: identity.handle) }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -310,19 +402,19 @@ struct IdentityDetailView: View {
                             subtitle: "\(PageCategory.label(for: page.category)) · \(page.links.count) links",
                             symbol: "building.2"
                         ) {
-                            showsPageManagement = true
+                            route = .page
                         }
                         SettingsDivider()
                         SettingsTileRow(title: "Team", subtitle: "Roles: who can act as this page", symbol: "person.2.badge.gearshape") {
-                            showsTeam = true
+                            route = .team
                         }
                         SettingsDivider()
                         SettingsTileRow(title: "People", subtitle: "Affiliations: who is shown with this page", symbol: "person.2") {
-                            showsPeople = true
+                            route = .people
                         }
                     } else {
                         SettingsTileRow(title: "Create Page", subtitle: "Category, About and public links", symbol: "building.2") {
-                            showsPageManagement = true
+                            route = .page
                         }
                     }
                 }
@@ -331,7 +423,7 @@ struct IdentityDetailView: View {
             if identity.transferable && !identity.isPrimary {
                 SettingsGroup(title: "Ownership") {
                     SettingsTileRow(title: "Transfer Ownership", subtitle: "Give this identity to another account", symbol: "arrow.left.arrow.right") {
-                        showsTransfer = true
+                        route = .transfer
                     }
                 }
                 Text("The transfer is recorded and both sides must agree. Final once accepted — there is no undo.")
@@ -343,7 +435,9 @@ struct IdentityDetailView: View {
         .navigationTitle(identity.displayName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+            if showsDone {
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+            }
         }
         .task {
             await reloadSummary()
@@ -351,45 +445,103 @@ struct IdentityDetailView: View {
                 await pagesStore.loadPageBlock(actorId: identity.actorId, handle: identity.handle)
             }
         }
-        .sheet(isPresented: $showsTransfer) {
-            Group {
-                ModulaSheet(sizing: .full) {
-                    NavigationStack {
-                        TransferFlowView(identity: identity)
-                    }
-                }
+        .navigationDestination(item: $route) { route in
+            switch route {
+            case .transfer:
+                TransferFlowView(identity: identity)
+            case .page:
+                PageManagementView(identity: identity)
+            case .team:
+                PageTeamView(pageActorId: identity.actorId, pageName: identity.displayName, access: "owner")
+            case .people:
+                PagePeopleView(pageActorId: identity.actorId, pageName: identity.displayName, access: "owner")
             }
-            .modulaSheetStyle()
         }
-        .sheet(isPresented: $showsPageManagement) {
-            Group {
-                ModulaSheet(sizing: .full) {
-                    NavigationStack {
-                        PageManagementView(identity: identity)
-                    }
-                }
-            }
-            .modulaSheetStyle()
+    }
+
+    private var isActing: Bool {
+        identity.isPrimary
+            ? app.actingActor.actingActorId == nil
+            : app.actingActor.actingActorId == identity.actorId
+    }
+
+    private func kindLabel(_ kind: String) -> String {
+        switch kind {
+        case "organisation": "Organisation"
+        case "team": "Team"
+        case "person": "Personal"
+        default: kind.capitalized
         }
-        .sheet(isPresented: $showsTeam) {
-            Group {
-                ModulaSheet(sizing: .full) {
-                    NavigationStack {
-                        PageTeamView(pageActorId: identity.actorId, pageName: identity.displayName, access: "owner")
+    }
+
+    /// Who posting and replies use, and the real switch — the same
+    /// acting-actor store the identity panel uses, so the two surfaces
+    /// can never disagree. A refused switch drops back to the personal
+    /// identity and the store's notice is shown here, never swallowed.
+    @ViewBuilder
+    private var actingGroup: some View {
+        SettingsGroup(title: "Acting", subtitle: "Acting changes whose name posts and replies carry. It never changes the account signed in on this device.") {
+            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                if isActing {
+                    Label(identity.isPrimary ? "You are acting as yourself" : "Acting as \(identity.displayName)",
+                          systemImage: "checkmark.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text(identity.isPrimary
+                        ? "Another identity is live right now."
+                        : "Posts and replies do not use this identity right now.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let notice = app.actingActor.fallbackNotice {
+                    Text(notice)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !isActing {
+                    Button {
+                        Task { await switchActing() }
+                    } label: {
+                        HStack(spacing: 8) {
+                            if switching { ProgressView() }
+                            Text(identity.isPrimary ? "Act as yourself" : "Act as \(identity.displayName)")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 36)
                     }
+                    .buttonStyle(.modulaSecondary)
+                    .disabled(switching)
+                    .accessibilityIdentifier("settings.identities.act")
+                } else if !identity.isPrimary {
+                    Button("Act as yourself") { app.actingActor.setActingAsPrimary() }
+                        .buttonStyle(.modulaSecondary)
+                        .controlSize(.small)
+                        .accessibilityIdentifier("settings.identities.act.primary")
                 }
             }
-            .modulaSheetStyle()
+            .padding(.vertical, 8)
         }
-        .sheet(isPresented: $showsPeople) {
-            Group {
-                ModulaSheet(sizing: .full) {
-                    NavigationStack {
-                        PagePeopleView(pageActorId: identity.actorId, pageName: identity.displayName, access: "owner")
-                    }
-                }
-            }
-            .modulaSheetStyle()
+    }
+
+    private func switchActing() async {
+        guard !switching else { return }
+        if identity.isPrimary {
+            app.actingActor.setActingAsPrimary()
+            return
+        }
+        switching = true
+        defer { switching = false }
+        // Resolved from the server before the context moves; on failure
+        // the store drops back to the personal identity (even from another
+        // acting identity) and its notice above says why.
+        await app.actingActor.setActingActor(actorId: identity.actorId, handle: identity.handle)
+        if app.actingActor.actingActorId == identity.actorId {
+            HapticEngine.shared.play(.success)
+        } else {
+            HapticEngine.shared.play(.failure)
         }
     }
 
@@ -462,7 +614,7 @@ struct IdentityDoesNotMoveGroup: View {
                     Label(item, systemImage: "lock")
                 }
                 Label("Verification status", systemImage: "lock")
-                Label("Signing authorizations", systemImage: "lock")
+                Label("Signing authorisations", systemImage: "lock")
                 Label("Your personal account and everything on it", systemImage: "lock")
             }
             .font(.subheadline)
@@ -471,93 +623,10 @@ struct IdentityDoesNotMoveGroup: View {
     }
 }
 
-// MARK: - Create company identity
-
-struct CreateIdentityView: View {
-    @Environment(AppEnvironment.self) private var app
-    @Environment(\.dismiss) private var dismiss
-    @State private var kind = "organisation"
-    @State private var handle = ""
-    @State private var displayName = ""
-    @State private var bio = ""
-    @State private var working = false
-
-    private var store: IdentityStore { app.identities }
-
-    private var canSubmit: Bool {
-        !handle.trimmingCharacters(in: .whitespaces).isEmpty
-            && !displayName.trimmingCharacters(in: .whitespaces).isEmpty
-            && !working
-    }
-
-    var body: some View {
-        SettingsScrollCanvas {
-            SettingsHeroBanner(
-                title: "Create Company Identity",
-                subtitle: "A separate public identity owned by this account, with its own handle, followers and posts.",
-                symbol: "building.2"
-            )
-            SettingsGroup(title: "Kind") {
-                ModulaSegmentedControl("Kind", selection: $kind, segments: [("organisation", "Organisation"), ("team", "Team")])
-                .padding(.vertical, 8)
-            }
-            SettingsGroup(title: "Identity") {
-                VStack(alignment: .leading, spacing: 12) {
-                    TextField("Handle, e.g. acme-studio", text: $handle)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    TextField("Display name", text: $displayName)
-                    TextField("Bio (optional)", text: $bio, axis: .vertical)
-                        .lineLimit(2...4)
-                }
-                .padding(.vertical, 8)
-            }
-            if let error = store.actionError {
-                Text(error)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
-                    .padding(.horizontal, 14)
-            }
-            SettingsGroup(title: "") {
-                SettingsToggleCard {
-                    Button {
-                        Task { await create() }
-                    } label: {
-                        Text(working ? "Creating…" : "Create Identity")
-                            .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 40)
-                    }
-                    .buttonStyle(.plain)
-                    .modulaPrimaryCTA(in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
-                    .disabled(!canSubmit)
-                }
-            }
-        }
-        .navigationTitle("New Identity")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-        }
-        .onAppear { store.clearActionError() }
-    }
-
-    private func create() async {
-        working = true
-        defer { working = false }
-        let created = await store.createIdentity(
-            kind: kind,
-            handle: handle.trimmingCharacters(in: .whitespaces).lowercased(),
-            displayName: displayName.trimmingCharacters(in: .whitespaces),
-            bio: bio.trimmingCharacters(in: .whitespaces).isEmpty ? nil : bio
-        )
-        if created != nil {
-            HapticEngine.shared.play(.success)
-            dismiss()
-        } else {
-            HapticEngine.shared.play(.failure)
-        }
-    }
-}
+// Creation is the stepped founding flow in IdentityFoundingView
+// (Andrei, 2026-12-14 10:03): kind cards in their own silhouettes, a
+// live handle check, the real header previewing, an optional page,
+// and a landing on the new identity's surface.
 
 // MARK: - Step-up retry plumbing
 
@@ -605,7 +674,7 @@ struct TransferFlowView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsHeroBanner(
+            IdentityFlowHeader(
                 title: "Transfer \(identity.displayName)",
                 subtitle: "Ownership of @\(identity.handle) moves to another account. Your personal account is never part of a transfer.",
                 symbol: "arrow.left.arrow.right"
@@ -621,12 +690,22 @@ struct TransferFlowView: View {
                     }
                     .padding(.vertical, 6)
                 }
+                if let error {
+                    ModulaNotice(tone: .error, message: error)
+                }
                 SettingsGroup(title: "") {
                     SettingsToggleCard {
                         Button(role: .destructive) {
                             Task {
                                 await store.cancelTransfer(transferId: transfer.transferId)
-                                dismiss()
+                                // Leave only when the offer really was
+                                // withdrawn; a failure stays on screen.
+                                if let actionError = store.actionError {
+                                    error = actionError
+                                    HapticEngine.shared.play(.failure)
+                                } else {
+                                    dismiss()
+                                }
                             }
                         } label: {
                             Label("Cancel Transfer", systemImage: "xmark.circle")
@@ -688,9 +767,6 @@ struct TransferFlowView: View {
         }
         .navigationTitle("Transfer Ownership")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
-        }
         .identityStepUpSheet($stepUpRetry)
     }
 
@@ -753,7 +829,7 @@ struct OutgoingTransferDetailView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsHeroBanner(
+            IdentityFlowHeader(
                 title: transfer.identityDisplayName,
                 subtitle: "You offered ownership of @\(transfer.identityHandle) to @\(transfer.toHandle).",
                 symbol: "tray.and.arrow.up"
@@ -807,9 +883,6 @@ struct OutgoingTransferDetailView: View {
         }
         .navigationTitle("Outgoing Transfer")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
-        }
         .onAppear { store.clearActionError() }
         .confirmationDialog("Cancel this transfer?", isPresented: $confirmsCancel, titleVisibility: .visible) {
             Button("Cancel Transfer", role: .destructive) {
@@ -870,7 +943,7 @@ struct IncomingTransferDetailView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsHeroBanner(
+            IdentityFlowHeader(
                 title: transfer.identityDisplayName,
                 subtitle: "@\(transfer.fromHandle) offers you ownership of @\(transfer.identityHandle).",
                 symbol: "tray.and.arrow.down"
@@ -919,15 +992,19 @@ struct IncomingTransferDetailView: View {
         }
         .navigationTitle("Incoming Transfer")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
-        }
         .identityStepUpSheet($stepUpRetry)
         .confirmationDialog("Decline this transfer?", isPresented: $confirmsDecline, titleVisibility: .visible) {
             Button("Decline Transfer", role: .destructive) {
                 Task {
                     await store.declineTransfer(transferId: transfer.transferId)
-                    dismiss()
+                    // A declined offer leaves; a failure stays, said plainly.
+                    if let actionError = store.actionError {
+                        error = actionError
+                        HapticEngine.shared.play(.failure)
+                    } else {
+                        HapticEngine.shared.play(.success)
+                        dismiss()
+                    }
                 }
             }
         } message: {

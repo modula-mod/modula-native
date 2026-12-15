@@ -209,7 +209,7 @@ final class P14E2EEV2Tests: XCTestCase {
         XCTAssertEqual(prefix, try b64(first, "adPrefix"))
         // The pinned first-message ciphertext under the fixture nonce.
         let header = E2EEHeader(ratchetPublic: try b64(alice, "ratchetPublic"), previousCounter: 0, counter: 0)
-        let headerData = try JSONEncoder().encode(header)
+        let headerData = header.canonicalAssociatedData
         XCTAssertEqual(String(data: headerData, encoding: .utf8), try XCTUnwrap(first["headerJSON"] as? String))
         let nonce = try AES.GCM.Nonce(data: b64(first, "nonce"))
         let sealed = try AES.GCM.seal(
@@ -247,6 +247,35 @@ final class P14E2EEV2Tests: XCTestCase {
                 let reply = try bobSession.encrypt(Data("reply".utf8))
                 XCTAssertEqual(try aliceSession.decrypt(reply), Data("reply".utf8))
             }
+        }
+    }
+
+    /// Same intermittency guard as the v1 loop (the JSONEncoder AD
+    /// P0 hit v2 first messages too): many fresh PQXDH sessions,
+    /// first message, reply and a post-ratchet message each.
+    func testManyFreshV2SessionsRoundTripWithoutIntermittentFailure() throws {
+        let provider = try XCTUnwrap(E2EEKEM.activeProvider)
+        for iteration in 0..<25 {
+            let alice = try makeIdentity(deviceID: "alice", kemProvider: nil)
+            let bob = try makeIdentity(deviceID: "bob", kemProvider: provider)
+            let bobBundle = try bundle(for: bob, kemProvider: provider)
+            var (aliceSession, ephemeral, kemCT) = try E2EESession.initiateV2(myIdentity: alice, bundle: bobBundle, kemProvider: provider)
+            var bobSession = try E2EESession.respondV2(
+                myIdentity: bob,
+                remoteIdentityKey: alice.agreementPublicKey,
+                ephemeralPublic: ephemeral,
+                usedOneTimePrekeyID: bobBundle.oneTimePrekeyID,
+                usedSignedPrekeyID: bobBundle.signedPrekeyID,
+                kemKeyID: bob.kemKeyID,
+                kemCiphertext: kemCT,
+                kemProvider: provider
+            )
+            let first = try aliceSession.encrypt(Data("first \(iteration)".utf8))
+            XCTAssertEqual(try bobSession.decrypt(first), Data("first \(iteration)".utf8), "iteration \(iteration)")
+            let reply = try bobSession.encrypt(Data("reply \(iteration)".utf8))
+            XCTAssertEqual(try aliceSession.decrypt(reply), Data("reply \(iteration)".utf8), "iteration \(iteration)")
+            let next = try aliceSession.encrypt(Data("next \(iteration)".utf8))
+            XCTAssertEqual(try bobSession.decrypt(next), Data("next \(iteration)".utf8), "iteration \(iteration)")
         }
     }
 

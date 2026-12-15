@@ -1,13 +1,12 @@
 import SwiftUI
 
-/// Moliboo Care widget — the equipped Moliboo's face + name, today's streak,
-/// coins, and the next achievement's progress bar (or the daily chest state).
+/// Moliboo Care widget — the equipped Moliboo's face + name, today's streak
+/// and the next achievement's progress bar. Device coins are retired.
 ///
 /// Data (all on-device, no new permissions/backend):
-/// - Equipped Moliboo: read from `ModulaMascotSettings.kindKey` in
-///   UserDefaults (the same key the persona seam reads; `ModulaMascotKind`
-///   is a String enum, "off" or absent means none equipped).
-/// - Streak / coins / achievements / chest: `MascotProgressStore.shared`
+/// - Resident: the Genesis Personal from `MolibooResidentCenter` only;
+///   unresolved shows honest copy and no stats (A0).
+/// - Streak / achievements: `MascotProgressStore.shared`
 ///   (UserDefaults-backed, "composer.mascot.progress").
 ///
 /// Sizes: Small + Medium. Tap opens the Moliboo settings (handled in
@@ -16,13 +15,9 @@ import SwiftUI
 struct BoardMolibooCareFace: View {
     let size: BoardWidgetSize
 
-    /// The equipped Moliboo kind, or nil when none is equipped.
-    private var equippedKind: ModulaMascotKind? {
-        guard let raw = UserDefaults.standard.string(forKey: ModulaMascotSettings.kindKey),
-              raw != "off",
-              let kind = ModulaMascotKind(rawValue: raw) else { return nil }
-        return kind
-    }
+    @Environment(AppEnvironment.self) private var app
+    /// The Genesis resident only — never a kind key or a preview.
+    private var residentState: MolibooResidentState { MolibooResidentCenter.shared.state }
 
     private var progress: MascotProgressStore { MascotProgressStore.shared }
 
@@ -36,6 +31,10 @@ struct BoardMolibooCareFace: View {
     }
 
     var body: some View {
+        Group { face }
+        .task { await MolibooResidentCenter.shared.load(client: app.client, accountID: app.auth.account?.accountId) }
+    }
+    @ViewBuilder private var face: some View {
         switch BoardFamily(size) {
         case .square, .round, .inline:
             // Small (square) / circle / pill: face + streak flame + count.
@@ -51,15 +50,21 @@ struct BoardMolibooCareFace: View {
     private var smallFace: some View {
         VStack(spacing: ModulaSpacing.xxs) {
             molibooArt(size: 44)
-            HStack(spacing: ModulaSpacing.xxs) {
-                Image(systemName: "flame.fill")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.orange)
-                Text("\(progress.streak)")
-                    .font(.system(size: 20, weight: .bold, design: .rounded))
-                    .monospacedDigit()
+            if residentState.isResident {
+                HStack(spacing: ModulaSpacing.xxs) {
+                    Image(systemName: "flame.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.orange)
+                    Text("\(progress.streak)")
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                }
+                .accessibilityLabel("\(progress.streak) day streak")
+            } else {
+                Text(residentState.unresolvedTitle ?? "")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center).lineLimit(3)
             }
-            .accessibilityLabel("\(progress.streak) day streak")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(ModulaSpacing.xs)
@@ -71,39 +76,35 @@ struct BoardMolibooCareFace: View {
         HStack(spacing: 14) {
             molibooArt(size: 56)
             VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                if let kind = equippedKind {
-                    Text(kind.name)
-                        .font(.system(size: 17, weight: .bold, design: .rounded))
-                        .lineLimit(1)
+                Text(residentState.companion?.displayName ?? residentState.unresolvedTitle ?? "Your Moliboo")
+                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                    .lineLimit(1)
+                if residentState.isResident {
+                    HStack(spacing: ModulaSpacing.xxs) {
+                        Image(systemName: "flame.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.orange)
+                        Text(progress.streak == 1 ? "1 day" : "\(progress.streak) days")
+                            .font(.system(size: 14, weight: .semibold))
+                    }
+                    .accessibilityLabel("\(progress.streak) day streak")
+                    HStack(spacing: ModulaSpacing.xxs) {
+                        Image(systemName: boardMode.symbol)
+                            .font(.system(size: 11, weight: .semibold))
+                        Text(boardMode.title)
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("Mode: \(boardMode.title)")
+                    Spacer(minLength: 0)
+                    nextAchievementRow
                 } else {
-                    Text("Choose your Moliboo")
-                        .font(.system(size: 17, weight: .bold, design: .rounded))
-                        .lineLimit(1)
+                    // A0 fix 2: unresolved shows no streak, mode or
+                    // achievement — legacy numbers under "No Moliboo born
+                    // yet" would claim a resident that is not resolved.
+                    Text(residentState.unresolvedMessage ?? "")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(4)
                 }
-                HStack(spacing: ModulaSpacing.xxs) {
-                    Image(systemName: "flame.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.orange)
-                    Text(progress.streak == 1 ? "1 day" : "\(progress.streak) days")
-                        .font(.system(size: 14, weight: .semibold))
-                    Text("· \(progress.coins) coins")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-                .accessibilityLabel("\(progress.streak) day streak, \(progress.coins) coins")
-                // Presence S3 (§2.3): the current mode as a small
-                // READ-ONLY mark — the doorstep tells the truth, but
-                // changing mode happens in World or chat, never here.
-                HStack(spacing: ModulaSpacing.xxs) {
-                    Image(systemName: boardMode.symbol)
-                        .font(.system(size: 11, weight: .semibold))
-                    Text(boardMode.title)
-                        .font(.system(size: 12, weight: .medium))
-                }
-                .foregroundStyle(.secondary)
-                .accessibilityLabel("Mode: \(boardMode.title)")
-                Spacer(minLength: 0)
-                nextAchievementRow
             }
             Spacer(minLength: 0)
         }
@@ -134,10 +135,6 @@ struct BoardMolibooCareFace: View {
                         .tint(.orange)
                 }
                 .accessibilityLabel("\(next.title), \(p.value) of \(p.goal)")
-            } else if progress.canOpenChest {
-                Label("Daily chest ready", systemImage: "gift.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.orange)
             } else {
                 Label("All achievements unlocked", systemImage: "checkmark.seal.fill")
                     .font(.system(size: 13, weight: .semibold))
@@ -159,7 +156,7 @@ struct BoardMolibooCareFace: View {
     /// render with at most the blink. The figure stays a still pose; a
     /// periodic 4.5 s timeline (not a frame loop) squashes it for one blink
     /// beat, and only while the app is foregrounded and Reduce Motion is
-    /// off. Care truth above (streak, coins, next achievement) is read from
+    /// off. Care truth above (streak, next achievement) is read from
     /// the same stores as before — nothing is invented and nothing here
     /// pays stage prices.
     @ViewBuilder
@@ -168,15 +165,15 @@ struct BoardMolibooCareFace: View {
         // resolved from the same stores Home uses (local care state,
         // streak, clock). This changes the POSE only — the S1 motion
         // ceiling below (static render, at most the blink) is unchanged.
-        let dayMood = equippedKind.map { MolibooDayMood.resolve(now: Date(), kind: $0, streak: progress.streak) }
+        let dayMood = residentState.companion.map { MolibooDayMood.resolve(now: Date(), resident: $0, streak: progress.streak) }
         TimelineView(.periodic(from: .now, by: 4.5)) { context in
             let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 4.5)
             let blinking = boardScenePhase == .active && !boardReduceMotion && phase < 0.15
             Group {
-                if let kind = equippedKind {
-                    ModulaMascotFigure(kind: kind, pose: .still(dayMood?.mascotMood ?? .happy), size: size)
+                if let dna = residentState.companion?.dna {
+                    MolibooGenesisDNAFigure(dna: dna, size: size, smiling: dayMood?.emotion != .sleepy)
                 } else {
-                    MolibooEmptyArt(mood: .happy, size: size * 1.6)
+                    Image(systemName: "pawprint.fill").font(.title).foregroundStyle(.secondary)
                 }
             }
             .scaleEffect(x: 1, y: blinking ? 0.94 : 1, anchor: .bottom)

@@ -116,7 +116,9 @@ final class NodusChatViewModel {
     private(set) var attachmentImages: [UUID: UIImage] = [:]
     private(set) var reactions: [UUID: [String]] = [:]
     private(set) var library = NodusLibrarySnapshot()
-    private(set) var molibooIdentity: NodusMolibooIdentity?
+    /// Genesis persona for this session, set by the owning view once
+    /// the resident loads; every later conversation reuses it.
+    private(set) var genesisPersonaText: String?
     private(set) var activeMission: NodusMissionDetail?
     private(set) var missionError: String?
     private(set) var missionBusy = false
@@ -159,7 +161,6 @@ final class NodusChatViewModel {
         await reloadLibrary()
         missionClient = NodusMissionClient(client: app.client)
         await refresh(using: app.intelligence)
-        await applyEquippedMolibooIdentity()
     }
 
     func refresh(using intelligence: ModulaIntelligence) async {
@@ -176,7 +177,7 @@ final class NodusChatViewModel {
         }
         conversations = await conversationStore.all()
         setActive(created)
-        await applyEquippedMolibooIdentity()
+        await applyGenesisPersona(genesisPersonaText)
     }
 
     func duplicate(_ conversation: NodusConversation) async {
@@ -200,6 +201,7 @@ final class NodusChatViewModel {
         }
         conversations = await conversationStore.all()
         setActive(copy)
+        await applyGenesisPersona(genesisPersonaText)
     }
 
     func placeActive(projectID: UUID?, folderID: UUID?) async {
@@ -277,14 +279,26 @@ final class NodusChatViewModel {
         library = (try? await conversationStore.setChatFlags(id: id, persona: text)) ?? library
     }
 
-    /// Applies the equipped Moliboo's identity to the active conversation,
-    /// but only when it has no persona yet — never overwriting one the user
-    /// set. Also refreshes `molibooIdentity` for the chat header.
-    func applyEquippedMolibooIdentity() async {
-        let identity = NodusMolibooIdentity.equipped()
-        molibooIdentity = identity
-        guard let identity, activePersona.isEmpty else { return }
-        await setPersona(identity.personaText)
+    /// A0: the only Moliboo persona a Personal chat may carry.
+    /// Remembers the text for conversations created later, fills an
+    /// empty persona, and REPLACES an automatic one — the old kind/Pip
+    /// persona or a stale Genesis persona (rename). A persona the user
+    /// wrote themselves is never overwritten.
+    func applyGenesisPersona(_ text: String?) async {
+        if let text, !text.isEmpty { genesisPersonaText = text }
+        guard let text = genesisPersonaText,
+              Self.personaNeedsGenesis(activePersona) else { return }
+        await setPersona(text)
+    }
+
+    nonisolated static func personaNeedsGenesis(_ stored: String) -> Bool {
+        let t = stored.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return true }
+        // Automatic kind persona: "You are <Name>, Moliboo #072, … personal Moliboo companion…"
+        if t.hasPrefix("You are "), t.contains(", Moliboo #"), t.contains("personal Moliboo companion") { return true }
+        // Stale automatic Genesis persona (e.g. after a rename).
+        if t.hasPrefix("You are "), t.contains("a Moliboo companion"), t.contains("Registry MLB-GEN-") { return true }
+        return false
     }
 
     func toggleSkill(_ skill: NodusSkill) async {
@@ -393,7 +407,7 @@ final class NodusChatViewModel {
         library = await conversationStore.librarySnapshot()
     }
 
-    func select(_ conversation: NodusConversation) { setActive(conversation) }
+    func select(_ conversation: NodusConversation) { setActive(conversation); Task { await applyGenesisPersona(genesisPersonaText) } }
 
     func renameActive(to title: String) async {
         guard let id = activeConversation?.id, let conversationStore else { return }
@@ -888,10 +902,11 @@ struct NodusMolibooIdentity: Equatable, Sendable {
     }
 
     static func equipped() -> NodusMolibooIdentity? {
-        let raw = UserDefaults.standard.string(forKey: ModulaMascotSettings.kindKey)
-        if raw == "off" { return nil }
-        let kind = raw.flatMap(ModulaMascotKind.init(rawValue:)) ?? .pip
-        return NodusMolibooIdentity(kind: kind)
+        // A0: composer.mascot.kind is a catalogue preview. It must never
+        // become the Personal persona or receive Personal memory, and
+        // an absent kind is never a default Pip. The Genesis persona is
+        // applied explicitly via applyGenesisPersona(_:).
+        nil
     }
 }
 

@@ -68,7 +68,9 @@ final class ModuleActivationController {
         runtimeArchive: Data? = nil,
         runtimeSha256: String? = nil,
         moduleArchive: Data? = nil,
-        modulePackageSha256: String? = nil
+        modulePackageSha256: String? = nil,
+        panelArchive: Data? = nil,
+        panelPackageSha256: String? = nil
     ) throws {
         if let descriptor {
             if descriptor.revoked || descriptor.quarantined { throw ModuleActivationError.revoked }
@@ -83,6 +85,18 @@ final class ModuleActivationController {
         guard productUI.requiredCapabilities.allSatisfy(ModuleCapabilityBroker.hostSupports) else {
             throw ModuleActivationError.incompatible
         }
+        // The verified frontend is the authority on its record types. Callers
+        // may hand in a synthesised host manifest; persisting its generic
+        // collection would send fallback bindings and writes to the wrong
+        // collection for the whole life of the cached release.
+        let correctedManifest = ModuleManifest(
+            id: hostManifest.id, name: hostManifest.name, version: hostManifest.version,
+            runtime: hostManifest.runtime, entry: hostManifest.entry,
+            permissions: hostManifest.permissions,
+            minHostVersion: hostManifest.minHostVersion,
+            minBridgeVersion: hostManifest.minBridgeVersion,
+            collections: productUI.activationCollections(fallback: hostManifest.collections)
+        )
         let game: WebGamePackage?
         if let gameArchive, let gameSha256 {
             game = try WebGamePackage(archive: gameArchive, expectedSha256: gameSha256)
@@ -104,7 +118,20 @@ final class ModuleActivationController {
         } else {
             throw WebGamePackageError.invalid("missing module archive or digest")
         }
-        guard game == nil || modulePackage == nil else { throw ModuleActivationError.incompatible }
+        let panelPackage: PanelContentPackage?
+        if let panelArchive, let panelPackageSha256 {
+            panelPackage = try PanelContentPackage(archive: panelArchive, expectedSha256: panelPackageSha256)
+            guard panelPackage?.frontend == frontend else {
+                throw ModuleActivationError.digestMismatch("panel package frontend")
+            }
+        } else if panelArchive == nil && panelPackageSha256 == nil {
+            panelPackage = nil
+        } else {
+            throw WebGamePackageError.invalid("missing panel archive or digest")
+        }
+        guard [game != nil, modulePackage != nil, panelPackage != nil].filter({ $0 }).count <= 1 else {
+            throw ModuleActivationError.incompatible
+        }
         // Keep the runtime pinned from verification until the durable STAGED
         // release metadata becomes visible to the reclaimer.
         let runtimePin = runtimeSha256.map(WebRuntimeSessionPin.init)
@@ -123,8 +150,8 @@ final class ModuleActivationController {
             try store.stage(
                 accountID: accountID, moduleId: moduleId, version: version, releaseId: releaseId,
                 frontend: frontend, frontendSha256: frontendSha256, mediaType: mediaType,
-                hostManifest: hostManifest, descriptor: descriptor, game: game,
-                runtimeSha256: runtimeSha256, modulePackage: modulePackage
+                hostManifest: correctedManifest, descriptor: descriptor, game: game,
+                runtimeSha256: runtimeSha256, modulePackage: modulePackage, panelPackage: panelPackage
             )
         }
     }
@@ -136,6 +163,7 @@ final class ModuleActivationController {
                 _ = try ProductUIDocument.parse(data: data, productId: staged.moduleId, version: staged.version)
                 if staged.gameSha256 != nil { _ = try store.verifiedGameEntry(for: staged) }
                 if staged.modulePackageSha256 != nil { _ = try store.verifiedModuleFrontend(for: staged) }
+                if staged.panelPackageSha256 != nil { _ = try store.verifiedPanelFrontend(for: staged) }
             } catch {
                 recordAudit(accountID: accountID, moduleId: moduleId, reason: "digest-rejected")
                 throw error

@@ -249,7 +249,13 @@ enum FeedsPayloadDecoder {
             guard let reel = ReelPayloadDecoder.reel(value) else { return nil }
             return .reel(reel)
         case .trendingTopic:
-            guard let topic = DiscoverPayloadDecoder.topic(value) else { return nil }
+            // Blank beats stale (Andrei, 2026-12-12): same rule as Discover.
+            // Preview seeds keep score 0; only a positive computed score is
+            // evidence anything is trending. Positive but old rows cannot be
+            // aged native-side until the server sends computed-at or retires
+            // them when the window is empty.
+            guard let score = value["score"]?.number, score > 0,
+                  let topic = DiscoverPayloadDecoder.topic(value) else { return nil }
             return .topic(topic)
         case .featuredModule:
             guard let module = DiscoverPayloadDecoder.featuredModule(value) else { return nil }

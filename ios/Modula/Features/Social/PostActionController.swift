@@ -120,6 +120,19 @@ final class PostActionController {
         return page
     }
 
+    /// The server copy exactly as it arrived, for a sharing decision.
+    /// It still joins shared state for display, but what comes back is
+    /// never the merged store copy: the merge keeps an earlier
+    /// payload's visibility when a fresh one omits the audience, and a
+    /// cached public must never pass a share gate. A payload with no
+    /// audience therefore decides as unknown, however the post was
+    /// cached. No poll fetch: a share decision does not need one.
+    func loadServerPost(id: SocialPostID) async throws -> SocialPost {
+        let post = try await repository.post(id: id)
+        state.upsert(post)
+        return post
+    }
+
     func loadPost(id: SocialPostID) async throws -> SocialPost {
         let post = try await repository.post(id: id)
         state.upsert(post)

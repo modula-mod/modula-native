@@ -13,6 +13,75 @@ enum SettingsVisualMetrics {
     static let maxCoverStretch: CGFloat = 32
 }
 
+// MARK: - One flow: page and surface (2026-12-14)
+//
+// Settings used to draw every grouped card as non-interactive Liquid
+// Glass. Glass is for controls and floating chrome; a screenful of
+// glass slabs samples whatever is behind it, reads grey on tinted
+// canvases (Dim, Forest, Plum, Paper), and lets the page underneath
+// ghost through during a push. Content now sits on the live palette's
+// own opaque surface, in all eight themes and any downloaded one,
+// with the palette separator as its edge. An optional tint is a faint
+// wash of a colour the content already owns (the live accent, a
+// Moliboo's DNA), never a decorative gradient of its own. Opaque also
+// means Reduce Transparency and increased contrast need no second
+// answer here: the palette already resolves contrast, and there is
+// no transparency to reduce.
+
+struct SettingsThemeSurfaceModifier: ViewModifier {
+    var radius: CGFloat = 24
+    var tint: Color? = nil
+    @ModulaLivePalette private var palette
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                ZStack {
+                    shape.fill(palette.surface)
+                    if let tint {
+                        shape.fill(LinearGradient(
+                            colors: [tint.opacity(0.09), tint.opacity(0.02)],
+                            startPoint: .topLeading, endPoint: .bottomTrailing))
+                    }
+                }
+            }
+            .overlay { shape.strokeBorder(palette.separator, lineWidth: 1) }
+    }
+}
+
+/// A Settings page as one opaque sheet of the live canvas, safe areas
+/// included. `modulaCanvas()` painted only the scroll view's own
+/// frame, so the bands under the navigation bar and the floating
+/// chrome could show the previous page through a push. Applied by
+/// `SettingsScrollCanvas`; the destination host can apply it once so
+/// Form and List pages that never touch the canvas get the same page.
+struct SettingsFlowPageModifier: ViewModifier {
+    @ModulaLivePalette private var palette
+
+    func body(content: Content) -> some View {
+        content
+            .scrollContentBackground(.hidden)
+            .background(palette.canvas.ignoresSafeArea())
+    }
+}
+
+extension View {
+    /// Opaque theme surface for Settings content (see above). Controls
+    /// and floating chrome keep Liquid Glass; cards do not.
+    func settingsThemeSurface(radius: CGFloat = 24, tint: Color? = nil) -> some View {
+        modifier(SettingsThemeSurfaceModifier(radius: radius, tint: tint))
+    }
+
+    /// The opaque canvas page every Settings destination shares.
+    func settingsFlowPage() -> some View {
+        modifier(SettingsFlowPageModifier())
+    }
+}
+
 // MARK: - Search focus
 
 struct SettingsSearchEntry: Identifiable, Hashable, Sendable {
@@ -202,7 +271,7 @@ struct SettingsCoverHeader: View {
             cover
             identity
             Button(action: onEdit) {
-                Label("Edit Profile", systemImage: "pencil")
+                Label("Edit Identity", systemImage: "pencil")
                     .font(.subheadline.weight(.semibold))
                     .frame(minHeight: 44)
                     .padding(.horizontal, 18)
@@ -251,7 +320,7 @@ struct SettingsCoverHeader: View {
         }
         .frame(height: coverHeight)
         .padding(.horizontal, -ModulaLayout.contentInset)
-        .accessibilityLabel(coverURL == nil ? "Profile cover, library illustration" : "Profile cover photo")
+        .accessibilityLabel(coverURL == nil ? "Identity cover, library illustration" : "Identity cover photo")
         .accessibilityIdentifier("settings.cover")
     }
 
@@ -399,11 +468,7 @@ struct SettingsIntelligenceCard: View {
             }
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(ModulaPalette.resolve(app.appearance, scheme: scheme).surface, in: RoundedRectangle(cornerRadius: SettingsVisualMetrics.cardRadius, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: SettingsVisualMetrics.cardRadius, style: .continuous)
-                    .strokeBorder(app.appearance.liveAccent.opacity(0.22), lineWidth: 1)
-            }
+            .settingsThemeSurface(radius: SettingsVisualMetrics.cardRadius, tint: app.appearance.liveAccent)
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)

@@ -141,6 +141,7 @@ struct MolibooGenesisCertificateView: View {
     let genesis: MolibooGenesisCompanion
     let certificate: MolibooGenesisCertificate?
 
+    @Environment(AppEnvironment.self) private var app
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var colorScheme
     /// Label of the field copied most recently, for the quiet "Copied" tick.
@@ -206,9 +207,12 @@ struct MolibooGenesisCertificateView: View {
 
     private var header: some View {
         VStack(spacing: 4) {
-            Text("THE MOLIVERSE")
+            // The Registry is who issued this, so the Registry is
+            // the name on it. (The old header used a reserved
+            // world-name that was never cleared for launch UI.)
+            Text("MOLIBOO REGISTRY")
                 .font(.caption.weight(.bold))
-                .tracking(3)
+                .tracking(2.4)
                 .foregroundStyle(.secondary)
             Text(certificate?.title ?? "Certificate of Origin")
                 .font(.system(.title3, design: .serif).weight(.bold))
@@ -231,7 +235,11 @@ struct MolibooGenesisCertificateView: View {
             ZStack {
                 Circle().fill(accent.opacity(colorScheme == .dark ? 0.26 : 0.16))
                 Circle().strokeBorder(accent.opacity(0.45), lineWidth: 1)
-                if let companionKind {
+                if let dna = genesis.dna {
+                    // This being, from their own DNA — never a sparkle
+                    // standing where the portrait belongs.
+                    MolibooGenesisDNAFigure(dna: dna, size: 92).frame(width: 104, height: 104)
+                } else if let companionKind {
                     ModulaMascotFigure(kind: companionKind, pose: .still(.happy), size: 44)
                         .frame(width: 88, height: 84)
                 } else {
@@ -240,7 +248,7 @@ struct MolibooGenesisCertificateView: View {
                         .foregroundStyle(.primary)
                 }
             }
-            .frame(width: 96, height: 96)
+            .frame(width: 124, height: 124)
             .accessibilityHidden(true)
             Text(certificate?.isOriginCertificate == false ? "Issued for" : "This certifies the birth of")
                 .font(.subheadline)
@@ -267,8 +275,19 @@ struct MolibooGenesisCertificateView: View {
             ? [GridItem(.flexible(), alignment: .topLeading)]
             : [GridItem(.flexible(), spacing: ModulaSpacing.md, alignment: .topLeading),
                GridItem(.flexible(), spacing: ModulaSpacing.md, alignment: .topLeading)]
-        return LazyVGrid(columns: columns, alignment: .leading, spacing: ModulaSpacing.sm) {
-            ForEach(fields) { field in
+        // Long IDs get the whole width in small mono; crushing a UUID
+        // into half a phone was the certificate's worst line.
+        return VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+          ForEach(fields.filter(\.copyable)) { field in fieldCell(field) }
+          LazyVGrid(columns: columns, alignment: .leading, spacing: ModulaSpacing.sm) {
+            ForEach(fields.filter { !$0.copyable }) { field in fieldCell(field) }
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func fieldCell(_ field: MolibooCertificatePresentation.Field) -> some View {
+            Group {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(field.label.uppercased())
                         .font(.caption2.weight(.bold))
@@ -276,7 +295,12 @@ struct MolibooGenesisCertificateView: View {
                         .foregroundStyle(.secondary)
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(field.value)
-                            .font(field.copyable ? .footnote.weight(.semibold).monospaced() : .subheadline.weight(.semibold))
+                            .font(field.copyable ? .caption.weight(.semibold).monospaced() : .subheadline.weight(.semibold))
+                            // No line limit: an ID must never truncate,
+                            // least of all at accessibility sizes
+                            // (review 6321202910 note).
+                            .minimumScaleFactor(field.copyable ? 0.82 : 1)
+                            .allowsTightening(field.copyable)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                         if field.copyable {
@@ -301,7 +325,6 @@ struct MolibooGenesisCertificateView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: field.copyable ? .contain : .combine)
             }
-        }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -367,7 +390,11 @@ struct MolibooGenesisCertificateView: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
-                        ShareLink(item: url) {
+                        Button {
+                            app.navigation.presented = .universalShare(.content(.init(
+                                kind: .moliboo, title: "Moliboo certificate",
+                                subtitle: "Registry verification", url: url, access: .link)))
+                        } label: {
                             Label("Share verification link", systemImage: "square.and.arrow.up")
                                 .font(.footnote.weight(.semibold))
                                 .frame(minHeight: 44)
@@ -450,13 +477,13 @@ struct MolibooCertificateQRCodeView: View {
                 Image(uiImage: image)
                     .interpolation(.none)
                     .resizable()
-                    .frame(width: 96, height: 96)
+                    .frame(width: 124, height: 124)
                     .background(.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .accessibilityLabel("QR code linking to the certificate verification page")
             } else {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(.secondary.opacity(0.15))
-                    .frame(width: 96, height: 96)
+                    .frame(width: 124, height: 124)
                     .overlay { Image(systemName: "qrcode").font(.title) }
                     .accessibilityLabel("Verification QR code unavailable")
             }

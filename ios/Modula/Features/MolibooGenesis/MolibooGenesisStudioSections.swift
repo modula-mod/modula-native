@@ -39,8 +39,7 @@ struct MolibooGenesisCertificatesPanel: View {
                 content(store)
             } else {
                 ProgressView("Loading your certificates…")
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 32)
+                    .frame(maxWidth: .infinity, minHeight: 420)
             }
         }
         .task {
@@ -67,7 +66,8 @@ struct MolibooGenesisCertificatesPanel: View {
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    MolibooGenesisIdentitySection(genesis: genesis, store: store, showRename: $showRename)
+                    MolibooGenesisIdentitySection(genesis: genesis, store: store, showRename: $showRename,
+                                                recordOnCertificate: store.originCertificate != nil)
                     if let origin = store.originCertificate {
                         MolibooGenesisCertificateView(genesis: genesis, certificate: origin)
                     } else {
@@ -107,10 +107,13 @@ struct MolibooGenesisCertificatesPanel: View {
                     .accessibilityIdentifier("genesis.studio.certificates.not-born")
                 } else {
                     ProgressView("Loading your Moliboo…")
+                        .frame(maxWidth: .infinity, minHeight: 420)
                 }
             }
             .padding(.horizontal, ModulaSpacing.lg)
             .padding(.bottom, 28)
+            .frame(maxWidth: 720)
+            .frame(maxWidth: .infinity)
         }
         .sheet(isPresented: $showRename) {
             if let genesis = store.genesis {
@@ -126,6 +129,11 @@ struct MolibooGenesisIdentitySection: View {
     let genesis: MolibooGenesisCompanion
     let store: MolibooGenesisStore
     @Binding var showRename: Bool
+    /// When the certificate below carries the record, Identity does
+    /// not print the same fields a second time above it; it keeps
+    /// the name and the rename. With no certificate issued yet,
+    /// Identity is the only record on screen and keeps every row.
+    var recordOnCertificate = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -138,7 +146,12 @@ struct MolibooGenesisIdentitySection: View {
                     .accessibilityIdentifier("genesis.studio.identity.rename")
             }
             identityRow(label: "NAME", value: genesis.displayName)
-            identityRow(label: "REGISTRY ID", value: genesis.registryID)
+            if recordOnCertificate {
+                Text("Registry ID, birth and family are on the certificate below — one record, printed once.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+            identityRow(label: "REGISTRY ID", value: genesis.registryID, mono: true)
             if let characterName = genesis.displayCharacterName {
                 identityRow(label: "CHARACTER", value: characterName)
             }
@@ -164,6 +177,7 @@ struct MolibooGenesisIdentitySection: View {
                 certificate: genesis.embeddedCertificate) {
                 identityRow(label: "TRANSFER", value: transfer)
             }
+            }
             Text("Renaming never changes this Moliboo's birth, registry ID or certificate.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
@@ -176,14 +190,16 @@ struct MolibooGenesisIdentitySection: View {
 
     /// Label over value, full width. The old fixed 110 pt label column
     /// crushed registry IDs as soon as Dynamic Type grew.
-    private func identityRow(label: String, value: String) -> some View {
+    private func identityRow(label: String, value: String, mono: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(label)
                 .font(.caption2.weight(.bold))
                 .tracking(0.6)
                 .foregroundStyle(.secondary)
             Text(value)
-                .font(.subheadline.weight(.semibold))
+                .font(mono ? .caption.weight(.semibold).monospaced() : .subheadline.weight(.semibold))
+                .lineLimit(mono ? 2 : nil)
+                .minimumScaleFactor(mono ? 0.82 : 1)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
         }
