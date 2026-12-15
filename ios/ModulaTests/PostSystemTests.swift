@@ -410,8 +410,10 @@ final class PostSystemTests: XCTestCase {
         let other = PostContextActions.menu(isOwn: false, saved: false, capabilities: .production)
         XCTAssertTrue(other.contains { $0.id == "mute-author" })
         XCTAssertTrue(other.contains { $0.id == "hide" })
-        XCTAssertFalse(other.contains { $0.id == "report" }) // reportPost false
-        XCTAssertFalse(other.contains { $0.id == "spam" })
+        // Reporting is real (POST /v1/reports) and the live menu shows
+        // it; the data menu must not disagree.
+        XCTAssertTrue(other.contains { $0.id == "report" })
+        XCTAssertTrue(other.contains { $0.id == "spam" })
         XCTAssertFalse(other.contains { $0.id == "notify" })
         XCTAssertFalse(other.contains { $0.id == "community-note" })
     }
