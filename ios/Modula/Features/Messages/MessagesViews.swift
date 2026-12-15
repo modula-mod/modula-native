@@ -7614,10 +7614,10 @@ struct MessagesWallpaper: View {
             reduceTransparency: reduceTransparency)
         Group {
             if extends, #available(iOS 26.0, *) {
-                // The photo stays whole in the detail column and the
+                // The real photo stays in the detail column and the
                 // system mirrors and blurs it into the safe area under
-                // the glass sidebar, instead of the sidebar cropping
-                // the real picture. No ignoresSafeArea here: the safe
+                // the glass sidebar, instead of the sidebar hiding
+                // part of the real picture. No ignoresSafeArea here: the safe
                 // area is exactly what the effect extends into.
                 wallpaper(theme).backgroundExtensionEffect()
             } else {

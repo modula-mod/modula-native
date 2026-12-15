@@ -218,8 +218,9 @@ extension View {
 /// sidebar. The identity cover has no sidebar; on a larger window it
 /// instead stops cropping the person's banner and shows the whole
 /// image over a mirrored, heavily blurred extension of itself. A
-/// phone is unchanged in both cases -- portrait or landscape, the
-/// identity cover stays the edge-to-edge crop Andrei approved -- and
+/// phone identity cover is unchanged, portrait or landscape: it
+/// stays the edge-to-edge crop Andrei approved. A regular-width
+/// thread is a real split view wherever it occurs, and
 /// Reduce Transparency gets no mirrored art under text at all.
 /// Moliboo home scenes already carry their own measured mirrored
 /// extension (MolibooHomeSceneGeometry, tested at iPad size) and are
