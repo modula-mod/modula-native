@@ -284,24 +284,80 @@ final class CreationStudioStore {
         HapticEngine.shared.play(.lightImpact)
     }
 
-    func attachCameraImage(_ image: UIImage) async {
-        let quality = ModulaPreferences.highResolutionUploads ? 0.92 : 0.86
-        guard let data = image.jpegData(compressionQuality: quality) else {
-            publishError = "Couldn't capture that photo. Your draft is safe."
-            return
-        }
-        await attachCapturedPhoto(data, mimeType: "image/jpeg")
+    // MARK: - Attachment capacity (one policy, every path)
+
+    /// Slots left in this draft, or `nil` when it is uncapped. The
+    /// picker is handed this number, but the store is the authority:
+    /// camera, files, voice notes and panel picks never pass through
+    /// a picker count, so every attach path below checks here first.
+    var remainingMediaSlots: Int? {
+        capabilities.remainingMediaSlots(existingCount: draft.media.count)
     }
 
-    func attachCameraVideo(_ url: URL) async {
+    private var hasMediaCapacity: Bool { remainingMediaSlots != 0 }
+
+    private func newAttachOutcome() -> CreationAttachOutcome {
+        CreationAttachOutcome(limit: capabilities.mediaLimit)
+    }
+
+    /// One message for the whole action, or none when everything was
+    /// added. An unrelated earlier error is never cleared by success.
+    func reportAttachOutcome(_ outcome: CreationAttachOutcome) {
+        if let message = outcome.message { publishError = message }
+    }
+
+    /// The last gate, with no suspension between the check and the
+    /// append: two attach actions can interleave at their awaits, so
+    /// room seen before preparing an item is not room guaranteed at
+    /// append time. A refused import is deleted again, never left as
+    /// an orphan file no draft references.
+    private func appendIfCapacity(_ media: CreationMedia, outcome: inout CreationAttachOutcome) -> Bool {
+        guard hasMediaCapacity else {
+            mediaStore.remove(media)
+            outcome.skippedForCapacity += 1
+            return false
+        }
+        draft.media.append(media)
+        outcome.added += 1
+        return true
+    }
+
+    @discardableResult
+    func attachCameraImage(_ image: UIImage) async -> CreationAttachOutcome {
+        var outcome = newAttachOutcome()
+        guard capabilities.photoPost || capabilities.carouselPost else { return outcome }
+        // Capacity before the JPEG encode: a full draft costs no work.
+        guard hasMediaCapacity else {
+            outcome.skippedForCapacity = 1
+            reportAttachOutcome(outcome)
+            return outcome
+        }
+        let quality = ModulaPreferences.highResolutionUploads ? 0.92 : 0.86
+        guard let data = image.jpegData(compressionQuality: quality) else {
+            outcome.failed = 1
+            reportAttachOutcome(outcome)
+            return outcome
+        }
+        return await attachCapturedPhoto(data, mimeType: "image/jpeg")
+    }
+
+    @discardableResult
+    func attachCameraVideo(_ url: URL) async -> CreationAttachOutcome {
+        var outcome = newAttachOutcome()
+        guard hasMediaCapacity else {
+            outcome.skippedForCapacity = 1
+            reportAttachOutcome(outcome)
+            return outcome
+        }
         preparingMedia = true
         defer { preparingMedia = false }
         do {
             let values = try url.resourceValues(forKeys: [.fileSizeKey])
             let mimeType = "video/quicktime"
             guard CreationAttachmentPolicy.accepts(mimeType: mimeType, byteCount: values.fileSize ?? 0) else {
-                publishError = "That video type or size isn't supported. Your draft is safe."
-                return
+                outcome.unsupported = 1
+                reportAttachOutcome(outcome)
+                return outcome
             }
             let asset = AVURLAsset(url: url)
             let duration = try? await asset.load(.duration).seconds
@@ -316,13 +372,16 @@ final class CreationStudioStore {
                 height: naturalSize.map { Int(abs($0.height)) },
                 duration: duration
             )
-            draft.media.append(media)
-            if draft.kind == .post { draft.kind = .video }
-            HapticEngine.shared.play(.lightImpact)
-            persist()
+            if appendIfCapacity(media, outcome: &outcome) {
+                if draft.kind == .post { draft.kind = .video }
+                HapticEngine.shared.play(.lightImpact)
+                persist()
+            }
         } catch {
-            publishError = "Couldn't add that video. Your draft is safe."
+            outcome.failed = 1
         }
+        reportAttachOutcome(outcome)
+        return outcome
     }
 
     func acceptPastedLink() {
@@ -388,12 +447,25 @@ final class CreationStudioStore {
         return (prepared.data, prepared.mimeType, "jpg")
     }
 
-    func attachImages(_ items: [PhotosPickerItem]) async {
-        guard capabilities.photoPost || capabilities.storyPhoto || capabilities.carouselPost else { return }
+    @discardableResult
+    func attachImages(_ items: [PhotosPickerItem]) async -> CreationAttachOutcome {
+        var outcome = newAttachOutcome()
+        guard capabilities.photoPost || capabilities.storyPhoto || capabilities.carouselPost else { return outcome }
         preparingMedia = true
         defer { preparingMedia = false }
-        for item in items {
-            guard var data = try? await item.loadTransferable(type: Data.self) else { continue }
+        for (index, item) in items.enumerated() {
+            // Capacity before loading or re-encoding: media that can
+            // never publish costs no work, and the rest of the pick
+            // is counted, not silently dropped. A failure below does
+            // not end the pick -- later items can still fill the slot.
+            guard hasMediaCapacity else {
+                outcome.skippedForCapacity += items.count - index
+                break
+            }
+            guard var data = try? await item.loadTransferable(type: Data.self) else {
+                outcome.failed += 1
+                continue
+            }
             do {
                 let type = item.supportedContentTypes.first(where: { $0.conforms(to: .image) }) ?? .jpeg
                 var mimeType = type.preferredMIMEType ?? "image/jpeg"
@@ -407,7 +479,7 @@ final class CreationStudioStore {
                     fileExtension = prepared.fileExtension
                 }
                 guard CreationAttachmentPolicy.accepts(mimeType: mimeType, byteCount: data.count) else {
-                    publishError = "That photo type or size isn't supported. Your draft is safe."
+                    outcome.unsupported += 1
                     continue
                 }
                 let dimensions = Self.imageDimensions(data)
@@ -422,19 +494,29 @@ final class CreationStudioStore {
                         width: dimensions?.0, height: dimensions?.1
                     )
                 }.value
-                draft.media.append(media)
-                if draft.kind == .post { draft.kind = draft.media.count > 1 ? .carousel : .photo }
-                HapticEngine.shared.play(.lightImpact)
+                if appendIfCapacity(media, outcome: &outcome) {
+                    if draft.kind == .post { draft.kind = draft.media.count > 1 ? .carousel : .photo }
+                    HapticEngine.shared.play(.lightImpact)
+                }
             } catch {
-                publishError = "Couldn't add that photo. Your draft is safe."
+                outcome.failed += 1
             }
         }
+        reportAttachOutcome(outcome)
         persist()
+        return outcome
     }
 
     /// A photo taken with the composer camera (Settings → Camera decides format/save).
-    func attachCapturedPhoto(_ captured: Data, mimeType capturedMimeType: String) async {
-        guard capabilities.photoPost || capabilities.carouselPost else { return }
+    @discardableResult
+    func attachCapturedPhoto(_ captured: Data, mimeType capturedMimeType: String) async -> CreationAttachOutcome {
+        var outcome = newAttachOutcome()
+        guard capabilities.photoPost || capabilities.carouselPost else { return outcome }
+        guard hasMediaCapacity else {
+            outcome.skippedForCapacity = 1
+            reportAttachOutcome(outcome)
+            return outcome
+        }
         preparingMedia = true
         defer { preparingMedia = false }
         let type: UTType = capturedMimeType == "image/heic" ? .heic : .jpeg
@@ -449,12 +531,14 @@ final class CreationStudioStore {
                 fileExtension = prepared.fileExtension
             }
         } catch {
-            publishError = "That photo couldn't be prepared, so it wasn't added. Your draft is safe."
-            return
+            outcome.failed = 1
+            reportAttachOutcome(outcome)
+            return outcome
         }
         guard CreationAttachmentPolicy.accepts(mimeType: mimeType, byteCount: data.count) else {
-            publishError = "That photo couldn't be added. Your draft is safe."
-            return
+            outcome.unsupported = 1
+            reportAttachOutcome(outcome)
+            return outcome
         }
         let dimensions = Self.imageDimensions(data)
         let payload = data
@@ -469,21 +553,33 @@ final class CreationStudioStore {
                     width: dimensions?.0, height: dimensions?.1
                 )
             }.value
-            draft.media.append(media)
-            if draft.kind == .post { draft.kind = draft.media.count > 1 ? .carousel : .photo }
-            HapticEngine.shared.play(.lightImpact)
+            if appendIfCapacity(media, outcome: &outcome) {
+                if draft.kind == .post { draft.kind = draft.media.count > 1 ? .carousel : .photo }
+                HapticEngine.shared.play(.lightImpact)
+            }
         } catch {
-            publishError = "Couldn't add that photo. Your draft is safe."
+            outcome.failed = 1
         }
+        reportAttachOutcome(outcome)
         persist()
+        return outcome
     }
 
-    func attachVideos(_ items: [PhotosPickerItem]) async {
-        guard capabilities.videoPost else { return }
+    @discardableResult
+    func attachVideos(_ items: [PhotosPickerItem]) async -> CreationAttachOutcome {
+        var outcome = newAttachOutcome()
+        guard capabilities.videoPost else { return outcome }
         preparingMedia = true
         defer { preparingMedia = false }
-        for item in items {
-            guard let picked = try? await item.loadTransferable(type: CreationPickedVideo.self) else { continue }
+        for (index, item) in items.enumerated() {
+            guard hasMediaCapacity else {
+                outcome.skippedForCapacity += items.count - index
+                break
+            }
+            guard let picked = try? await item.loadTransferable(type: CreationPickedVideo.self) else {
+                outcome.failed += 1
+                continue
+            }
             defer { try? FileManager.default.removeItem(at: picked.url) }
             do {
                 let type = item.supportedContentTypes.first(where: { $0.conforms(to: .movie) }) ?? .mpeg4Movie
@@ -491,7 +587,7 @@ final class CreationStudioStore {
                 let values = try picked.url.resourceValues(forKeys: [.fileSizeKey])
                 let byteCount = values.fileSize ?? 0
                 guard CreationAttachmentPolicy.accepts(mimeType: mimeType, byteCount: byteCount) else {
-                    publishError = "That video type or size isn't supported. Your draft is safe."
+                    outcome.unsupported += 1
                     continue
                 }
                 let asset = AVURLAsset(url: picked.url)
@@ -505,19 +601,32 @@ final class CreationStudioStore {
                         height: naturalSize.map { Int(abs($0.height)) },
                         duration: duration
                 )
-                draft.media.append(media)
-                if draft.kind == .post { draft.kind = .video }
+                if appendIfCapacity(media, outcome: &outcome), draft.kind == .post {
+                    draft.kind = .video
+                }
             } catch {
-                publishError = "Couldn't add that video. Your draft is safe."
+                outcome.failed += 1
             }
         }
+        reportAttachOutcome(outcome)
         persist()
+        return outcome
     }
 
-    func attachFiles(_ urls: [URL]) async {
+    @discardableResult
+    func attachFiles(_ urls: [URL]) async -> CreationAttachOutcome {
+        var outcome = newAttachOutcome()
         preparingMedia = true
         defer { preparingMedia = false }
-        for source in urls.prefix(max(0, (capabilities.maxMediaCount ?? 10) - draft.media.count)) {
+        for (index, source) in urls.enumerated() {
+            // No silent prefix truncation: files past the limit are
+            // counted and named in the one outcome message, and a
+            // bad file earlier in the pick never blocks a good one
+            // later from taking the slot.
+            guard hasMediaCapacity else {
+                outcome.skippedForCapacity += urls.count - index
+                break
+            }
             let scoped = source.startAccessingSecurityScopedResource()
             defer { if scoped { source.stopAccessingSecurityScopedResource() } }
             do {
@@ -525,7 +634,7 @@ final class CreationStudioStore {
                 let type = values.contentType ?? UTType(filenameExtension: source.pathExtension) ?? .data
                 let mimeType = type.preferredMIMEType ?? "application/octet-stream"
                 guard CreationAttachmentPolicy.accepts(mimeType: mimeType, byteCount: values.fileSize ?? 0) else {
-                    publishError = "\(values.name ?? source.lastPathComponent) has an unsupported type or size."
+                    outcome.unsupported += 1
                     continue
                 }
                 let kind: CreationMedia.Kind
@@ -545,12 +654,14 @@ final class CreationStudioStore {
                     originalFilename: values.name ?? source.lastPathComponent,
                     duration: duration, pageCount: pageCount
                 )
-                draft.media.append(media)
+                _ = appendIfCapacity(media, outcome: &outcome)
             } catch {
-                publishError = "Couldn't add \(source.lastPathComponent). Your draft is safe."
+                outcome.failed += 1
             }
         }
+        reportAttachOutcome(outcome)
         persist()
+        return outcome
     }
 
     func rotateMedia(_ id: String) async {

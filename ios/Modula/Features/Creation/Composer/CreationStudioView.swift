@@ -846,48 +846,86 @@ struct CreationStudioView: View {
         }
     }
 
+    @ViewBuilder
     private func mediaAttachStage(_ store: CreationStudioStore, accent: Color) -> some View {
-        let maxCount = store.capabilities.carouselPost ? (store.capabilities.maxMediaCount ?? 10) : 1
+        let limit = store.capabilities.mediaLimit ?? store.draft.media.count
         let modes: [ModulaInlineCamera.Mode] = store.capabilities.videoPost ? [.photo, .video] : [.photo]
-        return ComposeMediaAttachStage(
-            stage: $mediaStage,
-            accent: accent,
-            idPrefix: "compose.media",
-            height: ModulaPhotoGridLayout.dockedHeight(available: composerHeight),
-            maxSelectionCount: store.capabilities.carouselPost
-                ? (store.capabilities.maxMediaCount ?? 10) : 1,
-            matching: .images,
-            cameraModes: modes,
-            initialCameraMode: initialCameraMode,
-            onPhotosPicked: { items in
-                Task { await store.attachImages(items) }
-            },
-            onCameraPhoto: { image in
-                Task { await store.attachCameraImage(image) }
-            },
-            onCameraVideo: { url in
-                Task { await store.attachCameraVideo(url) }
-            },
-            photoLibrary: photoLibrary,
-            onAssetsPicked: { assets in
-                Task {
-                    for asset in assets {
-                        if asset.mediaType == .video {
-                            if let url = await photoLibrary.videoFile(asset) {
-                                await store.attachCameraVideo(url)
+        if store.remainingMediaSlots == 0 {
+            // A full draft says so where the picker would be, instead
+            // of offering a pick (or a camera) whose every item the
+            // store would have to refuse.
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                Text("This draft is full.")
+                    .font(.body.weight(.semibold))
+                Text("It can hold up to \(limit) \(limit == 1 ? "item" : "items"). Remove one to add another.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
+            .padding(.horizontal, ModulaSpacing.md)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("compose.media.full")
+        } else {
+            ComposeMediaAttachStage(
+                stage: $mediaStage,
+                accent: accent,
+                idPrefix: "compose.media",
+                height: ModulaPhotoGridLayout.dockedHeight(available: composerHeight),
+                // Remaining slots, not the total cap: eight photos in
+                // the draft means a pick of two, not a pick of ten the
+                // validator then blocks. Uncapped (`nil`) keeps the
+                // stage's old ten as a per-pick batch size only -- the
+                // store imposes no draft limit and repeated picks stay
+                // open, so no server limit is invented.
+                maxSelectionCount: store.remainingMediaSlots ?? 10,
+                matching: .images,
+                cameraModes: modes,
+                initialCameraMode: initialCameraMode,
+                onPhotosPicked: { items in
+                    Task { await store.attachImages(items) }
+                },
+                onCameraPhoto: { image in
+                    Task { await store.attachCameraImage(image) }
+                },
+                onCameraVideo: { url in
+                    Task { await store.attachCameraVideo(url) }
+                },
+                photoLibrary: photoLibrary,
+                onAssetsPicked: { assets in
+                    Task {
+                        // One pick, one outcome: capacity is checked
+                        // before an asset is loaded at full size, a
+                        // load that gives nothing is counted, and the
+                        // aggregate replaces any per-item message.
+                        var outcome = CreationAttachOutcome(limit: await store.capabilities.mediaLimit)
+                        for (index, asset) in assets.enumerated() {
+                            guard await store.remainingMediaSlots != 0 else {
+                                outcome.skippedForCapacity += assets.count - index
+                                break
                             }
-                        } else if let image = await photoLibrary.fullImage(asset) {
-                            await store.attachCameraImage(image)
+                            if asset.mediaType == .video {
+                                if let url = await photoLibrary.videoFile(asset) {
+                                    outcome.merge(await store.attachCameraVideo(url))
+                                } else {
+                                    outcome.failed += 1
+                                }
+                            } else if let image = await photoLibrary.fullImage(asset) {
+                                outcome.merge(await store.attachCameraImage(image))
+                            } else {
+                                outcome.failed += 1
+                            }
                         }
+                        await store.reportAttachOutcome(outcome)
                     }
-                }
-            },
-            allowsVideo: store.capabilities.videoPost,
-            onVideoBlocked: {
-                app.navigation.flash("Video posts aren’t available yet — pick photos", symbol: "video.slash")
-            },
-            onOpenCamera: { presentCameraUnanimated() }
-        )
+                },
+                allowsVideo: store.capabilities.videoPost,
+                onVideoBlocked: {
+                    app.navigation.flash("Video posts aren’t available yet — pick photos", symbol: "video.slash")
+                },
+                onOpenCamera: { presentCameraUnanimated() }
+            )
+        }
     }
 
     /// Every studio insert goes through the caret command (I12): panel
@@ -948,8 +986,8 @@ struct CreationStudioView: View {
             let (data, _) = try await URLSession.shared.data(from: gif.url)
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("gif-\(gif.id).gif")
             try data.write(to: url, options: .atomic)
-            await store.attachFiles([url])
-            HapticEngine.shared.play(.success)
+            let outcome = await store.attachFiles([url])
+            if outcome.added > 0 { HapticEngine.shared.play(.success) }
         } catch {
             store.publishError = "Couldn't add that GIF. Your draft is safe."
         }

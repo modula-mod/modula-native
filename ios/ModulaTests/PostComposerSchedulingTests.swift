@@ -1292,3 +1292,166 @@ final class ComposerLinkGateTests: XCTestCase {
     }
 
 }
+
+/// Attachment capacity truth (see the link-gate class above for the
+/// shared limits of these tests).
+final class ComposerCapacityTests: XCTestCase {
+
+    // MARK: - Capacity policy
+
+    func testOneCapacityForStorePickerAndValidator() {
+        XCTAssertEqual(CreationCapabilities.production.mediaLimit, 10)
+        XCTAssertEqual(CreationCapabilities.production.remainingMediaSlots(existingCount: 0), 10)
+        XCTAssertEqual(CreationCapabilities.production.remainingMediaSlots(existingCount: 9), 1)
+        XCTAssertEqual(CreationCapabilities.production.remainingMediaSlots(existingCount: 10), 0)
+        XCTAssertEqual(CreationCapabilities.production.remainingMediaSlots(existingCount: 14), 0)
+
+        var noCarousel = CreationCapabilities.production
+        noCarousel.carouselPost = false
+        XCTAssertEqual(noCarousel.mediaLimit, 1, "carousel off is one item, whatever the stated count")
+
+        var uncapped = CreationCapabilities.production
+        uncapped.maxMediaCount = nil
+        XCTAssertNil(uncapped.mediaLimit, "no stated count invents no server limit")
+        XCTAssertNil(uncapped.remainingMediaSlots(existingCount: 50))
+    }
+
+    // MARK: - Store attach paths
+
+    @MainActor
+    func testFilesStopAtTheLimitAndReportTheWholePick() async throws {
+        let (store, root) = makeStore(existing: 8)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let pick = try [
+            file(root, "a.txt"), file(root, "b.unknownext"),
+            root.appendingPathComponent("missing.txt"),
+            file(root, "c.txt"), file(root, "d.txt"), file(root, "e.txt")
+        ]
+        let outcome = await store.attachFiles(pick)
+        // The unsupported and missing files do not eat slots: the
+        // second good file still lands, and only the true excess is
+        // capacity-skipped. One message, exact counts, no last-error.
+        XCTAssertEqual(outcome, CreationAttachOutcome(
+            added: 2, skippedForCapacity: 2, unsupported: 1, failed: 1, limit: 10))
+        XCTAssertEqual(store.draft.media.count, 10)
+        XCTAssertEqual(store.publishError,
+            "Added 2 of 6. 2 items weren't added because this draft can hold up to 10 items. "
+            + "1 item had an unsupported type or size. 1 item couldn't be added. Your draft is safe.")
+        XCTAssertNil(CreationValidator.problem(for: store.draft, capabilities: store.capabilities),
+                     "a draft the store filled is never refused for a different number")
+    }
+
+    @MainActor
+    func testNinePlusThreeAndFullDraftImportsNothing() async throws {
+        let (store, root) = makeStore(existing: 9)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outcome = await store.attachFiles(try [file(root, "a.txt"), file(root, "b.txt"), file(root, "c.txt")])
+        XCTAssertEqual(outcome.added, 1)
+        XCTAssertEqual(outcome.skippedForCapacity, 2)
+        XCTAssertEqual(store.draft.media.count, 10)
+
+        let (full, fullRoot) = makeStore(existing: 10)
+        defer { try? FileManager.default.removeItem(at: fullRoot) }
+        let refused = await full.attachFiles(try [file(fullRoot, "x.txt"), file(fullRoot, "y.txt")])
+        XCTAssertEqual(refused.added, 0)
+        XCTAssertEqual(refused.skippedForCapacity, 2)
+        XCTAssertEqual(full.draft.media.count, 10)
+        XCTAssertEqual(importedFileCount(fullRoot.appendingPathComponent("media")), 0,
+                       "a refused item is not imported into the draft media store")
+        XCTAssertEqual(full.publishError,
+            "2 items weren't added because this draft can hold up to 10 items. Your draft is safe.")
+    }
+
+    @MainActor
+    func testCarouselOffHoldsOneAndUncappedHoldsMoreThanTen() async throws {
+        var noCarousel = CreationCapabilities.production
+        noCarousel.carouselPost = false
+        let (single, root) = makeStore(capabilities: noCarousel, existing: 0)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outcome = await single.attachFiles(try [file(root, "a.txt"), file(root, "b.txt"), file(root, "c.txt")])
+        XCTAssertEqual(outcome.added, 1)
+        XCTAssertEqual(outcome.skippedForCapacity, 2)
+        XCTAssertEqual(outcome.limit, 1)
+        XCTAssertNil(CreationValidator.problem(for: single.draft, capabilities: noCarousel))
+
+        var uncapped = CreationCapabilities.production
+        uncapped.maxMediaCount = nil
+        let (open, openRoot) = makeStore(capabilities: uncapped, existing: 0)
+        defer { try? FileManager.default.removeItem(at: openRoot) }
+        let many = try (0..<12).map { try file(openRoot, "f\($0).txt") }
+        let added = await open.attachFiles(many)
+        XCTAssertEqual(added.added, 12, "the picker's per-pick batch is not a draft limit")
+        XCTAssertEqual(added.skippedForCapacity, 0)
+        XCTAssertNil(added.message)
+        XCTAssertNil(CreationValidator.problem(for: open.draft, capabilities: uncapped))
+    }
+
+    @MainActor
+    func testFullDraftRefusesCameraBeforePreparingAndRestoredExcessIsKept() async {
+        let (store, root) = makeStore(existing: 10)
+        defer { try? FileManager.default.removeItem(at: root) }
+        // Bytes that could never be prepared, and a video that does
+        // not exist: capacity answers first, so neither is a failure
+        // and no re-encode or asset load is paid for.
+        let photo = await store.attachCapturedPhoto(Data([0, 1, 2]), mimeType: "image/jpeg")
+        XCTAssertEqual(photo.skippedForCapacity, 1)
+        XCTAssertEqual(photo.failed, 0)
+        let video = await store.attachCameraVideo(root.appendingPathComponent("nope.mov"))
+        XCTAssertEqual(video.skippedForCapacity, 1)
+        XCTAssertEqual(video.failed, 0)
+        XCTAssertEqual(store.draft.media.count, 10)
+
+        // A draft restored over the limit keeps every item: refused
+        // whole by the validator, never trimmed behind the person.
+        let (over, overRoot) = makeStore(existing: 11)
+        defer { try? FileManager.default.removeItem(at: overRoot) }
+        XCTAssertEqual(over.remainingMediaSlots, 0)
+        XCTAssertEqual(CreationValidator.problem(for: over.draft, capabilities: over.capabilities),
+                       .tooManyFiles(limit: 10))
+        let refused = await over.attachCapturedPhoto(Data([0]), mimeType: "image/jpeg")
+        XCTAssertEqual(refused.skippedForCapacity, 1)
+        XCTAssertEqual(over.draft.media.count, 11)
+    }
+
+    // MARK: - Fixtures
+
+    @MainActor
+    private func makeStore(
+        capabilities: CreationCapabilities = .production,
+        existing: Int
+    ) -> (CreationStudioStore, URL) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let media = DraftMediaStore(fileStore: PrivateFileStore(
+            domain: .draftMedia, rootURL: root.appendingPathComponent("media")))
+        let drafts = DraftStore(
+            capabilities: DraftBackendCapabilities(),
+            fileStore: PrivateFileStore(domain: .drafts, rootURL: root.appendingPathComponent("drafts")),
+            mediaStore: media, autosaveMilliseconds: 1)
+        drafts.setAccountID("acct-cap")
+        let store = CreationStudioStore(
+            kind: .post, accountID: "acct-cap", originPath: nil, drafts: drafts,
+            mediaStore: media, publisher: SpyPublishingRepository(counter: ScheduleCallCounter()),
+            uploader: SpyMediaUploader(counter: ScheduleCallCounter()), capabilities: capabilities)
+        store.draft.media = (0..<existing).map {
+            CreationMedia(id: "existing-\($0)", kind: .document, filename: "acct-cap/existing-\($0).txt",
+                          altText: "", pixelWidth: nil, pixelHeight: nil, byteCount: 4,
+                          duration: nil, sensitive: false)
+        }
+        return (store, root)
+    }
+
+    private func file(_ root: URL, _ name: String) throws -> URL {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let url = root.appendingPathComponent(name)
+        try Data("real bytes for \(name)".utf8).write(to: url)
+        return url
+    }
+
+    private func importedFileCount(_ root: URL) -> Int {
+        guard let enumerator = FileManager.default.enumerator(
+            at: root, includingPropertiesForKeys: [.isRegularFileKey]) else { return 0 }
+        return enumerator.compactMap { $0 as? URL }
+            .filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true }
+            .count
+    }
+}
