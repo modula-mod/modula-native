@@ -14,17 +14,20 @@ struct HomeView: View {
     @State private var commentsPost: SocialPost?
     @State private var reportTarget: SocialPost?
     @State private var blockTarget: SocialPost?
-    /// True once the story tray has scrolled under the navigation bar; the
-    /// tray then "folds" into a small avatar stack beside the title.
-    @State private var storyTrayFolded = false
-    /// Find 32: the folded stack, opened into named avatars.
-    @State private var foldedStoriesExpanded = false
     /// True once the feed switcher has scrolled under the navigation bar; the
     /// pinned switcher then compacts into the feed pill in the same bar —
     /// the bar's content swaps, its position never moves.
     /// Same fold point as the story tray (110/170 hysteresis) so the header
     /// compacts as one unit instead of jumping twice.
     @State private var feedSwitcherCollapsed = false
+    /// True once the tabs row has scrolled away (Andrei, 2026-12-15
+    /// 19:32, final design): no pinned row, no reveal row, no pill --
+    /// the current feed name appears in the slim top bar next to the
+    /// logo and opens the feed picker.
+    @State private var homeTabsAway = false
+    @State private var homeTabsHeight: CGFloat = 48
+    /// The liquid header expanded into the feed picker, in place.
+    @State private var feedPickerOpen = false
     /// Scroll offset, per feed (iOS 18 `ScrollPosition`): switching
     /// back to a feed restores where you left it; a new feed opens at the top.
     @State private var scrollPosition = ScrollPosition()
@@ -47,7 +50,7 @@ struct HomeView: View {
     @State private var feedFilter: HomeFeedFilter = HomeFeedFilter(rawValue: UserDefaults.standard.string(forKey: "home.feedFilter.default") ?? "") ?? .all
     @AppStorage("home.feedFilter.default") private var defaultFeedFilterRaw = HomeFeedFilter.all.rawValue
     @State private var editingQuickActions = false
-    @State private var showsBackToTop = false
+    @AppStorage(ModulaEffectsIntensity.storageKey) private var effectsIntensityRaw = ModulaEffectsIntensity.fallback.rawValue
     @AppStorage(HomeQuickAction.storageKey) private var quickActionsRaw = HomeQuickAction.defaultRaw
     @AppStorage(HomeSectionLayout.storageKey) private var homeSectionsRaw = HomeSectionLayout.defaultRaw
     @State private var editingHome = false
@@ -232,27 +235,32 @@ struct HomeView: View {
                 homeScrollContent(state, visibleSections: visibleSections)
             }
             .scrollPosition($scrollPosition)
+            .scrollDisabled(feedPickerOpen)
+            .accessibilityHidden(feedPickerOpen)
             .modulaSoftScrollEdge()
+            // Home draws the shared theme-matched progressive blur
+            // itself; the system top edge would blur the same content
+            // a second time underneath it.
+            .modulaCustomScrollEdge(.top)
+            // Explicit on Home's own scroll view, not only inherited from
+            // the tab stack: the accessory strip (Tools / Modules /
+            // Quick, one swipeable bar) plus the tab capsule are reserved
+            // as empty scroll space, so the last post, Catch up card or
+            // PDF footer can always rest clear of both bars.
+            .contentMargins(.bottom, shellChromeMetrics.reservedBottomHeight, for: .scrollContent)
             .modulaFreezesScrollDuringReactions()
-            .modulaPinnedTopBar(backdrop: !pinnedBarIsTabs) {
-                pinnedBarContent
+            // Only the shared progressive blur fade under the slim top
+            // bar: the tabs themselves are in the scroll content and
+            // scroll away normally, taking no space while reading.
+            .overlay(alignment: .top) {
+                ModulaEdgeBlur(edge: .top,
+                               reduceTransparency: ModulaEffectsIntensity.stored(effectsIntensityRaw) == .off ? true : nil)
+                    .frame(height: ModulaEdgeBlur.restingFade)
             }
             .environment(\.modulaTopChromeBottom, topChromeBottom)
             .onGeometryChange(for: CGFloat.self) { proxy in
                 (proxy.frame(in: .global).minY + proxy.safeAreaInsets.top).rounded()
             } action: { topChromeBottom = $0 }
-            .onScrollGeometryChange(for: Bool.self) { [storyTrayFolded] geometry in
-                // Bool output keeps this cheap: the action only runs when the
-                // fold state flips. Hysteresis stops the toolbar swap flickering
-                // (and the header jumping) when scrolling back up near the Stories row.
-                let y = geometry.contentOffset.y + geometry.contentInsets.top
-                return storyTrayFolded ? y > 110 : y > 170
-            } action: { _, folded in
-                withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
-                    storyTrayFolded = folded
-                    if !folded { foldedStoriesExpanded = false }
-                }
-            }
             .onScrollGeometryChange(for: Bool.self) { [feedSwitcherCollapsed] geometry in
                 // Same fold point as the story tray (110/170 hysteresis): the
                 // switcher collapses away once the feed itself is what fills
@@ -264,10 +272,22 @@ struct HomeView: View {
                     feedSwitcherCollapsed = collapsed
                 }
             }
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.contentInsets.top > 2_400
-            } action: { _, far in
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { showsBackToTop = far }
+            .onScrollGeometryChange(for: Bool.self) { [homeTabsAway, homeTabsHeight] geometry in
+                // Hysteresis around the row's own height, so the feed
+                // name in the top bar cannot flicker at the boundary.
+                let y = geometry.contentOffset.y + geometry.contentInsets.top
+                return homeTabsAway ? y > homeTabsHeight - 16 : y > homeTabsHeight + 12
+            } action: { _, away in
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) {
+                    homeTabsAway = away
+                }
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                // Quantised to 4 pt; the store publishes only when the
+                // bar actually flips, so this costs the scroll nothing.
+                ((geometry.contentOffset.y + geometry.contentInsets.top) / 4).rounded() * 4
+            } action: { _, offset in
+                FeedChromeScrollState.shared.update(offset: offset)
             }
             .onScrollPhaseChange { _, phase in
                 if phase == .interacting { HomeMascotCompanion.noteActivity() }
@@ -292,6 +312,7 @@ struct HomeView: View {
                     .frame(maxHeight: .infinity, alignment: .bottom)
             }
         }
+        .overlay { homeFeedPickerHeader }
         .sheet(isPresented: $editingHome) {
             Group {
                 // A visual editor with a preview, presets, a gallery
@@ -301,6 +322,14 @@ struct HomeView: View {
                 }
             }
             .modulaSheetStyle()
+        }
+        .onDisappear {
+            feedPickerOpen = false
+            FeedChromeScrollState.shared.show()
+        }
+        .onChange(of: showsBoard) { _, _ in FeedChromeScrollState.shared.show() }
+        .onReceive(NotificationCenter.default.publisher(for: .modulaHomeShowBoard)) { _ in
+            showsBoard = true
         }
         // Back online: a feed that failed (or is showing the offline warm page) refreshes itself.
         .onReceive(NotificationCenter.default.publisher(for: .modulaConnectivityRestored)) { _ in
@@ -358,6 +387,7 @@ struct HomeView: View {
             // feed's offset if it was visited this session, else open at
             // the top. VoiceOver announces the new feed by title.
             showsBoard = false
+            FeedChromeScrollState.shared.show()
             app.home.saveScrollOffset(scrollPosition.point?.y ?? 0, for: old)
             scrollPosition.scrollTo(point: CGPoint(x: 0, y: app.home.scrollOffset(for: new) ?? 0))
             if UIAccessibility.isVoiceOverRunning {
@@ -401,37 +431,192 @@ struct HomeView: View {
         .accessibilityValue(RouteSerializer.serialize(.home(feedID)))
     }
 
-    /// The pinned bar's content, extracted from `body` so the main view
-    /// expression stays type-checkable. The bar never moves: only this
-    /// content swaps. Newer posts and back-to-top take the slot first;
-    /// otherwise the switcher compacts into the feed pill on scroll — the
-    /// pill lives in the bar, directly under the top chrome, so it can
-    /// never drift down the screen.
-    /// True while the pinned bar holds the text tabs. The tabs are
-    /// plain text on opaque canvas, so the bar draws no edge blur
-    /// behind or below them; the pills that swap into the slot still
-    /// get the backdrop that keeps post text from passing under them.
-    private var pinnedBarIsTabs: Bool {
-        !(!isServerFeed && app.home.state(for: mode).newerAvailable)
-            && !showsBackToTop && !feedSwitcherCollapsed
+    /// Pick a tab segment in place: Board, or a real feed. The one
+    /// path the tabs and the top-bar picker share, so they can never
+    /// disagree; feed scroll offsets are saved/restored on feedID
+    /// change, so position stays sensible.
+    private func selectHomeSegment(_ segment: HomeFeedSegment) {
+        if segment.id == boardTab.id {
+            showsBoard = true
+            HapticEngine.shared.play(.navigation)
+            return
+        }
+        showsBoard = false
+        guard segment.id != feedID else { return }
+        app.navigation.replaceContext(with: .home(segment.id))
+        HapticEngine.shared.play(.navigation)
     }
 
-    @ViewBuilder
-    private var pinnedBarContent: some View {
-        let state = app.home.state(for: mode)
-        if !isServerFeed, state.newerAvailable {
-            newerPill(state.newer)
-                .transition(barContentTransition)
-        } else if showsBackToTop {
-            backToTopPill
-                .transition(barContentTransition)
-        } else if feedSwitcherCollapsed {
-            feedSwitcherPill
-                .transition(barContentTransition)
-        } else {
-            homeFeedSwitcher
-                .transition(barContentTransition)
+    /// The current feed name in the slim top bar, next to the logo,
+    /// once the tabs have scrolled away (Andrei, 2026-12-15 19:32),
+    /// and -- his 19:37 idea -- the header itself is the picker:
+    /// tapping the name liquid-expands the header in place
+    /// (`homeFeedPickerHeader`), the real feeds inside it, and
+    /// picking one melts it back. No native Menu, no sheet, no
+    /// floating dropdown, and nothing in a shader or filtered
+    /// layer: a plain SwiftUI button in the toolbar, a pure Path
+    /// background below it.
+    private var homeFeedPicker: some View {
+        Button {
+            feedPickerOpen.toggle()
+            HapticEngine.shared.play(.selection)
+        } label: {
+            HStack(spacing: 3) {
+                Text(showsBoard ? boardTab.title : currentSegment.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.bold))
+                    .rotationEffect(.degrees(feedPickerOpen && !reduceMotion ? 180 : 0))
+            }
+            .foregroundStyle(palette.primary)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 36)
+            .background(palette.elevated, in: Capsule())
+            .overlay(Capsule().strokeBorder(palette.separator, lineWidth: 1))
+            .frame(maxWidth: 150, minHeight: ModulaLayout.minimumTouch)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: feedPickerOpen)
+        .accessibilityLabel("Feed, \(showsBoard ? boardTab.title : currentSegment.title)")
+        .accessibilityValue(feedPickerOpen ? "Expanded" : "Collapsed")
+        .accessibilityHint("Choose a feed")
+        .accessibilityIdentifier("home.feed.picker")
+    }
+
+    private var feedPickerEffectsOff: Bool {
+        ModulaEffectsIntensity.stored(effectsIntensityRaw) == .off
+    }
+
+    /// The liquid header expanded in place, attached to the slim top
+    /// bar with no gap: the bar's own surface grows down, its bottom
+    /// edge drooping at the centre while it travels and settling to
+    /// a shallow melt (the #817 Path, adapted; original modula
+    /// adaptation of the melting-header idea, no copied art). The
+    /// background is the shared theme-matched progressive blur
+    /// settling into the live surface, so Standard, Dim and OLED
+    /// each get their own tone and Reduce Transparency or Effects
+    /// Off goes opaque at identical geometry. Rows scroll inside
+    /// the header itself when the list is long; the feed behind is
+    /// scroll-disabled and covered by the close catcher, so it can
+    /// neither scroll nor take a tap while the picker is open.
+    /// Reduce Motion and Effects Off drop the deformation and the
+    /// travel: the same header, simply present or not.
+    private var homeFeedPickerHeader: some View {
+        GeometryReader { proxy in
+            let rows = tabSegments.count + 2 + (isServerFeed ? 0 : HomeFeedFilter.allCases.count)
+            let estimated = CGFloat(rows) * 50 + 88
+            let cap = proxy.size.height * (dynamicTypeSize.isAccessibilitySize ? 0.82 : 0.66)
+            let target = min(estimated, cap, 560)
+            let deform = !reduceMotion && !feedPickerEffectsOff
+            let shape = LiquidHeaderExpansionShape(
+                bulge: deform ? (feedPickerOpen ? 10 : 24) : 0,
+                cornerRadius: 28)
+            VStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(tabSegments) { segment in
+                            feedPickerRow(title: segment.title, symbol: segment.symbol,
+                                          selected: segment.id == (showsBoard ? boardTab.id : feedID)) {
+                                feedPickerOpen = false
+                                selectHomeSegment(segment)
+                            }
+                        }
+                        if !isServerFeed, !showsBoard {
+                            feedPickerSection("Filters")
+                            ForEach(HomeFeedFilter.allCases) { filter in
+                                feedPickerRow(title: filter.title, symbol: filter.symbol,
+                                              selected: feedFilter == filter) {
+                                    withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) { feedFilter = filter }
+                                    HapticEngine.shared.play(.selection)
+                                    feedPickerOpen = false
+                                }
+                            }
+                        }
+                        feedPickerSection("Home")
+                        feedPickerRow(title: "Customise Home", symbol: "slider.horizontal.3", selected: false) {
+                            feedPickerOpen = false
+                            editingHome = true
+                        }
+                        feedPickerRow(title: "Add or pin feeds", symbol: "plus", selected: false) {
+                            feedPickerOpen = false
+                            PresentationCoordinator.present(.homeFeeds, in: app.navigation)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                    .padding(.bottom, 22)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: feedPickerOpen ? target : 0)
+                .frame(maxWidth: .infinity)
+                .background {
+                    ZStack {
+                        ModulaEdgeBlur(edge: .top, base: .surface, extendsIntoSafeArea: false,
+                                       solid: 0.92,
+                                       reduceTransparency: feedPickerEffectsOff ? true : nil)
+                            .clipShape(shape)
+                        shape.stroke(palette.separator, lineWidth: 1)
+                    }
+                }
+                .opacity(feedPickerOpen ? 1 : 0)
+                .accessibilityHidden(!feedPickerOpen)
+                Color.black.opacity(feedPickerOpen ? 0.16 : 0)
+                    .contentShape(Rectangle())
+                    .onTapGesture { feedPickerOpen = false }
+                    .accessibilityLabel("Close feed picker")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { feedPickerOpen = false }
+                    .accessibilityHidden(!feedPickerOpen)
+            }
+            .animation(reduceMotion || feedPickerEffectsOff ? nil : .spring(duration: 0.42, bounce: 0.14),
+                       value: feedPickerOpen)
+        }
+        .allowsHitTesting(feedPickerOpen)
+    }
+
+    private func feedPickerSection(_ title: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(palette.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 4)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func feedPickerRow(title: String, symbol: String, selected: Bool,
+                               action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.body.weight(.semibold))
+                    .frame(width: 28)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.body.weight(selected ? .semibold : .regular))
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(palette.accent)
+                        .accessibilityHidden(true)
+                }
+            }
+            .foregroundStyle(palette.primary)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(selected ? palette.elevated : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     /// The scrollable page (sections in Edit Home order, Edit Home button,
@@ -442,24 +627,20 @@ struct HomeView: View {
             // Vertical rhythm on the spacing scale: sections 12pt apart, a section's own
             // header and content 8pt apart (Gestalt proximity), matching the Home reference.
             LazyVStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                // Tabs + Filters/+ at the top, scrolling away normally.
+                homeFeedSwitcher
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { height in
+                        if height > 0, abs(height - homeTabsHeight) > 0.5 { homeTabsHeight = height }
+                    }
+                if !isServerFeed, state.newerAvailable {
+                    newerPill(state.newer)
+                        .frame(maxWidth: .infinity)
+                }
                 // Sections in the order (and visibility) chosen in Edit Home; the feed stays last.
                 ForEach(visibleSections) { section in
                     homeSection(section, state: state)
                 }
 
-                Button {
-                    editingHome = true
-                    HapticEngine.shared.play(.selection)
-                } label: {
-                    Label("Edit Home", systemImage: "slider.horizontal.3")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.leading, ModulaLayout.contentInset + leadingInteractionInset)
-                .accessibilityIdentifier("home.edit")
 
                 feedContent(state)
             }
@@ -475,17 +656,20 @@ struct HomeView: View {
     /// so the main view expression stays type-checkable.
     @ToolbarContentBuilder
     private var homeToolbar: some ToolbarContent {
-        if storyTrayFolded, showsStoryTray, !foldedStoryGroups.isEmpty {
-            ToolbarItem(placement: .principal) {
-                foldedStoryTray
-            }
-        } else {
-            ToolbarItem(placement: .principal) {
-                // The one shell wordmark: Home and the sidebar draw the
-                // traced asset at exactly the same size (Andrei,
-                // 2026-12-15), Dynamic Type included.
+        // The wordmark stays: scrolling no longer swaps it for a folded
+        // story tray (Andrei, 2026-12-15 -- logo, actions and the
+        // tabs slide away and back).
+        ToolbarItem(placement: .principal) {
+            // The one shell wordmark: Home and the sidebar draw the
+            // traced asset at exactly the same size (Andrei,
+            // 2026-12-15), Dynamic Type included.
+            HStack(spacing: 8) {
                 ModulaShellWordmark(brand: app.appearance.brandWordmark)
-                .accessibilityAddTraits(.isHeader)
+                    .accessibilityAddTraits(.isHeader)
+                if homeTabsAway {
+                    homeFeedPicker
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92, anchor: .leading)))
+                }
             }
         }
         // Search + Activity + Messages share one glass capsule (Create moved to the
@@ -856,7 +1040,7 @@ struct HomeView: View {
         .accessibilityIdentifier(identifier)
     }
 
-    /// Which feed, pinned under the Home header: plain text tabs on
+    /// Which feed, under the Home header: plain text tabs on
     /// the canvas (Andrei, 2026-12-15 -- not segmented controls), with
     /// the feed filter and the Feeds sheet beside them. The binding
     /// reads the current feed id, so the tabs also follow the
@@ -865,26 +1049,14 @@ struct HomeView: View {
     /// does. Tabs come from the pinned feeds, in pin order, never
     /// hardcoded here, and scroll in their own frame so Filters and
     /// + stay reachable on a narrow phone and at large text sizes.
-    /// The row is opaque canvas with one hairline under the whole
-    /// row: the pinned bar's edge blur holds the pills that swap
-    /// into this slot, but no blur shows behind or under the tabs.
     private var homeFeedSwitcher: some View {
-        HStack(alignment: .bottom, spacing: 0) {
+      ScrollViewReader { tabProxy in
+        HStack(alignment: .center, spacing: 6) {
             ModulaSegmentedControl(
                 "Home tabs",
                 selection: Binding(
                     get: { showsBoard ? boardTab : currentSegment },
-                    set: { segment in
-                        if segment.id == boardTab.id {
-                            showsBoard = true
-                            HapticEngine.shared.play(.navigation)
-                            return
-                        }
-                        showsBoard = false
-                        guard segment.id != feedID else { return }
-                        app.navigation.replaceContext(with: .home(segment.id))
-                        HapticEngine.shared.play(.navigation)
-                    }
+                    set: { selectHomeSegment($0) }
                 ),
                 options: tabSegments,
                 identifier: { "home.feed.\($0.id)" }
@@ -894,8 +1066,8 @@ struct HomeView: View {
             // The filter only filters the social timelines (a server
             // feed's items never passed through it), so its button is
             // only here where it does something.
-            if showsBoard {
-                // Customise, up top where the Board is: Home sections
+            if showsBoard || isServerFeed {
+                // Customise, up top: Home sections
                 // here, widgets from the Board's own add button and
                 // options in the navigation bar above.
                 Button {
@@ -905,6 +1077,9 @@ struct HomeView: View {
                     Image(systemName: "slider.horizontal.3")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(palette.primary)
+                        .frame(width: 38, height: 38)
+                        .background(palette.elevated, in: Circle())
+                        .overlay(Circle().strokeBorder(palette.separator, lineWidth: 1))
                         .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
                         .contentShape(Rectangle())
                 }
@@ -923,6 +1098,9 @@ struct HomeView: View {
                 Image(systemName: "plus")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(palette.primary)
+                    .frame(width: 38, height: 38)
+                    .background(palette.elevated, in: Circle())
+                    .overlay(Circle().strokeBorder(palette.separator, lineWidth: 1))
                     .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
                     .contentShape(Rectangle())
             }
@@ -935,12 +1113,20 @@ struct HomeView: View {
         .padding(.leading, ModulaLayout.contentInset + leadingInteractionInset - 12)
         .padding(.trailing, trailingInteractionInset + 4)
         .frame(maxWidth: .infinity)
-        .background(palette.canvas)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(palette.separator).frame(height: 1)
-                .accessibilityHidden(true)
-        }
+        // No opaque slab and no hairline: the top bar's shared
+        // ModulaEdgeBlur is the background, settling into the active
+        // theme canvas (Standard / Dim / OLED alike) and fading out
+        // below the tabs, so content scrolls under with no hard edge.
         .accessibilityIdentifier("home.feed.switcher")
+        .onChange(of: feedFilter) { _, _ in
+            // A filter change brings the selected tab back into view.
+            // Selection itself already does (the control's own
+            // onChange); a finger scrolling the tabs is never fought.
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) {
+                tabProxy.scrollTo(showsBoard ? boardTab : currentSegment, anchor: .center)
+            }
+        }
+      }
     }
 
     /// The feed filter, up top beside the tabs (Andrei, 2026-12-15:
@@ -988,6 +1174,14 @@ struct HomeView: View {
                     }
                 }
             }
+            Section {
+                // The Edit Home row that wasted a line under the composer
+                // is gone; customising lives here (and as the visible
+                // sliders button on the Board and server feeds).
+                Button("Customise Home", systemImage: "slider.horizontal.3") {
+                    editingHome = true
+                }
+            }
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "line.3.horizontal.decrease")
@@ -1002,8 +1196,11 @@ struct HomeView: View {
                         .lineLimit(1)
                 }
             }
-            .foregroundStyle(feedFilter == .all ? palette.secondary : palette.accent)
-            .padding(.horizontal, 8)
+            .foregroundStyle(feedFilter == .all ? palette.primary : palette.accent)
+            .padding(.horizontal, 10)
+            .frame(minWidth: 38, minHeight: 38)
+            .background(palette.elevated, in: Capsule())
+            .overlay(Capsule().strokeBorder(palette.separator, lineWidth: 1))
             .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
             .overlay(alignment: .topTrailing) {
                 if feedFilter != .all {
@@ -1018,42 +1215,6 @@ struct HomeView: View {
         .accessibilityValue(feedFilter.title)
         .accessibilityHint("Choose which posts this feed shows")
         .accessibilityIdentifier("home.filter.menu")
-    }
-
-    /// Compact feed pill while the switcher is collapsed on scroll: names the
-    /// current feed, taps open the Feeds sheet, swipes switch feeds (same 44pt
-    /// threshold as the accessory edge-loop swipe). The swipe looks in
-    /// `switcherSegments`, not `segments`, so a transient feed (a deep-linked
-    /// feed that is not a segment yet) can swipe to its neighbours instead
-    /// of being a no-op. Scrolling back to the top brings the full switcher
-    /// back. The pill lives in the pinned bar, not in an overlay — it cannot
-    /// drift down the screen.
-    private var feedSwitcherPill: some View {
-        let segment = currentSegment
-        // The filter button collapses away with the tabs, so an active
-        // filter is named here instead of silently shaping the feed.
-        let activeFilter = (!isServerFeed && feedFilter != .all) ? feedFilter.title : nil
-        return ModulaFloatingPill(title: activeFilter.map { "\(segment.title) · \($0)" } ?? segment.title, symbol: segment.symbol, identifier: "home.feed.pill") {
-            PresentationCoordinator.present(.homeFeeds, in: app.navigation)
-            HapticEngine.shared.play(.navigation)
-        }
-        .simultaneousGesture(DragGesture(minimumDistance: 14).onEnded { value in
-            guard abs(value.translation.width) > abs(value.translation.height) * 1.4,
-                  abs(value.translation.width) > 44,
-                  let next = segment.neighbour(value.translation.width < 0 ? 1 : -1, in: switcherSegments) else { return }
-            guard next.id != feedID else { return }
-            app.navigation.replaceContext(with: .home(next.id))
-            HapticEngine.shared.play(.navigation)
-        })
-        .accessibilityLabel(activeFilter.map { "Current feed: \(segment.title), filter \($0)" } ?? "Current feed: \(segment.title)")
-        .accessibilityHint("Tap for all feeds, swipe left or right to change feed")
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: if let next = segment.neighbour(1, in: switcherSegments) { app.navigation.replaceContext(with: .home(next.id)) }
-            case .decrement: if let next = segment.neighbour(-1, in: switcherSegments) { app.navigation.replaceContext(with: .home(next.id)) }
-            @unknown default: break
-            }
-        }
     }
 
     private var modeCaption: some View {
@@ -1073,23 +1234,6 @@ struct HomeView: View {
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("home.offline")
-    }
-
-    /// Round 22: the shared `ModulaFloatingPill`; long-press still also refreshes.
-    private var backToTopPill: some View {
-        ModulaFloatingPill(title: "Back to top", symbol: "arrow.up", identifier: "home.backToTop") {
-            ModulaTabReselect.post(.home)
-        }
-        .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
-            ModulaTabReselect.post(.home)
-            HapticEngine.shared.play(.lightImpact)
-            Task { await refreshCurrentFeed() }
-        })
-        .accessibilityHint("Long-press to also refresh")
-        .accessibilityAction(named: "Back to top and refresh") {
-            ModulaTabReselect.post(.home)
-            Task { await refreshCurrentFeed() }
-        }
     }
 
     /// New: the pill says how many posts arrived and shows up to three of their authors.
@@ -1317,7 +1461,7 @@ struct HomeView: View {
                         }
                     }
                 }
-                if mode != .forYou, state.loadState == .loaded, visiblePosts.count < 3 {
+                if mode != .forYou, state.loadState == .loaded, feedFilter == .all, !visiblePosts.isEmpty, visiblePosts.count < 3 {
                     HomeCatchUpSection(
                         excluding: Set(visiblePosts.map(\.id)),
                         onOpen: { openPost($0) }
@@ -1453,36 +1597,16 @@ struct HomeView: View {
     }
 
     private var skeleton: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            ForEach(0..<3, id: \.self) { index in
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 10) {
-                        Circle().fill(Color.primary.opacity(0.08)).frame(width: 38, height: 38)
-                        VStack(alignment: .leading, spacing: 6) {
-                            Capsule().fill(Color.primary.opacity(0.10)).frame(width: 128, height: 12)
-                            Capsule().fill(Color.primary.opacity(0.06)).frame(width: 72, height: 10)
-                        }
-                        Spacer()
-                        Circle().fill(Color.primary.opacity(0.06)).frame(width: 28, height: 28)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.top, 12)
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .fill(Color.primary.opacity(index == 1 ? 0.07 : 0.05))
-                        .frame(height: index == 1 ? 280 : 220)
-                        .overlay(alignment: .bottomTrailing) {
-                            Capsule().fill(Color.primary.opacity(0.06)).frame(width: 44, height: 140)
-                                .padding(12)
-                        }
-                    Capsule().fill(Color.primary.opacity(0.06)).frame(height: 40)
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, 8)
-                }
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false)
+        // The shared post-shaped row, not three 220-280 pt grey slabs
+        // with a fake action rail: a relaunch reads as posts loading,
+        // at the height text posts actually take.
+        VStack(alignment: .leading, spacing: 20) {
+            ForEach(0..<3, id: \.self) { _ in
+                ModulaSkeletonRow(showsMedia: false)
             }
         }
         .padding(.top, 8)
-        .redacted(reason: .placeholder)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("Loading posts")
     }
 
@@ -1510,123 +1634,6 @@ struct HomeView: View {
         let stack = Array((unseen.isEmpty ? real : unseen).prefix(3))
         let pills = Array(stack.prefix(2))
         return FoldedStorySelection(stack: stack, pills: pills, remainder: real.count - pills.count)
-    }
-
-    private var foldedStoryGroups: [StoryGroup] {
-        Self.foldedStorySelection(from: app.stories.trayGroups).stack
-    }
-
-    /// Find 32: the folded tray is anonymous circles until asked. One
-    /// tap opens it into the same people, named — each pill opens that
-    /// person's story, not whichever happened to be first. Order never
-    /// changes between the two states, so VoiceOver walks the same row;
-    /// names are the real first name, truncated at the tail rather than
-    /// shrunk, with the full name in the accessibility label.
-    @ViewBuilder
-    private var foldedStoryTray: some View {
-        let selection = Self.foldedStorySelection(from: app.stories.trayGroups)
-        let groups = selection.stack
-        let unseenCount = app.stories.trayGroups.filter { !$0.isComposerPlaceholder && $0.ring == .unseen }.count
-        if foldedStoriesExpanded {
-            HStack(spacing: 4) {
-                // Two named pills fit a toolbar beside the header capsule;
-                // a third would only truncate every name to a letter. The
-                // rest are one honest "+n" into Stories.
-                ForEach(selection.pills) { group in
-                    Button {
-                        Task { await openStory(group) }
-                    } label: {
-                        HStack(spacing: 5) {
-                            ModulaAvatar(initials: group.author.initials, url: group.author.avatarURL, size: 24)
-                                .padding(1.5)
-                                .background(
-                                    Circle().strokeBorder(
-                                        group.ring == .unseen ? app.appearance.liveAccent : Color.secondary.opacity(0.4),
-                                        lineWidth: 1.5
-                                    )
-                                )
-                            Text(Self.storyFirstName(group.author.displayName))
-                                .font(.caption.weight(.semibold))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .frame(maxWidth: 56, alignment: .leading)
-                        }
-                        .padding(.horizontal, 6)
-                        .frame(minHeight: ModulaLayout.minimumTouch)
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .modulaGlass(in: Capsule(), interactive: true)
-                    .accessibilityLabel("\(group.author.displayName), \(group.ring == .unseen ? "unseen story" : "story")")
-                    .accessibilityIdentifier("home.stories.folded.\(group.id)")
-                }
-                if selection.remainder > 0 {
-                    Button {
-                        app.navigation.open(.stories(.root))
-                        HapticEngine.shared.play(.navigation)
-                    } label: {
-                        Text("+\(selection.remainder)")
-                            .font(.caption.weight(.bold))
-                            .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("All stories")
-                    .accessibilityIdentifier("home.stories.folded.all")
-                }
-                Button {
-                    withAnimation(ModulaMotion.animation(.railCollapse, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
-                        foldedStoriesExpanded = false
-                    }
-                    HapticEngine.shared.play(.selection)
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.caption.weight(.bold))
-                        .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Collapse stories")
-                .accessibilityIdentifier("home.stories.folded.collapse")
-            }
-            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92, anchor: .leading)))
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("home.stories.folded.expanded")
-        } else {
-            Button {
-                // An interruptible spring (find 43): tapping again mid-flight
-                // retargets it instead of restarting a fixed-duration ease.
-                withAnimation(ModulaMotion.animation(.railExpand, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
-                    foldedStoriesExpanded = true
-                }
-                HapticEngine.shared.play(.selection)
-            } label: {
-                HStack(spacing: ModulaSpacing.xs) {
-                    ModulaWordmark(height: 22)
-                    HStack(spacing: -8) {
-                        ForEach(groups) { group in
-                            ModulaAvatar(initials: group.author.initials, url: group.author.avatarURL, size: 24)
-                                .padding(1.5)
-                                .background(
-                                    Circle().strokeBorder(
-                                        group.ring == .unseen ? app.appearance.liveAccent : Color.secondary.opacity(0.4),
-                                        lineWidth: 1.5
-                                    )
-                                )
-                        }
-                    }
-                }
-                .frame(minHeight: ModulaLayout.minimumTouch)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .transition(reduceMotion ? .opacity : .scale(scale: 0.8, anchor: .top).combined(with: .opacity))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(unseenCount > 0 ? String(localized: "Stories, \(unseenCount) new") : String(localized: "Stories"))
-            .accessibilityHint("Shows whose stories these are")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier("home.stories.folded")
-        }
     }
 
     /// First name for a story pill; the whole name when it is one word,
@@ -2702,7 +2709,15 @@ private struct HomeCatchUpSection: View {
             .filter { !excluding.contains($0.id) }
             .filter { post in
                 guard let a = post.author else { return false }
-                if let own = app.profile.ownProfile, own.handle.caseInsensitiveCompare(a.handle) == .orderedSame { return false }
+                // Never suggest the person to themselves. The one
+                // ownership source knows the account id, primary
+                // handle, acting identity, owned identities and pages
+                // even before the own identity finishes loading --
+                // the loaded-handle-only check suggested Andrei to
+                // Andrei whenever it had not.
+                if app.postOwnership(for: post).isOwn { return false }
+                if let own = app.profile.ownProfile,
+                   own.actorID == a.id || own.handle.caseInsensitiveCompare(a.handle) == .orderedSame { return false }
                 if ModulaFixtureFilter.isFixture(name: a.displayName, handle: a.handle) { return false }
                 return !(post.text ?? "").isEmpty || !post.media.isEmpty
             }
@@ -3131,11 +3146,16 @@ private struct HomeComposerPrompt: View {
                 .clipShape(Circle())
                 .accessibilityHidden(true)
         } else {
-            Image(systemName: "person.crop.circle.fill")
-                .font(.system(size: 32))
-                .foregroundStyle(.secondary)
-                .frame(width: 36, height: 36)
-                .accessibilityHidden(true)
+            // The known own identity's initials (account facts included,
+            // so they are right before the identity loads), never a
+            // generic person icon that flashes into a photo.
+            ModulaAvatar(
+                initials: ProfileTabAvatarRenderer.initials(profile: app.profile.ownProfile, account: app.auth.account),
+                url: app.profile.ownProfile?.avatarURL,
+                size: 36,
+                name: app.profile.ownProfile?.displayName
+            )
+            .accessibilityHidden(true)
         }
     }
 
@@ -4464,34 +4484,6 @@ struct MolibooBriefing {
         case (let m?, nil): return m
         case (nil, let f?): return f
         case (nil, nil): return nil
-        }
-    }
-}
-
-private extension View {
-    /// Pins the bar's content under the navigation bar, matching
-    /// Drafts/Activity. The bar's content swaps in place (switcher, feed
-    /// pill, newer-posts pill, back-to-top pill) — nothing sits in a
-    /// separate overlay below it any more, so no pill can drift down the
-    /// screen while shrinking.
-    @ViewBuilder
-    func modulaPinnedTopBar<Bar: View>(backdrop: Bool = true, @ViewBuilder _ bar: () -> Bar) -> some View {
-        // One full-width backdrop on every OS (2026-12-13 video: the
-        // iOS 26 safeAreaBar had none, so the centred Following pill
-        // floated bare over post text passing underneath). The bar
-        // content is centred in a full-width strip; the shared edge
-        // blur holds through it and fades below.
-        let strip = bar()
-            .frame(maxWidth: .infinity)
-            .background {
-                if backdrop {
-                    ModulaEdgeBlur(edge: .top, solid: 0.65).padding(.bottom, -ModulaEdgeBlur.restingFade)
-                }
-            }
-        if #available(iOS 26.0, *) {
-            self.safeAreaBar(edge: .top, spacing: 0) { strip }
-        } else {
-            self.safeAreaInset(edge: .top, spacing: 0) { strip }
         }
     }
 }

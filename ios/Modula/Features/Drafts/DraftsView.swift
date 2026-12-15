@@ -567,12 +567,13 @@ struct DraftRow: View {
         .accessibilityHint("Continue draft")
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             Button("Continue", systemImage: "arrow.right.circle", action: onContinue)
-                .tint(.accentColor)
+                .tint(ModulaSwipeTint.blue.color)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button("Delete", role: .destructive, action: onDelete)
-            Button("Continue", action: onContinue)
-                .tint(.accentColor)
+            Button("Delete", systemImage: "trash", role: .destructive, action: onDelete)
+            .tint(ModulaSwipeTint.red.color)
+            Button("Continue", systemImage: "arrow.right.circle", action: onContinue)
+                .tint(ModulaSwipeTint.blue.color)
         }
         .contextMenu {
             Button("Continue", systemImage: "arrow.right.circle", action: onContinue)

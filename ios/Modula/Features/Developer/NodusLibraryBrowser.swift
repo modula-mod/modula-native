@@ -204,10 +204,11 @@ struct NodusLibraryBrowser: View {
                     Button("Delete", systemImage: "trash", role: .destructive) {
                         Task { await model.deleteProject(project) }
                     }
+                    .tint(ModulaSwipeTint.red.color)
                     Button(project.archived ? "Restore" : "Archive", systemImage: "archivebox") {
                         Task { await model.setProjectArchived(project, archived: !project.archived) }
                     }
-                    .tint(.indigo)
+                    .tint(ModulaSwipeTint.indigo.color)
                 }
             }
         }
@@ -239,6 +240,7 @@ struct NodusLibraryBrowser: View {
                             await model.deleteFolder(folder)
                         }
                     }
+                    .tint(ModulaSwipeTint.red.color)
                 }
                 .contextMenu {
                     Button("Rename", systemImage: "pencil") { naming = .editFolder(folder) }
@@ -313,24 +315,25 @@ struct NodusLibraryBrowser: View {
             Button(placement?.important == true ? "Unmark" : "Important", systemImage: "flag") {
                 Task { await model.setImportant(conversation, important: placement?.important != true) }
             }
-            .tint(.red)
+            .tint(ModulaSwipeTint.red.color)
             Button(placement?.favorite == true ? "Unfavourite" : "Favourite", systemImage: "star") {
                 Task { await model.setFavorite(conversation, favorite: placement?.favorite != true) }
             }
-            .tint(.yellow)
+            .tint(ModulaSwipeTint.amber.color)
             Button(conversation.pinned ? "Unpin" : "Pin", systemImage: conversation.pinned ? "pin.slash" : "pin") {
                 Task { await model.setPinned(conversation, pinned: !conversation.pinned) }
             }
-            .tint(.orange)
+            .tint(ModulaSwipeTint.orange.color)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button("Delete", systemImage: "trash", role: .destructive) {
                 Task { await model.delete(conversation) }
             }
+            .tint(ModulaSwipeTint.red.color)
             Button(placement?.archived == true ? "Restore" : "Archive", systemImage: "archivebox") {
                 Task { await model.setArchived(conversation, archived: placement?.archived != true) }
             }
-            .tint(.indigo)
+            .tint(ModulaSwipeTint.indigo.color)
         }
         .contextMenu {
             Menu("Organise", systemImage: "folder") {

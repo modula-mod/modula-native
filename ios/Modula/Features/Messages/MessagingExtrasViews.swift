@@ -111,6 +111,7 @@ struct ChatPinnedMessagesList: View {
                         Button("Unpin", systemImage: "pin.slash", role: .destructive) {
                             extras.unpin(pin.id, in: conversationID)
                         }
+                        .tint(ModulaSwipeTint.red.color)
                     }
                 }
             }
@@ -211,15 +212,18 @@ struct ChatScheduleSheet: View {
                             .accessibilityElement(children: .combine)
                             .swipeActions {
                                 Button("Cancel", systemImage: "trash", role: .destructive) { extras.cancelScheduled(item.id) }
+                                .tint(ModulaSwipeTint.red.color)
                                 Button("Reschedule", systemImage: "clock.arrow.circlepath") {
                                     reschedulingID = item.id
                                     rescheduleAt = max(item.sendAt, Date().addingTimeInterval(60 * 60))
                                 }
+                                .tint(ModulaSwipeTint.blue.color)
                                 if item.failed {
                                     Button("Retry", systemImage: "arrow.clockwise") {
                                         extras.retryScheduled(item.id)
                                         Task { await extras.dispatchDue(using: app.messaging) }
                                     }
+                                    .tint(ModulaSwipeTint.green.color)
                                 }
                             }
                             .contextMenu {

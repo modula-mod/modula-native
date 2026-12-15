@@ -494,10 +494,17 @@ struct PostMediaAspectImage: View {
                 }
             case .loading:
                 Color.primary.opacity(0.08).modulaShimmer()
+                    .overlay {
+                        Label("Loading photo", systemImage: "photo")
+                            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    }
             }
         }
         .frame(width: displaySize.width, height: displaySize.height)
-        .background(Color.primary.opacity(0.05))
+        // No slab behind a fitted picture: when the real image is
+        // shorter than its box the canvas shows, not grey bands
+        // framing it as a blank rectangle. Loading and failure draw
+        // their own labelled surfaces above.
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .clipped()
         .accessibilityIdentifier("post.attachment.\(attachment.id)")

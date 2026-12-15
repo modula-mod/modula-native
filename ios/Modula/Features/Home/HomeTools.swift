@@ -227,6 +227,13 @@ struct HomeSummarySheet: View {
 /// Former "Tools" sheet: refresh and Manage following now live in the Feeds sheet / accessory once each.
 typealias HomeFeedToolsSheet = HomeFeedsSheet
 
+extension Notification.Name {
+    /// The Feeds sheet asking Home to show its Board tab. The Board is
+    /// Home-local state, not a route or a feed, so this is the one
+    /// hand-off; Home owns the state and answers it.
+    static let modulaHomeShowBoard = Notification.Name("modula.home.showBoard")
+}
+
 struct HomeFeedsSheet: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -259,12 +266,16 @@ struct HomeFeedsSheet: View {
     /// All My Feeds in pin order; before the list loads, the three Home
     /// modes, as today.
     private var sheetCards: [SheetFeedCard] {
+        // Board first, exactly as in the tabs: it was missing from this
+        // grid altogether. Never pinned or unpinned -- pins are feed
+        // state and the Board is not a feed.
+        let board = SheetFeedCard(id: "board", title: "Board", blurb: "Your widgets and console", symbol: "square.grid.2x2", pinned: nil)
         if app.feeds.myFeeds.isEmpty {
-            return HomeMode.allCases.map {
+            return [board] + HomeMode.allCases.map {
                 SheetFeedCard(id: $0.rawValue, title: $0.heroSubtitle, blurb: $0.feedBlurb, symbol: $0.feedSymbol, pinned: nil)
             }
         }
-        return app.feeds.myFeeds.map { feed in
+        return [board] + app.feeds.myFeeds.map { feed in
             let blurb = HomeMode(rawValue: feed.id)?.feedBlurb ?? feed.description
             return SheetFeedCard(id: feed.id, title: feed.title, blurb: blurb, symbol: feed.symbol, pinned: app.feeds.isSegmentMember(feed))
         }
@@ -347,7 +358,11 @@ struct HomeFeedsSheet: View {
         let accent = app.appearance.liveAccent
         return ZStack(alignment: .bottomTrailing) {
             Button {
-                app.navigation.replaceContext(with: .home(card.id))
+                if card.id == "board" {
+                    NotificationCenter.default.post(name: .modulaHomeShowBoard, object: nil)
+                } else {
+                    app.navigation.replaceContext(with: .home(card.id))
+                }
                 HapticEngine.shared.play(.navigation)
                 dismiss()
             } label: {

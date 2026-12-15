@@ -15,6 +15,7 @@ struct RootView: View {
     @Environment(\.colorSchemeContrast) private var systemContrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var routeTransitions
     // Device preferences that change the shell itself (re-render on change).
     @AppStorage(ModulaPreferences.Key.labsDebugOverlays) private var debugOverlays = false
@@ -266,6 +267,24 @@ struct RootView: View {
         // is hidden, so focused screens and the keyboard get the full
         // height and no empty scroll space.
         let chromeClearance = chromeMetrics.scrollBottomContentMargin(chromeVisible: chromeVisible)
+        // Hide-on-scroll, Home feed only (Andrei, 2026-12-15): the tab
+        // capsule and the accessory strip above it melt away together
+        // while the feed scrolls down and return on scroll up or at
+        // the top (`FeedChromeHidePolicy` holds the hysteresis). It
+        // is a visual slide over a full-height scroll view, and the
+        // reserved bottom content margin above deliberately does NOT
+        // shrink with it: a margin that moved mid-scroll would jump
+        // the content and could trap the last post, while the constant
+        // reservation keeps every post reachable and resting clear.
+        // Never hidden while a panel or accessories are open, and
+        // never with the acting-as pill or its fallback notice up --
+        // the anti-wrong-identity invariant outranks the melt.
+        // VoiceOver and Switch Control never hide it at all.
+        let isHomeFeed: Bool = { if case .home = navigation.currentRoute { return true }; return false }()
+        let feedChromeHidden = chromeVisible && isHomeFeed && FeedChromeScrollState.shared.hidden
+            && expandableBar.state == .resting
+            && app.actingActor.actingIdentityName == nil
+            && app.actingActor.fallbackNotice == nil
         ZStack(alignment: .bottom) {
             // The tabs run FULL HEIGHT under the floating chrome
             // (Andrei, 2026-12-13, UI fix no.1: the tab bar "has a
@@ -316,6 +335,15 @@ struct RootView: View {
                                      showsAccessory: accessoryVisible(policy: policy),
                                      store: expandableBar)
                 ExpandableBottomChrome(route: navigation.currentRoute, showsAccessory: accessoryVisible(policy: policy), store: expandableBar)
+                    // Slide, a slight settle and a fade; Reduce Motion
+                    // keeps the fade alone, in place.
+                    .scaleEffect(feedChromeHidden && !reduceMotion ? 0.96 : 1, anchor: .bottom)
+                    .offset(y: feedChromeHidden && !reduceMotion ? chromeMetrics.reservedBottomHeight + 48 : 0)
+                    .opacity(feedChromeHidden ? 0 : 1)
+                    .allowsHitTesting(!feedChromeHidden)
+                    .accessibilityHidden(feedChromeHidden)
+                    .animation(reduceMotion ? .easeInOut(duration: 0.15) : .snappy(duration: 0.34),
+                               value: feedChromeHidden)
             }
         }
     }
@@ -769,7 +797,7 @@ extension AppPresentation {
         // (`.installedModules` is the step-2 panel: a greedy ScrollView, so
         // `.content()` would fall back to half with no large option — `.form`
         // is the honest sizing for a launcher whose content runs 200–2000 pt.)
-        case .homeFeeds, .homeFeedTools, .homeSummary, .discoverFilter,
+        case .homeSummary, .discoverFilter,
              .activitySummary, .activityFilter,
              .installedModules, .commandCenter, .collectionPicker, .createPicker,
              .communityNoteComposer, .postTextSelection: .form
@@ -777,6 +805,11 @@ extension AppPresentation {
         // Exhaustive on purpose (no `default:`): a future case must get an
         // explicit sizing instead of silently falling back to `.full`.
         case .composer, .appearancePicker, .intelligenceChat, .intelligenceMissions: .full
+        // Feeds outgrew the half detent: the grid plus display options
+        // plus following rows left "Hide module posts" cut in half at
+        // the bottom edge on open (2026-12-15 video). Full, still a
+        // task sheet, content scrolling inside it.
+        case .homeFeeds, .homeFeedTools: .full
         }
     }
 }

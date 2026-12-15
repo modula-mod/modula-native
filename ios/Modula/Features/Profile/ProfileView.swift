@@ -418,7 +418,16 @@ struct ProfileView: View {
         // reordered tab stands in the row at once instead of the
         // stale DTO this screen opened with.
         .sheet(isPresented: $showsTabEditor, onDismiss: { Task { await refreshCurrent() } }) {
-            ProfileTabsEditorView()
+            // Large, always: with no detent the editor opened
+            // part-height and its last rows stood cut at the
+            // bottom of the screen (2026-12-15 video). The people
+            // shelves on show go in too, so the editor accounts
+            // for every word in the row.
+            ProfileTabsEditorView(peopleTitles: shelfTabs
+                .filter { [.followers, .following, .connections, .links].contains($0) }
+                .map(\.title))
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showsFrames) {
             Group {
@@ -740,7 +749,15 @@ struct ProfileView: View {
         // text sizes grow it, and the backdrop must hold through
         // all of it.
         let protectedHeight = header + (shelfPinned ? shelfBarHeight : 0)
-        let totalHeight = header + (shelfPinned ? shelfBarHeight + 30
+        // 56 pt of progressive fade under the pinned identity
+        // menu (Andrei, 2026-12-15), not 30: the shared
+        // theme-matched ModulaEdgeBlur (canvas or panel frost,
+        // opaque under Reduce Transparency) holds full strength
+        // through the header and tabs, then melts the posts
+        // scrolling under it instead of cutting them on a line.
+        // It is a backdrop behind the row, never a filter over
+        // it, so View and Edit stay outside any filtered layer.
+        let totalHeight = header + (shelfPinned ? shelfBarHeight + 56
                                                 : ModulaEdgeBlur.restingFade)
         let solid = ProfileScrollMath.headerSolidFraction(protectedHeight: protectedHeight,
                                                           totalHeight: totalHeight)
@@ -1278,7 +1295,7 @@ struct ProfileView: View {
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "heart.circle")
-                        Text("Creator dashboard")
+                        Text("Monetisation")
                             .font(.subheadline.weight(.semibold))
                         Spacer()
                         Text("Subscriptions, tips and gifts")
@@ -1709,7 +1726,10 @@ struct ProfileView: View {
                 entries: IdentityTextTabs.entries(
                     shelves: tabs, shelfTitle: { shelfTitle($0) }, customs: customs),
                 selected: selection,
-                accent: heroTint,
+                // The viewer's full-strength accent: the identity
+                // tint could be a washed cover colour the underline
+                // vanished into (2026-12-15 video).
+                accent: app.appearance.liveAccent,
                 onSelect: { choice in
                     switch choice {
                     case .shelf(let tab):
@@ -1739,13 +1759,23 @@ struct ProfileView: View {
                 Button {
                     showsTabEditor = true
                 } label: {
-                    Text("Edit")
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundStyle(.secondary)
-                        .frame(minWidth: ModulaLayout.minimumTouch, minHeight: 48)
-                        .contentShape(Rectangle())
+                    // A real button like View (Andrei, 2026-12-15);
+                    // the tabs themselves stay plain text.
+                    HStack(spacing: 4) {
+                        Image(systemName: "pencil")
+                            .font(.caption2.weight(.bold))
+                            .accessibilityHidden(true)
+                        Text("Edit")
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 14)
+                    .frame(minWidth: ModulaLayout.minimumTouch,
+                           minHeight: ModulaLayout.minimumTouch)
+                    .modulaGlass(in: Capsule(), interactive: true)
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Edit Tabs")
@@ -1766,10 +1796,14 @@ struct ProfileView: View {
         // stays legible over the posts in both schemes and on the
         // identity panel's frost.
         .background(alignment: .bottom) {
-            Rectangle()
-                .fill(Color.primary.opacity(0.12))
-                .frame(height: 0.5)
-                .accessibilityHidden(true)
+            // No hard line on the floating copy: the progressive
+            // blur under it is the edge (2026-12-15).
+            if !floating {
+                Rectangle()
+                    .fill(Color.primary.opacity(0.12))
+                    .frame(height: 0.5)
+                    .accessibilityHidden(true)
+            }
         }
         // The in-scroll bar only reports whether it has reached the pin line; once pinned, a
         // copy is drawn outside the ScrollView (above a real blur strip) and this one hides.
@@ -1780,6 +1814,9 @@ struct ProfileView: View {
             if pinned != shelfPinned { shelfPinned = pinned }
         }
         .opacity(!pinnedBehaviour || floating || !shelfPinned ? 1 : 0)
+        // The hidden in-scroll copy must never take a tap meant
+        // for the floating row above it.
+        .allowsHitTesting(!pinnedBehaviour || floating || !shelfPinned)
         // No manual pin offset, and no top content margin for the pinned
         // section header to rest at: this copy only reports its real
         // position and hides at the pin line, where the floating copy

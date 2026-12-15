@@ -22,6 +22,8 @@ final class PDFInlineCarouselTests: XCTestCase {
 
     func testCounterAndProgress() {
         XCTAssertEqual(PDFCarouselMath.counterText(slide: 0, pageCount: 8), "8 pages")
+        XCTAssertEqual(PDFCarouselMath.counterText(slide: 0, pageCount: 1), "1 page")
+        XCTAssertEqual(PDFCarouselMath.pageCountText(1), "1 page")
         XCTAssertEqual(PDFCarouselMath.counterText(slide: 3, pageCount: 8), "3 / 8")
         XCTAssertEqual(PDFCarouselMath.counterText(slide: 20, pageCount: 8), "8 / 8")
         XCTAssertEqual(PDFCarouselMath.counterText(slide: 0, pageCount: 0), "PDF")

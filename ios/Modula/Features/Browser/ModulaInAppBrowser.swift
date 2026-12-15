@@ -2229,6 +2229,7 @@ private struct ModulaBrowserHistoryView: View {
                 entries.removeAll { $0.id == entry.id }
                 HapticEngine.shared.play(.selection)
             } label: { Label("Delete", systemImage: "trash") }
+            .tint(ModulaSwipeTint.red.color)
         }
         .contextMenu {
             Button { UIPasteboard.general.url = entry.url } label: { Label("Copy link", systemImage: "link") }
@@ -3289,7 +3290,8 @@ struct ModulaBrowserExtensionsView: View {
                                 }
                                 .font(.subheadline)
                                 .swipeActions {
-                                    Button("Forget", role: .destructive) { store.setDecision(ext.id, host: site, nil) }
+                                    Button("Forget", systemImage: "nosign", role: .destructive) { store.setDecision(ext.id, host: site, nil) }
+                                    .tint(ModulaSwipeTint.red.color)
                                 }
                             }
                         }
