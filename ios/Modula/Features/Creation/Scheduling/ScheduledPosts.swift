@@ -137,6 +137,15 @@ enum ScheduledPostTimeZone {
         let style = Date.FormatStyle(date: .abbreviated, time: .shortened, timeZone: timeZone)
         return "\(date.formatted(style)) · \(label(timeZone))"
     }
+
+    /// Find 417: one preview sentence naming the exact instant the
+    /// server will be given and the zone it is shown in. Callers pass
+    /// the effective date, so a Quiet Hours adjustment is the time
+    /// named here, never the raw picker selection. Display truth only,
+    /// as above: no chosen zone is stored with the post.
+    static func previewSentence(for date: Date, timeZone: TimeZone = .current) -> String {
+        "This post will be sent \(line(for: date, timeZone: timeZone))."
+    }
 }
 
 struct ScheduledPostPage: Sendable {
@@ -621,15 +630,15 @@ struct PostScheduleSheet: View {
             }
 
             Section {
-                Text("Your post publishes automatically at the scheduled time. You can cancel it from Drafts until then.")
+                // Finds 179/417: the exact effective instant and the
+                // zone it is shown in, in one sentence, before saving.
+                // It is this iPhone's zone; no chosen zone is stored.
+                Text(ScheduledPostTimeZone.previewSentence(for: effectiveDate))
+                    .font(.footnote.weight(.semibold))
+                    .accessibilityIdentifier("compose.schedule.preview")
+                Text("You can cancel it from Drafts until then.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                // Find 179: name the zone these times are in. It is this
-                // iPhone's zone; no chosen zone is stored with the post.
-                Text("Times use this iPhone’s time zone: \(ScheduledPostTimeZone.label()).")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("compose.schedule.timeZone")
             }
         }
         .navigationTitle("Schedule post")

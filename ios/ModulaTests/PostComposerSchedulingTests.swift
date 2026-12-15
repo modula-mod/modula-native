@@ -641,6 +641,19 @@ final class PostComposerSchedulingTests: XCTestCase {
         )
     }
 
+    func testFind417PreviewSentenceNamesExactInstantAndZone() throws {
+        let london = try XCTUnwrap(TimeZone(identifier: "Europe/London"))
+        let bucharest = try XCTUnwrap(TimeZone(identifier: "Europe/Bucharest"))
+        let instant = Date(timeIntervalSince1970: 1_797_000_000)
+        let sentence = ScheduledPostTimeZone.previewSentence(for: instant, timeZone: london)
+        XCTAssertTrue(sentence.hasPrefix("This post will be sent "))
+        XCTAssertTrue(sentence.contains(ScheduledPostTimeZone.line(for: instant, timeZone: london)))
+        XCTAssertTrue(sentence.hasSuffix("Europe/London."))
+        // The same instant in another zone is a different sentence, so
+        // travel can never silently change what the preview promised.
+        XCTAssertNotEqual(sentence, ScheduledPostTimeZone.previewSentence(for: instant, timeZone: bucharest))
+    }
+
     func testFind179TextOnlyDraftKeepsTheWordsAndNothingElse() throws {
         var post = fixtureScheduledPost()
         post.state = .failed
