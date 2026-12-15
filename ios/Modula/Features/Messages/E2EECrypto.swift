@@ -116,6 +116,25 @@ enum E2EECryptoError: Error {
     /// device cannot resolve). The send is refused outright: the one
     /// outcome that must never happen is the words leaving plain.
     case encryptedRouteUnavailable
+    /// The recipient actor has no enrolled device keys on the server
+    /// (an envelope 404 from the key read, or an empty devices list).
+    /// This is a waiting state, not a generic send failure: the other
+    /// person only has to open modula once for automatic enrolment to
+    /// publish their keys, and the queued text must never go plain
+    /// while waiting.
+    case recipientNotEnrolled
+    /// A direct encrypted chat did not resolve to exactly one
+    /// non-self actor. Guessing with participants.first could encrypt
+    /// to yourself or to the wrong person, so the send stops here.
+    case invalidParticipantSet
+    /// The server enrols and relays E2EE under the account's primary
+    /// actor and ignores X-Acting-Actor. While acting as another
+    /// identity, encrypted messaging is refused visibly rather than
+    /// silently sending as the primary.
+    case actingIdentityUnsupported
+    /// Key material on this iPhone is bound to a different account.
+    /// It is never uploaded under the current account.
+    case enrolmentAccountMismatch
     /// The handshake names a signed prekey this device no longer holds
     /// (audit R4): it was rotated away and its retention bound passed.
     /// Failing honestly here is the only correct outcome — substituting
@@ -131,6 +150,11 @@ enum E2EECryptoError: Error {
     /// responder rejects outright — no session, no classical
     /// derivation (design section 1.2).
     case invalidV2Handshake
+    /// The chat is not in the mode this message was written for, or
+    /// its mode is being switched right now. A message written
+    /// encrypted is never sent as standard on a retry's word, and a
+    /// standard send never races a flip to encrypted.
+    case chatModeChanged
 }
 
 /// Double Ratchet session state (section 5.6). Codable so the session store

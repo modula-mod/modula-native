@@ -1724,6 +1724,14 @@ struct ConversationListView: View {
 
     @ViewBuilder
     private var errorBanner: some View {
+        if let enrolment = app.messaging.e2eeEnrolmentError {
+            MessagesRetryBanner(message: enrolment) {
+                await app.messaging.ensureE2EEEnrolled()
+            }
+            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.bottom, 12)
+            .accessibilityIdentifier("messages.e2ee.enrolmentError")
+        }
         if let message = app.messaging.actionError {
             MessagesRetryBanner(message: "Showing saved messages. \(message)") {
                 app.messaging.clearActionError()
@@ -2144,6 +2152,7 @@ struct ConversationView: View {
     @State private var showSchedule = false
     /// Sticker drawer open or a voice note recording: floating thread controls step aside.
     @State private var composerBusy = false
+    @State private var confirmStandardSwitch = false
 
     /// Explicitly typed titles, kept out of the long modifier chain
     /// below: an inline ternary inside Text made the compiler give up
@@ -2176,8 +2185,8 @@ struct ConversationView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // Round 8: celebration words + send/receive flourishes (ChatAmbientWallpapers.swift).
             .chatMessageEffects(conversationID)
-            .modifier(E2EEScreenshotDetectionModifier(conversationID: conversationID, remoteActorID: app.messaging.conversation(id: conversationID)?.participants.first?.id ?? ""))
-            .modifier(E2EEKeyChangeBannerModifier(remoteActorID: app.messaging.conversation(id: conversationID)?.participants.first?.id ?? "", remoteName: app.messaging.conversation(id: conversationID)?.participants.first?.displayName ?? "This contact"))
+            .modifier(E2EEScreenshotDetectionModifier(conversationID: conversationID, remoteActorID: app.messaging.cachedE2EERemote(for: conversationID)?.id ?? ""))
+            .modifier(E2EEKeyChangeBannerModifier(conversationID: conversationID, remoteActorID: app.messaging.cachedE2EERemote(for: conversationID)?.id ?? "", remoteName: app.messaging.cachedE2EERemote(for: conversationID)?.displayName ?? "This contact"))
             .environment(\.chatThemeAccent, app.messaging.bubbleAccent(for: conversationID))
             .background {
                 if let theme = app.messaging.theme(for: conversationID), !ChatThemePalette.background(theme).isEmpty {
@@ -2295,6 +2304,8 @@ struct ConversationView: View {
                         // stops them overlapping the field and stops bubbles bleeding through.
                         EmptyView()
                     } else {
+                        ConversationActionErrorBanner(conversationID: conversationID)
+                        ChatE2EEQueueBar(conversationID: conversationID)
                         ChatGraceOutboxBar(conversationID: conversationID)
                         gestureTip
                         ConversationComposerDock(
@@ -2322,6 +2333,11 @@ struct ConversationView: View {
 
     private var presentedThread: some View {
         decoratedThread
+            .modifier(ChatStandardSwitchConfirmationModifier(
+                presented: $confirmStandardSwitch, conversationID: conversationID
+            ) { result in
+                if let result { app.messaging.setActionError(result, conversationID: conversationID) }
+            })
             .confirmationDialog("Remind me", isPresented: Binding(get: { remindFor != nil }, set: { if !$0 { remindFor = nil } }),
                                 titleVisibility: .visible, presenting: remindFor) { message in
                 ForEach(MessageReminders.When.allCases) { when in
@@ -2487,6 +2503,7 @@ struct ConversationView: View {
                                         Label("Chat Settings", systemImage: "slider.horizontal.3")
                                     }
                                 }
+                                encryptionMenuItems
                                 Section {
                                     Button {
                                         searching = true
@@ -2549,6 +2566,12 @@ struct ConversationView: View {
             async let thread: Void = messaging.loadThreadIfNeeded(id)
             async let probe: Void = messaging.probeCapabilities()
             _ = await (thread, probe)
+            // The probe may have landed after the thread: switch
+            // history, and the thread judged under it, are owed once.
+            if messaging.capabilities.e2eeModeSwitch, messaging.encryptionEvents[id] == nil,
+               messaging.conversation(id: id)?.kind == .direct {
+                await messaging.refreshThread(id)
+            }
             let kind = conversation?.kind
             let firstParticipant = conversation?.participants.first?.id
             // build fix: the TaskGroup form tripped the region-based isolation checker.
@@ -2617,6 +2640,65 @@ struct ConversationView: View {
         .id("call.\(record.id)")
     }
 
+    /// The per-chat switch in the thread menu, on the same terms as
+    /// the encryption info screen: nothing offered on a server
+    /// without e2ee.modeSwitch, standard only after the explicit
+    /// confirmation, encrypted only when both phones are set up.
+    @ViewBuilder
+    private var encryptionMenuItems: some View {
+        if conversation?.kind == .direct {
+            Section {
+                if !app.messaging.capabilities.e2eeModeSwitch {
+                    Label("Encryption switching unavailable", systemImage: "lock.slash")
+                } else if app.messaging.isTreatedAsEncrypted(conversationID) {
+                    Button {
+                        confirmStandardSwitch = true
+                    } label: {
+                        Label("Switch to standard", systemImage: "lock.open")
+                    }
+                    .disabled(app.messaging.encryptionSwitchBusyIDs.contains(conversationID))
+                    .accessibilityIdentifier("messages.conversation.switchStandard")
+                } else if app.messaging.capabilities.e2eeEnabled {
+                    Button {
+                        Task {
+                            if let error = await app.messaging.switchChatEncryption(conversationID, to: .encrypted) {
+                                app.messaging.setActionError(error, conversationID: conversationID)
+                            }
+                        }
+                    } label: {
+                        Label("Switch to encrypted", systemImage: "lock.fill")
+                    }
+                    .disabled(app.messaging.encryptionSwitchBusyIDs.contains(conversationID))
+                    .accessibilityIdentifier("messages.conversation.switchEncrypted")
+                } else {
+                    Label("Encrypted messaging unavailable", systemImage: "lock.slash")
+                }
+            }
+        }
+    }
+
+    /// The chat's mode, always in the header: Encrypted or Standard
+    /// for a one-to-one chat, Standard for the rest, and a paused
+    /// warning for the non-direct encryption record that fails
+    /// closed. Nobody has to open a settings screen to know which
+    /// mode their next message will travel in.
+    private var headerMode: (label: String, symbol: String)? {
+        guard let conversation, !conversationID.hasPrefix("pending-direct:") else { return nil }
+        if app.messaging.isTreatedAsEncrypted(conversationID) {
+            return conversation.kind == .direct
+                ? (E2EEChatMode.encrypted.label, E2EEChatMode.encrypted.symbol)
+                : ("Encryption paused", "exclamationmark.triangle")
+        }
+        return (E2EEChatMode.standard.label, E2EEChatMode.standard.symbol)
+    }
+
+    private func encryptionSlots(items: [Message]) -> E2EEEncryptionEventPlacement.Slots {
+        E2EEEncryptionEventPlacement.place(
+            events: app.messaging.encryptionEvents[conversationID] ?? [],
+            messages: items.map { (id: $0.id, sentAt: $0.sentAt) },
+            hasOlder: app.messaging.threadHasMore[conversationID] ?? false)
+    }
+
     /// Name and avatar in the navigation bar; a direct chat's header opens that profile.
     private var header: some View {
         // Tapping the avatar or name opens Chat Settings.
@@ -2627,24 +2709,33 @@ struct ConversationView: View {
             HStack(spacing: 8) {
                 ModulaAvatar(initials: conversation?.participants.first?.initials ?? "?",
                              url: conversation?.participants.first?.avatarURL, size: 32)
-                Text(headerTitle)
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(Color.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    // The iOS 26 toolbar measured this Text at zero width (avatar
-                    // showed, name never did, with room to spare): take the ideal
-                    // width, capped so long group titles still truncate.
-                    .frame(maxWidth: 180, alignment: .leading)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .layoutPriority(1)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(headerTitle)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    if let mode = headerMode {
+                        Label(mode.label, systemImage: mode.symbol)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .accessibilityIdentifier("messages.conversation.mode")
+                    }
+                }
+                // The iOS 26 toolbar measured this Text at zero width (avatar
+                // showed, name never did, with room to spare): take the ideal
+                // width, capped so long group titles still truncate.
+                .frame(maxWidth: 180, alignment: .leading)
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(headerTitle)
+        .accessibilityLabel(headerMode.map { "\(headerTitle), \($0.label)" } ?? headerTitle)
         .accessibilityHint("Opens chat settings")
         .accessibilityIdentifier("messages.conversation.header")
     }
@@ -2685,7 +2776,7 @@ struct ConversationView: View {
                 Task { await app.messaging.refreshThread(conversationID) }
             }
             .transition(.opacity)
-        case _ where items.isEmpty:
+        case _ where items.isEmpty && (app.messaging.encryptionEvents[conversationID] ?? []).isEmpty:
             Group {
             if app.messaging.capabilities.send {
                 MessageStarterView(conversation: conversation) { text in
@@ -2912,6 +3003,7 @@ struct ConversationView: View {
                         let replyCounts = MessageReplyGrouping.counts(in: items)
                         let lastOwnID = items.last(where: \.isOwn)?.id
                         let calls = callSlots
+                        let encryptionEvents = encryptionSlots(items: items)
                         // Speed: one Set for search highlighting instead of a linear scan per bubble.
                         let matchIDs: Set<MessageID> = searching ? Set(searchMatches.map(\.id)) : []
                         // Speed: grouping + separators come from a memoised one-pass layout (see MessageThreadLayout).
@@ -2920,6 +3012,11 @@ struct ConversationView: View {
                             let message = row.message
                             let position = row.position
                             ForEach(calls.before[message.id] ?? []) { record in callRow(record) }
+                            ForEach(encryptionEvents.before[message.id] ?? []) { event in
+                                E2EEEncryptionEventRow(event: event)
+                                    .padding(.vertical, 8)
+                                    .id("encryption.\(event.eventID)")
+                            }
                             if let label = row.separator {
                                 MessageTimeSeparator(label: label)
                                     .padding(.top, index == 0 ? 0 : 12)
@@ -2998,6 +3095,11 @@ struct ConversationView: View {
                                     removal: .opacity.combined(with: .scale(scale: 0.9))))
                         }
                         ForEach(calls.trailing) { record in callRow(record) }
+                        ForEach(encryptionEvents.trailing) { event in
+                            E2EEEncryptionEventRow(event: event)
+                                .padding(.vertical, 8)
+                                .id("encryption.\(event.eventID)")
+                        }
                         ForEach(app.messaging.systemNotes[conversationID] ?? []) { note in
                             MessagingSystemNoteRow(note: note)
                                 .padding(.top, 10)
@@ -6514,10 +6616,9 @@ struct ChatInfoSheet: View {
                             NavigationLink {
                                 E2EEEncryptionInfoView(
                                     conversationID: conversationID,
-                                    remoteActorID: conversation.kind == .direct ? (conversation.participants.first?.id ?? "") : "",
-                                    remoteName: conversation.kind == .direct ? (conversation.participants.first?.displayName ?? "") : "",
+                                    initialRemoteActorID: conversation.kind == .direct ? (app.messaging.cachedE2EERemote(for: conversationID)?.id ?? "") : "",
+                                    initialRemoteName: conversation.kind == .direct ? (app.messaging.cachedE2EERemote(for: conversationID)?.displayName ?? "") : "",
                                     kind: conversation.kind,
-                                    initiallyTreatedAsEncrypted: app.messaging.isTreatedAsEncrypted(conversationID),
                                     loadedMessageIDs: messages.map(\.id))
                             } label: {
                                 // Find 493: the title reads the safety-number gate,
