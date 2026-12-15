@@ -945,6 +945,7 @@ final class PostCommentsStore {
     // MARK: Reactions, polls, pins, reports
 
     func react(_ comment: SocialComment, type: String) async {
+        guard !(await client.primaryOnlyEngagementIsPaused(.commentReaction)) else { return }
         guard let index = items.firstIndex(where: { $0.id == comment.id }) else { return }
         let previous = items[index]
         let removing = previous.viewerReaction == type
@@ -968,6 +969,7 @@ final class PostCommentsStore {
     }
 
     func vote(_ comment: SocialComment, option: Int?) async {
+        guard !(await client.primaryOnlyEngagementIsPaused(.commentPollVote)) else { return }
         do {
             if let fresh = try await repository.voteCommentPoll(commentID: comment.id, postID: postID, option: option),
                let index = items.firstIndex(where: { $0.id == comment.id }) {
@@ -2785,6 +2787,7 @@ struct PostCommentsSheet: View {
                 }
             )
         }
+        .engagementPauseAlert()
     }
 }
 

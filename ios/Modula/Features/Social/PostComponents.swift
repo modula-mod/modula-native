@@ -109,6 +109,7 @@ struct PostCard: View {
                     .simultaneousGesture(TapGesture(count: 2).onEnded {
                         guard ModulaPreferences.doubleTapToLike, post.hasMedia else { return }
                         if !post.liked { onLike() }
+                        guard !app.actingActor.isActingAsNonPrimary else { return }
                         HapticEngine.shared.play(.lightImpact)
                         heartBurst += 1
                     })
@@ -689,6 +690,7 @@ struct PostActions: View {
                 action: onRepost
             )
             .accessibilityIdentifier("home.action.repost.\(post.id)")
+            .accessibilityHint(app.actingActor.engagementPauseHint(.repost) ?? "")
             Spacer(minLength: 0)
             Button(action: onSave) {
                 Image(systemName: post.saved ? "bookmark.fill" : "bookmark")
@@ -782,7 +784,8 @@ struct PostActions: View {
             }
         }
         .accessibilityIdentifier("home.action.like.\(post.id)")
-        .accessibilityHint("Tap to like. Touch and hold for more reactions.")
+        .accessibilityHint(app.actingActor.engagementPauseHint(.like)
+                           ?? "Tap to like. Touch and hold for more reactions.")
         .accessibilityAction(named: Text("React")) {
             showsReactionPicker = true
             HapticEngine.shared.play(.contextOpen)

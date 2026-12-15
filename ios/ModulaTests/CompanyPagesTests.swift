@@ -696,3 +696,103 @@ final class MyAffiliationsTests: XCTestCase {
         XCTAssertEqual(store.sessionKey(.handle("ACME-Studio"), handleHint: nil), "acme-studio")
     }
 }
+
+// MARK: - No wrong-name tap (Council session 2, slice 1)
+
+@MainActor
+final class NoWrongNameTapTests: XCTestCase {
+    private func post() -> SocialPost {
+        var value = SocialPost(
+            id: "p1",
+            author: SocialAuthor(id: "a", handle: "ada", displayName: "Ada", avatarURL: nil),
+            createdAt: Date(), editedAt: nil, feed: "forYou", text: "Hello",
+            kind: .text, visibility: .public, audience: "public",
+            media: [], link: nil, module: nil, glowColour: nil,
+            engagement: PostEngagement(
+                liked: false, saved: false, reposted: false, viewerReaction: nil,
+                likeCount: 3, replyCount: 0, repostCount: 1, quoteCount: 0,
+                reactionCount: 3))
+        value.poll = SocialPostPoll(
+            id: "poll1", question: "Yes?",
+            options: [.init(id: "o1", text: "Yes", votes: 1),
+                      .init(id: "o2", text: "No", votes: 0)])
+        return value
+    }
+
+    func testActingPausesEveryListedWriteWithNoOptimisticState() async {
+        let client = GreenfieldClient(baseURL: nil)
+        await client.setActingActorId("company-1")
+        for action in PrimaryOnlyEngagement.allCases {
+            let paused = await client.primaryOnlyEngagementIsPaused(action)
+            XCTAssertTrue(paused, "\(action) must pause while acting")
+        }
+        let state = PostStateStore()
+        let actions = PostActionController(client: client, state: state)
+        let original = post()
+        actions.ingest(original)
+        await actions.toggleLike(original)
+        await actions.setReaction(original, reaction: .like)
+        await actions.toggleRepost(original)
+        let voted = await actions.votePoll(original, optionID: "o1")
+        XCTAssertNil(voted)
+        let shown = actions.resolved(original)
+        XCTAssertFalse(shown.liked)
+        XCTAssertFalse(shown.reposted)
+        XCTAssertNil(shown.viewerReaction)
+        XCTAssertEqual(shown.likeCount, 3)
+        XCTAssertEqual(shown.repostCount, 1)
+        XCTAssertEqual(shown.poll?.totalVotes, 1)
+        XCTAssertTrue(shown.poll?.viewerVotes.isEmpty ?? false)
+        XCTAssertNil(actions.lastError, "A pause is not a failed request")
+
+        let profile = ProfileStore(client: client)
+        let followed = await profile.follow(profileID: "a", handle: "ada")
+        XCTAssertFalse(followed)
+        XCTAssertNil(profile.actionError)
+    }
+
+    func testPrimaryIsUnchangedAndSwitchBackReenables() async {
+        let client = GreenfieldClient(baseURL: nil)
+        for action in PrimaryOnlyEngagement.allCases {
+            let paused = await client.primaryOnlyEngagementIsPaused(action)
+            XCTAssertFalse(paused)
+        }
+        await client.setActingActorId("company-1")
+        await client.setActingActorId(nil)
+        let actions = PostActionController(client: client, state: PostStateStore())
+        let original = post()
+        actions.ingest(original)
+        // Unconfigured client: an attempted write fails and rolls back,
+        // which is exactly how a re-enabled primary differs from a pause.
+        await actions.toggleRepost(original)
+        XCTAssertNotNil(actions.lastError)
+        XCTAssertFalse(actions.resolved(original).reposted)
+    }
+
+    func testSafetyActionsAreNeverPaused() async {
+        let client = GreenfieldClient(baseURL: nil)
+        await client.setActingActorId("company-1")
+        let profile = ProfileStore(client: client)
+        let blocked = await profile.block(profileID: "a")
+        XCTAssertFalse(blocked, "Unconfigured client cannot complete it")
+        XCTAssertNotNil(profile.actionError,
+                        "Block was attempted while acting, not paused")
+        XCTAssertFalse(PrimaryOnlyEngagement.allCases.map(\.rawValue)
+            .contains(where: { ["save", "block", "mute", "report"].contains($0) }))
+    }
+
+    func testNoticeNamesIdentityAndSaysShownStateIsYours() {
+        let notice = EngagementPauseNotice(action: .like, actingName: "Milea Studio")
+        XCTAssertTrue(notice.message.contains("acting as Milea Studio"))
+        XCTAssertTrue(notice.message.contains("Nothing was sent"))
+        XCTAssertTrue(notice.message.contains("state shown is still yours"))
+        XCTAssertTrue(EngagementPauseNotice.hint(action: .follow, actingName: "Milea Studio")
+            .contains("Paused while acting as Milea Studio"))
+        let store = ActingActorStore(client: GreenfieldClient(baseURL: nil))
+        store.noteEngagementPaused(.like)
+        XCTAssertNil(store.engagementPause, "No pause notice as the primary")
+        XCTAssertNil(store.engagementPauseHint(.like))
+        store.resetForAccountChange()
+        XCTAssertNil(store.engagementPause)
+    }
+}

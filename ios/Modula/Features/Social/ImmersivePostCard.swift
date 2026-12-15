@@ -684,6 +684,8 @@ struct ImmersivePostCard: View {
         .simultaneousGesture(TapGesture(count: 2).onEnded {
             guard ModulaPreferences.doubleTapToLike else { return }
             if !post.liked && post.viewerReaction == nil { onLike() }
+            // A paused like gets the explanation, never the burst.
+            guard !app.actingActor.isActingAsNonPrimary else { return }
             HapticEngine.shared.play(.reactionSelect) // same haptic as picking a reaction
             heartBurst += 1
         })
@@ -740,7 +742,8 @@ struct ImmersivePostCard: View {
             .accessibilityValue(reactionCount > 0 ? "\(reactionCount)" : "")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { onLike() }
-            .accessibilityHint("Tap to like. Touch and hold for more reactions.")
+            .accessibilityHint(app.actingActor.engagementPauseHint(.like)
+                               ?? "Tap to like. Touch and hold for more reactions.")
             .accessibilityIdentifier("home.action.like.\(post.id)")
     }
 
@@ -760,6 +763,7 @@ struct ImmersivePostCard: View {
         guard !suppressHeartTap else { return }
         if showsReactions { closePicker(); return }
         onLike()
+        guard !app.actingActor.isActingAsNonPrimary else { return }
         if !reacted {
             heartBurst += 1
             HapticEngine.shared.play(.confirmation)
@@ -1475,6 +1479,7 @@ struct ImmersivePostCard: View {
             onRepost()
         }
         .accessibilityIdentifier("home.action.repost.\(post.id)")
+                .accessibilityHint(app.actingActor.engagementPauseHint(.repost) ?? "")
         detailActionButton(post.saved ? "Unsave" : "Save", symbol: post.saved ? "bookmark.fill" : "bookmark", count: 0, active: post.saved) {
             saveBounce += 1
             onSave()
@@ -1849,6 +1854,7 @@ struct ImmersivePostCard: View {
             }
             feedActionButton("Repost", symbol: "arrow.2.squarepath", count: post.repostCount, active: post.reposted, action: onRepost)
                 .accessibilityIdentifier("home.action.repost.\(post.id)")
+                .accessibilityHint(app.actingActor.engagementPauseHint(.repost) ?? "")
             Spacer(minLength: 0)
             feedActionButton(post.saved ? "Unsave" : "Save", symbol: post.saved ? "bookmark.fill" : "bookmark", count: 0, active: post.saved, action: onSave)
                 .accessibilityIdentifier("home.action.save.\(post.id)")

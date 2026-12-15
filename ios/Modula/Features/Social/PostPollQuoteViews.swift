@@ -96,6 +96,7 @@ struct PostPollCard: View {
                 .buttonStyle(ModulaPressStyle())
                 .disabled(voting)
                 .accessibilityLabel("Vote \(option.text)")
+                .accessibilityHint(app.actingActor.engagementPauseHint(.pollVote) ?? "")
                 .accessibilityIdentifier("post.poll.option.\(option.id)")
         } else {
             row
@@ -128,6 +129,12 @@ struct PostPollCard: View {
 
     private func vote(_ option: SocialPostPoll.Option) {
         guard canVote, !voting else { return }
+        // No optimistic tally for a vote that will pause: the controller
+        // guards again, but this view applies its own vote first.
+        if app.actingActor.isActingAsNonPrimary {
+            app.actingActor.noteEngagementPaused(.pollVote)
+            return
+        }
         let before = poll
         voting = true
         withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) { poll.applyVote(option.id) }

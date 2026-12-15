@@ -36,6 +36,10 @@ final class ActingActorStore {
     /// back to the primary actor. Shown until dismissed or the context
     /// changes again — a fallback is never silent (§8 rule 3).
     private(set) var fallbackNotice: String?
+    /// Set when a primary-only engagement write was paused rather than
+    /// sent under the primary while a non-primary identity was showing.
+    /// Presented as an alert by the shell, never a timed toast.
+    private(set) var engagementPause: EngagementPauseNotice?
 
     @ObservationIgnored private let client: GreenfieldClient
     @ObservationIgnored private var contextGuard = ActingActorContextGuard()
@@ -48,6 +52,11 @@ final class ActingActorStore {
             await client.setActingActorRejectionHandler { [weak self] in
                 Task { @MainActor [weak self] in
                     self?.handleActingAuthorisationFailure()
+                }
+            }
+            await client.setPrimaryOnlyEngagementHandler { [weak self] action in
+                Task { @MainActor [weak self] in
+                    self?.noteEngagementPaused(action)
                 }
             }
         }
@@ -64,6 +73,25 @@ final class ActingActorStore {
     }
 
     var actingAvatarURL: URL? { actingProfile?.avatarURL }
+
+    /// VoiceOver hint for a control whose write is primary-only, so the
+    /// pause is known before activation, not only explained after it.
+    func engagementPauseHint(_ action: PrimaryOnlyEngagement) -> String? {
+        guard isActingAsNonPrimary else { return nil }
+        return EngagementPauseNotice.hint(action: action,
+                                          actingName: actingIdentityName ?? "that identity")
+    }
+
+    /// Record a paused write for the shell alert. A no-op as the
+    /// primary, so a stale handler hop can never explain a pause that
+    /// is no longer true.
+    func noteEngagementPaused(_ action: PrimaryOnlyEngagement) {
+        guard isActingAsNonPrimary else { return }
+        engagementPause = EngagementPauseNotice(
+            action: action, actingName: actingIdentityName ?? "that identity")
+    }
+
+    func dismissEngagementPause() { engagementPause = nil }
 
     /// The identity panel's target for the person themselves: the
     /// acting identity while acting (any kind), the primary otherwise,
@@ -160,6 +188,7 @@ final class ActingActorStore {
         actingProfile = resolved
         actingHandle = resolved.handle.isEmpty ? handle : resolved.handle
         fallbackNotice = nil
+        engagementPause = nil
         await client.setActingActorId(actorId)
     }
 
@@ -171,6 +200,7 @@ final class ActingActorStore {
         actingProfile = nil
         actingHandle = nil
         fallbackNotice = nil
+        engagementPause = nil
         let client = self.client
         Task { await client.setActingActorId(nil) }
     }
@@ -184,6 +214,7 @@ final class ActingActorStore {
         actingProfile = nil
         actingHandle = nil
         fallbackNotice = nil
+        engagementPause = nil
         await client.setActingActorId(nil)
     }
 
@@ -201,6 +232,7 @@ final class ActingActorStore {
         actingProfile = nil
         actingHandle = nil
         fallbackNotice = notice
+        engagementPause = nil
         let client = self.client
         Task { await client.setActingActorId(nil) }
     }
@@ -221,8 +253,50 @@ final class ActingActorStore {
         isLoadingPages = false
         pagesError = nil
         fallbackNotice = nil
+        engagementPause = nil
         let client = self.client
         Task { await client.setActingActorId(nil) }
+    }
+}
+
+/// Engagement writes whose server routes do not resolve an acting
+/// identity, verified in native main: they are plain authenticated
+/// writes, so while a non-primary identity is showing they would go
+/// out as the primary. They pause instead. Save and the safety actions
+/// (block, mute, report) are deliberately not in this list.
+enum PrimaryOnlyEngagement: String, Equatable, Sendable, CaseIterable {
+    case like, reaction, repost, pollVote, commentReaction, commentPollVote, follow
+
+    var title: String {
+        switch self {
+        case .like: "Liking"
+        case .reaction: "Reacting"
+        case .repost: "Reposting"
+        case .pollVote: "Voting in this poll"
+        case .commentReaction: "Reacting to comments"
+        case .commentPollVote: "Voting in comment polls"
+        case .follow: "Following"
+        }
+    }
+}
+
+/// The one explanation for a paused primary-only write. It says the
+/// shown viewer state is still the primary's: pausing writes does not
+/// make the hearts on screen the acting identity's.
+struct EngagementPauseNotice: Equatable, Sendable {
+    var action: PrimaryOnlyEngagement
+    var actingName: String
+
+    var message: String {
+        "\(action.title) is paused while you're acting as \(actingName). "
+            + "It would go out as you, not \(actingName), because the server "
+            + "does not accept an acting identity for it yet. Nothing was sent. "
+            + "The like, follow and vote state shown is still yours. "
+            + "Switch back to yourself to continue."
+    }
+
+    static func hint(action: PrimaryOnlyEngagement, actingName: String) -> String {
+        "Paused while acting as \(actingName). \(action.title) would go out as you, not \(actingName)."
     }
 }
 

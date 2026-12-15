@@ -62,6 +62,7 @@ struct ReelTikTokRail: View {
                 }
             })
             .accessibilityAction(named: "React") { onReactionsRequested?(heartFrame) }
+            .accessibilityHint(app.actingActor.engagementPauseHint(.like) ?? "")
             railButton("bubble.right.fill", count: post.replyCount, active: false, label: "Comments", id: "ellipsis.bubble.fill") { onComment() }
             railButton(post.saved ? "bookmark.fill" : "bookmark", count: 0, active: post.saved, label: post.saved ? "Unsave" : "Save", id: "bookmark.fill") {
                 Task { await app.postActions.toggleSave(post) }
@@ -119,6 +120,7 @@ struct ReelTikTokRail: View {
                 .disabled(justFollowed)
                 .accessibilityLabel(justFollowed ? "Following \(reel.creator.displayName)" : "Follow \(reel.creator.displayName)")
                 .accessibilityIdentifier("reels.follow")
+                .accessibilityHint(app.actingActor.engagementPauseHint(.follow) ?? "")
             }
         }
         .padding(.bottom, ModulaSpacing.xs)

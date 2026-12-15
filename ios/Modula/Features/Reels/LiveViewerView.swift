@@ -109,6 +109,7 @@ struct LiveViewerView: View {
         }
         .statusBarHidden(currentStream.isLive)
         .accessibilityIdentifier("live.viewer")
+        .engagementPauseAlert()
     }
 
     // MARK: - Live
@@ -531,6 +532,7 @@ struct LiveViewerView: View {
 
     private func toggleFollow() async {
         guard !followBusy else { return }
+        guard !(await client.primaryOnlyEngagementIsPaused(.follow)) else { return }
         followBusy = true
         defer { followBusy = false }
         let following = isFollowing == true

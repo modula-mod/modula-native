@@ -70,6 +70,9 @@ struct DiscoverSearchState: Equatable {
 @MainActor @Observable
 final class DiscoverStore {
     private let repository: any DiscoverRepository
+    /// Nil only in repository-mock tests; production always holds the
+    /// client so a primary-only follow can pause while acting.
+    private let client: GreenfieldClient?
     private(set) var trending = DiscoverTrendingState()
     private(set) var people = DiscoverPeopleState()
     private(set) var topics = DiscoverTopicsState()
@@ -115,11 +118,12 @@ final class DiscoverStore {
     private var scopeGenerations: [DiscoverRoute: Int] = [:]
 
     convenience init(client: GreenfieldClient) {
-        self.init(repository: GreenfieldDiscoverRepository(client: client))
+        self.init(repository: GreenfieldDiscoverRepository(client: client), client: client)
     }
 
-    init(repository: any DiscoverRepository) {
+    init(repository: any DiscoverRepository, client: GreenfieldClient? = nil) {
         self.repository = repository
+        self.client = client
         // P10 — seed from the offline fallback cache only; the server load
         // (`loadAlgorithmPreferencesIfNeeded`, from the "Your Algorithm" sheet)
         // replaces these with the server's preferences when it succeeds.
@@ -550,6 +554,7 @@ final class DiscoverStore {
 
     func follow(_ person: DiscoverPerson, signedIn: Bool) async -> Bool {
         guard signedIn else { return false }
+        if let client, await client.primaryOnlyEngagementIsPaused(.follow) { return false }
         applyFollow(id: person.id, handle: person.handle, following: true)
         followBusyID = person.id
         defer { followBusyID = nil }
@@ -566,6 +571,7 @@ final class DiscoverStore {
     }
 
     func unfollow(_ person: DiscoverPerson) async {
+        if let client, await client.primaryOnlyEngagementIsPaused(.follow) { return }
         applyFollow(id: person.id, handle: person.handle, following: false)
         followBusyID = person.id
         defer { followBusyID = nil }
