@@ -313,6 +313,12 @@ final class HomeStore {
             guard generation == generations[mode, default: 0] else { return false }
             state = self.state(for: mode)
             state.loadState = .loaded
+            // A filter change cancels the starved task mid-page: that
+            // is the person moving on, not a failure to report.
+            if Task.isCancelled {
+                modes[mode] = state
+                return false
+            }
             state.loadMoreError = (error as? APIError)?.userFacingMessage ?? "Could not load more."
             modes[mode] = state
             return false
@@ -365,6 +371,11 @@ final class HomeStore {
             guard spent < Self.maxAutomaticStarvedPages else { return }
             starvedPagingAttempts[key] = spent + 1
             guard await loadMore(mode) else {
+                if Task.isCancelled {
+                    // The page never really ran; give the attempt back.
+                    starvedPagingAttempts[key] = spent
+                    return
+                }
                 // Failure, non-advancing cursor, or a refresh took the
                 // list: automatic paging for this state is over. A
                 // view rebuild must not retry it (a 429 least of all);

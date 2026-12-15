@@ -86,8 +86,9 @@ struct HomeView: View {
     /// The manual page after automatic starved paging stops: one page
     /// per tap, only while the server says there is one.
     @ViewBuilder
-    private func starvedLoadMore(_ state: HomeModeState) -> some View {
+    private func starvedLoadMore(_ state: HomeModeState, errorRetryShown: Bool = false) -> some View {
         if state.loadState == .loaded, state.nextCursor != nil,
+           !(errorRetryShown && state.loadMoreError != nil),
            app.home.starvedPagingExhausted(mode, filterKey: starvedFilterKey) {
             Button {
                 HapticEngine.shared.play(.selection)
@@ -1056,7 +1057,7 @@ struct HomeView: View {
                                      primaryIdentifier: "home.filter.clear")
                         .padding(.horizontal, ModulaLayout.contentInset)
                         .padding(.top, 20)
-                    starvedLoadMore(state)
+                    starvedLoadMore(state, errorRetryShown: true)
                 }
                 // Round 12 speed: row positions computed once per pass; each row's onAppear used to
                 // scan the whole feed (firstIndex) to find what to prefetch next — O(n²) on long feeds.
@@ -1172,7 +1173,7 @@ struct HomeView: View {
                     .padding(.bottom, 20)
                 }
                 if !visiblePosts.isEmpty, visiblePosts.count < HomeStore.starvedVisibleThreshold {
-                    starvedLoadMore(state)
+                    starvedLoadMore(state, errorRetryShown: true)
                 }
                 if state.loadState == .loadingMore {
                     // Enhancements-50: a post-shaped skeleton holds the slot the next page fills.
