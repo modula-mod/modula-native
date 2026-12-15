@@ -61,6 +61,76 @@ struct HomeView: View {
     private var mode: HomeMode { HomeMode(rawValue: feedID) ?? .forYou }
     private var isServerFeed: Bool { HomeMode(rawValue: feedID) == nil }
 
+    /// The filter state that decides which loaded posts are visible
+    /// on a social feed, as one in-memory key: the chip filter, the
+    /// feed's display options and the muted words. Starved paging
+    /// budgets per this state, so changing any of them earns a fresh
+    /// look and an exhausted state is never refetched automatically.
+    /// Locally hidden posts are a further visibility input, but not
+    /// a filter state with a budget of their own: a removal re-runs
+    /// the task through the store's removal epoch (see
+    /// `starvedPagingTaskID`) and spends this state's budget.
+    private var starvedFilterKey: String {
+        let options = app.home.displayOptions(for: mode)
+        return [feedFilter.rawValue, options.mediaOnly ? "media" : "", options.hideModules ? "no-modules" : ""]
+            .joined(separator: "|") + "|" + app.home.mutedWords.joined(separator: "\u{1f}")
+    }
+
+    /// Identity for the starved-paging task. Deliberately free of the
+    /// cursor and the items: an id that changed when a page landed
+    /// would cancel the very task fetching the next one. It changes
+    /// when the feed, the filter state, or first load changes, when
+    /// a refresh settles, and when a local removal drops rows --
+    /// each a moment the visible rows may starve. The refresh term
+    /// is the store's completion epoch, not
+    /// lastRefresh (review 6342239816): a failed refresh with
+    /// content moves the starved budget to a new generation, hiding
+    /// the manual action, while lastRefresh stays put, so the old id
+    /// never reran the loop and the feed stalled. The epoch bumps on
+    /// success and failure alike, and only once the settled state is
+    /// published, so the rerun sees a loaded feed. It also changes
+    /// when a local removal drops rows from this mode (review
+    /// 6342323197): hiding one of exactly three visible rows used
+    /// to change nothing in this id, so the loop never reran, the
+    /// row trigger stayed off below the threshold and the unspent
+    /// budget hid the manual action. The removal epoch is bumped
+    /// only by an actual drop in `syncVisibleEngagement`, never by
+    /// a page landing, so it cannot cancel the loop's own fetch the
+    /// way the raw items or cursor would; a removal mid-page cancels
+    /// into a rerun that waits for that page (or recounts after its
+    /// cancellation refund), still inside the same budget. A row or
+    /// manual page already in flight needs no id change of its own:
+    /// the store loop waits for that page and recounts when it ends.
+    private var starvedPagingTaskID: String {
+        let state = app.home.state(for: mode)
+        let ready = state.loadState != .idle && state.loadState != .loading
+        return "\(feedID)|\(starvedFilterKey)|\(ready)|\(app.home.refreshCompletionEpoch(for: mode))|\(app.home.localRemovalEpoch(for: mode))"
+    }
+
+    /// The manual page after automatic starved paging stops: one page
+    /// per tap, only while the server says there is one.
+    @ViewBuilder
+    private func starvedLoadMore(_ state: HomeModeState, errorRetryShown: Bool = false) -> some View {
+        if state.loadState == .loaded, state.nextCursor != nil,
+           !(errorRetryShown && state.loadMoreError != nil),
+           app.home.starvedPagingExhausted(mode, filterKey: starvedFilterKey) {
+            Button {
+                HapticEngine.shared.play(.selection)
+                Task { await app.home.loadMore(mode) }
+            } label: {
+                Label("Load more", systemImage: "arrow.down")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, ModulaSpacing.lg).frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .modulaPrimaryCTA()
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 16)
+            .accessibilityLabel("Load more posts")
+            .accessibilityIdentifier("home.load-more")
+        }
+    }
+
     /// Segments for the switcher: the pinned feeds in pin order, with the
     /// three Home modes + Video first (launch defaults). Before the feed
     /// list loads, the three modes.
@@ -234,6 +304,15 @@ struct HomeView: View {
                 await app.home.loadIfNeeded(mode, signedIn: app.auth.isSignedIn)
             }
             _ = await (feedList, storyTray)
+        }
+        .task(id: starvedPagingTaskID) {
+            // Home only: server feeds keep their own store and get the
+            // same treatment as a second, separately reviewed step.
+            guard !isServerFeed else { return }
+            let filter = feedFilter
+            await app.home.loadMoreIfStarved(mode, filterKey: starvedFilterKey) {
+                app.home.visiblePosts(for: mode).filter(filter.matches).count
+            }
         }
         .onChange(of: feedID) { old, new in
             // Feed switch, from anywhere (segment, pill swipe, sheet card,
@@ -983,6 +1062,7 @@ struct HomeView: View {
                             message: "Turn off a customise option in Feeds.",
                             symbol: "number"
                         )
+                        starvedLoadMore(state)
                     }
                 }
                 .padding(.horizontal, ModulaLayout.contentInset)
@@ -1001,6 +1081,7 @@ struct HomeView: View {
                                      primaryIdentifier: "home.filter.clear")
                         .padding(.horizontal, ModulaLayout.contentInset)
                         .padding(.top, 20)
+                    starvedLoadMore(state, errorRetryShown: true)
                 }
                 // Round 12 speed: row positions computed once per pass; each row's onAppear used to
                 // scan the whole feed (firstIndex) to find what to prefetch next — O(n²) on long feeds.
@@ -1085,7 +1166,12 @@ struct HomeView: View {
                         // the trigger rows used to come from raw `state.items`, so
                         // with a filter on they could be hidden and `loadMore`
                         // never fired at the end of the feed.
-                        if post.id == visiblePosts.suffix(3).first?.id || post.id == visiblePosts.last?.id {
+                        // Starved feeds belong to the bounded store
+                        // loop, not this row; otherwise start
+                        // `pagingTriggerDistance` rows out, so the
+                        // request overlaps the scroll.
+                        if visiblePosts.count >= HomeStore.starvedVisibleThreshold,
+                           post.id == visiblePosts.suffix(HomeStore.pagingTriggerDistance).first?.id || post.id == visiblePosts.last?.id {
                             Task { await app.home.loadMore(mode) }
                         }
                     }
@@ -1109,6 +1195,9 @@ struct HomeView: View {
                     // RootView reserves the tab bar + Tools row as scroll content
                     // margins, so the end of the feed needs no chrome maths here.
                     .padding(.bottom, 20)
+                }
+                if !visiblePosts.isEmpty, visiblePosts.count < HomeStore.starvedVisibleThreshold {
+                    starvedLoadMore(state, errorRetryShown: true)
                 }
                 if state.loadState == .loadingMore {
                     // Enhancements-50: a post-shaped skeleton holds the slot the next page fills.
