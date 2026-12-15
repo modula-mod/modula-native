@@ -3,7 +3,7 @@ import SwiftUI
 /// Round 54: the fields Edit Identity can tell apart, so the screen can list what you changed and
 /// put any single field back without discarding everything else.
 enum ProfileEditField: String, CaseIterable, Identifiable, Sendable {
-    case name, headline, bio, pronouns, location, website, visibility, accent, featured
+    case name, headline, bio, pronouns, location, website, visibility, accent, featured, look
 
     var id: String { rawValue }
 
@@ -18,6 +18,7 @@ enum ProfileEditField: String, CaseIterable, Identifiable, Sendable {
         case .visibility: "Visibility"
         case .accent: "Accent"
         case .featured: "Featured Modules"
+        case .look: "Identity colour"
         }
     }
 }
@@ -35,6 +36,7 @@ extension ProfileEditDraft {
         if visibility != original.visibility { fields.append(.visibility) }
         if accent != original.accent { fields.append(.accent) }
         if featuredModuleIDs != original.featuredModuleIDs { fields.append(.featured) }
+        if coverColour != original.coverColour { fields.append(.look) }
         return fields
     }
 
@@ -50,6 +52,7 @@ extension ProfileEditDraft {
         case .visibility: visibility = original.visibility
         case .accent: accent = original.accent
         case .featured: featuredModuleIDs = original.featuredModuleIDs
+        case .look: coverColour = original.coverColour
         }
     }
 }

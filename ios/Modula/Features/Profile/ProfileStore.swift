@@ -321,6 +321,84 @@ final class ProfileStore {
         }
     }
 
+    // MARK: - Identity shelf views (find 399)
+
+    func loadShelfPostsIfNeeded(_ identity: ProfileIdentity, handle: String,
+                                query: IdentityPostQuery) async {
+        guard !query.isStanding else {
+            await loadPostsIfNeeded(identity, handle: handle)
+            return
+        }
+        let state = sessions[sessionKey(identity, handleHint: handle)] ?? ProfileSessionState()
+        guard state.shelfPosts[query.key] == nil else { return }
+        await refreshShelfPosts(identity, handle: handle, query: query)
+    }
+
+    func refreshShelfPosts(_ identity: ProfileIdentity, handle: String,
+                           query: IdentityPostQuery) async {
+        let key = sessionKey(identity, handleHint: handle)
+        let epoch = accountEpoch
+        var state = sessions[key] ?? ProfileSessionState()
+        var collection = state.shelfPosts[query.key] ?? ProfileCollectionState()
+        let hasContent = !collection.items.isEmpty
+        collection.loadState = hasContent ? .refreshing : .loading
+        state.shelfPosts[query.key] = collection
+        sessions[key] = state
+        do {
+            let page = try await repository.posts(identity, handle: handle, cursor: nil, query: query)
+            guard epoch == accountEpoch else { return }
+            posts?.upsert(contentsOf: page.items)
+            collection.items = page.items.map { posts?.resolved($0) ?? $0 }
+            collection.nextCursor = page.nextCursor
+            collection.hasMore = page.hasMore
+            collection.loadState = .loaded
+            collection.lastError = nil
+        } catch {
+            guard epoch == accountEpoch else { return }
+            let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
+            if cancelled, !hasContent {
+                collection.loadState = .idle
+            } else {
+                collection.loadState = hasContent ? .loaded : .failed("Unable to load posts.")
+                if !hasContent { collection.lastError = "Unable to load posts." }
+            }
+        }
+        state = sessions[key] ?? state
+        state.shelfPosts[query.key] = collection
+        sessions[key] = state
+    }
+
+    func loadMoreShelfPosts(_ identity: ProfileIdentity, handle: String,
+                            query: IdentityPostQuery) async {
+        guard !query.isStanding else {
+            await loadMorePosts(identity, handle: handle)
+            return
+        }
+        let key = sessionKey(identity, handleHint: handle)
+        let flight = "\(key)|\(query.key)"
+        guard !loadingMorePostsKeys.contains(flight) else { return }
+        let epoch = accountEpoch
+        var state = sessions[key] ?? ProfileSessionState()
+        guard var collection = state.shelfPosts[query.key],
+              collection.hasMore, let cursor = collection.nextCursor else { return }
+        loadingMorePostsKeys.insert(flight)
+        defer { loadingMorePostsKeys.remove(flight) }
+        do {
+            let page = try await repository.posts(identity, handle: handle, cursor: cursor, query: query)
+            guard epoch == accountEpoch else { return }
+            posts?.upsert(contentsOf: page.items)
+            let seen = Set(collection.items.map(\.id))
+            collection.items.append(contentsOf: page.items.filter { !seen.contains($0.id) }.map { posts?.resolved($0) ?? $0 })
+            collection.nextCursor = page.nextCursor
+            collection.hasMore = page.hasMore
+            state = sessions[key] ?? state
+            state.shelfPosts[query.key] = collection
+            sessions[key] = state
+        } catch {
+            actionError = "Unable to load more posts."
+        }
+    }
+
     func loadModulesIfNeeded(
         _ identity: ProfileIdentity,
         handle: String,
@@ -599,6 +677,9 @@ final class ProfileStore {
             if let visibility = saved.visibility {
                 draft.visibility = ProfileVisibility(parsing: visibility)
             }
+            if let look = saved.lookColour {
+                draft.coverColour = look.isEmpty ? nil : look
+            }
             if draft != .from(profile) {
                 status = .dirty
                 if saved.version != profile.version {
@@ -623,6 +704,8 @@ final class ProfileStore {
         var location: String?
         var website: String?
         var visibility: String?
+        /// Empty means the colour was cleared; nil is an older draft.
+        var lookColour: String?
     }
 
     private var editingKey: String?
@@ -644,7 +727,8 @@ final class ProfileStore {
         let saved = AutosavedDraft(
             version: draft.expectedVersion, displayName: draft.displayName, bio: draft.bio,
             headline: nil, pronouns: draft.pronouns, location: draft.location,
-            website: draft.website, visibility: draft.visibility.rawValue
+            website: draft.website, visibility: draft.visibility.rawValue,
+            lookColour: draft.coverColour ?? ""
         )
         if let data = try? JSONEncoder().encode(saved) {
             UserDefaults.standard.set(data, forKey: key)

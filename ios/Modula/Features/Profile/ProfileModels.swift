@@ -335,6 +335,9 @@ struct ProfileEditDraft: Equatable, Sendable {
     var location: String = ""
     var website: String = ""
     var websiteLabel: String = "Website"
+    /// The identity look colour (find 409), the public cover colour
+    /// the server already stores. Nil is no chosen colour.
+    var coverColour: String? = nil
 
     static func from(_ profile: ModulaProfile) -> Self {
         Self(
@@ -349,7 +352,8 @@ struct ProfileEditDraft: Equatable, Sendable {
             pronouns: profile.pronouns ?? "",
             location: profile.location?.label ?? "",
             website: profile.website?.url?.absoluteString ?? "",
-            websiteLabel: profile.website?.label ?? "Website"
+            websiteLabel: profile.website?.label ?? "Website",
+            coverColour: profile.coverColour
         )
     }
 }
@@ -370,6 +374,9 @@ struct ProfileSessionState: Equatable {
     var lastError: String?
     var lastRefresh: Date?
     var posts = ProfileCollectionState<SocialPost>()
+    /// Filtered or re-sorted shelf pages, by query key. The standing
+    /// posts page above is never overwritten by a view.
+    var shelfPosts: [String: ProfileCollectionState<SocialPost>] = [:]
     var modules = ProfileCollectionState<CatalogueProduct>()
     var followers = ProfileCollectionState<ModulaProfile>()
     var following = ProfileCollectionState<ModulaProfile>()

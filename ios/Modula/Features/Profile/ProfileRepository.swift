@@ -89,13 +89,29 @@ actor GreenfieldProfileRepository: ProfileRepository {
     }
 
     func posts(_ identity: ProfileIdentity, handle: String, cursor: String?) async throws -> ProfilePostPage {
+        try await posts(identity, handle: handle, cursor: cursor,
+                        query: IdentityPostQuery(view: .all, sort: .recent))
+    }
+
+    /// One identity shelf view, asked of the server by name. The
+    /// standing query sends no parameters, exactly as before.
+    func posts(_ identity: ProfileIdentity, handle: String, cursor: String?,
+               query: IdentityPostQuery) async throws -> ProfilePostPage {
         var path = "/v1/profiles/\(Self.pathEscaped(handle))/posts?limit=20"
+        if !query.isStanding {
+            path += "&view=\(query.view.rawValue)&sort=\(query.sort.rawValue)"
+        }
         if let cursor, let encoded = Self.queryEscaped(cursor) {
             path += "&cursor=\(encoded)"
         }
         let value = try await client.json("GET", path: path)
         let page = ProfilePayloadDecoder.postPage(from: value)
         let key = cacheKey(identity, handle: handle)
+        // Only the standing page is the cached posts page; a view
+        // must never be served later as all posts.
+        if !query.isStanding {
+            return page
+        }
         if cursor == nil {
             postsCache[key] = page
         } else if var existing = postsCache[key] {
@@ -128,7 +144,11 @@ actor GreenfieldProfileRepository: ProfileRepository {
             path: "/v1/profiles/\(Self.pathEscaped(handle))/followers",
             handle: handle,
             cursor: cursor,
-            cache: .followers
+            cache: .followers,
+            // People you know first (find 410), by your own follow
+            // edges. An older server ignores it and answers its
+            // standing order with its own cursor.
+            extraQuery: "order=known-first"
         )
     }
 
@@ -277,9 +297,11 @@ actor GreenfieldProfileRepository: ProfileRepository {
         path base: String,
         handle: String,
         cursor: String?,
-        cache: PeopleCache
+        cache: PeopleCache,
+        extraQuery: String? = nil
     ) async throws -> ProfilePeoplePage {
         var path = "\(base)?limit=30"
+        if let extraQuery { path += "&\(extraQuery)" }
         if let cursor, let encoded = Self.queryEscaped(cursor) {
             path += "&cursor=\(encoded)"
         }
@@ -404,6 +426,9 @@ enum ProfileEditPayload {
             body["website"] = value.isEmpty ? .null : .object([
                 "url": .string(value), "label": .string(draft.websiteLabel), "visibility": .string("public")
             ])
+        }
+        if changed(draft.coverColour, original?.coverColour) {
+            body["coverColour"] = draft.coverColour.map(JSONValue.string) ?? .null
         }
         if let version = draft.expectedVersion {
             body["expectedVersion"] = .number(Double(version))

@@ -933,3 +933,130 @@ final class IdentityFlow1214Tests: XCTestCase {
         XCTAssertGreaterThan(ModulaBackToTopVisibility.lingerSeconds, 1)
     }
 }
+
+// Finds 399, 400, 409 and 410: identity shelf views, the renamed
+// tab, the light/dark identity look. Known-first ordering itself is
+// a server query, tested there; here the route and choice truth.
+final class IdentityShelfViewTests: XCTestCase {
+    private func post(_ id: String, kind: SocialPostKind = .text, media: [String] = [],
+                      likes: Int = 0, at seconds: TimeInterval = 0, pinned: Bool = false) -> SocialPost {
+        var post = SocialPost(
+            id: id, author: nil, createdAt: Date(timeIntervalSince1970: seconds), editedAt: nil,
+            feed: nil, text: id, kind: kind, visibility: .public, audience: "public",
+            media: media.enumerated().map { index, kind in
+                SocialPostMedia(id: "\(id)-\(index)", url: nil, altText: nil, kind: kind, aspectRatio: nil)
+            },
+            link: nil, module: nil, glowColour: nil,
+            engagement: PostEngagement(liked: false, saved: false, reposted: false,
+                                       viewerReaction: nil, likeCount: likes, replyCount: 0,
+                                       repostCount: 0, quoteCount: 0, reactionCount: 0))
+        post.isPinned = pinned
+        return post
+    }
+
+    func testAViewNeverShowsAPostOutsideIt() {
+        // An older server answering unfiltered must not make Photos lie.
+        let posts = [post("text"), post("photo", kind: .media, media: ["image"]),
+                     post("video", kind: .media, media: ["video"]),
+                     post("both", kind: .media, media: ["image", "video"]),
+                     post("long", kind: .longPost), post("link", kind: .link)]
+        func ids(_ view: IdentityPostView) -> [String] {
+            IdentityPostQuery(view: view, sort: .recent).items(posts).map(\.id)
+        }
+        XCTAssertEqual(ids(.text), ["text", "long"])
+        XCTAssertEqual(ids(.photos), ["photo", "both"])
+        XCTAssertEqual(ids(.videos), ["video", "both"])
+        XCTAssertEqual(ids(.media), ["photo", "video", "both"])
+        XCTAssertEqual(ids(.all).count, 6)
+    }
+
+    func testMostLikedIsTheNamedOrderAndPinnedNeverJumpsIt() {
+        let posts = [post("pinned", likes: 1, at: 30, pinned: true),
+                     post("newer-tie", likes: 5, at: 20),
+                     post("older-tie", likes: 5, at: 10),
+                     post("top", likes: 9, at: 0)]
+        let liked = IdentityPostQuery(view: .all, sort: .mostLiked).items(posts).map(\.id)
+        XCTAssertEqual(liked, ["top", "newer-tie", "older-tie", "pinned"])
+        let recent = IdentityPostQuery(view: .all, sort: .recent).items(posts).map(\.id)
+        XCTAssertEqual(recent.first, "pinned", "Recent keeps the standing pinned-first shelf")
+        // A repeated page row never duplicates a tile.
+        XCTAssertEqual(IdentityPostQuery(view: .all, sort: .recent).items(posts + posts).count, 4)
+    }
+
+    func testTheDropdownRenamesTheTabAndTheFilterIsInTheAddress() {
+        XCTAssertEqual(IdentityPostView.photos.tabTitle, "Photos")
+        XCTAssertEqual(IdentityPostView.text.tabTitle, "Text")
+        for view in IdentityPostView.allCases {
+            let route = AppRoute.profile("ada", view.section)
+            XCTAssertEqual(RouteParser.parse(RouteSerializer.serialize(route)), route)
+        }
+        XCTAssertEqual(RouteParser.parse("https://modula.digital/profile/ada/photos"),
+                       .profile("ada", .photos))
+        XCTAssertEqual(ProfileIdentityFlow.shelf(for: .photos), .media)
+        XCTAssertEqual(ProfileIdentityFlow.shelf(for: .videos), .media)
+        XCTAssertEqual(ProfileIdentityFlow.shelf(for: .textPosts), .posts)
+        var choice = IdentityShelfChoice()
+        choice.apply(section: .videos)
+        XCTAssertEqual(choice.media, .videos)
+        choice.apply(section: .overview)
+        XCTAssertEqual(choice.media, .videos, "A plain opening never resets the choice")
+    }
+
+    func testChoiceIsRememberedPerAccountAndIdentityOnly() {
+        let defaults = UserDefaults(suiteName: "identity-shelf-choice-tests")!
+        defaults.removePersistentDomain(forName: "identity-shelf-choice-tests")
+        var choice = IdentityShelfChoice()
+        choice.posts = .text
+        choice.media = .videos
+        choice.sort = .mostLiked
+        IdentityShelfChoiceStore.save(choice, account: "Me", handle: "Ada", defaults: defaults)
+        XCTAssertEqual(IdentityShelfChoiceStore.load(account: "me", handle: "ada", defaults: defaults), choice)
+        XCTAssertEqual(IdentityShelfChoiceStore.load(account: "me", handle: "bo", defaults: defaults),
+                       IdentityShelfChoice(), "One identity's videos never hide another's photos")
+        XCTAssertEqual(IdentityShelfChoiceStore.load(account: "other", handle: "ada", defaults: defaults),
+                       IdentityShelfChoice(), "No choice crosses accounts")
+        XCTAssertEqual(IdentityShelfChoice(encoded: "videos|text|popular"), IdentityShelfChoice(),
+                       "A view in the wrong slot, or an unnamed sort, is no choice at all")
+        XCTAssertEqual(choice.query(for: .reels),
+                       IdentityPostQuery(view: .videos, sort: .recent))
+        XCTAssertNil(choice.query(for: .followers))
+    }
+
+    func testIdentityLookClearsTheFloorInBothSchemesAndStaysItself() {
+        for accent in ProfileAccent.allCases {
+            let colour = IdentityLookColour(hex: accent.hex)!
+            XCTAssertGreaterThanOrEqual(
+                IdentityLook.variant(colour, dark: false).contrast(against: IdentityLook.lightGround),
+                IdentityLook.contrastFloor, accent.title)
+            XCTAssertGreaterThanOrEqual(
+                IdentityLook.variant(colour, dark: true).contrast(against: IdentityLook.darkGround),
+                IdentityLook.contrastFloor, accent.title)
+        }
+        // Near-white on light and near-black on dark are moved; a
+        // colour already readable is exact, never restyled.
+        let pale = IdentityLookColour(hex: "#FAFAFA")!
+        XCTAssertNotEqual(IdentityLook.variant(pale, dark: false), pale)
+        XCTAssertEqual(IdentityLook.variant(pale, dark: true), pale)
+        let deep = IdentityLookColour(hex: "#101018")!
+        XCTAssertNotEqual(IdentityLook.variant(deep, dark: true), deep)
+        XCTAssertNil(IdentityLookColour(hex: "violet"))
+        XCTAssertNil(IdentityLookColour(hex: "#12345"))
+        XCTAssertNil(IdentityLook.color(hex: nil, scheme: .dark))
+    }
+
+    func testIdentityColourSavesAndClearsThroughTheRealPayload() {
+        var original = ProfileEditDraft(displayName: "Ada", bio: "", headline: "",
+                                        visibility: .public, expectedVersion: 3,
+                                        accent: nil, featuredModuleIDs: [], links: [])
+        var draft = original
+        draft.coverColour = "#7656D6"
+        XCTAssertEqual(draft.changedFields(from: original), [.look])
+        XCTAssertEqual(ProfileEditPayload.make(draft: draft, original: original)["coverColour"],
+                       .string("#7656D6"))
+        original.coverColour = "#7656D6"
+        draft.coverColour = nil
+        XCTAssertEqual(ProfileEditPayload.make(draft: draft, original: original)["coverColour"], .null)
+        XCTAssertNil(ProfileEditPayload.make(draft: original, original: original)["coverColour"],
+                     "An unchanged colour is never rewritten")
+    }
+}

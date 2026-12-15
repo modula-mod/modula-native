@@ -76,6 +76,10 @@ struct ProfileView: View {
     @State private var avatarTint: Color?
     @State private var contentTab: ProfileContentTab = .posts
     @State private var shelf: ProfileShelfTab = .posts
+    /// This viewer's remembered shelf views for this identity
+    /// (find 399), loaded once the real handle is known.
+    @State private var shelfChoice = IdentityShelfChoice()
+    @State private var shelfChoiceHandle: String?
     @State private var showsFrames = false
     @State private var showsRecap = false
     @Namespace private var shelfNamespace
@@ -222,6 +226,13 @@ struct ProfileView: View {
                 await loadMutuals(profile)
             }
             landOnRoutedShelfIfNeeded()
+        }
+        .task(id: profile?.handle) {
+            guard let handle = profile?.handle, shelfChoiceHandle != handle else { return }
+            shelfChoiceHandle = handle
+            var choice = IdentityShelfChoiceStore.load(account: accountHandle, handle: handle)
+            choice.apply(section: section)
+            shelfChoice = choice
         }
         .task(id: profile?.avatarURL) {
             if isOwnProfile, let profile {
@@ -605,7 +616,7 @@ struct ProfileView: View {
         .animation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .easeOut(duration: 0.2), value: shelfPinned)
         .ignoresSafeArea(edges: .top)
         .modifier(ProfileRootBackgroundModifier(clear: isIdentityPanelRoot))
-        .environment(\.profileAccentColor, profile?.presentation.accent?.color)
+        .environment(\.profileAccentColor, IdentityLook.color(hex: profile?.coverColour, scheme: colorScheme) ?? profile?.presentation.accent.flatMap { IdentityLook.color(hex: $0.hex, scheme: colorScheme) })
         .modulaImmersiveSystemNavigation()
         .modulaSpatialSheetClose()
         .toolbar {
@@ -793,11 +804,14 @@ struct ProfileView: View {
         return x * x * (3 - 2 * x)
     }
 
-    /// Avatar colour → profile accent → cover colour → app accent.
+    /// The identity's own look first, in this scheme's exact
+    /// contrast-checked variant (find 409); then the avatar colour,
+    /// a legacy accent in the same treatment, and the viewer's accent.
     private var heroTint: Color {
+        if let look = IdentityLook.color(hex: profile?.coverColour, scheme: colorScheme) { return look }
         if let avatarTint { return avatarTint }
-        if let accent = profile?.presentation.accent?.color { return accent }
-        if let hex = profile?.coverColour, !hex.isEmpty { return Color(hex: hex) }
+        if let accent = profile?.presentation.accent,
+           let colour = IdentityLook.color(hex: accent.hex, scheme: colorScheme) { return colour }
         return app.appearance.liveAccent
     }
 
@@ -1502,12 +1516,6 @@ struct ProfileView: View {
 
     @State private var shelfPinned = false
 
-    /// Width of the shelf segmented control, measured live: under 388 pt the
-    /// tabs go icon-only (Reels precedent). Measured on the control itself,
-    /// after the layout toggle takes its ~100 pt, so icon-only applies exactly
-    /// when space is tight and titles return on wider devices.
-    @State private var shelfControlWidth: CGFloat = .infinity
-
     /// The shelf on show. A brand page opens on its media when real
     /// media exists -- the same loaded posts, presented media-first --
     /// and only until the person chooses a shelf themselves.
@@ -1548,6 +1556,64 @@ struct ProfileView: View {
         shelfScrollRequest += 1
     }
 
+    private func shelfTitle(_ tab: ProfileShelfTab) -> String {
+        switch tab {
+        case .posts: shelfChoice.posts.tabTitle
+        case .media: shelfChoice.media.tabTitle
+        default: tab.title
+        }
+    }
+
+    private func chooseShelf(_ change: (inout IdentityShelfChoice) -> Void, profile: ModulaProfile) {
+        var choice = shelfChoice
+        change(&choice)
+        shelfChoice = choice
+        IdentityShelfChoiceStore.save(choice, account: accountHandle, handle: profile.handle)
+        HapticEngine.shared.play(.selection)
+    }
+
+    /// Views and sort for the two shelves that have them, plus the
+    /// address of the view on show. No other shelf grows a chevron
+    /// it cannot honour.
+    private func shelfMenu(_ tab: ProfileShelfTab, profile: ModulaProfile) -> IdentityShelfMenu? {
+        let views: [IdentityPostView]
+        let current: IdentityPostView
+        switch tab {
+        case .posts: views = [.all, .text]; current = shelfChoice.posts
+        case .media: views = [.media, .photos, .videos]; current = shelfChoice.media
+        default: return nil
+        }
+        return IdentityShelfMenu(sections: [
+            .init(id: "show", title: "Show", options: views.map { view in
+                .init(id: view.rawValue, title: view.menuTitle, symbol: view.symbol,
+                      selected: view == current) {
+                    chooseShelf({ choice in
+                        if tab == .posts { choice.posts = view } else { choice.media = view }
+                    }, profile: profile)
+                }
+            }),
+            .init(id: "sort", title: "Sort by", options: IdentityPostSort.allCases.map { sort in
+                .init(id: sort.rawValue, title: sort.title, symbol: sort.symbol,
+                      selected: sort == shelfChoice.sort) {
+                    chooseShelf({ $0.sort = sort }, profile: profile)
+                }
+            }),
+            .init(id: "link", title: nil, options: [
+                .init(id: "copy-link", title: "Copy link to this view", symbol: "link",
+                      selected: false) {
+                    UIPasteboard.general.string = ModulaShareLink
+                        .link("profile", profile.routeID, current.section.rawValue).absoluteString
+                    withAnimation { copiedBanner = true }
+                    HapticEngine.shared.play(.confirmation)
+                    Task {
+                        try? await Task.sleep(for: .seconds(1.4))
+                        await MainActor.run { withAnimation { copiedBanner = false } }
+                    }
+                },
+            ]),
+        ])
+    }
+
     private func shelfBar(_ profile: ModulaProfile, floating: Bool = false,
                           pinnedBehaviour: Bool = true, inset: Bool = true) -> some View {
         let tabs = shelfTabs
@@ -1555,18 +1621,24 @@ struct ProfileView: View {
         let stickTop = ProfileFullBleedMetrics.windowSafeAreaTop + 44
         let reduce = ModulaEffectGate.reduceMotion(systemReduceMotion)
         return HStack(spacing: 10) {
-            // Shared segmented control: 6–7 shelves scroll and the selection auto-centres.
-            ModulaSegmentedControl("Identity shelves", selection: Binding(get: { selected }, set: { tab in
-                selectedCustomTab = nil
-                transientShelf = nil
-                shelfChosenByUser = true
-                withAnimation(reduce ? nil : .spring(response: 0.34, dampingFraction: 0.82)) { shelf = tab }
-            }), options: tabs, compact: shelfControlWidth < 388, symbol: { $0.symbol }, identifier: { "profile.tab.\($0.rawValue)" }) { $0.title }
+            // Icons, the selected shelf expanded to the name of the
+            // view under it, its dropdown anchored to the tab
+            // (finds 399 and 400). The shelves scroll inside their
+            // own slot; they never slide under the layout toggle.
+            IdentityShelfTabBar(
+                tabs: tabs,
+                selected: selected,
+                title: { shelfTitle($0) },
+                menu: { shelfMenu($0, profile: profile) },
+                onSelect: { tab in
+                    selectedCustomTab = nil
+                    transientShelf = nil
+                    shelfChosenByUser = true
+                    withAnimation(reduce ? nil : .spring(response: 0.34, dampingFraction: 0.82)) { shelf = tab }
+                    HapticEngine.shared.play(.selection)
+                })
                 .spatialGesturePriority()
-                // The shelves scroll inside their own slot; they no longer slide under the layout toggle.
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .clipShape(Capsule())
-                .modulaMeasureWidth($shelfControlWidth)
 
             if selected == .posts {
                 ProfilePostLayoutToggle(layout: postLayout, tint: heroTint)
@@ -1669,9 +1741,7 @@ struct ProfileView: View {
             }
             Group {
             switch selected {
-            case .posts: postsShelf(profile, mediaOnly: false)
-            case .media: postsShelf(profile, mediaOnly: true)
-            case .reels: postsShelf(profile, mediaOnly: true, videoOnly: true)
+            case .posts, .media, .reels: postsShelf(profile, shelf: selected)
             case .replies:
                 // Stub: profile posts carry no reply/parent field, so replies can't be listed yet.
                 ModulaEmptyState(title: "Replies", message: "Replies by this identity will show here.", symbol: "arrowshape.turn.up.left")
@@ -1686,13 +1756,13 @@ struct ProfileView: View {
             }
             }
         }
-        .id(selected)
+        .id("\(selected.rawValue)|\(shelfChoice.query(for: selected)?.key ?? "")")
         .transition(ModulaEffectGate.reduceMotion(systemReduceMotion) ? .opacity : .asymmetric(
             insertion: .opacity.combined(with: .offset(y: 10)),
             removal: .opacity
         ))
         // No swipe-to-switch: horizontal gestures belong to post carousels / media; tabs switch by tap.
-        .task(id: selected) {
+        .task(id: "\(selected.rawValue)|\(shelfChoice.query(for: selected)?.key ?? "")") {
             switch selected {
             case .posts, .media, .reels:
                 // The overview route's only posts fetch lived in `refresh()` as a
@@ -1700,8 +1770,11 @@ struct ProfileView: View {
                 // error and no retry, because the pushed route's section is
                 // `.overview` and `bootstrap()` only loads posts for `.posts`.
                 // The shelf now retries through `loadPostsIfNeeded`, which is a
-                // no-op once the first page has landed.
-                await app.profile.loadPostsIfNeeded(identity, handle: profile.handle)
+                // no-op once the first page has landed. A chosen view
+                // loads its own server page the same way.
+                if let query = shelfChoice.query(for: selected) {
+                    await app.profile.loadShelfPostsIfNeeded(identity, handle: profile.handle, query: query)
+                }
             case .modules:
                 await app.profile.loadModulesIfNeeded(
                     identity,
@@ -1734,36 +1807,61 @@ struct ProfileView: View {
         )
     }
 
-    private func postsShelf(_ profile: ModulaProfile, mediaOnly: Bool, videoOnly: Bool = false) -> some View {
-        let items = ProfilePostFilter.items(
-            session.posts.items.isEmpty ? session.overviewPreviewPosts : session.posts.items,
-            mediaOnly: mediaOnly,
-            videoOnly: videoOnly
-        )
+    private func postsShelf(_ profile: ModulaProfile, shelf: ProfileShelfTab) -> some View {
+        let query = shelfChoice.query(for: shelf) ?? IdentityPostQuery(view: .all, sort: .recent)
+        let collection = query.isStanding
+            ? session.posts
+            : (session.shelfPosts[query.key] ?? ProfileCollectionState())
+        let source = query.isStanding && collection.items.isEmpty
+            ? session.overviewPreviewPosts : collection.items
+        let items = query.items(source)
+        let grid = shelf != .posts || postLayout.wrappedValue == .grid
         return VStack(alignment: .leading, spacing: 12) {
             if items.isEmpty {
-                if case .loading = session.posts.loadState {
+                if case .loading = collection.loadState {
                     ProfilePostGridSkeleton()
-                } else if case .failed = session.posts.loadState {
-                    // Mirrors postsSection: a failed first page shows retry,
-                    // not "No posts yet" under a header count that says otherwise.
-                    ModulaErrorState(message: session.posts.lastError ?? "Unable to load posts.") {
-                        Task { await app.profile.refreshPosts(identity, handle: profile.handle) }
+                } else if case .failed = collection.loadState {
+                    // A failed first page shows retry, not an empty
+                    // claim under a header count that says otherwise.
+                    ModulaErrorState(message: collection.lastError ?? "Unable to load posts.") {
+                        Task {
+                            if query.isStanding {
+                                await app.profile.refreshPosts(identity, handle: profile.handle)
+                            } else {
+                                await app.profile.refreshShelfPosts(identity, handle: profile.handle, query: query)
+                            }
+                        }
                     }
                     .padding(.vertical, 8)
-                } else if mediaOnly {
+                } else if collection.hasMore {
+                    // An older server can answer a view with an
+                    // unfiltered page holding none of it. That is not
+                    // an empty shelf while pages remain.
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("No \(query.view.tabTitle.lowercased()) in the posts loaded so far.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Button("Load more posts") {
+                            Task { await app.profile.loadMoreShelfPosts(identity, handle: profile.handle, query: query) }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: ModulaLayout.minimumTouch)
+                        .accessibilityIdentifier("profile.shelf.load-more")
+                    }
+                    .padding(.vertical, 8)
+                } else if query.view == .all {
+                    emptyPosts(for: profile, compact: true)
+                } else {
                     ModulaEmptyState(
-                        title: videoOnly ? "No reels yet" : "No media yet",
+                        title: shelf == .reels ? "No reels yet" : "No \(query.view.tabTitle.lowercased()) yet",
                         message: isOwnProfile
-                            ? "Photos and videos you post will collect here."
-                            : "Photos and videos from this identity will appear here.",
-                        symbol: "photo.on.rectangle"
+                            ? "Posts in this view will collect here."
+                            : "Posts in this view from this identity will appear here.",
+                        symbol: query.view.symbol
                     )
                     .padding(.vertical, 8)
-                } else {
-                    emptyPosts(for: profile, compact: true)
                 }
-            } else if mediaOnly || postLayout.wrappedValue == .grid {
+            } else if grid {
                 ProfilePostGrid(
                     posts: items,
                     tint: heroTint,
@@ -1772,7 +1870,7 @@ struct ProfileView: View {
                         HapticEngine.shared.play(.navigation)
                     },
                     onReachEnd: {
-                        Task { await app.profile.loadMorePosts(identity, handle: profile.handle) }
+                        Task { await app.profile.loadMoreShelfPosts(identity, handle: profile.handle, query: query) }
                     }
                 )
                 .transition(gridListTransition)
@@ -1782,7 +1880,7 @@ struct ProfileView: View {
                         postCard(post, compactAuthor: true)
                             .onAppear {
                                 if post.id == items.last?.id {
-                                    Task { await app.profile.loadMorePosts(identity, handle: profile.handle) }
+                                    Task { await app.profile.loadMoreShelfPosts(identity, handle: profile.handle, query: query) }
                                 }
                             }
                     }
@@ -1790,7 +1888,7 @@ struct ProfileView: View {
                 .transition(gridListTransition)
             }
         }
-        .accessibilityIdentifier(mediaOnly ? "profile.preview.media" : "profile.preview.posts")
+        .accessibilityIdentifier(shelf == .posts ? "profile.preview.posts" : "profile.preview.media")
     }
 
     private var savedShelf: some View {
@@ -2170,6 +2268,29 @@ struct ProfileView: View {
 
     private enum PeopleKind { case followers, following }
 
+    private func peopleHeading(_ title: String) -> some View {
+        Text(title)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.top, ModulaSpacing.md)
+            .padding(.bottom, 2)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func peopleRow(_ person: ModulaProfile) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ProfilePeopleRow(
+                person: person,
+                followBusy: followBusyIDs.contains(person.routeID),
+                showsFollow: !isSameAsViewer(person),
+                onOpen: { openPerson(person) },
+                onFollow: { Task { await toggleFollow(person) } }
+            )
+            .modulaScrollReveal()
+            Divider().opacity(0.3)
+        }
+    }
+
     private func peopleSection(kind: PeopleKind, profile: ModulaProfile, embedded: Bool = false) -> some View {
         let collection = kind == .followers ? session.followers : session.following
         return VStack(alignment: .leading, spacing: 0) {
@@ -2201,19 +2322,18 @@ struct ProfileView: View {
                     )
                     .padding(.top, 20)
                 default:
-                    ForEach(collection.items) { person in
-                        ProfilePeopleRow(
-                            person: person,
-                            followBusy: followBusyIDs.contains(person.routeID),
-                            showsFollow: !isSameAsViewer(person),
-                            onOpen: { openPerson(person) },
-                            onFollow: {
-                                Task { await toggleFollow(person) }
-                            }
-                        )
-                        .modulaScrollReveal()
-                        Divider().opacity(0.3)
+                    // Followers you know first (find 410): the server
+                    // orders by your own follow edges and the headings
+                    // name exactly that. No badge, count or payment
+                    // moves anyone up this list.
+                    let known = kind == .followers ? collection.items.filter(\.isFollowing) : []
+                    let rest = kind == .followers ? collection.items.filter { !$0.isFollowing } : collection.items
+                    if !known.isEmpty {
+                        peopleHeading("People you follow")
+                        ForEach(known) { person in peopleRow(person) }
+                        if !rest.isEmpty { peopleHeading("Everyone else") }
                     }
+                    ForEach(rest) { person in peopleRow(person) }
                     peopleFooter(
                         ProfilePeopleFooter.resolve([collection]),
                         partialNote: nil,
@@ -2751,7 +2871,7 @@ struct ProfileView: View {
 
         let featured = app.profile.session(for: identity, handleHint: accountHandle).profile?.featuredModuleIds ?? []
         switch section {
-        case .posts:
+        case .posts, .textPosts, .media, .photos, .videos:
             await app.profile.loadPostsIfNeeded(identity, handle: handle)
         case .modules:
             await app.profile.loadModulesIfNeeded(
@@ -2792,7 +2912,9 @@ struct ProfileView: View {
         // screen happened to be opened with.
         switch selectedShelf(profile) {
         case .posts, .media, .reels:
-            if !postsFresh {
+            if let query = shelfChoice.query(for: selectedShelf(profile)), !query.isStanding {
+                await app.profile.refreshShelfPosts(identity, handle: handle, query: query)
+            } else if !postsFresh {
                 await app.profile.refreshPosts(identity, handle: handle)
             }
         case .modules:
@@ -3300,7 +3422,8 @@ enum ProfileIdentityFlow {
     /// a separate task, never a shelf.
     static func shelf(for section: ProfileSection) -> ProfileShelfTab? {
         switch section {
-        case .posts: .posts
+        case .posts, .textPosts: .posts
+        case .media, .photos, .videos: .media
         case .modules: .modules
         case .followers: .followers
         case .following: .following
