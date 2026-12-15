@@ -73,6 +73,10 @@ struct RootView: View {
         // Find 382: a voice note the person chose to keep recording while
         // browsing, above every screen with its destination named.
         .overlay(alignment: .bottom) { ModulaRecordingLayerHost() }
+        // Find 446: a channel voice note kept playing while browsing,
+        // compact above the chrome and expanding in place. In-app only;
+        // the system island cannot morph into a player.
+        .overlay(alignment: .bottom) { ModulaAudioDockHost() }
         // Chrome metrics go HERE, around the sidebar, the spatial surfaces
         // and every overlay above -- not on the shell alone. On the shell
         // alone (until 2026-12-12) the containers and overlays added around

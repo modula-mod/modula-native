@@ -718,7 +718,7 @@ struct ChannelPostRow: View {
                     .textSelection(.enabled)
             }
             ForEach(post.media) { media in
-                ChannelMediaView(media: media)
+                ChannelMediaView(media: media, channelTitle: channel.title)
             }
             if let poll = post.poll {
                 ChannelPollView(channelID: channel.id, post: post, poll: poll, canInteract: canInteract)
@@ -903,12 +903,13 @@ struct ChannelPollView: View {
 
 struct ChannelMediaView: View {
     let media: SocialPostMedia
+    var channelTitle = ""
 
     var body: some View {
         switch media.kind.lowercased() {
         case let kind where kind.contains("audio"):
             if let url = media.url {
-                ChannelVoiceNoteRow(url: url, duration: media.duration)
+                ChannelVoiceNoteRow(url: url, duration: media.duration, channelTitle: channelTitle)
             }
         case let kind where kind.contains("video"):
             ChannelVideoView(media: media)
@@ -1034,6 +1035,8 @@ final class ChannelVoiceNotePlayer {
 struct ChannelVoiceNoteRow: View {
     let url: URL
     let duration: TimeInterval?
+    var channelTitle = ""
+    @Environment(AppEnvironment.self) private var app
     @State private var player = ChannelVoiceNotePlayer()
 
     var body: some View {
@@ -1059,6 +1062,29 @@ struct ChannelVoiceNoteRow: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
+            // Find 446: keep this real note playing while browsing. The
+            // dock starts at the position this row had reached and is
+            // fenced to the current account and acting identity; without
+            // one it refuses and the row keeps playing here.
+            Button {
+                let key = ModulaRecordingIdentity.key(
+                    accountId: app.auth.account?.accountId,
+                    actingActorId: app.actingActor.actingActorId)
+                if ModulaAudioDock.shared.play(
+                    url: url, title: "Voice note",
+                    subtitle: channelTitle.isEmpty ? "Channel" : channelTitle,
+                    durationHint: duration, startAt: player.elapsed, identityKey: key) {
+                    player.stop()
+                }
+            } label: {
+                Image(systemName: "rectangle.inset.bottomright.filled")
+                    .font(.system(size: 16, weight: .semibold))
+                    .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Keep playing while you browse")
+            .accessibilityIdentifier("channels.voiceNote.keepPlaying")
         }
         .padding(10)
         .background(Color.primary.opacity(0.06))
