@@ -4451,6 +4451,14 @@ struct ChatGraceOutboxEntry: Codable, Identifiable, Equatable, Sendable {
     let viewerHandle: String
     let viewerName: String
     var state: State
+    /// Retry bookkeeping for a due entry that could not dispatch yet
+    /// (review 6343194927 blocker 1). Optional so entries persisted
+    /// before these fields existed still decode. A due held entry is
+    /// never left without a timer: it either dispatches, or it is
+    /// rescheduled here with the reason the bar shows.
+    var dispatchAttempts: Int? = nil
+    var nextAttemptAt: Date? = nil
+    var waitReason: String? = nil
 
     var attempt: ChatSendAttempt {
         ChatSendAttempt(
@@ -4467,17 +4475,62 @@ struct ChatGraceOutboxEntry: Codable, Identifiable, Equatable, Sendable {
                                 displayName: viewerName, avatarURL: nil)
     }
 
-    /// Never "Sent": a held message has not left this iPhone.
+    /// Never "Sent": a held message has not left this iPhone. A due
+    /// entry that is waiting on something says what, and that it is
+    /// still here, instead of claiming "Sending now" with no timer
+    /// behind it (review 6343194927 blocker 1).
     func label(now: Date) -> String {
         switch state {
         case .held:
+            if let waitReason {
+                return "Kept on this iPhone, waiting to send: \(waitReason)"
+            }
             let remaining = Int(dispatchAt.timeIntervalSince(now).rounded(.up))
             return remaining > 0 ? "Sending in \(remaining)s" : "Sending now"
         case .dispatching:
             return "Sending"
         case .uncertain:
-            return "A send did not finish. Check this chat before sending it again."
+            let base = "A send did not finish, so it is kept on this iPhone. Check this chat before sending it again."
+            return waitReason.map { base + " Last try: \($0)." } ?? base
         }
+    }
+
+    /// Capped exponential backoff: 5s, 10s, 20s ... never past five
+    /// minutes, so a chat that loads late is picked up promptly and a
+    /// chat that never loads is not polled hard for ever.
+    static func retryDelay(attempts: Int) -> TimeInterval {
+        min(300, 5 * pow(2, Double(max(0, attempts - 1))))
+    }
+
+    /// A due entry that could not dispatch: still held, reason
+    /// recorded for the bar, next attempt in the future. The caller
+    /// persists this and arms the timer, so no due entry is stranded.
+    func rescheduled(reason: String, now: Date) -> ChatGraceOutboxEntry {
+        var copy = self
+        copy.state = .held
+        copy.dispatchAttempts = (dispatchAttempts ?? 0) + 1
+        copy.nextAttemptAt = now.addingTimeInterval(Self.retryDelay(attempts: copy.dispatchAttempts ?? 1))
+        copy.waitReason = reason
+        return copy
+    }
+
+    /// When the timer should next fire: the grace deadline, or the
+    /// retry deadline when one is later.
+    var fireAt: Date { max(dispatchAt, nextAttemptAt ?? dispatchAt) }
+
+    /// Review 6343194927 blocker 2: the persisted entry is deleted
+    /// only when the send was acknowledged. Any other outcome (failed,
+    /// offline, response lost, key-change pause) keeps the words in
+    /// the Keychain as uncertain: the outcome is not known to be a
+    /// clean failure, so it is never auto-resent and only an explicit
+    /// Send again or Discard settles it.
+    func afterDispatch(acknowledged: Bool) -> ChatGraceOutboxEntry? {
+        if acknowledged { return nil }
+        var copy = self
+        copy.state = .uncertain
+        copy.nextAttemptAt = nil
+        copy.waitReason = nil
+        return copy
     }
 
     /// A dispatch interrupted by termination has an unknown outcome.
@@ -4549,8 +4602,8 @@ extension MessagingStore {
     }
 
     /// After relaunch or an inbox load: held entries get their timers
-    /// back (due ones dispatch once the conversation is known, so the
-    /// encryption router has its remote; unknown ones stay held).
+    /// back. A due entry whose chat is not loaded fetches it by paging
+    /// or reschedules with a reason; none is left timer-less.
     func resumeGraceOutbox() {
         ChatGraceOutboxStore.save(graceOutbox)
         for entry in graceOutbox where entry.state == .held { scheduleGrace(entry) }
@@ -4558,12 +4611,68 @@ extension MessagingStore {
 
     private func scheduleGrace(_ entry: ChatGraceOutboxEntry) {
         graceTasks[entry.id]?.cancel()
-        let delay = max(0, entry.dispatchAt.timeIntervalSinceNow)
+        let delay = max(0, entry.fireAt.timeIntervalSinceNow)
         graceTasks[entry.id] = Task { @MainActor [weak self] in
+            // Task.sleep does not run while the app is suspended: a
+            // countdown that ends in the background fires on the next
+            // foreground (or, after termination, on relaunch, when
+            // the persisted deadline is already due). The picker copy
+            // says exactly that; no background send is promised.
             try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             guard !Task.isCancelled else { return }
+            // Clear this timer's own slot first, so dispatchGrace
+            // cancelling a still-pending timer can never cancel the
+            // dispatch that is already running.
+            self?.graceTasks[entry.id] = nil
             await self?.dispatchGrace(entry.id)
         }
+    }
+
+    /// Persist a reschedule and arm its timer. If the Keychain write
+    /// fails the in-memory entry and timer still stand for this
+    /// session, and the older persisted entry is due again on
+    /// relaunch, so the words are not lost either way.
+    private func rescheduleGrace(_ id: String, reason: String) {
+        guard let index = graceOutbox.firstIndex(where: { $0.id == id }) else { return }
+        // An uncertain entry whose explicit Send again could not even
+        // start stays uncertain with the reason shown: rescheduling it
+        // as held would auto-resend a message that may have arrived.
+        guard graceOutbox[index].state == .held else {
+            graceOutbox[index].waitReason = reason
+            ChatGraceOutboxStore.save(graceOutbox)
+            return
+        }
+        let entry = graceOutbox[index].rescheduled(reason: reason, now: Date())
+        graceOutbox[index] = entry
+        ChatGraceOutboxStore.save(graceOutbox)
+        scheduleGrace(entry)
+    }
+
+    /// There is no single-conversation route, so a chat outside the
+    /// loaded inbox pages (held, app killed, relaunch, first page
+    /// only) is found by paging the conversation list, bounded, and
+    /// only the found chat is adopted: the inbox pagination cursor is
+    /// not disturbed. The conversation must be real and loaded before
+    /// dispatch because the send router reads its remote and
+    /// encryption state from it; sending blind could strip an
+    /// encrypted chat of its remote. Returns whether it is loaded now.
+    private func fetchConversationForGrace(_ id: ConversationID) async -> Bool {
+        if conversation(id: id) != nil { return true }
+        guard capabilities.listConversations else { return false }
+        let generation = accountGeneration
+        var cursor: String?
+        for _ in 0..<40 {
+            guard let page = try? await repository.conversations(cursor: cursor) else { return false }
+            guard isCurrentAccountGeneration(generation) else { return false }
+            if let found = page.items.first(where: { $0.id == id }) {
+                E2EEServerEncryptionStore.record(conversationID: found.id, encryption: found.encryption)
+                if conversation(id: id) == nil { conversations.append(found) }
+                return true
+            }
+            guard page.hasMore, let next = page.nextCursor, next != cursor else { return false }
+            cursor = next
+        }
+        return false
     }
 
     /// Only a held entry can be undone. Dispatching is already leaving
@@ -4590,26 +4699,61 @@ extension MessagingStore {
     }
 
     func dispatchGrace(_ id: String, explicit: Bool = false) async {
-        guard let index = graceOutbox.firstIndex(where: { $0.id == id }) else { return }
-        let entry = graceOutbox[index]
+        guard let entry = graceOutbox.first(where: { $0.id == id }) else { return }
         guard entry.state == .held || (explicit && entry.state == .uncertain) else { return }
-        // Not loaded yet, or sending unavailable: stay held. Sending
-        // without the conversation could strip the encrypted route of
-        // its remote, and a refused send must not eat the words.
-        guard capabilities.send, conversation(id: entry.conversationID) != nil else { return }
+        // Review 6343194927 blocker 1: never a silent return. Sending
+        // unavailable, or the chat not in the loaded list, reschedules
+        // with backoff and an honest reason on the bar; an unloaded
+        // chat is fetched by paging first, so an old chat outside the
+        // first inbox page dispatches instead of stranding, and Send
+        // now does the same work rather than nothing.
+        guard capabilities.send else {
+            rescheduleGrace(id, reason: "sending is not available yet")
+            return
+        }
+        if conversation(id: entry.conversationID) == nil {
+            let generation = accountGeneration
+            let loaded = await fetchConversationForGrace(entry.conversationID)
+            guard isCurrentAccountGeneration(generation) else { return }
+            guard loaded else {
+                rescheduleGrace(id, reason: "this chat could not be loaded yet")
+                return
+            }
+            // The fetch awaited: the entry may have been undone or
+            // settled meanwhile, so re-check before dispatching it.
+            guard let current = graceOutbox.first(where: { $0.id == id }),
+                  current.state == .held || (explicit && current.state == .uncertain) else { return }
+        }
+        guard let index = graceOutbox.firstIndex(where: { $0.id == id }) else { return }
         var next = graceOutbox
         next[index].state = .dispatching
-        guard ChatGraceOutboxStore.save(next) else { return }
+        next[index].nextAttemptAt = nil
+        next[index].waitReason = nil
+        guard ChatGraceOutboxStore.save(next) else {
+            rescheduleGrace(id, reason: "this iPhone could not update the outbox")
+            return
+        }
         graceOutbox = next
         graceTasks[id]?.cancel()
         graceTasks[id] = nil
         let generation = accountGeneration
         // The existing send path, unchanged: plain idempotency key,
-        // encrypted chats encrypt here and only here, fail closed,
-        // and a failure leaves its failed bubble with the words.
-        _ = await send(entry.attempt, conversation: entry.conversationID, viewer: entry.viewer)
+        // encrypted chats encrypt here and only here, fail closed.
+        // It returns the settled message only after acknowledgement.
+        let acknowledged = await send(entry.attempt, conversation: entry.conversationID, viewer: entry.viewer) != nil
         guard isCurrentAccountGeneration(generation) else { return }
-        graceOutbox = graceOutbox.filter { $0.id != id }
+        // Review 6343194927 blocker 2: delete the Keychain entry only
+        // on acknowledgement. A failed or offline send also leaves an
+        // in-memory failed bubble, but the persisted words stay here
+        // as uncertain, so relaunch cannot lose them; only an explicit
+        // Send again or Discard settles the entry, and if the bubble
+        // retry is what succeeds, Discard clears this copy.
+        if let current = graceOutbox.first(where: { $0.id == id }),
+           let kept = current.afterDispatch(acknowledged: acknowledged) {
+            graceOutbox = graceOutbox.map { $0.id == id ? kept : $0 }
+        } else {
+            graceOutbox = graceOutbox.filter { $0.id != id }
+        }
         ChatGraceOutboxStore.save(graceOutbox)
     }
 
@@ -4663,12 +4807,12 @@ struct UndoSendGracePicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Picker("Undo send", selection: $seconds) {
+            Picker("Undo send (all chats)", selection: $seconds) {
                 ForEach(UndoSendGrace.choices, id: \.self) { choice in
                     Text(UndoSendGrace.title(choice)).tag(choice)
                 }
             }
-            Text("Holds text messages in chats on this iPhone for that long, labelled with the countdown, so you can undo before anything is sent. Encrypted chats stay on this iPhone until the countdown ends. Photos, files, voice notes and In-Mail are not held. Once sending starts there is no recall.")
+            Text("One setting for every chat, not just this one. Holds text messages in chats on this iPhone for that long, labelled with the countdown, so you can undo before anything is sent. Encrypted chats stay on this iPhone until the countdown ends. If you leave Modula, the countdown does not run in the background: a held message sends when you next open the app. Photos, files, voice notes and In-Mail are not held. Once sending starts there is no recall.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
