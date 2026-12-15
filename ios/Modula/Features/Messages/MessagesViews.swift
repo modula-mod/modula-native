@@ -2703,9 +2703,18 @@ struct ConversationView: View {
             .transition(.opacity)
         default:
             ScrollViewReader { proxy in
-                ScrollView {
-                    threadRows(items: items, proxy: proxy)
-                }
+                withThreadLifecycle(withThreadScroll(ScrollView { threadRows(items: items, proxy: proxy) }, items: items, proxy: proxy, threadGeneration: threadGeneration), items: items, proxy: proxy, threadGeneration: threadGeneration)
+            }
+            .transition(.opacity)
+        }
+        }
+        .animation(.easeOut(duration: reduceMotion ? 0.1 : 0.2), value: app.messaging.threadState[conversationID])
+    }
+
+    /// Roadmap #21: a one-time, dismissible card that names the hidden chat gestures and their
+    /// visible alternative (touch and hold / VoiceOver actions), with a link to Gesture settings.
+    private func withThreadScroll<V: View>(_ content: V, items: [Message], proxy: ScrollViewProxy, threadGeneration: Int) -> some View {
+        content
                 // Only pin to the newest message while the reader is already there.
                 // Leaving this on while scrolling history yanks the thread when content size changes.
                 .modifier(BottomAnchorIfNeeded(pinned: isAtBottom && !autoScroll.isPaused))
@@ -2775,6 +2784,10 @@ struct ConversationView: View {
                 } action: { _, nearTop in
                     if nearTop { prefetchOlderIfNeeded(y: 0, items: items, proxy: proxy) }
                 }
+    }
+
+    private func withThreadLifecycle<V: View>(_ content: V, items: [Message], proxy: ScrollViewProxy, threadGeneration: Int) -> some View {
+        content
                 // First open always lands on the newest message (2026-12-03, item 13).
                 // The first unread is still computed — it renders the "New messages"
                 // divider and powers the "First unread" jump button — but it no longer
@@ -2877,16 +2890,8 @@ struct ConversationView: View {
                         }
                     .modulaSheetStyle()
                 }
-            }
-            .transition(.opacity)
-        }
-        }
-        .animation(.easeOut(duration: reduceMotion ? 0.1 : 0.2), value: app.messaging.threadState[conversationID])
     }
 
-    /// Roadmap #21: a one-time, dismissible card that names the hidden chat gestures and their
-    /// visible alternative (touch and hold / VoiceOver actions), with a link to Gesture settings.
-    @ViewBuilder
     // Extracted: the full thread expression exceeds the compiler
     // type-check budget (exact-head compile, #801).
     private func threadRows(items: [Message], proxy: ScrollViewProxy) -> some View {
@@ -3001,6 +3006,7 @@ struct ConversationView: View {
                     .scrollTargetLayout()
     }
 
+    @ViewBuilder
     private var gestureTip: some View {
         if !gestureTipDismissed, !app.messaging.messages(for: conversationID).isEmpty {
             HStack(alignment: .top, spacing: 10) {
