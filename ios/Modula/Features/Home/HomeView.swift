@@ -320,7 +320,7 @@ struct HomeView: View {
         // No .modulaSoftScrollEdge() here: the ScrollView above already applies it, and a
         // second application on the whole page re-anchors the bottom fade away from the
         // scroll view's bottom edge (the blur "jumping up" over content). One anchor only.
-        .navigationTitle(showsBoard ? "Board" : "Modula")
+        .navigationTitle(showsBoard ? "Board" : "modula")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // On the Board its own toolbar (add widget, options,
@@ -3328,7 +3328,7 @@ enum HomeSection: String, CaseIterable, Identifiable {
         case .moliboo: "Floating companion"
         case .board: "Widgets from your Board"
         case .pinnedModules: "Modules pinned in the dock"
-        case .connect: "Modula Connect preview"
+        case .connect: "modula Connect preview"
         case .favourites: "One-tap calls"
         case .recentChats: "Latest conversations"
         case .reels: "Jump into Reels"

@@ -5178,6 +5178,7 @@ struct MessageComposer: View {
                 onRecordingChange: { recording = $0 },
                 editorController: editor,
                 modulaKeyboardSurface: true,
+                keyboardLearns: false,
                 onSend: onSend
             )
             if showStickers {

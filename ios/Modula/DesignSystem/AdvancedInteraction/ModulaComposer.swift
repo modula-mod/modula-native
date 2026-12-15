@@ -357,6 +357,9 @@ struct ModulaComposer: View {
     /// opt in. Stable per surface, never the toggle itself, so flipping
     /// the setting never swaps the field under the caret.
     var modulaKeyboardSurface = false
+    /// False in chat: the keyboard works but never learns or suggests
+    /// learned words, so encrypted words cannot land in plaintext storage.
+    var keyboardLearns = true
     var onSend: () -> Void
 
     @FocusState private var plainFocused: Bool
@@ -846,7 +849,7 @@ struct ModulaComposer: View {
                     richText: showsFormatting,
                     onReturn: send,
                     onSelectionChange: { scheduleQueries(text) },
-                    keyboardIdentity: ModulaRecordingIdentity.key(accountId: app.auth.account?.accountId, actingActorId: app.actingActor.actingActorId),
+                    keyboardIdentity: keyboardLearns ? ModulaRecordingIdentity.key(accountId: app.auth.account?.accountId, actingActorId: app.actingActor.actingActorId) : nil,
                     keyboardEligible: modulaKeyboardSurface
                 )
                 .overlay(alignment: .topLeading) {
