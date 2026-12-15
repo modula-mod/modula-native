@@ -115,7 +115,10 @@ enum SettingsAnchorResolver {
             if q.contains("low power") { return "battery.lowPower" }
             if q.contains("cellular") { return "network.autoplayCellular" }
             if q.contains("motion") { return "settings.battery.reduceMotionExtra" }
-            if q.contains("autoplay") { return "battery.lowPower" }
+            if q.contains("download") { return "settings.network.downloadsWiFiOnly" }
+            if q.contains("quality") { return "settings.media.videoQuality" }
+            if q.contains("preload") || q.contains("prefetch") { return "settings.network.preloadMedia" }
+            if q.contains("autoplay") { return "settings.network.autoplayVideos" }
             return nil
         case .network(_):
             if q.contains("cellular") || q.contains("autoplay") { return "network.autoplayCellular" }

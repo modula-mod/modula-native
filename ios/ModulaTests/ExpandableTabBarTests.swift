@@ -866,4 +866,115 @@ final class ExpandableTabBarTests: XCTestCase {
             XCTAssertTrue(state.showsAccessoryCapsule, "\(state) keeps the capsule")
         }
     }
+
+    // MARK: Find 411 -- shrink on scroll, long-press scrub
+
+    func testBarShrinksOnlyOverTheScrollingHomeFeedAtRest() {
+        func shrunk(scrolling: Bool = true, home: Bool = true,
+                    state: ExpandableBarState = .resting, reduceMotion: Bool = false,
+                    voiceOver: Bool = false, accessibility: Bool = false,
+                    scrubbing: Bool = false) -> Bool {
+            TabBarShrinkScrub.isShrunk(isScrolling: scrolling, isHome: home, state: state,
+                                       reduceMotion: reduceMotion, voiceOver: voiceOver,
+                                       accessibilitySize: accessibility, scrubbing: scrubbing)
+        }
+        XCTAssertTrue(shrunk())
+        XCTAssertFalse(shrunk(scrolling: false), "At rest the bar is its full self")
+        XCTAssertFalse(shrunk(home: false),
+                       "Home's feed is the only scroll signal; no other tab guesses")
+        for state in [ExpandableBarState.accessories, .spaces, .panel, .menu, .suppressed] {
+            XCTAssertFalse(shrunk(state: state), "An open expansion never shrinks under the hand")
+        }
+        XCTAssertFalse(shrunk(reduceMotion: true), "Reduce Motion chrome stays put")
+        XCTAssertFalse(shrunk(voiceOver: true), "Chrome never moves under VoiceOver")
+        XCTAssertFalse(shrunk(accessibility: true), "Text that asked to be large stays large")
+        XCTAssertFalse(shrunk(scrubbing: true), "A scrub gets full height back")
+    }
+
+    func testShrunkBarNeverHidesAndNeverDropsBelowATarget() {
+        for size in [DynamicTypeSize.large, .xLarge, .xxLarge, .xxxLarge] {
+            let resting = ShellTabBarMetrics.barHeight(for: size)
+            let shrunk = TabBarShrinkScrub.shrunkHeight(resting: resting)
+            XCTAssertEqual(shrunk, resting - 8, "Plainly smaller at \(size)")
+            XCTAssertGreaterThanOrEqual(shrunk, ModulaLayout.minimumTouch + 8)
+        }
+        XCTAssertEqual(TabBarShrinkScrub.shrunkHeight(resting: 60), 52)
+        XCTAssertGreaterThanOrEqual(TabBarShrinkScrub.shrunkHeight(resting: 30),
+                                    ModulaLayout.minimumTouch,
+                                    "Even a broken metric cannot hide the chrome")
+    }
+
+    func testScrubArbitrationKeepsHomesDoorAndOpenPanels() {
+        XCTAssertFalse(TabBarShrinkScrub.canBeginScrub(start: .home, showsAccessory: true,
+                                                       state: .resting),
+                       "Home's long-press is the learned tools door")
+        XCTAssertTrue(TabBarShrinkScrub.canBeginScrub(start: .home, showsAccessory: false,
+                                                      state: .resting),
+                      "No door, no reservation")
+        XCTAssertTrue(TabBarShrinkScrub.canBeginScrub(start: .discover, showsAccessory: true,
+                                                      state: .resting))
+        for state in [ExpandableBarState.accessories, .spaces, .panel, .menu, .suppressed] {
+            XCTAssertFalse(TabBarShrinkScrub.canBeginScrub(start: .discover,
+                                                           showsAccessory: true, state: state),
+                           "Open panels keep plain taps")
+        }
+        XCTAssertTrue(TabBarShrinkScrub.yieldsToModulesLift(
+            translation: CGSize(width: 4, height: -40)), "Up belongs to the Modules lift")
+        XCTAssertFalse(TabBarShrinkScrub.yieldsToModulesLift(
+            translation: CGSize(width: 90, height: -40)), "A sideways scrub stays a scrub")
+        XCTAssertTrue(TabBarShrinkScrub.yieldsToModulesLift(
+            translation: CGSize(width: 0, height: -20)),
+            "The 16-to-28 window belongs to the lift, Reduce Motion included")
+        XCTAssertTrue(TabBarShrinkScrub.yieldsToModulesLift(
+            translation: CGSize(width: 4, height: -20)))
+        XCTAssertFalse(TabBarShrinkScrub.yieldsToModulesLift(
+            translation: CGSize(width: 90, height: -20)),
+            "A sideways scrub with upward drift stays a scrub")
+        XCTAssertFalse(TabBarShrinkScrub.yieldsToModulesLift(
+            translation: CGSize(width: 0, height: -5)))
+    }
+
+    func testScrubMapsTheFingerInBothDirectionsAndClamps() {
+        XCTAssertEqual(TabBarShrinkScrub.index(atX: 0, cellWidth: 60, count: 5,
+                                               rightToLeft: false), 0)
+        XCTAssertEqual(TabBarShrinkScrub.index(atX: 130, cellWidth: 60, count: 5,
+                                               rightToLeft: false), 2)
+        XCTAssertEqual(TabBarShrinkScrub.index(atX: 9_999, cellWidth: 60, count: 5,
+                                               rightToLeft: false), 4,
+                       "Past the end keeps the end tab")
+        XCTAssertEqual(TabBarShrinkScrub.index(atX: -9_999, cellWidth: 60, count: 5,
+                                               rightToLeft: false), 0)
+        XCTAssertEqual(TabBarShrinkScrub.index(atX: 0, cellWidth: 60, count: 5,
+                                               rightToLeft: true), 4,
+                       "Right-to-left mirrors the drawn order")
+        XCTAssertEqual(TabBarShrinkScrub.index(atX: 299, cellWidth: 60, count: 5,
+                                               rightToLeft: true), 0)
+        XCTAssertNil(TabBarShrinkScrub.index(atX: 10, cellWidth: 0, count: 5,
+                                             rightToLeft: false))
+        XCTAssertNil(TabBarShrinkScrub.index(atX: 10, cellWidth: 60, count: 0,
+                                             rightToLeft: false))
+        XCTAssertEqual(TabBarShrinkScrub.visualIndex(logical: 0, count: 5, rightToLeft: true), 4)
+        XCTAssertEqual(TabBarShrinkScrub.visualIndex(logical: 2, count: 5, rightToLeft: false), 2)
+    }
+
+    func testScrubMagnifiesTheFingerOnlyAndNeverReselects() {
+        XCTAssertEqual(TabBarShrinkScrub.magnification(distance: 0, reduceMotion: false), 1.16)
+        XCTAssertEqual(TabBarShrinkScrub.magnification(distance: -1, reduceMotion: false), 1.06)
+        XCTAssertEqual(TabBarShrinkScrub.magnification(distance: 3, reduceMotion: false), 1)
+        XCTAssertEqual(TabBarShrinkScrub.magnification(distance: nil, reduceMotion: false), 1)
+        XCTAssertEqual(TabBarShrinkScrub.magnification(distance: 0, reduceMotion: true), 1,
+                       "Reduce Motion keeps the pill and the name, not the growth")
+        XCTAssertFalse(TabBarShrinkScrub.activates(scrubbed: .home, selected: .home),
+                       "Releasing where you already are pops nothing")
+        XCTAssertTrue(TabBarShrinkScrub.activates(scrubbed: .home, selected: .discover),
+                      "A scrub may land on Home")
+        XCTAssertTrue(TabBarShrinkScrub.activates(scrubbed: .accessories, selected: .home),
+                      "Accessories keeps its tap meaning, the Dock")
+        XCTAssertTrue(TabBarShrinkScrub.isInScrubBand(y: 30, height: 60))
+        XCTAssertFalse(TabBarShrinkScrub.isInScrubBand(y: 200, height: 60),
+                       "Sliding well off the bar is the escape")
+        let end = TabBarShrinkScrub.bubbleOffsetX(visualIndex: 4, cellWidth: 60, count: 5)
+        XCTAssertLessThanOrEqual(end, 150 - 40, "An end tab's name stays over the capsule")
+        XCTAssertEqual(TabBarShrinkScrub.bubbleOffsetX(visualIndex: 2, cellWidth: 60, count: 5), 0)
+    }
 }

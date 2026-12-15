@@ -299,6 +299,77 @@ final class ActivityStore {
         }
         dismissedIDs.formUnion(ids)
         persistDismissed()
+        syncTray(events, move: .dismiss)
+    }
+
+    private enum TrayMove { case dismiss, restore }
+
+    /// Find 488: the local hidden set stays the instant answer (and the
+    /// only one on a server without the tray), and the server record
+    /// follows so Recently cleared can offer the row back. Follow
+    /// requests are not notifications and never move server-side here.
+    /// A server without the route is silent; any other failure says so
+    /// rather than pretending the tray holds the row.
+    private func syncTray(_ events: [ActivityEvent], move: TrayMove) {
+        let ids = events.filter { $0.kind != .followRequest }.map(\.id)
+        guard !ids.isEmpty else { return }
+        #if DEBUG
+        if ActivityDebugFixture.isEnabled { return }
+        #endif
+        Task {
+            for id in ids {
+                do {
+                    switch move {
+                    case .dismiss: try await repository.dismissNotification(id)
+                    case .restore: try await repository.restoreNotification(id)
+                    }
+                } catch APIError.routeNotFound {
+                    return
+                } catch {
+                    actionError = (error as? APIError)?.userFacingMessage
+                        ?? "That change is on this iPhone only; the server did not take it."
+                    return
+                }
+            }
+        }
+    }
+
+    /// Find 488: snooze these rows for a day. They leave the list now
+    /// and the server holds them out until their time; if the server
+    /// refuses, the rows come back rather than vanishing locally.
+    func snooze(_ events: [ActivityEvent], mode: ActivityMode) async {
+        let rows = events.filter { $0.kind != .followRequest }
+        guard !rows.isEmpty else { return }
+        let ids = Set(rows.map(\.id))
+        if var state = modes[mode] {
+            state.events.removeAll { ids.contains($0.id) }
+            modes[mode] = state
+        }
+        #if DEBUG
+        if ActivityDebugFixture.isEnabled { return }
+        #endif
+        do {
+            for row in rows { try await repository.snoozeNotification(row.id, hours: 24) }
+        } catch APIError.routeNotFound {
+            restoreLocally(rows, mode: mode)
+            actionError = "Snoozing a notification is not on this server yet."
+        } catch {
+            restoreLocally(rows, mode: mode)
+            actionError = (error as? APIError)?.userFacingMessage ?? "Couldn't snooze that notification."
+        }
+    }
+
+    private func restoreLocally(_ events: [ActivityEvent], mode: ActivityMode) {
+        guard var state = modes[mode] else { return }
+        state.events = Self.merging(events, into: state.events)
+        modes[mode] = state
+    }
+
+    /// A tray restore put the row back server-side; the local hidden
+    /// set must stop hiding it.
+    func forgetDismissed(_ ids: [ActivityEventID]) {
+        dismissedIDs.subtract(ids)
+        persistDismissed()
     }
 
     /// Undo for `dismiss`: the events come back in time order and stop being hidden.
@@ -306,9 +377,11 @@ final class ActivityStore {
         let ids = Set(events.map(\.id))
         dismissedIDs.subtract(ids)
         persistDismissed()
-        guard var state = modes[mode] else { return }
-        state.events = Self.merging(events, into: state.events)
-        modes[mode] = state
+        if var state = modes[mode] {
+            state.events = Self.merging(events, into: state.events)
+            modes[mode] = state
+        }
+        syncTray(events, move: .restore)
     }
 
     /// Puts `restored` back into `events` (newest first), skipping any already there.

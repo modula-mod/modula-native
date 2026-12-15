@@ -191,7 +191,7 @@ struct OnboardingView: View {
                 }
                 .accessibilityIdentifier("onboarding.notifications.allow")
                 Button("Another time") {
-                    // Counts toward the pre-prompt back-off (cool-down, max three asks).
+                    // Recorded as the refusal it is (find 468: no automatic ask again).
                     PushNotificationController.current?.dismissPrePrompt()
                     advance()
                 }

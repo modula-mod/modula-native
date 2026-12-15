@@ -472,6 +472,12 @@ struct SettingsView: View {
                             SettingsDivider()
                             SettingsTileRow(title: "Accessibility", symbol: "accessibility") { app.navigation.open(.settings(.accessibility(.root))) }
                             SettingsDivider()
+                            // Find 421: data usage beside Accessibility, where
+                            // a person on a small plan looks for it, not only
+                            // under storage. Same page, same keys.
+                            SettingsTileRow(title: "Data usage", subtitle: SettingsBatteryDataSummary.subtitle(dataSaver: dataSaver, pauseAutoplayOnLowPower: pauseAutoplay), symbol: "antenna.radiowaves.left.and.right") { app.navigation.open(.settings(.battery(.root))) }
+                                .accessibilityIdentifier("settings.data-usage.open")
+                            SettingsDivider()
                             SettingsTileRow(title: "Language", symbol: "globe") { app.navigation.open(.settings(.language(.root))) }
                     }
     }

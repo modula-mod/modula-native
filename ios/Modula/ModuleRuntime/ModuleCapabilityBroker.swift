@@ -8,6 +8,13 @@ enum ModuleCapabilityBroker {
         "ui.recordRevisions@1",
         "ui.mediaAttach@1",
         "ui.mediaOpen@1",
+        // Governed record media v1. Presence is compatibility only: neither
+        // is inert UI (both read record data), so declaring one is never a
+        // grant, the broker never executes them, and the server still
+        // checks the records/media grants on every list, binding, byte and
+        // progress request.
+        "media.recordImage@1",
+        "media.playback@1",
         "ui.richText.commands@1",
         "ui.graph@1",
         "ui.revisions@1",

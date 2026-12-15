@@ -228,7 +228,8 @@ struct ModulaPostContentRenderer: View {
                 PostMediaAspectContainer(items: [PostMediaAspectItem(value.attachment)], context: aspectContext) { plan in
                     ModulaVideoSurface(attachment: value.attachment, coordinator: videoCoordinator,
                                        onExpand: { onOpenAttachment(value.attachment) },
-                                       height: nil, preservesAspect: true)
+                                       height: nil, preservesAspect: true,
+                                       disclosures: post.disclosures)
                         .frame(width: plan.itemSizes.first?.width ?? plan.containerWidth,
                                height: plan.itemSizes.first?.height ?? plan.mediaHeight)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -247,7 +248,9 @@ struct ModulaPostContentRenderer: View {
 
     @ViewBuilder
     private var metadata: some View {
-        let chips = [
+        // Find 418: declarations are chips in words under every post that
+        // carries them, not only over its video.
+        let chips = (post.disclosures?.labels ?? []).map { ("info.circle", $0) } + [
             post.context.audioTitle.map { ("music.note", $0) },
             post.context.location.map { ("location", $0) },
             post.context.collection.map { ("square.stack.3d.up", $0) },
@@ -623,6 +626,12 @@ struct ModulaVideoSurface: View {
     /// aspect the player keeps, from the 1,280 px preview rather than
     /// the 480 px thumbnail. Stories/Reels keep their fill.
     var preservesAspect = false
+    /// Find 418: the post's author declarations. Drawn over the video
+    /// permanently -- not part of the chrome that fades, not gated on
+    /// playback, captions or the data-saver tap -- so the AI label stays
+    /// while the video plays, scrubs or waits. Nil (reels, stories and
+    /// payloads that do not say) draws nothing: no label is invented.
+    var disclosures: PostDisclosures? = nil
     @State private var ownController = ModulaVideoPlaybackController()
     private var controller: ModulaVideoPlaybackController { externalController ?? ownController }
     @State private var download = AttachmentDownloadModel()
@@ -727,6 +736,24 @@ struct ModulaVideoSurface: View {
         .overlay(alignment: .bottom) {
             if immersive, !hostManagedPlayback, controller.player != nil {
                 ImmersiveVideoProgress(controller: controller)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if let disclosures, !disclosures.labels.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(disclosures.labels, id: \.self) { label in
+                        Text(label)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(.black.opacity(0.62), in: Capsule())
+                    }
+                }
+                .padding(8)
+                .padding(.top, controlsTopInset)
+                .allowsHitTesting(false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(disclosures.spoken ?? "")
             }
         }
         // Speed: visible fraction quantised to 5% steps, so the coordinator is told only when the

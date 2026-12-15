@@ -1,5 +1,6 @@
 import AVFoundation
 import SwiftUI
+import UIKit
 
 // Round 12 video: remembered speed and captions, a scrubbable progress bar with a time bubble,
 // smoother feed autoplay hand-off, and releasing off-screen feed players (memory) without losing
@@ -32,6 +33,27 @@ enum ModulaVideoCaptions {
     static let key = "modula.video.captions"
     nonisolated static var choice: Bool? { UserDefaults.standard.object(forKey: key) as? Bool }
     nonisolated static func set(_ on: Bool) { UserDefaults.standard.set(on, forKey: key) }
+    /// What the toggle should read before an explicit choice: the system
+    /// Closed Captions setting AVPlayer is already following, not a
+    /// guessed "off".
+    @MainActor static var effective: Bool { choice ?? UIAccessibility.isClosedCaptioningEnabled }
+}
+
+/// Find 418: quality is only a real choice on an adaptive stream.
+/// `preferredPeakBitRate` steers HLS variant selection; on the single
+/// progressive file Modula posts carry today it changes nothing, so no
+/// quality picker is drawn there -- a picker that cannot change the
+/// bytes would be fake. Renditions need a server transcode pipeline.
+enum ModulaVideoStreamLogic {
+    nonisolated static func isAdaptiveStream(_ url: URL?) -> Bool {
+        guard let url, !url.isFileURL else { return false }
+        return url.pathExtension.lowercased() == "m3u8"
+    }
+
+    /// The captions control exists only once a legible track is known to
+    /// exist. Unknown is not "probably": the toggle used to show while
+    /// `hasCaptions` was still nil, on videos with no captions at all.
+    nonisolated static func showsCaptionsControl(hasCaptions: Bool?) -> Bool { hasCaptions == true }
 }
 
 extension ModulaVideoPlaybackController {
@@ -40,7 +62,24 @@ extension ModulaVideoPlaybackController {
         guard !preferencesApplied, player != nil else { return }
         preferencesApplied = true
         if remembersRate { setRate(ModulaVideoRateMemory.saved) }
-        if let on = ModulaVideoCaptions.choice { applyCaptions(on, announce: false) }
+        if let on = ModulaVideoCaptions.choice {
+            applyCaptions(on, announce: false)
+        } else {
+            // Find 418: probe without choosing, so the menu knows whether
+            // a legible track exists at all. Selection stays the system's
+            // until the person picks.
+            probeCaptions()
+        }
+    }
+
+    private func probeCaptions() {
+        guard let item = player?.currentItem else { return }
+        Task { @MainActor [weak self] in
+            let group = try? await item.asset.loadMediaSelectionGroup(for: .legible)
+            // A recycled controller may hold another video by now.
+            guard let self, self.player?.currentItem === item else { return }
+            self.hasCaptions = !(group?.options.isEmpty ?? true)
+        }
     }
 
     func setRememberedRate(_ rate: Float) {
@@ -58,7 +97,9 @@ extension ModulaVideoPlaybackController {
     private func applyCaptions(_ on: Bool, announce: Bool) {
         guard let item = player?.currentItem else { return }
         Task { @MainActor [weak self] in
-            guard let group = try? await item.asset.loadMediaSelectionGroup(for: .legible), !group.options.isEmpty else {
+            let loaded = try? await item.asset.loadMediaSelectionGroup(for: .legible)
+            guard self?.player?.currentItem === item else { return }
+            guard let group = loaded, !group.options.isEmpty else {
                 self?.hasCaptions = false
                 if announce, on { ModulaToastCenter.shared.show("This video has no captions", symbol: "captions.bubble") }
                 return

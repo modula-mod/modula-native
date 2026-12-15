@@ -66,6 +66,8 @@ enum ModulaPreferences {
         static let mediaVideoQuality = "settings.media.videoQuality"
         static let networkPreferWiFiUploads = "settings.network.preferWiFiUploads"
         static let networkPreloadMedia = "settings.network.preloadMedia"
+        static let networkAutoplayVideos = "settings.network.autoplayVideos"
+        static let networkDownloadsWiFiOnly = "settings.network.downloadsWiFiOnly"
         static let personalisationCaptionSize = "settings.personalisation.captionSize"
         static let personalisationModuleSuggestions = "settings.personalisation.moduleSuggestions"
         static let personalisationSuggestedPeople = "settings.personalisation.suggestedPeople"
@@ -131,6 +133,10 @@ enum ModulaPreferences {
         lowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled,
         expensiveNetwork: Bool = NetworkConditions.shared.isExpensive
     ) -> Bool {
+        // Find 421: the master switch first. Before it, autoplay could
+        // only be stopped per condition (cellular, Low Power, motion),
+        // never simply turned off. Tapping still plays.
+        if !autoplayVideos { return false }
         if systemReduceMotion || extraMotionReduction { return false }
         if lowPowerMode && pauseAutoplayOnLowPower { return false }
         if dataSaver && expensiveNetwork { return false }
@@ -142,15 +148,32 @@ enum ModulaPreferences {
     /// Feed videos autoplay on cellular / Low Data Mode networks (default on; tapping always plays).
     static var autoplayOnCellular: Bool { bool("settings.network.autoplayCellular", true) }
 
+    /// Find 421: feed and discover videos start on their own at all
+    /// (default on, as before). A reel or story the person opened is a
+    /// deliberate play, not autoplay, and is not governed here.
+    static var autoplayVideos: Bool { bool(Key.networkAutoplayVideos, true) }
+
+    /// Find 421: explicit downloads refuse a metered link (no silent queue) (default
+    /// off -- a download the person asked for is not refused unasked).
+    /// Files already on disk always open.
+    static var downloadsWiFiOnly: Bool { bool(Key.networkDownloadsWiFiOnly, false) }
+
+    nonisolated static func downloadAllowed(wifiOnly: Bool, expensiveNetwork: Bool) -> Bool {
+        !wifiOnly || !expensiveNetwork
+    }
+
     /// Whether a feed video should be fetched before the user taps it.
     static func prefetchesVideo(expensiveNetwork: Bool = NetworkConditions.shared.isExpensive) -> Bool {
         if dataSaver { return false }
+        // Find 421: preload off means off. "High" used to ignore the
+        // preload switch and prefetch anyway on an unmetered link.
+        if !preloadMedia { return false }
         switch videoQuality {
         // Speed (#3): even "High" does not prefetch on an expensive network —
         // prefetching whole videos on cellular was the Reels data burn.
         case .high: return !expensiveNetwork
         case .saver: return false
-        case .auto: return !expensiveNetwork && preloadMedia
+        case .auto: return !expensiveNetwork
         }
     }
 

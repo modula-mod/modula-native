@@ -3,6 +3,119 @@ import Foundation
 import SwiftUI
 import UIKit
 
+/// The five file-backed Nodus stores, constructed on first use instead
+/// of during app construction (council 2026-12-14, native speed).
+///
+/// Each store initialiser does synchronous file work: conversations and
+/// library load and decode, memory loads and repairs duplicate IDs,
+/// knowledge loads, bootstraps and re-encodes its whole snapshot, and
+/// verification and developer evaluations load and rewrite an export.
+/// None of that is needed for a Home-first launch: no launch, Home,
+/// greeting, widget or root path touches these stores (the one DEBUG
+/// exception is the opt-in physical-acceptance launch argument in
+/// AppEnvironment.init, which asks for them by name).
+///
+/// The trade is stated plainly: the first Nodus surface that needs a
+/// store now pays that store's synchronous load, once. Callers resolve
+/// stores from tasks, actions and async refreshes, never while a view
+/// body is being evaluated; the two export ShareLinks that used to read
+/// a store in body now resolve their URL in the view task.
+///
+/// The stores are actors and views copy snapshots into their own state,
+/// so nothing observes the environment property itself. AppEnvironment
+/// is MainActor-isolated and so is this container, which is what makes
+/// the check-then-construct accessors race-free. Factories exist only
+/// so tests can point every store at an isolated directory and count
+/// constructions; production always uses the defaults, whose paths are
+/// global with no account component, so a store first constructed at
+/// purge time resolves exactly the paths it would have at launch.
+@MainActor
+final class LazyNodusStores {
+    private let makeVerification: @MainActor () -> NodusVerificationStore
+    private let makeEvaluation: @MainActor () -> NodusDeveloperEvaluationStore
+    private let makeConversation: @MainActor () -> NodusConversationStore
+    private let makeKnowledge: @MainActor () -> NodusKnowledgeStore
+    private let makeMemory: @MainActor () -> NodusMemoryStore
+
+    private var verificationStorage: NodusVerificationStore?
+    private var evaluationStorage: NodusDeveloperEvaluationStore?
+    private var conversationStorage: NodusConversationStore?
+    private var knowledgeStorage: NodusKnowledgeStore?
+    private var memoryStorage: NodusMemoryStore?
+
+    init(
+        verification: @escaping @MainActor () -> NodusVerificationStore = { NodusVerificationStore() },
+        evaluation: @escaping @MainActor () -> NodusDeveloperEvaluationStore = { NodusDeveloperEvaluationStore() },
+        conversation: @escaping @MainActor () -> NodusConversationStore = { NodusConversationStore() },
+        knowledge: @escaping @MainActor () -> NodusKnowledgeStore = { NodusKnowledgeStore() },
+        memory: @escaping @MainActor () -> NodusMemoryStore = { NodusMemoryStore() }
+    ) {
+        makeVerification = verification
+        makeEvaluation = evaluation
+        makeConversation = conversation
+        makeKnowledge = knowledge
+        makeMemory = memory
+    }
+
+    var verification: NodusVerificationStore {
+        if let verificationStorage { return verificationStorage }
+        let store = makeVerification()
+        verificationStorage = store
+        return store
+    }
+
+    var evaluation: NodusDeveloperEvaluationStore {
+        if let evaluationStorage { return evaluationStorage }
+        let store = makeEvaluation()
+        evaluationStorage = store
+        return store
+    }
+
+    var conversation: NodusConversationStore {
+        if let conversationStorage { return conversationStorage }
+        let store = makeConversation()
+        conversationStorage = store
+        return store
+    }
+
+    var knowledge: NodusKnowledgeStore {
+        if let knowledgeStorage { return knowledgeStorage }
+        let store = makeKnowledge()
+        knowledgeStorage = store
+        return store
+    }
+
+    var memory: NodusMemoryStore {
+        if let memoryStorage { return memoryStorage }
+        let store = makeMemory()
+        memoryStorage = store
+        return store
+    }
+
+    /// Account change: every store is resolved through its accessor
+    /// first, including stores never opened this launch, and only then
+    /// purged. Purge-only-if-instantiated would leave the previous
+    /// account's files on disk for the next account, so it is
+    /// deliberately not an option here. Construct-then-purge also
+    /// covers the exports the verification and evaluation initialisers
+    /// rewrite: each purge deletes its export after construction.
+    /// Knowledge is the one file that exists afterwards, by design:
+    /// its purge rewrites the first-launch system seed and nothing of
+    /// the previous account's.
+    func purgeForAccountChange() async {
+        let conversationStore = conversation
+        let memoryStore = memory
+        let knowledgeStore = knowledge
+        let verificationStore = verification
+        let evaluationStore = evaluation
+        await conversationStore.purgeForAccountChange()
+        await memoryStore.purgeForAccountChange()
+        await knowledgeStore.purgeForAccountChange()
+        await verificationStore.purgeForAccountChange()
+        await evaluationStore.purgeForAccountChange()
+    }
+}
+
 @MainActor @Observable
 final class AppEnvironment {
     let navigation = NavigationCoordinator()
@@ -73,12 +186,15 @@ final class AppEnvironment {
     /// Native intelligence façade. Nodus and Apple adapters are lazy local providers;
     /// deterministic fixtures remain DEBUG-only.
     let intelligence: ModulaIntelligence
-    let nodusVerificationStore = NodusVerificationStore()
-    let nodusEvaluationStore = NodusDeveloperEvaluationStore()
+    /// Lazy: see LazyNodusStores. Same names and types as the eager
+    /// stored properties they replace, so no consumer changes shape.
+    @ObservationIgnored private let lazyNodusStores = LazyNodusStores()
+    var nodusVerificationStore: NodusVerificationStore { lazyNodusStores.verification }
+    var nodusEvaluationStore: NodusDeveloperEvaluationStore { lazyNodusStores.evaluation }
     let nodusArtifactInstaller = NodusArtifactInstaller()
-    let nodusConversationStore = NodusConversationStore()
-    let nodusKnowledgeStore = NodusKnowledgeStore()
-    let nodusMemoryStore = NodusMemoryStore()
+    var nodusConversationStore: NodusConversationStore { lazyNodusStores.conversation }
+    var nodusKnowledgeStore: NodusKnowledgeStore { lazyNodusStores.knowledge }
+    var nodusMemoryStore: NodusMemoryStore { lazyNodusStores.memory }
     let nodusSearchCredentials = NodusSearchCredentialStore()
     /// APNs registration, soft pre-prompt timing and notification responses.
     let push: PushNotificationController
@@ -654,6 +770,12 @@ final class AppEnvironment {
         // account. Drop current, queue, timer and paused state, and bump
         // the generation so work already sleeping cannot land either.
         ModulaToastCenter.shared.resetForAccountChange()
+        // Governed record media: the byte stream already fails on the
+        // account switch, but PiP and the process-wide mini dock hold a
+        // title and buffered frames. PiP first, so a docked player
+        // showing there is stopped and emptied before the dock closes.
+        ModulaPiP.shared.resetForAccountChange()
+        ModulaVideoDock.shared.resetForAccountChange()
         home.resetForAccountChange()
         activity.resetForAccountChange()
         discover.resetForAccountChange()
@@ -808,18 +930,11 @@ final class AppEnvironment {
     /// are deliberately left alone.
     private func purgeNodusStoresForAccountChange() {
         UserDefaults.standard.removeObject(forKey: "nodus.chat.reactions.v1")
-        let conversationStore = nodusConversationStore
-        let memoryStore = nodusMemoryStore
-        let knowledgeStore = nodusKnowledgeStore
-        let verificationStore = nodusVerificationStore
-        let evaluationStore = nodusEvaluationStore
-        Task {
-            await conversationStore.purgeForAccountChange()
-            await memoryStore.purgeForAccountChange()
-            await knowledgeStore.purgeForAccountChange()
-            await verificationStore.purgeForAccountChange()
-            await evaluationStore.purgeForAccountChange()
-        }
+        // Through the lazy container, which constructs any store never
+        // opened this launch before purging it: an unopened store must
+        // never mean the previous account's files survive.
+        let stores = lazyNodusStores
+        Task { await stores.purgeForAccountChange() }
     }
 
     func performSignOut() async {

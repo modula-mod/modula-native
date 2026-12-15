@@ -61,6 +61,14 @@ struct ProductUIDocument: Equatable, Sendable {
     /// reason to refuse the rest of the frontend.
     var functionInvokes: [String: ProductUIFunctionInvoke] = [:]
 
+    /// Whether this artifact declares governed record media. Inside one,
+    /// the legacy arbitrary-URL image path is refused at parse and never
+    /// rendered; outside one, existing packages are unchanged.
+    var declaresGovernedMedia: Bool {
+        !Set(requiredCapabilities + optionalCapabilities)
+            .intersection(ProductUIGovernedMedia.capabilities).isEmpty
+    }
+
     var routes: [JSONValue] { raw["routes"]?.array ?? [] }
     var views: [JSONValue] { raw["views"]?.array ?? [] }
     var actions: [JSONValue] { raw["actions"]?.array ?? [] }
@@ -176,6 +184,7 @@ struct ProductUIDocument: Equatable, Sendable {
         case unsupportedSchema
         case missingAccessibility
         case invalidUtility(String)
+        case invalidGovernedMedia
 
         var errorDescription: String? {
             switch self {
@@ -187,6 +196,8 @@ struct ProductUIDocument: Equatable, Sendable {
             case .unsupportedSchema: "This module frontend uses an unsupported Product UI schema."
             case .missingAccessibility: "The module frontend is missing the host accessibility baseline."
             case .invalidUtility(let id): "The utility panel \(id) is not valid."
+            case .invalidGovernedMedia:
+                "The module frontend's record media is not valid (\(ProductUIGovernedMedia.diagnostic))."
             }
         }
     }
@@ -299,6 +310,15 @@ struct ProductUIDocument: Equatable, Sendable {
                 for state in states.values { try checkUtility(state, inTemplate: false) }
             }
         }
+        // Governed record media v1, re-validated whole: exact nested
+        // objects, a declared capability, a same-view record binding whose
+        // mediaRoles cover every role, one player per view, no URL source
+        // anywhere in a governed-media artifact, and the bounded query and
+        // attach extensions. The keys did not exist before v1, so nothing
+        // installed can be refused for a legacy shape; a package using none
+        // of them passes untouched.
+        guard ProductUIGovernedMedia.validate(raw: raw, required: required, optional: optional)
+        else { throw ParseError.invalidGovernedMedia }
         return ProductUIDocument(
             productId: productId,
             releaseVersion: version,

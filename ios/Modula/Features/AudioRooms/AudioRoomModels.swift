@@ -133,6 +133,78 @@ enum AudioRoomLimits {
     static let maxDescriptionLength = 280
 }
 
+// MARK: - Create-form field errors (X find 467)
+
+/// A field of the audio-room create form, in form order.
+enum AudioRoomCreateField: String, CaseIterable, Equatable, Hashable, Sendable {
+    case title, description, starts
+    var title: String {
+        switch self {
+        case .title: "Title"
+        case .description: "Description"
+        case .starts: "Starts"
+        }
+    }
+}
+
+/// One correction, beside its field. `code` is the stable identity
+/// localised copy hangs off; it says only what is wrong with what
+/// the person entered, so no rule here can leak whether an account
+/// or a private record exists.
+struct AudioRoomCreateFieldError: Equatable, Identifiable, Sendable {
+    let field: AudioRoomCreateField
+    let code: String
+    let message: String
+    var id: String { code }
+}
+
+/// The create form's client rules, in one place. They are the limits
+/// the form already applied silently (an empty title disabled the
+/// button with no explanation; over-long text was truncated without
+/// a word) plus a scheduled start that is still in the future. The
+/// server stays authoritative: passing these never promises the
+/// room will be created, and a server refusal is shown as itself
+/// with the entered work kept. Callers validate on blur and on
+/// submit only, never while a value is still being typed.
+enum AudioRoomCreateValidation {
+    static func error(for field: AudioRoomCreateField,
+                      title: String, description: String,
+                      schedule: Bool, startsAt: Date,
+                      now: Date = Date()) -> AudioRoomCreateFieldError? {
+        switch field {
+        case .title:
+            if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return .init(field: .title, code: "audioRoom.title.required",
+                             message: "Give the room a title.")
+            }
+            if title.count > AudioRoomLimits.maxTitleLength {
+                return .init(field: .title, code: "audioRoom.title.tooLong",
+                             message: "Titles can be up to \(AudioRoomLimits.maxTitleLength) characters. This one is \(title.count).")
+            }
+            return nil
+        case .description:
+            guard description.count > AudioRoomLimits.maxDescriptionLength else { return nil }
+            return .init(field: .description, code: "audioRoom.description.tooLong",
+                         message: "Descriptions can be up to \(AudioRoomLimits.maxDescriptionLength) characters. This one is \(description.count).")
+        case .starts:
+            guard schedule, startsAt <= now else { return nil }
+            return .init(field: .starts, code: "audioRoom.starts.inPast",
+                         message: "Choose a start time in the future, or turn off scheduling to start straight away.")
+        }
+    }
+
+    /// Every remaining correction, in form order, for the submit
+    /// summary. Empty means the client rules pass, nothing more.
+    static func errors(title: String, description: String,
+                       schedule: Bool, startsAt: Date,
+                       now: Date = Date()) -> [AudioRoomCreateFieldError] {
+        AudioRoomCreateField.allCases.compactMap {
+            error(for: $0, title: title, description: description,
+                  schedule: schedule, startsAt: startsAt, now: now)
+        }
+    }
+}
+
 /// Free listener reactions (X Spaces model) — exactly the server's six kinds.
 /// Paid gifts come later, after P2.
 enum AudioRoomReactionKind: String, Sendable, Equatable, Hashable, CaseIterable {

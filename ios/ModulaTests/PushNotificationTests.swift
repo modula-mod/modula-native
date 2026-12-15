@@ -25,37 +25,53 @@ final class PushNotificationTests: XCTestCase {
         XCTAssertTrue(second.shouldOffer(moment: .activityViewed, status: .notDetermined, signedIn: true, flagEnabled: true))
     }
 
-    func test_coolDownGrowsAndCapsAfterDismissals() {
-        let now = Date()
-        let recent = PushPrePromptPolicy(launches: 9, dismissals: 1, lastDismissedAt: now.addingTimeInterval(-3 * 86_400))
-        XCTAssertFalse(recent.shouldOffer(moment: .messageSent, status: .notDetermined, signedIn: true, flagEnabled: true, now: now))
-        let later = PushPrePromptPolicy(launches: 9, dismissals: 1, lastDismissedAt: now.addingTimeInterval(-8 * 86_400))
-        XCTAssertTrue(later.shouldOffer(moment: .messageSent, status: .notDetermined, signedIn: true, flagEnabled: true, now: now))
-        let twice = PushPrePromptPolicy(launches: 9, dismissals: 2, lastDismissedAt: now.addingTimeInterval(-8 * 86_400))
-        XCTAssertFalse(twice.shouldOffer(moment: .messageSent, status: .notDetermined, signedIn: true, flagEnabled: true, now: now))
-        let capped = PushPrePromptPolicy(launches: 9, dismissals: 3, lastDismissedAt: now.addingTimeInterval(-90 * 86_400))
-        XCTAssertFalse(capped.shouldOffer(moment: .messageSent, status: .notDetermined, signedIn: true, flagEnabled: true, now: now))
-        XCTAssertTrue(capped.shouldOffer(moment: .settings, status: .notDetermined, signedIn: true, flagEnabled: true, now: now))
+    func test_oneNotNowStopsEveryAutomaticOfferForGood() {
+        // Find 468: no cool-down after which asking resumes, however
+        // long ago the refusal was. Only the person returning to
+        // Settings themselves reopens it.
+        for age in [300.0, 8.0 * 86_400, 365.0 * 86_400] {
+            let declined = PushPrePromptPolicy(
+                launches: 99, dismissals: 1,
+                lastDismissedAt: Date().addingTimeInterval(-age))
+            XCTAssertFalse(declined.shouldOffer(moment: .messageSent, status: .notDetermined, signedIn: true, flagEnabled: true))
+            XCTAssertFalse(declined.shouldOffer(moment: .activityViewed, status: .notDetermined, signedIn: true, flagEnabled: true))
+            XCTAssertFalse(declined.allowsPrimer(status: .notDetermined, flagEnabled: true))
+            XCTAssertTrue(declined.shouldOffer(moment: .settings, status: .notDetermined, signedIn: true, flagEnabled: true),
+                          "the explicit Settings tap is always honoured")
+        }
+        let settings = PushPrePromptPolicy(launches: 99, dismissals: 1, lastDismissedAt: Date())
+        XCTAssertFalse(settings.shouldOffer(moment: .settings, status: .denied, signedIn: true, flagEnabled: true),
+                       "even Settings cannot re-ask a decided iOS prompt")
+        XCTAssertFalse(settings.shouldOffer(moment: .settings, status: .notDetermined, signedIn: true, flagEnabled: false))
     }
 
-    func test_primerOffersNothingWhenFlagOffDecidedOrBackedOff() {
-        // Find 214: First Run (like onboarding) may offer the one-time iOS
+    func test_primerOffersNothingWhenFlagOffDecidedOrDeclined() {
+        // First Run (like onboarding) may offer the one-time iOS
         // prompt only on the policy's terms. Flag off offers nothing, ever.
-        let now = Date()
         let fresh = PushPrePromptPolicy(launches: 1, dismissals: 0, lastDismissedAt: nil)
-        XCTAssertFalse(fresh.allowsPrimer(status: .notDetermined, flagEnabled: false, now: now))
-        XCTAssertTrue(fresh.allowsPrimer(status: .notDetermined, flagEnabled: true, now: now),
+        XCTAssertFalse(fresh.allowsPrimer(status: .notDetermined, flagEnabled: false))
+        XCTAssertTrue(fresh.allowsPrimer(status: .notDetermined, flagEnabled: true),
                       "a tap-through primer has no launch condition")
         for decided in [UNAuthorizationStatus.authorized, .denied, .provisional, .ephemeral] {
-            XCTAssertFalse(fresh.allowsPrimer(status: decided, flagEnabled: true, now: now))
+            XCTAssertFalse(fresh.allowsPrimer(status: decided, flagEnabled: true))
         }
-        let recent = PushPrePromptPolicy(launches: 1, dismissals: 1, lastDismissedAt: now.addingTimeInterval(-300))
-        XCTAssertFalse(recent.allowsPrimer(status: .notDetermined, flagEnabled: true, now: now),
-                       "an Another time minutes earlier is not re-asked by First Run")
-        let cooled = PushPrePromptPolicy(launches: 1, dismissals: 1, lastDismissedAt: now.addingTimeInterval(-8 * 86_400))
-        XCTAssertTrue(cooled.allowsPrimer(status: .notDetermined, flagEnabled: true, now: now))
-        let capped = PushPrePromptPolicy(launches: 1, dismissals: 3, lastDismissedAt: now.addingTimeInterval(-90 * 86_400))
-        XCTAssertFalse(capped.allowsPrimer(status: .notDetermined, flagEnabled: true, now: now))
+        let declined = PushPrePromptPolicy(launches: 1, dismissals: 1,
+                                           lastDismissedAt: Date().addingTimeInterval(-90 * 86_400))
+        XCTAssertFalse(declined.allowsPrimer(status: .notDetermined, flagEnabled: true),
+                       "a Not now months earlier is not re-asked by First Run")
+    }
+
+    func test_examplesAreRealCategoriesLabelledAsExamples() {
+        XCTAssertFalse(PushPrePromptExample.all.isEmpty)
+        for example in PushPrePromptExample.all {
+            XCTAssertTrue(PushCategoryKey.allCases.contains(example.category))
+            XCTAssertEqual(example.title, example.category.title)
+            XCTAssertEqual(example.detail, example.category.detail)
+            XCTAssertTrue(example.accessibilityLabel.hasPrefix("Example. "),
+                          "VoiceOver reads it as an example, not a notification")
+        }
+        XCTAssertEqual(Set(PushPrePromptExample.all.map(\.id)).count,
+                       PushPrePromptExample.all.count)
     }
 
     func test_firstRunDismissalIncrementsTheSameBackOffThePolicyReads() {
@@ -72,9 +88,9 @@ final class PushNotificationTests: XCTestCase {
         XCTAssertEqual(controller.policy.dismissals, 1)
         XCTAssertNotNil(controller.policy.lastDismissedAt)
         XCTAssertFalse(controller.policy.allowsPrimer(status: .notDetermined, flagEnabled: true),
-                       "the cool-down starts from the First Run dismissal")
+                       "the refusal starts from the First Run dismissal")
         XCTAssertFalse(controller.policy.shouldOffer(moment: .messageSent, status: .notDetermined, signedIn: true, flagEnabled: true),
-                       "and the soft pre-prompt reads the same back-off")
+                       "and the soft pre-prompt reads the same refusal")
         controller.dismissPrePrompt()
         XCTAssertEqual(controller.policy.dismissals, 2)
     }

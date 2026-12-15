@@ -4,6 +4,7 @@ import {compatibleVersion, satisfies, validateManifest, type ModuleManifest} fro
 import semverVectors from '../../packages/module-contracts/test-vectors/semver.json';
 import hostRequestSchema from '../../packages/module-contracts/schemas/host-request.schema.json';
 import contextSchema from '../../packages/module-contracts/schemas/module-context.schema.json';
+import hostReplySchema from '../../packages/module-contracts/schemas/host-reply.schema.json';
 import manifests from '../src/registry/manifests.json';
 
 test('bundled manifests have unique identities and compatible contracts', () => {
@@ -30,4 +31,10 @@ test('host requests carry the surface token, never a session ID', () => {
   assert.equal(hostRequestSchema.additionalProperties, false);
   assert.ok(!('sessionID' in hostRequestSchema.properties));
   assert.ok(contextSchema.required.includes('surfaceToken') && !('sessionID' in contextSchema.properties));
+});
+
+test('quota refusals are stable reply codes', () => {
+  const codes = hostReplySchema.$defs.code.enum;
+  assert.ok(codes.includes('HOST_RATE_LIMITED'));
+  assert.ok(codes.includes('RESPONSE_TOO_LARGE'));
 });

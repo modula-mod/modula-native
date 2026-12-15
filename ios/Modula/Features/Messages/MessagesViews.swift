@@ -2100,7 +2100,9 @@ struct ConversationView: View {
     @State private var floatingDayHide: Task<Void, Never>?
     @State private var pinnedBeforeKeyboard = false
     @State private var pinnedBeforeInfo = false
-    @State private var unseenCount = 0
+    /// Find 491: explicit pause plus the genuinely-new tail IDs.
+    @State private var autoScroll = ChatAutoScrollTracker()
+    @Namespace private var rotorNamespace
     @State private var forwarding: Message?
     @State private var editHistoryFor: Message?
     @State private var showInfo = false
@@ -2293,6 +2295,7 @@ struct ConversationView: View {
                         // stops them overlapping the field and stops bubbles bleeding through.
                         EmptyView()
                     } else {
+                        ChatGraceOutboxBar(conversationID: conversationID)
                         gestureTip
                         ConversationComposerDock(
                             conversationID: conversationID,
@@ -2700,7 +2703,210 @@ struct ConversationView: View {
             .transition(.opacity)
         default:
             ScrollViewReader { proxy in
-                ScrollView {
+                withThreadLifecycle(withThreadScroll(ScrollView { threadRows(items: items, proxy: proxy) }, items: items, proxy: proxy, threadGeneration: threadGeneration), items: items, proxy: proxy, threadGeneration: threadGeneration)
+            }
+            .transition(.opacity)
+        }
+        }
+        .animation(.easeOut(duration: reduceMotion ? 0.1 : 0.2), value: app.messaging.threadState[conversationID])
+    }
+
+    /// Roadmap #21: a one-time, dismissible card that names the hidden chat gestures and their
+    /// visible alternative (touch and hold / VoiceOver actions), with a link to Gesture settings.
+    private func withThreadScroll<V: View>(_ content: V, items: [Message], proxy: ScrollViewProxy, threadGeneration: Int) -> some View {
+        withThreadGeometry(withThreadFloatingDay(withThreadScrollBasics(content, items: items, proxy: proxy, threadGeneration: threadGeneration), items: items, proxy: proxy, threadGeneration: threadGeneration), items: items, proxy: proxy, threadGeneration: threadGeneration)
+    }
+
+    private func withThreadScrollBasics<V: View>(_ content: V, items: [Message], proxy: ScrollViewProxy, threadGeneration: Int) -> some View {
+        content
+                // Only pin to the newest message while the reader is already there.
+                // Leaving this on while scrolling history yanks the thread when content size changes.
+                .modifier(BottomAnchorIfNeeded(pinned: isAtBottom && !autoScroll.isPaused))
+                .modifier(ChatRotorModifier(items: items, namespace: rotorNamespace, proxy: proxy))
+                // A little room under the newest bubble; the composer's safe-area inset (which tracks
+                // the keyboard) does the rest, so no big dead gap above the composer.
+                .contentMargins(.bottom, 12, for: .scrollContent)
+                .scrollDismissesKeyboard(.interactively)
+                .modulaSoftScrollEdge()
+                // Hold-to-react: the thread must not scroll under the focused bubble / reaction bar.
+                .scrollDisabled(focusRequest != nil)
+    }
+
+    private func withThreadFloatingDay<V: View>(_ content: V, items: [Message], proxy: ScrollViewProxy, threadGeneration: Int) -> some View {
+        content
+                // Floating day chip (Liquid Glass) while scrolling history: fires only when
+                // the visible set changes, and only writes state when the day label does.
+                .onScrollTargetVisibilityChange(idType: MessageID.self, threshold: 0.3) { ids in
+                    let visible = Set(ids)
+                    guard !visible.isEmpty, let earliest = items.first(where: { visible.contains($0.id) })?.sentAt else { return }
+                    let label = MessageDayLabel.string(for: earliest)
+                    if label != floatingDay { floatingDay = label }
+                }
+                .onScrollPhaseChange { _, phase in
+                    if phase.isScrolling {
+                        floatingDayHide?.cancel()
+                        if !showsFloatingDay, !isAtBottom { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { showsFloatingDay = true } }
+                    } else if showsFloatingDay {
+                        floatingDayHide?.cancel()
+                        floatingDayHide = Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(1400))
+                            guard !Task.isCancelled else { return }
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { showsFloatingDay = false }
+                        }
+                    }
+                }
+                .overlay(alignment: .top) {
+                    if showsFloatingDay, let floatingDay {
+                        // Round 60: the floating day stamp is the same shared ModulaLabeledDivider as the
+                        // inline day separators (was a one-off glass capsule).
+                        MessageTimeSeparator(label: floatingDay)
+                            .padding(.horizontal, ModulaLayout.contentInset)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                // Jump to the first message of that day.
+                                if let target = items.first(where: { MessageDayLabel.string(for: $0.sentAt) == floatingDay })?.id {
+                                    jumpTarget = target
+                                    HapticEngine.shared.play(.selection)
+                                }
+                            }
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityHint("Jumps to the first message of this day")
+                            .padding(.top, 8)
+                            .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                            .accessibilityHidden(true)
+                    }
+                }
+    }
+
+    private func withThreadGeometry<V: View>(_ content: V, items: [Message], proxy: ScrollViewProxy, threadGeneration: Int) -> some View {
+        content
+                .onScrollGeometryChange(for: Bool.self) { geo in
+                    geo.contentOffset.y + geo.containerSize.height >= geo.contentSize.height + geo.contentInsets.bottom - 80
+                } action: { _, atBottom in
+                    guard atBottom != isAtBottom else { return }
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+                        isAtBottom = atBottom
+                        if atBottom { autoScroll.reachedBottom() }
+                    }
+                    if atBottom, let last = items.last?.id { app.messaging.markReadLocally(last, in: conversationID, generation: threadGeneration) }
+                }
+                // Bool output: the action runs only when crossing the 280 pt line, not every frame.
+                .onScrollGeometryChange(for: Bool.self) { geo in
+                    geo.contentOffset.y < 280
+                } action: { _, nearTop in
+                    if nearTop { prefetchOlderIfNeeded(y: 0, items: items, proxy: proxy) }
+                }
+    }
+
+    private func withThreadLifecycle<V: View>(_ content: V, items: [Message], proxy: ScrollViewProxy, threadGeneration: Int) -> some View {
+        content
+                // First open always lands on the newest message (2026-12-03, item 13).
+                // The first unread is still computed — it renders the "New messages"
+                // divider and powers the "First unread" jump button — but it no longer
+                // scrolls on appear. (Roadmap #03's open-at-first-unread is superseded
+                // by this decision.)
+                .onAppear {
+                    guard !resolvedUnread else { return }
+                    resolvedUnread = true
+                    firstUnreadID = app.messaging.firstUnreadLocally(in: conversationID)
+                    if firstUnreadID == nil, let last = items.last?.id {
+                        app.messaging.markReadLocally(last, in: conversationID, generation: threadGeneration)
+                    }
+                }
+                .onDisappear {
+                    if isAtBottom, let last = items.last?.id { app.messaging.markReadLocally(last, in: conversationID, generation: threadGeneration) }
+                }
+                // Follow the conversation only when the reader is already at the end or just sent:
+                // never yank someone reading history (respect for the user's place = control).
+                // First page on screen (cache, fixture or network): start at the newest message,
+                // without animation, exactly once.
+                .task(id: items.isEmpty) {
+                    guard !items.isEmpty, !didInitialScroll, jumpTarget == nil else { return }
+                    didInitialScroll = true
+                    _ = autoScroll.observe(ids: items.map(\.id))
+                    ModulaSignpost.end("ChatOpen", conversationID)
+                    try? await Task.sleep(for: .milliseconds(30))
+                    var t = Transaction(); t.disablesAnimations = true
+                    withTransaction(t) { if let last = items.last?.id { proxy.scrollTo(last, anchor: .bottom) } }
+                }
+                .onChange(of: items.map(\.id)) { _, ids in
+                    // Find 491: genuinely new tail IDs, each once. A
+                    // batch counts its whole batch, an edit or a
+                    // deletion counts nothing, and older history paged
+                    // in at the top is never news. Following happens
+                    // only at the end and unpaused; sending resumes.
+                    let fresh = autoScroll.observe(ids: ids)
+                    guard !fresh.isEmpty else { return }
+                    let freshMessages = items.filter { fresh.contains($0.id) }
+                    if freshMessages.contains(where: \.isOwn) {
+                        autoScroll.resume()
+                        scrollToLatest(items, proxy: proxy)
+                        if let last = items.last { app.messaging.markReadLocally(last.id, in: conversationID, generation: threadGeneration) }
+                    } else if isAtBottom && !autoScroll.isPaused {
+                        scrollToLatest(items, proxy: proxy)
+                        if let last = items.last { app.messaging.markReadLocally(last.id, in: conversationID, generation: threadGeneration) }
+                    } else {
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { autoScroll.noteNew(fresh) }
+                    }
+                    // Screen effects also play for a fresh incoming 🎉 / "happy birthday" / ❤️ while the chat is open
+                    // (never for history, the first page, or old messages arriving late). Overlay is skipped under Reduce Motion.
+                    if didInitialScroll, let last = freshMessages.last,
+                       let kind = ChatScreenEffect.incoming(text: last.body.text, isOwn: last.isOwn, isDeleted: last.isDeleted, sentAt: last.sentAt) {
+                        ChatScreenEffectCenter.shared.play(kind)
+                    }
+                }
+                // The typing dots join the end of the thread; follow them only if the reader is there.
+                .onChange(of: app.messaging.typingPeople[conversationID]?.isEmpty == false) { _, typing in
+                    guard typing, isAtBottom, !autoScroll.isPaused else { return }
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { proxy.scrollTo("messages.typing", anchor: .bottom) }
+                }
+                .onChange(of: jumpTarget) { _, target in
+                    guard let target else { return }
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.35)) { proxy.scrollTo(target, anchor: .center) }
+                    jumpTarget = nil
+                }
+                // Roadmap #02: the keyboard shrinks the viewport without moving the content, so a
+                // reader pinned to the newest message lost it behind the keyboard. Remember "pinned"
+                // before the keyboard animates, and re-pin once it is up. Readers in history keep
+                // their place (the top of the viewport doesn't move).
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+                    pinnedBeforeKeyboard = isAtBottom && !autoScroll.isPaused
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                    guard pinnedBeforeKeyboard else { return }
+                    scrollToLatest(items, proxy: proxy)
+                }
+                // Returning from Chat info: a reader who was at the end comes back at the end,
+                // including anything that arrived while the sheet was up.
+                .onChange(of: showInfo) { _, open in
+                    if open {
+                        pinnedBeforeInfo = isAtBottom && !autoScroll.isPaused
+                    } else if pinnedBeforeInfo {
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(80))
+                            scrollToLatest(items, proxy: proxy)
+                        }
+                    }
+                }
+                .overlay(alignment: .bottomLeading) { unreadJump(proxy: proxy) }
+                .overlay(alignment: .bottom) { jumpControl(items: items, proxy: proxy) }
+                .sheet(item: Binding(
+                    get: { replyStackFor.map { IdentifiedMessageID(id: $0) } },
+                    set: { replyStackFor = $0?.id }
+                )) { wrapper in
+                    Group {
+                        // Shared-sheet step 5.
+                        ModulaSheet(sizing: .form) {
+                            replyStackSheet(id: wrapper.id, items: items)
+                        }
+                        }
+                    .modulaSheetStyle()
+                }
+    }
+
+    // Extracted: the full thread expression exceeds the compiler
+    // type-check budget (exact-head compile, #801).
+    private func threadRows(items: [Message], proxy: ScrollViewProxy) -> some View {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         olderHeader(items: items, proxy: proxy)
                         let replyCounts = MessageReplyGrouping.counts(in: items)
@@ -2781,6 +2987,7 @@ struct ConversationView: View {
                             // Tight spacing inside a run of messages, roomier between senders.
                             .padding(.top, index == 0 ? 0 : (position.startsGroup ? 8 : 2))
                             .id(message.id)
+                            .accessibilityRotorEntry(id: message.id, in: rotorNamespace)
                             // New bubbles pop up from their side with a spring; plain fade under Reduce Motion.
                             .transition(reduceMotion
                                 ? .opacity
@@ -2809,174 +3016,8 @@ struct ConversationView: View {
                     // Send/receive spring: only when the newest message changes (older pages don't animate).
                     .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.78), value: items.last?.id)
                     .scrollTargetLayout()
-                }
-                // Only pin to the newest message while the reader is already there.
-                // Leaving this on while scrolling history yanks the thread when content size changes.
-                .modifier(BottomAnchorIfNeeded(pinned: isAtBottom))
-                // A little room under the newest bubble; the composer's safe-area inset (which tracks
-                // the keyboard) does the rest, so no big dead gap above the composer.
-                .contentMargins(.bottom, 12, for: .scrollContent)
-                .scrollDismissesKeyboard(.interactively)
-                .modulaSoftScrollEdge()
-                // Hold-to-react: the thread must not scroll under the focused bubble / reaction bar.
-                .scrollDisabled(focusRequest != nil)
-                // Floating day chip (Liquid Glass) while scrolling history: fires only when
-                // the visible set changes, and only writes state when the day label does.
-                .onScrollTargetVisibilityChange(idType: MessageID.self, threshold: 0.3) { ids in
-                    let visible = Set(ids)
-                    guard !visible.isEmpty, let earliest = items.first(where: { visible.contains($0.id) })?.sentAt else { return }
-                    let label = MessageDayLabel.string(for: earliest)
-                    if label != floatingDay { floatingDay = label }
-                }
-                .onScrollPhaseChange { _, phase in
-                    if phase.isScrolling {
-                        floatingDayHide?.cancel()
-                        if !showsFloatingDay, !isAtBottom { withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { showsFloatingDay = true } }
-                    } else if showsFloatingDay {
-                        floatingDayHide?.cancel()
-                        floatingDayHide = Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(1400))
-                            guard !Task.isCancelled else { return }
-                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { showsFloatingDay = false }
-                        }
-                    }
-                }
-                .overlay(alignment: .top) {
-                    if showsFloatingDay, let floatingDay {
-                        // Round 60: the floating day stamp is the same shared ModulaLabeledDivider as the
-                        // inline day separators (was a one-off glass capsule).
-                        MessageTimeSeparator(label: floatingDay)
-                            .padding(.horizontal, ModulaLayout.contentInset)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                // Jump to the first message of that day.
-                                if let target = items.first(where: { MessageDayLabel.string(for: $0.sentAt) == floatingDay })?.id {
-                                    jumpTarget = target
-                                    HapticEngine.shared.play(.selection)
-                                }
-                            }
-                            .accessibilityAddTraits(.isButton)
-                            .accessibilityHint("Jumps to the first message of this day")
-                            .padding(.top, 8)
-                            .transition(.opacity.combined(with: .scale(scale: 0.94)))
-                            .accessibilityHidden(true)
-                    }
-                }
-                .onScrollGeometryChange(for: Bool.self) { geo in
-                    geo.contentOffset.y + geo.containerSize.height >= geo.contentSize.height + geo.contentInsets.bottom - 80
-                } action: { _, atBottom in
-                    guard atBottom != isAtBottom else { return }
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
-                        isAtBottom = atBottom
-                        if atBottom { unseenCount = 0 }
-                    }
-                    if atBottom, let last = items.last?.id { app.messaging.markReadLocally(last, in: conversationID, generation: threadGeneration) }
-                }
-                // Bool output: the action runs only when crossing the 280 pt line, not every frame.
-                .onScrollGeometryChange(for: Bool.self) { geo in
-                    geo.contentOffset.y < 280
-                } action: { _, nearTop in
-                    if nearTop { prefetchOlderIfNeeded(y: 0, items: items, proxy: proxy) }
-                }
-                // First open always lands on the newest message (2026-12-03, item 13).
-                // The first unread is still computed — it renders the "New messages"
-                // divider and powers the "First unread" jump button — but it no longer
-                // scrolls on appear. (Roadmap #03's open-at-first-unread is superseded
-                // by this decision.)
-                .onAppear {
-                    guard !resolvedUnread else { return }
-                    resolvedUnread = true
-                    firstUnreadID = app.messaging.firstUnreadLocally(in: conversationID)
-                    if firstUnreadID == nil, let last = items.last?.id {
-                        app.messaging.markReadLocally(last, in: conversationID, generation: threadGeneration)
-                    }
-                }
-                .onDisappear {
-                    if isAtBottom, let last = items.last?.id { app.messaging.markReadLocally(last, in: conversationID, generation: threadGeneration) }
-                }
-                // Follow the conversation only when the reader is already at the end or just sent:
-                // never yank someone reading history (respect for the user's place = control).
-                // First page on screen (cache, fixture or network): start at the newest message,
-                // without animation, exactly once.
-                .task(id: items.isEmpty) {
-                    guard !items.isEmpty, !didInitialScroll, jumpTarget == nil else { return }
-                    didInitialScroll = true
-                    ModulaSignpost.end("ChatOpen", conversationID)
-                    try? await Task.sleep(for: .milliseconds(30))
-                    var t = Transaction(); t.disablesAnimations = true
-                    withTransaction(t) { if let last = items.last?.id { proxy.scrollTo(last, anchor: .bottom) } }
-                }
-                .onChange(of: items.last?.id) { _, _ in
-                    guard let last = items.last else { return }
-                    if last.isOwn || isAtBottom {
-                        scrollToLatest(items, proxy: proxy)
-                        app.messaging.markReadLocally(last.id, in: conversationID, generation: threadGeneration)
-                    } else {
-                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { unseenCount += 1 }
-                    }
-                    // Screen effects also play for a fresh incoming 🎉 / "happy birthday" / ❤️ while the chat is open
-                    // (never for history, the first page, or old messages arriving late). Overlay is skipped under Reduce Motion.
-                    if didInitialScroll,
-                       let kind = ChatScreenEffect.incoming(text: last.body.text, isOwn: last.isOwn, isDeleted: last.isDeleted, sentAt: last.sentAt) {
-                        ChatScreenEffectCenter.shared.play(kind)
-                    }
-                }
-                // The typing dots join the end of the thread; follow them only if the reader is there.
-                .onChange(of: app.messaging.typingPeople[conversationID]?.isEmpty == false) { _, typing in
-                    guard typing, isAtBottom else { return }
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { proxy.scrollTo("messages.typing", anchor: .bottom) }
-                }
-                .onChange(of: jumpTarget) { _, target in
-                    guard let target else { return }
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.35)) { proxy.scrollTo(target, anchor: .center) }
-                    jumpTarget = nil
-                }
-                // Roadmap #02: the keyboard shrinks the viewport without moving the content, so a
-                // reader pinned to the newest message lost it behind the keyboard. Remember "pinned"
-                // before the keyboard animates, and re-pin once it is up. Readers in history keep
-                // their place (the top of the viewport doesn't move).
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-                    pinnedBeforeKeyboard = isAtBottom
-                }
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-                    guard pinnedBeforeKeyboard else { return }
-                    scrollToLatest(items, proxy: proxy)
-                }
-                // Returning from Chat info: a reader who was at the end comes back at the end,
-                // including anything that arrived while the sheet was up.
-                .onChange(of: showInfo) { _, open in
-                    if open {
-                        pinnedBeforeInfo = isAtBottom
-                    } else if pinnedBeforeInfo {
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(80))
-                            scrollToLatest(items, proxy: proxy)
-                        }
-                    }
-                }
-                .overlay(alignment: .bottomLeading) { unreadJump(proxy: proxy) }
-                .overlay(alignment: .bottom) { jumpControl(items: items, proxy: proxy) }
-                .sheet(item: Binding(
-                    get: { replyStackFor.map { IdentifiedMessageID(id: $0) } },
-                    set: { replyStackFor = $0?.id }
-                )) { wrapper in
-                    Group {
-                        // Shared-sheet step 5.
-                        ModulaSheet(sizing: .form) {
-                            replyStackSheet(id: wrapper.id, items: items)
-                        }
-                        }
-                    .modulaSheetStyle()
-                }
-            }
-            .transition(.opacity)
-        }
-        }
-        .animation(.easeOut(duration: reduceMotion ? 0.1 : 0.2), value: app.messaging.threadState[conversationID])
     }
 
-    /// Roadmap #21: a one-time, dismissible card that names the hidden chat gestures and their
-    /// visible alternative (touch and hold / VoiceOver actions), with a link to Gesture settings.
     @ViewBuilder
     private var gestureTip: some View {
         if !gestureTipDismissed, !app.messaging.messages(for: conversationID).isEmpty {
@@ -3033,24 +3074,38 @@ struct ConversationView: View {
         }
     }
 
-    /// Jump-to-latest button; becomes a "N new messages" pill when replies arrive off-screen.
+    /// Find 491: Pause while following; Latest, with the genuinely
+    /// new count, while paused or reading history. The count is new
+    /// message IDs since the reader stopped following -- not unread,
+    /// and no read receipt is inferred from it. Both are real visible
+    /// buttons, so assistive tech never needs the scroll gesture.
     @ViewBuilder
     private func jumpControl(items: [Message], proxy: ScrollViewProxy) -> some View {
-        if !isAtBottom && !composerBusy {
-            // The centred titled pill is wide enough to overlap the
-            // bottom-leading "First unread" button when both show, so lift
-            // it above that button (44 pt tall + 6 pt gap). The plain 36 pt
-            // circle never overlaps, so it stays at the bottom.
-            let liftsAboveFirstUnread = firstUnreadID != nil && unseenCount > 0
-            // Round 22: the shared `ModulaFloatingPill` (glass circle, black/white pill with a count).
-            ModulaFloatingPill(title: unseenCount > 0 ? (unseenCount == 1 ? "1 new message" : "\(unseenCount) new messages") : nil,
-                               symbol: "arrow.down", prominent: unseenCount > 0, compact: true, identifier: "messages.jumpToLatest") {
-                unseenCount = 0
-                scrollToLatest(items, proxy: proxy)
+        if !composerBusy {
+            if autoScroll.isPaused || !isAtBottom {
+                let count = autoScroll.newCount
+                let liftsAboveFirstUnread = firstUnreadID != nil && count > 0
+                ModulaFloatingPill(title: count > 0 ? "\(count) new — Latest" : (autoScroll.isPaused ? "Latest" : nil),
+                                   symbol: "arrow.down", prominent: count > 0, compact: true, identifier: "messages.jumpToLatest") {
+                    autoScroll.resume()
+                    scrollToLatest(items, proxy: proxy)
+                }
+                .padding(.bottom, liftsAboveFirstUnread ? 56 : 6)
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.8).combined(with: .opacity))
+                .accessibilityLabel(count > 0 ? "\(count) new messages. Jump to latest" : "Jump to latest message")
+            } else if !items.isEmpty {
+                HStack {
+                    Spacer()
+                    ModulaFloatingPill(title: "Pause", symbol: "pause", compact: true, identifier: "messages.pauseAutoScroll") {
+                        autoScroll.pause()
+                    }
+                    .accessibilityLabel("Pause following new messages")
+                    .accessibilityHint("New messages stop moving the thread until you choose Latest or send one")
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 6)
+                .transition(.opacity)
             }
-            .padding(.bottom, liftsAboveFirstUnread ? 56 : 6)
-            .transition(reduceMotion ? .opacity : .scale(scale: 0.8).combined(with: .opacity))
-            .accessibilityLabel(unseenCount > 0 ? "\(unseenCount) new messages. Jump to latest" : "Jump to latest message")
         }
     }
 
@@ -3219,6 +3274,18 @@ struct ConversationView: View {
         // typed from now on are the next message, and nothing this send
         // does later can read or replace them.
         guard let attempt = app.messaging.takeDraftForSend(conversation: conversationID, replyTo: target) else { return }
+        // Find 492: opt-in grace holds the attempt in the local outbox
+        // before any fly-in or success signal. The bar above the
+        // composer says "Sending in Xs", never "Sent"; a failed hold
+        // puts the words back instead of sending or losing them.
+        let grace = UndoSendGrace.seconds()
+        if grace > 0 {
+            if !app.messaging.enqueueGrace(attempt, conversation: conversationID, viewer: viewer, seconds: grace) {
+                app.messaging.drafts[conversationID] = ChatGraceOutboxEntry.restoredDraft(
+                    held: attempt.text, current: app.messaging.drafts[conversationID] ?? "")
+            }
+            return
+        }
         HapticEngine.shared.play(.lightImpact)
         let cleanText = ModulaLocalSticker.extract(text).text
         // Words, or "GIF" alone: a provider address never flies.
@@ -6452,7 +6519,13 @@ struct ChatInfoSheet: View {
                                     initiallyTreatedAsEncrypted: app.messaging.isTreatedAsEncrypted(conversationID),
                                     loadedMessageIDs: messages.map(\.id))
                             } label: {
-                                infoRow(conversation.kind == .direct ? "Encryption and safety number" : "Encryption",
+                                // Find 493: the title reads the safety-number gate,
+                                // so while it is closed this row promises only the
+                                // encryption screen; symbol and value stay the real
+                                // conversation encryption truth from main.
+                                infoRow(SafetyNumberGate.chatInfoRowTitle(
+                                            isDirect: conversation.kind == .direct,
+                                            encryptionOn: app.messaging.isTreatedAsEncrypted(conversationID)),
                                         symbol: encryptionTruth.symbol, value: encryptionTruth.rowValue)
                             }
                             .buttonStyle(.plain)
@@ -6482,6 +6555,9 @@ struct ChatInfoSheet: View {
                             .frame(minHeight: 44)
                             .accessibilityIdentifier("messages.chatInfo.lock")
                         }
+                    }
+                    infoGroup("Sending") {
+                        UndoSendGracePicker()
                     }
                     infoGroup("Customise", footer: "Only you see your nickname, wallpaper and bubble colour.") {
                         NavigationLink {

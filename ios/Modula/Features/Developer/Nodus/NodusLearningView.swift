@@ -4,6 +4,9 @@ import SwiftUI
 struct NodusLearningView: View {
     @Environment(AppEnvironment.self) private var app
     @State private var candidates: [NodusLearningCandidate] = []
+    /// Resolved in the task below: reading the lazy store here would
+    /// construct it (synchronous file work) during body evaluation.
+    @State private var approvedExportURL: URL?
 
     var body: some View {
         List {
@@ -14,14 +17,19 @@ struct NodusLearningView: View {
             Section("Governance") {
                 Text("Corrections are local Learning Candidates. Valid correction, privacy eligibility, consent, review, and approval are required before future dataset use. This screen never starts training or updates R7 weights.")
                     .font(.footnote).foregroundStyle(.secondary)
-                ShareLink(item: app.nodusVerificationStore.approvedExportURL) {
-                    Label("Export Approved JSONL", systemImage: "square.and.arrow.up")
+                if let approvedExportURL {
+                    ShareLink(item: approvedExportURL) {
+                        Label("Export Approved JSONL", systemImage: "square.and.arrow.up")
+                    }
                 }
             }
         }
         .modulaSoftScrollEdge()
         .navigationTitle("Learning")
-        .task { await refresh() }
+        .task {
+            approvedExportURL = app.nodusVerificationStore.approvedExportURL
+            await refresh()
+        }
         .accessibilityIdentifier("nodus.learning")
     }
 

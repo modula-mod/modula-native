@@ -109,6 +109,39 @@ enum ModulaGrid {
     }
 }
 
+// MARK: - Spatial diagram options (X find 466)
+
+/// One tappable diagram for a setting the app really applies. The
+/// count is never decorative: it comes from the same `ModulaGrid`
+/// calculation the media grid itself uses at this width and Dynamic
+/// Type size, so the diagram shows the arrangement that choosing it
+/// produces here. There is deliberately no option for a layout the
+/// app cannot apply (the Board, for example, is a fixed four-column
+/// pack, so it gets no column diagram).
+struct MediaGridDiagramOption: Equatable, Identifiable, Sendable {
+    let size: ModulaGridSize
+    let columns: Int
+    var id: String { size.id }
+    /// The number in words beside the diagram, so the choice never
+    /// depends on counting tiles or on colour alone.
+    var countText: String { columns == 1 ? "1 column" : "\(columns) columns" }
+    var accessibilityLabel: String { "\(size.title), \(countText) at this width" }
+
+    /// Every real media-grid size at `width`. Empty until a real
+    /// width is measured: `mediaColumns(width: 0)` falls back to
+    /// three for every size, and drawing that would show diagrams
+    /// that do not match any result.
+    static func options(width: CGFloat, accessibilitySize: Bool = false) -> [MediaGridDiagramOption] {
+        guard width > 0 else { return [] }
+        return ModulaGridSize.allCases.map {
+            MediaGridDiagramOption(
+                size: $0,
+                columns: ModulaGrid.mediaColumns(width: width, size: $0,
+                                                 accessibilitySize: accessibilitySize))
+        }
+    }
+}
+
 // MARK: - Readable width
 
 /// Settings › Appearance › "Centre Wide Layouts" (on by default).

@@ -61,7 +61,7 @@ export type HostErrorCode = 'REQUEST_DENIED' | 'PERMISSION_DENIED' | 'SESSION_EX
   | 'INVALID_BACKEND_REQUEST' | 'INVALID_PAYLOAD' | 'INVALID_ROUTE' | 'UNSUPPORTED_ACTION'
   | 'BACKEND_UNAUTHENTICATED' | 'BACKEND_FORBIDDEN' | 'BACKEND_NOT_FOUND' | 'BACKEND_CONFLICT'
   | 'BACKEND_VALIDATION_FAILED' | 'BACKEND_RATE_LIMITED' | 'BACKEND_UNAVAILABLE' | 'BACKEND_REQUEST_FAILED'
-  | 'NETWORK_UNAVAILABLE' | 'ENCODING_FAILED';
+  | 'NETWORK_UNAVAILABLE' | 'ENCODING_FAILED' | 'HOST_RATE_LIMITED' | 'RESPONSE_TOO_LARGE';
 export type HostReply<T = unknown> = {ok: true; data: T} | {ok: false; error: {code: HostErrorCode; message: string}};
 
 /** Native host states a module surface can be in (schemas/host-state.schema.json). */

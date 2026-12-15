@@ -163,6 +163,7 @@ enum AccountScopedDefaultsPurge {
         // is a §2b device preference and survives; the data it enabled does not)
         "browser.history.v1",
         "browser.readingPositions.v1",
+        "browser.reader.positions.v1",
         "browser.siteZoom.v1",
         "browser.reader.autoDomains",
         "browser.extensions.installed",

@@ -177,8 +177,8 @@ struct FirstRunView: View {
 
         if step == .notifications, offersNotificationPrompt {
             Button("Another time") {
-                // Counts toward the pre-prompt back-off (cool-down, max three
-                // asks), exactly like onboarding, and setup finishes without
+                // Recorded as the refusal it is (find 468: no
+                // automatic ask again), exactly like onboarding, and setup finishes without
                 // spending the one-time iOS prompt.
                 app.push.dismissPrePrompt()
                 finish()
@@ -213,7 +213,7 @@ struct FirstRunView: View {
 
     /// The one-time iOS prompt is offered here only on the push controller's
     /// terms: flag on, still undecided, and the shared back-off allows a
-    /// primer. Flag off, already decided, or a recent "Another time" (in
+    /// primer. Flag off, already decided, or any earlier "Another time" (in
     /// onboarding or anywhere else) means this step offers no prompt at all.
     private var offersNotificationPrompt: Bool {
         !notificationsResolved
