@@ -366,6 +366,8 @@ struct ProductUIResource: Equatable, Sendable {
 
 enum ModuleRuntimeKind: String, Sendable {
     case bundledReactNative
+    /// A separate verified bundle in its own factory/Hermes realm.
+    case downloadedReactNative
     case declarativeProductUI
     case webGame
 }

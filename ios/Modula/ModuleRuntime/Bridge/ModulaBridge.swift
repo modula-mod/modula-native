@@ -34,7 +34,9 @@ import UIKit
             runtime.reject("SESSION_EXPIRED")
             completion(Self.reply(error: session.state == .expired ? .sessionExpired : .sessionRevoked)); return
         }
-        guard ModuleRuntimeController.supportedCapabilities.contains(action) else {
+        // The RN vocabulary only. A declarative capability is
+        // unsupported here however well the renderer implements it.
+        guard ModuleCapabilityBroker.rnBridgeActions.contains(action) else {
             runtime.reject("UNSUPPORTED_ACTION"); completion(Self.reply(error: .unsupportedAction)); return
         }
         guard session.grantedCapabilities.contains(action) else {
@@ -48,11 +50,17 @@ import UIKit
         // slot until their single reply; the wrapper releases it exactly once
         // and refuses an oversize reply instead of truncating JSON.
         let needsSlot = action.hasPrefix("backend.records.") || FinanceBridge.isScoped(action)
+            || RNBridgeV1.backendActions.contains(action)
         guard bridgeQuota.admit(sessionID: session.id, needsSlot: needsSlot, now: quotaNow()) else {
             runtime.reject("HOST_RATE_LIMITED")
             completion(Self.reply(error: .hostRateLimited)); return
         }
         let completion = bridgeQuota.completion(sessionID: session.id, needsSlot: needsSlot, completion)
+        if RNBridgeV1.actions.contains(action) {
+            bridgeV1(action: action, params: params, session: session,
+                     runtime: runtime, completion: completion)
+            return
+        }
         if action.hasPrefix("backend.records.") {
             guard let operation = ModuleBackendRequest.parse(action: action, params: params, manifest: session.manifest),
                   let accountID = session.accountID, let client else {
@@ -89,7 +97,7 @@ import UIKit
         switch action {
         case "diagnostics.ready": runtime.ready(session)
         case "diagnostics.dataReady": runtime.dataReady(session)
-        case "diagnostics.fail": runtime.fail(session)
+        case "diagnostics.fail": runtime.fail(session, countTowardsBreaker: true)
         case "haptics.selection": HapticEngine.shared.play(.selection)
         case "navigation.open":
             guard let route = Self.route(params), let navigation else {
@@ -101,6 +109,82 @@ import UIKit
             completion(Self.reply(error: .unsupportedAction)); return
         }
         completion(Self.reply())
+    }
+
+    /// Bridge v1 dispatch. Parsing and path building live in
+    /// `RNBridgeV1`; this owns authorisation rechecks, the account-
+    /// checked client and the host UI, exactly like the record actions.
+    private func bridgeV1(action: String, params: [String: Any], session: ModuleSession,
+                          runtime: ModuleRuntimeController, completion: @escaping (String) -> Void) {
+        func invalid() {
+            runtime.reject("INVALID_PAYLOAD"); completion(Self.reply(error: .invalidPayload))
+        }
+        switch action {
+        case RNBridgeV1.recordsQuery, RNBridgeV1.functionInvoke:
+            let operation = action == RNBridgeV1.recordsQuery
+                ? RNBridgeV1.recordsQueryRequest(params: params, manifest: session.manifest)
+                : RNBridgeV1.functionInvokeRequest(params: params, manifest: session.manifest)
+            guard let operation, let accountID = session.accountID, let client else {
+                runtime.reject("INVALID_BACKEND_REQUEST")
+                completion(Self.reply(error: .invalidBackendRequest)); return
+            }
+            Task {
+                do {
+                    let value = try await client.moduleRequest(method: operation.method, path: operation.path, body: operation.body, expectedAccountID: accountID)
+                    guard runtime.authorize(session, renew: false) else { completion(Self.reply(error: .sessionRevoked)); return }
+                    if action == RNBridgeV1.functionInvoke {
+                        // Only a completed output reaches JS. A host
+                        // dispatch is a failure in v1, never a poll.
+                        guard case .completed(let output) = ProductUIFunctionInvokeContract.outcome(of: value)
+                        else { completion(Self.reply(error: .backendRequestFailed)); return }
+                        completion(Self.reply(data: output.foundation))
+                    } else {
+                        completion(Self.reply(data: RNBridgeV1.sanitizedForJavaScript(value).foundation))
+                    }
+                } catch {
+                    let code = HostErrorCode(error)
+                    if code == .backendUnauthenticated { await self.shellAuthenticationCheck(client) }
+                    guard runtime.authorize(session, renew: false) else { completion(Self.reply(error: .sessionRevoked)); return }
+                    completion(Self.reply(error: code))
+                }
+            }
+        case RNBridgeV1.settingsOwn:
+            guard let accountID = session.accountID,
+                  let operation = RNBridgeV1.settingsOperation(params: params) else { invalid(); return }
+            switch operation {
+            case .get:
+                completion(Self.reply(data: RNContributionSettingsStore
+                    .read(accountID: accountID, moduleID: session.manifest.id)
+                    .mapValues(\.foundation)))
+            case .clear:
+                RNContributionSettingsStore.remove(accountID: accountID, moduleID: session.manifest.id)
+                completion(Self.reply(data: [String: Any]()))
+            case .set(let values):
+                guard let stored = RNContributionSettingsStore.write(
+                    values, accountID: accountID, moduleID: session.manifest.id)
+                else { invalid(); return }
+                completion(Self.reply(data: stored.mapValues(\.foundation)))
+            }
+        case RNBridgeV1.surfaceClose:
+            guard params.isEmpty else { invalid(); return }
+            completion(Self.reply(data: ["closed": runtime.requestSurfaceClose(session)]))
+        case RNBridgeV1.surfaceResize:
+            guard let height = RNBridgeV1.resizeHeight(params: params) else { invalid(); return }
+            let decided = runtime.requestSurfaceResize(session, height: height)
+            completion(Self.reply(data: ["height": decided.map { $0 as Any } ?? NSNull()]))
+        case RNBridgeV1.shareHost:
+            guard let text = RNBridgeV1.shareText(params: params) else { invalid(); return }
+            // Presented is not shared: the person may cancel the sheet.
+            completion(Self.reply(data: ["presented": PostSharing.presentSystemSheet(items: [text])]))
+        case RNBridgeV1.diagnosticsLog:
+            guard let entry = RNBridgeV1.logEntry(params: params) else { invalid(); return }
+            ModulaLog.bridge.info(
+                "contribution \(session.manifest.id, privacy: .public) \(entry.level, privacy: .public) \(entry.code, privacy: .public)")
+            completion(Self.reply())
+        default:
+            runtime.reject("UNSUPPORTED_ACTION")
+            completion(Self.reply(error: .unsupportedAction))
+        }
     }
 
     /// A module 401 may be a module-scoped rejection (installation/permission). The client

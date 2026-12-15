@@ -26,6 +26,14 @@ final class ModuleRuntimeController {
     nonisolated static let supportedCapabilities: Set<String> = ModuleCapabilityBroker.supported
     private var factory: RCTReactNativeFactory?
     private var factoryDelegate: RuntimeDelegate?
+    /// One factory (one Hermes runtime, one JS realm) per downloaded
+    /// contribution release, never shared with the bundled runtime or
+    /// another contribution. Dropped with its last surface.
+    private var contributionRuntimes: [String: ContributionRuntime] = [:]
+    let contributionCircuitBreaker = RNContributionCircuitBreaker()
+    private var revocationEpochs: [String: Int] = [:]
+    private var surfaceCloseHandlers: [String: () -> Void] = [:]
+    private var surfaceResizeHandlers: [String: (Double) -> Double?] = [:]
     /// Idle teardown for the RN factory (see scheduleFactoryTeardown).
     private var factoryTeardownTask: Task<Void, Never>?
     /// Props from the previous real delivery per session, for duplicate suppression.
@@ -93,13 +101,15 @@ final class ModuleRuntimeController {
         }
     }
 
-    func prepare(moduleID: String, environment: ModuleEnvironment, initialLocalPath: String? = nil) -> ModuleSession? {
+    func prepare(moduleID: String, environment: ModuleEnvironment, initialLocalPath: String? = nil,
+                 placement: RNContributionPlacement = .module) -> ModuleSession? {
         prepare(moduleID: moduleID, environment: environment, initialLocalPath: initialLocalPath,
-                recoverCorruptGame: true)
+                recoverCorruptGame: true, placement: placement)
     }
 
     private func prepare(moduleID: String, environment: ModuleEnvironment, initialLocalPath: String?,
-                         recoverCorruptGame: Bool) -> ModuleSession? {
+                         recoverCorruptGame: Bool,
+                         placement: RNContributionPlacement = .module) -> ModuleSession? {
         let cached = activation?.active(accountID: accountID, moduleId: moduleID)
         let bundled = manifests.first(where: { $0.id == moduleID })
         guard let manifest = cached?.hostManifest ?? bundled else { return nil }
@@ -130,6 +140,9 @@ final class ModuleRuntimeController {
                                     initialLocalPath: initialLocalPath, granted: policy.granted, now: now())
         session.deniedCapabilities = policy.denied
         session.cachedRelease = cached
+        session.placement = placement
+        session.revocationKey = "\(moduleID)@\(cached?.releaseId ?? "bundled")"
+        session.revocationEpoch = revocationEpochs[session.revocationKey, default: 0]
         lastSession = session
         // Gate order: compatibility → installation → integrity → permissions → bundle/frontend.
         switch ModuleCompatibility.evaluate(manifest, hostVersions: ModuleCompatibility.advertisedHostVersions, bridgeVersion: Self.bridgeVersion) {
@@ -195,6 +208,28 @@ final class ModuleRuntimeController {
                 session.state = .ready
             } catch {
                 return blocked(session, .integrityFailed, "\(manifest.name) didn’t pass its frontend integrity check, so it wasn’t opened.")
+            }
+        } else if let cached, cached.frontendMediaType == RNContributionPackage.mediaType {
+            // A separate RN bundle. Policy first (inside the preparer,
+            // before any bytes are read for execution), then the verified
+            // cache digest, the descriptor digest, plain JS and the size
+            // bound. A refusal is a host state, never a fallback to the
+            // bundled runtime or an older release.
+            if contributionCircuitBreaker.isOpen(session.revocationKey, now: now()) {
+                return blocked(session, .failed,
+                               "\(manifest.name) kept failing, so Modula closed it for a few minutes. Your data is untouched.")
+            }
+            do {
+                guard let activation else { throw RNContributionError.preludeUnavailable }
+                session.rnPackage = try RNContributionPreparer.prepare(
+                    release: cached, store: activation.store, placement: placement)
+                session.runtimeKind = .downloadedReactNative
+            } catch RNContributionError.policyRefused {
+                return blocked(session, .unavailable,
+                               "\(manifest.name) is downloaded code, which this build of Modula does not run.")
+            } catch {
+                return blocked(session, .integrityFailed,
+                               "\(manifest.name) didn’t pass its bundle integrity check, so it wasn’t opened.")
             }
         }
         ModulaLog.runtime.debug("Preparing module surface")
@@ -266,7 +301,9 @@ final class ModuleRuntimeController {
     /// Valid, unexpired, registered, same account. Authorized activity renews the TTL;
     /// expiry ends the session into the `expired` host state.
     func authorize(_ session: ModuleSession, renew: Bool = true) -> Bool {
-        guard session.isValid, sessions[session.id] === session, session.accountID == accountID else { return false }
+        guard session.isValid, sessions[session.id] === session, session.accountID == accountID,
+              session.revocationEpoch == revocationEpochs[session.revocationKey, default: 0]
+        else { return false }
         let current = now()
         guard session.expiresAt > current else { expire(session); return false }
         if renew, session.state != .suspended { session.renew(now: current) }
@@ -282,6 +319,36 @@ final class ModuleRuntimeController {
     }
     func reject(_ reason: String) { lastRejectedAction = reason }
 
+    /// Server revocation/quarantine of one exact release, applied to
+    /// surfaces that are already open: the epoch moves first, so no
+    /// in-flight reply can be authorised after this returns, then the
+    /// surfaces and their realm are torn down. User data is untouched
+    /// and no older release is substituted.
+    func bumpRevocationEpoch(moduleID: String, releaseID: String) {
+        let key = "\(moduleID)@\(releaseID)"
+        revocationEpochs[key, default: 0] += 1
+        for session in Array(sessions.values) where session.revocationKey == key {
+            fail(session, message: "This version was withdrawn, so Modula closed it. Your data is untouched.")
+            unmount(session)
+        }
+        contributionRuntimes.removeValue(forKey: key)
+    }
+
+    /// The placement owns dismissal and size; JS only asks.
+    func registerSurfaceHandlers(_ session: ModuleSession, close: (() -> Void)? = nil,
+                                 resize: ((Double) -> Double?)? = nil) {
+        if let close { surfaceCloseHandlers[session.id] = close }
+        if let resize { surfaceResizeHandlers[session.id] = resize }
+    }
+    func requestSurfaceClose(_ session: ModuleSession) -> Bool {
+        guard let close = surfaceCloseHandlers[session.id] else { return false }
+        close()
+        return true
+    }
+    func requestSurfaceResize(_ session: ModuleSession, height: Double) -> Double? {
+        surfaceResizeHandlers[session.id]?(height)
+    }
+
     func markNativeUsable() {
         guard nativeUsableMilliseconds == nil else { return }
         nativeUsableMilliseconds = (ProcessInfo.processInfo.systemUptime - processStartedUptime) * 1_000
@@ -291,6 +358,7 @@ final class ModuleRuntimeController {
         ModulaLog.runtime.debug("Creating module surface, valid \(session.isValid)")
         guard session.isValid else { return nil }
         if session.runtimeKind == .declarativeProductUI || session.runtimeKind == .webGame { return nil }
+        if session.runtimeKind == .downloadedReactNative { return makeContributionSurface(session) }
         guard !ProcessInfo.processInfo.arguments.contains("--runtime-unavailable"),
               Bundle.main.url(forResource: "main", withExtension: "jsbundle") != nil else {
             session.state = .unavailable
@@ -323,7 +391,50 @@ final class ModuleRuntimeController {
         Task { [weak self, weak session] in
             try? await Task.sleep(for: .seconds(20))
             guard let self, let session, session.isValid, session.state == .loadingModule else { return }
-            self.fail(session, message: "The module did not become ready. Try again.")
+            self.fail(session, message: "The module did not become ready. Try again.",
+                      countTowardsBreaker: true)
+        }
+        return view
+    }
+
+    /// One contribution, one factory, one Hermes realm. The bundle is
+    /// the host-prepared file (prelude + digest-verified bytes); the
+    /// component name is the host's, so a bundle cannot name a bundled
+    /// first-party root, and the only native module it is meant to reach
+    /// is `NativeModulaHost` through the same closed bridge.
+    private func makeContributionSurface(_ session: ModuleSession) -> UIView? {
+        guard let package = session.rnPackage,
+              !ProcessInfo.processInfo.arguments.contains("--runtime-unavailable"),
+              FileManager.default.fileExists(atPath: package.preparedBundleURL.path) else {
+            session.state = .unavailable
+            session.error = "The contribution bundle is unavailable."
+            return nil
+        }
+        let runtime: ContributionRuntime
+        if let existing = contributionRuntimes[package.realmKey] {
+            runtime = existing
+        } else {
+            session.state = .startingRuntime
+            let delegate = ContributionRuntimeDelegate(bundleURL: package.preparedBundleURL)
+            delegate.dependencyProvider = RCTAppDependencyProvider()
+            runtime = ContributionRuntime(factory: RCTReactNativeFactory(delegate: delegate),
+                                          delegate: delegate)
+            contributionRuntimes[package.realmKey] = runtime
+            initializationCount += 1
+            ModulaLog.runtime.info("Contribution runtime initialized")
+        }
+        session.state = .loadingModule
+        let view = runtime.factory.rootViewFactory.view(
+            withModuleName: RNContributionPackage.componentName,
+            initialProperties: initialProperties(for: session))
+        if let hosting = view as? RCTSurfaceHostingProxyRootView {
+            surfaceUpdaters[session.id] = { [weak hosting] props in hosting?.appProperties = props }
+        }
+        Task { [weak self, weak session] in
+            try? await Task.sleep(for: .seconds(20))
+            guard let self, let session, session.isValid, session.state == .loadingModule else { return }
+            self.fail(session, message: "The contribution did not become ready. Try again.",
+                      countTowardsBreaker: true)
         }
         return view
     }
@@ -335,6 +446,7 @@ final class ModuleRuntimeController {
             "bridgeVersion": Self.bridgeVersion, "environment": session.environment.dictionary,
             "userID": userID, "signedIn": session.accountID != nil,
             "initialPath": session.initialLocalPath as Any? ?? NSNull(),
+            "placement": session.placement.rawValue,
             "lifecycle": session.lastEvent, "eventSequence": session.eventSequence,
         ]
     }
@@ -346,12 +458,19 @@ final class ModuleRuntimeController {
         if firstRuntimeReadyMilliseconds == nil { firstRuntimeReadyMilliseconds = session.loadMilliseconds }
         if let duration = session.loadMilliseconds { moduleMountMilliseconds.append(duration) }
         memoryWithModuleMB = residentMemoryMB()
+        if session.rnPackage != nil { contributionCircuitBreaker.recordSuccess(session.revocationKey) }
         deliver("active", to: session)
         ModulaLog.runtime.info("Module ready in \(session.loadMilliseconds ?? 0) ms")
     }
-    func fail(_ session: ModuleSession, message: String = "This module failed to load.") {
+    func fail(_ session: ModuleSession, message: String = "This module failed to load.",
+              countTowardsBreaker: Bool = false) {
         session.state = .failed
         session.error = message
+        // Only a contribution's own failure counts: revocation, account
+        // change and expiry are the host closing it, not it crashing.
+        if countTowardsBreaker, session.rnPackage != nil {
+            contributionCircuitBreaker.recordFailure(session.revocationKey, now: now())
+        }
     }
     func dataReady(_ session: ModuleSession) {
         guard authorize(session), session.state == .ready else { return }
@@ -390,6 +509,14 @@ final class ModuleRuntimeController {
         tokens.removeValue(forKey: session.surfaceToken)
         surfaceUpdaters.removeValue(forKey: session.id)
         lastDeliveredProps.removeValue(forKey: session.id)
+        surfaceCloseHandlers.removeValue(forKey: session.id)
+        surfaceResizeHandlers.removeValue(forKey: session.id)
+        // Real teardown of a contribution realm with its last surface:
+        // no idle Hermes heap, no bridge threads, no JS state to revive.
+        if let package = session.rnPackage,
+           !sessions.values.contains(where: { $0.rnPackage?.realmKey == package.realmKey }) {
+            contributionRuntimes.removeValue(forKey: package.realmKey)
+        }
         if sessions.isEmpty { scheduleFactoryTeardown() }
     }
 
@@ -578,6 +705,19 @@ enum ModulePolicy {
             guard let permission = FinanceBridge.registryPermission(for: capability) else { return true }
             return granted.contains(permission)
         }
+        // Bridge v1 data actions carry their registry grant like the
+        // record actions do. Host-local actions (settings.own,
+        // surface.*, share.host, diagnostics.log) have no registry
+        // vocabulary yet, so the manifest declaration is their gate and
+        // the server needs a permission family for them before a
+        // downloaded third-party contribution could ever be reviewed.
+        if capability == RNBridgeV1.recordsQuery {
+            return granted.contains("storage:records")
+                || granted.contains { $0.hasPrefix("records:") && $0.hasSuffix(":read") }
+        }
+        if capability == RNBridgeV1.functionInvoke {
+            return granted.contains("functions:register")
+        }
         guard let rule = registryPermission.first(where: { capability.hasPrefix($0.prefix) }) else { return true }
         if granted.contains(rule.permission) { return true }
         guard capability.hasPrefix("backend.records.") else { return false }
@@ -626,6 +766,27 @@ private func residentMemoryMB() -> Double? {
 private final class RuntimeDelegate: RCTDefaultReactNativeFactoryDelegate {
     override func bundleURL() -> URL? {
         Bundle.main.url(forResource: "main", withExtension: "jsbundle")
+    }
+}
+
+/// The delegate holds one host-prepared file URL and nothing else. It
+/// never resolves a package-supplied path, a remote URL or Metro.
+private final class ContributionRuntimeDelegate: RCTDefaultReactNativeFactoryDelegate {
+    private let url: URL
+    init(bundleURL: URL) {
+        url = bundleURL
+        super.init()
+    }
+    override func bundleURL() -> URL? { url }
+}
+
+@MainActor
+private final class ContributionRuntime {
+    let factory: RCTReactNativeFactory
+    let delegate: ContributionRuntimeDelegate
+    init(factory: RCTReactNativeFactory, delegate: ContributionRuntimeDelegate) {
+        self.factory = factory
+        self.delegate = delegate
     }
 }
 

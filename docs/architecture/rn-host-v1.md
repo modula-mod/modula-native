@@ -179,3 +179,74 @@ Projection and their own named goes — RN does not unlock them.
    network/native imports. Forge codegen later, separately authorised.
 
 No slice merges, deploys, signs, publishes or installs itself.
+
+## 7. Downloaded host core (built 2026-12-15, fail-closed)
+
+Andrei's correction stands over earlier sections: contributions are React
+Native, never declarative as a destination. The declarative renderer is
+existing installed reality, not the target.
+
+What is now real code in `modula-native`:
+
+- A cached release whose media type is exactly
+  `application/vnd.modula.react-native+javascript` is a separate RN
+  bundle. It goes through the existing verified cache read, the
+  descriptor digest when a descriptor exists, a 12 MB bound and a
+  plain-JS rule (Hermes bytecode refused), then the host prepends
+  `RNContributionPrelude.js` and writes the prepared file under
+  digest-only path components. Refusal is a host state, never a fallback
+  to the bundled runtime or an older release.
+- **One factory per contribution release.** RN 0.87's installed pod
+  headers make `RCTReactNativeFactory` an instance whose delegate names
+  one `bundleURL()`, so a contribution gets its own Hermes runtime, JS
+  realm, React tree and bridge threads, dropped with its last surface.
+  The headers offer no process, no extension runtime and no CPU/memory
+  quota, so this is realm separation, **not a sandbox**: the code is
+  in-process, can burn CPU/memory until the 20 s watchdog and the
+  circuit breaker (3 failures in 10 minutes closes it for 5) act, and a
+  native RN/Hermes bug is an app bug.
+- The prelude locks `fetch`/`XMLHttpRequest`/`WebSocket`/`EventSource`/
+  `importScripts` as non-configurable `undefined` (RN 0.87
+  `polyfillGlobal` refuses a non-configurable property, so `setUpXHR`
+  cannot install them afterwards) and wraps `__turboModuleProxy` /
+  `nativeModuleProxy` so Networking, WebSocket, Blob, FileReader,
+  Linking, Share, Clipboard, SourceCode, DevSettings, SegmentFetcher and
+  friends resolve to null. Hostile fixtures run the exact bundled bytes.
+  It does **not** stop a native Fabric component loading a remote image
+  URI a bundle renders; that needs a host image component and an
+  allowlisted component set, and is a named gap, not a claim.
+- Revocation epochs per contribution release, checked on every
+  authorisation including renewal; a bump tears open surfaces and their
+  realm down and substitutes nothing.
+- Bridge v1, additive on the 0.1.0 wire, RN vocabulary split from
+  declarative: `records.query` (Governed Record Media v1 validator and
+  path builder, media ids stripped from replies), `function.invoke`
+  (governed-id rule, host mutation id, completed output only; server
+  #499 merged, undeployed), `settings.own` (host-local, namespaced,
+  64 KB / 64 keys, deleted on uninstall and account purge),
+  `surface.close`, `surface.resizeRequest` (placement decides),
+  `share.host` (text alone, host sheet), `diagnostics.log` (a code,
+  never free text). Exact keys, shared vectors, existing quotas plus
+  in-flight slots for the two backend actions.
+- Placements: the module route is real; `RNContributionSurfaceView` is
+  the tab/panel host (host size, lifecycle, dismissal). No navigation
+  surface mounts a downloadable tab or panel yet, because no registry
+  product or descriptor field names one.
+
+**Store gate in code** (`RNContributionPolicy`): release builds run no
+downloaded RN at all; Debug runs `local:` development packages and the
+first-party proof lane; third-party downloaded RN needs
+`appleDownloadedCodePermission`, which is `false` and changes only by a
+reviewed code change after Apple permission or counsel's written route
+plus the 4.7 obligations. No remote flag, no server switch, no renamed
+route. The descriptor carries no first-party provenance today, so every
+downloaded release classifies third-party and is refused.
+
+Server needs, named rather than faked: an RN frontend mode and media
+type in MPS/Forge and the registry; first-party provenance and placement
+on the install descriptor; a registry permission family for
+settings/surface/share/log; revocation push or poll that calls the epoch
+bump; per-capability quotas server-side; deployment of function.invoke.
+Native needs next: the Fabric governed-media host component and attach,
+an allowlisted component set (remote image URIs), a CPU/memory watchdog,
+and device proof of a local development bundle end to end.

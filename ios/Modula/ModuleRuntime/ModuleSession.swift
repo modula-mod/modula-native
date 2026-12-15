@@ -32,6 +32,14 @@ final class ModuleSession: Identifiable {
     var runtimeKind: ModuleRuntimeKind = .bundledReactNative
     var productUI: ProductUIDocument?
     var webGameEntry: URL?
+    /// A downloaded RN contribution's verified, prelude-prepared bundle.
+    var rnPackage: RNContributionPackage?
+    var placement: RNContributionPlacement = .module
+    /// Revocation identity and the epoch this session was issued under.
+    /// A bump for the same contribution release ends the session even
+    /// mid-renewal, so a long-lived surface cannot outrun a revocation.
+    var revocationKey = ""
+    var revocationEpoch = 0
     var cachedRelease: ModuleCachedRelease?
     var state: State = .preparing
     var environment: ModuleEnvironment

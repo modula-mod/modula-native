@@ -342,12 +342,14 @@ final class ModuleArtifactStore: @unchecked Sendable {
         }
         if WebGameSessionPins.shared.contains(directory) { throw ModuleActivationError.activeSession }
         try fileManager.removeItem(at: directory)
+        RNContributionSettingsStore.remove(accountID: accountID, moduleID: moduleId)
         ModuleInstallationChanges.shared.record()
     }
 
     func purgeAccount(_ accountID: String) throws {
         let url = root.appendingPathComponent(safe(accountID), isDirectory: true)
         if fileManager.fileExists(atPath: url.path) { try fileManager.removeItem(at: url) }
+        RNContributionSettingsStore.purgeAccount(accountID)
         ModuleInstallationChanges.shared.record()
     }
 
@@ -364,6 +366,7 @@ final class ModuleArtifactStore: @unchecked Sendable {
             if item.lastPathComponent == "SharedWebRuntimes" { continue }
             try fileManager.removeItem(at: item)
         }
+        RNContributionSettingsStore.purgeAll()
     }
 
     private func atomicWrite(_ data: Data, to url: URL) throws {

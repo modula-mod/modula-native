@@ -6,6 +6,7 @@ import hostRequestSchema from '../../packages/module-contracts/schemas/host-requ
 import contextSchema from '../../packages/module-contracts/schemas/module-context.schema.json';
 import hostReplySchema from '../../packages/module-contracts/schemas/host-reply.schema.json';
 import manifests from '../src/registry/manifests.json';
+import rnBridgeVectors from '../../packages/module-contracts/test-vectors/rn-bridge-v1.json';
 
 test('bundled manifests have unique identities and compatible contracts', () => {
   assert.equal(new Set(manifests.map(m => m.id)).size, manifests.length);
@@ -37,4 +38,14 @@ test('quota refusals are stable reply codes', () => {
   const codes = hostReplySchema.$defs.code.enum;
   assert.ok(codes.includes('HOST_RATE_LIMITED'));
   assert.ok(codes.includes('RESPONSE_TOO_LARGE'));
+});
+
+test('bridge v1 actions are in the wire schema and carry no URL or account', () => {
+  const actions = hostRequestSchema.properties.action.enum;
+  for (const action of rnBridgeVectors.actions) assert.ok(actions.includes(action), action);
+  for (const item of rnBridgeVectors.valid) {
+    assert.ok(actions.includes(item.action));
+    assert.ok(!('url' in item.params) && !('accountID' in item.params) && !('token' in item.params));
+  }
+  assert.deepEqual(contextSchema.properties.placement.enum, ['module', 'tab', 'panel']);
 });
