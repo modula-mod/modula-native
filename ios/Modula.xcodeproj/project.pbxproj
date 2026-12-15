@@ -383,6 +383,8 @@
 		M90100000000000000000004 /* ProductUIRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = M80100000000000000000004 /* ProductUIRenderer.swift */; };
 		M90100000000000000000005 /* ProductUIRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = M80100000000000000000005 /* ProductUIRuntime.swift */; };
 		F1214B000000000000000001 /* ProductUIFunctionInvoke.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1214A000000000000000001 /* ProductUIFunctionInvoke.swift */; };
+		F1215B000000000000000002 /* ProductUIGovernedMediaViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1215A000000000000000002 /* ProductUIGovernedMediaViews.swift */; };
+		F1215B000000000000000001 /* ProductUIGovernedMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1215A000000000000000001 /* ProductUIGovernedMedia.swift */; };
 		M90100000000000000000006 /* ModuleCapabilityBroker.swift in Sources */ = {isa = PBXBuildFile; fileRef = M80100000000000000000006 /* ModuleCapabilityBroker.swift */; };
 		M90100000000000000000007 /* ModuleActionBroker.swift in Sources */ = {isa = PBXBuildFile; fileRef = M80100000000000000000007 /* ModuleActionBroker.swift */; };
 		M9010000000000000000000A /* CanvasProjectStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = M8010000000000000000000A /* CanvasProjectStore.swift */; };
@@ -698,6 +700,7 @@
 		E706DA503AC96378DE9BE822 /* KeychainStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65C4B3534ABCFCD2C0AE4AB5 /* KeychainStore.swift */; };
 		EA0930929CA2A591BC762B41 /* NodusConversationStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6F76DC91BAB0A497E6B24E0 /* NodusConversationStore.swift */; };
 		EC29FF07954140DE802361CB /* JSONValue.swift in Sources */ = {isa = PBXBuildFile; fileRef = 093D191569CDD66161FC3552 /* JSONValue.swift */; };
+		F1215B000000000000000003 /* AuthenticatedMediaAsset.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1215A000000000000000003 /* AuthenticatedMediaAsset.swift */; };
 		EFC09C0DE4E7EC929F867E98 /* IntelligenceRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = F45DF2084F485AD64DD1A37F /* IntelligenceRequest.swift */; };
 		F10100000000000000000001 /* ProfileModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100000000000000000001 /* ProfileModels.swift */; };
 		F10100000000000000000002 /* ProfileRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = F00100000000000000000002 /* ProfileRepository.swift */; };
@@ -902,6 +905,7 @@
 		6ACC1709897F66B0E80839F2 /* ModuleSecurityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFC9EF1CC67951AB29E6F94B /* ModuleSecurityTests.swift */; };
 		T90100000000000000000001 /* ModuleHostEcosystemTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = T80100000000000000000001 /* ModuleHostEcosystemTests.swift */; };
 		F1214B000000000000000002 /* ProductUIFunctionInvokeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1214A000000000000000002 /* ProductUIFunctionInvokeTests.swift */; };
+		F1215B000000000000000004 /* ProductUIGovernedMediaTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1215A000000000000000004 /* ProductUIGovernedMediaTests.swift */; };
 		P201B000000000000000003 /* ModuleUninstallStepUpTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = P201A000000000000000003 /* ModuleUninstallStepUpTests.swift */; };
 		8847C56025B5FF23E6A2F4CB /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 6D9171C8595DD0F57E983884 /* Localizable.xcstrings */; };
 		5900B968FE1D07B3EE4DAEA0 /* LocalizationCatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04756B524E52AA56A61D2E0D /* LocalizationCatalogTests.swift */; };
@@ -1267,6 +1271,7 @@
 		03112C0E692C6AF64E25BDB0 /* NodusConversationEngine.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = NodusConversationEngine.swift; path = Core/Intelligence/Nodus/Conversation/NodusConversationEngine.swift; sourceTree = "<group>"; };
 		084039C8EE9493F07C7F4946 /* AppEnvironment.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AppEnvironment.swift; path = App/AppEnvironment.swift; sourceTree = "<group>"; };
 		093D191569CDD66161FC3552 /* JSONValue.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = JSONValue.swift; path = Core/Networking/JSONValue.swift; sourceTree = "<group>"; };
+		F1215A000000000000000003 /* AuthenticatedMediaAsset.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AuthenticatedMediaAsset.swift; path = Core/Networking/AuthenticatedMediaAsset.swift; sourceTree = "<group>"; };
 		1105A971BF52022B31F2CB36 /* ModulaUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ModulaUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		11C7225BC261899B6AA2414A /* ModulaHostBridge.mm */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.cpp.objcpp; name = ModulaHostBridge.mm; path = ModuleRuntime/Bridge/ModulaHostBridge.mm; sourceTree = "<group>"; };
 		15D7EBEF5CC806F4A3DB8FD2 /* AccountSettingsView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AccountSettingsView.swift; path = Core/Authentication/AccountSettingsView.swift; sourceTree = "<group>"; };
@@ -1443,6 +1448,8 @@
 		M80100000000000000000004 /* ProductUIRenderer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProductUIRenderer.swift; path = ModuleRuntime/ProductUIRenderer.swift; sourceTree = "<group>"; };
 		M80100000000000000000005 /* ProductUIRuntime.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProductUIRuntime.swift; path = ModuleRuntime/ProductUIRuntime.swift; sourceTree = "<group>"; };
 		F1214A000000000000000001 /* ProductUIFunctionInvoke.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProductUIFunctionInvoke.swift; path = ModuleRuntime/ProductUIFunctionInvoke.swift; sourceTree = "<group>"; };
+		F1215A000000000000000002 /* ProductUIGovernedMediaViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProductUIGovernedMediaViews.swift; path = ModuleRuntime/ProductUIGovernedMediaViews.swift; sourceTree = "<group>"; };
+		F1215A000000000000000001 /* ProductUIGovernedMedia.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProductUIGovernedMedia.swift; path = ModuleRuntime/ProductUIGovernedMedia.swift; sourceTree = "<group>"; };
 		M80100000000000000000006 /* ModuleCapabilityBroker.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModuleCapabilityBroker.swift; path = ModuleRuntime/ModuleCapabilityBroker.swift; sourceTree = "<group>"; };
 		M80100000000000000000007 /* ModuleActionBroker.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModuleActionBroker.swift; path = ModuleRuntime/ModuleActionBroker.swift; sourceTree = "<group>"; };
 		M8010000000000000000000A /* CanvasProjectStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CanvasProjectStore.swift; path = ModuleRuntime/CanvasProjectStore.swift; sourceTree = "<group>"; };
@@ -1888,6 +1895,7 @@
 		BFC9EF1CC67951AB29E6F94B /* ModuleSecurityTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ModuleSecurityTests.swift; sourceTree = "<group>"; };
 		T80100000000000000000001 /* ModuleHostEcosystemTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ModuleHostEcosystemTests.swift; sourceTree = "<group>"; };
 		F1214A000000000000000002 /* ProductUIFunctionInvokeTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProductUIFunctionInvokeTests.swift; sourceTree = "<group>"; };
+		F1215A000000000000000004 /* ProductUIGovernedMediaTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProductUIGovernedMediaTests.swift; sourceTree = "<group>"; };
 		P201A000000000000000003 /* ModuleUninstallStepUpTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ModuleUninstallStepUpTests.swift; sourceTree = "<group>"; };
 		6D9171C8595DD0F57E983884 /* Localizable.xcstrings */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
 		04756B524E52AA56A61D2E0D /* LocalizationCatalogTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LocalizationCatalogTests.swift; sourceTree = "<group>"; };
@@ -2200,6 +2208,7 @@
 				BFC9EF1CC67951AB29E6F94B /* ModuleSecurityTests.swift */,
 				T80100000000000000000001 /* ModuleHostEcosystemTests.swift */,
 				F1214A000000000000000002 /* ProductUIFunctionInvokeTests.swift */,
+				F1215A000000000000000004 /* ProductUIGovernedMediaTests.swift */,
 				P201A000000000000000003 /* ModuleUninstallStepUpTests.swift */,
 				R3A100000000000000000005 /* Ecosystem01R3Tests.swift */,
 				F57B2A43C30D9E11DB0A81E8 /* NodusReleaseTests.swift */,
@@ -2852,6 +2861,8 @@
 				M80100000000000000000004 /* ProductUIRenderer.swift */,
 				M80100000000000000000005 /* ProductUIRuntime.swift */,
 				F1214A000000000000000001 /* ProductUIFunctionInvoke.swift */,
+				F1215A000000000000000002 /* ProductUIGovernedMediaViews.swift */,
+				F1215A000000000000000001 /* ProductUIGovernedMedia.swift */,
 				M80100000000000000000006 /* ModuleCapabilityBroker.swift */,
 				M80100000000000000000007 /* ModuleActionBroker.swift */,
 				M8010000000000000000000A /* CanvasProjectStore.swift */,
@@ -2886,6 +2897,7 @@
 				F9A500000000000000000002 /* ProfileAssemblyStore.swift */,
 				F9A500000000000000000003 /* ProfileProfilesView.swift */,
 				093D191569CDD66161FC3552 /* JSONValue.swift */,
+				F1215A000000000000000003 /* AuthenticatedMediaAsset.swift */,
 				65C4B3534ABCFCD2C0AE4AB5 /* KeychainStore.swift */,
 				97029B142178008022F2424B /* ModuleBackendRequest.swift */,
 				BA5069A47873EBBF286DCDA4 /* FinanceBackendRequest.swift */,
@@ -3546,6 +3558,7 @@
 				6ACC1709897F66B0E80839F2 /* ModuleSecurityTests.swift in Sources */,
 				T90100000000000000000001 /* ModuleHostEcosystemTests.swift in Sources */,
 				F1214B000000000000000002 /* ProductUIFunctionInvokeTests.swift in Sources */,
+				F1215B000000000000000004 /* ProductUIGovernedMediaTests.swift in Sources */,
 				P201B000000000000000003 /* ModuleUninstallStepUpTests.swift in Sources */,
 				R3B100000000000000000005 /* Ecosystem01R3Tests.swift in Sources */,
 				7BAF35FDD6A2DF05EC5CC919 /* NodusReleaseTests.swift in Sources */,
@@ -4106,6 +4119,8 @@
 				M90100000000000000000004 /* ProductUIRenderer.swift in Sources */,
 				M90100000000000000000005 /* ProductUIRuntime.swift in Sources */,
 				F1214B000000000000000001 /* ProductUIFunctionInvoke.swift in Sources */,
+				F1215B000000000000000002 /* ProductUIGovernedMediaViews.swift in Sources */,
+				F1215B000000000000000001 /* ProductUIGovernedMedia.swift in Sources */,
 				M90100000000000000000006 /* ModuleCapabilityBroker.swift in Sources */,
 				M90100000000000000000007 /* ModuleActionBroker.swift in Sources */,
 				M9010000000000000000000A /* CanvasProjectStore.swift in Sources */,
@@ -4142,6 +4157,7 @@
 				F9A500000000000000000012 /* ProfileAssemblyStore.swift in Sources */,
 				F9A500000000000000000013 /* ProfileProfilesView.swift in Sources */,
 				EC29FF07954140DE802361CB /* JSONValue.swift in Sources */,
+				F1215B000000000000000003 /* AuthenticatedMediaAsset.swift in Sources */,
 				E706DA503AC96378DE9BE822 /* KeychainStore.swift in Sources */,
 				48EF6D3FADBF1FED0E9DC0F6 /* ModuleBackendRequest.swift in Sources */,
 				16A776D8704D4E38E1A8E4C7 /* FinanceBackendRequest.swift in Sources */,

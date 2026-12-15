@@ -1312,6 +1312,121 @@ actor GreenfieldClient {
         return temporary
     }
 
+    /// One authenticated slice of a protected attachment, exactly as the
+    /// server answered it. `rangeStart`/`totalLength` come from
+    /// `Content-Range`, never from what was asked for.
+    struct AttachmentBytes: Sendable {
+        let data: Data
+        let contentType: String?
+        let rangeStart: Int64?
+        let totalLength: Int64?
+    }
+
+    /// Governed record media bytes (media v1): the only way a poster or a
+    /// ranged video chunk is read. Stricter than `mediaData` on purpose,
+    /// because a package named the binding and the server named the asset:
+    ///
+    /// - the URL is built here from the configured HTTPS origin and a UUID,
+    ///   so no caller can aim the bearer anywhere else;
+    /// - redirects are refused outright, so the credential cannot follow
+    ///   one to another host (or the same host) and a 3xx is a failure;
+    /// - the answer must come from the configured origin, scheme, host and
+    ///   port together;
+    /// - the account binding is checked before the request is built and
+    ///   again after it lands, so an account switch mid-stream cancels the
+    ///   stream instead of handing one account's bytes to the next;
+    /// - a ranged request must be answered `206` with a `Content-Range`
+    ///   starting where it asked. A `200` is refused, never sliced: that
+    ///   would be a whole-file download wearing a streaming costume;
+    /// - a 401 refreshes once, the same single retry the JSON path makes.
+    ///
+    /// Nothing is cached: the transport is ephemeral and the request says
+    /// so again, so private media never outlives the account that read it.
+    func attachmentBytes(
+        id: String, variant: String, range: ClosedRange<Int64>? = nil,
+        maximumBytes: Int, binding: AccountBinding
+    ) async throws -> AttachmentBytes {
+        try requireCurrent(binding)
+        guard UUID(uuidString: id) != nil, maximumBytes > 0,
+              range.map({ $0.lowerBound >= 0 }) ?? true,
+              let baseURL, let url = attachmentURL(id: id, variant: variant)
+        else { throw APIError.invalidResponse }
+        let generation = epoch
+        func attempt(_ bearer: String) async throws -> (Data, HTTPURLResponse) {
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 60
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+            request.setValue("ModulaNative/0.1.0 (iOS)", forHTTPHeaderField: "User-Agent")
+            request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
+            if let range {
+                request.setValue(
+                    "bytes=\(range.lowerBound)-\(range.upperBound)", forHTTPHeaderField: "Range"
+                )
+            }
+            let (data, response) = try await transport.data(
+                for: request, delegate: RedirectRefusingDelegate()
+            )
+            guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+            return (data, http)
+        }
+        let bearer = try await accessToken()
+        guard generation == epoch else { throw APIError.accountChanged }
+        try requireCurrent(binding)
+        var (data, http) = try await attempt(bearer)
+        if http.statusCode == 401, generation == epoch, tokens != nil {
+            let renewed = try await accessToken(forceRefresh: true, rejected: bearer)
+            guard generation == epoch else { throw APIError.accountChanged }
+            try requireCurrent(binding)
+            (data, http) = try await attempt(renewed)
+        }
+        guard generation == epoch else { throw APIError.accountChanged }
+        try requireCurrent(binding)
+        guard let final = http.url, final.scheme == baseURL.scheme,
+              final.host == baseURL.host, final.port == baseURL.port,
+              final.user == nil, final.password == nil
+        else { throw APIError.invalidResponse }
+        if http.statusCode == 403 { throw APIError.rejected(403, "FORBIDDEN") }
+        if http.statusCode == 401 { throw APIError.rejected(401, "UNAUTHENTICATED") }
+        guard data.count <= maximumBytes else { throw APIError.invalidResponse }
+        let contentType = http.value(forHTTPHeaderField: "Content-Type")?
+            .split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let range else {
+            guard http.statusCode == 200 else { throw APIError.invalidResponse }
+            return AttachmentBytes(
+                data: data, contentType: contentType, rangeStart: nil,
+                totalLength: http.expectedContentLength > 0 ? http.expectedContentLength : nil
+            )
+        }
+        guard http.statusCode == 206,
+              let parsed = Self.parseContentRange(http.value(forHTTPHeaderField: "Content-Range")),
+              parsed.start == range.lowerBound, parsed.end >= parsed.start,
+              parsed.end <= range.upperBound,
+              Int64(data.count) == parsed.end - parsed.start + 1
+        else { throw APIError.invalidResponse }
+        return AttachmentBytes(
+            data: data, contentType: contentType,
+            rangeStart: parsed.start, totalLength: parsed.total
+        )
+    }
+
+    /// `bytes <start>-<end>/<total|*>`, strictly. Anything else is not a
+    /// range answer this host will hand to a player.
+    nonisolated static func parseContentRange(
+        _ value: String?
+    ) -> (start: Int64, end: Int64, total: Int64?)? {
+        guard let value else { return nil }
+        let parts = value.split(separator: " ")
+        guard parts.count == 2, parts[0] == "bytes" else { return nil }
+        let halves = parts[1].split(separator: "/")
+        guard halves.count == 2 else { return nil }
+        let bounds = halves[0].split(separator: "-")
+        guard bounds.count == 2, let start = Int64(bounds[0]), let end = Int64(bounds[1]),
+              start >= 0, end >= start else { return nil }
+        if halves[1] == "*" { return (start, end, nil) }
+        guard let total = Int64(halves[1]), total > end else { return nil }
+        return (start, end, total)
+    }
+
     /// Authenticated WebSocket request for Greenfield realtime routes (GUBIC lobbies).
     /// The bearer travels in the header, never in the URL.
     func webSocketRequest(path: String) async throws -> URLRequest {
