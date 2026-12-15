@@ -418,9 +418,12 @@ struct GubicGameTile: View {
     var body: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             GubicGameArt(url: game.coverURL ?? game.iconURL, size: 140)
-            Text(game.title).font(.subheadline.weight(.semibold))
-                .lineLimit(Self.titleLines(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize),
-                           reservesSpace: !dynamicTypeSize.isAccessibilitySize)
+            if let titleLines = Self.titleLines(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize) {
+                Text(game.title).font(.subheadline.weight(.semibold))
+                    .lineLimit(titleLines, reservesSpace: true)
+            } else {
+                Text(game.title).font(.subheadline.weight(.semibold))
+            }
             Text(game.genre).font(.caption).foregroundStyle(.secondary)
                 .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
         }
