@@ -450,7 +450,27 @@ struct MolibooWorldView: View {
         return MolibooModeEffects.weightedRestingEmotion(mode: currentMode, resting: resting)
     }
 
-    var body: some View {
+    // Type-erased boundaries, here and in every large piece below
+    // (header, stage, scene, nav, cards, composer, mode reel, care,
+    // destination, sheets). Load-bearing, not style -- the same
+    // shape CreationStudioView was fixed for on 2026-12-15 after
+    // device crash logs proved an unoptimised build overflowed the
+    // 1 MB main-thread stack evaluating one nested generic type.
+    // Moliboo World on the #822 phone build never rendered a single
+    // frame before exiting to the Home Screen (video, 2026-12-15
+    // 23:06 GMT); no Moliboo crash log was available, so this is a
+    // code-evidence candidate fix, not a proven cause. As opaque
+    // some View helpers the whole home -- scroll, stage, cards,
+    // composer, five sheets, a navigation destination and three
+    // tasks -- was one nested generic type reached through two
+    // further large route switches. Erasing each piece and splitting
+    // the modifier chain keeps every parent type small and flat; the
+    // views, state and identity inside each piece are unchanged. Do
+    // not tidy these back to some View.
+    var body: some View { worldTasks }
+
+    private var worldBase: AnyView {
+        AnyView(
         ZStack(alignment: .topLeading) {
             homeSceneBleed
             ScrollView {
@@ -599,6 +619,12 @@ struct MolibooWorldView: View {
                 .zIndex(20)
             }
         }
+        )
+    }
+
+    // Presentations applied to the erased base (see above).
+    private var worldPresented: AnyView {
+        AnyView(worldBase
         .toolbar(.hidden, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .onAppear { if !onboarded { showWelcome = true } }
@@ -672,6 +698,12 @@ struct MolibooWorldView: View {
         .onChange(of: showGoalsSheet) { _, isShown in
             if !isShown { applyPendingStagePreSelectionOnReturn() }
         }
+        )
+    }
+
+    // Arrival and idle tasks on the erased presented home (see above).
+    private var worldTasks: AnyView {
+        AnyView(worldPresented
         .task {
             // Every arrival re-earns its resolution, like the sound
             // session re-earns its confirmation: quiet until this
@@ -803,6 +835,7 @@ struct MolibooWorldView: View {
         #if DEBUG
         .overlay(alignment: .bottomTrailing) { probe }
         #endif
+        )
     }
 
     /// Neutral Liquid Glass for chrome only (top bar, segment, actions, chat).
@@ -841,7 +874,8 @@ struct MolibooWorldView: View {
         }
     }
 
-    private var header: some View {
+    private var header: AnyView {
+        AnyView(Group {
         ModulaGlassGroup(spacing: 10) {
             ZStack {
                 // 28 pt keeps the centred logo clear of the 44 pt back / sparkle / more buttons on every iPhone width.
@@ -874,6 +908,7 @@ struct MolibooWorldView: View {
         }
         .foregroundStyle(.primary)
         .padding(.top, ModulaSpacing.xxs)
+        })
     }
 
     private func surprise() {
@@ -890,7 +925,8 @@ struct MolibooWorldView: View {
     /// Extra drawing room around the stage pet for the tap wave effects.
     private static let waveRoom: CGFloat = 72
 
-    private var stageArea: some View {
+    private var stageArea: AnyView {
+        AnyView(Group {
         // Large unclipped pet + soft contact shadow. No platform glow, arches, or clip masks.
         // No card and no backdrop of its own: the being stands in the
         // full-bleed scene behind the whole home.
@@ -1015,6 +1051,7 @@ struct MolibooWorldView: View {
                         gazeFollowAt = Date()
                     }
             )
+        })
     }
 
     private var stageAccent: Color { presenceDNA?.paletteAccent.map { Color(genesisHex: $0) } ?? teal }
@@ -1027,7 +1064,8 @@ struct MolibooWorldView: View {
     /// or clearing sits where the being stands, and the facts scroll
     /// over it on their sheet. DNA particles, care dimming and Focus
     /// dimming compose on top exactly as they did on the card.
-    private var homeSceneBleed: some View {
+    private var homeSceneBleed: AnyView {
+        AnyView(Group {
         GeometryReader { geo in
             // Top-leading, and every layer sized outright, so the
             // placement is exactly the pure geometry: the painting's
@@ -1082,12 +1120,14 @@ struct MolibooWorldView: View {
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+        })
     }
 
     /// Home · Studio · Stickers — Wardrobe is inside Studio; Care is Activities on Home.
     /// Native Liquid Glass segmented switcher: icon + short label, one glass capsule track the same 44 pt height as
     /// the header buttons, and a selection capsule that glides between segments (no motion under Reduce Motion).
-    private var navBar: some View {
+    private var navBar: AnyView {
+        AnyView(Group {
         ModulaSegmentedControl("World sections", selection: Binding(get: { navSelection }, set: { select($0) }),
                                options: Section.allCases, symbol: { $0.symbol },
                                identifier: { "world.nav.\($0.rawValue)" }) { $0.title }
@@ -1098,6 +1138,7 @@ struct MolibooWorldView: View {
         .accessibilityLabel("Moliboo sections")
         .onChange(of: route) { _, r in if r == nil { settleNav() } }
         .onChange(of: sheet) { _, s in if s == nil { settleNav() } }
+        })
     }
 
     private var navAnimation: Animation? { reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82) }
@@ -1119,11 +1160,11 @@ struct MolibooWorldView: View {
     }
 
     /// Open typography on the clean surface — no glass card under the pet.
-    private var heroDashboardCard: some View {
+    private var heroDashboardCard: AnyView {
         // The selected character's own catalogue number. 2D-only characters have no 3D descriptor,
         // and the old fallback (index in the Originals list, else 0 → "#001") pinned them all to #001.
         let familyName = (resident?.displayFamilyLabel ?? "Modula Genesis").uppercased()
-        return VStack(alignment: .center, spacing: ModulaSpacing.md) {
+        return AnyView(VStack(alignment: .center, spacing: ModulaSpacing.md) {
             if shows("identity") {
                 VStack(alignment: .center, spacing: 10) {
                     Text(residentState.isResident ? "YOURS · BONDED  ·  \(familyName)" : "YOUR MOLIBOO")
@@ -1188,6 +1229,7 @@ struct MolibooWorldView: View {
         .foregroundStyle(.primary)
         .frame(maxWidth: .infinity)
         .padding(.vertical, ModulaSpacing.xs)
+        )
     }
 
     /// The venue, in one card: where this Moliboo is, how it is present,
@@ -1197,7 +1239,8 @@ struct MolibooWorldView: View {
     /// the time of day the stage is lit for, and the companion's current
     /// emotion. No other creatures are invented to make the World look
     /// busy: it is this Moliboo's home, honestly sparse.
-    private var atHomeCard: some View {
+    private var atHomeCard: AnyView {
+        AnyView(Group {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             HStack(alignment: .firstTextBaseline, spacing: ModulaSpacing.xs) {
                 Text("At home").font(.headline).accessibilityAddTraits(.isHeader)
@@ -1245,6 +1288,7 @@ struct MolibooWorldView: View {
                 .strokeBorder(stageAccent.opacity(0.16), lineWidth: 0.75)
         }
         .accessibilityIdentifier("world.home")
+        })
     }
 
     private func homeFact(symbol: String, title: String, detail: String) -> some View {
@@ -1325,7 +1369,8 @@ struct MolibooWorldView: View {
 
     // MARK: Composer
 
-    @ViewBuilder private var composer: some View {
+    private var composer: AnyView {
+        AnyView(Group {
         if chat == nil {
             // Same height as the real composer, so the inset never
             // changes under the scroll.
@@ -1414,6 +1459,7 @@ struct MolibooWorldView: View {
                 }
             }
         }
+        })
     }
 
     // MARK: Presence S3 — mode selection (§2.4)
@@ -1437,7 +1483,8 @@ struct MolibooWorldView: View {
     /// follows -- because a flag that large would cover the
     /// Moliboo it names; the At home card's named mode menu and
     /// the composer mode mark remain, at full size.
-    @ViewBuilder private var modeEdgeReel: some View {
+    private var modeEdgeReel: AnyView {
+        AnyView(Group {
         let side = ProductHubSpineSide(rawValue: modeReelSide) ?? .right
         if side != .off, dynamicTypeSize < .accessibility1,
            shows("stage"), residentState.isResident, !showWelcome,
@@ -1473,6 +1520,7 @@ struct MolibooWorldView: View {
             // person in an RTL language is still left-handed.
             .environment(\.layoutDirection, .leftToRight)
         }
+        })
     }
 
     /// The user shifts their Moliboo's posture (§2.4.1): the choice
@@ -1581,9 +1629,9 @@ struct MolibooWorldView: View {
 
     // MARK: Care (status · activities · moments)
 
-    private var careSections: some View {
+    private var careSections: AnyView {
         let life = care.life(for: careID)
-        return VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+        return AnyView(VStack(alignment: .leading, spacing: ModulaSpacing.md) {
             HStack {
                 Text("How \(displayName) is doing").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
@@ -1647,6 +1695,7 @@ struct MolibooWorldView: View {
             }
             .modulaSheetStyle()
         }
+        )
     }
 
     private func finishGame(_ g: MolibooMiniGame, score: Int) {
@@ -1750,7 +1799,8 @@ struct MolibooWorldView: View {
         }
     }
 
-    @ViewBuilder private func destination(_ r: Route) -> some View {
+    private func destination(_ r: Route) -> AnyView {
+        AnyView(Group {
         switch r {
         case .studio:
             if let resident { MolibooResidentStudioView(resident: resident, knownFocusOrDND: aliveFocusOrDND, visitMode: visitModeResolution) } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "pawprint") }
@@ -1798,21 +1848,24 @@ struct MolibooWorldView: View {
         case .cards: MolibooCardsHomeView()
         case .settings: MolibooSettingsView()
         }
+        })
     }
 
-    @ViewBuilder private func sectionSheet(_ s: Section) -> some View {
+    private func sectionSheet(_ s: Section) -> AnyView {
+        AnyView(Group {
         switch s {
         case .stickers:
             if let resident { MolibooStickerSheet(resident: resident, outfit: residentOutfit, knownFocusOrDND: aliveFocusOrDND, visitMode: visitModeResolution) { flash($0) } }
         case .home, .studio, .inventory: EmptyView()
         }
+        })
     }
 
-    private var switcher: some View {
+    private var switcher: AnyView {
         let ids = MolibooRegistry.available3D.map(\.id)
         let q = switcherQuery.trimmingCharacters(in: .whitespaces)
         let shown = q.isEmpty ? ids : ids.filter { (MolibooRegistry.descriptor(for: $0)?.displayName ?? $0).localizedCaseInsensitiveContains(q) }
-        return NavigationStack {
+        return AnyView(NavigationStack {
             List(shown, id: \.self) { id in
                 Button {
                     HapticEngine.shared.play(.selection)
@@ -1840,6 +1893,7 @@ struct MolibooWorldView: View {
         }
         .tint(.primary)
         .onDisappear { switcherQuery = "" }
+        )
     }
 
     private func flash(_ s: String) {

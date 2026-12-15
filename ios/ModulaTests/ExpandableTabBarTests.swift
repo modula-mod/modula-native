@@ -1016,3 +1016,27 @@ final class FeedChromeHidePolicyTests: XCTestCase {
         XCTAssertFalse(run([0, 200, 600, 1_200], keepVisible: true).hidden)
     }
 }
+
+/// Guard for the 2026-12-15 Moliboo World candidate fix: on the
+/// #822 phone build the World never rendered a frame before the
+/// app exited, and no crash log was available, so this does not
+/// claim a proven cause. It only keeps the erased boundaries --
+/// the same shape that fixed the proven Creation stack overflow
+/// that day -- from being tidied away. The real proof is the
+/// World opening on a phone.
+final class MolibooWorldStackGuardTests: XCTestCase {
+    func testWorldPiecesStayTypeErased() throws {
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Modula/Features/MolibooWorld/MolibooWorldView.swift"))
+        for piece in ["worldBase", "worldPresented", "worldTasks", "header",
+                      "stageArea", "homeSceneBleed", "navBar",
+                      "heroDashboardCard", "atHomeCard", "composer",
+                      "modeEdgeReel", "careSections", "switcher"] {
+            XCTAssertTrue(source.contains("var \(piece): AnyView"),
+                          "\(piece) must stay type-erased")
+        }
+        XCTAssertTrue(source.contains("func destination(_ r: Route) -> AnyView"))
+        XCTAssertTrue(source.contains("func sectionSheet(_ s: Section) -> AnyView"))
+    }
+}
