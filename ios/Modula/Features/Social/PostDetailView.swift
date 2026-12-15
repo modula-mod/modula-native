@@ -313,6 +313,11 @@ struct PostDetailView: View {
     @State private var showsShareSheet = false
     @State private var attachmentViewerItem: ModulaAttachment?
     @State private var confirmDelete = false
+    @State private var deleting = false
+    @State private var deleteError: String?
+    /// Bumped when a deletion fails, so the hold never stays committed
+    /// over a post that is still there.
+    @State private var deleteReset = 0
     @State private var giftsLive = false
     @State private var showsGiftSheet = false
     @State private var editText = ""
@@ -374,15 +379,57 @@ struct PostDetailView: View {
         .fullScreenCover(item: $attachmentViewerItem) { item in
             AttachmentViewerRouter(attachment: item, imageGallery: postImageGallery, caption: post?.text.map(ModulaRichText.plainText), shareGate: .post(postID)) { attachmentViewerItem = nil }
         }
-        .confirmationDialog("Delete this post?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete Post", role: .destructive) {
-                Task {
-                    if let post, await app.postActions.deletePost(post) {
-                        dismiss()
+        .sheet(isPresented: $confirmDelete) {
+            // Find 442: deleting your own post is irreversible and a
+            // confirmation dialog's destructive row sits one stray tap
+            // away, so this one confirmation earns a sustained hold —
+            // with the control's equal non-hold button built in, Cancel
+            // beside it, and no undo promised where none exists. The
+            // context menu's own delete stage is untouched.
+            Group {
+                ModulaSheet(sizing: .content()) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+                        Text("Delete this post?")
+                            .font(.headline)
+                        Text("This can’t be undone.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let deleteError {
+                            Text(deleteError)
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("post.delete.error")
+                        }
+                        ModulaHoldToConfirm(
+                            title: "Hold to delete",
+                            confirmTitle: deleting ? "Deleting…" : "Delete Post",
+                            isEnabled: !deleting,
+                            resetToken: deleteReset
+                        ) {
+                            Task {
+                                deleting = true
+                                deleteError = nil
+                                if let post, await app.postActions.deletePost(post) {
+                                    dismiss()
+                                } else {
+                                    deleting = false
+                                    deleteError = app.postActions.lastError ?? "Could not delete post."
+                                    deleteReset += 1
+                                }
+                            }
+                        }
+                        Button("Cancel") { confirmDelete = false }
+                            .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
+                            .disabled(deleting)
+                            .accessibilityIdentifier("post.delete.cancel")
                     }
+                    .padding(ModulaLayout.contentInset)
+                    .accessibilityIdentifier("post.delete.sheet")
                 }
             }
-            Button("Cancel", role: .cancel) {}
+            .modulaSheetStyle()
         }
         .accessibilityIdentifier("native.post")
         .accessibilityValue(RouteSerializer.serialize(.post(postID, section)))

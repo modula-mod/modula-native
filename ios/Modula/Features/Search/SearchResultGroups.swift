@@ -85,3 +85,91 @@ enum SearchQuerySyntax {
         return String(q.dropFirst())
     }
 }
+
+
+// MARK: - Find 440: the filters as a sentence, the pills as the truth
+//
+// Search's active state read back as one plain sentence ("Everything
+// matching “design”, without modules, people first."), collapsing to
+// editable pills once the person scrolls into the results. The sentence
+// is only ever rendered FROM the filter state — prose is never parsed
+// back into hidden filters, so the pills (and the scope tabs and field
+// above them) stay the single source of truth. Clause assembly lives in
+// this one pure function so a future localisation replaces the whole
+// sentence shape, not scattered fragments; the source language is en-GB.
+enum SearchFilterSentence {
+    /// Scroll past this and the sentence gives way to the pills.
+    static let collapseOffset: CGFloat = 64
+    /// Back above this and the sentence returns. The gap between the two
+    /// is hysteresis: the bar sits outside the scroll view, so its own
+    /// height change must never flip it straight back.
+    static let expandOffset: CGFloat = 8
+
+    /// The active filters as one sentence, or nil when there is no query
+    /// to describe (idle Search keeps its clean start). The two All-scope
+    /// preferences are named only in All, and only when they change what
+    /// is shown: a default that changes nothing earns no clause.
+    static func sentence(query: String, scopeID: String, scopeTitle: String,
+                         includesModules: Bool, peopleFirst: Bool) -> String? {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        // The term the server is actually asked for ("@ann" reads as the
+        // People search for "ann" it really is).
+        let term = SearchQuerySyntax.term(trimmed)
+        var clauses = [scopeID == "all"
+            ? "Everything matching “\(term)”"
+            : "\(scopeTitle) matching “\(term)”"]
+        if scopeID == "all" {
+            if !includesModules { clauses.append("without modules") }
+            if peopleFirst { clauses.append("people first") }
+        }
+        return clauses.joined(separator: ", ") + "."
+    }
+
+    /// Collapse state after a scroll offset, with hysteresis.
+    static func collapsed(current: Bool, offset: CGFloat) -> Bool {
+        if offset > collapseOffset { return true }
+        if offset < expandOffset { return false }
+        return current
+    }
+}
+
+/// The pinned bar under Search's field and scope tabs: the sentence at
+/// rest, the editable pills when collapsed by scrolling or opened with
+/// "Edit filters" — the visible control means the pills are never
+/// scroll-only (VoiceOver and motor access reach them at the top, and
+/// Reduce Motion simply swaps the two states without animation). The
+/// pills themselves are built by the screen, over its real filter state.
+struct SearchSentenceHeader<Pills: View>: View {
+    let sentence: String
+    let collapsed: Bool
+    @Binding var showsPills: Bool
+    @ViewBuilder var pills: () -> Pills
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var pillsShown: Bool { collapsed || showsPills }
+
+    var body: some View {
+        Group {
+            if pillsShown {
+                pills()
+                    .transition(.opacity)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: ModulaSpacing.sm) {
+                    Text(sentence)
+                        .font(.subheadline.weight(.medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("search.sentence")
+                    Spacer(minLength: 0)
+                    Button("Edit filters") { showsPills = true }
+                        .font(.footnote.weight(.semibold))
+                        .frame(minHeight: ModulaLayout.minimumTouch)
+                        .accessibilityIdentifier("search.sentence.edit")
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .snappy, value: pillsShown)
+    }
+}

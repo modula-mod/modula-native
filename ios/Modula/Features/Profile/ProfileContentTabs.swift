@@ -25,9 +25,24 @@ enum ProfileContentTab: String, CaseIterable, Identifiable, Hashable {
 
 enum ProfilePostLayout: String, CaseIterable, Identifiable, Hashable {
     case grid, list
+    /// Find 444: the optional circle media canvas. The grid and the list
+    /// stay equal and complete; this is exploration, never the only way in.
+    case circles
     var id: String { rawValue }
-    var symbol: String { self == .grid ? "square.grid.3x3" : "list.bullet.below.rectangle" }
-    var title: String { self == .grid ? "Grid" : "List" }
+    var symbol: String {
+        switch self {
+        case .grid: "square.grid.3x3"
+        case .list: "list.bullet.below.rectangle"
+        case .circles: "circles.hexagongrid"
+        }
+    }
+    var title: String {
+        switch self {
+        case .grid: "Grid"
+        case .list: "List"
+        case .circles: "Circles"
+        }
+    }
 }
 
 /// Grid / list switch for the posts tab.
@@ -788,5 +803,191 @@ struct ProfileTabCreateView: View {
         } else {
             errorText = store.lastError ?? "The server couldn't create that tab."
         }
+    }
+}
+
+
+// MARK: - Find 444: the circle media canvas, optional and real
+
+/// Pure layout for the circle canvas: a deterministic offset-row packing
+/// of equal circles (size encodes nothing — no post is made to look more
+/// important than another), a hard cap so the canvas never holds an
+/// unbounded number of live images, and offset clamping so a drag can
+/// explore everything but lose nothing.
+enum CircleMediaCanvasLayout {
+    /// Live circles at most; the grid stays the complete, paging surface.
+    static let cap = 48
+    static let diameter: CGFloat = 104
+    static let gap: CGFloat = 14
+
+    private static var step: CGFloat { diameter + gap }
+    /// Offset rows sit a little closer than a square grid, like packed coins.
+    private static var rowStep: CGFloat { step * 0.88 }
+
+    static func shown(count: Int) -> Int { min(max(count, 0), cap) }
+
+    static func columns(count: Int) -> Int {
+        let n = shown(count: count)
+        guard n > 0 else { return 0 }
+        return min(7, max(3, Int(ceil(sqrt(Double(n))))))
+    }
+
+    /// Centre of each shown circle, in content coordinates, in order.
+    static func centres(count: Int) -> [CGPoint] {
+        let n = shown(count: count)
+        let cols = columns(count: count)
+        guard n > 0, cols > 0 else { return [] }
+        return (0..<n).map { index in
+            let row = index / cols
+            let column = index % cols
+            let offset: CGFloat = row.isMultiple(of: 2) ? 0 : step / 2
+            return CGPoint(x: diameter / 2 + offset + CGFloat(column) * step,
+                           y: diameter / 2 + CGFloat(row) * rowStep)
+        }
+    }
+
+    static func contentSize(count: Int) -> CGSize {
+        let points = centres(count: count)
+        guard !points.isEmpty else { return .zero }
+        return CGSize(width: (points.map(\.x).max() ?? 0) + diameter / 2,
+                      height: (points.map(\.y).max() ?? 0) + diameter / 2)
+    }
+
+    /// A drag offset kept honest: content larger than the viewport stops
+    /// at its own edges, content smaller stays centred instead of
+    /// wandering off.
+    static func clampedOffset(_ proposed: CGSize, content: CGSize, viewport: CGSize) -> CGSize {
+        func axis(_ value: CGFloat, _ content: CGFloat, _ viewport: CGFloat) -> CGFloat {
+            guard content > viewport else { return (viewport - content) / 2 }
+            return min(0, max(viewport - content, value))
+        }
+        return CGSize(width: axis(proposed.width, content.width, viewport.width),
+                      height: axis(proposed.height, content.height, viewport.height))
+    }
+}
+
+/// An identity's real media posts as circles on a free canvas: drag in
+/// any direction to explore, tap a circle to open that post. Strictly an
+/// optional third layout beside the grid and the list, which stay equal
+/// and complete — this canvas shows at most `CircleMediaCanvasLayout.cap`
+/// visual media posts and says so when it is holding fewer than the
+/// identity has loaded. Only posts the identity page already loaded (and
+/// was allowed to load) appear; nothing is fetched, invented or
+/// reordered here, and Reset view plus the caption keep the drag from
+/// being the only way to understand the surface.
+struct ProfileCircleMediaCanvas: View {
+    let posts: [SocialPost]
+    var tint: Color
+    var onOpen: (SocialPost) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var offset: CGSize = .zero
+    @State private var dragStart: CGSize?
+    @State private var placed = false
+
+    private var mediaPosts: [SocialPost] { posts.filter(Self.hasVisualMedia) }
+
+    /// The same visual test the grid tile makes: a thumbnail or preview,
+    /// or an image-like original. Audio and files keep the grid and list.
+    private static func hasVisualMedia(_ post: SocialPost) -> Bool {
+        guard let media = post.primaryMedia else { return false }
+        if media.thumbnailURL != nil || media.previewURL != nil { return true }
+        let kind = media.kind.lowercased()
+        return kind.contains("image") || kind.contains("photo") || kind.contains("gif")
+    }
+
+    var body: some View {
+        let media = mediaPosts
+        if media.isEmpty {
+            ModulaEmptyState(
+                title: "No media to explore",
+                message: "Circles show this identity's photo and video posts. The grid and list show every post.",
+                symbol: "circles.hexagongrid"
+            )
+            .padding(.vertical, 8)
+            .accessibilityIdentifier("profile.circles.empty")
+        } else {
+            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                canvas(Array(media.prefix(CircleMediaCanvasLayout.cap)))
+                HStack(spacing: ModulaSpacing.sm) {
+                    Text(caption(total: media.count))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("Reset view") { placed = false }
+                        .font(.footnote.weight(.semibold))
+                        .frame(minHeight: ModulaLayout.minimumTouch)
+                        .accessibilityIdentifier("profile.circles.reset")
+                }
+            }
+            .accessibilityIdentifier("profile.circles")
+        }
+    }
+
+    private func caption(total: Int) -> String {
+        let shown = CircleMediaCanvasLayout.shown(count: total)
+        if shown < total {
+            return "Drag to explore, tap a circle to open. Showing the first \(shown) of \(total) media posts loaded — the grid shows them all."
+        }
+        return "Drag to explore, tap a circle to open."
+    }
+
+    private func canvas(_ shown: [SocialPost]) -> some View {
+        GeometryReader { geo in
+            let content = CircleMediaCanvasLayout.contentSize(count: shown.count)
+            let centres = CircleMediaCanvasLayout.centres(count: shown.count)
+            ZStack(alignment: .topLeading) {
+                Color.primary.opacity(0.04)
+                ForEach(Array(shown.enumerated()), id: \.element.id) { index, post in
+                    let centre = centres[index]
+                    Button {
+                        onOpen(post)
+                    } label: {
+                        ProfilePostTile(post: post, tint: tint)
+                            .frame(width: CircleMediaCanvasLayout.diameter,
+                                   height: CircleMediaCanvasLayout.diameter)
+                            .clipShape(Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(ModulaPressStyle(scale: 0.95))
+                    .position(x: centre.x + offset.width, y: centre.y + offset.height)
+                    .accessibilityIdentifier("profile.circles.\(post.id)")
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+            // A real drag (past a tap's wobble) pans; a tap still opens.
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 12)
+                    .onChanged { value in
+                        if dragStart == nil { dragStart = offset }
+                        let start = dragStart ?? .zero
+                        offset = CircleMediaCanvasLayout.clampedOffset(
+                            CGSize(width: start.width + value.translation.width,
+                                   height: start.height + value.translation.height),
+                            content: content, viewport: geo.size)
+                    }
+                    .onEnded { _ in dragStart = nil }
+            )
+            .onAppear { place(content: content, viewport: geo.size) }
+            .onChange(of: placed) { _, isPlaced in
+                if !isPlaced { place(content: content, viewport: geo.size) }
+            }
+            .onChange(of: geo.size) { _, size in
+                offset = CircleMediaCanvasLayout.clampedOffset(offset, content: content, viewport: size)
+            }
+        }
+        .frame(height: 400)
+        .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+    }
+
+    /// Start (and Reset) centred on the packing, clamped like any drag.
+    private func place(content: CGSize, viewport: CGSize) {
+        let centred = CGSize(width: (viewport.width - content.width) / 2,
+                             height: (viewport.height - content.height) / 2)
+        let target = CircleMediaCanvasLayout.clampedOffset(centred, content: content, viewport: viewport)
+        withAnimation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .snappy) { offset = target }
+        placed = true
     }
 }
