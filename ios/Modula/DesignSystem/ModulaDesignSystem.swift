@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import CoreHaptics
+import os
 
 enum ModulaSpacing { static let hairline = GeneratedDesignContract.Spacing.hairline; static let xxs = GeneratedDesignContract.Spacing.xxs; static let xs = GeneratedDesignContract.Spacing.xs; static let sm = GeneratedDesignContract.Spacing.sm; static let md = GeneratedDesignContract.Spacing.md; static let lg = GeneratedDesignContract.Spacing.lg; static let xl = GeneratedDesignContract.Spacing.xl }
 enum ModulaRadius {
@@ -22,8 +23,17 @@ enum ModulaLayout {
     static let hairlineOpacity = GeneratedDesignContract.Elevation.hairlineOpacity
     /// Near-edge gutter for full-width Home/Profile posts (Edge Picker still carves the trailing edge).
     static let postBleedGutter = 4.0
-    /// Home top-chrome wordmark. Fits an inline nav bar without hitting hamburger / + / chat.
-    static let homeWordmarkHeight = 28.0
+    /// The shell wordmark -- Home's top bar and the sidebar header, the
+    /// two places the brand names the shell itself. One token, the
+    /// sidebar's size (Andrei, 2026-12-15: Home the same size as the
+    /// sidebar; Home was a fixed 28, the sidebar 26 scaled), scaled
+    /// with Dynamic Type in `ModulaShellWordmark` and capped so an
+    /// accessibility size cannot crowd the header controls out. Other
+    /// wordmarks are other roles and keep their own sizes: the page
+    /// title's mark above a large title, the folded story tray beside
+    /// its avatars, auth, splash, lock, cards and inline marks.
+    static let shellWordmarkHeight = 26.0
+    static let shellWordmarkMaximumHeight = 34.0
     /// Extra bottom scroll margin so the floating tab accessory never covers the last rows.
     static let accessoryClearance = 56.0
     static let railRestingWidth = 46.0
@@ -32,6 +42,47 @@ enum ModulaLayout {
     static let ctaHeight = GeneratedDesignContract.Layout.ctaHeight
     /// Stage height for a post whose media is missing or has no declared size.
     static let mediaUnavailableHeight = GeneratedDesignContract.Layout.mediaUnavailableHeight
+}
+/// The one check for a system symbol name Modula cannot guarantee:
+/// a server, module, extension or package can name a symbol this
+/// iOS does not have (a few local literals are just as unproven),
+/// and SwiftUI draws an unknown
+/// name as nothing at all -- a blank slot where a control should be.
+/// A name is drawable only when UIImage(systemName:) resolves it on
+/// this device; anything else takes the caller's local fallback.
+/// Results are cached (bounded), because rails and registries ask
+/// for the same names on every render.
+enum ModulaSystemSymbol {
+    /// Longer than any symbol this iOS ships, short enough that a
+    /// server or a package cannot hand the cache an essay for a key
+    /// (review 6354604566). A name past it is not a symbol name, so
+    /// it is refused before it is looked up or remembered.
+    static let maximumNameLength = 128
+    private static let cache = OSAllocatedUnfairLock(initialState: [String: Bool]())
+
+    /// The trimmed name when this iOS can draw it, nil otherwise.
+    /// For a caller whose honest fallback is no icon, or a symbol
+    /// chosen from local state.
+    static func existing(_ candidate: String?) -> String? {
+        guard let name = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty, name.count <= maximumNameLength,
+              isDrawable(name) else { return nil }
+        return name
+    }
+
+    /// The candidate when drawable, else the local fallback. A
+    /// fallback this iOS cannot draw either still never leaves a
+    /// blank slot.
+    static func validated(_ candidate: String?, fallback: String) -> String {
+        existing(candidate) ?? existing(fallback) ?? "square"
+    }
+
+    private static func isDrawable(_ name: String) -> Bool {
+        if let cached = cache.withLock({ $0[name] }) { return cached }
+        let drawable = UIImage(systemName: name) != nil
+        cache.withLock { if $0.count < 512 || $0[name] != nil { $0[name] = drawable } }
+        return drawable
+    }
 }
 /// Named brand colours from the design contract (soft lavender behind Premium glass).
 enum ModulaBrandPalette {

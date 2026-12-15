@@ -1687,7 +1687,7 @@ struct ProfileView: View {
                                 selectedCustomTab = tab
                                 HapticEngine.shared.play(.selection)
                             } label: {
-                                Label(tab.title, systemImage: tab.icon ?? "rectangle.stack")
+                                Label(tab.title, systemImage: ModulaSystemSymbol.validated(tab.icon, fallback: "rectangle.stack"))
                                     .font(.caption.weight(.semibold))
                                     .labelStyle(.titleAndIcon)
                                     .padding(.horizontal, 10)
@@ -2704,6 +2704,7 @@ struct ProfileView: View {
         )
         .modifier(PostSwipeActions(
             enabled: resolved.media.count <= 1,
+            warpTreatment: PostSwipeWarpPolicy.treatment(for: resolved),
             saved: resolved.saved,
             accent: app.appearance.liveAccent,
             onSave: {

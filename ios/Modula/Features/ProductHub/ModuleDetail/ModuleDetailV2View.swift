@@ -736,7 +736,7 @@ struct ModuleDetailV2View: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(shot.alt)
-                            // Find 434: the warp is visual only, so the
+                            // Find 434: the fade is visual only, so the
                             // cards stay discrete and each says where it is.
                             .accessibilityValue("\(index + 1) of \(art.screenshots.count)")
                             .accessibilityHint("Shows the screenshot larger")
@@ -748,8 +748,9 @@ struct ModuleDetailV2View: View {
                 .scrollTargetBehavior(.viewAligned)
                 // Find 434: a media rail, so the capped edge cue belongs
                 // here; plain under Reduce Motion, Effects Off or Low
-                // Power, a solid fade under Reduce Transparency.
-                .modulaScrollEdgeWarp()
+                // Power, a solid fade under Reduce Transparency. An
+                // overlay fade, never a shader around the ScrollView.
+                .modulaScrollEdgeFade()
                 .accessibilityIdentifier("module.screenshots")
             }
         }

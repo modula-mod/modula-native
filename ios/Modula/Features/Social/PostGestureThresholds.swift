@@ -11,6 +11,138 @@ struct PostReactionPickerPresentedKey: PreferenceKey {
     }
 }
 
+extension EnvironmentValues {
+    /// True only inside a post card the swipe's liquid-metal layer
+    /// effect is rasterising right now. A UIKit-backed control in a
+    /// filtered layer draws as Apple's yellow cannot-draw placeholder
+    /// (the native Menu did, on Andrei's phone, 2026-12-15), so the
+    /// post menu reads this and draws its own SwiftUI label for the
+    /// length of the finger and its spring. False everywhere else,
+    /// resting cards included: the effect is absent at rest, so the
+    /// live Menu is the only thing a resting card ever shows.
+    @Entry var modulaPostSwipeRasterising: Bool = false
+}
+
+/// The durable state of one swipe-enabled post card, owned above the
+/// card by `PostSwipeActions` instead of inside it.
+///
+/// Why this exists (review 6354604566, #814). The liquid-metal layer
+/// effect must be structurally absent at rest -- a mounted but
+/// disabled one drew Apple's yellow placeholder over the native
+/// Menu on Andrei's phone -- so the swipe modifier mounts it only
+/// for the finger and its spring. SwiftUI gives no identity-
+/// preserving way to do that: `visualEffect` returns one concrete
+/// `VisualEffect` type, so an identity effect at rest and a
+/// `layerEffect` while swiping cannot be two answers from one
+/// closure, and the one toggle Apple does offer,
+/// `layerEffect(isEnabled:)`, is exactly the resting shape the
+/// phone disproved. Mounting the effect is therefore a conditional
+/// around the card, the two arms are distinct structural
+/// identities, and every `@State` inside the card is torn down and
+/// rebuilt twice per swipe.
+///
+/// So nothing a reader chose lives inside the card any more. This
+/// box sits in the modifier's own `@State`, whose identity never
+/// flips, and reaches the card through the environment in both
+/// arms: an expanded long post stays expanded at the same height
+/// mid-finger, a shown translation stays shown, a revealed spoiler
+/// stays revealed, a community-note rating (optimistic copy and
+/// in-flight flag together) survives, and a photo retry is not
+/// forgotten. It is `@Observable` and read directly by the views
+/// that draw it, rather than handed down as a `Binding` into the
+/// modifier's state: a change there would re-run the modifier and
+/// then meet Home's equatable feed row, whose key rightly knows
+/// nothing about a reader expanding a post. Whether an observable
+/// read under that row invalidates exactly as expected is a device
+/// check, not something this comment can prove.
+///
+/// What is deliberately not here, because it cannot be standing
+/// when a horizontal finger wins or is gone within the spring:
+/// pinch (springs back to 1 on release), heart and reaction bursts,
+/// the reaction picker (the swipe never mounts under it), the media
+/// viewer and emoji grid (presented covers), frame boxes (re-read
+/// from geometry on return), the peel drag itself, and a
+/// translation session still in flight -- its `TranslationSession`
+/// configuration belongs to the view Apple hands the session to, so
+/// a swipe mid-translation drops that one request and the button is
+/// simply offered again. A finished or failed translation is
+/// durable and is here. A failed photo likewise re-runs its load on
+/// remount at its fixed frame; the retry count is what is kept.
+///
+/// A card with no swipe modifier above it (the opened post, the
+/// standard card) finds no box and keeps the same state locally, so
+/// nothing outside a swipe changes.
+@MainActor @Observable
+final class PostCardSwipeState {
+    /// One translation, keyed by the exact text and target it was
+    /// made for (`PostTranslationPolicy.stateKey`): a post edited
+    /// in place, or a target changed in Settings, reads as no
+    /// translation rather than keeping the old words.
+    struct Translation: Equatable {
+        var key: String
+        var translated: String?
+        var sourceName: String?
+        var failure: PostTranslationPolicy.Failure?
+        var showsOriginal = false
+        var checking = false
+        /// A request has been made for this key. The menu block
+        /// auto-starts, and a remount must never be what asks Apple
+        /// again -- mid-translation, after a failure, or at all.
+        /// Only the button asks again.
+        var requested = false
+    }
+
+    /// Keyed by post, every one: most rows are identified by the
+    /// post, but a pinned or searched card can be handed a
+    /// different post in the same structural place, and one post's
+    /// expanded text or revealed spoiler must never arrive on
+    /// another. The translation is keyed by its words, the note by
+    /// its id and a retry by its attachment, for the same reason.
+    var showsTranslationByPost: [String: Bool] = [:]
+    var bodyExpandedByPost: [String: Bool] = [:]
+    var spoilerRevealedByPost: [String: Bool] = [:]
+    /// By exact text-and-target key, not one record for the box: a
+    /// structural row handed another post must not overwrite the
+    /// first post's finished translation.
+    var translationsByKey: [String: Translation] = [:]
+    /// Copies of shown notes by note id, optimistic ratings
+    /// included, and the notes whose rating request is still out.
+    /// Keyed for the same reason: one note's in-flight rating must
+    /// neither disable another note on a reused row nor let its
+    /// completion replace that note's copy.
+    var communityNotesByID: [String: CommunityNote] = [:]
+    var communityNoteRatingsInFlight: Set<String> = []
+    /// Per attachment, never one count for the card: a slide-only
+    /// card can hold several pictures, and retrying one must not
+    /// reload the others.
+    var photoRetryIDs: [String: Int] = [:]
+
+    func translation(for key: String) -> Translation {
+        translationsByKey[key] ?? Translation(key: key)
+    }
+
+    func photoRetryID(for attachmentID: String) -> Int {
+        photoRetryIDs[attachmentID] ?? 0
+    }
+
+    func showsTranslation(for postID: String) -> Bool { showsTranslationByPost[postID] ?? false }
+    func bodyExpanded(for postID: String) -> Bool { bodyExpandedByPost[postID] ?? false }
+    func spoilerRevealed(for postID: String) -> Bool { spoilerRevealedByPost[postID] ?? false }
+}
+
+private struct PostCardSwipeStateKey: EnvironmentKey {
+    static let defaultValue: PostCardSwipeState? = nil
+}
+
+extension EnvironmentValues {
+    /// The hoisted state of the swipe-enabled card below, or nil
+    /// where no swipe modifier stands above the card.
+    var modulaPostCardSwipeState: PostCardSwipeState? {
+        get { self[PostCardSwipeStateKey.self] }
+        set { self[PostCardSwipeStateKey.self] = newValue }
+    }
+}
+
 extension View {
     /// Marks this subtree as presenting a reaction/emoji picker (or its long-press menu).
     func postReactionPickerPresented(_ presented: Bool) -> some View {

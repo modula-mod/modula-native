@@ -1230,22 +1230,36 @@ struct PostMenuButton<Label: View>: View {
     /// Speed: a plain reference box, not @State. Writing @State here on every scroll frame
     /// re-rendered every visible row's menu button while scrolling.
     @State private var frameBox = ModulaFrameBox()
+    @Environment(\.modulaPostSwipeRasterising) private var rasterising
 
     var body: some View {
-        let request = makeRequest(CGRect(x: 0, y: 0, width: 44, height: 44))
-        PostOptionsMenuButton(
-            post: request.post,
-            ownership: request.ownership,
-            capabilities: app.postActions.capabilities,
-            canTranslate: request.hooks.onTranslate != nil,
-            onSelect: { id in
-                // Anchor from the latest frame at selection time.
-                let anchor = frameBox.frame == .zero ? CGRect(x: 0, y: 0, width: 44, height: 44) : frameBox.frame
-                PostMenuExecutor.run(id, request: makeRequest(anchor), app: app)
-            },
-            label: label
-        )
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frameBox.frame = $0 }
+        if rasterising {
+            // The swipe's layer effect is capturing this card, and a
+            // native Menu cannot draw into a filtered layer -- Apple
+            // placeholders it yellow. The label itself is SwiftUI, so
+            // the same ellipsis in the same frame rides the warp, and
+            // the live Menu returns with the spring's completion. Not
+            // a control for these few hundred milliseconds, so
+            // VoiceOver is not offered one; the card's own actions
+            // stay where they were.
+            label()
+                .accessibilityHidden(true)
+        } else {
+            let request = makeRequest(CGRect(x: 0, y: 0, width: 44, height: 44))
+            PostOptionsMenuButton(
+                post: request.post,
+                ownership: request.ownership,
+                capabilities: app.postActions.capabilities,
+                canTranslate: request.hooks.onTranslate != nil,
+                onSelect: { id in
+                    // Anchor from the latest frame at selection time.
+                    let anchor = frameBox.frame == .zero ? CGRect(x: 0, y: 0, width: 44, height: 44) : frameBox.frame
+                    PostMenuExecutor.run(id, request: makeRequest(anchor), app: app)
+                },
+                label: label
+            )
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frameBox.frame = $0 }
+        }
     }
 }
 

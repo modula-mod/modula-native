@@ -1,4 +1,5 @@
 import StoreKit
+import UIKit
 import StoreKitTest
 import XCTest
 @testable import Modula
@@ -193,6 +194,14 @@ final class PremiumTests: XCTestCase {
         XCTAssertEqual(Set(marks.map(\.rawValue)).count, 4)
         XCTAssertFalse(PremiumBadgeAsset.tierMarks.contains(.memberMark))
         XCTAssertTrue(PremiumBadgeAsset.gallery.contains(.memberMark))
+        // Every gallery mark must be art this bundle can draw; a
+        // dropped asset (the nameplate was the audit's latent case)
+        // leaves the gallery instead of a blank tile.
+        for asset in PremiumBadgeAsset.gallery {
+            XCTAssertNotNil(UIImage(named: asset.rawValue), asset.rawValue)
+        }
+        XCTAssertEqual(PremiumBadgeAsset.gallery.contains(.nameplate),
+                       UIImage(named: PremiumBadgeAsset.nameplate.rawValue) != nil)
         XCTAssertEqual(
             RouteParser.parse("/settings/premium/badge"),
             .settings(.premium(.badge))

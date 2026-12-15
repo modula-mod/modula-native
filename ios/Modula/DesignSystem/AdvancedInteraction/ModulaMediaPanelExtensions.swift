@@ -415,7 +415,7 @@ final class PanelExtensionFeedStore {
             surface = .chat
         }
         let declaredImage = manifest["systemImage"]?.string ?? ""
-        let systemImage = UIImage(systemName: declaredImage) != nil ? declaredImage : "puzzlepiece.extension"
+        let systemImage = ModulaSystemSymbol.validated(declaredImage, fallback: "puzzlepiece.extension")
         var seen: Set<String> = []
         let items = (manifest["items"]?.array ?? []).prefix(200).compactMap(PanelExtensionItem.init(json:)).filter { item in
             let allowed = item.kind == .text ? capabilities.contains("composer.insertText")

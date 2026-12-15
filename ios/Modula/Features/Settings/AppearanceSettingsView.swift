@@ -490,7 +490,7 @@ struct AppearanceSettingsView: View {
                     SettingsDivider()
                     AppearanceMenuRow(title: "Icon Style", symbol: "circle.grid.cross", selection: $store.iconStyle, options: AppearanceStore.IconStyle.allCases, label: display).settingsAnchor("appearance.iconStyle")
                     SettingsDivider()
-                    AppearanceMenuRow(title: "Interface Shape", symbol: "rectangle.roundedtop", selection: $store.interfaceShape, options: AppearanceStore.InterfaceShape.allCases, label: display).settingsAnchor("appearance.interfaceShape")
+                    AppearanceMenuRow(title: "Interface Shape", symbol: ModulaSystemSymbol.validated("rectangle.roundedtop", fallback: "rectangle"), selection: $store.interfaceShape, options: AppearanceStore.InterfaceShape.allCases, label: display).settingsAnchor("appearance.interfaceShape")
                 }
             }
         }

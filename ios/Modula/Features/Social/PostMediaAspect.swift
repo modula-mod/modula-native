@@ -450,7 +450,19 @@ struct PostMediaAspectImage: View {
     var fillsFrame = false
     var cornerRadius: CGFloat = 16
     @Environment(\.displayScale) private var displayScale
-    @State private var retryID = 0
+    @State private var localRetryID = 0
+    /// Hoisted above the swipe's conditional where one stands
+    /// there, keyed by this attachment, so remounting the card for
+    /// the liquid metal does not forget a retry (see
+    /// `PostCardSwipeState`).
+    @Environment(\.modulaPostCardSwipeState) private var swipeState
+    private var retryID: Int {
+        get { swipeState?.photoRetryID(for: attachment.id) ?? localRetryID }
+        nonmutating set {
+            if let swipeState { swipeState.photoRetryIDs[attachment.id] = newValue }
+            else { localRetryID = newValue }
+        }
+    }
 
     var body: some View {
         let request = PostMediaAspectPolicy.imageRequest(
@@ -474,7 +486,7 @@ struct PostMediaAspectImage: View {
                         Label("Couldn’t load photo", systemImage: "photo.badge.exclamationmark")
                             .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                             .lineLimit(2).multilineTextAlignment(.center)
-                        Button("Retry", systemImage: "arrow.clockwise") { retryID += 1 }
+                        Button("Retry", systemImage: "arrow.clockwise") { retryID = retryID + 1 }
                             .font(.caption.weight(.semibold))
                             .buttonStyle(.modulaSecondary)
                     }

@@ -401,8 +401,6 @@ struct ShellSidebarView: View {
     /// Scales with Dynamic Type; 50 pt at the default size, the panels' row
     /// height (PanelNavRow) — the old 40 pt card rows were cramped targets.
     @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = 50
-    @ScaledMetric(relativeTo: .title) private var wordmarkScaled: CGFloat = 26
-    private var wordmarkHeight: CGFloat { min(wordmarkScaled, 34) }
 
     private let rowInset = ModulaSpacing.sm
     private static let recentLimit = 6
@@ -503,13 +501,9 @@ struct ShellSidebarView: View {
     private var header: some View {
         HStack(alignment: .center, spacing: ModulaSpacing.xs) {
             VStack(alignment: .leading, spacing: 1) {
-                // Same brand wordmark asset as the Home top bar (follows the wordmark setting).
-                Group {
-                    switch app.appearance.brandWordmark {
-                    case .modula: ModulaWordmark(height: wordmarkHeight)
-                    case .moliboos: MoliboosWordmark(height: wordmarkHeight)
-                    }
-                }
+                // The one shell wordmark, at Home's exact size too
+                // (Andrei, 2026-12-15); follows the wordmark setting.
+                ModulaShellWordmark(brand: app.appearance.brandWordmark)
                 .frame(maxWidth: max(width - 176, 80), alignment: .leading)
                 .padding(.vertical, ModulaSpacing.xxs)
                 .accessibilityAddTraits(.isHeader)
