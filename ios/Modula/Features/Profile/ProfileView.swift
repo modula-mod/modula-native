@@ -30,6 +30,7 @@ struct ProfileView: View {
     @State private var mediaAction: ProfileMediaWorkspaceAction?
     @State private var showsShareSheet = false
     @State private var showsModulaCode = false
+    @State private var showsIdentityAbout = false
     @State private var showsProfiles = false
     @State private var showsIdentities = false
     /// The owned identity whose real management detail is up, if any.
@@ -336,6 +337,11 @@ struct ProfileView: View {
                 }
             }
             .modulaSheetStyle()
+            }
+        }
+        .sheet(isPresented: $showsIdentityAbout) {
+            if let profile {
+                IdentityAboutView(handle: profile.handle)
             }
         }
         .sheet(isPresented: $showsProfiles) {
@@ -3018,6 +3024,9 @@ struct ProfileView: View {
         case "drafts":
             app.navigation.open(.drafts(.root))
             HapticEngine.shared.play(.navigation)
+        case "about-identity":
+            showsIdentityAbout = true
+            HapticEngine.shared.play(.navigation)
         case "modula-code":
             showsModulaCode = true
         case "preview-visitor":
@@ -3374,8 +3383,8 @@ struct ProfileMoreMenuLayout {
         row = rowIDs.compactMap { id in actions.first { $0.id == id } }
         let rest = actions.filter { !rowIDs.contains($0.id) && $0.id != "edit" && !(isOwn && $0.id == "modula-code") }
         let groups: [[String]] = isOwn
-            ? [["drafts"], ["preview-visitor", "settings"]]
-            : [["block", "report"]]
+            ? [["about-identity"], ["drafts"], ["preview-visitor", "settings"]]
+            : [["about-identity"], ["block", "report"]]
         var sections = groups.map { ids in rest.filter { ids.contains($0.id) } }
         let grouped = Set(groups.flatMap { $0 })
         let leftovers = rest.filter { !grouped.contains($0.id) }

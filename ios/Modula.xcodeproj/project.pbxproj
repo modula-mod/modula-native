@@ -628,6 +628,9 @@
 		E2010000000000000000000B /* FeedBuilderModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1010000000000000000000B /* FeedBuilderModels.swift */; };
 		E2010000000000000000000C /* FeedBuilderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1010000000000000000000C /* FeedBuilderView.swift */; };
 		E20100000000000000000009 /* SearchScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000009 /* SearchScreen.swift */; };
+		406408121500000000000013 /* SavedSearchAboutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 406408121500000000000003 /* SavedSearchAboutTests.swift */; };
+		406408121500000000000012 /* IdentityAboutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 406408121500000000000002 /* IdentityAboutView.swift */; };
+		406408121500000000000011 /* AdvancedSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 406408121500000000000001 /* AdvancedSearch.swift */; };
 		ABE01A33FFC56C72880E08C9 /* SearchResultGroups.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6B37441ABE01A33FFC56C72 /* SearchResultGroups.swift */; };
 		E2010000000000000000000A /* DiscoverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1010000000000000000000A /* DiscoverTests.swift */; };
 		96165E80D0B8B14AC169E06B /* FeedsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84F9C588C6426638EC06E1C7 /* FeedsTests.swift */; };
@@ -1581,6 +1584,9 @@
 		E1010000000000000000000B /* FeedBuilderModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedBuilderModels.swift; path = Features/Feeds/FeedBuilderModels.swift; sourceTree = "<group>"; };
 		E1010000000000000000000C /* FeedBuilderView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedBuilderView.swift; path = Features/Feeds/FeedBuilderView.swift; sourceTree = "<group>"; };
 		E10100000000000000000009 /* SearchScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SearchScreen.swift; path = Features/Search/SearchScreen.swift; sourceTree = "<group>"; };
+		406408121500000000000003 /* SavedSearchAboutTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SavedSearchAboutTests.swift; path = SavedSearchAboutTests.swift; sourceTree = "<group>"; };
+		406408121500000000000002 /* IdentityAboutView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = IdentityAboutView.swift; path = Features/Profile/IdentityAboutView.swift; sourceTree = "<group>"; };
+		406408121500000000000001 /* AdvancedSearch.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = AdvancedSearch.swift; path = Features/Search/AdvancedSearch.swift; sourceTree = "<group>"; };
 		B6B37441ABE01A33FFC56C72 /* SearchResultGroups.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SearchResultGroups.swift; path = Features/Search/SearchResultGroups.swift; sourceTree = "<group>"; };
 		E1010000000000000000000A /* DiscoverTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DiscoverTests.swift; sourceTree = "<group>"; };
 		84F9C588C6426638EC06E1C7 /* FeedsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FeedsTests.swift; sourceTree = "<group>"; };
@@ -2184,6 +2190,7 @@
 				61D2937B9B9CC1B7AFB8EA18 /* ActivityAuthTests.swift */,
 				2C93B691F063193F45B27F87 /* Round27Tests.swift */,
 				E1010000000000000000000A /* DiscoverTests.swift */,
+				406408121500000000000003 /* SavedSearchAboutTests.swift */,
 				84F9C588C6426638EC06E1C7 /* FeedsTests.swift */,
 				C352287D9604A85DA290D06B /* StarterPackTests.swift */,
 				3F9853B8A57C4817BF20B014 /* ChannelsTests.swift */,
@@ -2949,6 +2956,8 @@
 				E1010000000000000000000B /* FeedBuilderModels.swift */,
 				E1010000000000000000000C /* FeedBuilderView.swift */,
 				E10100000000000000000009 /* SearchScreen.swift */,
+				406408121500000000000002 /* IdentityAboutView.swift */,
+				406408121500000000000001 /* AdvancedSearch.swift */,
 				B6B37441ABE01A33FFC56C72 /* SearchResultGroups.swift */,
 				3907C2A83DF1A9C8AE1CAC40 /* IntelligenceAvailability.swift */,
 				64E0C1CE1DD2D90E75B3DF62 /* IntelligenceCapability.swift */,
@@ -3520,6 +3529,7 @@
 				FF6331D9D3CC375EF0B825BF /* ActivityAuthTests.swift in Sources */,
 				F063193F45B27F8759AEDB07 /* Round27Tests.swift in Sources */,
 				E2010000000000000000000A /* DiscoverTests.swift in Sources */,
+				406408121500000000000013 /* SavedSearchAboutTests.swift in Sources */,
 				96165E80D0B8B14AC169E06B /* FeedsTests.swift in Sources */,
 				C8094A1BC8EFB7A23595ED5D /* StarterPackTests.swift in Sources */,
 				0D9C63FB02FC4F6FBEDA54EB /* ChannelsTests.swift in Sources */,
@@ -4178,6 +4188,8 @@
 				E2010000000000000000000B /* FeedBuilderModels.swift in Sources */,
 				E2010000000000000000000C /* FeedBuilderView.swift in Sources */,
 				E20100000000000000000009 /* SearchScreen.swift in Sources */,
+				406408121500000000000012 /* IdentityAboutView.swift in Sources */,
+				406408121500000000000011 /* AdvancedSearch.swift in Sources */,
 				ABE01A33FFC56C72880E08C9 /* SearchResultGroups.swift in Sources */,
 				D50100000000000000000001 /* PrivateFileStore.swift in Sources */,
 				AC1000000000000000000002 /* AccountScopedDefaultsPurge.swift in Sources */,
