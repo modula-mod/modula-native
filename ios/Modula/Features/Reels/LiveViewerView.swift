@@ -31,6 +31,77 @@ struct LiveTheatreLayout: Equatable, Sendable {
     mutating func showEverything() { self = LiveTheatreLayout() }
 }
 
+
+/// Find 435: the honest shape of joining a live. Every phase is set by
+/// the real join path (server token, then the room connection, then the
+/// host's video track arriving) — there is no invented percentage and
+/// no stage the app cannot actually observe.
+enum LiveJoinPhase: Equatable, Sendable {
+    case notStarted, requestingAccess, connecting, joined, failedAccess, failedConnection
+}
+
+struct LiveWaitingRoomState: Equatable, Sendable {
+    enum StepState: Equatable, Sendable { case done, current, pending, failed }
+    struct Step: Equatable, Sendable, Identifiable {
+        var id: String { title }
+        let title: String
+        let state: StepState
+    }
+
+    let headline: String
+    let detail: String
+    let steps: [Step]
+    let canRetry: Bool
+
+    /// `roomFailed` is the room engine reporting a lost or refused
+    /// connection, so it outranks a stale `joined` rather than leaving
+    /// a calm room over a dead socket. It outranks nothing else: on a
+    /// retry the engine stays failed until the new connection starts,
+    /// and that old failure must not relabel the fresh token request
+    /// (or its own access failure) as a connection failure with
+    /// access already done.
+    static func make(phase: LiveJoinPhase, roomFailed: Bool, hostName: String) -> LiveWaitingRoomState {
+        let effective: LiveJoinPhase = roomFailed && phase == .joined ? .failedConnection : phase
+        switch effective {
+        case .notStarted, .requestingAccess:
+            return LiveWaitingRoomState(
+                headline: "Asking to join",
+                detail: "Modula is requesting access to \(hostName)'s live. Nothing is playing yet.",
+                steps: [Step(title: "Access", state: .current),
+                        Step(title: "Connection", state: .pending),
+                        Step(title: "Video", state: .pending)],
+                canRetry: false)
+        case .connecting:
+            return LiveWaitingRoomState(
+                headline: "Connecting",
+                detail: "Access granted. Joining the room now.",
+                steps: [Step(title: "Access", state: .done),
+                        Step(title: "Connection", state: .current),
+                        Step(title: "Video", state: .pending)],
+                canRetry: false)
+        case .joined:
+            return LiveWaitingRoomState(
+                headline: "You are in",
+                detail: "Connected to the room, but \(hostName)'s video has not arrived yet. Their camera may be off, or the connection may still be settling.",
+                steps: [Step(title: "Access", state: .done),
+                        Step(title: "Connection", state: .done),
+                        Step(title: "Video", state: .current)],
+                canRetry: false)
+        case .failedAccess, .failedConnection:
+            let accessFailed = effective == .failedAccess
+            return LiveWaitingRoomState(
+                headline: "This live did not connect",
+                detail: accessFailed
+                    ? "Access to the live was not granted, so there is no video to show. You can try again or leave."
+                    : "The room connection did not finish, or was lost, so there is no video to show. You can try again or leave.",
+                steps: [Step(title: "Access", state: accessFailed ? .failed : .done),
+                        Step(title: "Connection", state: accessFailed ? .pending : .failed),
+                        Step(title: "Video", state: .pending)],
+                canRetry: true)
+        }
+    }
+}
+
 struct LiveViewerView: View {
     let stream: LiveStream
     let client: GreenfieldClient
@@ -46,6 +117,10 @@ struct LiveViewerView: View {
     @State private var hearts: [FloatingHeart] = []
     @State private var chat = LiveChatSendState()
     @State private var viewerCount: Int?
+    /// Find 435: the join phase the waiting room reports, set only by
+    /// `join()` as each real step finishes.
+    @State private var joinPhase: LiveJoinPhase = .notStarted
+    @State private var waitingSince: Date?
     @State private var isFollowing: Bool?
     @State private var errorMessage: String?
     @State private var showReport = false
@@ -120,13 +195,25 @@ struct LiveViewerView: View {
                 SwiftUIVideoView(track)
                     .ignoresSafeArea()
             } else {
-                Color.black.ignoresSafeArea()
-                ProgressView("Joining live…")
-                    .tint(.white)
-                    .foregroundStyle(.white)
+                LiveWaitingRoomView(
+                    stream: currentStream,
+                    state: LiveWaitingRoomState.make(
+                        phase: joinPhase,
+                        roomFailed: { if case .failed = engine.state { return true }; return false }(),
+                        hostName: currentStream.host.displayName ?? currentStream.host.handle),
+                    viewerCount: viewerCount,
+                    remoteParticipantCount: engine.remoteParticipantCount,
+                    isConnected: engine.state == .connected,
+                    waitingSince: waitingSince,
+                    onRetry: { Task { await join() } },
+                    onLeave: onClose)
             }
-            LinearGradient(colors: [.black.opacity(0.55), .clear, .clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea().allowsHitTesting(false)
+            // The scrim exists to keep chrome legible over video; over
+            // the waiting room it would only dim its own controls.
+            if engine.remoteVideoTrack != nil {
+                LinearGradient(colors: [.black.opacity(0.55), .clear, .clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea().allowsHitTesting(false)
+            }
 
             VStack(spacing: 0) {
                 // Find 376: each layer hides on its own. A hidden layer
@@ -150,7 +237,15 @@ struct LiveViewerView: View {
                         .background(.red.opacity(0.7), in: Capsule())
                 }
                 Spacer()
-                if theatre.showsSocialPanel {
+                // With no remote video the waiting room owns the screen:
+                // comments, reactions and the chat field are not drawn
+                // over it, so Try again and Leave can never sit obscured
+                // or unreachable beneath them, at any Dynamic Type. Chat
+                // keeps polling underneath and the panel returns with
+                // the video, in whatever state theatre mode left it.
+                if engine.remoteVideoTrack == nil {
+                    EmptyView()
+                } else if theatre.showsSocialPanel {
                     HStack(alignment: .bottom) {
                         commentsList
                         Spacer(minLength: 12)
@@ -419,11 +514,23 @@ struct LiveViewerView: View {
     // MARK: - Actions
 
     private func join() async {
+        // One join at a time: a retry tap during a join already running
+        // must not mint a second token or race the room connection.
+        guard joinPhase != .requestingAccess, joinPhase != .connecting else { return }
+        errorMessage = nil
+        waitingSince = Date()
+        joinPhase = .requestingAccess
         do {
             let token = try await repository.token(id: currentStream.id, role: "subscriber")
+            joinPhase = .connecting
             try await engine.connect(url: token.url, token: token.token, publish: false)
+            joinPhase = .joined
             viewerCount = try await repository.heartbeat(id: currentStream.id)
         } catch {
+            // A heartbeat failure after connecting is presence going
+            // stale, not a failed join: the room is real either way.
+            if joinPhase == .joined { return }
+            joinPhase = joinPhase == .connecting ? .failedConnection : .failedAccess
             errorMessage = (error as? LiveError)?.userFacingMessage
                 ?? "Couldn't join this live. Try again."
         }
@@ -686,5 +793,160 @@ struct LiveChatInputBar: View {
         .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("live.comment.failed")
+    }
+}
+
+/// Find 435: an ambient waiting room in place of a bare spinner, built
+/// only from signals this screen really holds — the join phase, the
+/// room's own participant count, the heartbeat viewer count when the
+/// server has reported one, and how long the wait has actually lasted.
+/// A count the server has not reported is said to be unreported, never
+/// shown as zero people watching.
+struct LiveWaitingRoomView: View {
+    let stream: LiveStream
+    let state: LiveWaitingRoomState
+    let viewerCount: Int?
+    let remoteParticipantCount: Int
+    let isConnected: Bool
+    let waitingSince: Date?
+    var onRetry: () -> Void
+    var onLeave: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var hostName: String { stream.host.displayName ?? stream.host.handle }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            // A still, soft field under Reduce Motion; the slow drift is
+            // decoration only and carries no information.
+            TimelineView(.animation(minimumInterval: 1.0 / 12.0, paused: reduceMotion)) { context in
+                let t = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate
+                Circle()
+                    .fill(RadialGradient(colors: [Color.indigo.opacity(0.55), Color.teal.opacity(0.18), .clear],
+                                         center: .center, startRadius: 10, endRadius: 240))
+                    .frame(width: 480, height: 480)
+                    .offset(x: reduceMotion ? 0 : sin(t / 7) * 26,
+                            y: reduceMotion ? -40 : -40 + cos(t / 9) * 18)
+                    .blur(radius: 30)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+
+            ScrollView {
+                VStack(spacing: ModulaSpacing.md) {
+                    Spacer(minLength: 46)
+                    VStack(spacing: ModulaSpacing.xs) {
+                        Text(stream.displayTitle)
+                            .font(.title3.weight(.semibold)).foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+                        Text(stream.host.handle.isEmpty ? hostName : "\(hostName) · @\(stream.host.handle)")
+                            .font(.subheadline).foregroundStyle(.white.opacity(0.75))
+                        if let startedAt = stream.startedAt {
+                            Text("Live since \(startedAt.formatted(date: .omitted, time: .shortened))")
+                                .font(.caption).foregroundStyle(.white.opacity(0.6))
+                        }
+                    }
+                    VStack(spacing: ModulaSpacing.xs) {
+                        Text(state.headline).font(.headline).foregroundStyle(.white)
+                        Text(state.detail)
+                            .font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                            .multilineTextAlignment(.center)
+                    }
+                    .accessibilityElement(children: .combine)
+                    // Outside the combined element: a per-second text
+                    // inside it would keep re-announcing the whole room.
+                    if let waitingSince, !state.canRetry {
+                        TimelineView(.periodic(from: waitingSince, by: 1)) { context in
+                            let seconds = max(0, Int(context.date.timeIntervalSince(waitingSince)))
+                            Text(seconds < 5 ? "Just started" : "Waiting \(seconds) seconds")
+                                .font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.6))
+                        }
+                    }
+
+                    HStack(spacing: ModulaSpacing.sm) {
+                        ForEach(state.steps) { step in
+                            VStack(spacing: 5) {
+                                Image(systemName: symbol(step.state))
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(colour(step.state))
+                                Text(step.title).font(.caption2.weight(.medium))
+                                    .foregroundStyle(.white.opacity(0.8))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("\(step.title): \(spoken(step.state))")
+                        }
+                    }
+                    .padding(ModulaSpacing.sm)
+                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                        Label(presenceLine, systemImage: "person.2")
+                        Label(viewerLine, systemImage: "eye")
+                    }
+                    .font(.subheadline).foregroundStyle(.white.opacity(0.85))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(ModulaSpacing.sm)
+                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+
+                    if state.canRetry {
+                        Button("Try again", action: onRetry)
+                            .buttonStyle(.modulaPrimary)
+                            .frame(minHeight: ModulaLayout.minimumTouch)
+                            .accessibilityIdentifier("live.waiting.retry")
+                    }
+                    Button("Leave", role: .cancel, action: onLeave)
+                        .buttonStyle(.bordered)
+                        .tint(.white)
+                        .frame(minHeight: ModulaLayout.minimumTouch)
+                        .accessibilityIdentifier("live.waiting.leave")
+                    Spacer(minLength: 40)
+                }
+                .padding(.horizontal, ModulaSpacing.md)
+            }
+        }
+        .accessibilityIdentifier("live.waiting")
+    }
+
+    private var presenceLine: String {
+        guard isConnected else { return "Room presence is known once you are connected" }
+        switch remoteParticipantCount {
+        case 0: return "No one else is connected to the room yet"
+        case 1: return "1 other person is connected to the room"
+        default: return "\(remoteParticipantCount) other people are connected to the room"
+        }
+    }
+
+    private var viewerLine: String {
+        guard let viewerCount else { return "Viewer count not reported yet" }
+        return viewerCount == 1 ? "About 1 watching" : "About \(viewerCount) watching"
+    }
+
+    private func symbol(_ state: LiveWaitingRoomState.StepState) -> String {
+        switch state {
+        case .done: "checkmark.circle.fill"
+        case .current: "circle.dotted"
+        case .pending: "circle"
+        case .failed: "exclamationmark.circle.fill"
+        }
+    }
+
+    private func colour(_ state: LiveWaitingRoomState.StepState) -> Color {
+        switch state {
+        case .done: .teal
+        case .current: .white
+        case .pending: .white.opacity(0.35)
+        case .failed: .red
+        }
+    }
+
+    private func spoken(_ state: LiveWaitingRoomState.StepState) -> String {
+        switch state {
+        case .done: "done"
+        case .current: "in progress"
+        case .pending: "not yet"
+        case .failed: "failed"
+        }
     }
 }
