@@ -1646,7 +1646,7 @@ struct BoardWidgetView: View {
             case .stopwatch: BoardStopwatchFace(size: size, widgetID: widget.id)
             case .callsFavourites: BoardFavouritesFace(size: size)
             case .connectNumber: BoardGatedFace(kind: shownKind, size: size)
-            case .focus: BoardFocusFace(size: size, widgetID: widget.id, minutes: Int(widget.setting("minutes", "25")) ?? 25)
+            case .focus: BoardFocusFace(size: size, widgetID: widget.id, minutes: BoardFocusLength.minutes(stored: widget.setting("minutes", "25")))
             case .decide: BoardDecideFace(size: size, mode: widget.setting("mode", "coin"))
             case .quote: BoardQuoteFace(size: size)
             case .breathe: BoardBreatheFace(size: size)
@@ -4018,9 +4018,16 @@ struct BoardWidgetSettingsSheet: View {
                                        selection: binding(widget, "goal", "30"), accessibilityLabel: "Daily goal", identifier: { "board.activity.goal.\($0)" })
             }
         case .focus:
-            group("Focus length") {
-                ModulaSegmentedControl(segments: ["10", "25", "45", "60"].map { .init(id: $0, title: "\($0) min") },
-                                       selection: binding(widget, "minutes", "25"), accessibilityLabel: "Focus length", identifier: { "board.focus.\($0)" })
+            group("Focus length", footer: "Drag the wheel sideways for any length from 1 to 120 minutes. Every five minutes is marked on the wheel, and the presets stay one tap away.") {
+                BoardFocusLengthWheel(minutes: Binding(
+                    get: { BoardFocusLength.minutes(stored: widget.setting("minutes", "25")) },
+                    set: { set(widget, "minutes", String(BoardFocusLength.clamped($0))) }))
+                // The presets this editor has always offered. A length
+                // chosen on the wheel that is not one of them simply
+                // leaves the row unselected; tapping one still lands
+                // on it exactly.
+                ModulaSegmentedControl(segments: BoardFocusLength.presets.map { .init(id: String($0), title: "\($0) min") },
+                                       selection: binding(widget, "minutes", "25"), accessibilityLabel: "Focus length presets", identifier: { "board.focus.\($0)" })
             }
         case .water:
             group("Daily goal") {
@@ -4520,6 +4527,269 @@ enum BoardTint: String, CaseIterable, Identifiable {
     @ViewBuilder var fill: some View {
         if self != .glass {
             LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing).opacity(0.62)
+        }
+    }
+}
+
+// MARK: - Focus length wheel (find 465)
+
+/// Find 465 — a tactile wheel for a precise value, only where Modula has
+/// a real bounded value that benefits from one. That is the Board Focus
+/// timer today: its length was four presets and nothing between, while
+/// the widget itself has always rendered any minute count. There is no
+/// media trim to put a wheel on and no camera value genuinely exposed,
+/// so neither gets a decorative one.
+///
+/// The numbers, kept pure so the feel is unit-tested without a finger:
+/// one to 120 minutes (far inside the Live Activity's eight-hour bound),
+/// the four presets the editor has always offered, and detents at
+/// meaningful units rather than every pixel — a light tick per minute
+/// crossed, a firmer one when a five-minute mark or either end is
+/// reached, and silence when the value has not changed.
+enum BoardFocusLength {
+    static let range = 1...120
+    static let presets = [10, 25, 45, 60]
+    /// Wheel travel per minute. The ticks are drawn at this spacing too,
+    /// so the drum never slips under the finger: what moves is what the
+    /// finger moved.
+    static let pointsPerMinute: CGFloat = 10
+
+    static func clamped(_ minutes: Int) -> Int {
+        min(max(minutes, range.lowerBound), range.upperBound)
+    }
+
+    /// What a stored setting means: an old preset or a wheel length as
+    /// written, an out-of-range number held at the nearest end, and
+    /// anything unparseable as the 25 minutes the widget has always
+    /// defaulted to — never a crash or a 999-minute timer.
+    static func minutes(stored: String) -> Int { clamped(Int(stored) ?? 25) }
+
+    /// Where the drum sits mid-drag, fraction and all. Dragging it left
+    /// brings the longer lengths in from the right, as a real drum does,
+    /// and it stops at both ends instead of stretching past them.
+    static func continuous(start: Int, translation: CGFloat) -> Double {
+        min(max(Double(start) - Double(translation / pointsPerMinute), Double(range.lowerBound)),
+            Double(range.upperBound))
+    }
+
+    static func minutes(start: Int, translation: CGFloat) -> Int {
+        clamped(Int(continuous(start: start, translation: translation).rounded()))
+    }
+
+    enum Detent: Equatable { case minute, landmark }
+
+    /// The tick a change earns, if any. A fast drag that jumps over a
+    /// five-minute mark still feels it; leaving a mark does not repeat
+    /// it, and pushing against an end the wheel is already at is silent
+    /// because nothing changed.
+    static func detent(from: Int, to: Int) -> Detent? {
+        guard from != to else { return nil }
+        if to == range.lowerBound || to == range.upperBound { return .landmark }
+        let crossed = (min(from, to)...max(from, to)).contains { $0 != from && $0 % 5 == 0 }
+        return crossed ? .landmark : .minute
+    }
+
+    /// The wheel takes sideways drags only. A drag that starts mostly
+    /// vertical is the person reaching for the sheet's scroll, so it is
+    /// latched out for that touch rather than changing the length on the
+    /// way past.
+    static func acceptsDrag(translation: CGSize) -> Bool {
+        abs(translation.width) >= abs(translation.height)
+    }
+
+    /// Only the ticks the drum can actually show, so a drag redraws a
+    /// window of the wheel rather than all 120 minutes of it.
+    static func visibleMinutes(around continuous: Double, width: CGFloat) -> ClosedRange<Int> {
+        let half = Int((width / pointsPerMinute / 2).rounded(.up)) + 1
+        let centre = Int(continuous.rounded())
+        return clamped(centre - half)...clamped(centre + half)
+    }
+
+    static func label(_ minutes: Int) -> String {
+        minutes == 1 ? "1 minute" : "\(minutes) minutes"
+    }
+}
+
+/// The Focus length as a drum you can feel: the exact length in text,
+/// a stepper beside it, and the wheel underneath — never the only route
+/// to a value. Detents go through `HapticEngine`, so Settings haptics
+/// Off silences the wheel with everything else; the drum is never clear
+/// glass, and under Reduce Transparency (the system's or Modula's own)
+/// the shared glass kit draws it solid and the ticks keep full strength
+/// to the edges instead of fading. VoiceOver gets an adjustable control
+/// whose value is the exact length, one minute per swipe.
+struct BoardFocusLengthWheel: View {
+    @Binding var minutes: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @Environment(\.modulaContrastTransparency) private var inAppContrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// The length under the finger. A drag writes to the widget once,
+    /// when the finger lifts — not on every minute crossed, which would
+    /// re-render the sheet's live preview and update a running timer's
+    /// Live Activity dozens of times for one choice.
+    @State private var draft: Int?
+    @State private var dragStart: Int?
+    @State private var dragTranslation: CGFloat = 0
+    @State private var dragRejected = false
+
+    private var displayed: Int { draft ?? minutes }
+    private var solid: Bool { systemReduceTransparency || inAppContrast == .reduceTransparency }
+    private var continuous: Double {
+        dragStart.map { BoardFocusLength.continuous(start: $0, translation: dragTranslation) }
+            ?? Double(displayed)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // Beside each other at ordinary sizes; stacked at
+            // accessibility sizes, where the exact length needs the
+            // whole line rather than wrapping around the stepper.
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    exactText
+                    stepper
+                }
+            } else {
+                HStack(spacing: 12) {
+                    exactText
+                    Spacer(minLength: 8)
+                    stepper
+                }
+            }
+            wheel
+        }
+    }
+
+    private var exactText: some View {
+        Text(BoardFocusLength.label(displayed))
+            .font(.title2.weight(.bold))
+            .monospacedDigit()
+            .contentTransition(reduceMotion ? .opacity : .numericText(value: Double(displayed)))
+            .accessibilityIdentifier("board.focus.exactLength")
+    }
+
+    private var stepper: some View {
+        Stepper("Focus length", value: Binding(get: { displayed }, set: { commit($0) }),
+                in: BoardFocusLength.range)
+            .labelsHidden()
+            .frame(minHeight: 44)
+            .accessibilityLabel("Focus length")
+            .accessibilityValue(BoardFocusLength.label(displayed))
+            .accessibilityIdentifier("board.focus.stepper")
+    }
+
+    private var wheel: some View {
+        GeometryReader { geo in
+            ZStack {
+                ForEach(BoardFocusLength.visibleMinutes(around: continuous, width: geo.size.width),
+                        id: \.self) { minute in
+                    tick(minute, width: geo.size.width)
+                        .offset(x: CGFloat(Double(minute) - continuous) * BoardFocusLength.pointsPerMinute)
+                }
+                // The fixed mark the drum turns under.
+                Capsule()
+                    .fill(Color.primary)
+                    .frame(width: 3, height: 40)
+                    .offset(y: -9)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .frame(height: 72)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous),
+                     interactive: false, neverClear: true)
+        .contentShape(Rectangle())
+        .gesture(drag)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Focus length wheel")
+        .accessibilityValue(BoardFocusLength.label(displayed))
+        .accessibilityHint("Swipe up or down to change by one minute")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: commit(displayed + 1)
+            case .decrement: commit(displayed - 1)
+            @unknown default: break
+            }
+        }
+        .accessibilityIdentifier("board.focus.wheel")
+    }
+
+    private func tick(_ minute: Int, width: CGFloat) -> some View {
+        let preset = BoardFocusLength.presets.contains(minute)
+        let five = minute % 5 == 0
+        let height: CGFloat = preset ? 30 : five ? 24 : 14
+        // Ticks settle towards the edges, as a drum curving away would —
+        // unless Reduce Transparency asked for full strength throughout.
+        let reach = max(1, Double(width / BoardFocusLength.pointsPerMinute / 2))
+        let fade = solid ? 1 : max(0.25, 1 - abs(Double(minute) - continuous) / reach * 0.75)
+        return ZStack {
+            Capsule()
+                .fill(Color.primary.opacity((five ? 0.75 : 0.4) * fade))
+                .frame(width: five ? 2.5 : 1.5, height: height)
+                .offset(y: -27 + height / 2)
+            if minute % 10 == 0 {
+                Text("\(minute)")
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .opacity(fade)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .offset(y: 20)
+            }
+        }
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 4)
+            .onChanged { value in
+                if dragStart == nil, !dragRejected {
+                    if BoardFocusLength.acceptsDrag(translation: value.translation) {
+                        dragStart = displayed
+                    } else {
+                        dragRejected = true
+                    }
+                }
+                guard let dragStart else { return }
+                dragTranslation = value.translation.width
+                updateDraft(BoardFocusLength.minutes(start: dragStart, translation: dragTranslation))
+            }
+            .onEnded { _ in
+                // One write for the whole drag, then the drum settles on
+                // the minute it was left nearest.
+                if let draft { minutes = draft }
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+                    draft = nil
+                    dragStart = nil
+                    dragTranslation = 0
+                }
+                dragRejected = false
+            }
+    }
+
+    private func updateDraft(_ next: Int) {
+        let next = BoardFocusLength.clamped(next)
+        guard next != displayed else { return }
+        let old = displayed
+        draft = next
+        playDetent(from: old, to: next)
+    }
+
+    private func commit(_ next: Int) {
+        let next = BoardFocusLength.clamped(next)
+        guard next != displayed else { return }
+        let old = displayed
+        minutes = next
+        playDetent(from: old, to: next)
+    }
+
+    private func playDetent(from old: Int, to next: Int) {
+        switch BoardFocusLength.detent(from: old, to: next) {
+        case .minute: HapticEngine.shared.play(.selection)
+        case .landmark: HapticEngine.shared.play(.dragThreshold)
+        case nil: break
         }
     }
 }
