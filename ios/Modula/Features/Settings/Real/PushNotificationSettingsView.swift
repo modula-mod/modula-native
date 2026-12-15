@@ -484,73 +484,115 @@ struct PushNotificationSettingsView: View {
 
 // MARK: - Soft pre-prompt
 
-/// Shown at a value moment (never on launch) before the one-time iOS alert.
+/// Shown only when a real feature needs it (never on launch),
+/// before the system prompt — X find 468. It names what will and
+/// will not happen, shows clearly labelled examples from the
+/// categories Modula really sends, and gives Continue and Not now
+/// the same weight. It does not look like the iOS prompt, pre-tick
+/// a category, or argue with a refusal: Not now is recorded by the
+/// policy and Modula does not ask again until the person returns
+/// to Settings themselves.
 struct PushPrePromptSheet: View {
     @Environment(AppEnvironment.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var appeared = false
-
-    private let reasons: [(String, String, String)] = [
-        ("arrowshape.turn.up.left", "Replies and mentions", "Answer right from the notification."),
-        ("paperplane", "Messages", "Know when a friend writes back."),
-        ("person.badge.plus", "Follow requests", "Accept without opening the app."),
-        ("leaf", "Moliboo care", "A nudge when your Moliboo needs you."),
-    ]
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        VStack(spacing: ModulaSpacing.lg) {
-            Image(systemName: "bell.badge.fill")
-                .font(.system(size: 44, weight: .semibold))
-                .foregroundStyle(.primary)
-                .frame(width: 88, height: 88)
-                .modulaGlass(in: Circle(), interactive: false, tint: nil)
-                .scaleEffect(appeared || reduceMotion ? 1 : 0.85)
-                .accessibilityHidden(true)
-            VStack(spacing: ModulaSpacing.xs) {
-                Text("Stay in the loop")
-                    .font(.title2.weight(.bold))
-                Text("Modula only notifies you about people and things you care about. Choose exactly which in Settings, and set quiet hours.")
+        ScrollView {
+            VStack(alignment: .leading, spacing: ModulaSpacing.lg) {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                    Text("Notifications on this iPhone")
+                        .font(.title2.weight(.bold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Continue and iOS shows its own prompt. Nothing is allowed until you choose there, and you can change your mind in iOS Settings at any time.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                    Text("Examples")
+                        .font(.headline)
+                    Text("The kinds of thing Modula can notify you about. These are examples, not your activity, and choosing here ticks no category — categories and quiet hours live in Settings.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ForEach(PushPrePromptExample.all) { example in
+                        HStack(alignment: .top, spacing: ModulaSpacing.sm) {
+                            Image(systemName: example.symbol)
+                                .foregroundStyle(.primary)
+                                .frame(width: 28)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                                Text("EXAMPLE")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(.secondary)
+                                Text(example.title).font(.body.weight(.semibold))
+                                Text(example.detail)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(ModulaSpacing.md)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(example.accessibilityLabel)
+                        .accessibilityIdentifier("push.prePrompt.example.\(example.id)")
+                    }
+                }
+
+                Text("Not now leaves this iPhone without Modula notifications. Everything is still in the app, and Modula will not ask again on its own — Settings has this whenever you want it.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                choices
             }
-            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                ForEach(reasons, id: \.1) { symbol, title, detail in
-                    HStack(alignment: .top, spacing: ModulaSpacing.sm) {
-                        Image(systemName: symbol)
-                            .foregroundStyle(.primary)
-                            .frame(width: 28)
-                        VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                            Text(title).font(.body.weight(.semibold))
-                            Text(detail).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-            }
-            .padding(ModulaSpacing.md)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous), interactive: false)
-            VStack(spacing: ModulaSpacing.xs) {
-                ModulaButton(title: "Turn On Notifications", symbol: "bell") {
-                    Task { await app.push.requestPermission() }
-                }
-                .accessibilityIdentifier("push.prePrompt.allow")
-                Button("Not Now") { app.push.dismissPrePrompt() }
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .frame(minHeight: ModulaLayout.minimumTouch)
-                    .accessibilityIdentifier("push.prePrompt.notNow")
-            }
+            .padding(.horizontal, ModulaSpacing.lg)
+            .padding(.top, ModulaSpacing.xl)
+            .padding(.bottom, ModulaSpacing.md)
         }
-        .padding(.horizontal, ModulaSpacing.lg)
-        .padding(.top, ModulaSpacing.xl)
-        .padding(.bottom, ModulaSpacing.md)
         .interactiveDismissDisabled(false)
-        .onAppear {
-            withAnimation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.7)) { appeared = true }
-        }
         .accessibilityIdentifier("push.prePrompt")
+    }
+
+    /// The same style, size and weight for both answers, side by
+    /// side until Dynamic Type needs them stacked.
+    @ViewBuilder
+    private var choices: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(spacing: ModulaSpacing.sm) { continueButton; notNowButton }
+        } else {
+            HStack(spacing: ModulaSpacing.sm) { continueButton; notNowButton }
+        }
+    }
+
+    private var continueButton: some View {
+        choice("Continue") { Task { await app.push.requestPermission() } }
+            .accessibilityIdentifier("push.prePrompt.allow")
+    }
+
+    private var notNowButton: some View {
+        choice("Not now") { app.push.dismissPrePrompt() }
+            .accessibilityIdentifier("push.prePrompt.notNow")
+    }
+
+    private func choice(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.primary)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: ModulaLayout.minimumTouch)
+                .contentShape(Rectangle())
+                .overlay {
+                    RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
+                        .strokeBorder(Color.primary.opacity(0.3), lineWidth: 1)
+                }
+        }
+        .buttonStyle(.plain)
     }
 }
 

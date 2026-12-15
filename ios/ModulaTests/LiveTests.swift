@@ -965,3 +965,52 @@ final class LiveSafetyPolicyTests: XCTestCase {
                        "/v1/live/streams/live-1/moderators/a%2Fb")
     }
 }
+/// X find 467: errors beside the field, summary only on submit.
+final class AudioRoomCreateValidationTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func errors(title: String = "Friday room", description: String = "",
+                        schedule: Bool = false, startsAt: Date? = nil) -> [AudioRoomCreateFieldError] {
+        AudioRoomCreateValidation.errors(
+            title: title, description: description, schedule: schedule,
+            startsAt: startsAt ?? now.addingTimeInterval(3600), now: now)
+    }
+
+    func testValidFormHasNoErrors() {
+        XCTAssertTrue(errors().isEmpty)
+        XCTAssertTrue(errors(description: String(repeating: "a", count: AudioRoomLimits.maxDescriptionLength),
+                             schedule: true).isEmpty)
+        XCTAssertTrue(errors(title: String(repeating: "a", count: AudioRoomLimits.maxTitleLength)).isEmpty)
+    }
+
+    func testEmptyAndWhitespaceTitleIsAFieldErrorNotAGreyButton() {
+        for title in ["", "   ", "\n\t"] {
+            XCTAssertEqual(errors(title: title).map(\.code), ["audioRoom.title.required"])
+        }
+    }
+
+    func testOverLongTextIsAnErrorNeverASilentTruncation() {
+        let found = errors(title: String(repeating: "a", count: AudioRoomLimits.maxTitleLength + 1),
+                           description: String(repeating: "b", count: AudioRoomLimits.maxDescriptionLength + 5))
+        XCTAssertEqual(found.map(\.field), [.title, .description], "form order, for the summary")
+        XCTAssertEqual(found.map(\.code), ["audioRoom.title.tooLong", "audioRoom.description.tooLong"])
+        XCTAssertTrue(found[0].message.contains("\(AudioRoomLimits.maxTitleLength)"))
+        XCTAssertTrue(found[0].message.contains("\(AudioRoomLimits.maxTitleLength + 1)"))
+    }
+
+    func testScheduledStartMustStillBeInTheFuture() {
+        XCTAssertEqual(errors(schedule: true, startsAt: now).map(\.code), ["audioRoom.starts.inPast"])
+        XCTAssertEqual(errors(schedule: true, startsAt: now.addingTimeInterval(-60)).map(\.field), [.starts])
+        XCTAssertTrue(errors(schedule: false, startsAt: now.addingTimeInterval(-60)).isEmpty,
+                      "an unscheduled room has no start to correct")
+    }
+
+    func testBlurChecksOneFieldOnly() {
+        // A bad description does not surface while the title is the
+        // field being left.
+        XCTAssertNil(AudioRoomCreateValidation.error(
+            for: .title, title: "Room",
+            description: String(repeating: "b", count: 999),
+            schedule: true, startsAt: now, now: now))
+    }
+}
