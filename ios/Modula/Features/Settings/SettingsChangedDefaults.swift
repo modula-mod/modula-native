@@ -329,6 +329,7 @@ struct SettingsChangedDefaultsSheet: View {
                 .padding(.vertical, 16)
                 .animation(reduceMotion ? nil : .snappy, value: changed)
             }
+            .modulaCentresShortContent(changed.isEmpty && SettingsChangedDefaults.gestureConflicts().isEmpty)
             .settingsFlowPage()
             .modulaSoftScrollEdge()
             .navigationTitle("Changed Settings")

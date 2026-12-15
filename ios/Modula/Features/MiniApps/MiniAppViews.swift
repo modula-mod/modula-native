@@ -50,13 +50,39 @@ struct MiniAppCatalogueView: View {
                     Text(error).foregroundStyle(.secondary)
                 }
             }
+            if let loadError = app.miniApps.catalogueLoadError, !app.miniApps.catalogue.isEmpty {
+                // A failed refresh over real rows says so and keeps them.
+                Section {
+                    catalogueFailure(loadError)
+                }
+            }
             Section("Apps") {
-                if app.miniApps.catalogue.isEmpty && !app.miniApps.isLoading {
+                // Find 773, in the empty branch itself, never an overlay
+                // over the list: loading, failed and empty each say
+                // only what is known, and failed offers the real request
+                // again.
+                switch MiniAppCataloguePresentation.resolve(
+                    isLoading: app.miniApps.isLoading,
+                    hasLoaded: app.miniApps.catalogueLoaded,
+                    loadError: app.miniApps.catalogueLoadError,
+                    isEmpty: app.miniApps.catalogue.isEmpty) {
+                case .loading:
+                    HStack(spacing: ModulaSpacing.sm) {
+                        ProgressView()
+                        Text("Loading Apps…").foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("apps.loading")
+                case .failed(let message):
+                    catalogueFailure(message)
+                case .empty:
                     Text("No Mini Apps have been published yet.")
                         .foregroundStyle(.secondary)
-                }
-                ForEach(app.miniApps.catalogue) { item in
-                    MiniAppRow(item: item, presented: $presented)
+                        .accessibilityIdentifier("apps.empty")
+                case .content:
+                    ForEach(app.miniApps.catalogue) { item in
+                        MiniAppRow(item: item, presented: $presented)
+                    }
                 }
             }
             if !app.miniApps.installs.isEmpty {
@@ -73,6 +99,19 @@ struct MiniAppCatalogueView: View {
         .sheet(item: $presented) { item in
             MiniAppHost(item: item)
         }
+    }
+
+    private func catalogueFailure(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+            Label(message, systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Try again") { Task { await app.miniApps.load() } }
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: ModulaLayout.minimumTouch)
+                .accessibilityIdentifier("apps.retry")
+        }
+        .accessibilityIdentifier("apps.failed")
     }
 }
 

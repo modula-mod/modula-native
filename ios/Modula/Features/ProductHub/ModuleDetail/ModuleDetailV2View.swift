@@ -744,7 +744,10 @@ struct ModuleDetailV2View: View {
                     }
                     .scrollTargetLayout()
                 }
-                .modulaHorizontalRail()
+                // Find 621: edge to edge, first and last screenshot
+                // resting on the content inset; view alignment honours
+                // the same scroll content margins.
+                .modulaEdgeToEdgeRail()
                 .scrollTargetBehavior(.viewAligned)
                 // Find 434: a media rail, so the capped edge cue belongs
                 // here; plain under Reduce Motion, Effects Off or Low

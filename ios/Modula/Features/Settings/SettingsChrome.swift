@@ -210,6 +210,10 @@ struct SettingsDesignedUnavailableCanvas: View {
 /// already reserves the floating chrome in the scroll margins, and
 /// the old fixed 120 pt here stacked on top of it as a blank screenful.
 struct SettingsScrollCanvas<Content: View>: View {
+    /// Find 634, opt-in per page and per state: true only while the
+    /// page is an empty or recovery state with nothing to read from
+    /// the top. Rows, forms and skeletons keep the top.
+    var centresShortContent = false
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -222,6 +226,7 @@ struct SettingsScrollCanvas<Content: View>: View {
             .padding(.bottom, 32)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .modulaCentresShortContent(centresShortContent)
         .settingsAnchorScrolling()
         .modulaSoftScrollEdge()
         .settingsFlowPage()

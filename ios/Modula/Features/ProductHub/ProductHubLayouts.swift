@@ -1232,7 +1232,12 @@ struct ProductHubKindRail: View {
             }
             .padding(.vertical, 2)
         }
-        .modulaHorizontalRail()
+        // Find 621: the rail scrolls edge to edge instead of clipping
+        // chips at the page margins; the first and last chip still rest
+        // on the content inset, in either layout direction. The spine
+        // and this rail never show together, so nothing slides under
+        // the notch.
+        .modulaEdgeToEdgeRail()
         .accessibilityIdentifier("product-hub.kinds")
     }
 
