@@ -507,6 +507,25 @@ struct PostBody: View {
                         }
                     }
                 }
+                // Find 445: a post spoiler used to be a placeholder for
+                // good -- comments could reveal theirs, posts could not.
+                // The redacted text above stays as written; the hidden
+                // runs alone sit under the peel card, drawn only once
+                // somebody asks, with Reveal and Hide as one tap control.
+                let hidden = PostSpoilerSegments.segments(in: text)
+                if !hidden.isEmpty {
+                    ModulaPeelRevealCard(title: "Hidden content") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(Array(hidden.enumerated()), id: \.offset) { _, segment in
+                                Text(ModulaRichText.attributed(segment, revealSpoilers: true))
+                                    .font(bodyFont)
+                                    .foregroundStyle(.primary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("post.spoiler")
+                }
                 if includesInlineTranslation {
                     PostTranslationControl(text: ModulaRichText.plainText(text))
                 }
@@ -869,9 +888,16 @@ enum PostRendererRegistry {
     ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             if let onOpenPost {
-                Button(action: onOpenPost) { PostBody(post: post) }
-                    .buttonStyle(.plain)
+                // Not a Button, for the reason the card above already
+                // records: inline links, Show more and now the spoiler
+                // card's Reveal keep their own hit testing, which a
+                // button inside a button does not reliably give them.
+                PostBody(post: post)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onOpenPost)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityAction(named: "Open Post", onOpenPost)
                     .accessibilityHint("Opens the full post")
             } else {
                 PostBody(post: post, allowsCollapse: presentation != .detail)
@@ -1145,5 +1171,18 @@ enum ModulaPostDateText {
         let value = "Posted \(date.formatted(date: .long, time: .shortened))"
         postedCache[date] = value
         return value
+    }
+}
+
+/// Find 445: the hidden runs of a post, in source order, from the one
+/// parser that decides what is hidden -- never a second scan that could
+/// disagree with the redaction above it. Empty when nothing is hidden,
+/// so an ordinary post carries no card and no extra work beyond the
+/// parser's own cheap marker check.
+enum PostSpoilerSegments {
+    static func segments(in text: String) -> [String] {
+        ModulaMarkup.hiddenContentRanges(in: text).compactMap { range in
+            Range(range, in: text).map { String(text[$0]) }
+        }.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 }

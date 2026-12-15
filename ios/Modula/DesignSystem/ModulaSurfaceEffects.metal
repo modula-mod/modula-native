@@ -108,3 +108,47 @@ static inline float modulaHash(float2 p) {
     sampled.rgb += half(envelope * 0.10) * sampled.a;
     return sampled;
 }
+
+/// Find 434, original shader: a capped "more this way" cue in a narrow
+/// band at each horizontal edge of a rail. Inside the band the sample
+/// point is pulled a few points inwards and pinched slightly towards
+/// the vertical centre, so a card feels as if it is being drawn through
+/// the edge rather than hard-clipped by it. The band, the pull and the
+/// pinch are all capped from Swift (ModulaScrollEdgeWarpMetrics); there
+/// is no colour split, no blur and no loop, so text crossing the band
+/// stays legible and the pass is one distortion of the rail's own layer.
+/// `leading` / `trailing` are 0 or 1: an edge with nothing hidden beyond
+/// it is left exactly alone, so a rail at rest at its start is still.
+[[ stitchable ]] float2 modulaScrollEdgeWarp(
+    float2 position,
+    float4 bounds,
+    float band,
+    float pull,
+    float pinch,
+    float leading,
+    float trailing
+) {
+    float2 size = max(bounds.zw, float2(1.0));
+    float2 local = position - bounds.xy;
+    float width = max(min(band, size.x * 0.25), 1.0);
+
+    // 1 at the edge itself, easing to 0 at the inner side of the band.
+    float leftT = 1.0 - smoothstep(0.0, width, local.x);
+    float rightT = 1.0 - smoothstep(0.0, width, size.x - local.x);
+    float left = leftT * leftT * leading;
+    float right = rightT * rightT * trailing;
+    float strength = max(left, right);
+    if (strength <= 0.001) {
+        return position;
+    }
+
+    // Sample inwards from whichever edge is near: content at the edge
+    // is drawn from a little further in, which reads as a gentle stretch
+    // towards the hidden side.
+    float dx = (left - right) * pull;
+    // A slight pinch towards the middle, capped in points, never enough
+    // to move a caption off its own line.
+    float centre = size.y * 0.5;
+    float dy = clamp((centre - local.y) * 0.06, -pinch, pinch) * strength;
+    return position + float2(dx, dy);
+}

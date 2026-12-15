@@ -8,12 +8,20 @@ enum ModulaSurfaceMotion {
         reduce ? .easeOut(duration: 0.16) : .spring(response: 0.42, dampingFraction: 0.84)
     }
 
+    /// Find 438: the shapes were already asymmetric, the timing was not
+    /// -- both sides rode whatever animation the caller wrapped the
+    /// change in, so the leaving surface lingered as long as the
+    /// arriving one. Each side now carries its own, from the one
+    /// ModulaMotion table (Standard: reveal 0.30, dismiss 0.19), and
+    /// Reduce Motion stays a plain opacity swap.
     static func transition(reduce: Bool) -> AnyTransition {
         reduce
             ? .opacity
             : .asymmetric(
-                insertion: .opacity.combined(with: .scale(scale: 0.97, anchor: .top)).combined(with: .offset(y: 6)),
+                insertion: .opacity.combined(with: .scale(scale: 0.97, anchor: .top)).combined(with: .offset(y: 6))
+                    .animation(.spring(duration: ModulaMotion.duration(.reveal, personality: .standard), bounce: 0.08)),
                 removal: .opacity
+                    .animation(.easeOut(duration: ModulaMotion.duration(.dismiss, personality: .standard)))
             )
     }
 }

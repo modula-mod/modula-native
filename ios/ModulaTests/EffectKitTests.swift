@@ -291,4 +291,96 @@ final class Finds377And381Tests: XCTestCase {
             }
         }
     }
+
+    // MARK: - Finds 434 / 438 / 443 / 445
+
+    func testExitsAreFasterThanEntrancesForEveryPersonality() {
+        for personality in AppearanceStore.MotionPersonality.allCases {
+            for exit in [ModulaMotion.Role.dismissal, .dismiss, .railCollapse] {
+                XCTAssertTrue(ModulaMotion.isExit(exit))
+                for entrance in [ModulaMotion.Role.presentation, .reveal, .railExpand, .sheetPresent] {
+                    XCTAssertTrue(ModulaMotion.isEntrance(entrance))
+                    XCTAssertLessThan(ModulaMotion.duration(exit, personality: personality),
+                                      ModulaMotion.duration(entrance, personality: personality),
+                                      "\(personality): an exit must not linger as long as an entrance")
+                }
+            }
+            // Instant feedback stays the fastest thing in the table.
+            XCTAssertLessThanOrEqual(ModulaMotion.duration(.instantFeedback, personality: personality),
+                                     ModulaMotion.duration(.dismiss, personality: personality))
+        }
+        XCTAssertFalse(ModulaMotion.isExit(.selection))
+        XCTAssertFalse(ModulaMotion.isEntrance(.navigation),
+                       "navigation goes both ways, so it is neither")
+    }
+
+    func testScrollEdgeWarpIsCappedAndGated() {
+        XCTAssertLessThanOrEqual(ModulaScrollEdgeWarpMetrics.pull, 6, "a caption stays legible")
+        XCTAssertLessThanOrEqual(ModulaScrollEdgeWarpMetrics.band, 32)
+        let full = ModulaEffectsBudget.resolve(intensity: .full, reduceMotion: false, lowPower: false)
+        XCTAssertEqual(ModulaScrollEdgeWarpMetrics.treatment(reduceMotion: false, reduceTransparency: false, budget: full), .warp)
+        XCTAssertEqual(ModulaScrollEdgeWarpMetrics.treatment(reduceMotion: true, reduceTransparency: false, budget: full), .plain,
+                       "Reduce Motion is plain scroll")
+        XCTAssertEqual(ModulaScrollEdgeWarpMetrics.treatment(reduceMotion: true, reduceTransparency: true, budget: full), .plain)
+        XCTAssertEqual(ModulaScrollEdgeWarpMetrics.treatment(reduceMotion: false, reduceTransparency: true, budget: full), .solidFade)
+        for budget in [ModulaEffectsBudget.resolve(intensity: .off, reduceMotion: false, lowPower: false),
+                       ModulaEffectsBudget.resolve(intensity: .full, reduceMotion: false, lowPower: true)] {
+            XCTAssertEqual(ModulaScrollEdgeWarpMetrics.treatment(reduceMotion: false, reduceTransparency: false, budget: budget), .plain,
+                           "Effects Off and Low Power remove the warp")
+        }
+    }
+
+    func testScrollEdgeWarpOnlyTouchesEdgesThatHideContent() {
+        func hidden(_ x: CGFloat, content: CGFloat = 900) -> ModulaRailFade {
+            ModulaScrollEdgeWarpMetrics.hidden(contentOffsetX: x, containerWidth: 300,
+                                               contentWidth: content, insetLeading: 16, insetTrailing: 16)
+        }
+        XCTAssertEqual(hidden(-16), ModulaRailFade(leading: false, trailing: true), "at rest, the first card is still")
+        XCTAssertEqual(hidden(300), ModulaRailFade(leading: true, trailing: true))
+        XCTAssertEqual(hidden(616), ModulaRailFade(leading: true, trailing: false))
+        XCTAssertEqual(hidden(0, content: 200), ModulaRailFade(), "a rail that fits is never warped")
+    }
+
+    func testThemeTravelModeAndGeometry() {
+        XCTAssertEqual(ModulaThemeTravelMetrics.mode(reduceMotion: false, personality: .standard, from: .light, to: .dark), .travel)
+        XCTAssertEqual(ModulaThemeTravelMetrics.mode(reduceMotion: true, personality: .standard, from: .light, to: .dark), .fade)
+        XCTAssertEqual(ModulaThemeTravelMetrics.mode(reduceMotion: false, personality: .calm, from: .dark, to: .light), .fade)
+        XCTAssertEqual(ModulaThemeTravelMetrics.mode(reduceMotion: false, personality: .expressive, from: .light, to: nil), .fade,
+                       "System has no scheme of its own to travel to")
+        XCTAssertEqual(ModulaThemeTravelMetrics.mode(reduceMotion: false, personality: .standard, from: .dark, to: .dark), .instant)
+        XCTAssertEqual(ModulaThemeTravelMetrics.originFraction(index: 0, count: 3), 1.0 / 6.0, accuracy: 0.001)
+        XCTAssertEqual(ModulaThemeTravelMetrics.originFraction(index: 2, count: 3), 5.0 / 6.0, accuracy: 0.001)
+        XCTAssertEqual(ModulaThemeTravelMetrics.originFraction(index: 9, count: 3), 5.0 / 6.0, accuracy: 0.001)
+        let size = CGSize(width: 300, height: 60)
+        let origin = CGPoint(x: 50, y: 60)
+        XCTAssertEqual(ModulaThemeTravelMetrics.radius(progress: 0, size: size, origin: origin), 0)
+        XCTAssertGreaterThanOrEqual(ModulaThemeTravelMetrics.radius(progress: 1, size: size, origin: origin),
+                                    hypot(250, 60), "the furthest corner is covered before the layers collapse")
+        XCTAssertEqual(ModulaThemeTravelMetrics.radius(progress: 2, size: size, origin: origin),
+                       ModulaThemeTravelMetrics.radius(progress: 1, size: size, origin: origin))
+    }
+
+    func testPeelDragRevealsHidesAndIgnoresStrayTouches() {
+        XCTAssertNil(ModulaPeelRevealMath.revealed(afterDrag: CGSize(width: -10, height: -10), currently: false))
+        XCTAssertEqual(ModulaPeelRevealMath.revealed(afterDrag: CGSize(width: -30, height: -20), currently: false), true)
+        XCTAssertEqual(ModulaPeelRevealMath.revealed(afterDrag: CGSize(width: 30, height: 20), currently: true), false)
+        XCTAssertNil(ModulaPeelRevealMath.revealed(afterDrag: CGSize(width: -60, height: 0), currently: true),
+                     "peeling an open card further changes nothing")
+        XCTAssertEqual(ModulaPeelRevealMath.fold(translation: .zero), ModulaPeelRevealMath.restingFold)
+        XCTAssertEqual(ModulaPeelRevealMath.fold(translation: CGSize(width: -400, height: -400)),
+                       ModulaPeelRevealMath.maximumFold, "the fold is capped")
+        XCTAssertEqual(ModulaPeelRevealMath.fold(translation: CGSize(width: 80, height: 80)),
+                       ModulaPeelRevealMath.restingFold, "dragging away does not grow the fold")
+    }
+
+    func testPostSpoilerSegmentsComeFromTheRedactingParser() {
+        XCTAssertTrue(PostSpoilerSegments.segments(in: "An ordinary post").isEmpty)
+        XCTAssertEqual(PostSpoilerSegments.segments(in: "The ending is ||she leaves|| tonight"), ["she leaves"])
+        XCTAssertEqual(PostSpoilerSegments.segments(in: "||one|| and ||two||"), ["one", "two"])
+        // Whatever the card can show, the redacted text above it cannot.
+        let text = "The ending is ||she leaves|| tonight"
+        XCTAssertFalse(ModulaRichText.plainText(text).contains("she leaves"))
+        XCTAssertTrue(PostSpoilerSegments.segments(in: "||unclosed").isEmpty,
+                      "an unclosed marker was never a spoiler")
+    }
 }
