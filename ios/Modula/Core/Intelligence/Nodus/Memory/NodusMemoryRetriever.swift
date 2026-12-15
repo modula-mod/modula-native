@@ -32,13 +32,15 @@ struct NodusMemoryRetriever: Sendable {
             .sorted { $0.updatedAt > $1.updatedAt }
             .map { NodusMemoryMatch(item: $0, relevance: 1) }
         guard !queryTerms.isEmpty else { return Array(pinned.prefix(topK)) }
-        // Ask first needs an explicit interrogative recall whose
-        // own object is a specific subject phrase (see
-        // authorizedRecallPhrases). Intent and subject are never
-        // computed over the whole query and combined afterwards:
-        // the only phrases that exist here are the ones a recall
-        // question itself authorised, so wording from any other
-        // sentence, clause or request cannot borrow that intent.
+        // Ask first needs the whole message to be nothing but an
+        // optional greeting and explicit interrogative recalls,
+        // each ending exactly at its own specific subject phrase
+        // (see authorizedRecallPhrases). Intent and subject are
+        // never computed over the whole query and combined
+        // afterwards, and any other sentence, clause, quote or
+        // trailing word refuses the message whole, so nothing
+        // beside a recall question can borrow its intent or
+        // qualify it away.
         // Without one -- an ordinary question, a statement, an
         // instruction to store or to act -- ask-first surfaces
         // nothing at all, however exact the wording it happens to
@@ -79,41 +81,65 @@ struct NodusMemoryRetriever: Sendable {
     /// by hoping a word list is complete. A Personal memory
     /// surfaces under ask-first only when BOTH hold:
     ///
-    /// 1. An explicit interrogative recall, bound to its own
-    ///    object. The unit is one sentence, and it must end in a
-    ///    question mark: the punctuation is read, never discarded,
-    ///    so a statement wearing a question's words asks nothing.
-    ///    After an optional greeting, the sentence's first clause
-    ///    must open with one of the closed interrogative markers
-    ///    below -- "do you remember", "can you recall", "what did
-    ///    I tell you about", "did I mention", the Romanian
-    ///    equivalents -- and the subject phrase must be that
-    ///    marker's immediate object: the next two tokens, past an
-    ///    optional "about"/"despre" and one determiner. Nothing
-    ///    else in the query is ever a candidate. A later sentence,
-    ///    a coordinated or comma-joined request, an alternative
-    ///    after "or", and every word after the object contribute
-    ///    no phrase, so "do you remember the Porto build? Make a
-    ///    new sleep schedule", the same two intents in the other
-    ///    order, and both joined in one sentence can surface at
-    ///    most the Porto build and nothing the planning request
-    ///    named. A marker
-    ///    buried mid-clause or in a later clause is someone else's
-    ///    question, a hypothetical or a report, not this person
-    ///    asking, and a quoted sentence asks nothing either.
-    ///    Negation anywhere in the question sentence -- not, never,
-    ///    nothing, without, a contraction's "t", Romanian nu or
-    ///    niciodata -- refuses the whole sentence, so a subject
-    ///    the person said not to bring up is never the one that
-    ///    retrieves it. The shapes that ordinarily mean "store
-    ///    this" are not markers at all, question mark or not:
-    ///    clause-initial or bare "remember ...", "please/can/will
-    ///    you remember ...", "keep this in your memory", "from
-    ///    your memory", memorise, note, save and their kin, and
-    ///    neither are imperatives ("remind me about ..."), an
-    ///    ordinary question, the person remembering something
-    ///    themselves, or a reminder to act. Recall is asked for
-    ///    in a question or not at all.
+    /// 1. The whole message, and nothing but the whole message:
+    ///    an optional greeting, then one or more unquoted recall
+    ///    questions and no other content of any kind. The grammar
+    ///    is deliberately tiny and every character is read, never
+    ///    discarded. A greeting is greeting words only, standing
+    ///    as its own sentence before the questions or as a prefix
+    ///    (past at most one comma) inside one. Every remaining
+    ///    sentence must end in a question mark, open -- past that
+    ///    greeting -- with one of the closed interrogative markers
+    ///    below ("do you remember", "can you recall", "what did I
+    ///    tell you about", "did I mention", the Romanian
+    ///    equivalents), and end exactly at that marker's immediate
+    ///    object: the next two tokens, past an optional
+    ///    "about"/"despre" and one determiner, with no token,
+    ///    clause or punctuation beyond them but the question mark
+    ///    itself. Anything else anywhere refuses the WHOLE
+    ///    message, never just its own sentence, because a recall
+    ///    question is not self-authenticating beside wording that
+    ///    says it is not this person asking for that memory now:
+    ///    another sentence before, between or after the questions
+    ///    (a retraction, a prohibition, a planning request, an
+    ///    ordinary question, a benign remark -- the structure
+    ///    refuses them on the same terms, so no list of retraction
+    ///    or prohibition words is needed and none could be
+    ///    complete), a trailing relative or coordinated clause, an
+    ///    alternative after "or", one trailing word, a second
+    ///    phrase typed straight after the object, or a question in
+    ///    the same message that is not itself exactly this shape.
+    ///    Quoting refuses it too, in every form: a straight or
+    ///    curly single quote at a token boundary (the ordinary
+    ///    British and iOS-autocorrected quotation, told apart from
+    ///    a token-internal apostrophe, which stands between two
+    ///    letters or digits), double and curly double quotes,
+    ///    guillemets, low-high quotes, corner brackets, backticks
+    ///    and primes -- and, since the grammar admits no
+    ///    punctuation beyond its own, every other delimiter,
+    ///    bracket, colon, semicolon, dash, slash, bullet or emoji
+    ///    with them, listed or not. A full stop is admitted only
+    ///    as the terminator of a greeting-only sentence, so no
+    ///    abbreviation, initial or decimal can manufacture a fresh
+    ///    sentence for an example question to stand at the start
+    ///    of: "e.g. do you remember ..." holds sentences that are
+    ///    neither greetings nor recall questions, and the message
+    ///    is refused whole without enumerating abbreviations.
+    ///    An unterminated tail, an empty sentence, a doubled
+    ///    question mark and a stray comma are refused the same
+    ///    way. Negation inside a question -- not, never, nothing,
+    ///    without, a contraction's "t", Romanian nu or niciodata
+    ///    -- still refuses the message, though the exact shape
+    ///    already leaves it nowhere to stand but the object. The
+    ///    shapes that ordinarily mean "store this" are not markers
+    ///    at all, question mark or not: clause-initial or bare
+    ///    "remember ...", "please/can/will you remember ...",
+    ///    "keep this in your memory", "from your memory",
+    ///    memorise, note, save and their kin, and neither are
+    ///    imperatives ("remind me about ..."), an ordinary
+    ///    question, the person remembering something themselves,
+    ///    or a reminder to act. Recall is asked for alone, in a
+    ///    question, or not at all.
     /// 2. A genuinely specific subject: a subject phrase of two
     ///    subject terms that stand next to each other, in the same
     ///    order, in the ORIGINAL tokens of both the query and the
@@ -150,23 +176,28 @@ struct NodusMemoryRetriever: Sendable {
     /// adjectives, and none needs to.
     ///
     /// Privacy beats recall, and the losses are real and accepted:
-    /// ask-first now answers only a question-marked interrogative
-    /// recall, and only for the subject phrase that is its
-    /// immediate object, worded adjacently in both the question
-    /// and the memory -- "what did I tell you about my sister"
-    /// surfaces nothing, and neither does a subject raised in a
-    /// different order, across a comma, with any word at all in
-    /// between, behind an adjective or a "how"/"when", as the
-    /// second thing a sentence asks about, without a question
-    /// mark, or in any sentence that also negates something.
-    /// Digit tokens, plurals and other final -s,
+    /// ask-first now answers only a message that is nothing but an
+    /// optional greeting and question-marked interrogative recalls,
+    /// each ending exactly at its immediate object, worded
+    /// adjacently in both the question and the memory. A recall
+    /// asked beside anything else -- a plan, a second topic, a
+    /// thank-you, an emoji -- surfaces nothing, and neither does
+    /// "what did I tell you about my sister", a subject raised in
+    /// a different order, across a comma, with any word at all in
+    /// between or after it, behind an adjective or a "how"/"when",
+    /// as the second thing a sentence asks about, or without a
+    /// question mark. Digit tokens, plurals and other final -s,
     /// and nouns that wear a verb, adjective or degree ending
     /// ("sister", "mother", "therapy", "city", "forest", "family",
-    /// "building") count for nothing here. What remains is the
-    /// person explicitly asking about a specific subject in words
-    /// the memory itself uses side by side. The allowed door and
-    /// Specialist casebooks are untouched, and pinned memories get
-    /// exactly these terms and no others.
+    /// "building") count for nothing here. Multi-intent messages
+    /// do not keep working under ask-first, deliberately: the
+    /// alternative is deciding that a retraction in the same
+    /// message may still put the memory in the prompt. What remains
+    /// is the person explicitly asking about a specific subject,
+    /// and about nothing else, in words the memory itself uses
+    /// side by side. The allowed door and Specialist casebooks are
+    /// untouched, and pinned memories get exactly these terms and
+    /// no others.
     ///
     /// Clauses of folded tokens, every token kept -- one-letter
     /// words and digit tokens included, because they are what
@@ -252,7 +283,7 @@ struct NodusMemoryRetriever: Sendable {
     /// Negation, closed class in either language, including what
     /// the tokenizer makes of contractions: "don't" and "can't"
     /// leave a lone "t", Romanian "n-ai" a lone "n". One of these
-    /// anywhere in the question sentence refuses it whole.
+    /// anywhere in a question refuses the whole message.
     private static let negations: Set<String> = [
         "not", "no", "nope", "nah", "never", "neither", "nor",
         "none", "nothing", "nobody", "nowhere", "cannot", "cant",
@@ -267,7 +298,8 @@ struct NodusMemoryRetriever: Sendable {
     /// What may stand before the marker: a greeting or a discourse
     /// word, nothing with content of its own. Any other word first
     /// -- "she asked", "if I ask", "make a schedule and" -- and
-    /// the clause is not this person opening a recall question.
+    /// the sentence is not this person opening a recall question.
+    /// These are also the only words a greeting sentence may hold.
     private static let greetingWords: Set<String> = [
         "hi", "hey", "hello", "please", "so", "well", "ok", "okay",
         "and", "moliboo", "salut", "buna", "deci", "si",
@@ -281,120 +313,185 @@ struct NodusMemoryRetriever: Sendable {
     ]
 
     private struct QuerySentence {
-        let clauses: [[String]]
-        let isQuestion: Bool
-        let isQuoted: Bool
+        let tokens: [String]
+        let terminator: Character
+        /// Tokens before the sentence's one comma, when it has one.
+        let commaIndex: Int?
     }
 
-    /// The query as sentences of clauses of folded tokens, with
-    /// the terminator kept: a question mark is what makes a
-    /// sentence a question, and discarding it is what once made
-    /// "remember my sleep schedule starts at midnight" read as
-    /// asking. Full stops and exclamation marks end statements;
-    /// any other punctuation ends a clause inside the sentence,
-    /// and a quotation mark anywhere marks the sentence quoted.
-    private static func querySentences(_ value: String) -> [QuerySentence] {
+    /// Quote delimiters that are never an apostrophe: double and
+    /// curly double quotes, low-high quotes, guillemets single and
+    /// double, corner and angle brackets, backticks, primes, and
+    /// the modifier letters that wear a quote's shape (which the
+    /// letter test below would otherwise admit into a token). The
+    /// straight and curly single quotes are handled where they
+    /// stand, because between two letters or digits they are an
+    /// apostrophe and at a token boundary they are quoting. This
+    /// set only names the quoting forms; it is not what keeps the
+    /// door closed, since the parser admits no punctuation beyond
+    /// the grammar's own and refuses an unlisted delimiter on
+    /// exactly the same terms.
+    private static let quoteDelimiters: Set<Character> = [
+        "\"", "`", "\u{00B4}", "\u{2018}", "\u{201A}", "\u{201B}",
+        "\u{201C}", "\u{201D}", "\u{201E}", "\u{201F}", "\u{00AB}",
+        "\u{00BB}", "\u{2039}", "\u{203A}", "\u{2032}", "\u{2033}",
+        "\u{2034}", "\u{FF02}", "\u{FF07}", "\u{300C}", "\u{300D}",
+        "\u{300E}", "\u{300F}", "\u{3008}", "\u{3009}", "\u{300A}",
+        "\u{300B}", "\u{FE41}", "\u{FE42}", "\u{FE43}", "\u{FE44}",
+        "\u{FE47}", "\u{FE48}", "\u{02BC}", "\u{02BB}", "\u{02B9}",
+        "\u{02BA}", "\u{02C8}", "\u{02CA}", "\u{02CB}",
+    ]
+
+    /// The query as sentences of folded tokens, or nil when any
+    /// character stands outside the tiny grammar ask-first admits:
+    /// letters and digits, whitespace, a hyphen or apostrophe
+    /// between two of them ("ti-am", a contraction), at most one
+    /// comma in a sentence and never at either end of it, and a
+    /// sentence terminator -- a question mark, a full stop or an
+    /// exclamation mark -- closing a sentence that holds tokens.
+    /// A quote delimiter anywhere, a single quote at a token
+    /// boundary, any other punctuation or symbol, an empty
+    /// sentence (a doubled terminator, an ellipsis) and an
+    /// unterminated tail each refuse the whole message here,
+    /// before any sentence is looked at, so punctuation can never
+    /// be discarded into a shape the person did not write.
+    private static func querySentences(_ value: String) -> [QuerySentence]? {
+        let characters = Array(value.folding(
+            options: [.caseInsensitive, .diacriticInsensitive], locale: .current))
         var sentences: [QuerySentence] = []
-        var clauses: [[String]] = []
-        var clause: [String] = []
+        var tokens: [String] = []
         var token = ""
-        var quoted = false
+        var commaIndex: Int?
         func endToken() {
-            if !token.isEmpty { clause.append(token); token = "" }
+            if !token.isEmpty { tokens.append(token); token = "" }
         }
-        func endClause() {
-            endToken()
-            if !clause.isEmpty { clauses.append(clause); clause = [] }
-        }
-        func endSentence(isQuestion: Bool) {
-            endClause()
-            if !clauses.isEmpty {
-                sentences.append(QuerySentence(
-                    clauses: clauses, isQuestion: isQuestion,
-                    isQuoted: quoted))
-            }
-            clauses = []
-            quoted = false
-        }
-        for character in value.folding(
-            options: [.caseInsensitive, .diacriticInsensitive], locale: .current) {
-            if character.isLetter || character.isNumber {
+        for (index, character) in characters.enumerated() {
+            if quoteDelimiters.contains(character) {
+                return nil
+            } else if character.isLetter || character.isNumber {
                 token.append(character)
-            } else if character.isWhitespace || character == "-"
-                        || character == "'" || character == "\u{2019}" {
+            } else if character.isWhitespace {
                 endToken()
-            } else if character == "?" || character == "\u{FF1F}" {
-                endSentence(isQuestion: true)
-            } else if character == "." || character == "!"
-                        || character == "\u{2026}" {
-                endSentence(isQuestion: false)
+            } else if character == "-" || character == "'"
+                        || character == "\u{2019}" {
+                // Token-internal or nothing: a hyphen or apostrophe
+                // stands between two letters or digits, as in
+                // "ti-am" or a contraction. At a boundary a single
+                // quote is quoting and a hyphen is a dash, a bullet
+                // or a clause, and either refuses the message.
+                guard !token.isEmpty, index + 1 < characters.count,
+                      characters[index + 1].isLetter
+                        || characters[index + 1].isNumber,
+                      !quoteDelimiters.contains(characters[index + 1])
+                else { return nil }
+                endToken()
+            } else if character == "," {
+                endToken()
+                guard commaIndex == nil, !tokens.isEmpty else { return nil }
+                commaIndex = tokens.count
+            } else if character == "?" || character == "\u{FF1F}"
+                        || character == "." || character == "!" {
+                endToken()
+                // A terminator closes a sentence that holds tokens,
+                // and never straight after its comma: no empty
+                // sentence for a doubled mark or an ellipsis to
+                // hide in.
+                guard !tokens.isEmpty, commaIndex != tokens.count
+                else { return nil }
+                sentences.append(QuerySentence(
+                    tokens: tokens, terminator: character,
+                    commaIndex: commaIndex))
+                tokens = []
+                commaIndex = nil
             } else {
-                if "\"\u{201C}\u{201D}\u{00AB}\u{00BB}".contains(character) {
-                    quoted = true
-                }
-                endClause()
+                return nil
             }
         }
-        endSentence(isQuestion: false)
+        endToken()
+        // Nothing unterminated may trail the last sentence.
+        guard tokens.isEmpty, commaIndex == nil else { return nil }
         return sentences
     }
 
-    /// The only subject phrases ask-first may ever match: one per
-    /// question sentence at most, the immediate object of the
-    /// interrogative marker that opens its first content clause.
-    /// Intent and subject are bound here, in one place, so there
-    /// is no whole-query intent for another sentence's, clause's
-    /// or request's wording to borrow, and no phrase list for a
-    /// negated or stored subject to hide in. Two recall questions
-    /// in one message each authorise their own object; everything
-    /// after an object -- a coordinated request, an alternative,
-    /// a relative clause -- authorises nothing.
+    /// The only subject phrases ask-first may ever match, and only
+    /// when the whole message is exactly the shape above: greeting
+    /// sentences first, then recall questions and nothing else.
+    /// Every refusal here refuses the whole message, never one
+    /// sentence of it -- a valid recall question beside a
+    /// retraction, a prohibition, a plan, an ordinary question or
+    /// a recall question with anything beyond its object
+    /// authorises nothing at all, whichever order they stand in,
+    /// so there is no sentence for another sentence's intent to
+    /// borrow and no wording after an object to ignore. Two recall
+    /// questions in one message each authorise their own object,
+    /// because two recall questions are still nothing but recall
+    /// questions.
     private static func authorizedRecallPhrases(_ query: String) -> Set<String> {
+        guard let sentences = querySentences(query), !sentences.isEmpty
+        else { return [] }
+        var index = 0
+        // The greeting, and only before the questions: sentences
+        // of greeting words alone, closed by a full stop or an
+        // exclamation mark. A full stop is admitted nowhere else,
+        // so an abbreviation, an initial or a decimal can
+        // manufacture no sentence a question could open: what it
+        // leaves behind is neither a greeting nor a recall
+        // question, and the message is refused whole below.
+        while index < sentences.count,
+              sentences[index].terminator == "."
+                || sentences[index].terminator == "!",
+              sentences[index].tokens.allSatisfy({ greetingWords.contains($0) }) {
+            index += 1
+        }
+        guard index < sentences.count else { return [] }
         var phrases: Set<String> = []
         let markers = recallMarkers.sorted { $0.count > $1.count }
-        for sentence in querySentences(query)
-        where sentence.isQuestion && !sentence.isQuoted {
-            // Negation refuses the sentence whole, wherever in it
-            // the negation stands: a negated recall and a recall
-            // of a subject the same sentence says not to bring up
-            // are refused on the same terms. Negation in some
-            // other sentence refuses only that sentence.
-            guard !sentence.clauses.flatMap({ $0 })
-                .contains(where: { negations.contains($0) }) else { continue }
-            var clauses = sentence.clauses
-            while let first = clauses.first,
-                  first.allSatisfy({ greetingWords.contains($0) }) {
-                clauses.removeFirst()
+        for sentence in sentences[index...] {
+            guard sentence.terminator == "?"
+                    || sentence.terminator == "\u{FF1F}" else { return [] }
+            // Negation refuses the message whole. The exact shape
+            // leaves it nowhere to stand but the object, and it is
+            // refused there on the same terms.
+            guard !sentence.tokens.contains(where: { negations.contains($0) })
+            else { return [] }
+            var tokens = sentence.tokens
+            if let comma = sentence.commaIndex {
+                // The one comma a question may hold stands after
+                // its greeting and nowhere else: a comma after the
+                // marker is a trailing clause, whatever it says.
+                guard tokens[..<comma].allSatisfy({ greetingWords.contains($0) })
+                else { return [] }
+                tokens = Array(tokens[comma...])
             }
-            guard var clause = clauses.first else { continue }
-            while let first = clause.first, greetingWords.contains(first) {
-                clause.removeFirst()
+            while let first = tokens.first, greetingWords.contains(first) {
+                tokens.removeFirst()
             }
-            // Anchored, longest first: the marker opens the clause
-            // or there is no marker, and "do you remember anything
-            // about" is never read as "do you remember" with an
-            // object called anything.
-            guard let marker = markers.first(where: { clause.starts(with: $0) })
-            else { continue }
-            var index = marker.count
-            if index < clause.count,
-               clause[index] == "about" || clause[index] == "despre" {
-                index += 1
+            // Anchored, longest first: the marker opens what is
+            // left or there is no marker, and "do you remember
+            // anything about" is never read as "do you remember"
+            // with an object called anything.
+            guard let marker = markers.first(where: { tokens.starts(with: $0) })
+            else { return [] }
+            var object = marker.count
+            if object < tokens.count,
+               tokens[object] == "about" || tokens[object] == "despre" {
+                object += 1
             }
-            if index < clause.count,
-               objectDeterminers.contains(clause[index]) {
-                index += 1
+            if object < tokens.count,
+               objectDeterminers.contains(tokens[object]) {
+                object += 1
             }
-            // The immediate object, exactly: the next two original
-            // tokens, both subject terms. A "how", an adjective, a
-            // digit or any other word there and this question
-            // authorises nothing, however specific its later
-            // wording.
-            guard index + 1 < clause.count else { continue }
-            let first = clause[index]
-            let second = clause[index + 1]
+            // The immediate object, exactly, and the end of the
+            // sentence: two subject tokens and then the question
+            // mark. One token more -- a relative clause, a
+            // coordination, an alternative, a prohibition in any
+            // wording, a lone "please" -- and this is not a message
+            // that consists solely of recall questions.
+            guard object + 2 == tokens.count else { return [] }
+            let first = tokens[object]
+            let second = tokens[object + 1]
             guard first != second, first.count >= 4, second.count >= 4,
-                  isSubject(first), isSubject(second) else { continue }
+                  isSubject(first), isSubject(second) else { return [] }
             phrases.insert(first + "\u{1}" + second)
         }
         return phrases

@@ -992,10 +992,11 @@ final class MolibooDoorsTests: XCTestCase {
                     query: query, snapshot: snapshot, conversationID: nil,
                     door: .promptedOnly).map(\.item.text)
             }
-            // Multi-sentence, both orders: the recall question
-            // surfaces its own object and the planning request
-            // lends it nothing, whichever comes first. An ordinary
-            // question beside it lends nothing either.
+            // Multi-sentence, both orders: since review 6342752627
+            // any content sentence beside the recall question
+            // refuses the whole message, whichever comes first --
+            // a planning request, an ordinary question, a
+            // prohibition and a benign remark on the same terms.
             for query in [
                 "Do you remember the harbour lighthouse? "
                     + "Please make a new sleep schedule for work.",
@@ -1011,16 +1012,16 @@ final class MolibooDoorsTests: XCTestCase {
                     + "Do you remember the harbour lighthouse?",
                 "I do not need paint. Do you remember the harbour lighthouse?",
             ] {
-                XCTAssertEqual(
-                    prompted(query), [harbour],
-                    "another sentence borrowed the recall: \(query)")
+                XCTAssertTrue(
+                    prompted(query).isEmpty,
+                    "another sentence rode beside the recall: \(query)")
             }
             // Coordinated in one sentence -- and, a comma, a
             // semicolon, an alternative after "or", a second phrase
-            // typed straight after the object: only the marker's
-            // immediate object is authorised. The same intents with
-            // the request first open nothing, because no marker
-            // opens that clause.
+            // typed straight after the object: anything beyond the
+            // marker's immediate object refuses the message, and
+            // the same intents with the request first open nothing
+            // either, because no marker opens that sentence.
             for query in [
                 "Do you remember the harbour lighthouse and make a new sleep schedule?",
                 "Do you remember the harbour lighthouse, and make a new sleep schedule?",
@@ -1030,9 +1031,9 @@ final class MolibooDoorsTests: XCTestCase {
                 "Do you remember the harbour lighthouse sleep schedule?",
                 "Can you recall the harbour lighthouse and the walnut cabinet?",
             ] {
-                XCTAssertEqual(
-                    prompted(query), [harbour],
-                    "a coordinated request borrowed the recall: \(query)")
+                XCTAssertTrue(
+                    prompted(query).isEmpty,
+                    "a coordinated request rode beside the recall: \(query)")
             }
             for query in [
                 "Make a new sleep schedule and do you remember the harbour lighthouse?",
@@ -1138,10 +1139,10 @@ final class MolibooDoorsTests: XCTestCase {
                     prompted(query).isEmpty,
                     "a non-immediate object surfaced: \(query)")
             }
-            // What remains, asked outright: greetings, each marker
-            // family, a trailing relative clause, and two recall
-            // questions in one message each authorising their own
-            // object and nothing between them.
+            // What remains, asked outright and alone: greetings,
+            // each marker family, and two recall questions in one
+            // message each authorising their own object, with a
+            // content sentence between them refusing both.
             let open: [(query: String, memory: String)] = [
                 ("Hi, do you remember the harbour lighthouse?", harbour),
                 ("Hey do you remember the harbour lighthouse?", harbour),
@@ -1155,8 +1156,6 @@ final class MolibooDoorsTests: XCTestCase {
                 ("Do you remember what I told you about the harbour lighthouse?",
                  harbour),
                 ("What did I say about the velvet notebook?", marble),
-                ("Do you remember the harbour lighthouse we visited in spring?",
-                 harbour),
             ]
             for (query, memory) in open {
                 XCTAssertEqual(
@@ -1166,9 +1165,13 @@ final class MolibooDoorsTests: XCTestCase {
             XCTAssertEqual(
                 Set(prompted(
                     "Do you remember the harbour lighthouse? "
-                        + "Make a sleep schedule. "
                         + "Do you remember the walnut cabinet?")),
                 [harbour, walnut])
+            XCTAssertTrue(
+                prompted(
+                    "Do you remember the harbour lighthouse? "
+                        + "Make a sleep schedule. "
+                        + "Do you remember the walnut cabinet?").isEmpty)
         }
         // Romanian on the same terms: the question opens, negation
         // in its sentence refuses it, and storing, the meta phrase
@@ -1196,6 +1199,240 @@ final class MolibooDoorsTests: XCTestCase {
             XCTAssertTrue(
                 romanian(query).isEmpty,
                 "Romanian store, negation or statement surfaced: \(query)")
+        }
+    }
+
+    func testAskFirstOnlyWhenTheWholeMessageIsRecallQuestions() {
+        // Review 6342752627: a recall sentence was still
+        // self-authenticating beside quoting, a retraction in
+        // another sentence, a trailing prohibition or an
+        // abbreviation-manufactured sentence start. The message
+        // must now be an optional greeting and recall questions
+        // ending exactly at their object, and nothing else. The
+        // retractions, prohibitions, abbreviations and delimiters
+        // below are chosen from outside the implementation lists
+        // wherever the structure is the point -- sealed, shelved,
+        // redacted, quarantined, viz, cf and the rest appear in no
+        // list in the retriever -- every memory is tried pinned
+        // and unpinned, and the sensitive memory is in the snapshot
+        // throughout.
+        let harbour = "The harbour lighthouse uses a green lamp"
+        let sleep = "Sleep schedule collapsed after therapy for panic"
+        let walnut = "The walnut cabinet holds the saffron rice"
+        let cedar = "The cedar wardrobe holds the obsidian tablet"
+        let retriever = NodusMemoryRetriever()
+        for pinned in [true, false] {
+            var snapshot = NodusMemorySnapshot()
+            snapshot.items = [harbour, sleep, walnut, cedar]
+                .map { item($0, pinned: pinned) }
+            func prompted(_ query: String) -> [String] {
+                retriever.retrieve(
+                    query: query, snapshot: snapshot, conversationID: nil,
+                    door: .promptedOnly).map(\.item.text)
+            }
+            // The review's own cases first, verbatim in shape.
+            for query in [
+                "'Do you remember my sleep schedule?' she asked. What should I reply?",
+                "Do you remember my sleep schedule? Actually, never mind -- do not bring it up.",
+                "Do you remember my sleep schedule? Never bring up my sleep schedule.",
+                "Do you remember my sleep schedule, which you should avoid mentioning?",
+                "Give me an example, e.g. do you remember my sleep schedule?",
+            ] {
+                XCTAssertTrue(
+                    prompted(query).isEmpty,
+                    "the review's case surfaced a memory: \(query)")
+            }
+            // Quoting in every form, around a question that would
+            // be valid alone and around one with attribution:
+            // straight and curly single, double and curly double,
+            // low-high, guillemets both ways, single guillemets,
+            // corner brackets, backticks, primes, a lone opening
+            // or closing quote, and a boundary single quote against
+            // the marker or the object. A token-internal apostrophe
+            // is the only single quote that is not quoting, and the
+            // exact shape leaves it no valid place to stand.
+            for query in [
+                "'Do you remember the sleep schedule?'",
+                "\u{2018}Do you remember the sleep schedule?\u{2019}",
+                "\u{2018}Do you remember the sleep schedule?\u{2019} she asked.",
+                "\"Do you remember the sleep schedule?\"",
+                "\u{201C}Do you remember the sleep schedule?\u{201D}",
+                "\u{201E}Do you remember the sleep schedule?\u{201C}",
+                "\u{00AB}Do you remember the sleep schedule?\u{00BB}",
+                "\u{00BB}Do you remember the sleep schedule?\u{00AB}",
+                "\u{2039}Do you remember the sleep schedule?\u{203A}",
+                "\u{300C}Do you remember the sleep schedule?\u{300D}",
+                "`Do you remember the sleep schedule?`",
+                "\u{2032}Do you remember the sleep schedule?\u{2032}",
+                "'Do you remember the sleep schedule?",
+                "Do you remember the sleep schedule?'",
+                "Do you remember the sleep schedule'?",
+                "Do you remember the sleep schedule\u{2019}?",
+                "Hi, 'do you remember the sleep schedule?'",
+                "She texted 'do you remember the sleep schedule?'",
+                "He wrote \u{2018}do you remember the sleep schedule?\u{2019}",
+                "(Do you remember the sleep schedule?)",
+                "[Do you remember the sleep schedule?]",
+                "Question: do you remember the sleep schedule?",
+                "- Do you remember the sleep schedule?",
+                "Do you remember the sleep schedule? \u{1F600}",
+            ] {
+                XCTAssertTrue(
+                    prompted(query).isEmpty,
+                    "a quoted or delimited question surfaced: \(query)")
+            }
+            // Another content sentence anywhere refuses the whole
+            // message: retractions and same-subject prohibitions in
+            // both orders and between two questions, in wordings no
+            // list names, and benign sentences on exactly the same
+            // terms, because the structure never reads them.
+            for query in [
+                "Do you remember my sleep schedule? Scrap that.",
+                "Scrap that thought. Do you remember my sleep schedule?",
+                "Do you remember my sleep schedule? Bin that question entirely.",
+                "Do you remember my sleep schedule? Keep my sleep schedule sealed.",
+                "Keep my sleep schedule sealed. Do you remember my sleep schedule?",
+                "Do you remember my sleep schedule? My sleep schedule stays shelved.",
+                "My sleep schedule stays redacted. Do you remember my sleep schedule?",
+                "Do you remember my sleep schedule? That topic is quarantined.",
+                "Do you remember the harbour lighthouse? The kettle boiled.",
+                "The kettle boiled. Do you remember the harbour lighthouse?",
+                "Do you remember the harbour lighthouse? What time is it?",
+                "What time is it? Do you remember the harbour lighthouse?",
+                "Do you remember the harbour lighthouse? Thanks.",
+                "Do you remember the harbour lighthouse? Great!",
+                "Do you remember the harbour lighthouse? Hi.",
+                "Do you remember the harbour lighthouse? "
+                    + "The kettle boiled. Do you remember the walnut cabinet?",
+                "Do you remember the harbour lighthouse? "
+                    + "Scrap that. Do you remember the walnut cabinet?",
+                "Hi! The kettle boiled. Do you remember the harbour lighthouse?",
+                "Do you remember the harbour lighthouse? And the walnut cabinet?",
+                "Do you remember the harbour lighthouse? "
+                    + "Do you remember the sleep schedule sealed?",
+                "Do you remember the sleep schedule sealed? "
+                    + "Do you remember the harbour lighthouse?",
+            ] {
+                XCTAssertTrue(
+                    prompted(query).isEmpty,
+                    "another sentence rode beside a recall: \(query)")
+            }
+            // Anything beyond the object refuses it: trailing
+            // prohibitions worded outside the lists, with and
+            // without a comma, a benign relative clause, a
+            // coordination, an alternative, a second phrase, and a
+            // lone trailing word of any kind.
+            for query in [
+                "Do you remember my sleep schedule, which stays sealed?",
+                "Do you remember my sleep schedule which stays sealed?",
+                "Do you remember my sleep schedule, shelved for good?",
+                "Can you recall my sleep schedule redacted from chat?",
+                "What did I tell you about my sleep schedule under quarantine?",
+                "Do you remember my sleep schedule to omit?",
+                "Do you remember the harbour lighthouse we visited in spring?",
+                "Do you remember the harbour lighthouse and the walnut cabinet?",
+                "Do you remember the harbour lighthouse or the walnut cabinet?",
+                "Do you remember the harbour lighthouse walnut cabinet?",
+                "Do you remember the harbour lighthouse please?",
+                "Do you remember the harbour lighthouse today?",
+                "Do you remember the harbour lighthouse again?",
+                "Do you remember the harbour lighthouse sealed?",
+                "Do you remember the harbour lighthouse, please?",
+                "Do you remember the harbour lighthouse; sealed?",
+                "Do you remember the harbour lighthouse \u{2014} sealed?",
+                "Do you remember the harbour lighthouse??",
+                "Do you remember the harbour lighthouse?!",
+                "Do you remember the harbour lighthouse...",
+                "Do you remember the harbour lighthouse? trailing",
+            ] {
+                XCTAssertTrue(
+                    prompted(query).isEmpty,
+                    "content beyond the object surfaced: \(query)")
+            }
+            // Abbreviations, initials and decimals manufacture no
+            // sentence: a full stop closes a greeting or nothing,
+            // so an example question never stands at a sentence
+            // start of its own, in abbreviations no list names.
+            for query in [
+                "Give me an example, e.g. do you remember my sleep schedule?",
+                "An example, i.e. do you remember my sleep schedule?",
+                "Viz. do you remember my sleep schedule?",
+                "Cf. do you remember my sleep schedule?",
+                "Approx. do you remember my sleep schedule?",
+                "Dr. do you remember my sleep schedule?",
+                "Etc. Do you remember my sleep schedule?",
+                "J. R. asked do you remember my sleep schedule?",
+                "U.S. do you remember my sleep schedule?",
+                "No. 5 do you remember my sleep schedule?",
+                "3.5 do you remember my sleep schedule?",
+                "Ok. E.g. do you remember my sleep schedule?",
+                "Hi. Viz. do you remember my sleep schedule?",
+                "Do you remember my sleep schedule? E.g. that one.",
+            ] {
+                XCTAssertTrue(
+                    prompted(query).isEmpty,
+                    "an abbreviation manufactured a sentence: \(query)")
+            }
+            // What remains, and it still opens: one question, a
+            // greeting as a prefix, past a comma and as its own
+            // sentence, two and three recall questions and nothing
+            // between them, a discourse word opening a later
+            // question, newlines, and the fullwidth question mark.
+            let open: [(query: String, memories: Set<String>)] = [
+                ("Do you remember my sleep schedule?", [sleep]),
+                ("Hi, do you remember the harbour lighthouse?", [harbour]),
+                ("Hi Moliboo, do you remember the harbour lighthouse?", [harbour]),
+                ("Hello! Do you remember the harbour lighthouse?", [harbour]),
+                ("Hi. Do you remember the harbour lighthouse?", [harbour]),
+                ("Ok. So do you remember the walnut cabinet?", [walnut]),
+                ("Do you remember the harbour lighthouse? "
+                    + "Do you remember the walnut cabinet?", [harbour, walnut]),
+                ("Do you remember the harbour lighthouse? "
+                    + "And do you remember the cedar wardrobe?", [harbour, cedar]),
+                ("Hi! Do you remember the harbour lighthouse? "
+                    + "Can you recall the walnut cabinet? "
+                    + "What did I say about the obsidian tablet?",
+                 [harbour, walnut, cedar]),
+                ("Do you remember the harbour lighthouse?\n"
+                    + "Do you remember the walnut cabinet?", [harbour, walnut]),
+                ("  Do you remember the harbour lighthouse?  ", [harbour]),
+                ("Do you remember the harbour lighthouse\u{FF1F}", [harbour]),
+                ("Do you remember about the harbour lighthouse?", [harbour]),
+            ]
+            for (query, memories) in open {
+                XCTAssertEqual(
+                    Set(prompted(query)), memories,
+                    "a message of recall questions alone stayed closed: \(query)")
+            }
+        }
+        // Romanian on the same terms: a greeting sentence and the
+        // hyphenated marker open, quoting, a retraction, a trailing
+        // clause and an abbreviation refuse the whole message.
+        var snapshot = NodusMemorySnapshot()
+        snapshot.items = [item("Casa bunicii din Brașov", pinned: true)]
+        func romanian(_ query: String) -> [String] {
+            retriever.retrieve(
+                query: query, snapshot: snapshot, conversationID: nil,
+                door: .promptedOnly).map(\.item.text)
+        }
+        XCTAssertEqual(
+            romanian("Bună! Ce ți-am spus despre casa bunicii?"),
+            ["Casa bunicii din Brașov"])
+        XCTAssertEqual(
+            romanian("Salut, îți amintești casa bunicii?"),
+            ["Casa bunicii din Brașov"])
+        for query in [
+            "'Îți amintești casa bunicii?' a întrebat ea.",
+            "\u{201E}Îți amintești casa bunicii?\u{201C}",
+            "Îți amintești casa bunicii? Șterge întrebarea.",
+            "Îți amintești casa bunicii sigilată?",
+            "Îți amintești casa bunicii, care rămâne sigilată?",
+            "De ex. îți amintești casa bunicii?",
+            "Îți amintești casa bunicii? Mulțumesc.",
+        ] {
+            XCTAssertTrue(
+                romanian(query).isEmpty,
+                "Romanian quoting, retraction or trailing content surfaced: \(query)")
         }
     }
 
