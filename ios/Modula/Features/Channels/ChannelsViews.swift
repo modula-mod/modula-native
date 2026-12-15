@@ -2,16 +2,26 @@ import SwiftUI
 import AVFoundation
 import AVKit
 
-// Broadcast channels, real v1: list, channel page, composer, create, edit.
+// Broadcast channels: list, channel page, composer, create, edit.
 // Followers react and vote but cannot reply: there is no reply composer,
 // comment field or reply affordance anywhere in this file — that is the
 // product rule, not a missing piece.
 //
-// What v1 deliberately does not offer, because the server does not have it
-// or it is not production-real: private channels, search, unread, mute,
-// channel notifications, and uploading photo/video/voice announcements
-// (a media message that already exists still renders). No decorative
-// motion either, so there is nothing for Reduce Motion to undo.
+// The 2026-12-15 overhaul (Andrei, from his phone: "Channels needs an
+// more better UI Overhaul") replaces the grey cards, the list's segmented
+// capsule and the eight empty reaction circles with an editorial, frameless
+// surface: shared text tabs with a travelling accent underline,
+// generated channel art, a real timeline, and only the reactions that exist.
+//
+// What is still deliberately not offered, because the server does not have
+// it or it is not production-real: private channels, server search (the
+// list filter says it only filters what is loaded), unread, mute, channel
+// notifications, members, pinning, sharing, saving, and uploading
+// photo/video/voice announcements (a media message that already exists
+// still renders). There is no cover field, owner name or owner avatar in
+// the DTO: the art is generated on device from the stable channel id and
+// the page says so. No decorative blur on the content surfaces; the shared
+// control's selection indicators do not travel under Reduce Motion.
 
 extension AppEnvironment {
     /// Why channel writes are paused right now, or nil when they are not.
@@ -25,8 +35,13 @@ extension AppEnvironment {
 }
 
 func channelCountLabel(_ count: Int, _ singular: String, _ plural: String) -> String {
-    "\(count) \(count == 1 ? singular : plural)"
+    "\(count.formatted(.number)) \(count == 1 ? singular : plural)"
 }
+
+/// Optical breathing room only. The shell already supplies the bottom
+/// scroll margin for its floating chrome, so this must never grow into a
+/// second clearance (and no contentMargins are set here).
+let channelBottomClearance: CGFloat = 32
 
 struct ChannelRouteView: View {
     let route: ChannelRoute
@@ -64,18 +79,193 @@ struct ChannelActingNotice: View {
 
     var body: some View {
         if app.actingActor.isActingAsNonPrimary {
-            Label {
-                Text("Channels currently act as your primary identity, so this is your primary identity's view. Posting, following, reacting and voting are paused until you switch back.")
-            } icon: {
+            HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "person.crop.circle.badge.exclamationmark")
+                    .foregroundStyle(app.appearance.liveAccent)
+                    .accessibilityHidden(true)
+                Text("Channels currently act as your primary identity, so this is your primary identity's view. Posting, following, reacting and voting are paused until you switch back.")
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .font(.subheadline)
-            .padding(12)
+            .padding(.vertical, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.primary.opacity(0.06))
-            .clipShape(RoundedRectangle(cornerRadius: 14))
             .accessibilityIdentifier("channels.actingNotice")
         }
+    }
+}
+
+/// The hairline under a tab row or between frameless rows. One place, so
+/// light, dark and increased contrast all draw the same edge.
+struct ChannelHairline: View {
+    @ModulaLivePalette private var palette
+    @Environment(\.colorSchemeContrast) private var contrast
+    var body: some View {
+        Rectangle()
+            .fill(contrast == .increased ? Color.primary.opacity(0.32) : palette.separator)
+            .frame(height: 0.5)
+            .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Generated channel art
+
+/// A channel's face, drawn — never fetched. Eight jewel palettes and four
+/// broadcast patterns (rings, ribbons, petals, signal bars), chosen by the
+/// stable id, with the title's initials. The DTO's opaque `icon` string
+/// has no defined meaning, so it is never drawn. Flat shapes only: no blur, no shadow, no
+/// image decode, so a long list stays cheap to scroll. The colours are the
+/// channel's own and deliberately do not follow the viewer's accent —
+/// the same channel should look like itself on every phone.
+struct ChannelArt: View {
+    let identity: ChannelArtIdentity
+
+    private var palette: [Color] { Self.palettes[identity.paletteIndex % Self.palettes.count] }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let size = proxy.size
+            ZStack {
+                LinearGradient(
+                    colors: palette,
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                pattern(in: size)
+                // A quiet floor under the initials, so white type holds on
+                // the lightest palette without a card or a blur.
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.28)],
+                    startPoint: .center,
+                    endPoint: .bottom
+                )
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func pattern(in size: CGSize) -> some View {
+        let unit = max(size.width, size.height)
+        switch identity.patternIndex % 4 {
+        case 0:
+            // Broadcast rings leaving a point off the trailing shoulder.
+            ZStack {
+                ForEach(0..<4, id: \.self) { ring in
+                    Circle()
+                        .stroke(Color.white.opacity(0.30 - Double(ring) * 0.05), lineWidth: max(1.5, unit * 0.018))
+                        .frame(width: unit * (0.42 + Double(ring) * 0.34), height: unit * (0.42 + Double(ring) * 0.34))
+                }
+                Circle()
+                    .fill(Color.white.opacity(0.85))
+                    .frame(width: unit * 0.07, height: unit * 0.07)
+            }
+            .position(
+                x: size.width * (0.68 + identity.phase * 0.18),
+                y: size.height * (0.16 + identity.secondaryPhase * 0.20)
+            )
+        case 1:
+            // Ribbons: three soft diagonals, one of them bright.
+            ZStack {
+                ForEach(0..<3, id: \.self) { ribbon in
+                    Capsule()
+                        .fill(Color.white.opacity(ribbon == 1 ? 0.34 : 0.16))
+                        .frame(width: unit * 1.5, height: unit * (ribbon == 1 ? 0.10 : 0.20))
+                        .rotationEffect(.degrees(-24 - identity.phase * 14))
+                        .offset(y: unit * (Double(ribbon) - 1) * 0.30)
+                }
+            }
+            .frame(width: size.width, height: size.height)
+        case 2:
+            // Petals around a quiet centre — modula's own flower, abstracted.
+            ZStack {
+                ForEach(0..<6, id: \.self) { petal in
+                    Ellipse()
+                        .fill(Color.white.opacity(petal.isMultiple(of: 2) ? 0.22 : 0.12))
+                        .frame(width: unit * 0.30, height: unit * 0.62)
+                        .offset(y: -unit * 0.24)
+                        .rotationEffect(.degrees(Double(petal) * 60 + identity.phase * 40))
+                }
+            }
+            .position(x: size.width * 0.78, y: size.height * 0.30)
+        default:
+            // Signal bars rising from the floor, heights from the seed.
+            HStack(alignment: .bottom, spacing: unit * 0.045) {
+                ForEach(0..<7, id: \.self) { bar in
+                    Capsule()
+                        .fill(Color.white.opacity(0.14 + Double(bar) * 0.035))
+                        .frame(
+                            width: unit * 0.055,
+                            height: size.height * (0.22 + Self.barHeight(bar: bar, phase: identity.phase) * 0.62)
+                        )
+                }
+            }
+            .frame(width: size.width, height: size.height, alignment: .bottomTrailing)
+            .padding(.trailing, unit * 0.06)
+        }
+    }
+
+    private static func barHeight(bar: Int, phase: Double) -> Double {
+        let wave = sin((Double(bar) * 0.9) + phase * 6.28)
+        return (wave + 1) / 2
+    }
+
+    /// Deep, saturated, and dark enough at the floor for white initials in
+    /// either theme. Fixed colours on purpose (see the type note).
+    static let palettes: [[Color]] = [
+        [Color(red: 0.05, green: 0.42, blue: 0.50), Color(red: 0.04, green: 0.20, blue: 0.42), Color(red: 0.16, green: 0.10, blue: 0.38)],
+        [Color(red: 0.55, green: 0.16, blue: 0.42), Color(red: 0.36, green: 0.10, blue: 0.46), Color(red: 0.12, green: 0.08, blue: 0.34)],
+        [Color(red: 0.82, green: 0.36, blue: 0.14), Color(red: 0.62, green: 0.14, blue: 0.24), Color(red: 0.28, green: 0.07, blue: 0.26)],
+        [Color(red: 0.08, green: 0.48, blue: 0.32), Color(red: 0.05, green: 0.30, blue: 0.36), Color(red: 0.04, green: 0.16, blue: 0.30)],
+        [Color(red: 0.20, green: 0.32, blue: 0.78), Color(red: 0.24, green: 0.16, blue: 0.58), Color(red: 0.10, green: 0.08, blue: 0.36)],
+        [Color(red: 0.78, green: 0.52, blue: 0.10), Color(red: 0.66, green: 0.28, blue: 0.10), Color(red: 0.36, green: 0.12, blue: 0.18)],
+        [Color(red: 0.10, green: 0.56, blue: 0.62), Color(red: 0.08, green: 0.38, blue: 0.52), Color(red: 0.06, green: 0.20, blue: 0.44)],
+        [Color(red: 0.44, green: 0.22, blue: 0.72), Color(red: 0.20, green: 0.18, blue: 0.58), Color(red: 0.08, green: 0.22, blue: 0.44)],
+    ]
+}
+
+/// The art as a tile: a rounded square, not a circle, so a channel never
+/// reads as a person, with the initials in the middle.
+struct ChannelAvatar: View {
+    let channel: BroadcastChannel
+    var size: CGFloat = 60
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+
+    private var side: CGFloat { size * min(scale, 1.5) }
+    private var identity: ChannelArtIdentity { ChannelArtIdentity.make(id: channel.id, title: channel.title) }
+
+    var body: some View {
+        ChannelArtTile(identity: identity, side: side)
+    }
+}
+
+/// Shared by the list, the page and the editors' previews, so a preview is
+/// the real tile and not an impression of it.
+struct ChannelArtTile: View {
+    let identity: ChannelArtIdentity
+    var side: CGFloat = 60
+
+    var body: some View {
+        ZStack {
+            ChannelArt(identity: identity)
+            if identity.initials.isEmpty {
+                Image(systemName: "megaphone.fill")
+                    .font(.system(size: side * 0.36, weight: .semibold))
+                    .foregroundStyle(.white)
+            } else {
+                Text(identity.initials)
+                    .font(.system(size: side * (identity.initials.count > 1 ? 0.34 : 0.42), weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+        }
+        .frame(width: side, height: side)
+        .clipShape(RoundedRectangle(cornerRadius: side * 0.30, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: side * 0.30, style: .continuous)
+                .stroke(Color.white.opacity(0.18), lineWidth: 0.5)
+        )
+        .accessibilityHidden(true)
     }
 }
 
@@ -84,32 +274,40 @@ struct ChannelActingNotice: View {
 struct ChannelsScreen: View {
     @Environment(AppEnvironment.self) private var app
     @State private var filter: ChannelListFilter = .discover
+    @State private var query = ""
     @State private var showCreate = false
     @State private var blockMessage = ""
     @State private var showBlockAlert = false
 
     private var store: ChannelsStore { app.channels }
     private var state: ChannelListState { store.listState(for: filter) }
+    private var visible: [BroadcastChannel] { ChannelLoadedFilter.apply(state.channels, query: query) }
+    private var filtering: Bool { ChannelLoadedFilter.isActive(query) }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
-                // One title: the navigation bar's. This line is the promise,
-                // not a second "Channels" under the first.
-                Text("Announcements from people you follow. React and vote — replies are off by design.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                ChannelActingNotice()
-                ModulaSegmentedControl(
-                    "Channels", selection: $filter,
-                    options: ChannelListFilter.allCases,
-                    identifier: { "channels.filter.\($0.rawValue)" },
-                    title: { $0.title }
-                )
-                content
-            }
+        VStack(spacing: 0) {
+            // The page's own top-level navigation, so the shared text
+            // tabs; the hairline the underline sits on is drawn here,
+            // as that presentation asks of its caller.
+            ModulaSegmentedControl(
+                "Channel lists",
+                selection: $filter,
+                options: ChannelListFilter.allCases,
+                identifier: { "channels.filter.\($0.rawValue)" }
+            ) { $0.title }
+            .textTabs()
             .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.bottom, 24)
+            .padding(.top, 4)
+            ChannelHairline()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ChannelActingNotice()
+                        .padding(.horizontal, ModulaLayout.contentInset)
+                    content
+                }
+                .padding(.bottom, channelBottomClearance)
+            }
+            .scrollDismissesKeyboard(.interactively)
         }
         .modulaCanvas()
         .modulaSoftScrollEdge()
@@ -118,8 +316,7 @@ struct ChannelsScreen: View {
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     if let block = app.channelsMutationBlock {
-                        blockMessage = block
-                        showBlockAlert = true
+                        explain(block)
                     } else {
                         showCreate = true
                     }
@@ -128,6 +325,11 @@ struct ChannelsScreen: View {
                 }
                 .accessibilityIdentifier("channels.create")
             }
+        }
+        .onChange(of: filter) { _, _ in
+            // A filter typed against one list means nothing against the
+            // next; carrying it over would hide rows without saying why.
+            query = ""
         }
         .task(id: "\(filter.rawValue)-\(app.auth.isSignedIn)") {
             guard !filter.needsSession || app.auth.isSignedIn else { return }
@@ -155,6 +357,11 @@ struct ChannelsScreen: View {
         .accessibilityIdentifier("channels.list")
     }
 
+    private func explain(_ block: String) {
+        blockMessage = block
+        showBlockAlert = true
+    }
+
     @ViewBuilder
     private var content: some View {
         if filter.needsSession && !app.auth.isSignedIn {
@@ -163,9 +370,12 @@ struct ChannelsScreen: View {
                 message: filter == .owned
                     ? "Your channels belong to your account. Discover is open to everyone."
                     : "The channels you follow belong to your account. Discover is open to everyone.",
-                symbol: "person.crop.circle"
+                symbol: "person.crop.circle",
+                secondaryTitle: "See Discover",
+                secondaryAction: { filter = .discover }
             )
-            .padding(.top, 28)
+            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.top, 36)
             .accessibilityIdentifier("channels.signedOut")
         } else if state.channels.isEmpty {
             switch state.loadState {
@@ -173,42 +383,96 @@ struct ChannelsScreen: View {
                 ModulaErrorState(message: message) {
                     Task { await store.refreshList(filter) }
                 }
+                .padding(.horizontal, ModulaLayout.contentInset)
                 .padding(.top, 40)
                 .accessibilityIdentifier("channels.error")
             case .loaded:
                 emptyState
             default:
-                ProgressView()
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.top, 40)
+                ModulaSkeletonList(title: "Loading channels", rows: 5, showsMedia: false)
+                    .padding(.horizontal, ModulaLayout.contentInset)
                     .accessibilityIdentifier("channels.loading")
             }
         } else {
-            if let error = state.lastError {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(state.channels) { channel in
-                ChannelRow(channel: channel)
+            loaded
+        }
+    }
+
+    @ViewBuilder
+    private var loaded: some View {
+        // The server's order, named: follower count, then newest. There
+        // is no recent-activity signal to sort or label by.
+        Text("Most followed first")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.top, 14)
+            .accessibilityIdentifier("channels.order")
+        ChannelLoadedFilterField(query: $query)
+            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.top, 10)
+            .padding(.bottom, 6)
+        if filtering {
+            // Said every time, because the server has no search and a
+            // quiet list must never read as "no such channel exists".
+            Text("Filtering the \(channelCountLabel(state.channels.count, "channel", "channels")) loaded here — this is not a search of all of modula.\(state.nextCursor == nil ? "" : " Load more to filter more.")")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, ModulaLayout.contentInset)
+                .padding(.bottom, 8)
+                .accessibilityIdentifier("channels.filter.note")
+        }
+        if let error = state.lastError {
+            Label(error, systemImage: "exclamationmark.triangle")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, ModulaLayout.contentInset)
+                .padding(.bottom, 8)
+        }
+        if visible.isEmpty {
+            ModulaEmptyState(
+                title: "Nothing loaded matches.",
+                message: "No channel in the pages loaded here matches “\(query.trimmingCharacters(in: .whitespacesAndNewlines))”. There may be one further down the list, or under another name.",
+                symbol: "magnifyingglass",
+                primaryTitle: "Clear filter",
+                primarySymbol: "xmark",
+                primaryAction: { query = "" },
+                primaryIdentifier: "channels.filter.emptyClear"
+            )
+            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.top, 28)
+            .accessibilityIdentifier("channels.filter.empty")
+        } else {
+            ForEach(visible) { channel in
+                ChannelRow(channel: channel, onBlocked: explain)
                     .onAppear {
-                        if channel.id == state.channels.last?.id {
+                        // Auto-pagination only on the server's own list. While
+                        // filtering, the last match is rarely the last row,
+                        // so loading more stays a button the reader chooses.
+                        if !filtering, channel.id == state.channels.last?.id {
                             Task { await store.loadMoreList(filter) }
                         }
                     }
-            }
-            if state.loadState == .loadingMore {
-                ProgressView()
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.vertical, 8)
-                    .accessibilityIdentifier("channels.loadingMore")
-            } else if state.nextCursor != nil {
-                Button("Load more channels") {
-                    Task { await store.loadMoreList(filter) }
+                if channel.id != visible.last?.id {
+                    ChannelHairline()
+                        .padding(.leading, CGFloat(ModulaLayout.contentInset) + 74)
                 }
-                .frame(maxWidth: .infinity, alignment: .center)
-                .accessibilityIdentifier("channels.more")
             }
+        }
+        if state.loadState == .loadingMore {
+            ProgressView()
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.vertical, 18)
+                .accessibilityIdentifier("channels.loadingMore")
+        } else if state.nextCursor != nil {
+            Button("Load more channels") {
+                Task { await store.loadMoreList(filter) }
+            }
+            .font(.subheadline.weight(.semibold))
+            .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
+            .padding(.top, 10)
+            .accessibilityIdentifier("channels.more")
         }
     }
 
@@ -218,13 +482,24 @@ struct ChannelsScreen: View {
             title: emptyTitle,
             message: emptyMessage,
             symbol: "megaphone",
-            primaryTitle: canCreate && filter != .followed ? "New channel" : nil,
-            primarySymbol: "plus",
-            primaryAction: canCreate && filter != .followed ? { showCreate = true } : nil,
+            primaryTitle: emptyPrimaryTitle(canCreate: canCreate),
+            primarySymbol: filter == .followed ? "safari" : "plus",
+            primaryAction: emptyPrimaryAction(canCreate: canCreate),
             primaryIdentifier: "channels.empty.create"
         )
-        .padding(.top, 28)
+        .padding(.horizontal, ModulaLayout.contentInset)
+        .padding(.top, 36)
         .accessibilityIdentifier("channels.empty")
+    }
+
+    private func emptyPrimaryTitle(canCreate: Bool) -> String? {
+        if filter == .followed { return "See Discover" }
+        return canCreate ? "New channel" : nil
+    }
+
+    private func emptyPrimaryAction(canCreate: Bool) -> (() -> Void)? {
+        if filter == .followed { return { filter = .discover } }
+        return canCreate ? { showCreate = true } : nil
     }
 
     private var emptyTitle: String {
@@ -237,32 +512,97 @@ struct ChannelsScreen: View {
 
     private var emptyMessage: String {
         switch filter {
-        case .discover: "Be the first to open a public channel and post an announcement."
-        case .owned: "Open a public channel, post announcements and polls, and people can follow, react and vote."
-        case .followed: "Find one in Discover and follow it — its announcements will be waiting here."
+        case .discover: "Be the first to open a public channel. You post the announcements; people follow, react and vote."
+        case .owned: "Open a public channel, post announcements and polls, and people can follow, react and vote. Only you can post — there are no replies to moderate."
+        case .followed: "Find one in Discover and follow it, and it will be waiting here."
         }
     }
 }
 
-struct ChannelRow: View {
-    @Environment(AppEnvironment.self) private var app
-    let channel: BroadcastChannel
+/// The loaded-only filter field. Its placeholder does the honest work
+/// before a letter is typed.
+struct ChannelLoadedFilterField: View {
+    @Binding var query: String
+    @FocusState private var focused: Bool
 
     var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("Filter loaded channels", text: $query)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .focused($focused)
+                .accessibilityLabel("Filter the channels already loaded here")
+                .accessibilityIdentifier("channels.filter.field")
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                        .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear filter")
+                .accessibilityIdentifier("channels.filter.clear")
+            }
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, query.isEmpty ? 14 : 2)
+        .frame(minHeight: ModulaLayout.minimumTouch)
+        .background(Color.primary.opacity(0.055), in: Capsule())
+    }
+}
+
+/// One channel, frameless: art, name, who owns it, what it is about, and
+/// the two counts the server really sends. No latest announcement, no
+/// unread dot, no suggestion reason — none of those exist.
+struct ChannelRow: View {
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let channel: BroadcastChannel
+    var onBlocked: (String) -> Void = { _ in }
+
+    var body: some View {
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 10) {
+                    mainButton
+                    trailing
+                        .padding(.leading, 74)
+                }
+            } else {
+                HStack(alignment: .center, spacing: 12) {
+                    mainButton
+                    trailing.layoutPriority(1)
+                }
+            }
+        }
+        .padding(.horizontal, ModulaLayout.contentInset)
+        .padding(.vertical, 14)
+    }
+
+    private var mainButton: some View {
         Button {
             app.navigation.open(.channel(.channel(channel.id)))
         } label: {
-            HStack(alignment: .top, spacing: 12) {
-                ChannelAvatar(channel: channel, size: 48)
-                VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .top, spacing: 14) {
+                ChannelAvatar(channel: channel, size: 60)
+                VStack(alignment: .leading, spacing: 2) {
                     Text(channel.title)
-                        .font(.headline)
+                        .font(.body.weight(.semibold))
                         .foregroundStyle(.primary)
                         .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                     if let handle = channel.ownerHandle {
                         Text("@\(handle)")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                     if let description = channel.description {
                         Text(description)
@@ -270,70 +610,123 @@ struct ChannelRow: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 1)
                     }
                     Text("\(channelCountLabel(channel.followerCount, "follower", "followers")) · \(channelCountLabel(channel.messageCount, "announcement", "announcements"))")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
-                    if channel.isOwner {
-                        channelBadge("Yours")
-                    } else if channel.isFollowing {
-                        channelBadge("Following")
-                    }
+                        .foregroundStyle(.tertiary)
+                        .padding(.top, 3)
                 }
-                Spacer(minLength: 4)
-                Image(systemName: "chevron.right")
-                    .font(.caption.bold())
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
+                Spacer(minLength: 0)
             }
-            .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.primary.opacity(0.05))
-            .clipShape(RoundedRectangle(cornerRadius: 16))
-            .contentShape(RoundedRectangle(cornerRadius: 16))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityHint("Opens the channel")
         .accessibilityIdentifier("channels.row.\(channel.id)")
     }
 
-    private func channelBadge(_ text: String) -> some View {
-        Text(text)
-            .font(.caption.bold())
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(Color.accentColor.opacity(0.16))
-            .clipShape(Capsule())
+    @ViewBuilder
+    private var trailing: some View {
+        if channel.isOwner {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(app.appearance.liveAccent)
+                    .frame(width: 6, height: 6)
+                Text("Yours")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityHidden(true)
+        } else {
+            ChannelFollowButton(channel: channel, compact: true, onBlocked: onBlocked)
+        }
+    }
+
+    private var accessibilityLabel: String {
+        var parts = [channel.title]
+        if let handle = channel.ownerHandle { parts.append("by @\(handle)") }
+        if channel.isOwner { parts.append("your channel") }
+        if let description = channel.description { parts.append(description) }
+        parts.append(channelCountLabel(channel.followerCount, "follower", "followers"))
+        parts.append(channelCountLabel(channel.messageCount, "announcement", "announcements"))
+        return parts.joined(separator: ", ")
     }
 }
 
-/// The channel's own initial. The server sends no channel image and no
-/// owner avatar, so this is a monogram, never a pretend photo.
-struct ChannelAvatar: View {
+/// Follow, wherever it appears: the server's count wins, a busy channel
+/// shows it, and a blocked write explains itself instead of doing nothing.
+struct ChannelFollowButton: View {
+    @Environment(AppEnvironment.self) private var app
     let channel: BroadcastChannel
-    var size: CGFloat = 48
-    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+    var compact = false
+    var onBlocked: (String) -> Void = { _ in }
 
-    private var diameter: CGFloat { size * min(scale, 1.6) }
+    private var store: ChannelsStore { app.channels }
+    private var busy: Bool { store.followBusyIDs.contains(channel.id) }
 
     var body: some View {
-        ZStack {
-            Circle()
-                .fill(LinearGradient(
-                    colors: [Color.accentColor.opacity(0.34), Color.accentColor.opacity(0.14)],
-                    startPoint: .topLeading, endPoint: .bottomTrailing
-                ))
-            if let initial = channel.title.first {
-                Text(String(initial).uppercased())
-                    .font(.system(size: diameter * 0.42, weight: .bold, design: .rounded))
-                    .foregroundStyle(.primary)
+        Button {
+            if let block = app.channelsMutationBlock {
+                onBlocked(block)
             } else {
-                Image(systemName: "megaphone.fill")
-                    .font(.system(size: diameter * 0.38))
-                    .foregroundStyle(.accent)
+                Task { await store.toggleFollow(channel) }
             }
+        } label: {
+            Group {
+                if busy {
+                    ProgressView()
+                        .controlSize(.small)
+                } else if channel.isFollowing {
+                    Label("Following", systemImage: "checkmark")
+                } else {
+                    Text("Follow")
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            .padding(.horizontal, compact ? 14 : 20)
+            .frame(minWidth: compact ? 86 : nil, minHeight: ModulaLayout.minimumTouch)
+            .frame(maxWidth: compact ? nil : .infinity)
+            .contentShape(Capsule())
         }
-        .frame(width: diameter, height: diameter)
-        .accessibilityHidden(true)
+        .buttonStyle(.plain)
+        .modifier(ChannelFollowChrome(following: channel.isFollowing))
+        .disabled(busy)
+        .accessibilityLabel(
+            busy
+                ? "Updating \(channel.title)"
+                : channel.isFollowing
+                    ? "Following \(channel.title). Tap to unfollow"
+                    : "Follow \(channel.title)"
+        )
+        .accessibilityIdentifier(compact ? "channels.follow.\(channel.id)" : "channels.follow")
+    }
+}
+
+/// Filled to follow, quiet outline once following — state you can read
+/// across the room, in either theme.
+private struct ChannelFollowChrome: ViewModifier {
+    let following: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        if following {
+            content
+                .foregroundStyle(Color.primary)
+                .background(Color.primary.opacity(0.05), in: Capsule())
+                .overlay(
+                    Capsule().stroke(
+                        Color.primary.opacity(contrast == .increased ? 0.55 : 0.18),
+                        lineWidth: 1
+                    )
+                )
+        } else {
+            content.modulaPrimaryCTA()
+        }
     }
 }
 
@@ -341,6 +734,7 @@ struct ChannelAvatar: View {
 
 struct ChannelDetailView: View {
     @Environment(AppEnvironment.self) private var app
+    @ModulaLivePalette private var palette
     @Environment(\.dismiss) private var dismiss
     let channelID: String
     @State private var showComposer = false
@@ -355,29 +749,31 @@ struct ChannelDetailView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) {
-                ChannelActingNotice()
+            LazyVStack(alignment: .leading, spacing: 0) {
                 if let channel {
+                    ChannelActingNotice()
+                        .padding(.horizontal, ModulaLayout.contentInset)
                     detailHeader(channel)
                     if let pending = store.pendingPolls[channelID] {
                         pendingPollCard(pending)
+                            .padding(.horizontal, ModulaLayout.contentInset)
+                            .padding(.bottom, 18)
                     }
                     postsSection(channel)
                 } else if let error = store.detailErrors[channelID] {
                     ModulaErrorState(message: error) {
                         Task { await load() }
                     }
+                    .padding(.horizontal, ModulaLayout.contentInset)
                     .padding(.top, 40)
                     .accessibilityIdentifier("channels.detail.error")
                 } else {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.top, 40)
+                    ModulaSkeletonList(title: "Loading channel", rows: 4, showsMedia: false)
+                        .padding(.horizontal, ModulaLayout.contentInset)
                         .accessibilityIdentifier("channels.detail.loading")
                 }
             }
-            .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.bottom, 24)
+            .padding(.bottom, channelBottomClearance)
         }
         .modulaCanvas()
         .modulaSoftScrollEdge()
@@ -448,104 +844,161 @@ struct ChannelDetailView: View {
         showBlockAlert = true
     }
 
+    /// Generated cover, the tile overlapping it, then the channel in plain
+    /// type. Nothing here is a card and nothing pretends to be an upload.
     private func detailHeader(_ channel: BroadcastChannel) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 12) {
-                ChannelAvatar(channel: channel, size: 64)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(channel.title)
-                        .font(.title3.bold())
-                        .accessibilityAddTraits(.isHeader)
-                    if let handle = channel.ownerHandle {
-                        Text("by @\(handle)")
+        VStack(alignment: .leading, spacing: 0) {
+            ChannelCover(channel: channel)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .bottom, spacing: 12) {
+                    ChannelAvatar(channel: channel, size: 84)
+                        .padding(3)
+                        .background(palette.canvas, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+                        .offset(y: -34)
+                        .padding(.bottom, -34)
+                    Spacer(minLength: 4)
+                    if channel.isOwner && app.channelsMutationBlock == nil {
+                        ownerMenu
+                            .padding(.bottom, 2)
+                    }
+                }
+                Text(channel.title)
+                    .font(.title2.weight(.bold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 10)
+                    .accessibilityAddTraits(.isHeader)
+                if let handle = channel.ownerHandle {
+                    // The one owner identity the server sends, and it is a
+                    // real route: the owner's identity page.
+                    Button {
+                        app.navigation.open(.profile(handle, .overview))
+                    } label: {
+                        Text("@\(handle)")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
-                    }
-                    Label("Public channel", systemImage: "globe")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 4)
-                if channel.isOwner && app.channelsMutationBlock == nil {
-                    Menu {
-                        Button {
-                            showEdit = true
-                        } label: {
-                            Label("Edit channel", systemImage: "pencil")
-                        }
-                        Button(role: .destructive) {
-                            confirmDeleteChannel = true
-                        } label: {
-                            Label("Delete channel", systemImage: "trash")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .font(.title3)
-                            .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                            .frame(minHeight: ModulaLayout.minimumTouch)
                             .contentShape(Rectangle())
                     }
-                    .accessibilityLabel("Channel options")
-                    .accessibilityIdentifier("channels.options")
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Channel owner, @\(handle)")
+                    .accessibilityHint("Opens their identity")
+                    .accessibilityIdentifier("channels.owner")
                 }
+                if let description = channel.description {
+                    Text(description)
+                        .font(.body)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 10)
+                }
+                ChannelStatsLine(channel: channel)
+                    .padding(.top, 14)
+                if let error = store.detailErrors[channelID] {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 10)
+                }
+                headerActions(channel)
+                    .padding(.top, 16)
+                about(channel)
+                    .padding(.top, 18)
             }
-            if let description = channel.description {
-                Text(description)
-                    .font(.subheadline)
-            }
-            Text("\(channelCountLabel(channel.followerCount, "follower", "followers")) · \(channelCountLabel(channel.messageCount, "announcement", "announcements"))")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .accessibilityIdentifier("channels.counts")
-            if let error = store.detailErrors[channelID] {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            headerActions(channel)
-            Text(headerNote(channel))
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.bottom, 20)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.05))
-        .clipShape(RoundedRectangle(cornerRadius: 18))
+    }
+
+    private var ownerMenu: some View {
+        Menu {
+            Button {
+                showEdit = true
+            } label: {
+                Label("Edit channel", systemImage: "pencil")
+            }
+            Button(role: .destructive) {
+                confirmDeleteChannel = true
+            } label: {
+                Label("Delete channel", systemImage: "trash")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.body.weight(.semibold))
+                .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                .background(Color.primary.opacity(0.055), in: Circle())
+                .contentShape(Circle())
+        }
+        .accessibilityLabel("Channel options")
+        .accessibilityIdentifier("channels.options")
     }
 
     @ViewBuilder
     private func headerActions(_ channel: BroadcastChannel) -> some View {
         if channel.isOwner {
-            Button {
-                if let block = app.channelsMutationBlock { explainBlock(block) } else { showComposer = true }
-            } label: {
-                Label("New announcement", systemImage: "square.and.pencil")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(Color.modulaOnPrimary)
-            .modulaPrimaryCTA()
-            .accessibilityIdentifier("channels.compose")
-        } else {
-            Button {
-                if let block = app.channelsMutationBlock {
-                    explainBlock(block)
-                } else {
-                    Task { await store.toggleFollow(channel) }
+            HStack(spacing: 10) {
+                Button {
+                    if let block = app.channelsMutationBlock { explainBlock(block) } else { showComposer = true }
+                } label: {
+                    Label("New announcement", systemImage: "square.and.pencil")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
+                        .contentShape(Capsule())
                 }
-            } label: {
-                Label(
-                    channel.isFollowing ? "Following" : "Follow",
-                    systemImage: channel.isFollowing ? "checkmark" : "plus"
-                )
-                .frame(maxWidth: .infinity)
+                .buttonStyle(.plain)
+                .modulaPrimaryCTA()
+                .accessibilityIdentifier("channels.compose")
+                if app.channelsMutationBlock == nil {
+                    Button {
+                        showEdit = true
+                    } label: {
+                        Text("Edit")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 18)
+                            .frame(minHeight: ModulaLayout.minimumTouch)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .background(Color.primary.opacity(0.05), in: Capsule())
+                    .overlay(Capsule().stroke(Color.primary.opacity(0.16), lineWidth: 1))
+                    .accessibilityLabel("Edit channel")
+                    .accessibilityIdentifier("channels.edit.open")
+                }
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(Color.modulaOnPrimary)
-            .modulaPrimaryCTA()
-            .disabled(store.followBusyIDs.contains(channel.id))
-            .accessibilityLabel(channel.isFollowing ? "Following. Tap to unfollow \(channel.title)" : "Follow \(channel.title)")
-            .accessibilityIdentifier("channels.follow")
+        } else {
+            ChannelFollowButton(channel: channel, onBlocked: explainBlock)
         }
+    }
+
+    /// The small print, in the open: who can post, who can read, when it
+    /// began, and where the art came from.
+    private func about(_ channel: BroadcastChannel) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label {
+                Text(headerNote(channel))
+            } icon: {
+                Image(systemName: "megaphone")
+            }
+            Label {
+                Text("Public channel — anyone can read it, signed in or not. Followers are never listed, only counted.")
+            } icon: {
+                Image(systemName: "globe")
+            }
+            if let createdAt = channel.createdAt {
+                Label {
+                    Text("Created \(createdAt.formatted(date: .abbreviated, time: .omitted))")
+                } icon: {
+                    Image(systemName: "calendar")
+                }
+            }
+            Label {
+                Text("The art is generated by modula from this channel. It is not an uploaded cover.")
+            } icon: {
+                Image(systemName: "paintpalette")
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .labelStyle(ChannelAboutLabelStyle())
+        .accessibilityIdentifier("channels.about")
     }
 
     private func headerNote(_ channel: BroadcastChannel) -> String {
@@ -553,7 +1006,7 @@ struct ChannelDetailView: View {
             return "This is your channel. Only you can post; followers react and vote, they cannot reply."
         }
         if !app.auth.isSignedIn {
-            return "Anyone can read this public channel. Sign in and follow it to react and vote."
+            return "Only the channel owner can post here. Sign in and follow it to react and vote."
         }
         if app.actingActor.isActingAsNonPrimary {
             return "Only the channel owner can post here."
@@ -566,10 +1019,11 @@ struct ChannelDetailView: View {
     private func pendingPollCard(_ pending: PendingChannelPoll) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Label("Your poll did not attach", systemImage: "chart.bar.xaxis")
-                .font(.subheadline.bold())
+                .font(.subheadline.weight(.semibold))
             Text("The question is live as a text announcement, so nothing was posted twice. Retry to add the poll to that same announcement, or keep it as text.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             if !pending.lastError.isEmpty {
                 Text(pending.lastError)
                     .font(.caption)
@@ -591,27 +1045,45 @@ struct ChannelDetailView: View {
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("channels.poll.keepText")
             }
+            .padding(.top, 4)
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.06))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .accessibilityIdentifier("channels.poll.pending")
     }
 
+    // A builder, not a stack, so the page's LazyVStack keeps the timeline
+    // lazy instead of realising every announcement at once.
+    @ViewBuilder
     private func postsSection(_ channel: BroadcastChannel) -> some View {
         let state = store.postsState(for: channelID)
         let canInteract = app.channelsMutationBlock == nil && (channel.isOwner || channel.isFollowing)
-        return VStack(alignment: .leading, spacing: 12) {
-            Text("Announcements")
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
+        Group {
+            ChannelHairline()
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("Announcements")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                if channel.messageCount > 0 {
+                    Text(channel.messageCount.formatted(.number))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(app.appearance.liveAccent)
+                        .monospacedDigit()
+                        .accessibilityHidden(true)
+                }
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.top, 18)
+            .padding(.bottom, 4)
             if state.posts.isEmpty {
                 switch state.loadState {
                 case .failed(let message):
                     ModulaErrorState(message: message) {
                         Task { await store.refreshPosts(channelID) }
                     }
+                    .padding(.horizontal, ModulaLayout.contentInset)
                     .padding(.top, 24)
                     .accessibilityIdentifier("channels.posts.error")
                 case .loaded:
@@ -620,14 +1092,18 @@ struct ChannelDetailView: View {
                         message: channel.isOwner
                             ? "Post the first announcement or poll and it will show up here for everyone."
                             : "When the owner posts, it will show up here.",
-                        symbol: "megaphone"
+                        symbol: "megaphone",
+                        primaryTitle: channel.isOwner && app.channelsMutationBlock == nil ? "New announcement" : nil,
+                        primarySymbol: "square.and.pencil",
+                        primaryAction: channel.isOwner && app.channelsMutationBlock == nil ? { showComposer = true } : nil,
+                        primaryIdentifier: "channels.posts.empty.compose"
                     )
-                    .padding(.top, 16)
+                    .padding(.horizontal, ModulaLayout.contentInset)
+                    .padding(.top, 20)
                     .accessibilityIdentifier("channels.posts.empty")
                 default:
-                    ProgressView()
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.top, 24)
+                    ModulaSkeletonList(title: "Loading announcements", rows: 3, showsMedia: false)
+                        .padding(.horizontal, ModulaLayout.contentInset)
                         .accessibilityIdentifier("channels.posts.loading")
                 }
             } else {
@@ -635,6 +1111,17 @@ struct ChannelDetailView: View {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .padding(.horizontal, ModulaLayout.contentInset)
+                        .padding(.vertical, 8)
+                }
+                if !canInteract, let note = interactionNote(channel) {
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, ModulaLayout.contentInset)
+                        .padding(.vertical, 8)
+                        .accessibilityIdentifier("channels.posts.readOnly")
                 }
                 ForEach(state.posts) { post in
                     ChannelPostRow(
@@ -648,19 +1135,124 @@ struct ChannelDetailView: View {
                             Task { await store.loadMorePosts(channelID) }
                         }
                     }
+                    if post.id != state.posts.last?.id {
+                        ChannelHairline()
+                            .padding(.leading, CGFloat(ModulaLayout.contentInset) + 50)
+                    }
                 }
                 if state.loadState == .loadingMore {
                     ProgressView()
                         .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 18)
                 } else if state.nextCursor != nil {
                     Button("Load more announcements") {
                         Task { await store.loadMorePosts(channelID) }
                     }
-                    .frame(maxWidth: .infinity, alignment: .center)
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
+                    .padding(.top, 10)
                     .accessibilityIdentifier("channels.posts.more")
                 }
             }
+        }
+    }
+
+    /// Once, above the timeline — never repeated under every post.
+    private func interactionNote(_ channel: BroadcastChannel) -> String? {
+        if !app.auth.isSignedIn {
+            return "You are reading as a guest. Sign in to modula and follow this channel to react and vote."
+        }
+        if app.actingActor.isActingAsNonPrimary {
+            return "Reacting and voting are paused while you are acting as another identity."
+        }
+        if !channel.isOwner && !channel.isFollowing {
+            return "Follow this channel to react and vote. Reading needs nothing."
+        }
+        return nil
+    }
+}
+
+/// Icon column held to one width so the about lines share a left edge in
+/// either reading direction.
+private struct ChannelAboutLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            configuration.icon
+                .frame(width: 16)
+                .accessibilityHidden(true)
+            configuration.title
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// The generated cover: the channel's pattern at full width, its initials
+/// large and quiet behind. Decorative, and hidden from VoiceOver — the
+/// name below it is the real thing.
+struct ChannelCover: View {
+    let channel: BroadcastChannel
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var identity: ChannelArtIdentity { ChannelArtIdentity.make(id: channel.id, title: channel.title) }
+    private var height: CGFloat { typeSize.isAccessibilitySize ? 118 : 152 }
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            ChannelArt(identity: identity)
+            if !identity.initials.isEmpty {
+                Text(identity.initials)
+                    .font(.system(size: height * 0.86, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.white.opacity(0.16))
+                    .lineLimit(1)
+                    .padding(.trailing, 10)
+                    .offset(y: height * 0.16)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .clipped()
+        .accessibilityHidden(true)
+    }
+}
+
+/// Followers and announcements as numbers first, public beside them.
+/// Counts only — the server sends no roster and none is implied.
+struct ChannelStatsLine: View {
+    let channel: BroadcastChannel
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) { stats }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 22) { stats }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            "\(channelCountLabel(channel.followerCount, "follower", "followers")), \(channelCountLabel(channel.messageCount, "announcement", "announcements")), public channel"
+        )
+        .accessibilityIdentifier("channels.counts")
+    }
+
+    @ViewBuilder
+    private var stats: some View {
+        stat(channel.followerCount, channel.followerCount == 1 ? "follower" : "followers")
+        stat(channel.messageCount, channel.messageCount == 1 ? "announcement" : "announcements")
+        Label("Public", systemImage: "globe")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+    }
+
+    private func stat(_ count: Int, _ label: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text(count.formatted(.number))
+                .font(.body.weight(.bold))
+                .monospacedDigit()
+            Text(label)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
         }
     }
 }
@@ -669,35 +1261,57 @@ struct ChannelDetailView: View {
 
 struct ChannelPostRow: View {
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.dynamicTypeSize) private var typeSize
     let channel: BroadcastChannel
     let post: ChannelPost
     /// Signed in, primary identity, and the owner or a follower — exactly
     /// who the server lets react and vote.
     let canInteract: Bool
     var onDelete: (ChannelPost) -> Void = { _ in }
+    @State private var showReactionPicker = false
+    @State private var confirmCancelPoll = false
 
     private var store: ChannelsStore { app.channels }
+    private var indent: CGFloat { typeSize.isAccessibilitySize ? 0 : 50 }
+    private var pollIsOpen: Bool {
+        guard let poll = post.poll else { return false }
+        return !poll.isClosed() && post.pollStatus != "cancelled"
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 12) {
+                ChannelAvatar(channel: channel, size: 38)
+                VStack(alignment: .leading, spacing: 1) {
                     // The owner posts every announcement and the message DTO
                     // carries no author, so the byline is the channel's.
                     Text(channel.title)
-                        .font(.subheadline.bold())
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
                     if let createdAt = post.createdAt {
-                        Text(createdAt.formatted(date: .abbreviated, time: .shortened))
+                        Text(ModulaTimeFormat.short(createdAt))
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .accessibilityLabel(createdAt.formatted(date: .abbreviated, time: .shortened))
                     }
                 }
                 Spacer(minLength: 4)
-                Label(post.kind.title, systemImage: post.kind.symbol)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                if post.kind != .text {
+                    Label(post.kind.title, systemImage: post.kind.symbol)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .labelStyle(.titleAndIcon)
+                }
                 if channel.isOwner && app.channelsMutationBlock == nil {
                     Menu {
+                        if pollIsOpen && post.pollVersion != nil {
+                            Button {
+                                confirmCancelPoll = true
+                            } label: {
+                                Label("End poll now", systemImage: "chart.bar.xaxis")
+                            }
+                            .accessibilityIdentifier("channels.poll.cancel.\(post.id)")
+                        }
                         Button(role: .destructive) {
                             onDelete(post)
                         } label: {
@@ -705,6 +1319,8 @@ struct ChannelPostRow: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
                             .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
                             .contentShape(Rectangle())
                     }
@@ -712,92 +1328,218 @@ struct ChannelPostRow: View {
                     .accessibilityIdentifier("channels.post.options.\(post.id)")
                 }
             }
-            if let text = post.text {
-                Text(text)
-                    .font(.body)
-                    .textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 12) {
+                if let text = post.text {
+                    Text(text)
+                        .font(.body)
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+                ForEach(post.media) { media in
+                    ChannelMediaView(media: media, channelTitle: channel.title)
+                }
+                if let poll = post.poll {
+                    ChannelPollView(channelID: channel.id, post: post, poll: poll, canInteract: canInteract)
+                }
+                reactionRow
             }
-            ForEach(post.media) { media in
-                ChannelMediaView(media: media, channelTitle: channel.title)
-            }
-            if let poll = post.poll {
-                ChannelPollView(channelID: channel.id, post: post, poll: poll, canInteract: canInteract)
-            }
-            reactionRow
+            .padding(.leading, indent)
+            .padding(.top, 10)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.05))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .padding(.horizontal, ModulaLayout.contentInset)
+        .padding(.vertical, 18)
+        .confirmationDialog(
+            "End this poll now?",
+            isPresented: $confirmCancelPoll,
+            titleVisibility: .visible
+        ) {
+            Button("End poll", role: .destructive) {
+                Task { await store.cancelPoll(channelID: channel.id, postID: post.id) }
+            }
+            Button("Keep it open", role: .cancel) {}
+        } message: {
+            Text("Voting stops straight away. The announcement stays, and the results follow the rule you chose when you posted it.")
+        }
         .accessibilityIdentifier("channels.post.\(post.id)")
     }
 
-    /// Every type when the viewer may react; only the counts that exist
-    /// when they may not, so a read-only page never shows eight dead
-    /// buttons. A wrapping flow, not a fixed row: at large Dynamic Type
-    /// the capsules take another line instead of squeezing.
+    /// Only the reactions that exist, plus one quiet way in. The full set
+    /// lives in modula's shared picker, opened on purpose — eight empty
+    /// circles under every announcement said nothing.
     @ViewBuilder
     private var reactionRow: some View {
-        let shown = ChannelReaction.allCases.filter { canInteract || post.reactionCount(for: $0.rawValue) > 0 }
-        if !shown.isEmpty {
-            ModulaFlowLayout(spacing: 6) {
-                ForEach(shown, id: \.self) { reaction in
-                    reactionCapsule(reaction)
+        let chips = ChannelReactionPresentation.chips(for: post)
+        VStack(alignment: .leading, spacing: 10) {
+            if showReactionPicker && canInteract {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    ModulaReactionPicker(
+                        options: ChannelReaction.allCases.map {
+                            ModulaEmojiReactionOption(id: $0.rawValue, emoji: $0.glyph, title: $0.label)
+                        },
+                        selectedID: post.viewerReaction,
+                        emojiSize: 25,
+                        slotWidth: 44,
+                        onPick: { option in
+                            showReactionPicker = false
+                            Task {
+                                await store.toggleReaction(
+                                    channelID: channel.id, postID: post.id, type: option.id
+                                )
+                            }
+                        }
+                    )
+                    .padding(.vertical, 4)
+                }
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                .accessibilityIdentifier("channels.react.picker.\(post.id)")
+            }
+            if !chips.isEmpty || canInteract {
+                ModulaFlowLayout(spacing: 8) {
+                    ForEach(chips) { chip in
+                        reactionChip(chip)
+                    }
+                    if canInteract {
+                        Button {
+                            showReactionPicker.toggle()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: showReactionPicker ? "xmark" : "face.smiling")
+                                    .font(.subheadline)
+                                Text(showReactionPicker ? "Close" : "React")
+                                    .font(.subheadline.weight(.medium))
+                            }
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: ModulaLayout.minimumTouch)
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(store.reactBusyIDs.contains(post.id))
+                        .accessibilityLabel(showReactionPicker ? "Close reactions" : "React to this announcement")
+                        .accessibilityIdentifier("channels.react.open.\(post.id)")
+                    }
                 }
             }
-        }
-        if post.totalReactions > 0 {
-            Text(channelCountLabel(post.totalReactions, "reaction", "reactions"))
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 
-    private func reactionCapsule(_ reaction: ChannelReaction) -> some View {
-        let count = post.reactionCount(for: reaction.rawValue)
-        let selected = post.viewerReaction == reaction.rawValue
-        return Button {
-            Task { await store.toggleReaction(channelID: channel.id, postID: post.id, type: reaction.rawValue) }
+    private func reactionChip(_ chip: ChannelReactionPresentation.Chip) -> some View {
+        Button {
+            Task {
+                await store.toggleReaction(
+                    channelID: channel.id, postID: post.id, type: chip.reaction.rawValue
+                )
+            }
         } label: {
-            HStack(spacing: 4) {
-                Text(reaction.glyph)
-                if count > 0 {
-                    Text("\(count)")
-                        .font(.caption.bold())
+            HStack(spacing: 5) {
+                Text(chip.reaction.glyph)
+                    .accessibilityHidden(true)
+                if chip.count > 0 {
+                    Text(chip.count.formatted(.number))
+                        .font(.caption.weight(.bold))
                         .monospacedDigit()
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 12)
             .frame(minHeight: ModulaLayout.minimumTouch)
-            .background(selected ? Color.accentColor.opacity(0.22) : Color.primary.opacity(0.07))
-            .clipShape(Capsule())
-            .overlay(Capsule().stroke(selected ? Color.accentColor : Color.clear, lineWidth: 1))
+            .background(
+                chip.selected ? app.appearance.liveAccent.opacity(0.18) : Color.primary.opacity(0.055),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().stroke(
+                    chip.selected ? app.appearance.liveAccent : Color.clear,
+                    lineWidth: 1
+                )
+            )
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .disabled(!canInteract || store.reactBusyIDs.contains(post.id))
-        .accessibilityLabel("\(reaction.label) reaction\(count > 0 ? ", \(count)" : "")\(selected ? ", yours" : "")")
-        .accessibilityIdentifier("channels.react.\(reaction.rawValue).\(post.id)")
+        .accessibilityLabel(
+            "\(chip.reaction.label) reaction\(chip.count > 0 ? ", \(chip.count)" : "")\(chip.selected ? ", yours. Tap to remove" : "")"
+        )
+        .accessibilityAddTraits(chip.selected ? [.isSelected] : [])
+        .accessibilityIdentifier("channels.react.\(chip.reaction.rawValue).\(post.id)")
     }
 }
 
 // MARK: - Poll
 
+/// The results-and-state half of a poll footer, pure so the copy can be
+/// pinned in tests. Production keeps after-vote tallies hidden from a
+/// non-voter even after the poll closes or is cancelled, so an ended poll
+/// must never say results come after voting — voting is no longer
+/// possible. There is no owner exception in the server DTO either: an
+/// owner who ends an after-vote poll without voting gets the same hidden
+/// tallies, so this deliberately takes no owner flag. The vote count is
+/// read only when the server showed the tallies; hidden is never zero.
+enum ChannelPollFooterPresentation {
+    static func parts(
+        resultsVisible: Bool,
+        totalVotes: Int,
+        visibility: ChannelPollResultsVisibility?,
+        viewerHasVoted: Bool,
+        isClosed: Bool,
+        isCancelled: Bool,
+        closesLabel: String?
+    ) -> [String] {
+        let ended = isClosed || isCancelled
+        var parts: [String] = []
+        if resultsVisible {
+            parts.append(channelCountLabel(totalVotes, "vote", "votes"))
+        } else if ended {
+            if visibility == .afterVote && !viewerHasVoted {
+                parts.append("Results are shown only to people who voted")
+            } else {
+                // Any other hidden ended state (a stale after-close
+                // payload, an unknown rule) promises nothing either.
+                parts.append("Results are not available to you")
+            }
+        } else {
+            switch visibility {
+            case .afterVote where !viewerHasVoted:
+                parts.append("Results after you vote")
+            case .afterClose:
+                parts.append("Results when it closes")
+            case .afterVote, .always, nil:
+                parts.append("Results are hidden for now")
+            }
+        }
+        if isCancelled {
+            parts.append("Ended by the owner")
+        } else if ended {
+            parts.append(resultsVisible ? "Final results" : "Closed")
+        } else if let closesLabel {
+            parts.append(closesLabel)
+        }
+        return parts
+    }
+}
+
 struct ChannelPollView: View {
     @Environment(AppEnvironment.self) private var app
+    @ModulaLivePalette private var palette
     let channelID: String
     let post: ChannelPost
     let poll: SocialPostPoll
     let canInteract: Bool
 
     private var store: ChannelsStore { app.channels }
-    private var canVote: Bool { canInteract && !poll.isClosed() }
+    private var isCancelled: Bool { post.pollStatus == "cancelled" }
+    private var isClosed: Bool { isCancelled || poll.isClosed() }
+    private var canVote: Bool { canInteract && !isClosed }
+    /// A locked poll the viewer has already answered: the server refuses a
+    /// change, so the other rows stop pretending to be buttons.
+    private var voteLocked: Bool { !poll.viewerVotes.isEmpty && !post.pollAllowsVoteChanges }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             if let question = poll.question, question != post.text {
                 Text(question)
-                    .font(.subheadline.bold())
+                    .font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
             }
             let percentages = poll.percentages()
             ForEach(poll.options) { option in
@@ -806,26 +1548,36 @@ struct ChannelPollView: View {
             Text(pollFooter)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surface.opacity(0.72), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(palette.separator, lineWidth: 0.5)
+        )
         .accessibilityIdentifier("channels.poll.\(post.id)")
     }
 
     private var pollFooter: String {
-        var parts: [String] = []
-        if post.pollResultsVisible {
-            parts.append(channelCountLabel(poll.totalVotes, "vote", "votes"))
-        } else {
-            parts.append("Results are hidden for now")
-        }
-        if poll.isClosed() {
-            parts.append(post.pollResultsVisible ? "Final results" : "Closed")
-        } else if let closesAt = poll.closesAt {
-            parts.append("Closes \(closesAt.formatted(date: .abbreviated, time: .shortened))")
+        var parts = ChannelPollFooterPresentation.parts(
+            resultsVisible: post.pollResultsVisible,
+            totalVotes: poll.totalVotes,
+            visibility: post.pollResultsVisibility,
+            viewerHasVoted: poll.hasVoted,
+            isClosed: isClosed,
+            isCancelled: isCancelled,
+            closesLabel: poll.closesAt.map { "Closes \(ModulaTimeFormat.absolute($0))" }
+        )
+        if !isClosed && !post.pollAllowsVoteChanges {
+            parts.append(voteLocked ? "Your vote is locked" : "One vote, no changes")
         }
         // Only when following is actually the missing step — not when the
         // viewer is signed out or acting as another identity, which the
-        // channel header already explains.
-        if !canInteract && !poll.isClosed() && app.channelsMutationBlock == nil {
+        // channel page already explains once.
+        if !canInteract && !isClosed && app.channelsMutationBlock == nil {
             parts.append("Follow this channel to vote")
         }
         return parts.joined(separator: " · ")
@@ -834,60 +1586,63 @@ struct ChannelPollView: View {
     private func optionButton(_ option: SocialPostPoll.Option, percent: Int) -> some View {
         let voted = poll.viewerVotes.contains(option.id)
         let isLeader = post.pollResultsVisible && poll.leaders.contains(option.id) && poll.totalVotes > 0
+        let enabled = canVote && !voted && !voteLocked && !store.voteBusyIDs.contains(post.id)
         return Button {
-            guard canVote else { return }
+            guard enabled else { return }
             Task { await store.vote(channelID: channelID, postID: post.id, optionID: option.id) }
         } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(option.text)
-                        .font(.subheadline)
+                        .font(.subheadline.weight(voted || isLeader ? .semibold : .regular))
                         .foregroundStyle(.primary)
                         .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                     if voted {
                         Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.accent)
-                            .accessibilityHidden(true)
-                    }
-                    if isLeader {
-                        Image(systemName: "crown.fill")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(app.appearance.liveAccent)
                             .accessibilityHidden(true)
                     }
                     Spacer(minLength: 4)
                     if post.pollResultsVisible {
                         Text("\(percent)%")
-                            .font(.caption.bold())
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                     }
-                }
-                if post.pollResultsVisible {
-                    GeometryReader { proxy in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(Color.primary.opacity(0.10))
-                            Capsule()
-                                .fill(voted ? Color.accentColor : Color.accentColor.opacity(0.55))
-                                .frame(width: poll.fraction(for: option) > 0 ? max(4, proxy.size.width * poll.fraction(for: option)) : 0)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch, alignment: .leading)
+            .background {
+                // The tally is the row's own fill, clipped to the row — no
+                // separate bar to read against the words.
+                ZStack(alignment: .leading) {
+                    Color.primary.opacity(0.045)
+                    if post.pollResultsVisible && poll.fraction(for: option) > 0 {
+                        GeometryReader { proxy in
+                            Rectangle()
+                                .fill(
+                                    voted
+                                        ? app.appearance.liveAccent.opacity(0.28)
+                                        : app.appearance.liveAccent.opacity(isLeader ? 0.18 : 0.10)
+                                )
+                                .frame(width: max(6, proxy.size.width * poll.fraction(for: option)))
                         }
+                        .accessibilityHidden(true)
                     }
-                    .frame(height: 6)
-                    .accessibilityHidden(true)
                 }
             }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.primary.opacity(0.06))
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 12)
-                    .stroke(voted ? Color.accentColor : Color.clear, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(voted ? app.appearance.liveAccent : Color.clear, lineWidth: 1.5)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 12))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
-        .disabled(!canVote || store.voteBusyIDs.contains(post.id))
+        .disabled(!enabled)
         .accessibilityLabel(optionAccessibilityLabel(option, percent: percent, voted: voted))
+        .accessibilityAddTraits(voted ? [.isSelected] : [])
         .accessibilityIdentifier("channels.poll.option.\(option.id)")
     }
 
@@ -898,7 +1653,6 @@ struct ChannelPollView: View {
         return label
     }
 }
-
 // MARK: - Existing media (render only in v1)
 
 struct ChannelMediaView: View {
@@ -915,21 +1669,25 @@ struct ChannelMediaView: View {
             ChannelVideoView(media: media)
         default:
             if let url = media.url ?? media.thumbnailURL {
-                AsyncImage(url: url) { phase in
+                // modula's authenticated, downsampled pipeline, keyed by the
+                // message's own media id — never a bare AsyncImage fetch.
+                ModulaRemoteImage(url: url, cacheKey: "channel-media-\(media.id)") { phase in
                     switch phase {
                     case .success(let image):
-                        image
+                        Image(uiImage: image)
                             .resizable()
                             .scaledToFit()
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                     case .failure:
                         Label("Photo unavailable", systemImage: "photo")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                    default:
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 18)
+                    case .loading:
                         ProgressView()
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 24)
+                            .padding(.vertical, 32)
                     }
                 }
                 .accessibilityLabel(media.altText ?? "Channel photo")
@@ -948,13 +1706,13 @@ struct ChannelVideoView: View {
             if let player, isPlaying {
                 VideoPlayer(player: player)
                     .frame(height: 240)
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             } else {
                 playButton
                     .frame(maxWidth: .infinity)
                     .frame(height: 120)
                     .background(Color.primary.opacity(0.10))
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
             if let duration = media.duration {
                 Text("Video · \(Self.durationLabel(duration))")
@@ -1088,7 +1846,7 @@ struct ChannelVoiceNoteRow: View {
         }
         .padding(10)
         .background(Color.primary.opacity(0.06))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .onDisappear { player.stop() }
     }
 
@@ -1110,6 +1868,60 @@ struct ChannelPublicNote: View {
         Text("This is a public channel: anyone can read it, even without following or signing in. It is not private and not end-to-end encrypted. Only you can post; followers react and vote, they cannot reply. Followers are not shown to each other or to you — only the follower count.")
             .font(.caption)
             .foregroundStyle(.secondary)
+    }
+}
+
+/// The channel as it will look, drawn with the same art the list and page
+/// use. A new channel has no id yet, so its preview seeds from the name
+/// and the caption says the pattern settles on creation; an existing
+/// channel keeps its art through any rename, because the seed is the id.
+struct ChannelEditorPreview: View {
+    let channelID: String
+    let title: String
+    let description: String
+    var ownerHandle: String?
+
+    private var shownTitle: String {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "Your channel" : trimmed
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 14) {
+                ChannelArtTile(
+                    identity: ChannelArtIdentity.make(id: channelID, title: shownTitle),
+                    side: 68
+                )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(shownTitle)
+                        .font(.headline)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let ownerHandle {
+                        Text("@\(ownerHandle)")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    let about = description.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !about.isEmpty {
+                        Text(about)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            Text(channelID.isEmpty
+                ? "Art is generated by modula — there is no cover to upload. The final pattern settles when the channel is created, then stays yours."
+                : "Art is generated by modula from this channel and stays the same when you rename it. There is no cover to upload.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.vertical, 6)
+        .accessibilityIdentifier("channels.editor.preview")
     }
 }
 
@@ -1165,6 +1977,9 @@ struct ChannelCreateView: View {
 
     private var form: some View {
         Form {
+            Section {
+                ChannelEditorPreview(channelID: "", title: title, description: description)
+            }
             Section("Channel") {
                 TextField("Channel name", text: $title)
                     .accessibilityIdentifier("channels.create.title")
@@ -1233,6 +2048,12 @@ struct ChannelEditView: View {
 
     var body: some View {
         Form {
+            Section {
+                ChannelEditorPreview(
+                    channelID: channel.id, title: title,
+                    description: description, ownerHandle: channel.ownerHandle
+                )
+            }
             Section("Channel") {
                 TextField("Channel name", text: $title)
                     .accessibilityIdentifier("channels.edit.title")
@@ -1368,13 +2189,30 @@ struct ChannelComposerSheet: View {
 
     var body: some View {
         Form {
-            Section("Announce to \(channel.title)") {
+            Section {
+                HStack(spacing: 12) {
+                    ChannelAvatar(channel: channel, size: 44)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(channel.title)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                        Text("\(channelCountLabel(channel.followerCount, "follower", "followers")) · only you can post")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 4)
+            }
+            Section(kind == .poll ? "Poll" : "Announcement") {
+                // A picker inside the form rather than page navigation,
+                // so the shared capsule, not text tabs.
                 ModulaSegmentedControl(
-                    "Post type", selection: $kind,
+                    "Post type",
+                    selection: $kind,
                     options: ChannelComposerKind.allCases,
-                    symbol: { $0.symbol },
-                    title: { $0.title }
-                )
+                    identifier: { "channels.composer.kind.\($0.rawValue)" }
+                ) { $0.title }
                 .accessibilityIdentifier("channels.composer.kind")
                 Label("Public — anyone can read this", systemImage: "globe")
                     .font(.caption)
@@ -1462,18 +2300,37 @@ struct ChannelComposerSheet: View {
             if pollDraft.options.count < 4 {
                 Button("Add option") { pollDraft.options.append("") }
             }
-            ModulaSegmentedControl(
-                "Closes in", selection: $pollDuration,
-                segments: [
-                    (60 * 60, "1 hour"),
-                    (24 * 60 * 60, "1 day"),
-                    (3 * 24 * 60 * 60, "3 days"),
-                    (7 * 24 * 60 * 60, "7 days"),
-                ]
-            )
-            Text("2–4 options, 25 characters each, all different. Followers can change their vote until the poll closes.")
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Closes in")
+                    .font(.subheadline.weight(.semibold))
+                // Likewise an in-form picker: the shared capsule.
+                ModulaSegmentedControl(
+                    "Closes in",
+                    selection: $pollDuration,
+                    options: [TimeInterval(60 * 60), 24 * 60 * 60, 3 * 24 * 60 * 60, 7 * 24 * 60 * 60],
+                    identifier: { "channels.composer.poll.duration.\(Int($0))" }
+                ) { Self.durationTitle($0) }
+            }
+            Picker("Results", selection: $pollDraft.resultsVisibility) {
+                ForEach(ChannelPollResultsVisibility.allCases, id: \.self) { rule in
+                    Text(rule.title).tag(rule)
+                }
+            }
+            .accessibilityIdentifier("channels.composer.poll.results")
+            Toggle("Allow vote changes", isOn: $pollDraft.allowsVoteChanges)
+                .accessibilityIdentifier("channels.composer.poll.changes")
+            Text("2–4 options, 25 characters each, all different. \(pollDraft.allowsVoteChanges ? "Followers can change their vote until the poll closes." : "Each follower votes once, with no changes.") You can end the poll early from the announcement.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    private static func durationTitle(_ duration: TimeInterval) -> String {
+        switch duration {
+        case 60 * 60: "1 hour"
+        case 24 * 60 * 60: "1 day"
+        case 3 * 24 * 60 * 60: "3 days"
+        default: "7 days"
         }
     }
 

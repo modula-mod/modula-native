@@ -28,6 +28,14 @@ import Foundation
 // - A channel DTO carries ownerActorId + ownerHandle (nullable) and NO
 //   owner name or avatar. A message DTO carries authorActorId and NO
 //   nested author. Nothing here invents either.
+// - `icon` is an opaque string of 1-200 characters (migration 143; the
+//   service validates it with the same limits as custom feeds and never
+//   fetches it). It has NO defined symbol, URL or emoji meaning in
+//   production (API f6b3c33e), so this client does not render it, fetch
+//   it or invent a picker convention for it; edits omit the field, which
+//   preserves whatever the server holds.
+//   Channel art is generated on device from the stable channel id; it is
+//   not an uploaded cover and no cover field exists.
 // - Channels are always public. There is no private channel, no search,
 //   no unread state, no mute and no channel notifications on the server,
 //   so none is offered.
@@ -131,6 +139,10 @@ struct BroadcastChannel: Identifiable, Hashable, Sendable {
     let id: String
     var title: String
     var description: String?
+    /// Raw server icon string, trimmed and kept only so the DTO is not
+    /// silently lossy. It has no defined semantics, so it is never
+    /// rendered, fetched or written back.
+    var icon: String?
     let ownerActorId: String?
     /// The only owner identity the server sends. Nil stays nil — no
     /// invented name, no actor id dressed up as a handle.
@@ -147,6 +159,7 @@ struct BroadcastChannel: Identifiable, Hashable, Sendable {
         id: String,
         title: String,
         description: String? = nil,
+        icon: String? = nil,
         ownerActorId: String? = nil,
         ownerHandle: String? = nil,
         followerCount: Int = 0,
@@ -159,6 +172,7 @@ struct BroadcastChannel: Identifiable, Hashable, Sendable {
         self.id = id
         self.title = title
         self.description = description
+        self.icon = icon
         self.ownerActorId = ownerActorId
         self.ownerHandle = ownerHandle
         self.followerCount = followerCount
@@ -179,6 +193,10 @@ struct BroadcastChannel: Identifiable, Hashable, Sendable {
             description: value["description"]?.string.flatMap {
                 let trimmed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
                 return trimmed.isEmpty ? nil : trimmed
+            },
+            icon: value["icon"]?.string.flatMap {
+                let trimmed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty || trimmed.count > 200 ? nil : trimmed
             },
             ownerActorId: value["ownerActorId"]?.string,
             ownerHandle: value["ownerHandle"]?.string.flatMap { $0.isEmpty ? nil : $0 },
@@ -237,7 +255,7 @@ enum ChannelPostKind: String, Hashable, Sendable {
 /// One reaction type on a channel post. The shared GREENFIELD_REACTION_TYPES
 /// set — the same eight types (and glyphs) as reactions on posts.
 /// Glyphs are reaction content, not UI icons.
-enum ChannelReaction: String, CaseIterable, Sendable {
+enum ChannelReaction: String, CaseIterable, Hashable, Sendable {
     case like
     case love
     case laugh
@@ -285,20 +303,59 @@ struct ChannelReactionCount: Hashable, Sendable {
 /// (afterVote / afterClose); the shared SocialPostPoll decoder reads null
 /// as zero, so visibility travels alongside and the UI never presents
 /// hidden results as 0%.
+/// The server's three results rules, exactly as stored. Visibility of the
+/// tallies themselves is still read from whether `totalVotes` arrived —
+/// this only explains why, it never overrides the server.
+enum ChannelPollResultsVisibility: String, CaseIterable, Hashable, Sendable {
+    case always
+    case afterVote
+    case afterClose
+
+    var title: String {
+        switch self {
+        case .always: "Always"
+        case .afterVote: "After voting"
+        case .afterClose: "When it closes"
+        }
+    }
+}
+
 struct ChannelPollUpdate: Hashable, Sendable {
     var poll: SocialPostPoll
     var resultsVisible: Bool
+    /// Fields the shared SocialPostPoll decoder drops, carried here so a
+    /// poll can really be cancelled (expectedVersion) and its rules can
+    /// be stated rather than guessed.
+    var version: Int?
+    var status: String?
+    var resultsVisibility: ChannelPollResultsVisibility?
+    var allowsVoteChanges: Bool
 
     init?(json value: JSONValue) {
         guard let poll = SocialPostPoll(json: value) else { return nil }
         self.poll = poll
         // totalVotes is a number exactly when the server shows results.
         self.resultsVisible = value["totalVotes"]?.int != nil
+        self.version = value["version"]?.int
+        self.status = value["status"]?.string
+        self.resultsVisibility = value["resultsVisibility"]?.string.flatMap(ChannelPollResultsVisibility.init(rawValue:))
+        self.allowsVoteChanges = value["allowVoteChanges"]?.bool ?? true
     }
 
-    init(poll: SocialPostPoll, resultsVisible: Bool) {
+    init(
+        poll: SocialPostPoll,
+        resultsVisible: Bool,
+        version: Int? = nil,
+        status: String? = nil,
+        resultsVisibility: ChannelPollResultsVisibility? = nil,
+        allowsVoteChanges: Bool = true
+    ) {
         self.poll = poll
         self.resultsVisible = resultsVisible
+        self.version = version
+        self.status = status
+        self.resultsVisibility = resultsVisibility
+        self.allowsVoteChanges = allowsVoteChanges
     }
 }
 
@@ -316,6 +373,10 @@ struct ChannelPost: Identifiable, Hashable, Sendable {
     let media: [SocialPostMedia]
     var poll: SocialPostPoll?
     var pollResultsVisible: Bool
+    var pollVersion: Int?
+    var pollStatus: String?
+    var pollResultsVisibility: ChannelPollResultsVisibility?
+    var pollAllowsVoteChanges: Bool
     var reactions: [ChannelReactionCount]
     var viewerReaction: String?
     let version: Int
@@ -344,6 +405,18 @@ struct ChannelPost: Identifiable, Hashable, Sendable {
         viewerReaction = type
     }
 
+    /// One place a server poll answer lands, so attach, vote and cancel
+    /// can never update the tallies and forget the version.
+    mutating func applyPoll(_ update: ChannelPollUpdate) {
+        poll = update.poll
+        pollResultsVisible = update.resultsVisible
+        pollVersion = update.version
+        pollStatus = update.status
+        pollResultsVisibility = update.resultsVisibility
+        pollAllowsVoteChanges = update.allowsVoteChanges
+        kind = .poll
+    }
+
     init(
         id: String,
         channelID: String,
@@ -353,6 +426,10 @@ struct ChannelPost: Identifiable, Hashable, Sendable {
         media: [SocialPostMedia] = [],
         poll: SocialPostPoll? = nil,
         pollResultsVisible: Bool = true,
+        pollVersion: Int? = nil,
+        pollStatus: String? = nil,
+        pollResultsVisibility: ChannelPollResultsVisibility? = nil,
+        pollAllowsVoteChanges: Bool = true,
         reactions: [ChannelReactionCount] = [],
         viewerReaction: String? = nil,
         version: Int = 0,
@@ -366,6 +443,10 @@ struct ChannelPost: Identifiable, Hashable, Sendable {
         self.media = media
         self.poll = poll
         self.pollResultsVisible = pollResultsVisible
+        self.pollVersion = pollVersion
+        self.pollStatus = pollStatus
+        self.pollResultsVisibility = pollResultsVisibility
+        self.pollAllowsVoteChanges = pollAllowsVoteChanges
         self.reactions = reactions
         self.viewerReaction = viewerReaction
         self.version = version
@@ -394,6 +475,10 @@ struct ChannelPost: Identifiable, Hashable, Sendable {
             media: media,
             poll: pollUpdate?.poll,
             pollResultsVisible: pollUpdate?.resultsVisible ?? true,
+            pollVersion: pollUpdate?.version,
+            pollStatus: pollUpdate?.status,
+            pollResultsVisibility: pollUpdate?.resultsVisibility,
+            pollAllowsVoteChanges: pollUpdate?.allowsVoteChanges ?? true,
             reactions: Self.reactionCounts(from: value["reactions"], viewerReaction: viewerReaction),
             viewerReaction: viewerReaction,
             version: value["version"]?.int ?? 0,
@@ -462,6 +547,9 @@ struct ChannelPollDraft: Hashable, Sendable {
     var question: String
     var options: [String]
     var closesAt: Date
+    /// The server's own defaults, now a real choice in the composer.
+    var resultsVisibility: ChannelPollResultsVisibility = .afterVote
+    var allowsVoteChanges: Bool = true
 
     var trimmedQuestion: String { question.trimmingCharacters(in: .whitespacesAndNewlines) }
     var trimmedOptions: [String] {
@@ -485,6 +573,118 @@ struct ChannelPollDraft: Hashable, Sendable {
     }
 }
 
+// MARK: - Generated channel art
+
+/// The deterministic identity behind a channel's generated art. Seeded
+/// from the stable server id alone, so renaming a channel never repaints
+/// it and every device draws the same art without storing or fetching an
+/// image. FNV-1a, never `Hasher`: Swift's hasher is seeded per launch.
+/// A channel that does not exist yet (the create preview) has no id, so
+/// its preview seeds from the name being typed and the editor says the
+/// final pattern settles when the channel is created.
+struct ChannelArtIdentity: Hashable, Sendable {
+    static let paletteCount = 8
+    static let patternCount = 4
+
+    let paletteIndex: Int
+    let patternIndex: Int
+    /// 0..<1 placements for the pattern's two main shapes.
+    let phase: Double
+    let secondaryPhase: Double
+    /// One or two letters from the title; empty when the title has no
+    /// letters or digits at all, in which case the art draws a megaphone.
+    let initials: String
+
+    static func make(id: String, title: String) -> ChannelArtIdentity {
+        let trimmedID = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = trimmedID.isEmpty
+            ? "preview:" + title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            : "channel:" + trimmedID
+        let hash = fnv1a(key)
+        return ChannelArtIdentity(
+            paletteIndex: Int(hash % UInt64(paletteCount)),
+            patternIndex: Int((hash >> 8) % UInt64(patternCount)),
+            phase: Double((hash >> 16) % 1_000) / 1_000,
+            secondaryPhase: Double((hash >> 32) % 1_000) / 1_000,
+            initials: initials(for: title)
+        )
+    }
+
+    static func fnv1a(_ value: String) -> UInt64 {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in value.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x0000_0100_0000_01b3
+        }
+        return hash
+    }
+
+    static func initials(for title: String) -> String {
+        let words = title.split { !$0.isLetter && !$0.isNumber }
+        let letters = words.prefix(2).compactMap { $0.first }
+        if letters.count == 2 { return String(letters).uppercased() }
+        if let word = words.first {
+            return String(word.prefix(1)).uppercased()
+        }
+        return ""
+    }
+}
+
+// MARK: - Filtering what is already loaded
+
+/// There is no channel search endpoint. This filters only the pages the
+/// list has already loaded, in their server order, and the UI labels it
+/// as exactly that. It never touches the cursor: loading more appends
+/// the next server page and the same filter simply applies to more rows.
+enum ChannelLoadedFilter {
+    static func isActive(_ query: String) -> Bool {
+        !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    static func apply(_ channels: [BroadcastChannel], query: String) -> [BroadcastChannel] {
+        let needle = fold(query.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !needle.isEmpty else { return channels }
+        let terms = needle.split(separator: " ").map(String.init)
+        return channels.filter { channel in
+            let haystack = fold([
+                channel.title,
+                channel.ownerHandle.map { "@" + $0 } ?? "",
+                channel.description ?? "",
+            ].joined(separator: " "))
+            return terms.allSatisfy { haystack.contains($0) }
+        }
+    }
+
+    private static func fold(_ value: String) -> String {
+        value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+}
+
+// MARK: - Reaction presentation
+
+/// Which reaction chips an announcement shows: the ones that exist.
+/// Eight empty circles said nothing and cost a row on every post; the
+/// picker carries the full set, the timeline carries the truth. The
+/// viewer's own reaction always shows, even if a stale count reads zero,
+/// so it can always be taken back.
+enum ChannelReactionPresentation {
+    struct Chip: Hashable, Sendable, Identifiable {
+        let reaction: ChannelReaction
+        let count: Int
+        let selected: Bool
+        var id: String { reaction.rawValue }
+    }
+
+    static func chips(for post: ChannelPost) -> [Chip] {
+        ChannelReaction.allCases.compactMap { reaction in
+            let count = max(0, post.reactionCount(for: reaction.rawValue))
+            let selected = post.viewerReaction == reaction.rawValue
+            guard count > 0 || selected else { return nil }
+            return Chip(reaction: reaction, count: count, selected: selected)
+        }
+    }
+}
+
 /// Client-side refusals, before any request is sent.
 enum ChannelsClientError: Error, Equatable, Sendable {
     case signedOut
@@ -495,7 +695,7 @@ enum ChannelsClientError: Error, Equatable, Sendable {
     var message: String {
         switch self {
         case .signedOut:
-            "Sign in to Modula to do that."
+            "Sign in to modula to do that."
         case .actingAsNonPrimary:
             "Channels currently act as your primary identity, so this is paused while you are acting as another identity. Switch back to your primary identity to continue."
         }
