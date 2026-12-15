@@ -3174,6 +3174,11 @@ struct BoardStopwatchFace: View {
 // MARK: Board screen
 
 struct BoardView: View {
+    /// Inside Home's Board tab, under the text tabs: the Board keeps
+    /// its pages, gallery, edit mode and toolbar, but stays in the
+    /// frame it was given -- no claiming the safe areas, and no top
+    /// edge blur under a row of plain text tabs.
+    var isEmbedded = false
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -3215,7 +3220,7 @@ struct BoardView: View {
                 layout.wallpaper,
                 context: BoardWallpaperContext(selection: paletteSelection, scheme: systemScheme))
             ZStack {
-                BoardWallpaper(name: layout.wallpaper).ignoresSafeArea()
+                BoardWallpaper(name: layout.wallpaper).ignoresSafeArea(.all, edges: isEmbedded ? [] : .all)
                 TabView(selection: $page) {
                     ForEach(Array(layout.pages.enumerated()), id: \.element.id) { index, boardPage in
                         pageView(boardPage, at: index, topClearance: topClearance, bottomClearance: bottomClearance).tag(index)
@@ -3224,9 +3229,10 @@ struct BoardView: View {
                 .tabViewStyle(.page(indexDisplayMode: .never))
                 // Round 19: widgets scroll under the glass navigation bar and the floating tab bar, and the
                 // shared progressive blur (ModulaEdgeBlur) takes them out gradually at both edges instead of a hard cut.
-                .ignoresSafeArea(.container, edges: [.top, .bottom])
+                .ignoresSafeArea(.container, edges: isEmbedded ? [] : [.top, .bottom])
             }
             .overlay(alignment: .top) {
+              if !isEmbedded {
                 // Progressive blur under the inline nav bar (same component as
                 // Discover/Profile): fades in as the page scrolls, so content
                 // never collides with the bar. At rest nothing sits behind it.
@@ -3245,6 +3251,7 @@ struct BoardView: View {
                 .opacity(topBlurOpacity)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: topBlurOpacity)
                 .allowsHitTesting(false)
+              }
             }
             .overlay(alignment: .bottom) {
                 ZStack(alignment: .bottom) {

@@ -51,6 +51,12 @@ struct HomeView: View {
     @AppStorage(HomeQuickAction.storageKey) private var quickActionsRaw = HomeQuickAction.defaultRaw
     @AppStorage(HomeSectionLayout.storageKey) private var homeSectionsRaw = HomeSectionLayout.defaultRaw
     @State private var editingHome = false
+    /// True while Home's Board tab is showing. The Board is not a
+    /// feed and never becomes one: the route still names the feed
+    /// underneath, so a feed tab, a deep link or the Feeds sheet
+    /// lands exactly where it would have, and no server feed can
+    /// collide with it (feed ids are built-ins or UUIDs).
+    @State private var showsBoard = false
     /// Header bottom edge in global space: the scroll view's top + its top safe-area inset (the
     /// nav bar with search/bell/chat). Passed to post cards so their action rail stays below it.
     @State private var topChromeBottom: CGFloat = 0
@@ -164,6 +170,20 @@ struct HomeView: View {
         return HomeFeedSegment.unloaded(id: feedID)
     }
 
+    /// The Board tab. First, before the feeds: it is the person's
+    /// own console, it must be visible without scrolling the tabs
+    /// past every pinned feed, and it is never pinned away -- pins
+    /// are feed state, and the Board is not a feed.
+    private var boardTab: HomeFeedSegment {
+        HomeFeedSegment(id: "board", title: "Board", symbol: "square.grid.2x2")
+    }
+
+    /// What the text tabs show: Board, then the pinned feeds in pin
+    /// order. The collapsed pill keeps swiping between feeds alone
+    /// (`switcherSegments`), so a pill swipe can never select a
+    /// feed id that does not exist.
+    private var tabSegments: [HomeFeedSegment] { [boardTab] + switcherSegments }
+
     /// Title of the feed Home is showing — the segment title. For the three
     /// social modes this is the mode's subtitle ("Following", "For You",
     /// "Modules"); for server feeds it is the feed's title ("Video", …).
@@ -197,6 +217,17 @@ struct HomeView: View {
         // Speed: the Edit Home layout string is parsed once per render (it was parsed twice).
         let visibleSections = HomeSectionLayout.visible(homeSectionsRaw)
         ZStack(alignment: .top) {
+          if showsBoard {
+            // The full Board in place, under the same tabs: its pages,
+            // widgets, gallery, edit mode and wallpaper, not the
+            // widgets strip a feed section can still show. Embedded,
+            // so it stays inside the tabs instead of claiming the
+            // whole screen and blurring its top edge.
+            VStack(spacing: 0) {
+                homeFeedSwitcher
+                BoardView(isEmbedded: true)
+            }
+          } else {
             ScrollView {
                 homeScrollContent(state, visibleSections: visibleSections)
             }
@@ -248,12 +279,13 @@ struct HomeView: View {
                 HapticEngine.shared.play(.lightImpact)
                 ModulaMascotEvent.post(.refresh)
             }
+          }
         }
         .overlay(alignment: .bottom) {
             // Companion rests with the hero only: once the feed is what
             // fills the screen it steps away, so it can never cover a
             // post action (2026-12-13 video: bookmark under the Moliboo).
-            if visibleSections.contains(.moliboo) {
+            if !showsBoard, visibleSections.contains(.moliboo) {
                 HomeMascotCompanion(hidden: commentsPost != nil || editingHome || feedSwitcherCollapsed)
                     .padding(.horizontal, 8)
                     .frame(height: 260)
@@ -289,10 +321,15 @@ struct HomeView: View {
         // No .modulaSoftScrollEdge() here: the ScrollView above already applies it, and a
         // second application on the whole page re-anchors the bottom fade away from the
         // scroll view's bottom edge (the blur "jumping up" over content). One anchor only.
-        .navigationTitle("Modula")
+        .navigationTitle(showsBoard ? "Board" : "Modula")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            homeToolbar
+            // On the Board its own toolbar (add widget, options,
+            // Done while editing) is the bar; Home's wordmark and
+            // search capsule would only crowd it out.
+            if !showsBoard {
+                homeToolbar
+            }
         }
         .task(id: feedID) {
             // Independent reads go out together: the feed list, the feed
@@ -321,6 +358,7 @@ struct HomeView: View {
             // list row): remember where the old feed was, restore the new
             // feed's offset if it was visited this session, else open at
             // the top. VoiceOver announces the new feed by title.
+            showsBoard = false
             app.home.saveScrollOffset(scrollPosition.point?.y ?? 0, for: old)
             scrollPosition.scrollTo(point: CGPoint(x: 0, y: app.home.scrollOffset(for: new) ?? 0))
             if UIAccessibility.isVoiceOverRunning {
@@ -838,16 +876,22 @@ struct HomeView: View {
     private var homeFeedSwitcher: some View {
         HStack(alignment: .bottom, spacing: 0) {
             ModulaSegmentedControl(
-                "Feeds",
+                "Home tabs",
                 selection: Binding(
-                    get: { currentSegment },
+                    get: { showsBoard ? boardTab : currentSegment },
                     set: { segment in
+                        if segment.id == boardTab.id {
+                            showsBoard = true
+                            HapticEngine.shared.play(.navigation)
+                            return
+                        }
+                        showsBoard = false
                         guard segment.id != feedID else { return }
                         app.navigation.replaceContext(with: .home(segment.id))
                         HapticEngine.shared.play(.navigation)
                     }
                 ),
-                options: switcherSegments,
+                options: tabSegments,
                 identifier: { "home.feed.\($0.id)" }
             ) { $0.title }
             .textTabs()
@@ -855,10 +899,29 @@ struct HomeView: View {
             // The filter only filters the social timelines (a server
             // feed's items never passed through it), so its button is
             // only here where it does something.
-            if !isServerFeed {
+            if showsBoard {
+                // Customise, up top where the Board is: Home sections
+                // here, widgets from the Board's own add button and
+                // options in the navigation bar above.
+                Button {
+                    editingHome = true
+                    HapticEngine.shared.play(.selection)
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(palette.primary)
+                        .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Customise Home")
+                .accessibilityHint("Choose and order your Home sections")
+                .accessibilityIdentifier("home.board.customise")
+            } else if !isServerFeed {
                 feedFilterMenu
             }
-            Button {
+            if !showsBoard {
+              Button {
                 PresentationCoordinator.present(.homeFeeds, in: app.navigation)
                 HapticEngine.shared.play(.navigation)
             } label: {
@@ -871,7 +934,8 @@ struct HomeView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Add or pin feeds")
             .accessibilityHint("Opens your feeds, where feeds can be pinned to these tabs")
-            .accessibilityIdentifier("home.feed.add")
+              .accessibilityIdentifier("home.feed.add")
+            }
         }
         .padding(.leading, ModulaLayout.contentInset + leadingInteractionInset - 12)
         .padding(.trailing, trailingInteractionInset + 4)
