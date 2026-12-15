@@ -57,6 +57,7 @@ struct ProductUIHostView: View {
         .environment(\.font, .system(.body, design: .default))
         .overlay(alignment: .top) {
             if mediaUploadInProgress { ProgressView("Attaching file…").padding(ModulaSpacing.xs).background(.regularMaterial, in: Capsule()) }
+            else if runtime.functionInvokeInProgress { ProgressView("Working…").padding(ModulaSpacing.xs).background(.regularMaterial, in: Capsule()) }
         }
         .toolbar {
             if runtime.route != "/" {
@@ -167,6 +168,10 @@ struct ProductUIHostView: View {
         .onChange(of: runtime.pendingSettingsPatch) { _, patch in
             guard patch != nil else { return }
             Task { await saveModuleSettings() }
+        }
+        .onChange(of: runtime.pendingFunctionInvoke) { _, request in
+            guard let request else { return }
+            Task { await runFunctionInvoke(request) }
         }
         .fileImporter(
             isPresented: $showsFileImporter,
@@ -360,6 +365,87 @@ struct ProductUIHostView: View {
             } catch {
                 runtime.lastError = "Couldn’t save this record."
             }
+        }
+    }
+
+    /// Sends one frozen governed `function.invoke` attempt and applies its
+    /// one bounded outcome only to a `completed` answer. The body is exactly
+    /// `input` and `mutationId`; `moduleRequest` never carries an acting
+    /// header, and an acting identity other than the personal one is refused
+    /// here in plain words rather than silently writing to the personal
+    /// account (the server refuses a non-primary header the same way). A
+    /// dispatched host execution, any refusal and a dropped connection all
+    /// land as an honest inline error — no polling, no queue, no record
+    /// write, no other version.
+    private func runFunctionInvoke(_ request: ProductUIFunctionInvokeRequest) async {
+        runtime.pendingFunctionInvoke = nil
+        defer { runtime.functionInvokeInProgress = false }
+        guard let accountID = app.auth.account?.accountId else {
+            runtime.lastError = "Sign in to Modula to run this."
+            return
+        }
+        guard session.manifest.id == runtime.document.productId,
+              let path = ProductUIFunctionInvokeContract.path(
+                  moduleId: runtime.document.productId, invoke: request.invoke)
+        else {
+            runtime.lastError = "This module function is not available on this host."
+            return
+        }
+        guard await app.client.currentActingActorId() == nil else {
+            runtime.lastError = "Module functions run on your personal account. Switch back to your personal identity, then try again."
+            return
+        }
+        do {
+            let data = try await app.client.moduleRequest(
+                method: "POST", path: path, body: request.body, expectedAccountID: accountID
+            )
+            guard app.auth.account?.accountId == accountID else { return }
+            switch ProductUIFunctionInvokeContract.outcome(of: data) {
+            case .failed(let message):
+                runtime.lastError = message
+            case .completed(let output):
+                await applyFunctionSuccess(request, output: output)
+            }
+        } catch let error as APIError {
+            runtime.lastError = ProductUIFunctionInvokeContract.failureMessage(for: error)
+        } catch {
+            runtime.lastError = "The connection dropped before Modula could confirm this. Nothing was queued; try again."
+        }
+    }
+
+    /// The declared outcome, and nothing beyond it. This host has no sheet
+    /// stack inside a module, so `dismiss` returns to the previous module
+    /// screen and reloads it; a success route whose parameters cannot be
+    /// filled from the output stays put with an error and never re-invokes.
+    private func applyFunctionSuccess(_ request: ProductUIFunctionInvokeRequest, output: JSONValue) async {
+        runtime.lastError = nil
+        switch request.invoke.onSuccess {
+        case .refresh:
+            runtime.serverRecords = [:]
+            runtime.refresh()
+            await loadInstalledRecords()
+        case .stay:
+            break
+        case .dismiss:
+            runtime.clearSavedDraft()
+            runtime.serverRecords = [:]
+            runtime.goBack()
+            await loadInstalledRecords()
+        case .routeOpen(let route, let params, _):
+            guard let path = ProductUIFunctionInvokeContract.successPath(
+                route: route, params: params, output: output,
+                recordId: request.recordId, routeParams: request.routeParams)
+            else {
+                runtime.lastError = "That worked, but the result could not be opened, so you stayed here."
+                return
+            }
+            runtime.clearSavedDraft()
+            runtime.serverRecords = [:]
+            runtime.open(path)
+            await loadInstalledRecords()
+        }
+        if runtime.lastError == nil {
+            runtime.lastMessage = request.invoke.onSuccess.message
         }
     }
 
@@ -692,6 +778,11 @@ struct ProductUIViewCanvas: View {
                 if let error = runtime.lastError, runtime.viewState != "error" {
                     Text(error).font(.footnote).foregroundStyle(.secondary)
                 }
+                if let message = runtime.lastMessage {
+                    Label(message, systemImage: "checkmark.circle")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("product-ui.message")
+                }
             }
             .padding(ModulaLayout.contentInset)
             .padding(.bottom, ModulaSpacing.lg + 96)
@@ -950,7 +1041,7 @@ struct ProductUINode: View {
             Button("Cancel", role: .cancel) {}
         }
         .accessibilityIdentifier("product-ui.button.\(node["action"]?.string ?? "none")")
-        .disabled(actionId == nil)
+        .disabled(!runtime.isActionAvailable(actionId))
         if compact {
             button.buttonStyle(.bordered).controlSize(.small)
         } else if isSecondaryNavigation {
@@ -1199,6 +1290,7 @@ struct ProductUINode: View {
                                     recordCard(item)
                                 }
                                 .buttonStyle(.plain)
+                                .disabled(!runtime.isActionAvailable(action))
                                 .accessibilityIdentifier("product-ui.record.\(item.id)")
                             } else {
                                 recordCard(item)
@@ -1221,6 +1313,7 @@ struct ProductUINode: View {
                                                 runtime.perform(actionId: actionId, record: item)
                                             }
                                         }
+                                        .disabled(!runtime.isActionAvailable(actionId))
                                     }
                                 } label: {
                                     Image(systemName: "ellipsis.circle")
