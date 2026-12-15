@@ -327,6 +327,14 @@ final class ModuleBridgeQuotaTracker: @unchecked Sendable {
     /// A refusal counts nothing and holds nothing.
     func admit(sessionID: String, needsSlot: Bool, now: Date) -> Bool {
         lock.lock(); defer { lock.unlock() }
+        // Sessions are short-lived; do not retain every surface ever opened.
+        if requestTimes.count > 64 {
+            requestTimes = requestTimes.filter { entry in
+                entry.key == sessionID
+                    || entry.value.contains { now.timeIntervalSince($0) < limits.windowSeconds }
+            }
+            inFlight = inFlight.filter { $0.key == sessionID || $0.value > 0 }
+        }
         let times = requestTimes[sessionID, default: []]
             .filter { now.timeIntervalSince($0) < limits.windowSeconds }
         requestTimes[sessionID] = times
