@@ -6359,7 +6359,13 @@ struct ChatInfoSheet: View {
                             NavigationLink {
                                 E2EEEncryptionInfoView(conversationID: conversationID, remoteActorID: remote.id, remoteName: remote.displayName)
                             } label: {
-                                infoRow("Encryption and safety number", symbol: "lock.fill", value: "End-to-end")
+                                // Find 493 (review 6343195360): the title reads the
+                                // safety-number gate, so while it is closed this row
+                                // promises only the encryption screen behind it.
+                                infoRow(SafetyNumberGate.chatInfoRowTitle(
+                                            isDirect: true,
+                                            encryptionOn: app.messaging.isTreatedAsEncrypted(conversationID)),
+                                        symbol: "lock.fill", value: "End-to-end")
                             }
                             .buttonStyle(.plain)
                         }

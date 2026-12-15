@@ -36,6 +36,20 @@ enum SafetyNumberGate {
     static func canShowHere(encryptionOn: Bool) -> Bool {
         canShow(proofRecorded: twoPhoneProofRecorded, isDirect: true, encryptionOn: encryptionOn)
     }
+
+    /// Review 6343195360: the chat-info row reads the same gate as the
+    /// section it opens, in this PR, so no merge order can promise a
+    /// safety number that is not there. While the gate is closed (or
+    /// encryption is off, or the chat is not direct) the row is simply
+    /// "Encryption"; the long title exists only when the section does.
+    static func chatInfoRowTitle(proofRecorded: Bool, isDirect: Bool, encryptionOn: Bool) -> String {
+        canShow(proofRecorded: proofRecorded, isDirect: isDirect, encryptionOn: encryptionOn)
+            ? "Encryption and safety number" : "Encryption"
+    }
+
+    static func chatInfoRowTitle(isDirect: Bool, encryptionOn: Bool) -> String {
+        chatInfoRowTitle(proofRecorded: twoPhoneProofRecorded, isDirect: isDirect, encryptionOn: encryptionOn)
+    }
 }
 
 struct E2EEEncryptionInfoView: View {
@@ -95,7 +109,7 @@ struct E2EEEncryptionInfoView: View {
                             trustState = state
                         }
                     }
-                    Text("Accepting is not verifying, and Modula does not offer safety-number verification yet: encryption still has to be proven on two real phones first. Only accept if you expected this change, for example a new phone you know about.")
+                    Text("Accepting is not verifying, and Modula does not offer security-code verification yet: encryption still has to be proven on two real phones first. Only accept if you expected this change, for example a new phone you know about.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

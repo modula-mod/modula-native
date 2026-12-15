@@ -912,4 +912,16 @@ final class SafetyNumberGateTests: XCTestCase {
         XCTAssertFalse(SafetyNumberGate.canShow(proofRecorded: false, isDirect: true, encryptionOn: true))
         XCTAssertTrue(SafetyNumberGate.canShow(proofRecorded: true, isDirect: true, encryptionOn: true))
     }
+
+    /// Review 6343195360: no merge order can show the long row title
+    /// while the section behind it is gated off.
+    func testChatInfoRowTitleReadsTheGate() {
+        XCTAssertEqual(SafetyNumberGate.chatInfoRowTitle(isDirect: true, encryptionOn: true), "Encryption")
+        XCTAssertEqual(SafetyNumberGate.chatInfoRowTitle(isDirect: true, encryptionOn: false), "Encryption")
+        XCTAssertEqual(SafetyNumberGate.chatInfoRowTitle(proofRecorded: false, isDirect: true, encryptionOn: true), "Encryption")
+        XCTAssertEqual(SafetyNumberGate.chatInfoRowTitle(proofRecorded: true, isDirect: true, encryptionOn: false), "Encryption")
+        XCTAssertEqual(SafetyNumberGate.chatInfoRowTitle(proofRecorded: true, isDirect: false, encryptionOn: true), "Encryption")
+        XCTAssertEqual(SafetyNumberGate.chatInfoRowTitle(proofRecorded: true, isDirect: true, encryptionOn: true),
+                       "Encryption and safety number")
+    }
 }

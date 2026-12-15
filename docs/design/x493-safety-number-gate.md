@@ -12,11 +12,12 @@ digits while gated. The key-change pause and explicit acceptance stay
 live: they block sending and claim no verification. Acceptance copy now
 says verification is not offered yet and why.
 
-Known remaining label: chat info row title "Encryption and safety number"
-(main, and PR 788 keeps it for direct chats). This PR does not touch
-MessagesViews.swift to avoid colliding with 788; whoever lands second
-must rename the row to "Encryption" while the gate is closed. That is a
-merge-train instruction, not a claim it is already done.
+Chat info row title (review 6343195360): fixed in this PR, not left to
+merge order. The row in MessagesViews.swift reads
+SafetyNumberGate.chatInfoRowTitle, the same decision as the section, so
+while the gate is closed - or encryption is off, or the chat is not
+direct - it says only "Encryption". PR 788 touches the same row; that is
+a hand merge, and the gate-reading title is the one to keep.
 
 ## Why the dormant code is not ready to simply switch on
 
