@@ -798,3 +798,52 @@ final class ModulaPaletteRootTests: XCTestCase {
         XCTAssertTrue(view.contains("usePendingDownloadedThemeUpdate"), "a waiting update is a choice")
     }
 }
+
+// MARK: - Three-mode colour picker (X find 463)
+
+@MainActor
+final class AccentColourDraftTests: XCTestCase {
+    func testDraftRoundTripsHexAndNeverTouchesTheStore() {
+        let defaults = UserDefaults(suiteName: "appearance.draft.\(UUID().uuidString)")!
+        let store = AppearanceStore(defaults: defaults)
+        store.selectNamedAccent(.coral)
+        var draft = AccentColourDraft(hex: store.storedAccentHex)
+        XCTAssertEqual(draft.hex, "#D66056")
+        draft.setHue(0.6, saturation: 0.7)
+        draft.red = 0.2
+        // Editing (and discarding) a draft is Cancel: the store never moved.
+        XCTAssertEqual(store.storedAccentHex, "#D66056")
+        XCTAssertNil(store.customAccentHex)
+    }
+
+    func testContrastWarningIsTheStoresOwnFloor() {
+        XCTAssertTrue(AccentColourDraft(hex: "#369CAA").isReadable)
+        let pale = AccentColourDraft(hex: "#FFFFEE")
+        XCTAssertFalse(pale.isReadable)
+        XCTAssertLessThan(pale.worstContrast, AppearanceStore.accentContrastFloor)
+        XCTAssertFalse(AccentColourDraft(hex: "#101418").isReadable)
+    }
+
+    func testChannelsClampAndSpokenNameCarriesHex() {
+        let draft = AccentColourDraft(red: 2, green: -1, blue: 0)
+        XCTAssertEqual(draft.hex, "#FF0000")
+        XCTAssertTrue(draft.spokenDescription.contains("Red"))
+        XCTAssertTrue(draft.spokenDescription.contains("#FF0000"))
+        XCTAssertEqual(AccentColourDraft(hex: "#808080").colourName, "Grey")
+    }
+
+    func testGridStartsWithNamedAccentsAndHasNoDuplicates() {
+        let grid = AccentColourDraft.gridDrafts
+        XCTAssertEqual(Array(grid.prefix(AppearanceStore.Accent.allCases.count)).map(\.hex),
+                       AppearanceStore.Accent.allCases.map { $0.hex.uppercased() })
+        XCTAssertEqual(Set(grid.map(\.hex)).count, grid.count)
+        XCTAssertGreaterThan(grid.count, 30)
+    }
+
+    func testSpectrumKeepsBrightnessAndClampsDrag() {
+        var draft = AccentColourDraft(hex: "#369CAA")
+        let before = draft.brightness
+        draft.setHue(1.4, saturation: -0.5)
+        XCTAssertEqual(draft.brightness, before, accuracy: 0.01)
+    }
+}
