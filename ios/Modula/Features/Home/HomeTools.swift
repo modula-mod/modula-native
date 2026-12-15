@@ -921,9 +921,9 @@ enum BoardDayHeatmap {
     static func level(seconds: TimeInterval, recorded: Bool) -> Int {
         guard recorded || seconds > 0 else { return 0 }
         switch seconds {
-        case ..<5 * 60: return 1
-        case ..<15 * 60: return 2
-        case ..<30 * 60: return 3
+        case ..<(5 * 60): return 1
+        case ..<(15 * 60): return 2
+        case ..<(30 * 60): return 3
         default: return 4
         }
     }
