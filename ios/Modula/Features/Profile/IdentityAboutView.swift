@@ -147,7 +147,7 @@ struct IdentityAboutView: View {
                         Section {
                             Text(about.verificationTitle)
                             if about.verified, let type = about.verificationType {
-                                LabeledContent("Verified as", value: Self.verificationTypeTitle(type))
+                                LabeledContent("Verified as", value: IdentityAbout.verificationTypeTitle(type))
                             }
                         } header: {
                             Text("Verification")

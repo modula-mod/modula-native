@@ -375,12 +375,24 @@ struct SavedSocialSearchesRow: View {
     @Environment(AppEnvironment.self) private var app
     @State private var items: [SavedSocialSearch] = []
     @State private var loaded = false
+    @State private var loadFailed = false
     @State private var editing: SavedSocialSearch?
     @State private var localReload = 0
 
     var body: some View {
         Group {
-            if app.auth.account != nil, loaded, !items.isEmpty {
+            if app.auth.account != nil, loaded, loadFailed {
+                VStack(alignment: .leading, spacing: 0) {
+                    PanelSectionTitle(title: "Saved on your account")
+                    Text("Your saved searches could not be loaded.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    Button("Try again") { localReload += 1 }
+                        .font(.footnote.weight(.semibold))
+                        .frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("search.saved-account-error")
+            } else if app.auth.account != nil, loaded, !items.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     PanelSectionTitle(title: "Saved on your account")
                     ForEach(items) { item in
@@ -403,8 +415,16 @@ struct SavedSocialSearchesRow: View {
             }
         }
         .task(id: "\(reloadToken)-\(localReload)-\(app.auth.account?.accountId ?? "")") {
-            guard app.auth.account != nil else { items = []; loaded = false; return }
-            items = (try? await SavedSearchService(client: app.client).list()) ?? []
+            guard app.auth.account != nil else { items = []; loaded = false; loadFailed = false; return }
+            do {
+                items = try await SavedSearchService(client: app.client).list()
+                loadFailed = false
+            } catch {
+                // A cancelled load is a newer load taking over, not an answer.
+                if Task.isCancelled { return }
+                items = []
+                loadFailed = true
+            }
             loaded = true
         }
         .sheet(item: $editing) { item in
