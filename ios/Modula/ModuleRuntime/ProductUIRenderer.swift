@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 import QuickLook
+import PhotosUI
 
 /// Generic Product UI 1.0 renderer. No product-specific module ID branches.
 struct ProductUIHostView: View {
@@ -19,6 +20,11 @@ struct ProductUIHostView: View {
     @State private var mediaUploadInProgress = false
     @State private var previewURL: URL?
     @State private var previewFilename = "Attachment"
+    @State private var mediaUploadTask: Task<Void, Never>?
+    @State private var showsAttachSources = false
+    @State private var showsPhotosPicker = false
+    @State private var photoSelection: PhotosPickerItem?
+    @State private var pendingMediaReplacement: PendingMediaReplacement?
 
     init(session: ModuleSession, document: ProductUIDocument, hidesTabBar: Bool = true) {
         self.session = session
@@ -56,7 +62,22 @@ struct ProductUIHostView: View {
         .background(palette.canvas)
         .environment(\.font, .system(.body, design: .default))
         .overlay(alignment: .top) {
-            if mediaUploadInProgress { ProgressView("Attaching file…").padding(ModulaSpacing.xs).background(.regularMaterial, in: Capsule()) }
+            if mediaUploadInProgress {
+                // Host progress and host cancellation: the real fraction
+                // the uploader reports, and a way out of a 100 MB video on
+                // a bad connection. No chunked upload exists yet, so a
+                // cancelled upload starts again — it is not dressed up as
+                // resumable.
+                HStack(spacing: ModulaSpacing.xs) {
+                    ProgressView(value: runtime.mediaUploadProgress ?? 0)
+                        .frame(width: 120)
+                    Text("Uploading…").font(.footnote)
+                    Button("Cancel") { mediaUploadTask?.cancel() }
+                        .font(.footnote.weight(.semibold))
+                }
+                .padding(ModulaSpacing.xs).background(.regularMaterial, in: Capsule())
+                .accessibilityIdentifier("product-ui.media.uploading")
+            }
             else if runtime.functionInvokeInProgress { ProgressView("Working…").padding(ModulaSpacing.xs).background(.regularMaterial, in: Capsule()) }
         }
         .toolbar {
@@ -116,7 +137,61 @@ struct ProductUIHostView: View {
             Task { await loadNextPage(key) }
         }
         .onChange(of: runtime.filePickToken) { _, token in
-            if token > 0 { showsFileImporter = true }
+            guard token > 0 else { return }
+            // A governed attach names its source; everything else keeps
+            // the file importer it always had.
+            switch runtime.pendingMediaAttachment?.attach?.source {
+            case .photos: showsPhotosPicker = true
+            case .photosOrFiles: showsAttachSources = true
+            case .files, nil: showsFileImporter = true
+            }
+        }
+        .confirmationDialog("Add media", isPresented: $showsAttachSources) {
+            Button("Photos") { showsPhotosPicker = true }
+            Button("Files") { showsFileImporter = true }
+            Button("Cancel", role: .cancel) { runtime.pendingMediaAttachment = nil }
+        } message: {
+            if let attach = runtime.pendingMediaAttachment?.attach {
+                Text("One \(attach.accept.rawValue), \(attach.limitLabel).")
+            }
+        }
+        .confirmationDialog(
+            "Replace the current one?",
+            isPresented: Binding(
+                get: { pendingMediaReplacement != nil },
+                set: { if !$0 { pendingMediaReplacement = nil } }
+            )
+        ) {
+            Button("Replace", role: .destructive) {
+                guard let replacement = pendingMediaReplacement else { return }
+                pendingMediaReplacement = nil
+                Task {
+                    do {
+                        try await bindMedia(
+                            assetId: replacement.assetId, to: replacement.request,
+                            accountID: replacement.accountID
+                        )
+                    } catch let error as APIError {
+                        runtime.lastError = error.userFacingMessage
+                    } catch {
+                        runtime.lastError = "The replacement could not be saved. The current one is unchanged."
+                    }
+                }
+            }
+            Button("Keep current", role: .cancel) { pendingMediaReplacement = nil }
+        } message: {
+            Text("The new file is uploaded. Replacing swaps this record's current one for it; keeping leaves the record unchanged.")
+        }
+        .photosPicker(
+            isPresented: $showsPhotosPicker, selection: $photoSelection,
+            matching: runtime.pendingMediaAttachment?.attach?.accept == .video ? .videos : .images
+        )
+        .onChange(of: photoSelection) { _, item in
+            guard let item else { return }
+            photoSelection = nil
+            guard let request = runtime.pendingMediaAttachment else { return }
+            runtime.pendingMediaAttachment = nil
+            mediaUploadTask = Task { await uploadPickedPhoto(item, to: request) }
         }
         .onChange(of: runtime.pendingMediaOpen) { _, request in
             guard let request else { return }
@@ -175,7 +250,7 @@ struct ProductUIHostView: View {
         }
         .fileImporter(
             isPresented: $showsFileImporter,
-            allowedContentTypes: [.image, .pdf, .plainText, .text, .audio, .data],
+            allowedContentTypes: attachContentTypes,
             allowsMultipleSelection: false
         ) { result in
             switch result {
@@ -183,7 +258,7 @@ struct ProductUIHostView: View {
                 guard let url = urls.first else { return }
                 if let request = runtime.pendingMediaAttachment {
                     runtime.pendingMediaAttachment = nil
-                    Task { await uploadAndBind(url: url, to: request) }
+                    mediaUploadTask = Task { await uploadAndBind(url: url, to: request) }
                 } else {
                     rememberChosenFile(url)
                 }
@@ -202,6 +277,17 @@ struct ProductUIHostView: View {
             }
         }
         .accessibilityIdentifier("module.host.product-ui")
+    }
+
+    /// The picker offers only what the governed declaration accepts; a
+    /// legacy attach keeps its old breadth.
+    private var attachContentTypes: [UTType] {
+        switch runtime.pendingMediaAttachment?.attach?.accept {
+        case .image: [.jpeg, .png, .webP, .heic]
+        case .video: [.mpeg4Movie, .quickTimeMovie]
+        case .audio: [.audio]
+        case .file, nil: [.image, .movie, .pdf, .plainText, .text, .audio, .data]
+        }
     }
 
     private func rememberChosenFile(_ url: URL) {
@@ -238,7 +324,12 @@ struct ProductUIHostView: View {
             }
         }
         mediaUploadInProgress = true
-        defer { mediaUploadInProgress = false }
+        runtime.mediaUploadProgress = 0
+        defer {
+            mediaUploadInProgress = false
+            runtime.mediaUploadProgress = nil
+            mediaUploadTask = nil
+        }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -246,39 +337,146 @@ struct ProductUIHostView: View {
         do {
             let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
             let count = values.fileSize ?? 0
-            guard count > 0, count <= 100_000_000 else {
-                runtime.lastError = "Choose a nonempty file smaller than 100 MB."
-                return
+            let mime = values.contentType?.preferredMIMEType ?? "application/octet-stream"
+            if let attach = request.attach {
+                // The host states the server's limit and kind before a byte
+                // moves; the server still probes and decides for itself.
+                guard count > 0, count <= attach.maximumBytes else {
+                    runtime.lastError = "Choose a nonempty \(attach.accept.rawValue) \(attach.limitLabel)."
+                    return
+                }
+                guard Self.accepts(mime, as: attach.accept) else {
+                    runtime.lastError = "That is not a \(attach.accept.rawValue) this record can take."
+                    return
+                }
+            } else {
+                guard count > 0, count <= 100_000_000 else {
+                    runtime.lastError = "Choose a nonempty file smaller than 100 MB."
+                    return
+                }
             }
             try FileManager.default.copyItem(at: url, to: temporary)
-            let mime = values.contentType?.preferredMIMEType ?? "application/octet-stream"
             let kind: CreationMedia.Kind = mime.hasPrefix("image/") ? .image :
+                mime.hasPrefix("video/") ? .video :
                 mime == "application/pdf" ? .pdf : mime.hasPrefix("audio/") ? .audio : .document
             let prepared = PreparedMedia(
                 id: UUID().uuidString, kind: kind, fileURL: temporary, mimeType: mime,
                 filename: url.lastPathComponent, altText: "", byteCount: count,
                 checksum: nil, width: nil, height: nil, duration: nil, pageCount: nil
             )
+            let runtime = runtime
             let uploaded = try await app.mediaUploader.upload(
-                prepared, progress: { _ in }, sessionCreated: { _, _ in }
+                prepared,
+                progress: { value in
+                    Task { @MainActor in runtime.mediaUploadProgress = value }
+                },
+                sessionCreated: { _, _ in }
             )
             guard app.auth.account?.accountId == accountID else { throw APIError.accountChanged }
-            let path = "/v1/modules/\(session.manifest.id)/records/\(request.recordType)/\(request.recordId)/media"
-            let _: JSONValue = try await app.client.moduleRequest(
-                method: "POST", path: path,
-                body: .object(["assetId": .string(uploaded.remoteID), "role": .string("attachment")]),
-                expectedAccountID: accountID
-            )
-            runtime.lastError = nil
-            runtime.serverRecords.removeValue(forKey: "\(request.recordType)|media|\(request.recordId)")
-            await loadInstalledRecords()
+            if let attach = request.attach, attach.cardinality == .one {
+                // Only after the new asset is ready, and only when the
+                // server says a same-role binding exists, does the person
+                // get asked. A failed read binds nothing; the old binding
+                // is untouched either way until they say replace.
+                let current: JSONValue = try await app.client.moduleRequest(
+                    method: "GET", path: mediaPath(for: request), body: nil,
+                    expectedAccountID: accountID
+                )
+                let exists = (current["bindings"]?.array ?? [])
+                    .contains { $0["role"]?.string == attach.role }
+                if exists {
+                    pendingMediaReplacement = PendingMediaReplacement(
+                        request: request, assetId: uploaded.remoteID, accountID: accountID
+                    )
+                    return
+                }
+            }
+            try await bindMedia(assetId: uploaded.remoteID, to: request, accountID: accountID)
+        } catch is CancellationError {
+            runtime.lastError = "Upload cancelled. Your record is unchanged."
         } catch let error as APIError {
             runtime.lastError = error.userFacingMessage
         } catch {
-            runtime.lastError = "The file could not be attached. Try again."
+            runtime.lastError = Task.isCancelled
+                ? "Upload cancelled. Your record is unchanged."
+                : "The file could not be attached. Try again."
         }
     }
 
+    /// The kinds the attachment policy can accept, said before upload.
+    /// `file` is the legacy breadth; the server's signature check is still
+    /// the authority on what the bytes actually are.
+    private static func accepts(_ mime: String, as accept: ProductUIGovernedMedia.Accept) -> Bool {
+        switch accept {
+        case .image: ["image/jpeg", "image/png", "image/webp", "image/heic"].contains(mime)
+        case .video: ["video/mp4", "video/quicktime"].contains(mime)
+        case .audio: mime.hasPrefix("audio/")
+        case .file: true
+        }
+    }
+
+    private func mediaPath(for request: ProductUIMediaAttachmentRequest) -> String {
+        let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))
+        let encoded = request.recordId.addingPercentEncoding(withAllowedCharacters: allowed)
+            ?? request.recordId
+        return "/v1/modules/\(session.manifest.id)/records/\(request.recordType)/\(encoded)/media"
+    }
+
+    /// One bind. A governed `cardinality: "one"` attach sends
+    /// `replaceRole`, which the server applies in one transaction — old
+    /// binding out, new binding in, the old asset itself never deleted.
+    /// Derivative absence is said plainly, never papered over.
+    private func bindMedia(
+        assetId: String, to request: ProductUIMediaAttachmentRequest, accountID: String
+    ) async throws {
+        var body: [String: JSONValue] = [
+            "assetId": .string(assetId),
+            "role": .string(request.attach?.role ?? "attachment"),
+        ]
+        // `accept` is what makes the bind governed on the server, never a
+        // guess from the role; `replaceRole` only for cardinality "one".
+        if let attach = request.attach { body["accept"] = .string(attach.accept.rawValue) }
+        if request.attach?.cardinality == .one { body["replaceRole"] = .bool(true) }
+        let answer: JSONValue = try await app.client.moduleRequest(
+            method: "POST", path: mediaPath(for: request),
+            body: .object(body), expectedAccountID: accountID
+        )
+        guard app.auth.account?.accountId == accountID else { throw APIError.accountChanged }
+        runtime.lastError = nil
+        let binding = answer["binding"] ?? answer
+        if request.attach?.accept == .video, binding["hasPreview"]?.bool == false {
+            runtime.lastMessage = "Video added; no poster could be made."
+        } else if request.attach != nil {
+            runtime.lastMessage = "Added."
+        }
+        runtime.serverRecords.removeValue(forKey: "\(request.recordType)|media|\(request.recordId)")
+        runtime.serverRecords = runtime.serverRecords.filter {
+            !$0.key.hasPrefix("\(request.recordType)|")
+        }
+        await loadInstalledRecords()
+    }
+
+    /// A photo-library pick for a governed attach: copied to a host-owned
+    /// temporary file, so the package sees no path, name or bytes, and
+    /// deleted with the upload whatever happens.
+    private func uploadPickedPhoto(_ item: PhotosPickerItem, to request: ProductUIMediaAttachmentRequest) async {
+        do {
+            let url: URL?
+            if request.attach?.accept == .video {
+                url = try await item.loadTransferable(type: GovernedPickedMovie.self)?.url
+            } else {
+                url = try await item.loadTransferable(type: GovernedPickedImage.self)?.url
+            }
+            guard let url else {
+                runtime.lastError = "That item could not be read."
+                return
+            }
+            defer { try? FileManager.default.removeItem(at: url) }
+            await uploadAndBind(url: url, to: request)
+        } catch {
+            runtime.lastError = "That item could not be read."
+        }
+    }
     private func openMedia(_ request: ProductUIMediaOpenRequest) async {
         guard let accountID = app.auth.account?.accountId else { return }
         do {
@@ -548,7 +746,12 @@ struct ProductUIHostView: View {
         var detailError: Error?
         var nextCursors: [String: String] = [:]
         for (type, state) in pairs {
-            let path = recordQueryPath(type: type, state: state, bindings: bindings)
+            guard let path = recordQueryPath(type: type, state: state, bindings: bindings) else {
+                // A declared route-parameter filter the open route cannot
+                // fill loads nothing, never a wider query.
+                loaded["\(type)|\(state)"] = []
+                continue
+            }
             do {
                 let value: JSONValue = try await app.client.moduleRequest(
                     method: "GET", path: path, body: nil, expectedAccountID: accountID
@@ -564,9 +767,15 @@ struct ProductUIHostView: View {
                   let recordId = runtime.routeParams[binding["recordIdParam"]?.string ?? "id"],
                   !recordId.isEmpty,
                   let encoded = recordId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))) else { continue }
+            var path = "/v1/modules/\(moduleID)/records/\(type)/\(encoded)"
+            if case .valid(let parsed) = ProductUIGovernedMedia.queryExtension(
+                of: binding, governedArtifact: runtime.document.declaresGovernedMedia
+            ), !parsed.mediaRoles.isEmpty {
+                path += "?mediaRoles=\(parsed.mediaRoles.joined(separator: ","))"
+            }
             do {
                 let value: JSONValue = try await app.client.moduleRequest(
-                    method: "GET", path: "/v1/modules/\(moduleID)/records/\(type)/\(encoded)",
+                    method: "GET", path: path,
                     body: nil, expectedAccountID: accountID
                 )
                 if let record = ProductUIRuntime.records(from: value).first {
@@ -644,14 +853,41 @@ struct ProductUIHostView: View {
         runtime.refresh()
     }
 
-    private func recordQueryPath(type: String, state: String, bindings: [JSONValue], cursor: String? = nil) -> String {
+    /// Nil only when a governed query extension names a route parameter
+    /// the open route does not carry. The extension itself was validated
+    /// whole at parse; the server re-checks every field against the
+    /// collection definition, joins the media roles in one query, and owns
+    /// typed numeric ordering and reference scoping — this host no longer
+    /// re-filters or re-orders what it declared.
+    private func recordQueryPath(type: String, state: String, bindings: [JSONValue], cursor: String? = nil) -> String? {
         let binding = bindings.first {
             $0["source"]?.string == "record.query" && $0["recordType"]?.string == type
                 && ($0["query"]?["recordState"]?.string ?? "active") == state
         }
-        let sort = binding?["query"]?["sortParam"]?.string != nil ? runtime.sort : "updatedAt"
-        var path = "/v1/modules/\(session.manifest.id)/records/\(type)?limit=100&recordState=\(state)&sort=\(sort)&direction=desc"
+        var declared: ProductUIGovernedMedia.QueryExtension?
+        if let binding, case .valid(let parsed) = ProductUIGovernedMedia.queryExtension(
+            of: binding, governedArtifact: runtime.document.declaresGovernedMedia
+        ) { declared = parsed }
         let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))
+        var path = "/v1/modules/\(session.manifest.id)/records/\(type)?limit=\(declared?.limit ?? 100)&recordState=\(state)"
+        if let declared, declared.continueWatching, declared.sort == nil {
+            // Newest progress first is the server's ordering to make.
+        } else {
+            // A declared sort is the package's ordering (episodes in
+            // episode order) and outranks the host sort picker.
+            let sort = declared?.sort
+                ?? (binding?["query"]?["sortParam"]?.string != nil ? runtime.sort : "updatedAt")
+            path += "&sort=\(sort)&direction=\(declared?.direction ?? "desc")"
+        }
+        if let declared {
+            guard let items = ProductUIGovernedMedia.queryItems(declared, routeParams: runtime.routeParams)
+            else { return nil }
+            for (name, value) in items {
+                guard let encoded = value.addingPercentEncoding(withAllowedCharacters: allowed)
+                else { return nil }
+                path += "&\(name)=\(encoded)"
+            }
+        }
         if let field = binding?["query"]?["membership"]?["field"]?.string,
            let param = binding?["query"]?["membership"]?["param"]?.string,
            let recordID = runtime.routeParams[param],
@@ -686,8 +922,9 @@ struct ProductUIHostView: View {
         runtime.loadingNextPage = true
         defer { runtime.loadingNextPage = false }
         do {
-            let path = recordQueryPath(type: type, state: state,
+            guard let path = recordQueryPath(type: type, state: state,
                                        bindings: runtime.currentView?["bindings"]?.array ?? [], cursor: cursor)
+            else { return }
             let value: JSONValue = try await app.client.moduleRequest(
                 method: "GET", path: path, body: nil, expectedAccountID: accountID
             )
@@ -705,6 +942,43 @@ struct ProductUIHostView: View {
             runtime.lastError = "More records could not be loaded. Try again."
         }
     }
+}
+
+/// A ready governed upload waiting on the person's replacement decision.
+/// The old binding is still the record's until they say replace.
+private struct PendingMediaReplacement {
+    let request: ProductUIMediaAttachmentRequest
+    let assetId: String
+    let accountID: String
+}
+
+/// Photo-library copies for governed attach: files, not whole videos held
+/// in memory, under host-owned temporary names.
+private struct GovernedPickedMovie: Transferable {
+    let url: URL
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { SentTransferredFile($0.url) } importing: { received in
+            Self(url: try governedPickedCopy(of: received.file))
+        }
+    }
+}
+
+private struct GovernedPickedImage: Transferable {
+    let url: URL
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .image) { SentTransferredFile($0.url) } importing: { received in
+            Self(url: try governedPickedCopy(of: received.file))
+        }
+    }
+}
+
+private func governedPickedCopy(of source: URL) throws -> URL {
+    let suffix = source.pathExtension
+    let copy = FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString)
+        .appendingPathExtension(suffix.isEmpty ? "data" : suffix)
+    try FileManager.default.copyItem(at: source, to: copy)
+    return copy
 }
 
 /// Native share sheet for a Product UI `share` action. The host owns the items;
@@ -878,14 +1152,31 @@ struct ProductUINode: View {
         case "icon":
             Image(systemName: node["icon"]?.string ?? "square.stack.3d.up").foregroundStyle(app.appearance.liveAccent)
         case "image", "media":
-            if let data = runtime.resourceImageData(for: node), let uiImage = UIImage(data: data) {
+            if node["recordMedia"] != nil {
+                // Governed record media v1, validated whole at parse and
+                // re-parsed here: a shape that is not the contract renders
+                // the honest unavailable state, never a URL.
+                switch ProductUIGovernedMedia.node(from: node) {
+                case .image(let governed):
+                    ProductUIGovernedImageView(node: governed, runtime: runtime, record: record)
+                case .playback(let governed):
+                    ProductUIGovernedPlaybackView(node: governed, runtime: runtime, record: record)
+                case nil:
+                    ProductUIGovernedUnavailable(aspect: .landscape, label: "Media unavailable")
+                }
+            } else if let data = runtime.resourceImageData(for: node), let uiImage = UIImage(data: data) {
                 Image(uiImage: uiImage)
                     .resizable()
                     .scaledToFit()
                     .frame(maxWidth: .infinity)
                     .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.control))
                     .accessibilityLabel(runtime.resourceAlt(for: node) ?? "")
-            } else if ProductUILayout.imageURL(node: node, record: record, runtime: runtime) != nil {
+            } else if !runtime.document.declaresGovernedMedia,
+                      ProductUILayout.imageURL(node: node, record: record, runtime: runtime) != nil {
+                // The legacy URL image path, for packages that predate
+                // governed media only. A governed-media artifact had its
+                // URL sources refused at parse, and a record field cannot
+                // smuggle one back in here.
                 imageControl
             } else {
                 RoundedRectangle(cornerRadius: ModulaRadius.control).fill(.quaternary).frame(height: 120)

@@ -9,6 +9,10 @@ struct ProductUIRecord: Identifiable, Equatable, Sendable {
     var createdAt: String = ""
     var updatedAt: String = ""
     var deletedAt: String = ""
+    /// The governed media bindings the server joined onto this record
+    /// (ids only), empty when the binding asked for no roles. Never part
+    /// of `data`: a package cannot write it and a form cannot send it.
+    var media: [ProductUIRecordMedia] = []
 
     func fieldValue(_ path: String) -> JSONValue? {
         path.split(separator: ".").reduce(JSONValue.object(data) as JSONValue?) { value, key in value?[String(key)] }
@@ -40,6 +44,9 @@ struct ProductUIRecord: Identifiable, Equatable, Sendable {
 struct ProductUIMediaAttachmentRequest: Equatable, Sendable {
     let recordType: String
     let recordId: String
+    /// The governed attach v1 declaration, or nil for the legacy
+    /// attachment-only path.
+    var attach: ProductUIGovernedMedia.Attach? = nil
 }
 
 struct ProductUIMediaOpenRequest: Equatable, Sendable {
@@ -98,6 +105,8 @@ final class ProductUIRuntime {
     var pendingMediaAttachment: ProductUIMediaAttachmentRequest?
     var pendingMediaOpen: ProductUIMediaOpenRequest?
     var pendingMediaDetachment: ProductUIMediaDetachmentRequest?
+    /// The real fraction of the host upload in flight, nil while idle.
+    var mediaUploadProgress: Double?
     /// Host-owned canvas projects, keyed by capability binding id. The
     /// project lives here — not in the module — so the canvas editor
     /// works offline and the module never holds editing state.
@@ -283,7 +292,7 @@ final class ProductUIRuntime {
             if source == "record.query" {
                 let type = binding["recordType"]?.string ?? fallbackRecordType ?? id
                 let state = binding["query"]?["recordState"]?.string ?? "active"
-                let items = ProductUIRecords.visibleRecords(loadRecords(type: type, state: state, query: query), binding: binding, routeParams: routeParams)
+                let items = ProductUIRecords.visibleRecords(loadRecords(type: type, state: state, query: query), binding: binding, routeParams: routeParams, governedArtifact: document.declaresGovernedMedia)
                 records[id] = items
                 if items.isEmpty { emptyRecordBindings += 1 }
             } else if source == "record.detail" {
@@ -350,7 +359,8 @@ final class ProductUIRuntime {
                 deleted: (item["deleted_at"]?.string ?? item["deletedAt"]?.string) != nil,
                 createdAt: item["created_at"]?.string ?? item["createdAt"]?.string ?? "",
                 updatedAt: item["updated_at"]?.string ?? item["updatedAt"]?.string ?? "",
-                deletedAt: item["deleted_at"]?.string ?? item["deletedAt"]?.string ?? ""
+                deletedAt: item["deleted_at"]?.string ?? item["deletedAt"]?.string ?? "",
+                media: ProductUIGovernedMedia.media(from: item)
             )
         }
     }
@@ -472,13 +482,36 @@ final class ProductUIRuntime {
                 lastError = "Reconnect to attach a file. Your record is unchanged."
                 return
             }
-            guard let record = target,
+            // A governed attach action carries no recordIdBinding (the
+            // contract's closed keys), so a screen-level button resolves
+            // to the open detail record of its declared type.
+            let detailRecord = currentView?["bindings"]?.array?.compactMap { binding -> ProductUIRecord? in
+                guard binding["source"]?.string == "record.detail",
+                      binding["recordType"]?.string == action["recordType"]?.string,
+                      let id = binding["id"]?.string else { return nil }
+                return selected[id]
+            }.first
+            guard let record = target ?? detailRecord,
                   let recordType = action["recordType"]?.string,
                   recordType.range(of: "^[a-z][a-z0-9-]{0,63}$", options: .regularExpression) != nil else {
                 lastError = "Open the record again, then attach the file."
                 return
             }
-            pendingMediaAttachment = ProductUIMediaAttachmentRequest(recordType: recordType, recordId: record.id)
+            // A governed attach was validated whole at parse; re-parsed
+            // here so the request the host acts on is the contract shape,
+            // never the raw JSON.
+            var attach: ProductUIGovernedMedia.Attach?
+            if action["mediaAttach"] != nil {
+                guard let parsed = ProductUIGovernedMedia.attach(from: action) else {
+                    lastError = "This upload is not available on this host."
+                    return
+                }
+                attach = parsed
+            }
+            pendingMediaAttachment = ProductUIMediaAttachmentRequest(
+                recordType: recordType, recordId: record.id,
+                attach: attach
+            )
             filePickToken += 1
         case "media.open":
             guard let target, let assetId = target.data["assetId"]?.string else {
@@ -1165,13 +1198,25 @@ enum ProductUIRecords {
         }
     }
 
-    static func visibleRecords(_ items: [ProductUIRecord], binding: JSONValue, routeParams: [String: String] = [:]) -> [ProductUIRecord] {
+    static func visibleRecords(_ items: [ProductUIRecord], binding: JSONValue, routeParams: [String: String] = [:], governedArtifact: Bool = false) -> [ProductUIRecord] {
         let query = binding["query"]
         if let param = query?["filterParam"]?.string, ["references", "relatedTo"].contains(param) {
             return []
         }
+        // A governed query extension's filters were the server's to apply,
+        // typed and from the collection definition — chapters scoped to a
+        // story, episodes in numeric order. Re-filtering them here over
+        // text would only disagree. A legacy binding keeps its client-side
+        // filters exactly.
+        let serverFiltered: Bool = {
+            if case .valid = ProductUIGovernedMedia.queryExtension(
+                of: binding, governedArtifact: governedArtifact
+            ) { return true }
+            return false
+        }()
         let filters: [String: JSONValue]
-        if case .object(let object) = query?["filters"] { filters = object } else { filters = [:] }
+        if serverFiltered { filters = [:] }
+        else if case .object(let object) = query?["filters"] { filters = object } else { filters = [:] }
         return items.filter { record in
             guard filters.allSatisfy({ key, expected in matches(record, field: key, expected: expected) }) else { return false }
             if let field = query?["membership"]?["field"]?.string,
