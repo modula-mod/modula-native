@@ -54,20 +54,74 @@ enum ModulaMotion {
     /// through ModulaMotionPolicy, or the shortened motion still runs.
     /// Motion personality (Calm, Standard, Expressive) applies only when
     /// motion is permitted at all.
-    static func animation(_ role: Role, personality: AppearanceStore.MotionPersonality, reduceMotion: Bool) -> Animation? {
-        guard !ModulaMotionPolicy.current(systemReduceMotion: reduceMotion).isReduced else { return .easeOut(duration: 0.12) }
+    /// Find 438 -- exits faster than entrances. The audit found the rule
+    /// held nowhere by design: in Standard and Expressive a dismissal,
+    /// a rail collapse and a presentation all took the same spring, and
+    /// in Calm only presentation was slower, so a reveal and its hide
+    /// matched. Something leaving is already decided, so it should not
+    /// keep the eye as long as something arriving that must be read.
+    /// One pure table, so every caller of these roles (overlays, the
+    /// island banner, the Home rail, sheets) inherits the rule and the
+    /// tests can pin exit < entrance for every personality. No blur is
+    /// added: the source idea blurred the leaving pill, but a blur pass
+    /// on every exit costs more on an older device than the cue is worth,
+    /// and Reduce Transparency would need a second look anyway.
+    static func isExit(_ role: Role) -> Bool {
+        switch role {
+        case .dismissal, .dismiss, .railCollapse: true
+        default: false
+        }
+    }
+
+    static func isEntrance(_ role: Role) -> Bool {
+        switch role {
+        case .presentation, .reveal, .railExpand, .sheetPresent: true
+        default: false
+        }
+    }
+
+    /// Seconds for a role when motion is permitted. Reduced motion never
+    /// reaches here (one short ease-out below, effect chosen through
+    /// ModulaMotionPolicy). Springs and ease-outs are both interruptible:
+    /// a second tap mid-exit retargets from where the surface is, it does
+    /// not queue behind the first animation.
+    static func duration(_ role: Role, personality: AppearanceStore.MotionPersonality) -> Double {
         switch personality {
         case .calm:
-            return .easeOut(duration: role == .navigation || role == .presentation ? 0.2 : 0.14)
+            if role == .instantFeedback { return 0.1 }
+            if isExit(role) { return 0.13 }
+            if isEntrance(role) || role == .navigation { return 0.2 }
+            return 0.14
         case .standard:
             switch role {
-            case .instantFeedback: return .easeOut(duration: 0.1)
-            case .selection, .contentTransition: return .snappy(duration: 0.22, extraBounce: 0.05)
-            case .interactiveGesture: return .interactiveSpring(response: 0.26, dampingFraction: 0.86)
-            default: return .spring(duration: 0.3, bounce: 0.16)
+            case .instantFeedback: return 0.1
+            case .selection, .contentTransition: return 0.22
+            case .interactiveGesture: return 0.26
+            default: return isExit(role) ? 0.19 : 0.3
             }
         case .expressive:
-            return .spring(duration: role == .instantFeedback ? 0.16 : 0.42, bounce: 0.28)
+            if role == .instantFeedback { return 0.16 }
+            return isExit(role) ? 0.26 : 0.42
+        }
+    }
+
+    static func animation(_ role: Role, personality: AppearanceStore.MotionPersonality, reduceMotion: Bool) -> Animation? {
+        guard !ModulaMotionPolicy.current(systemReduceMotion: reduceMotion).isReduced else { return .easeOut(duration: 0.12) }
+        let seconds = duration(role, personality: personality)
+        switch personality {
+        case .calm:
+            return .easeOut(duration: seconds)
+        case .standard:
+            switch role {
+            case .instantFeedback: return .easeOut(duration: seconds)
+            case .selection, .contentTransition: return .snappy(duration: seconds, extraBounce: 0.05)
+            case .interactiveGesture: return .interactiveSpring(response: seconds, dampingFraction: 0.86)
+            // An exit gets no bounce: overshoot on the way out reads as
+            // the surface changing its mind.
+            default: return .spring(duration: seconds, bounce: isExit(role) ? 0 : 0.16)
+            }
+        case .expressive:
+            return .spring(duration: seconds, bounce: isExit(role) ? 0.05 : 0.28)
         }
     }
 }
