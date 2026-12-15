@@ -1,98 +1,39 @@
 import Foundation
 
-/// Preferred Modula reaction vocabulary. Backend identifiers are semantic strings, not emoji.
-enum ReactionKind: String, Codable, CaseIterable, Hashable, Sendable {
-    case like
-    case love
-    case laugh
-    case wow
-    case support
-    case sad
-    case angry
-
-    var title: String {
+/// The one post-reaction vocabulary: the server's own eight
+/// `SocialReaction` kinds. This file used to decode summaries into a
+/// second, lossy client vocabulary (fire, insightful and curious all
+/// became "Wow", celebrate became "Love"), so a fire reaction showed
+/// as fire on the post and as Wow in the reactions panel, even after a
+/// refresh re-decoded the same server truth. There is no sad or angry
+/// kind on the server today; those picker glyphs are a local glyph on
+/// a Like, and nothing here invents a Sad or Angry row for them.
+extension SocialReaction {
+    var emoji: String {
         switch self {
-        case .like: "Like"
-        case .love: "Love"
-        case .laugh: "Laugh"
-        case .wow: "Wow"
-        case .support: "Support"
-        case .sad: "Sad"
-        case .angry: "Angry"
-        }
-    }
-
-    var symbolName: String {
-        switch self {
-        case .like: "hand.thumbsup.fill"
-        case .love: "heart.fill"
-        case .laugh: "face.smiling.fill"
-        case .wow: "star.fill"
-        case .support: "hand.raised.fill"
-        case .sad: "cloud.rain.fill"
-        case .angry: "bolt.fill"
-        }
-    }
-
-    var glyph: String {
-        switch self {
-        case .like: "👍"
-        case .love: "❤️"
+        case .like: "❤️"
+        case .love: "😍"
         case .laugh: "😂"
-        case .wow: "😮"
-        case .support: "🫶"
-        case .sad: "😢"
-        case .angry: "😡"
-        }
-    }
-
-    init(parsing raw: String?) {
-        let key = (raw ?? "").lowercased()
-        if let value = ReactionKind(rawValue: key) {
-            self = value
-            return
-        }
-        switch key {
-        case "fire": self = .wow
-        case "celebrate": self = .love
-        case "insightful": self = .wow
-        case "curious": self = .wow
-        default: self = .like
-        }
-    }
-
-    var socialReaction: SocialReaction {
-        switch self {
-        case .like: .like
-        case .love: .love
-        case .laugh: .laugh
-        case .wow: .fire
-        case .support: .support
-        case .sad: .like
-        case .angry: .like
-        }
-    }
-
-    static func from(social: SocialReaction) -> ReactionKind {
-        switch social {
-        case .like: .like
-        case .love: .love
-        case .laugh: .laugh
-        case .fire, .insightful, .curious: .wow
-        case .celebrate: .love
-        case .support: .support
+        case .fire: "🔥"
+        case .celebrate: "🎉"
+        case .insightful: "💡"
+        case .support: "🙏"
+        case .curious: "😮"
         }
     }
 }
 
 struct ReactionSummary: Hashable, Sendable {
     var total: Int
-    var viewerReaction: ReactionKind?
-    var breakdown: [ReactionKind: Int]
+    var viewerReaction: SocialReaction?
+    var breakdown: [SocialReaction: Int]
 
     static let empty = ReactionSummary(total: 0, viewerReaction: nil, breakdown: [:])
 
-    /// Decode only from explicit payload. Never fabricate from visible people.
+    /// Decode only from explicit payload. Never fabricate from visible
+    /// people, and never relabel a kind this build does not know: an
+    /// unknown server string is dropped from the breakdown rather than
+    /// shown under a name it does not have.
     static func decode(from value: JSONValue?) -> ReactionSummary? {
         guard let value else { return nil }
         let breakdownValue = value["breakdown"]
@@ -100,31 +41,79 @@ struct ReactionSummary: Hashable, Sendable {
             ?? value["byType"]
             ?? value["by_type"]
         if let breakdownValue {
-            var breakdown: [ReactionKind: Int] = [:]
+            var breakdown: [SocialReaction: Int] = [:]
             if case .object(let object) = breakdownValue {
                 for (key, count) in object {
-                    if let amount = count.int {
-                        // Several server kinds lossily map onto one client kind
-                        // (fire/insightful/curious all parse as .wow), so counts
-                        // must accumulate into the bucket, not overwrite it --
-                        // otherwise the per-kind counts no longer sum to total.
-                        breakdown[ReactionKind(parsing: key), default: 0] += amount
+                    if let kind = SocialReaction(rawValue: key.lowercased()),
+                       let amount = count.int, amount > 0 {
+                        breakdown[kind, default: 0] += amount
                     }
                 }
             }
-            let viewer = (value["viewerReaction"]?.string ?? value["viewer_reaction"]?.string).map { ReactionKind(parsing: $0) }
+            let viewer = (value["viewerReaction"]?.string ?? value["viewer_reaction"]?.string)
+                .flatMap { SocialReaction(rawValue: $0.lowercased()) }
             let total = value["total"]?.int ?? breakdown.values.reduce(0, +)
             return ReactionSummary(total: total, viewerReaction: viewer, breakdown: breakdown)
         }
         return nil
     }
 
-    func count(for kind: ReactionKind) -> Int {
+    func count(for kind: SocialReaction) -> Int {
         breakdown[kind] ?? 0
     }
 
-    var presentKinds: [ReactionKind] {
-        ReactionKind.allCases.filter { count(for: $0) > 0 }
+    var presentKinds: [SocialReaction] {
+        SocialReaction.allCases.filter { count(for: $0) > 0 }
+    }
+
+    /// Present kinds, most first; ties keep the server vocabulary's
+    /// order so the chip and the panel never shuffle between renders.
+    var rankedKinds: [SocialReaction] {
+        presentKinds.sorted { lhs, rhs in
+            if count(for: lhs) != count(for: rhs) { return count(for: lhs) > count(for: rhs) }
+            let order = SocialReaction.allCases
+            return (order.firstIndex(of: lhs) ?? 0) < (order.firstIndex(of: rhs) ?? 0)
+        }
+    }
+
+    /// The optimistic summary for a viewer change, pure so tests can
+    /// hold it. With a real breakdown the viewer's one count moves.
+    /// Without one, a summary is only predicted when the whole truth
+    /// is known (the post had no reactions, or the viewer's was the
+    /// only one); an unknown mixed breakdown stays unknown and the
+    /// server response fills it in, rather than a guessed breakdown
+    /// flashing on screen.
+    static func predicted(
+        existing: ReactionSummary?,
+        previous: SocialReaction?,
+        next: SocialReaction?,
+        newTotal: Int
+    ) -> ReactionSummary? {
+        if var summary = existing {
+            if let previous {
+                let remaining = (summary.breakdown[previous] ?? 0) - 1
+                summary.breakdown[previous] = remaining > 0 ? remaining : nil
+            }
+            if let next {
+                summary.breakdown[next, default: 0] += 1
+            }
+            summary.total = max(0, newTotal)
+            summary.viewerReaction = next
+            return summary
+        }
+        if previous == nil, newTotal == (next == nil ? 0 : 1) {
+            return ReactionSummary(
+                total: max(0, newTotal),
+                viewerReaction: next,
+                breakdown: next.map { [$0: 1] } ?? [:])
+        }
+        if previous != nil, newTotal <= 1 {
+            return ReactionSummary(
+                total: max(0, newTotal),
+                viewerReaction: next,
+                breakdown: next.map { [$0: 1] } ?? [:])
+        }
+        return nil
     }
 }
 

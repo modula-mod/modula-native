@@ -710,6 +710,7 @@ struct PresentationView: View {
         case .collectionPicker(let postID): CollectionPicker(postID: postID)
         case .communityNoteComposer(let postID): CommunityNoteComposerView(postID: postID)
         case .postTextSelection(let postID): PostTextSelectionSheet(postID: postID)
+        case .postReactions(let postID): ReactionPeopleView(postID: postID, summary: app.postActions.cachedPost(id: postID)?.engagement.reactionSummary, isPanel: true)
         case .draftRestore: DraftRestorePrompt(
             onContinue: {
                 // Resume the restorable draft for real: CreationStudioStore.start()
@@ -788,6 +789,9 @@ extension AppPresentation {
         // The sharing sheet hugs its measured content: one detent, no
         // clipped half and no void to pull up into (2026-12-13).
         case .share, .universalShare: .content()
+        // Counts for at most the server's eight kinds: measured, so
+        // one reaction is a small finished panel, never a void page.
+        case .postReactions: .content()
         // Scrollable lists and option sheets: open at half, pull to full.
         // Named v1 panel exemptions (Andrei, 2026-12-12): Command Centre
         // (.commandCenter) and Feeds (.homeFeeds) stay .form task sheets

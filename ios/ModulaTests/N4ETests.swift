@@ -564,10 +564,12 @@ final class AppLockTests: XCTestCase {
 
 final class ReactionV2Tests: XCTestCase {
     func testPreferredVocabulary() {
-        XCTAssertEqual(ReactionKind.allCases.map(\.rawValue), [
-            "like", "love", "laugh", "wow", "support", "sad", "angry"
+        // One vocabulary, the server's eight. No sad or angry kind
+        // exists on the server, so none is invented here.
+        XCTAssertEqual(SocialReaction.allCases.map(\.rawValue), [
+            "like", "love", "laugh", "fire", "celebrate", "insightful", "support", "curious"
         ])
-        XCTAssertEqual(ReactionKind(parsing: "fire"), .wow)
+        XCTAssertEqual(SocialReaction.fire.emoji, "🔥")
         XCTAssertTrue(ReactionBackendCapabilities.multiReactionHTTP)
     }
 
@@ -604,16 +606,63 @@ final class ReactionV2Tests: XCTestCase {
         XCTAssertEqual(populated?.count(for: .love), 2)
     }
 
-    func testSummaryAccumulatesKindsThatCollapseOntoOneCase() {
-        // fire, insightful and curious all parse as .wow; their counts must add
-        // up in that bucket instead of overwriting each other.
+    func testSummaryKeepsEveryServerKindItself() {
+        // 2026-12-15 video: fire on the post, "Wow" in the panel,
+        // because fire, insightful and curious collapsed onto one
+        // client kind. Each server kind now stays itself.
         let summary = ReactionSummary.decode(from: .object([
-            "viewerReaction": .null,
-            "total": .number(6),
-            "byType": .object(["fire": .number(2), "insightful": .number(3), "curious": .number(1)])
+            "viewerReaction": .string("fire"),
+            "total": .number(7),
+            "byType": .object(["fire": .number(2), "insightful": .number(3),
+                               "curious": .number(1), "celebrate": .number(1)])
         ]))
-        XCTAssertEqual(summary?.count(for: .wow), 6)
+        XCTAssertEqual(summary?.viewerReaction, .fire)
+        XCTAssertEqual(summary?.count(for: .fire), 2)
+        XCTAssertEqual(summary?.count(for: .insightful), 3)
+        XCTAssertEqual(summary?.count(for: .curious), 1)
+        XCTAssertEqual(summary?.count(for: .celebrate), 1)
         XCTAssertEqual(summary?.breakdown.values.reduce(0, +), summary?.total)
+        XCTAssertEqual(summary?.rankedKinds.first, .insightful)
+    }
+
+    func testSummaryDropsUnknownKindsInsteadOfRelabelling() {
+        let summary = ReactionSummary.decode(from: .object([
+            "viewerReaction": .string("sad"),
+            "total": .number(2),
+            "byType": .object(["like": .number(1), "sad": .number(1)])
+        ]))
+        XCTAssertNil(summary?.viewerReaction)
+        XCTAssertEqual(summary?.presentKinds, [.like])
+    }
+
+    func testOneReactionIsOneEmoji() {
+        // The count-1 chip showed two emoji when the local glyph was
+        // inserted beside the breakdown.
+        let fire = ReactionSummary(total: 1, viewerReaction: .fire, breakdown: [.fire: 1])
+        XCTAssertEqual(fire.rankedKinds.prefix(3).map(\.emoji), ["🔥"])
+        let like = ReactionSummary(total: 1, viewerReaction: .like, breakdown: [.like: 1])
+        XCTAssertEqual(like.rankedKinds.prefix(3).map(\.emoji), ["❤️"])
+    }
+
+    func testPredictedSummaryMovesOnlyTheViewerCount() {
+        let existing = ReactionSummary(total: 3, viewerReaction: .like,
+                                       breakdown: [.like: 2, .laugh: 1])
+        let changed = ReactionSummary.predicted(existing: existing, previous: .like,
+                                                next: .fire, newTotal: 3)
+        XCTAssertEqual(changed?.breakdown, [.like: 1, .laugh: 1, .fire: 1])
+        XCTAssertEqual(changed?.viewerReaction, .fire)
+        let removed = ReactionSummary.predicted(existing: existing, previous: .like,
+                                                next: nil, newTotal: 2)
+        XCTAssertEqual(removed?.total, 2)
+        XCTAssertNil(removed?.viewerReaction)
+        let added = ReactionSummary.predicted(existing: nil, previous: nil,
+                                              next: .fire, newTotal: 1)
+        XCTAssertEqual(added?.breakdown, [.fire: 1])
+        // An unknown mixed breakdown is never guessed.
+        XCTAssertNil(ReactionSummary.predicted(existing: nil, previous: nil,
+                                               next: .fire, newTotal: 6))
+        XCTAssertNil(ReactionSummary.predicted(existing: nil, previous: .like,
+                                               next: .fire, newTotal: 5))
     }
 }
 
