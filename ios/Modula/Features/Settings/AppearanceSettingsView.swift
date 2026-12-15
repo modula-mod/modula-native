@@ -1180,8 +1180,22 @@ struct AccentColourDraft: Equatable {
 
     var brightness: Double { max(red, green, blue) }
 
-    /// Spectrum input: hue across, saturation down, brightness kept, so
-    /// dragging the field never silently changes how light the colour is.
+    /// The one spectrum saturation mapping, shared by the drag, the thumb
+    /// and the drawing so they cannot drift apart again. The field is drawn
+    /// fully saturated hues under a grey-at-this-brightness overlay that is
+    /// opaque at the top and gone at the bottom, so the top edge is
+    /// saturation 0 (the palest, greyest row) and saturation grows
+    /// downwards to 1 at the bottom edge.
+    static func spectrumSaturation(yFraction: Double) -> Double { clamp(yFraction) }
+
+    /// Where the thumb for a saturation sits: the exact inverse of the drag
+    /// mapping above, so a saturated draft's thumb rests in the saturated
+    /// band at the bottom, never in the pale band at the top.
+    static func spectrumYFraction(saturation: Double) -> Double { clamp(saturation) }
+
+    /// Spectrum input: hue across, saturation growing downwards (see
+    /// spectrumSaturation), brightness kept, so dragging the field never
+    /// silently changes how light the colour is.
     mutating func setHue(_ hue: Double, saturation: Double) {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         UIColor(hue: CGFloat(Self.clamp(hue)), saturation: CGFloat(Self.clamp(saturation)),
@@ -1335,24 +1349,31 @@ struct AccentColourPickerView: View {
     private var spectrum: some View {
         GeometryReader { proxy in
             let size = proxy.size
+            // Drawn to agree with AccentColourDraft.spectrumSaturation:
+            // fully saturated hues under grey at the draft's own brightness,
+            // opaque at the top and gone at the bottom, so the colour under
+            // a finger at any height is the colour that height selects.
+            let spectrumBrightness = max(draft.brightness, 0.2)
+            let desaturated = Color(white: spectrumBrightness)
             ZStack {
                 LinearGradient(colors: (0...12).map {
-                    Color(hue: Double($0) / 12, saturation: 0.85, brightness: max(draft.brightness, 0.2))
+                    Color(hue: Double($0) / 12, saturation: 1, brightness: spectrumBrightness)
                 }, startPoint: .leading, endPoint: .trailing)
-                LinearGradient(colors: [.white.opacity(0.85), .clear],
+                LinearGradient(colors: [desaturated, desaturated.opacity(0)],
                                startPoint: .top, endPoint: .bottom)
                 Circle().strokeBorder(Color.white, lineWidth: 3)
                     .background(Circle().fill(draft.color))
                     .frame(width: 28, height: 28)
                     .shadow(radius: 3)
                     .position(x: CGFloat(draft.hue) * size.width,
-                              y: CGFloat(1 - draft.saturation) * size.height)
+                              y: CGFloat(AccentColourDraft.spectrumYFraction(saturation: draft.saturation)) * size.height)
                     .allowsHitTesting(false)
             }
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                 draft.setHue(Double(value.location.x / max(size.width, 1)),
-                             saturation: 1 - Double(value.location.y / max(size.height, 1)))
+                             saturation: AccentColourDraft.spectrumSaturation(
+                                 yFraction: Double(value.location.y / max(size.height, 1))))
                 refusal = nil
             })
         }

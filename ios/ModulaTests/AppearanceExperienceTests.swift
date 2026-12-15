@@ -846,4 +846,35 @@ final class AccentColourDraftTests: XCTestCase {
         draft.setHue(1.4, saturation: -0.5)
         XCTAssertEqual(draft.brightness, before, accuracy: 0.01)
     }
+
+    /// The field is drawn pale at the top (grey overlay opaque) and fully
+    /// saturated at the bottom (overlay gone). Drag and thumb must agree
+    /// with that drawing: this pins the inversion an independent review
+    /// caught, where tapping the palest row selected saturation 1.
+    func testSpectrumSaturationAgreesWithItsDrawing() {
+        // Top edge is the palest row, bottom edge the most saturated.
+        XCTAssertEqual(AccentColourDraft.spectrumSaturation(yFraction: 0), 0)
+        XCTAssertEqual(AccentColourDraft.spectrumSaturation(yFraction: 1), 1)
+        XCTAssertEqual(AccentColourDraft.spectrumSaturation(yFraction: 0.25), 0.25)
+        // Drags past either edge clamp instead of wrapping round.
+        XCTAssertEqual(AccentColourDraft.spectrumSaturation(yFraction: -0.4), 0)
+        XCTAssertEqual(AccentColourDraft.spectrumSaturation(yFraction: 1.4), 1)
+        // The thumb is the exact inverse: a saturated draft rests at the
+        // bottom, a desaturated one at the top.
+        XCTAssertEqual(AccentColourDraft.spectrumYFraction(saturation: 0), 0)
+        XCTAssertEqual(AccentColourDraft.spectrumYFraction(saturation: 1), 1)
+        for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            XCTAssertEqual(
+                AccentColourDraft.spectrumYFraction(
+                    saturation: AccentColourDraft.spectrumSaturation(yFraction: fraction)),
+                fraction, accuracy: 0.0001)
+        }
+        // And the colour a tap actually selects matches the row tapped.
+        var tappedTop = AccentColourDraft(hex: "#369CAA")
+        tappedTop.setHue(0.5, saturation: AccentColourDraft.spectrumSaturation(yFraction: 0))
+        XCTAssertEqual(tappedTop.saturation, 0, accuracy: 0.01)
+        var tappedBottom = AccentColourDraft(hex: "#369CAA")
+        tappedBottom.setHue(0.5, saturation: AccentColourDraft.spectrumSaturation(yFraction: 1))
+        XCTAssertEqual(tappedBottom.saturation, 1, accuracy: 0.01)
+    }
 }
