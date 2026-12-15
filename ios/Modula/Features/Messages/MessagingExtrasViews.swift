@@ -405,7 +405,13 @@ struct IdentifiedMessageText: Identifiable {
     let text: String
 }
 
-struct MessageTextSelectionSheet: View {
+/// Find 607: the one explicit selection mode, for a message body and
+/// for a checked post body alike. Exactly one selectable `Text`
+/// holds the body, so a selection cannot cross into a header, quote
+/// or caption that is not in this view at all; Copy all is the
+/// explicit whole-body door for anyone who does not want to drag
+/// handles, and Done is always in the toolbar.
+struct ModulaSelectableTextSheet: View {
     let text: String
     @Environment(\.dismiss) private var dismiss
 
@@ -417,6 +423,8 @@ struct MessageTextSelectionSheet: View {
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(ModulaLayout.contentInset)
+                    .accessibilityIdentifier("text.selection.body")
+                    .accessibilityHint("Long press to select part of the text, or use Copy all.")
             }
             .navigationTitle("Select text")
             .navigationBarTitleDisplayMode(.inline)
@@ -428,6 +436,7 @@ struct MessageTextSelectionSheet: View {
                         HapticEngine.shared.play(.confirmation)
                         dismiss()
                     }
+                    .accessibilityIdentifier("text.selection.copyAll")
                 }
             }
         }
@@ -518,7 +527,7 @@ struct ConversationExtrasPresenter: ViewModifier {
                 Group {
                     // Shared-sheet step 5.
                     ModulaSheet(sizing: .form) {
-                        MessageTextSelectionSheet(text: item.text)
+                        ModulaSelectableTextSheet(text: item.text)
                     }
                 }
                 .modulaSheetStyle()

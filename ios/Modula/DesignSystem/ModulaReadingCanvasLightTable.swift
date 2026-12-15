@@ -333,6 +333,25 @@ enum ModulaLightTableMath {
                  zoom: zoom, pane: pane)
     }
 
+    /// Find 608: the photo area inside a pane (the title row below it
+    /// is not photo), and a pinch start in the two-pane row mapped
+    /// back into the one pane it began in. Both panes share one zoom
+    /// and pan, so the anchor is a pane point, whichever photo the
+    /// fingers were on; a start in the gap or the title row is
+    /// clamped to the photo's edge rather than solved outside it.
+    static func imageSize(pane: CGSize) -> CGSize {
+        CGSize(width: pane.width, height: max(0, pane.height - 44))
+    }
+
+    static func anchor(location: CGPoint, pane: CGSize, blinking: Bool,
+                       spacing: CGFloat) -> CGPoint {
+        let size = imageSize(pane: pane)
+        var x = location.x
+        if !blinking, x > pane.width { x -= pane.width + spacing }
+        return CGPoint(x: min(max(x, 0), size.width),
+                       y: min(max(location.y, 0), size.height))
+    }
+
     static func aspectsDiffer(_ a: CGSize?, _ b: CGSize?) -> Bool {
         guard let a, let b, a.height > 0, b.height > 0 else { return false }
         return abs(a.width / a.height - b.width / b.height) > 0.02
@@ -347,6 +366,9 @@ struct ModulaLightTableView: View {
     @State private var settledZoom: CGFloat = 1
     @State private var pan: CGSize = .zero
     @State private var settledPan: CGSize = .zero
+    /// Find 608: the shared transform committed before the current
+    /// pinch, as in the viewer.
+    @State private var pinchBase: ModulaAnchoredZoom.Transform?
     @State private var blinking = false
     @State private var blinkShowsSecond = false
     /// A mark for this comparison only. Deliberately not persisted and
@@ -599,18 +621,34 @@ struct ModulaLightTableView: View {
     private func reset() { zoom = 1; settledZoom = 1; pan = .zero; settledPan = .zero }
 
     private func magnify(pane: CGSize) -> some Gesture {
-        MagnificationGesture()
+        MagnifyGesture()
             .onChanged { value in
-                zoom = ModulaLightTableMath.clampZoom(settledZoom * value)
-                pan = ModulaLightTableMath.clampPan(pan, zoom: zoom, pane: pane)
+                // Find 608: anchored in the pane the fingers began in,
+                // from the committed transform, clamped before the
+                // translation. Centre scaling with the old shared pan
+                // jumped on every pinch after the first.
+                let base = pinchBase
+                    ?? ModulaAnchoredZoom.Transform(scale: settledZoom, offset: settledPan)
+                pinchBase = base
+                let next = ModulaAnchoredZoom.pinch(
+                    base: base, magnification: value.magnification,
+                    anchor: ModulaLightTableMath.anchor(
+                        location: value.startLocation, pane: pane,
+                        blinking: blinking, spacing: ModulaSpacing.sm),
+                    size: ModulaLightTableMath.imageSize(pane: pane),
+                    maximum: 5)
+                zoom = next.scale
+                pan = next.offset
             }
-            .onEnded { _ in settledZoom = zoom; settledPan = pan }
+            .onEnded { _ in settledZoom = zoom; settledPan = pan; pinchBase = nil }
     }
 
     private func drag(pane: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 8)
             .onChanged { value in
-                guard zoom > 1 else { return }
+                // Find 608: the pinch owns the shared transform while
+                // it runs; the drag does not write the same pan.
+                guard zoom > 1, pinchBase == nil else { return }
                 pan = ModulaLightTableMath.clampPan(
                     CGSize(width: settledPan.width + value.translation.width,
                            height: settledPan.height + value.translation.height),
