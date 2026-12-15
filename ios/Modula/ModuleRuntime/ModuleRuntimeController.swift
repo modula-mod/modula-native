@@ -32,6 +32,13 @@ final class ModuleRuntimeController {
     private var contributionRuntimes: [String: ContributionRuntime] = [:]
     let contributionCircuitBreaker = RNContributionCircuitBreaker()
     private var revocationEpochs: [String: Int] = [:]
+    /// Exact releases revoked in this process. An epoch alone only ends
+    /// sessions that are already open -- a fresh prepare would simply
+    /// copy the new epoch -- so prepare refuses these keys outright.
+    /// In-memory: the durable check is the descriptor's revoked/
+    /// quarantined flags at prepare, and a revocation push or poll that
+    /// re-applies this after relaunch is still server work owed.
+    private var revokedKeys: Set<String> = []
     private var surfaceCloseHandlers: [String: () -> Void] = [:]
     private var surfaceResizeHandlers: [String: (Double) -> Double?] = [:]
     /// Idle teardown for the RN factory (see scheduleFactoryTeardown).
@@ -144,6 +151,10 @@ final class ModuleRuntimeController {
         session.revocationKey = "\(moduleID)@\(cached?.releaseId ?? "bundled")"
         session.revocationEpoch = revocationEpochs[session.revocationKey, default: 0]
         lastSession = session
+        if revokedKeys.contains(session.revocationKey) {
+            return blocked(session, .unavailable,
+                           "This version was withdrawn, so Modula will not open it. Your data is untouched.")
+        }
         // Gate order: compatibility → installation → integrity → permissions → bundle/frontend.
         switch ModuleCompatibility.evaluate(manifest, hostVersions: ModuleCompatibility.advertisedHostVersions, bridgeVersion: Self.bridgeVersion) {
         case .compatible: break
@@ -219,10 +230,22 @@ final class ModuleRuntimeController {
                 return blocked(session, .failed,
                                "\(manifest.name) kept failing, so Modula closed it for a few minutes. Your data is untouched.")
             }
+            // The descriptor policy and the verifier approved must be
+            // the descriptor for these exact cached bytes. The general
+            // verifier above deliberately does not bind a cached slot
+            // (a declarative slot can lag the installed release and the
+            // shell says so); downloaded code gets no such latitude.
+            if let descriptor,
+               ModuleReleaseVerifier.verify(moduleID: moduleID, bundledManifest: manifestJSON[moduleID],
+                                            descriptor: descriptor, cachedRelease: cached) != nil {
+                return blocked(session, .integrityFailed,
+                               "\(manifest.name) didn’t pass its integrity check, so it wasn’t opened.")
+            }
             do {
                 guard let activation else { throw RNContributionError.preludeUnavailable }
                 session.rnPackage = try RNContributionPreparer.prepare(
-                    release: cached, store: activation.store, placement: placement)
+                    release: cached, store: activation.store, descriptor: descriptor,
+                    placement: placement)
                 session.runtimeKind = .downloadedReactNative
             } catch RNContributionError.policyRefused {
                 return blocked(session, .unavailable,
@@ -308,6 +331,7 @@ final class ModuleRuntimeController {
     /// expiry ends the session into the `expired` host state.
     func authorize(_ session: ModuleSession, renew: Bool = true) -> Bool {
         guard session.isValid, sessions[session.id] === session, session.accountID == accountID,
+              !revokedKeys.contains(session.revocationKey),
               session.revocationEpoch == revocationEpochs[session.revocationKey, default: 0]
         else { return false }
         let current = now()
@@ -333,6 +357,8 @@ final class ModuleRuntimeController {
     func bumpRevocationEpoch(moduleID: String, releaseID: String) {
         let key = "\(moduleID)@\(releaseID)"
         revocationEpochs[key, default: 0] += 1
+        // And it stays revoked: reopening must not undo a revocation.
+        revokedKeys.insert(key)
         for session in Array(sessions.values) where session.revocationKey == key {
             fail(session, message: "This version was withdrawn, so Modula closed it. Your data is untouched.")
             unmount(session)
@@ -476,6 +502,18 @@ final class ModuleRuntimeController {
         // change and expiry are the host closing it, not it crashing.
         if countTowardsBreaker, session.rnPackage != nil {
             contributionCircuitBreaker.recordFailure(session.revocationKey, now: now())
+        }
+        // A failed contribution is stopped, not merely labelled: the
+        // session is invalidated and released here, which drops its
+        // factory/realm with its last surface, and every placement
+        // stops mounting it (ModuleSession.canMountReactNative), so
+        // SwiftUI dismantles the surface and its stop() runs. Without
+        // this the tab/panel host kept a watchdog-failed Hermes realm
+        // running behind a valid session. The bundled runtime keeps
+        // its existing behaviour: the module route dismantles it.
+        if session.rnPackage != nil {
+            session.isValid = false
+            release(session)
         }
     }
     func dataReady(_ session: ModuleSession) {
@@ -745,12 +783,24 @@ enum ModulePolicy {
 /// (reserved; the registry doesn't publish a per-platform bundled digest yet), the
 /// canonical SHA-256 of the bundled manifest must equal it.
 enum ModuleReleaseVerifier {
-    enum Failure: Equatable { case descriptorDigest, wrongModule, revoked, bundledDigest }
+    enum Failure: Equatable { case descriptorDigest, wrongModule, revoked, bundledDigest, releaseBinding }
 
-    static func verify(moduleID: String, bundledManifest: JSONValue?, descriptor: ModuleInstallDescriptor) -> Failure? {
+    /// A descriptor names one exact cached release: registry release
+    /// id, version and frontend digest, all three, with a missing
+    /// frontend digest counting as no binding at all.
+    static func binds(_ descriptor: ModuleInstallDescriptor, to release: ModuleCachedRelease) -> Bool {
+        descriptor.moduleId == release.moduleId
+            && descriptor.registryReleaseId == release.releaseId
+            && descriptor.version == release.version
+            && descriptor.frontendSha256 == release.frontendSha256
+    }
+
+    static func verify(moduleID: String, bundledManifest: JSONValue?, descriptor: ModuleInstallDescriptor,
+                       cachedRelease: ModuleCachedRelease? = nil) -> Failure? {
         guard descriptor.computedSha256 == descriptor.descriptorSha256 else { return .descriptorDigest }
         guard descriptor.moduleId == moduleID else { return .wrongModule }
         if descriptor.revoked || descriptor.quarantined { return .revoked }
+        if let cachedRelease, !binds(descriptor, to: cachedRelease) { return .releaseBinding }
         if let expected = descriptor.raw["manifest"]?["bundledManifestSha256"]?.string {
             guard let bundledManifest, CanonicalJSON.sha256Hex(bundledManifest) == expected else { return .bundledDigest }
         }

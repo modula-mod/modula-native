@@ -51,7 +51,7 @@ import UIKit
         // and refuses an oversize reply instead of truncating JSON.
         let needsSlot = action.hasPrefix("backend.records.") || FinanceBridge.isScoped(action)
             || RNBridgeV1.backendActions.contains(action)
-        guard bridgeQuota.admit(sessionID: session.id, needsSlot: needsSlot, now: quotaNow()) else {
+        guard bridgeQuota.admit(sessionID: session.id, needsSlot: needsSlot, action: action, now: quotaNow()) else {
             runtime.reject("HOST_RATE_LIMITED")
             completion(Self.reply(error: .hostRateLimited)); return
         }
@@ -399,17 +399,23 @@ final class ModuleBridgeQuotaTracker: @unchecked Sendable {
         var windowSeconds: TimeInterval = 10
         var maxInFlight = 8
         var maxReplyBytes = 8_000_000
+        /// Host-UI and log actions get their own caps inside the window:
+        /// 240 requests is a fine data budget and a terrible share-sheet
+        /// or app-log budget.
+        var maxSharePerWindow = 3
+        var maxLogPerWindow = 30
     }
     let limits: Limits
     private let lock = NSLock()
     private var requestTimes: [String: [Date]] = [:]
+    private var actionTimes: [String: [Date]] = [:]
     private var inFlight: [String: Int] = [:]
 
     init(limits: Limits = Limits()) { self.limits = limits }
 
     /// Counts one admitted request, and holds an in-flight slot when asked.
     /// A refusal counts nothing and holds nothing.
-    func admit(sessionID: String, needsSlot: Bool, now: Date) -> Bool {
+    func admit(sessionID: String, needsSlot: Bool, action: String? = nil, now: Date) -> Bool {
         lock.lock(); defer { lock.unlock() }
         // Sessions are short-lived; do not retain every surface ever opened.
         if requestTimes.count > 64 {
@@ -418,7 +424,21 @@ final class ModuleBridgeQuotaTracker: @unchecked Sendable {
                     || entry.value.contains { now.timeIntervalSince($0) < limits.windowSeconds }
             }
             inFlight = inFlight.filter { $0.key == sessionID || $0.value > 0 }
+            actionTimes = actionTimes.filter { entry in
+                entry.value.contains { now.timeIntervalSince($0) < limits.windowSeconds }
+            }
         }
+        let actionCap: (key: String, limit: Int)? = {
+            switch action ?? "" {
+            case RNBridgeV1.shareHost: return ("\(sessionID)|share", limits.maxSharePerWindow)
+            case RNBridgeV1.diagnosticsLog: return ("\(sessionID)|log", limits.maxLogPerWindow)
+            default: return nil
+            }
+        }()
+        let cappedTimes = actionCap.map { cap in
+            actionTimes[cap.key, default: []].filter { now.timeIntervalSince($0) < limits.windowSeconds }
+        }
+        if let actionCap, let cappedTimes, cappedTimes.count >= actionCap.limit { return false }
         let times = requestTimes[sessionID, default: []]
             .filter { now.timeIntervalSince($0) < limits.windowSeconds }
         requestTimes[sessionID] = times
@@ -428,6 +448,7 @@ final class ModuleBridgeQuotaTracker: @unchecked Sendable {
             inFlight[sessionID, default: 0] += 1
         }
         requestTimes[sessionID] = times + [now]
+        if let actionCap, let cappedTimes { actionTimes[actionCap.key] = cappedTimes + [now] }
         return true
     }
 

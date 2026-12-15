@@ -66,16 +66,78 @@ test('a hostile bundle cannot redefine or delete the locked globals', () => {
   assert.ok(result.attempts.includes('kept'));
 });
 
-test('network, file, link, share and dev native modules resolve to null', () => {
+test('network, file, link, share, push and alert native modules resolve to null', () => {
   const {context, reached} = runBundle(`
     const names = ['Networking','WebSocketModule','BlobModule','FileReaderModule','LinkingManager',
-      'ShareModule','Clipboard','SourceCode','DevSettings','SegmentFetcher','SettingsManager'];
+      'ShareModule','Clipboard','SegmentFetcher','SettingsManager','PushNotificationManager',
+      'AlertManager','ActionSheetManager','ImageEditingManager','ImageStoreManager','DevMenu'];
     globalThis.result = names.map(n => globalThis.__turboModuleProxy(n));
     globalThis.host = globalThis.__turboModuleProxy('NativeModulaHost').request();
   `);
-  assert.deepEqual(Array.from(context.result as unknown[]), Array(11).fill(null));
+  assert.deepEqual(Array.from(context.result as unknown[]), Array(15).fill(null));
   assert.deepEqual(reached, ['NativeModulaHost'], 'denied names never reach the native proxy');
   assert.equal(context.host, 'ok', 'the closed host bridge still works');
+});
+
+test('getEnforcing modules ordinary production code imports are inert stubs, never native', async () => {
+  // RN 0.87.1: SourceCode is imported at top level by resolveAssetSource
+  // (null would kill any bundle importing Image), ImageLoader by
+  // Image.ios, DevSettings even in production, StatusBarManager and
+  // Vibration on import, ExceptionsManager on the first exception.
+  const {context, reached} = runBundle(`
+    const p = n => globalThis.__turboModuleProxy(n);
+    globalThis.result = {
+      scriptURL: p('SourceCode').getConstants().scriptURL,
+      devReload: typeof p('DevSettings').reload,
+      statusHeight: p('StatusBarManager').getConstants().HEIGHT,
+      vibrate: p('Vibration').vibrate(400),
+      fatal: p('ExceptionsManager').reportException({message: 'x', isFatal: true}),
+      prefetch: p('ImageLoader').prefetchImage('https://example.com/x.png'),
+      cache: p('ImageLoader').queryCache(['https://example.com/x.png']),
+      size: p('ImageLoader').getSize('https://example.com/x.png').then(() => 'loaded', () => 'refused'),
+    };
+    p('StatusBarManager').setHidden(true, 'fade');
+  `);
+  const r = context.result as Record<string, unknown>;
+  assert.equal(r.scriptURL, '', 'no bundle path leaks');
+  assert.equal(r.devReload, 'function');
+  assert.equal(r.statusHeight, 0);
+  assert.equal(r.vibrate, undefined);
+  assert.equal(r.fatal, undefined, 'a contribution cannot redbox, reload or crash the app');
+  assert.equal(await r.prefetch, false);
+  assert.deepEqual({...await r.cache as object}, {});
+  assert.equal(await r.size, 'refused');
+  assert.deepEqual(reached, [], 'stubbed names never reach the native proxy');
+});
+
+test('UIManager is denied only on the bridgeless path that never uses it', () => {
+  const bridgeless = runBundle(
+    `globalThis.result = globalThis.__turboModuleProxy('UIManager');`,
+    {RN$Bridgeless: true});
+  assert.equal(bridgeless.context.result, null);
+  assert.deepEqual(bridgeless.reached, []);
+  // Paper: getEnforcing at UIManager.js load, so denying it blind would
+  // break root rendering. Which path the app takes is device proof owed.
+  const paper = runBundle(`globalThis.result = globalThis.__turboModuleProxy('UIManager');`);
+  assert.deepEqual(paper.reached, ['UIManager']);
+});
+
+test('a network global that cannot be locked fails the realm closed', () => {
+  const context: Record<string, unknown> = {console};
+  vm.createContext(context);
+  vm.runInContext(
+    `Object.defineProperty(globalThis, 'fetch', {value: () => 'network', configurable: false, writable: false});`,
+    context);
+  assert.throws(() => vm.runInContext(prelude, context), /could not lock fetch/);
+});
+
+test('an unguardable legacy proxy fails closed instead of undoing the denylist', () => {
+  const context: Record<string, unknown> = {console, __turboModuleProxy: () => null};
+  vm.createContext(context);
+  vm.runInContext(
+    `Object.defineProperty(globalThis, 'nativeModuleProxy', {value: {Networking: {}}, configurable: false, writable: false});`,
+    context);
+  assert.throws(() => vm.runInContext(prelude, context), /could not guard the native module proxy/);
 });
 
 test('the turbo proxy wrapper itself cannot be swapped back', () => {
@@ -88,9 +150,15 @@ test('the turbo proxy wrapper itself cannot be swapped back', () => {
 
 test('a legacy nativeModuleProxy is guarded the same way', () => {
   const {context} = runBundle(`
-    globalThis.result = [globalThis.nativeModuleProxy.Networking, globalThis.nativeModuleProxy.NativeModulaHost];
-  `, {nativeModuleProxy: {Networking: {native: true}, NativeModulaHost: {host: true}}});
+    globalThis.result = [globalThis.nativeModuleProxy.Networking, globalThis.nativeModuleProxy.NativeModulaHost,
+      globalThis.nativeModuleProxy.SourceCode.getConstants().scriptURL,
+      globalThis.nativeModuleProxy.PushNotificationManager];
+  `, {nativeModuleProxy: {Networking: {native: true}, NativeModulaHost: {host: true},
+      SourceCode: {getConstants: () => ({scriptURL: 'file:///private/bundle.js'})},
+      PushNotificationManager: {native: true}}});
   const guarded = context.result as unknown[];
-  assert.equal(guarded[0], undefined);
+  assert.equal(guarded[0], undefined, 'TurboModuleRegistry legacy fallback reaches nothing denied');
   assert.deepEqual({...guarded[1] as object}, {host: true});
+  assert.equal(guarded[2], '');
+  assert.equal(guarded[3], undefined);
 });

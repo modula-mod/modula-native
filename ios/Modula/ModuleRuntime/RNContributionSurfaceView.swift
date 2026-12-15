@@ -20,7 +20,12 @@ struct RNContributionSurfaceView: View {
 
     var body: some View {
         Group {
-            if session.isValid, session.runtimeKind == .downloadedReactNative {
+            // canMountReactNative, not isValid alone: a watchdog
+            // failure must unmount the surface (dismantle stops it)
+            // instead of leaving the realm running in a tab or panel.
+            // There is no retry here; the placement owner prepares a
+            // fresh session, and the circuit breaker may refuse it.
+            if session.canMountReactNative, session.runtimeKind == .downloadedReactNative {
                 ReactNativeContainer(session: session, runtime: runtime)
                     .id(session.id)
                     .frame(height: session.placement == .panel ? panelHeight : nil)

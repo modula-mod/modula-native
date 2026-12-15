@@ -166,7 +166,12 @@ export type SettingsOwnParams = {operation: 'get' | 'clear'} | {operation: 'set'
  * and the bundle registers exactly one root, ModulaContributionRoot --
  * a manifest entry is never a component name. Hermes bytecode is
  * refused. settings.own is get / set{values} / clear, capped at 65,536
- * stored bytes and 64 keys.
+ * stored bytes and 64 keys. PRODUCTION Metro bundles only (dev=false),
+ * even for a local development package: a __DEV__ bundle installs
+ * developer tools, HMR and LogBox and reaches dev-only native modules
+ * the host does not provide. The generator must build local proofs in
+ * production mode; the host refuses the exact Metro development prelude
+ * marker in the bundle head.
  */
 export const RN_CONTRIBUTION_CONTRACT = {
   mediaType: 'application/vnd.modula.react-native+javascript',
@@ -176,6 +181,7 @@ export const RN_CONTRIBUTION_CONTRACT = {
   rootComponent: 'ModulaContributionRoot',
   nativeModule: 'NativeModulaHost',
   fullMetroBundlePerPlatform: true,
+  productionBundleOnly: true,
   hostJsExternals: [] as const,
   maximumBundleBytes: 12_000_000,
   react: '19.2.3',

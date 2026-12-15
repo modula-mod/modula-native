@@ -109,11 +109,15 @@ enum RNBridgeV1 {
         return ModuleBackendRequest(method: "GET", path: path, body: nil)
     }
 
-    /// Media DTOs reach JS as presentation metadata only. Asset and
-    /// binding ids, and anything URL-shaped the server may add later,
-    /// stay host-side: a contribution names a record and a role, and
-    /// until the Fabric host component exists it cannot draw the bytes
-    /// at all, which the contract document says plainly.
+    /// Governed media DTOs reach JS as presentation metadata only:
+    /// a `media` array whose entries carry an asset or binding id is
+    /// reduced to the allowlisted fields below, so ids and any URL on
+    /// those entries stay host-side. The honest limit: this recognises
+    /// that one DTO shape. A URL or id the server puts anywhere else in
+    /// a reply, or in a record's own fields, passes through untouched
+    /// -- the server contract is what must not send one. Until the
+    /// Fabric host component exists a contribution cannot draw the
+    /// bytes at all, which the contract document says plainly.
     static func sanitizedForJavaScript(_ value: JSONValue) -> JSONValue {
         switch value {
         case .array(let items):

@@ -47,6 +47,7 @@ test('downloaded RN is one full Metro bundle per platform, no host externals', (
     rootComponent: 'ModulaContributionRoot',
     nativeModule: 'NativeModulaHost',
     fullMetroBundlePerPlatform: true,
+    productionBundleOnly: true,
     hostJsExternals: [],
     maximumBundleBytes: 12_000_000,
     react: '19.2.3',

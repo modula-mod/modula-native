@@ -203,8 +203,21 @@ react-native-web bundle carries its own,
 `application/vnd.modula.react-native-web+javascript`, which this host refuses, as the web
 host refuses the native type. Hermes bytecode is
 refused. Pins: React 19.2.3, React Native 0.87.1, React Native Web
-0.22.0 (web only; this repo carries no RNW dependency). The 12,000,000
-byte bound is measured, not guessed: the app's own full Metro Debug
+0.22.0 (web only; this repo carries no RNW dependency).
+**Production Metro bundles only (dev=false), even for a local
+development package** -- the generator must build local proofs in
+production mode. A __DEV__ bundle installs developer tools, HMR and
+LogBox during environment setup and reaches dev-only native modules
+this host deliberately does not provide, so it would very likely die
+before root registration and is not a supported artifact in any lane.
+The host refuses the exact metro 0.87.0 development prelude marker
+(`__BUNDLE_START_TIME__=...Date.now(),__DEV__=true,`, checked against
+`getPreludeCode`; the prelude is the first prepended script and the
+serializer emits it verbatim) in the first 1,024 bytes, so a production
+bundle cannot trip it on later module text. The honest limit: that
+refuses real Metro development bundles, it does not prove an arbitrary
+file is a production Metro bundle, and no bundle has been device-proven
+yet. The 12,000,000 byte bound is measured, not guessed: the app's own full Metro Debug
 plain-JS bundle (React/RN runtime plus four first-party entries) was
 4,449,923 bytes on 2026-12-15, so the bound is about 2.7x a real full
 bundle. `settings.own` is `get` / `set{values}` / `clear`, 65,536 stored
@@ -253,18 +266,40 @@ What is now real code in `modula-native`:
   circuit breaker (3 failures in 10 minutes closes it for 5) act, and a
   native RN/Hermes bug is an app bug.
 - The prelude locks `fetch`/`XMLHttpRequest`/`WebSocket`/`EventSource`/
-  `importScripts` as non-configurable `undefined` (RN 0.87
-  `polyfillGlobal` refuses a non-configurable property, so `setUpXHR`
-  cannot install them afterwards) and wraps `__turboModuleProxy` /
-  `nativeModuleProxy` so Networking, WebSocket, Blob, FileReader,
-  Linking, Share, Clipboard, SourceCode, DevSettings, SegmentFetcher and
-  friends resolve to null. Hostile fixtures run the exact bundled bytes.
-  It does **not** stop a native Fabric component loading a remote image
-  URI a bundle renders; that needs a host image component and an
-  allowlisted component set, and is a named gap, not a claim.
-- Revocation epochs per contribution release, checked on every
-  authorisation including renewal; a bump tears open surfaces and their
-  realm down and substitutes nothing.
+  `importScripts` as non-configurable `undefined` and throws if any is
+  not undefined afterwards (RN 0.87 `polyfillGlobal` refuses a
+  non-configurable property, so `setUpXHR` cannot install them), and
+  wraps `__turboModuleProxy` / `nativeModuleProxy`, throwing if a
+  wrapper cannot be installed (TurboModuleRegistry falls back to the
+  legacy proxy on null, so an unguarded one would undo the list).
+  Names and load behaviour were checked against the published
+  react-native 0.87.1 specs: Networking, WebSocket, Blob, FileReader,
+  Linking, Share, Clipboard, Settings, SegmentFetcher, image
+  editing/store, dev menus, PushNotificationManager (its real name) and
+  AlertManager are denied; SourceCode, DevSettings, ImageLoader,
+  StatusBarManager, Vibration and ExceptionsManager are inert JS stubs,
+  because they are getEnforcing modules ordinary production code
+  imports (null SourceCode would kill any bundle importing Image, and
+  the native ExceptionsManager can redbox, reload and ultimately
+  RCTFatal the app -- the price is that a fatal contribution JS error
+  is swallowed until the host has a per-factory exception surface).
+  UIManager is denied only when the runtime reports bridgeless, where
+  RN never touches it; on the Paper path it is getEnforcing at load, so
+  which path this app takes is device proof owed. Hostile fixtures run
+  the exact bundled bytes. It does **not** stop a native Fabric
+  component loading a remote image URI a bundle renders (the ImageLoader
+  stub does not govern the native image component); that needs a host
+  image component and an allowlisted component set, and is a named gap.
+- Revocation per contribution release: an epoch checked on every
+  authorisation including renewal, plus a revoked set prepare refuses
+  outright, so reopening cannot undo a revocation. A bump tears open
+  surfaces and their realm down and substitutes nothing. In-memory;
+  the durable check is the descriptor's revoked/quarantined flags, and
+  a push or poll that re-applies it after relaunch is server work owed.
+  The gate descriptor, never the cache copy, must bind the exact cached
+  release id, version and frontend digest before code runs, and a
+  failed contribution is invalidated and released in every placement,
+  so a watchdog failure cannot leave a tab/panel realm running.
 - Bridge v1, additive on the 0.1.0 wire, RN vocabulary split from
   declarative: `records.query` (Governed Record Media v1 validator and
   path builder, media ids stripped from replies), `function.invoke`
@@ -279,6 +314,16 @@ What is now real code in `modula-native`:
   the tab/panel host (host size, lifecycle, dismissal). No navigation
   surface mounts a downloadable tab or panel yet, because no registry
   product or descriptor field names one.
+
+No reachable RN ingestion exists yet: nothing in the app downloads,
+imports or lists an RN bundle today, so the host core is exercised only
+by tests and, next, a local production-bundle device proof. The
+`local:` prefix is a cache label, not provenance -- acceptable only
+because the lane is Debug-only and the cache is app-private.
+`records.query` cursors are digits-only and that format is unproven
+against the server; the shared bridge vectors are schema-checked in
+TypeScript, not executed against a TypeScript validator, because none
+exists.
 
 **Store gate in code** (`RNContributionPolicy`): release builds run no
 downloaded RN at all; Debug runs `local:` development packages and the
@@ -296,4 +341,4 @@ settings/surface/share/log; revocation push or poll that calls the epoch
 bump; per-capability quotas server-side; deployment of function.invoke.
 Native needs next: the Fabric governed-media host component and attach,
 an allowlisted component set (remote image URIs), a CPU/memory watchdog,
-and device proof of a local development bundle end to end.
+and device proof of a local production bundle end to end (including which UIManager path the runtime takes and whether both module proxies can be guarded on device).

@@ -16,6 +16,23 @@ final class RNContributionHostTests: XCTestCase {
     private var environment: ModuleEnvironment {
         ModuleEnvironment(colorScheme: "light", oled: false, reduceMotion: false, textScale: 1)
     }
+    private func descriptor(releaseID: String, version: String = "1.0.0",
+                            frontend: String?) -> ModuleInstallDescriptor {
+        func make(_ sha: String) -> ModuleInstallDescriptor {
+            var body: [String: JSONValue] = [
+                "descriptorVersion": .string("1.0.0"),
+                "moduleId": .string("digital.modula.example"),
+                "version": .string(version),
+                "registryReleaseId": .string(releaseID),
+                "descriptorSha256": .string(sha),
+                "trust": .object(["revoked": .bool(false), "quarantined": .bool(false)]),
+                "permissions": .object(["granted": .array([])]),
+            ]
+            if let frontend { body["frontend"] = .object(["sha256": .string(frontend)]) }
+            return ModuleInstallDescriptor(json: .object(body))!
+        }
+        return make(make("placeholder").computedSha256!)
+    }
     private func temporaryRoot() -> URL {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("rn-host-\(UUID().uuidString)", isDirectory: true)
@@ -104,6 +121,129 @@ final class RNContributionHostTests: XCTestCase {
         XCTAssertFalse(session.isValid)
         XCTAssertFalse(runtime.authorize(session), "a renewed session must not outrun revocation")
         XCTAssertNil(runtime.session(forToken: session.surfaceToken, moduleID: "digital.modula.example"))
+    }
+
+    func testRevocationCannotBeUndoneByReopening() {
+        let runtime = ModuleRuntimeController(manifests: [manifest()])
+        _ = runtime.prepare(moduleID: "digital.modula.example", environment: environment)!
+        runtime.bumpRevocationEpoch(moduleID: "digital.modula.example", releaseID: "bundled")
+        // A fresh prepare used to copy the new epoch and open happily.
+        let reopened = runtime.prepare(moduleID: "digital.modula.example", environment: environment)!
+        XCTAssertFalse(reopened.isValid)
+        XCTAssertEqual(reopened.state, .unavailable)
+        XCTAssertTrue(reopened.error?.contains("withdrawn") == true)
+        XCTAssertFalse(runtime.authorize(reopened))
+        XCTAssertFalse(reopened.canMountReactNative)
+        XCTAssertNil(runtime.sessions[reopened.id], "a revoked session is never registered")
+    }
+
+    func testWatchdogFailureStopsAContributionInEveryPlacement() throws {
+        let runtime = ModuleRuntimeController(manifests: [manifest()])
+        let session = runtime.prepare(moduleID: "digital.modula.example", environment: environment)!
+        let bundle = Data("AppRegistry.registerComponent('ModulaContributionRoot', () => Root);".utf8)
+        session.rnPackage = try RNContributionPreparer.prepare(
+            data: bundle, moduleID: "digital.modula.example", releaseID: "local:1",
+            version: "1.0.0", sha256: RNContributionPreparer.digest(bundle),
+            distribution: .localDevelopment, placement: .panel,
+            prelude: Data(";\n".utf8), cacheRoot: temporaryRoot())
+        session.runtimeKind = .downloadedReactNative
+        session.placement = .panel
+        session.state = .loadingModule
+        XCTAssertTrue(session.canMountReactNative)
+        runtime.fail(session, message: "The contribution did not become ready. Try again.",
+                     countTowardsBreaker: true)
+        XCTAssertEqual(session.state, .failed)
+        XCTAssertFalse(session.isValid, "failed is stopped, not merely labelled")
+        XCTAssertFalse(session.canMountReactNative, "the tab/panel host unmounts it too")
+        XCTAssertNil(runtime.sessions[session.id])
+        XCTAssertNil(runtime.session(forToken: session.surfaceToken, moduleID: "digital.modula.example"))
+    }
+
+    func testDescriptorBindsExactCachedRelease() {
+        let digest = String(repeating: "a", count: 64)
+        let release = ModuleCachedRelease(
+            moduleId: "digital.modula.example", version: "1.0.0", releaseId: "release-1",
+            accountID: "one", frontendSha256: digest,
+            frontendMediaType: RNContributionPackage.mediaType,
+            gameSha256: nil, runtimeSha256: nil, modulePackageSha256: nil,
+            hostManifest: manifest(), descriptor: nil, slot: .active,
+            directory: temporaryRoot())
+        func verify(_ descriptor: ModuleInstallDescriptor) -> ModuleReleaseVerifier.Failure? {
+            ModuleReleaseVerifier.verify(moduleID: "digital.modula.example", bundledManifest: nil,
+                                         descriptor: descriptor, cachedRelease: release)
+        }
+        XCTAssertNil(verify(descriptor(releaseID: "release-1", frontend: digest)))
+        XCTAssertEqual(verify(descriptor(releaseID: "release-2", frontend: digest)), .releaseBinding)
+        XCTAssertEqual(verify(descriptor(releaseID: "release-1", version: "2.0.0", frontend: digest)),
+                       .releaseBinding)
+        XCTAssertEqual(verify(descriptor(releaseID: "release-1",
+                                         frontend: String(repeating: "b", count: 64))),
+                       .releaseBinding)
+        XCTAssertEqual(verify(descriptor(releaseID: "release-1", frontend: nil)), .releaseBinding,
+                       "a descriptor with no frontend digest authorises no code")
+    }
+
+    func testGateDescriptorNotCachedCopyDecidesPreparation() throws {
+        guard RNContributionPolicy.isDebugBuild else { return }
+        let controller = ModuleActivationController(store: ModuleArtifactStore(root: temporaryRoot()))
+        let bundle = Data("AppRegistry.registerComponent('ModulaContributionRoot', () => Root);".utf8)
+        let release = try controller.installLocalPackage(
+            accountID: "one", moduleId: "digital.modula.example", version: "1.0.0",
+            releaseId: "local:1", frontend: bundle, hostManifest: manifest(),
+            mediaType: RNContributionPackage.mediaType)
+        XCTAssertThrowsError(try RNContributionPreparer.prepare(
+            release: release, store: controller.store,
+            descriptor: descriptor(releaseID: "someone-else", frontend: release.frontendSha256),
+            prelude: Data(";\n".utf8), cacheRoot: temporaryRoot())) {
+            XCTAssertEqual($0 as? RNContributionError, .descriptorMismatch)
+        }
+        let package = try RNContributionPreparer.prepare(
+            release: release, store: controller.store,
+            descriptor: descriptor(releaseID: "local:1", frontend: release.frontendSha256),
+            prelude: Data(";\n".utf8), cacheRoot: temporaryRoot())
+        XCTAssertEqual(package.releaseID, "local:1")
+        // An archive pinned onto a cached RN release is re-refused at open.
+        var tampered = release
+        tampered.gameSha256 = String(repeating: "c", count: 64)
+        XCTAssertThrowsError(try RNContributionPreparer.prepare(
+            release: tampered, store: controller.store,
+            prelude: Data(";\n".utf8), cacheRoot: temporaryRoot())) {
+            XCTAssertEqual($0 as? RNContributionError, .incompatibleRelease)
+        }
+    }
+
+    func testProductionMetroBundlesOnly() throws {
+        // metro 0.87.0 getPreludeCode, verbatim first statement.
+        let head = "var __BUNDLE_START_TIME__=globalThis.nativePerformanceNow?nativePerformanceNow():Date.now(),__DEV__="
+        let development = Data((head + "true,process=globalThis.process||{},__METRO_GLOBAL_PREFIX__='';__d(function(){});").utf8)
+        XCTAssertThrowsError(try RNContributionPreparer.validateBundle(
+            data: development, sha256: RNContributionPreparer.digest(development))) {
+            XCTAssertEqual($0 as? RNContributionError, .developmentBundle)
+        }
+        var production = head + "false,process=globalThis.process||{},__METRO_GLOBAL_PREFIX__='';"
+        production += String(repeating: " ", count: 1_200)
+        // The development marker as later module text is not a false positive.
+        production += "var s='__BUNDLE_START_TIME__=globalThis.nativePerformanceNow?nativePerformanceNow():Date.now(),__DEV__=true,';"
+        let data = Data(production.utf8)
+        try RNContributionPreparer.validateBundle(data: data, sha256: RNContributionPreparer.digest(data))
+    }
+
+    func testShareAndLogHaveTheirOwnCaps() {
+        let tracker = ModuleBridgeQuotaTracker()
+        let start = Date()
+        for _ in 0..<3 {
+            XCTAssertTrue(tracker.admit(sessionID: "a", needsSlot: false, action: "share.host", now: start))
+        }
+        XCTAssertFalse(tracker.admit(sessionID: "a", needsSlot: false, action: "share.host", now: start),
+                       "240 data requests is not a share-sheet budget")
+        XCTAssertTrue(tracker.admit(sessionID: "a", needsSlot: false, action: "settings.own", now: start),
+                      "the share cap does not block other actions")
+        for _ in 0..<30 {
+            XCTAssertTrue(tracker.admit(sessionID: "b", needsSlot: false, action: "diagnostics.log", now: start))
+        }
+        XCTAssertFalse(tracker.admit(sessionID: "b", needsSlot: false, action: "diagnostics.log", now: start))
+        XCTAssertTrue(tracker.admit(sessionID: "a", needsSlot: false, action: "share.host",
+                                    now: start.addingTimeInterval(11)), "caps are per window")
     }
 
     func testSettingsAreNamespacedAndCapped() {
@@ -224,6 +364,7 @@ final class RNContributionHostTests: XCTestCase {
         XCTAssertGreaterThan(RNContributionPackage.maximumBundleBytes, 4_449_923)
         XCTAssertEqual(RNContributionSettingsStore.maximumBytes, 65_536)
         XCTAssertEqual(RNContributionSettingsStore.maximumKeys, 64)
+        XCTAssertTrue(RNContributionPackage.productionBundleOnly)
     }
 
     func testFullMetroBundleStagesAndActivates() throws {
@@ -232,7 +373,7 @@ final class RNContributionHostTests: XCTestCase {
         // Metro module maps are full of relative paths; that is code,
         // not traversal, and the host writes one host-owned filename.
         let bundle = Data(("""
-            var __DEV__=true;__d(function(g,r){r("../react/index.js");            r("../../react-native/Libraries/Core/InitializeCore.js");            g.AppRegistry.registerComponent("ModulaContributionRoot",function(){return Root;});});
+            var __BUNDLE_START_TIME__=globalThis.nativePerformanceNow?nativePerformanceNow():Date.now(),__DEV__=false,process=globalThis.process||{},__METRO_GLOBAL_PREFIX__='';__d(function(g,r){r("../react/index.js");            r("../../react-native/Libraries/Core/InitializeCore.js");            g.AppRegistry.registerComponent("ModulaContributionRoot",function(){return Root;});});
             """).utf8)
         let release = try controller.installLocalPackage(
             accountID: "one", moduleId: "digital.modula.example", version: "1.0.0",

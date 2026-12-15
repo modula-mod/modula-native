@@ -71,6 +71,15 @@ final class ModuleSession: Identifiable {
 
     func renew(now: Date) { expiresAt = now.addingTimeInterval(Self.timeToLive) }
 
+    /// Whether a placement may keep a React Native surface mounted.
+    /// One rule for the module route and the tab/panel host, so a
+    /// watchdog-failed, expired or gate-blocked session cannot stay
+    /// mounted -- and its realm running -- in one placement while the
+    /// other shows a host state.
+    var canMountReactNative: Bool {
+        isValid && [.preparing, .startingRuntime, .loadingModule, .ready, .suspended].contains(state)
+    }
+
     nonisolated static func randomToken() -> String {
         var bytes = [UInt8](repeating: 0, count: 32)
         let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)

@@ -23,8 +23,11 @@ enum RNContributionPlacement: String, Equatable, Sendable {
 }
 
 enum RNContributionDistribution: String, Equatable, Sendable {
-    /// A package in the verified cache under a `local:` release id,
-    /// put there by the developer's own tooling. Debug only.
+    /// A package in the verified cache under a `local:` release id.
+    /// That prefix is a cache label, not provenance: nothing signs it,
+    /// and whoever can write the account cache can write the prefix.
+    /// It is acceptable only because the lane is Debug-only and the
+    /// cache is app-private; it must never be read as "trusted".
     case localDevelopment
     /// A downloaded release the server has proven first-party. No
     /// descriptor field proves that today, so nothing classifies here
@@ -117,6 +120,13 @@ struct RNContributionPackage: Equatable, Sendable {
     /// this repo carries no react-native-web dependency.
     static let reactNativeWebVersion = "0.22.0"
     static let nativeModuleName = "NativeModulaHost"
+    /// Production Metro bundles only, even for a local development
+    /// package (dev=false; the generator must build local proofs the
+    /// same way). A __DEV__ bundle installs developer tools, HMR and
+    /// LogBox during environment setup and reaches dev-only native
+    /// modules this host deliberately does not provide, so it is not a
+    /// supported artifact in any lane. See `isDevelopmentBundle`.
+    static let productionBundleOnly = true
     /// The one root component a contribution bundle registers. The host
     /// never takes a component name from the package, so a bundle cannot
     /// name a bundled first-party root.
@@ -139,31 +149,50 @@ struct RNContributionPackage: Equatable, Sendable {
 
 enum RNContributionError: Error, Equatable {
     case policyRefused, wrongMediaType, digestMismatch, tooLarge, empty
-    case notPlainJavaScript, preludeUnavailable
+    case notPlainJavaScript, preludeUnavailable, developmentBundle
+    case descriptorMismatch, incompatibleRelease
 }
 
 enum RNContributionPreparer {
     /// Verifies and prepares a cached release. `frontendData` is the
-    /// existing verified-cache read (digest against the cache index, and
-    /// against the module/panel package when one is pinned); this adds
-    /// the descriptor digest when a descriptor exists, the media type,
-    /// the size bound, the plain-JS rule and the policy gate, in that
-    /// order, and only then writes anything.
+    /// existing verified-cache read (digest against the cache index);
+    /// this adds the media type, the manifest/archive binding, the
+    /// policy gate, the gate descriptor's exact release/version/frontend
+    /// binding when a descriptor exists, the size bound, the plain-JS
+    /// rule and the production-bundle rule, and only then writes
+    /// anything.
     static func prepare(release: ModuleCachedRelease, store: ModuleArtifactStore,
+                        descriptor: ModuleInstallDescriptor? = nil,
                         placement: RNContributionPlacement = .module,
                         prelude: Data? = bundledPrelude(),
                         cacheRoot: URL? = nil) throws -> RNContributionPackage {
         guard release.frontendMediaType == RNContributionPackage.mediaType else {
             throw RNContributionError.wrongMediaType
         }
+        // Re-checked at open, not only at staging/activation: the cache
+        // is durable state and this is the last gate before code runs.
+        guard release.hostManifest.runtime == "react-native",
+              release.hostManifest.id == release.moduleId,
+              release.hostManifest.version == release.version,
+              release.gameSha256 == nil, release.runtimeSha256 == nil,
+              release.modulePackageSha256 == nil, release.panelPackageSha256 == nil
+        else { throw RNContributionError.incompatibleRelease }
         let distribution = RNContributionPolicy.distribution(of: release)
         guard RNContributionPolicy.allows(distribution) else {
             throw RNContributionError.policyRefused
         }
-        let data = try store.frontendData(for: release)
-        if let expected = release.descriptor?.frontendSha256, expected != release.frontendSha256 {
-            throw RNContributionError.digestMismatch
+        // The descriptor the installation gate authorised, passed in by
+        // the caller -- never the copy sitting in the cache, which may
+        // describe another release than the one policy and the verifier
+        // just approved. When one exists it must name this exact cached
+        // release, version and frontend digest; a descriptor with no
+        // frontend digest authorises no code.
+        if let descriptor {
+            guard ModuleReleaseVerifier.binds(descriptor, to: release) else {
+                throw RNContributionError.descriptorMismatch
+            }
         }
+        let data = try store.frontendData(for: release)
         return try prepare(data: data, moduleID: release.moduleId, releaseID: release.releaseId,
                            version: release.version, sha256: release.frontendSha256,
                            distribution: distribution, placement: placement,
@@ -205,6 +234,26 @@ enum RNContributionPreparer {
         }
         guard digest(data) == sha256 else { throw RNContributionError.digestMismatch }
         guard isPlainJavaScript(data) else { throw RNContributionError.notPlainJavaScript }
+        guard !isDevelopmentBundle(data) else { throw RNContributionError.developmentBundle }
+    }
+
+    /// Metro's own development marker, checked against metro 0.87.0
+    /// `getPreludeCode`: the prelude is the first prepended script, it is
+    /// a virtual script the serializer emits verbatim (not transformed,
+    /// not minified), and it begins exactly
+    /// `var __BUNDLE_START_TIME__=globalThis.nativePerformanceNow?nativePerformanceNow():Date.now(),__DEV__=true,`
+    /// for dev and `__DEV__=false` for production. Only the first 1,024
+    /// bytes are searched, so a production bundle -- whose head carries
+    /// `__DEV__=false` and whose module code comes later -- cannot trip
+    /// this on a string literal, and a bundle with no Metro prelude is
+    /// not judged by it at all. That is the honest limit: this refuses
+    /// real Metro development bundles, it does not prove an arbitrary
+    /// file is a production Metro bundle. The contract requires one;
+    /// device proof is still owed.
+    static func isDevelopmentBundle(_ data: Data) -> Bool {
+        let marker = "__BUNDLE_START_TIME__=globalThis.nativePerformanceNow?nativePerformanceNow():Date.now(),__DEV__=true,"
+        let head = String(decoding: data.prefix(1_024), as: UTF8.self)
+        return head.contains(marker)
     }
 
     /// UTF-8 text with no NUL and no Hermes bytecode magic
