@@ -916,6 +916,12 @@ final class SpatialSearchTests: XCTestCase {
         navigation.resetAllForSignOut()
         XCTAssertFalse(navigation.spatial.isSearchOpen)
         XCTAssertEqual(navigation.spatialSearchRoute, .root(nil))
+        // No presentationDidDismiss: sign-out can replace RootView
+        // mid-dismissal, so that callback may never fire. The reset
+        // itself must clear the sheet-on-screen flag, or the next
+        // account queues every present for a dismissal never coming.
+        navigation.present(.createPicker)
+        XCTAssertEqual(navigation.presented, .createPicker, "Fresh present after sign-out reset is delivered in place, not queued")
     }
 
     func testPresentationTransitionWaitsForSheetDismissalAndRunsOnce() {

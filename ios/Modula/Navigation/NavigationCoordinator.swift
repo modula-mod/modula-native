@@ -470,6 +470,14 @@ final class NavigationCoordinator {
         // Before presented clears, or onDismiss would deliver the departing
         // account's queued route for the next one.
         cancelPendingPresentationTransition()
+        // Sign-out can replace RootView mid-dismissal, so the sheet
+        // onDismiss that normally clears this is not guaranteed to
+        // fire. Clear it here, or the next account inherits a sheet
+        // supposedly on screen with presented nil and every present
+        // queues for a dismissal that is never coming. (Lock and the
+        // downloaded panel keep RootView mounted, so
+        // cancelPendingPresentationTransition itself must not clear it.)
+        presentationSheetOnScreen = false
         spatialSearchRoute = .root(nil)
         spatialSearchRequest &+= 1
         spatial.close()
