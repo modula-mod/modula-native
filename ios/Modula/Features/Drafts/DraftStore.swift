@@ -1909,8 +1909,13 @@ final class DraftStore {
         if next.accountID == nil { next.accountID = accountID }
         guard belongsToCurrentAccount(next.accountID) else { return }
         if let existing = posts.first(where: { $0.id == next.id }) {
+            // Feed and the ATProto flag have no composer setter, and
+            // the server and sync fields below are store-owned, so
+            // those are preserved from the stored copy. Find 402:
+            // replyPermission is NOT -- the composer carries the real
+            // choice, and preserving it here silently undid the pill
+            // on every autosave even after upsertPost stopped doing so.
             next.feed = existing.feed
-            next.replyPermission = existing.replyPermission
             next.publishToATProto = existing.publishToATProto
             next.serverID = existing.serverID
             next.serverVersion = existing.serverVersion

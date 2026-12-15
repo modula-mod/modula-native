@@ -71,6 +71,24 @@ final class XAudit402403405Tests: XCTestCase {
         XCTAssertEqual(
             store.postDraft(id: draft.id)?.replyPermission, "followers",
             "the old copy used to overwrite the chosen limit on every autosave")
+        // Change it again, through the same writePost path, and
+        // reopen from storage: the persisted draft is the truth,
+        // not the in-memory copy the pill was tapped on.
+        draft.replyPermission = .nobody
+        draft.text = "Third"
+        store.upsertCreation(draft, debounce: false)
+        XCTAssertEqual(store.postDraft(id: draft.id)?.replyPermission, "none")
+        let reopened = DraftStore(
+            capabilities: DraftBackendCapabilities(),
+            fileStore: PrivateFileStore(domain: .drafts, rootURL: root),
+            mediaStore: DraftMediaStore(
+                fileStore: PrivateFileStore(domain: .draftMedia, rootURL: root)),
+            autosaveMilliseconds: 1)
+        reopened.setAccountID("acct")
+        XCTAssertEqual(
+            reopened.postDraft(id: draft.id)?.replyPermission, "none",
+            "writePost must not restore the stored limit over the chosen one")
+        XCTAssertEqual(reopened.postDraft(id: draft.id)?.text, "Third")
     }
 
     func testLensAnswersWithTheChosenLimit() {
