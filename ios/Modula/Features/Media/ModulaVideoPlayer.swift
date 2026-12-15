@@ -1356,7 +1356,13 @@ final class ModulaAudioDock {
     @ObservationIgnored private var player: AVPlayer?
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var endObserver: NSObjectProtocol?
+    @ObservationIgnored private var failureObserver: NSObjectProtocol?
+    @ObservationIgnored private var statusObservation: NSKeyValueObservation?
     @ObservationIgnored private var identityKey: String?
+    /// Bumped on every play and close, as the video controller's
+    /// attach generation: a queued callback from a replaced or closed
+    /// note can never write the current note's state.
+    @ObservationIgnored private var playbackGeneration = 0
 
     private init() {}
 
@@ -1368,6 +1374,8 @@ final class ModulaAudioDock {
               startAt: TimeInterval, identityKey: String?) -> Bool {
         guard let identityKey, !identityKey.isEmpty else { return false }
         close()
+        playbackGeneration += 1
+        let generation = playbackGeneration
         self.identityKey = identityKey
         item = Item(url: url, title: title, subtitle: subtitle)
         duration = max(0, durationHint ?? 0)
@@ -1379,10 +1387,10 @@ final class ModulaAudioDock {
         timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] time in
             Task { @MainActor in
-                guard let self, let current = self.player?.currentItem else { return }
+                guard let self, generation == self.playbackGeneration,
+                      let current = self.player?.currentItem else { return }
                 if current.status == .failed {
-                    self.failed = true
-                    self.isPlaying = false
+                    self.markFailed(generation: generation)
                     return
                 }
                 let real = current.duration.seconds
@@ -1390,11 +1398,26 @@ final class ModulaAudioDock {
                 if time.seconds.isFinite { self.elapsed = max(0, time.seconds) }
             }
         }
+        // Failure is not left to the periodic tick: an item that fails
+        // before time advances may never tick again, so the plain
+        // failure line would never arrive. The item's own status and
+        // its failure to reach the end are observed directly, the same
+        // signals the video controller listens to.
+        if let playerItem = player.currentItem {
+            statusObservation = playerItem.observe(\.status, options: [.initial, .new]) { [weak self] _, _ in
+                Task { @MainActor in self?.itemStatusChanged(generation: generation) }
+            }
+            failureObserver = NotificationCenter.default.addObserver(
+                forName: AVPlayerItem.failedToPlayToEndTimeNotification,
+                object: playerItem, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.markFailed(generation: generation) }
+            }
+        }
         endObserver = NotificationCenter.default.addObserver(
             forName: AVPlayerItem.didPlayToEndTimeNotification,
             object: player.currentItem, queue: .main) { [weak self] _ in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, generation == self.playbackGeneration else { return }
                 self.isPlaying = false
                 if self.duration > 0 { self.elapsed = self.duration }
             }
@@ -1402,6 +1425,23 @@ final class ModulaAudioDock {
         if elapsed > 0 { player.seek(to: CMTime(seconds: elapsed, preferredTimescale: 600)) }
         resume()
         return true
+    }
+
+    private func itemStatusChanged(generation: Int) {
+        guard generation == playbackGeneration, let current = player?.currentItem else { return }
+        if current.status == .failed {
+            markFailed(generation: generation)
+            return
+        }
+        let real = current.duration.seconds
+        if real.isFinite, real > 0 { duration = real }
+    }
+
+    private func markFailed(generation: Int) {
+        guard generation == playbackGeneration, player != nil else { return }
+        failed = true
+        isPlaying = false
+        player?.pause()
     }
 
     func toggle() {
@@ -1445,10 +1485,15 @@ final class ModulaAudioDock {
     }
 
     func close() {
+        playbackGeneration += 1
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        if let failureObserver { NotificationCenter.default.removeObserver(failureObserver) }
+        statusObservation?.invalidate()
         timeObserver = nil
         endObserver = nil
+        failureObserver = nil
+        statusObservation = nil
         player?.pause()
         player = nil
         item = nil

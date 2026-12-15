@@ -725,6 +725,14 @@ final class Finds446And447Tests: XCTestCase {
                        "offered in the gallery, never inserted")
     }
 
+    func testMonthsInWordsNeverShowWhileActingAsAnotherIdentity() {
+        XCTAssertTrue(BoardDayHeatmap.monthsInWordsVisible(hidden: false, isActingAsNonPrimary: false))
+        XCTAssertFalse(BoardDayHeatmap.monthsInWordsVisible(hidden: false, isActingAsNonPrimary: true),
+                       "a paused tile opens its settings, so the settings must not leak the main account's days")
+        XCTAssertFalse(BoardDayHeatmap.monthsInWordsVisible(hidden: true, isActingAsNonPrimary: false))
+        XCTAssertFalse(BoardDayHeatmap.monthsInWordsVisible(hidden: true, isActingAsNonPrimary: true))
+    }
+
     func testAudioDockArithmeticNeverInventsADuration() {
         XCTAssertEqual(ModulaAudioDockLogic.progress(elapsed: 30, duration: 120), 0.25)
         XCTAssertEqual(ModulaAudioDockLogic.progress(elapsed: 30, duration: 0), 0)

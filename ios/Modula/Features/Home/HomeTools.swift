@@ -954,6 +954,15 @@ enum BoardDayHeatmap {
     static func activeDays(_ days: [Day]) -> Int { days.filter { $0.level > 0 }.count }
     static func minutes(_ days: [Day]) -> Int { Int(days.reduce(0) { $0 + $1.seconds } / 60) }
 
+    /// The settings sheet's fence, matching the tile's pause: the store
+    /// is not acting-aware, so the months in words are the main
+    /// account's days and are never shown while acting as another
+    /// identity (a paused tile deliberately opens its settings, so
+    /// this is the surface that would leak). Hide and Remove stay.
+    static func monthsInWordsVisible(hidden: Bool, isActingAsNonPrimary: Bool) -> Bool {
+        !hidden && !isActingAsNonPrimary
+    }
+
     /// The grid in words, month by month: the text and VoiceOver
     /// equivalent, so colour is never the only way the days can be read.
     static func months(days: [Day], calendar: Calendar) -> [Month] {
@@ -4080,9 +4089,13 @@ struct BoardWidgetGallery: View {
 
 struct BoardWidgetSettingsSheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(AppEnvironment.self) private var app: AppEnvironment?
     let widgetID: String
     @Environment(\.dismiss) private var dismiss
     private var store: BoardStore { BoardStore.shared }
+    /// Same optional-environment read as BoardWidgetView, so the sheet
+    /// and the tile pause on exactly the same condition.
+    private var isActingAsNonPrimary: Bool { app?.actingActor.isActingAsNonPrimary == true }
 
     var body: some View {
         NavigationStack {
@@ -4239,7 +4252,13 @@ struct BoardWidgetSettingsSheet: View {
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("board.dayHeatmap.hidden")
             }
-            if widget.setting("hidden", "0") != "1" {
+            // A paused tile deliberately opens these settings, so the
+            // fence must hold here too: while acting as another
+            // identity the months are neither computed nor shown, only
+            // the tile's own paused line. Hide above and Remove Widget
+            // below stay available either way.
+            if BoardDayHeatmap.monthsInWordsVisible(hidden: widget.setting("hidden", "0") == "1",
+                                                    isActingAsNonPrimary: isActingAsNonPrimary) {
                 group("The months in words") {
                     let days = BoardStore.shared.dayHeatmap(weeks: 26).flatMap { $0 }
                     let months = BoardDayHeatmap.months(days: days, calendar: .current)
@@ -4259,6 +4278,11 @@ struct BoardWidgetSettingsSheet: View {
                             .accessibilityElement(children: .combine)
                         }
                     }
+                }
+            } else if isActingAsNonPrimary {
+                group("The months in words") {
+                    Text("Paused while you're acting as another identity.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             }
         case .focus:
