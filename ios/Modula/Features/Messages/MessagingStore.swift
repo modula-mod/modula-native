@@ -2680,9 +2680,10 @@ final class MessagingStore {
         sendingIDs.insert(localID)
         do {
             let clean = handle.trimmingCharacters(in: CharacterSet(charactersIn: "@"))
-            let conversation = try await repository.startConversation(handle: clean, text: nil)
+            let startedAt = encryptionSwitchRevisions
+            let fetched = try await repository.startConversation(handle: clean, text: nil)
             sendingIDs.remove(localID)
-            rememberStartedConversation(conversation)
+            let conversation = rememberStartedConversation(fetched, startedAt: startedAt)
             // Carry earlier pending bubbles over so the chat isn't
             // blank while it reloads and a bubble that failed earlier
             // keeps its failed state and its words. This attempt is
