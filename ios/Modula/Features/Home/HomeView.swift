@@ -2746,7 +2746,7 @@ private struct HomeComposerPrompt: View {
     /// (post, story, reel and the rest), like the sidebar's long-press menu.
     private var createPickerIcon: some View {
         Button {
-            app.navigation.presented = .createPicker
+            app.navigation.present(.createPicker)
             HapticEngine.shared.play(.navigation)
         } label: {
             Image(systemName: "plus")

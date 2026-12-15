@@ -88,7 +88,7 @@ struct RootView: View {
         // chrome, so it must not inherit a bar to clear. The spatial
         // profile sheet still overrides this with its own route's metrics.
         .environment(\.shellChromeMetrics, chromeMetrics)
-        .sheet(item: $navigation.presented) { presentation in
+        .sheet(item: $navigation.presented, onDismiss: { navigation.presentationDidDismiss() }) { presentation in
             Group {
                 ModulaSheet(sizing: presentation.sheetSizing) { PresentationView(presentation: presentation) }
             }
@@ -166,7 +166,7 @@ struct RootView: View {
                 PresentationCoordinator.present(.commandCenter, in: app.navigation)
             },
             onCommandN: {
-                app.navigation.presented = .createPicker
+                app.navigation.present(.createPicker)
             },
             onCommandF: {
                 app.navigation.open(.search(.root(nil)))
@@ -684,7 +684,7 @@ struct PresentationView: View {
                 // picks up pendingResumeID and loads that draft into the composer.
                 if let latest = app.drafts.latestPostDraft(), latest.hasContent {
                     app.drafts.pendingResumeID = latest.id
-                    app.navigation.presented = .composer(.post)
+                    app.navigation.present(.composer(.post))
                 } else {
                     app.navigation.presented = nil
                 }
@@ -695,7 +695,7 @@ struct PresentationView: View {
                 if let latest = app.drafts.latestPostDraft() {
                     app.drafts.discardPost(id: latest.id)
                 }
-                app.navigation.presented = .composer(.post)
+                app.navigation.present(.composer(.post))
             }
         )
         }

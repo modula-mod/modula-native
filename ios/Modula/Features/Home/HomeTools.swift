@@ -3684,7 +3684,7 @@ struct BoardView: View {
         app.drafts.pendingResumeID = latest.id
         switch latest.kind {
         case .post:
-            app.navigation.presented = .composer(.post)
+            app.navigation.present(.composer(.post))
         case .inMail:
             app.navigation.open(.messages(.inMail(.compose)))
         case .story:

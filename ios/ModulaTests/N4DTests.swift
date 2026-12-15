@@ -433,6 +433,57 @@ final class CommandExecutionTests: XCTestCase {
         )
     }
 
+    func testRoutesFromTheCreatePickerWaitForTheSheetToDismiss() {
+        // Story/In-Mail/Message, module, settings and collections all
+        // pushed underneath the picker before this: each must queue,
+        // clear the sheet, and open only from onDismiss.
+        func check(_ action: CommandAction, _ expected: AppRoute) {
+            let navigation = NavigationCoordinator()
+            navigation.spatialEnabledOverride = false
+            navigation.presented = .createPicker
+            XCTAssertEqual(
+                CommandExecutor.perform(action, navigation: navigation) { navigation.present($0) },
+                .executed
+            )
+            XCTAssertNil(navigation.presented)
+            XCTAssertNotEqual(navigation.currentRoute, expected, "Nothing opens under the sheet")
+            navigation.presentationDidDismiss()
+            XCTAssertEqual(navigation.currentRoute, expected)
+        }
+        check(.routeOpen(.post("p1", .root)), .post("p1", .root))
+        check(.settingsOpen(.root), .settings(.root))
+        check(.moduleOpen(moduleID: "digital.modula.vault-notes", localPath: nil),
+              .module("digital.modula.vault-notes", localPath: nil))
+        check(.collectionOpen(collectionID: nil), .collections(.root))
+    }
+
+    func testComposeFromTheCreatePickerPresentsAfterDismissal() {
+        let navigation = NavigationCoordinator()
+        navigation.presented = .createPicker
+        XCTAssertEqual(
+            CommandExecutor.perform(.composeStart(.post), navigation: navigation) { navigation.present($0) },
+            .executed
+        )
+        XCTAssertNil(navigation.presented, "Queued, not swapped in place")
+        navigation.presentationDidDismiss()
+        XCTAssertEqual(navigation.presented, .composer(.post))
+    }
+
+    func testWithoutASheetCommandsOpenImmediately() {
+        let navigation = NavigationCoordinator()
+        navigation.spatialEnabledOverride = false
+        XCTAssertEqual(
+            CommandExecutor.perform(.routeOpen(.post("p1", .root)), navigation: navigation) { navigation.present($0) },
+            .executed
+        )
+        XCTAssertEqual(navigation.currentRoute, .post("p1", .root))
+        XCTAssertEqual(
+            CommandExecutor.perform(.composeStart(.post), navigation: navigation) { navigation.present($0) },
+            .executed
+        )
+        XCTAssertEqual(navigation.presented, .composer(.post))
+    }
+
     func testUnavailableCommandDoesNotExecute() {
         let navigation = NavigationCoordinator()
         let command = ModulaCommand(

@@ -636,9 +636,9 @@ final class AppEnvironment {
     func presentComposer(_ route: ComposeRoute) {
         if route == .post, drafts.pendingResumeID == nil,
            let latest = drafts.latestPostDraft(), latest.hasContent {
-            navigation.presented = .draftRestore
+            navigation.present(.draftRestore)
         } else {
-            navigation.presented = .composer(route)
+            navigation.present(.composer(route))
         }
     }
 
@@ -646,6 +646,7 @@ final class AppEnvironment {
     /// nothing presented over the shell stays above the lock screen.
     func lockNow() {
         guard appLock.enabled else { return }
+        navigation.cancelPendingPresentationTransition()
         navigation.presented = nil
         guard appLock.lockNow() else { return }
         HapticEngine.shared.play(.mediumImpact)

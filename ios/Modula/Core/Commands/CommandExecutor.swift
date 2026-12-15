@@ -36,11 +36,14 @@ enum CommandExecutor {
     ) -> Outcome {
         switch action {
         case .routeOpen(let route):
-            navigation.open(route)
+            // Every route a command opens waits out a sheet that is up
+            // (Create picker -> Story/In-Mail/Message pushed underneath
+            // it and ghosted); with no sheet this opens immediately.
+            navigation.openWhenPresentationClears(route)
             return .executed
         case .moduleOpen(let moduleID, let localPath):
             // Native ModuleHost only — never grants shell privileges to module code.
-            navigation.open(.module(moduleID, localPath: localPath))
+            navigation.openWhenPresentationClears(.module(moduleID, localPath: localPath))
             return .executed
         case .composeStart(let route):
             present(.composer(route))
@@ -52,13 +55,13 @@ enum CommandExecutor {
             present(.universalShare(SharePayload.from(ref, ownIdentity: ownIdentity)))
             return .executed
         case .settingsOpen(let route):
-            navigation.open(.settings(route))
+            navigation.openWhenPresentationClears(.settings(route))
             return .executed
         case .collectionOpen(let id):
             if let id {
-                navigation.open(.collections(.collection(id)))
+                navigation.openWhenPresentationClears(.collections(.collection(id)))
             } else {
-                navigation.open(.collections(.root))
+                navigation.openWhenPresentationClears(.collections(.root))
             }
             return .executed
         case .createPicker:

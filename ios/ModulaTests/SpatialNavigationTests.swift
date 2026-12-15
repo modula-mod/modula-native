@@ -894,7 +894,8 @@ final class SpatialSearchTests: XCTestCase {
         navigation.presented = .commandCenter
         navigation.openWhenPresentationClears(.search(.root("vault")))
         XCTAssertFalse(navigation.spatial.isSearchOpen)
-        navigation.presented = nil
+        XCTAssertNil(navigation.presented, "The transition owns the dismissal")
+        navigation.presentationDidDismiss()
         XCTAssertTrue(navigation.spatial.isSearchOpen)
         XCTAssertEqual(navigation.spatialSearchRoute, .root("vault"))
     }
@@ -905,13 +906,51 @@ final class SpatialSearchTests: XCTestCase {
         navigation.presented = .commandCenter
         navigation.openWhenPresentationClears(.search(.root("old")))
         navigation.openWhenPresentationClears(.search(.root("new")))
-        navigation.presented = nil
+        navigation.presentationDidDismiss()
         XCTAssertEqual(navigation.spatialSearchRoute, .root("new"))
         navigation.presented = .commandCenter
         navigation.openWhenPresentationClears(.search(.root("departing")))
         navigation.resetAllForSignOut()
         XCTAssertFalse(navigation.spatial.isSearchOpen)
         XCTAssertEqual(navigation.spatialSearchRoute, .root(nil))
+    }
+
+    func testPresentationTransitionWaitsForSheetDismissalAndRunsOnce() {
+        let navigation = NavigationCoordinator()
+        navigation.presented = .createPicker
+        navigation.present(.composer(.post))
+        XCTAssertNil(navigation.presented, "Never a non-nil to non-nil sheet swap")
+        navigation.presentationDidDismiss()
+        XCTAssertEqual(navigation.presented, .composer(.post))
+        navigation.presentationDidDismiss()
+        XCTAssertEqual(navigation.presented, .composer(.post), "Exactly once")
+    }
+
+    func testManualDismissalFiresNothingAndCancelDropsTheQueue() {
+        let navigation = NavigationCoordinator()
+        navigation.spatialEnabledOverride = false
+        navigation.presented = .createPicker
+        navigation.presented = nil
+        navigation.presentationDidDismiss()
+        XCTAssertNil(navigation.presented)
+        XCTAssertTrue(navigation.path(for: .home).isEmpty)
+
+        navigation.presented = .createPicker
+        navigation.present(.composer(.post))
+        navigation.cancelPendingPresentationTransition()
+        navigation.presentationDidDismiss()
+        XCTAssertNil(navigation.presented, "Lock/sign-out drops the queued destination")
+    }
+
+    func testNewerTransitionReplacesOlderAcrossKinds() {
+        let navigation = NavigationCoordinator()
+        navigation.spatialEnabledOverride = false
+        navigation.presented = .createPicker
+        navigation.present(.composer(.post))
+        navigation.openWhenPresentationClears(.post("p1", .root))
+        navigation.presentationDidDismiss()
+        XCTAssertNil(navigation.presented)
+        XCTAssertEqual(navigation.path(for: .home).last, .post("p1", .root))
     }
 
     func testRecentCommandDoesNotMatchUnrelatedQuery() {

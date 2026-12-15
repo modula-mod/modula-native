@@ -446,7 +446,7 @@ struct DraftsView: View {
         switch kind {
         case .post:
             app.drafts.pendingResumeID = id
-            app.navigation.presented = .composer(.post)
+            app.navigation.present(.composer(.post))
         case .inMail:
             // Resume this exact draft (not always the primary one).
             app.drafts.pendingResumeID = id

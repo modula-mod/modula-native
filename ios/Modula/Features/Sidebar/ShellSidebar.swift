@@ -1043,7 +1043,7 @@ struct ShellSidebarView: View {
             Divider()
             Button("All create options", systemImage: "plus.square.on.square") {
                 onClose()
-                app.navigation.presented = .createPicker
+                app.navigation.present(.createPicker)
             }
         }
         .accessibilityHint("Long-press for photo, video, poll or link")

@@ -15,6 +15,10 @@ struct CreationStudioView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @State private var editorFocused = false
+    /// The restore prompt is decided in `store.start()`, before the
+    /// studio mounts; showing it in the mounting frame raced the sheet
+    /// presentation and the keyboard. Armed one yield after mount.
+    @State private var restorePromptArmed = false
     /// Shared with the comment composer: WYSIWYG markdown editor + formatting bar.
     @State private var rich = ModulaRichEditorController()
     @State private var linkSheet: ModulaLinkInsertSheet.Mode?
@@ -139,10 +143,14 @@ struct CreationStudioView: View {
             exitTapped(store)
             return .handled
         }
+        .task {
+            await Task.yield()
+            restorePromptArmed = true
+        }
         .confirmationDialog("Continue your draft?", isPresented: restoreBinding(store), titleVisibility: .visible) {
-            Button("Continue Draft") { store.continueDraft() }
+            Button("Continue Draft") { store.continueDraft(); focusEditorAfterRestore(store) }
             // Not destructive: starting new keeps the draft (I05).
-            Button("Start New") { store.startNew() }
+            Button("Start New") { store.startNew(); focusEditorAfterRestore(store) }
         } message: {
             Text((store.restoreCandidate?.preview ?? "You have an unfinished post.") + "\n\nStarting new keeps this draft in Drafts.")
         }
@@ -1859,7 +1867,10 @@ struct CreationStudioView: View {
         // Photo / video entries open straight into their media stage. The editor stays
         // unfocused there: focusing it collapses the stage (see onChange of editorFocused),
         // which would undo the entry the user just tapped.
-        editorFocused = !created.kindUnavailable && initialMediaStage == .collapsed
+        // Never into a pending restore prompt: the keyboard and the
+        // dialog would fight over the presenting sheet. Answering the
+        // prompt focuses the editor instead.
+        editorFocused = !created.kindUnavailable && !created.showRestorePrompt && initialMediaStage == .collapsed
         if !created.kindUnavailable {
             mediaStage = initialMediaStage
         }
@@ -1995,7 +2006,14 @@ struct CreationStudioView: View {
     }
 
     private func restoreBinding(_ store: CreationStudioStore) -> Binding<Bool> {
-        Binding(get: { store.showRestorePrompt }, set: { store.showRestorePrompt = $0 })
+        Binding(
+            get: { restorePromptArmed && store.showRestorePrompt },
+            set: { if !$0 { store.showRestorePrompt = false } }
+        )
+    }
+
+    private func focusEditorAfterRestore(_ store: CreationStudioStore) {
+        editorFocused = !store.kindUnavailable && initialMediaStage == .collapsed
     }
 
     private func exitBinding(_ store: CreationStudioStore) -> Binding<Bool> {

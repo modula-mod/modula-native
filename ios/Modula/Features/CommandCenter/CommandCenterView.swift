@@ -329,21 +329,26 @@ struct CommandCenterView: View {
             AccessibilityNotification.Announcement(message).post()
             return
         }
+        // In the central sheet the executor's transition owns the
+        // dismissal (queue, clear, run from onDismiss); dismissing here
+        // too is what killed the composer it had just queued. Pushed as
+        // a route there is no sheet, so this view still closes itself.
+        let sheetWasUp = app.navigation.presented != nil
         let outcome = CommandExecutor.execute(
             command,
             navigation: app.navigation,
             signedIn: app.auth.isSignedIn,
             ownIdentity: app.ownIdentitySharePayload
         ) { presentation in
-            app.navigation.presented = presentation
+            app.navigation.present(presentation)
         }
         switch outcome {
         case .executed:
             app.commandRecents.record(command)
             HapticEngine.shared.play(.confirmation)
-            dismiss()
+            if !sheetWasUp { dismiss() }
         case .requiresSignIn(let route):
-            dismiss()
+            if !sheetWasUp { dismiss() }
             app.navigation.requestAuthentication(returningTo: route)
         case .unavailable, .unsupported:
             HapticEngine.shared.play(.failure)
@@ -442,12 +447,13 @@ struct CommandCenterView: View {
     }
 
     private func openSearch() {
+        let sheetWasUp = app.navigation.presented != nil
         app.navigation.openWhenPresentationClears(.search(.root(nil)))
-        dismiss()
+        if !sheetWasUp { dismiss() }
     }
 
     private func openIntelligence() {
-        // Presenting replaces this sheet (presented is a single slot).
+        // The central transition dismisses this sheet, then presents.
         PresentationCoordinator.present(.intelligenceChat, in: app.navigation)
     }
 
@@ -506,15 +512,17 @@ struct CommandCenterView: View {
             title: product.name,
             subtitle: app.catalogue.installedIDs.contains(product.id) ? "Installed" : "Module"
         ) {
-            app.navigation.open(.productHub(.module(product.id, .overview)))
-            dismiss()
+            let sheetWasUp = app.navigation.presented != nil
+            app.navigation.openWhenPresentationClears(.productHub(.module(product.id, .overview)))
+            if !sheetWasUp { dismiss() }
         }
     }
 
     private func open(_ hit: SearchHit) {
         guard let destination = hit.destination else { return }
-        app.navigation.open(destination)
-        dismiss()
+        let sheetWasUp = app.navigation.presented != nil
+        app.navigation.openWhenPresentationClears(destination)
+        if !sheetWasUp { dismiss() }
     }
 }
 
@@ -660,8 +668,7 @@ struct CreateActionPicker: View {
                     .accessibilityIdentifier("create.live")
                 }
                 Button {
-                    dismiss()
-                    app.navigation.open(.audioRooms(.list))
+                    app.navigation.openWhenPresentationClears(.audioRooms(.list))
                 } label: {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
@@ -705,19 +712,24 @@ struct CreateActionPicker: View {
             availability: item.availability,
             action: item.action
         )
+        // The picker is the central sheet: the executor queues the
+        // composer or route, clears the sheet, and onDismiss delivers
+        // it. No dismiss() here, or the queued destination dies with
+        // the picker (the Create flicker).
+        let sheetWasUp = app.navigation.presented != nil
         let outcome = CommandExecutor.execute(
             command,
             navigation: app.navigation,
             signedIn: app.auth.isSignedIn,
             ownIdentity: app.ownIdentitySharePayload
         ) { presentation in
-            app.navigation.presented = presentation
+            app.navigation.present(presentation)
         }
         if outcome == .executed {
             HapticEngine.shared.play(.confirmation)
-            dismiss()
+            if !sheetWasUp { dismiss() }
         } else if case .requiresSignIn(let route) = outcome {
-            dismiss()
+            if !sheetWasUp { dismiss() }
             app.navigation.requestAuthentication(returningTo: route)
         }
     }
