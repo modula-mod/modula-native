@@ -11,7 +11,7 @@ import Foundation
 /// no module data ever reaches the Lock Screen through this type.
 struct FocusLiveActivityAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
-        /// Full length of this Focus session, in seconds (10/25/45/60 min).
+        /// Full length of this Focus session, in seconds (1 to 120 minutes).
         var totalSeconds: TimeInterval
         /// When the running timer really ends. Nil while paused.
         var endsAt: Date?
