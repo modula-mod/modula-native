@@ -5,7 +5,7 @@ import Foundation
 ///
 /// The Board Focus timer is the one task in Modula today that honestly
 /// earns a Live Activity: the person starts it, it has a defined length
-/// (10/25/45/60 minutes, far inside Apple's eight-hour bound), its state
+/// (1 to 120 minutes since find 465, far inside Apple's eight-hour bound), its state
 /// is real and local, and it ends. Calls already have CallKit's system
 /// UI, uploads are short and foreground, module installs have no real
 /// download progress feed yet, and there is no Forge build or game

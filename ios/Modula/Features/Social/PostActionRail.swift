@@ -49,7 +49,8 @@ struct PostActionRail: View {
                     HapticEngine.shared.play(.contextOpen)
                     if let onReactLongPress { onReactLongPress() } else { showsReactions = true }
                 }
-                .accessibilityHint("Tap to like. Touch and hold for more reactions.")
+                .accessibilityHint(app.actingActor.engagementPauseHint(.like)
+                                   ?? "Tap to like. Touch and hold for more reactions.")
                 railButton(
                     title: "Comment",
                     symbol: "bubble.right",

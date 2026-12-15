@@ -421,3 +421,181 @@ final class ModulaShortcutRegistryTests: XCTestCase {
         XCTAssertTrue(store.activeScopes.isEmpty)
     }
 }
+
+/// X finds 440 / 442 / 444 (15 Dec 2026): the sentence rendered from
+/// filter state, the hold maths, and the circle canvas packing — pure
+/// decisions only, in the style above.
+final class X440442444Tests: XCTestCase {
+
+    // MARK: - 440 sentence
+
+    func testNoQueryNoSentence() {
+        XCTAssertNil(SearchFilterSentence.sentence(query: "", scopeID: "all", scopeTitle: "All",
+                                                    includesModules: true, peopleFirst: false))
+        XCTAssertNil(SearchFilterSentence.sentence(query: "   ", scopeID: "posts", scopeTitle: "Posts",
+                                                    includesModules: false, peopleFirst: true))
+    }
+
+    func testDefaultsEarnNoClause() {
+        XCTAssertEqual(
+            SearchFilterSentence.sentence(query: "design", scopeID: "all", scopeTitle: "All",
+                                          includesModules: true, peopleFirst: false),
+            "Everything matching “design”.")
+    }
+
+    func testAllScopePreferencesAreNamedOnlyWhenTheyChangeAnything() {
+        XCTAssertEqual(
+            SearchFilterSentence.sentence(query: "design", scopeID: "all", scopeTitle: "All",
+                                          includesModules: false, peopleFirst: true),
+            "Everything matching “design”, without modules, people first.")
+        // Outside All the preferences change nothing, so they are not claimed.
+        XCTAssertEqual(
+            SearchFilterSentence.sentence(query: "design", scopeID: "posts", scopeTitle: "Posts",
+                                          includesModules: false, peopleFirst: true),
+            "Posts matching “design”.")
+    }
+
+    func testShortcutReadsAsTheSearchItReallyIs() {
+        XCTAssertEqual(
+            SearchFilterSentence.sentence(query: "@ann", scopeID: "people", scopeTitle: "People",
+                                          includesModules: true, peopleFirst: false),
+            "People matching “ann”.")
+        XCTAssertEqual(
+            SearchFilterSentence.sentence(query: "#design", scopeID: "topics", scopeTitle: "Topics",
+                                          includesModules: true, peopleFirst: false),
+            "Topics matching “design”.")
+    }
+
+    func testPrefixedQueryTermIsWhatEveryMatcherRuns() {
+        // The sentence, the server term and the local Moliboo matcher
+        // all read SearchQuerySyntax.term, so a prefixed Moliboos
+        // search is described as the search that really ran.
+        XCTAssertEqual(SearchQuerySyntax.term("@pip"), "pip")
+        XCTAssertEqual(SearchQuerySyntax.term("#sleepy"), "sleepy")
+        XCTAssertEqual(
+            SearchFilterSentence.sentence(query: "@pip", scopeID: "moliboos", scopeTitle: "Moliboos",
+                                          includesModules: true, peopleFirst: false),
+            "Moliboos matching “pip”.")
+    }
+
+    func testFilterPillsMeetTheTouchMinimum() {
+        XCTAssertGreaterThanOrEqual(SearchFilterSentence.pillMinHeight, 44)
+        XCTAssertEqual(SearchFilterSentence.pillMinHeight,
+                       GeneratedDesignContract.Layout.minimumTouchTarget)
+    }
+
+    func testCollapseHysteresis() {
+        XCTAssertFalse(SearchFilterSentence.collapsed(current: false, offset: 0))
+        XCTAssertFalse(SearchFilterSentence.collapsed(current: false, offset: 64))
+        XCTAssertTrue(SearchFilterSentence.collapsed(current: false, offset: 65))
+        // In the gap, whatever it was, it stays — its own height change
+        // can never flip it back.
+        XCTAssertTrue(SearchFilterSentence.collapsed(current: true, offset: 32))
+        XCTAssertFalse(SearchFilterSentence.collapsed(current: false, offset: 32))
+        XCTAssertFalse(SearchFilterSentence.collapsed(current: true, offset: 0))
+    }
+
+    // MARK: - 442 hold
+
+    func testHoldCommitsOnlyOnTheFullHold() {
+        XCTAssertFalse(ModulaHoldConfirmMath.commits(elapsed: 0))
+        XCTAssertFalse(ModulaHoldConfirmMath.commits(elapsed: ModulaHoldConfirmMath.duration - 0.01))
+        XCTAssertTrue(ModulaHoldConfirmMath.commits(elapsed: ModulaHoldConfirmMath.duration))
+        XCTAssertTrue(ModulaHoldConfirmMath.commits(elapsed: 5))
+    }
+
+    func testHoldProgressIsClamped() {
+        XCTAssertEqual(ModulaHoldConfirmMath.progress(elapsed: -1), 0)
+        XCTAssertEqual(ModulaHoldConfirmMath.progress(elapsed: ModulaHoldConfirmMath.duration / 2), 0.5)
+        XCTAssertEqual(ModulaHoldConfirmMath.progress(elapsed: 99), 1)
+    }
+
+    // MARK: - 444 canvas
+
+    func testCanvasCapAndEmpty() {
+        XCTAssertEqual(CircleMediaCanvasLayout.shown(count: 0), 0)
+        XCTAssertEqual(CircleMediaCanvasLayout.shown(count: 500), CircleMediaCanvasLayout.cap)
+        XCTAssertTrue(CircleMediaCanvasLayout.centres(count: 0).isEmpty)
+        XCTAssertEqual(CircleMediaCanvasLayout.contentSize(count: 0), .zero)
+        XCTAssertEqual(CircleMediaCanvasLayout.centres(count: 500).count, CircleMediaCanvasLayout.cap)
+    }
+
+    func testCanvasPackingIsDeterministicAndOrdered() {
+        let centres = CircleMediaCanvasLayout.centres(count: 12)
+        XCTAssertEqual(centres, CircleMediaCanvasLayout.centres(count: 12))
+        XCTAssertEqual(centres.count, 12)
+        // First circle sits at the origin corner; rows only ever go down.
+        XCTAssertEqual(centres[0], CGPoint(x: CircleMediaCanvasLayout.diameter / 2,
+                                           y: CircleMediaCanvasLayout.diameter / 2))
+        XCTAssertTrue(zip(centres, centres.dropFirst()).allSatisfy { $1.y >= $0.y })
+        // No two circles share a centre.
+        XCTAssertEqual(Set(centres.map { "\($0.x),\($0.y)" }).count, centres.count)
+        let size = CircleMediaCanvasLayout.contentSize(count: 12)
+        XCTAssertTrue(centres.allSatisfy {
+            $0.x + CircleMediaCanvasLayout.diameter / 2 <= size.width + 0.001
+                && $0.y + CircleMediaCanvasLayout.diameter / 2 <= size.height + 0.001
+        })
+    }
+
+    func testCanvasOffsetClamping() {
+        let content = CGSize(width: 800, height: 600)
+        let viewport = CGSize(width: 400, height: 400)
+        // Dragged past every edge: stops at its own edges.
+        XCTAssertEqual(CircleMediaCanvasLayout.clampedOffset(
+            CGSize(width: 300, height: 300), content: content, viewport: viewport), .zero)
+        XCTAssertEqual(CircleMediaCanvasLayout.clampedOffset(
+            CGSize(width: -999, height: -999), content: content, viewport: viewport),
+            CGSize(width: -400, height: -200))
+        // Inside the range, untouched.
+        XCTAssertEqual(CircleMediaCanvasLayout.clampedOffset(
+            CGSize(width: -100, height: -50), content: content, viewport: viewport),
+            CGSize(width: -100, height: -50))
+        // Smaller than the viewport: centred, whatever the drag said.
+        XCTAssertEqual(CircleMediaCanvasLayout.clampedOffset(
+            CGSize(width: -999, height: 999),
+            content: CGSize(width: 200, height: 100), viewport: viewport),
+            CGSize(width: 100, height: 150))
+    }
+
+    func testCanvasOffsetReclampsWhenMediaShrinks() {
+        let viewport = CGSize(width: 400, height: 400)
+        // Dragged to the far corner of a full canvas, then a refresh
+        // leaves far fewer media posts: the reclamp Explore runs on a
+        // shown-content change brings the packing back into view
+        // instead of leaving a blank canvas until Reset.
+        let full = CircleMediaCanvasLayout.contentSize(count: CircleMediaCanvasLayout.cap)
+        let far = CircleMediaCanvasLayout.clampedOffset(
+            CGSize(width: -9999, height: -9999), content: full, viewport: viewport)
+        let shrunk = CircleMediaCanvasLayout.contentSize(count: 4)
+        let reclamped = CircleMediaCanvasLayout.clampedOffset(far, content: shrunk, viewport: viewport)
+        XCTAssertEqual(reclamped,
+                       CircleMediaCanvasLayout.centredOffset(content: shrunk, viewport: viewport))
+        XCTAssertTrue(CircleMediaCanvasLayout.centres(count: 4).allSatisfy {
+            $0.x + reclamped.width >= 0 && $0.x + reclamped.width <= viewport.width
+                && $0.y + reclamped.height >= 0 && $0.y + reclamped.height <= viewport.height
+        })
+        // Shrinking to a still-larger-than-viewport packing stops at
+        // that packing's own edges, never past them.
+        let medium = CGSize(width: 600, height: 500)
+        XCTAssertEqual(CircleMediaCanvasLayout.clampedOffset(far, content: medium, viewport: viewport),
+                       CGSize(width: -200, height: -100))
+    }
+
+    func testCanvasCentredOffsetIsClamped() {
+        // Smaller than the viewport: truly centred (the still preview).
+        XCTAssertEqual(CircleMediaCanvasLayout.centredOffset(
+            content: CGSize(width: 200, height: 100), viewport: CGSize(width: 400, height: 400)),
+            CGSize(width: 100, height: 150))
+        // Larger: centred on the packing, inside the drag range.
+        let content = CGSize(width: 800, height: 600)
+        let viewport = CGSize(width: 400, height: 400)
+        let centred = CircleMediaCanvasLayout.centredOffset(content: content, viewport: viewport)
+        XCTAssertEqual(centred, CGSize(width: -200, height: -100))
+        XCTAssertEqual(CircleMediaCanvasLayout.clampedOffset(centred, content: content, viewport: viewport), centred)
+    }
+
+    func testCirclesLayoutKeepsGridAndList() {
+        XCTAssertEqual(ProfilePostLayout(rawValue: "circles"), .circles)
+        XCTAssertEqual(ProfilePostLayout.allCases, [.grid, .list, .circles])
+    }
+}

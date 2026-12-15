@@ -54,6 +54,12 @@ struct ProductUIDocument: Equatable, Sendable {
     let raw: JSONValue
     let requiredCapabilities: [String]
     let optionalCapabilities: [String]
+    /// The actions whose nested `functionInvoke` is exactly contract v1,
+    /// keyed by action id. A `function.invoke` action with no entry here —
+    /// a legacy flat shape from an already-installed package, or anything
+    /// malformed — is disabled in the host, never guessed at and never a
+    /// reason to refuse the rest of the frontend.
+    var functionInvokes: [String: ProductUIFunctionInvoke] = [:]
 
     var routes: [JSONValue] { raw["routes"]?.array ?? [] }
     var views: [JSONValue] { raw["views"]?.array ?? [] }
@@ -302,7 +308,8 @@ struct ProductUIDocument: Equatable, Sendable {
             sha256: sha256,
             raw: raw,
             requiredCapabilities: required,
-            optionalCapabilities: optional
+            optionalCapabilities: optional,
+            functionInvokes: ProductUIFunctionInvokeContract.parse(raw: raw, productId: productId)
         )
     }
 

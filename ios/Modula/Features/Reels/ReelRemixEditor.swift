@@ -243,7 +243,7 @@ struct ReelRemixEditorView: View {
                 .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .disabled(savedDraft?.isImmutable == true)
                 .accessibilityIdentifier("reels.remix.caption")
-            Text("Kept with this draft only — it is not sent to the composer and nothing is credited automatically. To credit the creator, type “\(kind.attributionLine(creatorHandle: source.creator.handle))” and your caption in the composer itself.")
+            Text("Kept with this draft only — it is not sent to the composer. Once the server links your video, the reel itself carries a credit back to the original while that original stays public; your own words are still yours to add, so to credit the creator in the caption, type “\(kind.attributionLine(creatorHandle: source.creator.handle))” and your caption in the composer itself.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

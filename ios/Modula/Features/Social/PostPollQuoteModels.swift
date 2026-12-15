@@ -11,6 +11,12 @@ struct SocialPostPoll: Hashable, Sendable {
         let id: String
         let text: String
         var votes: Int
+        /// Find 405: one image per choice, when the server sends one.
+        /// The server contract (docs/server-needs/x405-poll-choice-images.md)
+        /// requires alt text with every image; a missing description is
+        /// never invented here, the choice text carries the row.
+        var imageURL: URL? = nil
+        var imageAltText: String? = nil
     }
 
     let id: String
@@ -90,7 +96,22 @@ struct SocialPostPoll: Hashable, Sendable {
             let text = item["text"]?.string ?? item["label"]?.string ?? item["title"]?.string
             guard let text, !text.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
             let id = item["id"]?.string ?? (item["id"]?.int).map(String.init) ?? "\(index)"
-            return Option(id: id, text: text, votes: item["votes"]?.int ?? item["voteCount"]?.int ?? item["vote_count"]?.int ?? item["count"]?.int ?? 0)
+            // Find 405: `image: {url, altText}` is the contract; flat
+            // spellings are read too so a server rename cannot blank a
+            // real image. Only http(s) ever loads.
+            let image = item["image"]
+            let rawURL = image?["url"]?.string ?? item["imageUrl"]?.string ?? item["imageURL"]?.string ?? item["image_url"]?.string
+            let url = rawURL.flatMap { URL(string: $0) }.flatMap {
+                ["http", "https"].contains($0.scheme?.lowercased() ?? "") ? $0 : nil
+            }
+            let alt = (image?["altText"]?.string ?? item["imageAltText"]?.string ?? item["image_alt_text"]?.string)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return Option(
+                id: id, text: text,
+                votes: item["votes"]?.int ?? item["voteCount"]?.int ?? item["vote_count"]?.int ?? item["count"]?.int ?? 0,
+                imageURL: url,
+                imageAltText: url == nil || alt?.isEmpty != false ? nil : alt
+            )
         }
         // Duplicate ids would break ForEach and the tallies: keep the first of each.
         var seen = Set<String>()

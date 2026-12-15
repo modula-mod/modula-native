@@ -64,6 +64,7 @@ struct NodusChatView: View {
     @State private var sendTick = 0
     @State private var welcomeAppeared = false
     @State private var showingSkills = false
+    @State private var showingVoiceEntry = false
     @State private var showingFunctions = false
     @State private var showingPersona = false
     @State private var showingCustomise = false
@@ -343,6 +344,22 @@ struct NodusChatView: View {
                 // Shared-sheet step 4f: greedy List/Form, so .form — this sheet opened full height before.
                 ModulaSheet(sizing: .form, contentScrolls: true) {
                 NodusMarketplaceSheet(model: model)
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showingVoiceEntry) {
+            Group {
+                ModulaSheet(sizing: .form, contentScrolls: true) {
+                    MolibooVoiceEntryView(
+                        cards: voiceContextCards,
+                        draft: model.input,
+                        accent: chatModeAccent,
+                        dictation: dictation,
+                        onTalk: {
+                            dictation.startListening(current: { model.input },
+                                                     apply: { model.input = $0 })
+                        })
                 }
             }
             .modulaSheetStyle()
@@ -1108,8 +1125,70 @@ struct NodusChatView: View {
         .buttonStyle(.plain)
     }
 
+
+    /// Find 439: the context cards the voice surface shows, built only
+    /// from this Moliboo chat's own state — the same signals the composer
+    /// chips report, plus the draft's attachments. No encrypted message
+    /// chat is read, and an absent thing gets no card.
+    private var voiceContextCards: [MolibooVoiceContextCard] {
+        var cards = [MolibooVoiceContextCard(
+            id: "chat",
+            title: model.activeConversation?.title ?? "This chat",
+            detail: model.messages.isEmpty
+                ? "No messages yet."
+                : "\(model.messages.count) messages in this Moliboo chat.",
+            symbol: "bubble.left.and.bubble.right")]
+        for item in attachments {
+            cards.append(MolibooVoiceContextCard(
+                id: "attachment-\(item.id.uuidString)", title: item.title,
+                detail: "Attached to your draft. It goes only if you tap Send.",
+                symbol: item.image == nil ? "doc" : "photo"))
+        }
+        let knowledge = model.activeConversation?.attachedKnowledgeCollectionIDs.count ?? 0
+        if knowledge > 0 {
+            cards.append(MolibooVoiceContextCard(
+                id: "knowledge", title: "Knowledge",
+                detail: knowledge == 1 ? "1 collection attached to this chat."
+                                       : "\(knowledge) collections attached to this chat.",
+                symbol: "books.vertical"))
+        }
+        if model.activeConversation?.memoryEnabled == true {
+            cards.append(MolibooVoiceContextCard(
+                id: "memory", title: "Memory on",
+                detail: "This chat may use what your Moliboo remembers.",
+                symbol: "memorychip"))
+        }
+        if model.activeConversation?.searchEnabled == true {
+            cards.append(MolibooVoiceContextCard(
+                id: "search", title: "Search on",
+                detail: "A question you send may be searched. Talking searches nothing.",
+                symbol: "network"))
+        }
+        if let project = model.activeConversation.flatMap({ model.library.project(for: $0.id) }) {
+            cards.append(MolibooVoiceContextCard(id: "project", title: project.name,
+                                                 detail: "This chat's project.", symbol: project.symbol))
+        }
+        if let folder = model.activeConversation.flatMap({ model.library.folder(for: $0.id) }) {
+            cards.append(MolibooVoiceContextCard(id: "folder", title: folder.name,
+                                                 detail: "This chat's folder.", symbol: "folder"))
+        }
+        if !model.activePersona.isEmpty {
+            cards.append(MolibooVoiceContextCard(
+                id: "persona", title: "Persona",
+                detail: "A persona is set for this chat.", symbol: "person"))
+        }
+        if !model.activeSkills.isEmpty {
+            cards.append(MolibooVoiceContextCard(
+                id: "skills", title: "Skills",
+                detail: model.activeSkills.map(\.title).joined(separator: ", "),
+                symbol: "wand.and.stars"))
+        }
+        return cards
+    }
+
     private var composerMenu: some View {
         Menu {
+            Button("Talk to your Moliboo", systemImage: "mic") { showingVoiceEntry = true }
             Button("Knowledge", systemImage: "books.vertical") { showingKnowledge = true }
             Button("Browse Memory", systemImage: "memorychip") { showingMemory = true }
             Button(

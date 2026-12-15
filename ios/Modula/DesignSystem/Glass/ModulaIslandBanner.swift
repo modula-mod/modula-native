@@ -538,6 +538,74 @@ struct ModulaToast: Identifiable, Equatable {
     static func == (a: ModulaToast, b: ModulaToast) -> Bool {
         a.id == b.id && a.count == b.count && a.bump == b.bump && a.message == b.message
     }
+
+    /// An action only counts when both presenters can actually render it
+    /// as a button. A closure with no (or a blank) title is not a recovery
+    /// path, and must never be the reason a toast is held on screen.
+    var hasReachableAction: Bool {
+        action != nil && !(actionTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}
+
+/// Pure hold and queue rules for toasts (council session 2, accessibility).
+///
+/// A toast carrying Undo is the recovery path for hiding, archiving and
+/// removing things, so while VoiceOver or Switch Control is running it is
+/// not timed at all: it leaves when the action is used, when Dismiss is
+/// chosen, on an account change, or when assistive tech is switched off
+/// and the ordinary timer resumes. Toasts without an action keep their
+/// timer either way, because their announcement already carried them.
+///
+/// Holding one toast must not swallow the next ones. With assistive tech
+/// running, action toasts are never coalesced into one another (the old
+/// coalesce replaced the Undo closure, which would have silently lost the
+/// first recovery), are never dropped as duplicates, and are never evicted
+/// to make room: each waits its turn and is announced when it is presented.
+/// Ordinary confirmations keep a bound -- at most three wait behind a held
+/// toast, oldest first out -- so a held Undo cannot be followed by a long
+/// tail of stale confirmations. With assistive tech off, coalescing and
+/// the three-toast queue are exactly what they were.
+enum ModulaToastPolicy {
+    static func autoDismissDelay(hasReachableAction: Bool,
+                                 voiceOverRunning: Bool,
+                                 switchControlRunning: Bool) -> Double? {
+        if hasReachableAction && (voiceOverRunning || switchControlRunning) { return nil }
+        return hasReachableAction ? 4.0 : 2.0
+    }
+
+    static func shouldCoalesce(current: ModulaToast,
+                               incoming: ModulaToast,
+                               assistiveTechRunning: Bool) -> Bool {
+        guard current.message == incoming.message else { return false }
+        // Either toast carrying a recovery action keeps them separate:
+        // coalescing would replace one Undo closure with the other, or
+        // bury an action inside a plain confirmation's timer.
+        if assistiveTechRunning && (current.hasReachableAction || incoming.hasReachableAction) {
+            return false
+        }
+        return true
+    }
+
+    static func enqueue(_ toast: ModulaToast,
+                        into queue: [ModulaToast],
+                        assistiveTechRunning: Bool) -> [ModulaToast] {
+        var queue = queue
+        if assistiveTechRunning && toast.hasReachableAction {
+            queue.append(toast)
+            return queue
+        }
+        guard !queue.contains(where: { $0.message == toast.message }) else { return queue }
+        queue.append(toast)
+        if assistiveTechRunning {
+            while queue.filter({ !$0.hasReachableAction }).count > 3,
+                  let oldest = queue.firstIndex(where: { !$0.hasReachableAction }) {
+                queue.remove(at: oldest)
+            }
+        } else {
+            while queue.count > 3 { queue.removeFirst() }
+        }
+        return queue
+    }
 }
 
 @MainActor
@@ -554,6 +622,26 @@ final class ModulaToastCenter {
     /// timer already armed, holds the old toast outside both — the
     /// generation check is what stops those landing under the next account.
     private(set) var generation = 0
+    @ObservationIgnored private var assistiveTechObservers: [NSObjectProtocol] = []
+
+    init() {
+        // The hold is a live condition, not a present-time snapshot:
+        // switching VoiceOver or Switch Control on must stop a timer
+        // already counting down an Undo, and switching it off must let
+        // a held toast time out normally instead of sitting there.
+        for name in [UIAccessibility.voiceOverStatusDidChangeNotification,
+                     UIAccessibility.switchControlStatusDidChangeNotification] {
+            assistiveTechObservers.append(
+                NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.restartTimer() }
+                }
+            )
+        }
+    }
+
+    private var assistiveTechRunning: Bool {
+        UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+    }
 
     /// Find 136: nothing a previous account queued, paused or armed may
     /// appear — or run its Undo closure — under the next one.
@@ -570,21 +658,21 @@ final class ModulaToastCenter {
               actionTitle: String? = nil, action: (@MainActor () -> Void)? = nil) {
         ModulaToastWindow.installIfNeeded()
         let resolvedTone = tone ?? ModulaToastTone.infer(symbol: symbol)
-        if var shown = current, shown.generation == generation, shown.message == message {
+        let toast = ModulaToast(message: message, symbol: symbol, tone: resolvedTone, actionTitle: actionTitle, action: action, generation: generation)
+        if var shown = current, shown.generation == generation,
+           ModulaToastPolicy.shouldCoalesce(current: shown, incoming: toast,
+                                            assistiveTechRunning: assistiveTechRunning) {
             shown.count += 1
             shown.bump += 1
-            if let action { shown.action = action; shown.actionTitle = actionTitle }
+            if toast.hasReachableAction { shown.action = toast.action; shown.actionTitle = toast.actionTitle }
             current = shown
             HapticEngine.shared.play(.selection)
             restartTimer()
             return
         }
-        let toast = ModulaToast(message: message, symbol: symbol, tone: resolvedTone, actionTitle: actionTitle, action: action, generation: generation)
         if current != nil {
-            if !queue.contains(where: { $0.message == message }) {
-                queue.append(toast)
-                if queue.count > 3 { queue.removeFirst() }
-            }
+            queue = ModulaToastPolicy.enqueue(toast, into: queue,
+                                               assistiveTechRunning: assistiveTechRunning)
             return
         }
         present(toast)
@@ -593,7 +681,10 @@ final class ModulaToastCenter {
     private func present(_ toast: ModulaToast) {
         guard toast.generation == generation else { return }
         current = toast
-        AccessibilityNotification.Announcement(toast.actionTitle.map { "\(toast.message). \($0) available" } ?? toast.message).post()
+        let announcement = toast.hasReachableAction
+            ? toast.actionTitle.map { "\(toast.message). \($0) available" } ?? toast.message
+            : toast.message
+        AccessibilityNotification.Announcement(announcement).post()
         switch toast.tone {
         case .error, .warning: HapticEngine.shared.play(.lightImpact)
         default: HapticEngine.shared.play(.selection)
@@ -604,7 +695,13 @@ final class ModulaToastCenter {
     private func restartTimer() {
         timer?.cancel()
         guard !paused, let toast = current else { return }
-        let hold: Double = toast.action != nil ? 4.0 : 2.0
+        // Nil is the held case: no timer is armed at all, rather than a
+        // longer one. Re-evaluated on every assistive-tech status change.
+        guard let hold = ModulaToastPolicy.autoDismissDelay(
+            hasReachableAction: toast.hasReachableAction,
+            voiceOverRunning: UIAccessibility.isVoiceOverRunning,
+            switchControlRunning: UIAccessibility.isSwitchControlRunning
+        ) else { return }
         let id = toast.id
         let armed = generation
         timer = Task { @MainActor [weak self] in
@@ -720,28 +817,43 @@ struct ModulaToastHost: View {
 
     private func pill(_ toast: ModulaToast) -> some View {
         HStack(spacing: 9) {
+            // Message and action are separate accessibility elements.
+            // They used to be combined into one static text, which left
+            // the Undo button inside it unreachable by VoiceOver and
+            // Switch Control while the announcement promised it. The
+            // symbol is decorative and the repeat count is folded into
+            // the message label, so the tree is the words, then Undo.
             Image(systemName: toast.symbol)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(toast.tone.tint)
                 .symbolRenderingMode(.hierarchical)
                 .contentTransition(.symbolEffect(.replace))
+                .accessibilityHidden(true)
             Text(toast.message)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(2)
                 .minimumScaleFactor(0.85)
+                .accessibilityLabel(toast.count > 1 ? "\(toast.message), ×\(toast.count)" : toast.message)
+                .accessibilityIdentifier("shell.toast")
+                .accessibilityAction(named: "Dismiss") { center.dismiss() }
             if toast.count > 1 {
                 Text("×\(toast.count)")
                     .font(.caption.weight(.bold).monospacedDigit())
                     .foregroundStyle(.secondary)
                     .contentTransition(.numericText())
+                    .accessibilityHidden(true)
             }
-            if let title = toast.actionTitle, toast.action != nil {
+            if toast.hasReachableAction, let title = toast.actionTitle {
                 Button(title) { center.performAction() }
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(Color.accentColor)
                     .buttonStyle(.plain)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                     .padding(.leading, ModulaSpacing.xxs)
+                    .accessibilityIdentifier("shell.toast.action")
+                    .accessibilityAction(named: "Dismiss") { center.dismiss() }
             }
         }
         .padding(.horizontal, ModulaSpacing.md)
@@ -754,10 +866,6 @@ struct ModulaToastHost: View {
         .modulaGlass(in: Capsule(style: .continuous))
         .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
         .fixedSize(horizontal: false, vertical: true)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isStaticText)
-        .accessibilityIdentifier("shell.toast")
-        .accessibilityAction(named: "Dismiss") { center.dismiss() }
     }
 }
 
@@ -861,28 +969,43 @@ private struct IslandToastPresenter: View {
 
     private func content(_ toast: ModulaToast) -> some View {
         HStack(spacing: 9) {
+            // Message and action are separate accessibility elements.
+            // They used to be combined into one static text, which left
+            // the Undo button inside it unreachable by VoiceOver and
+            // Switch Control while the announcement promised it. The
+            // symbol is decorative and the repeat count is folded into
+            // the message label, so the tree is the words, then Undo.
             Image(systemName: toast.symbol)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(toast.tone.tint)
                 .symbolRenderingMode(.hierarchical)
                 .contentTransition(.symbolEffect(.replace))
+                .accessibilityHidden(true)
             Text(toast.message)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.white)
                 .lineLimit(2)
                 .minimumScaleFactor(0.85)
+                .accessibilityLabel(toast.count > 1 ? "\(toast.message), ×\(toast.count)" : toast.message)
+                .accessibilityIdentifier("shell.toast")
+                .accessibilityAction(named: "Dismiss") { center.dismiss() }
             if toast.count > 1 {
                 Text("×\(toast.count)")
                     .font(.caption.weight(.bold).monospacedDigit())
                     .foregroundStyle(.white.opacity(0.6))
                     .contentTransition(.numericText())
+                    .accessibilityHidden(true)
             }
-            if let title = toast.actionTitle, toast.action != nil {
+            if toast.hasReachableAction, let title = toast.actionTitle {
                 Button(title) { center.performAction() }
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(Color.accentColor)
                     .buttonStyle(.plain)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                     .padding(.leading, ModulaSpacing.xxs)
+                    .accessibilityIdentifier("shell.toast.action")
+                    .accessibilityAction(named: "Dismiss") { center.dismiss() }
             }
         }
         .padding(.horizontal, ModulaLayout.contentInset)
@@ -890,10 +1013,9 @@ private struct IslandToastPresenter: View {
         .frame(maxWidth: containerWidth - 32)
         .fixedSize(horizontal: true, vertical: true)
         .contentShape(Capsule(style: .continuous))
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isStaticText)
-        .accessibilityIdentifier("shell.toast")
-        .accessibilityAction(named: "Dismiss") { center.dismiss() }
+        // `displayed` outlives `current` by the closing morph; a toast
+        // already dismissed must not leave a focusable Undo behind it.
+        .accessibilityHidden(center.current?.id != toast.id)
     }
 }
 

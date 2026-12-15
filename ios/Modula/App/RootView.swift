@@ -40,6 +40,7 @@ struct RootView: View {
             accessoryVisible: accessoryVisible(policy: policy),
             actingAsPillVisible: app.actingActor.actingIdentityName != nil)
         shell(navigation: navigation, policy: policy, chromeMetrics: chromeMetrics)
+        .engagementPauseAlert()
         .fontDesign(appearance.fontDesign)
         .environment(\.trailingInteractionInset, clearance.trailing)
         .environment(\.leadingInteractionInset, clearance.leading)
@@ -72,6 +73,10 @@ struct RootView: View {
         // Find 382: a voice note the person chose to keep recording while
         // browsing, above every screen with its destination named.
         .overlay(alignment: .bottom) { ModulaRecordingLayerHost() }
+        // Find 446: a channel voice note kept playing while browsing,
+        // compact above the chrome and expanding in place. In-app only;
+        // the system island cannot morph into a player.
+        .overlay(alignment: .bottom) { ModulaAudioDockHost() }
         // Chrome metrics go HERE, around the sidebar, the spatial surfaces
         // and every overlay above -- not on the shell alone. On the shell
         // alone (until 2026-12-12) the containers and overlays added around
@@ -196,6 +201,10 @@ struct RootView: View {
                 // Appearance writes debounce 200 ms; backgrounding must
                 // not lose the last choice inside that window.
                 app.appearance.flushPendingSave()
+                // Find 455: hidden chats relock when Modula leaves the
+                // screen, so an unlocked folder never waits open
+                // behind the app switcher.
+                app.messaging.lockHiddenFolder()
                 ModulaPlayerPool.shared.releasePrepared()
             } else {
                 app.runtime.lifecycle("inactive")

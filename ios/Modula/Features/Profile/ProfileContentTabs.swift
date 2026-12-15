@@ -1,3 +1,4 @@
+import UIKit
 import SwiftUI
 
 // MARK: - Profile content tabs (Posts / Modules / Links)
@@ -25,9 +26,24 @@ enum ProfileContentTab: String, CaseIterable, Identifiable, Hashable {
 
 enum ProfilePostLayout: String, CaseIterable, Identifiable, Hashable {
     case grid, list
+    /// Find 444: the optional circle media canvas. The grid and the list
+    /// stay equal and complete; this is exploration, never the only way in.
+    case circles
     var id: String { rawValue }
-    var symbol: String { self == .grid ? "square.grid.3x3" : "list.bullet.below.rectangle" }
-    var title: String { self == .grid ? "Grid" : "List" }
+    var symbol: String {
+        switch self {
+        case .grid: "square.grid.3x3"
+        case .list: "list.bullet.below.rectangle"
+        case .circles: "circles.hexagongrid"
+        }
+    }
+    var title: String {
+        switch self {
+        case .grid: "Grid"
+        case .list: "List"
+        case .circles: "Circles"
+        }
+    }
 }
 
 /// Grid / list switch for the posts tab.
@@ -788,5 +804,667 @@ struct ProfileTabCreateView: View {
         } else {
             errorText = store.lastError ?? "The server couldn't create that tab."
         }
+    }
+}
+
+// MARK: - Identity shelf views (finds 399 and 400)
+//
+// One shelf slot, several honest views. The server query names the
+// view and the sort (see the identity posts route); this client also
+// checks every returned post against the view, so an older server
+// that ignores the parameters can never dress an unfiltered page up
+// as Photos. There is no Highlights view, because no curation or
+// pinned-post producer exists, and no livestreams view, because live
+// streams are not posts. Sort is named for what it does: recent, or
+// most liked. No opaque popularity score, and a pinned post never
+// jumps a most-liked order.
+
+enum IdentityPostView: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case all, text, media, photos, videos
+    var id: String { rawValue }
+
+    /// The tab's name while this view is showing: the dropdown renames
+    /// the tab, so the bar always says what is under it.
+    var tabTitle: String {
+        switch self {
+        case .all: "Posts"
+        case .text: "Text"
+        case .media: "Media"
+        case .photos: "Photos"
+        case .videos: "Videos"
+        }
+    }
+
+    var menuTitle: String {
+        switch self {
+        case .all: "All posts"
+        case .text: "Text posts"
+        case .media: "All media"
+        case .photos: "Photos"
+        case .videos: "Videos"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .all: "square.grid.2x2"
+        case .text: "text.alignleft"
+        case .media: "photo.on.rectangle"
+        case .photos: "photo"
+        case .videos: "play.rectangle"
+        }
+    }
+
+    /// The shareable route section carrying this filter.
+    var section: ProfileSection {
+        switch self {
+        case .all: .posts
+        case .text: .textPosts
+        case .media: .media
+        case .photos: .photos
+        case .videos: .videos
+        }
+    }
+
+    func matches(_ post: SocialPost) -> Bool {
+        switch self {
+        case .all: true
+        case .text: post.kind == .text || post.kind == .longPost
+        case .media: post.hasMedia
+        case .photos: post.media.contains(where: \.isImage)
+        case .videos: ProfilePostFilter.isVideo(post)
+        }
+    }
+}
+
+enum IdentityPostSort: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case recent
+    case mostLiked = "most-liked"
+    var id: String { rawValue }
+    var title: String { self == .recent ? "Recent first" : "Most liked" }
+    var symbol: String { self == .recent ? "clock" : "heart" }
+}
+
+struct IdentityPostQuery: Equatable, Hashable, Sendable {
+    var view: IdentityPostView
+    var sort: IdentityPostSort
+    var key: String { "\(view.rawValue)|\(sort.rawValue)" }
+    /// The standing posts page the profile already loads.
+    var isStanding: Bool { view == .all && sort == .recent }
+
+    /// Whether a returned page may be shown under this query at
+    /// all. A recent view can be checked post by post on the phone,
+    /// but most-liked is a claim about every post, not the loaded
+    /// subset: an older server ignores the sort, answers the newest
+    /// page, and re-sorting that under Most liked would be a fake.
+    /// So most-liked stands only when the server echoes back the
+    /// exact view and sort it applied (server #503); until that is
+    /// deployed the shelf says it is not available yet.
+    func isConfirmed(by page: ProfilePostPage) -> Bool {
+        sort != .mostLiked
+            || (page.appliedView == view.rawValue && page.appliedSort == sort.rawValue)
+    }
+
+    /// Returned posts, checked against the view and put in the named
+    /// order. Recent keeps the server order with a pinned post first,
+    /// as the shelf always did; most liked is likes, then time, then
+    /// id -- the same keys the server cursor carries.
+    func items(_ posts: [SocialPost]) -> [SocialPost] {
+        var seen: Set<SocialPostID> = []
+        let matching = posts.filter { seen.insert($0.id).inserted && view.matches($0) }
+        switch sort {
+        case .recent:
+            return ProfilePinnedOrdering.pinnedFirst(matching)
+        case .mostLiked:
+            return matching.sorted {
+                if $0.likeCount != $1.likeCount { return $0.likeCount > $1.likeCount }
+                if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
+                return $0.id > $1.id
+            }
+        }
+    }
+}
+
+/// What this viewer chose on this identity: a posts view, a media
+/// view and one named sort. Remembered per account and per identity,
+/// so a video choice never hides another identity's photos and no
+/// choice crosses accounts.
+struct IdentityShelfChoice: Equatable, Sendable {
+    var posts: IdentityPostView = .all
+    var media: IdentityPostView = .media
+    var sort: IdentityPostSort = .recent
+
+    var encoded: String { "\(posts.rawValue)|\(media.rawValue)|\(sort.rawValue)" }
+
+    init() {}
+
+    init(encoded: String?) {
+        let parts = (encoded ?? "").split(separator: "|").map(String.init)
+        if parts.count == 3 {
+            if let view = IdentityPostView(rawValue: parts[0]), view == .all || view == .text { posts = view }
+            if let view = IdentityPostView(rawValue: parts[1]), [.media, .photos, .videos].contains(view) { media = view }
+            sort = IdentityPostSort(rawValue: parts[2]) ?? .recent
+        }
+    }
+
+    func query(for shelf: ProfileShelfTab) -> IdentityPostQuery? {
+        switch shelf {
+        case .posts: IdentityPostQuery(view: posts, sort: sort)
+        case .media: IdentityPostQuery(view: media, sort: sort)
+        case .reels: IdentityPostQuery(view: .videos, sort: .recent)
+        default: nil
+        }
+    }
+
+    /// A routed filter wins for this opening and becomes the choice.
+    mutating func apply(section: ProfileSection) {
+        switch section {
+        case .textPosts: posts = .text
+        case .media: media = .media
+        case .photos: media = .photos
+        case .videos: media = .videos
+        default: break
+        }
+    }
+}
+
+enum IdentityShelfChoiceStore {
+    static func key(account: String?, handle: String) -> String {
+        "identity.shelf-choice.v1.\((account ?? "signed-out").lowercased()).\(handle.lowercased())"
+    }
+
+    static func load(account: String?, handle: String,
+                     defaults: UserDefaults = .standard) -> IdentityShelfChoice {
+        IdentityShelfChoice(encoded: defaults.string(forKey: key(account: account, handle: handle)))
+    }
+
+    static func save(_ choice: IdentityShelfChoice, account: String?, handle: String,
+                     defaults: UserDefaults = .standard) {
+        defaults.set(choice.encoded, forKey: key(account: account, handle: handle))
+    }
+}
+
+/// The anchored dropdown a selected shelf offers, as plain data.
+struct IdentityShelfMenu {
+    struct Option: Identifiable {
+        let id: String
+        let title: String
+        let symbol: String
+        let selected: Bool
+        let action: () -> Void
+    }
+    struct Section: Identifiable {
+        let id: String
+        let title: String?
+        let options: [Option]
+    }
+    let sections: [Section]
+}
+
+/// Identity shelves as icons, the selected one expanded to its real
+/// name -- which the chosen view may have renamed -- with a chevron
+/// only when that shelf has views to offer. Tapping another icon
+/// selects it; tapping the selected shelf opens its dropdown anchored
+/// to the tab itself. Icon-only is never the only truth: every tab
+/// keeps its name for VoiceOver, accessibility text sizes show every
+/// name and scroll, targets stay 44 points, and Reduce Motion lands
+/// the change at once.
+struct IdentityShelfTabBar: View {
+    let tabs: [ProfileShelfTab]
+    let selected: ProfileShelfTab
+    let title: (ProfileShelfTab) -> String
+    let menu: (ProfileShelfTab) -> IdentityShelfMenu?
+    let onSelect: (ProfileShelfTab) -> Void
+
+    @State private var openTab: ProfileShelfTab?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var reduce: Bool { ModulaEffectGate.reduceMotion(systemReduceMotion) }
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: ModulaSpacing.hairline) {
+                    ForEach(tabs) { tab in
+                        button(tab).id(tab)
+                    }
+                }
+                .padding(3)
+                .modulaGlass(in: Capsule(), interactive: false)
+            }
+            .modulaHorizontalRail()
+            .onChange(of: selected) { _, value in
+                withAnimation(reduce ? nil : .snappy(duration: 0.3)) {
+                    proxy.scrollTo(value, anchor: .center)
+                }
+            }
+        }
+        .animation(reduce ? nil : .snappy(duration: 0.3), value: selected)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Identity shelves")
+    }
+
+    private func button(_ tab: ProfileShelfTab) -> some View {
+        let isSelected = tab == selected
+        let expanded = isSelected || dynamicTypeSize.isAccessibilitySize
+        let hasMenu = menu(tab) != nil
+        return Button {
+            if isSelected {
+                if hasMenu { openTab = openTab == tab ? nil : tab }
+            } else {
+                openTab = nil
+                onSelect(tab)
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: tab.symbol)
+                    .symbolVariant(isSelected ? .fill : .none)
+                    .font(.footnote.weight(.semibold))
+                    .accessibilityHidden(true)
+                if expanded {
+                    Text(title(tab))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .transition(.opacity)
+                }
+                if isSelected, hasMenu {
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.bold))
+                        .accessibilityHidden(true)
+                }
+            }
+            .font(.subheadline.weight(isSelected ? .semibold : .medium))
+            .foregroundStyle(isSelected ? Color(uiColor: .systemBackground) : Color.primary)
+            .padding(.horizontal, expanded ? 14 : 10)
+            .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
+            .background(isSelected ? Color.primary : Color.clear, in: Capsule())
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title(tab))
+        .accessibilityHint(isSelected && hasMenu ? "Shows views for this section" : "")
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityIdentifier("profile.tab.\(tab.rawValue)")
+        .popover(isPresented: Binding(
+            get: { openTab == tab },
+            set: { if !$0 { openTab = nil } }
+        ), arrowEdge: .top) {
+            if let shelfMenu = menu(tab) {
+                dropdown(shelfMenu)
+                    .presentationCompactAdaptation(.popover)
+            }
+        }
+    }
+
+    private func dropdown(_ shelfMenu: IdentityShelfMenu) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(shelfMenu.sections) { section in
+                if let heading = section.title {
+                    Text(heading)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, ModulaSpacing.md)
+                        .padding(.top, ModulaSpacing.sm)
+                        .padding(.bottom, 2)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                ForEach(section.options) { option in
+                    Button {
+                        openTab = nil
+                        option.action()
+                    } label: {
+                        HStack(spacing: ModulaSpacing.sm) {
+                            Image(systemName: option.symbol)
+                                .font(.subheadline.weight(.semibold))
+                                .frame(width: 22)
+                                .accessibilityHidden(true)
+                            Text(option.title)
+                                .font(.subheadline.weight(option.selected ? .semibold : .regular))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: ModulaSpacing.sm)
+                            if option.selected {
+                                Image(systemName: "checkmark")
+                                    .font(.subheadline.weight(.semibold))
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, ModulaSpacing.md)
+                        .frame(minHeight: ModulaLayout.minimumTouch)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(option.title)
+                    .accessibilityAddTraits(option.selected ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityIdentifier("profile.shelf.view.\(option.id)")
+                }
+            }
+        }
+        .padding(.vertical, 6)
+        .frame(width: 280)
+        .background {
+            if reduceTransparency {
+                Color(uiColor: .systemBackground)
+            } else {
+                Color.clear.modulaGlass(
+                    in: RoundedRectangle(cornerRadius: 20, style: .continuous),
+                    interactive: false)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("profile.shelf.dropdown")
+    }
+}
+
+// MARK: - Find 444: the circle media canvas, optional and real
+
+/// Pure layout for the circle canvas: a deterministic offset-row packing
+/// of equal circles (size encodes nothing — no post is made to look more
+/// important than another), a hard cap so the canvas never holds an
+/// unbounded number of live images, and offset clamping so a drag can
+/// explore everything but lose nothing.
+enum CircleMediaCanvasLayout {
+    /// Live circles at most; the grid stays the complete, paging surface.
+    static let cap = 48
+    static let diameter: CGFloat = 104
+    static let gap: CGFloat = 14
+
+    private static var step: CGFloat { diameter + gap }
+    /// Offset rows sit a little closer than a square grid, like packed coins.
+    private static var rowStep: CGFloat { step * 0.88 }
+
+    static func shown(count: Int) -> Int { min(max(count, 0), cap) }
+
+    static func columns(count: Int) -> Int {
+        let n = shown(count: count)
+        guard n > 0 else { return 0 }
+        return min(7, max(3, Int(ceil(sqrt(Double(n))))))
+    }
+
+    /// Centre of each shown circle, in content coordinates, in order.
+    static func centres(count: Int) -> [CGPoint] {
+        let n = shown(count: count)
+        let cols = columns(count: count)
+        guard n > 0, cols > 0 else { return [] }
+        return (0..<n).map { index in
+            let row = index / cols
+            let column = index % cols
+            let offset: CGFloat = row.isMultiple(of: 2) ? 0 : step / 2
+            return CGPoint(x: diameter / 2 + offset + CGFloat(column) * step,
+                           y: diameter / 2 + CGFloat(row) * rowStep)
+        }
+    }
+
+    static func contentSize(count: Int) -> CGSize {
+        let points = centres(count: count)
+        guard !points.isEmpty else { return .zero }
+        return CGSize(width: (points.map(\.x).max() ?? 0) + diameter / 2,
+                      height: (points.map(\.y).max() ?? 0) + diameter / 2)
+    }
+
+    /// A drag offset kept honest: content larger than the viewport stops
+    /// at its own edges, content smaller stays centred instead of
+    /// wandering off.
+    static func clampedOffset(_ proposed: CGSize, content: CGSize, viewport: CGSize) -> CGSize {
+        func axis(_ value: CGFloat, _ content: CGFloat, _ viewport: CGFloat) -> CGFloat {
+            guard content > viewport else { return (viewport - content) / 2 }
+            return min(0, max(viewport - content, value))
+        }
+        return CGSize(width: axis(proposed.width, content.width, viewport.width),
+                      height: axis(proposed.height, content.height, viewport.height))
+    }
+
+    /// Centred on the packing, clamped like any drag — the still
+    /// preview's only offset, and Explore's start and Reset.
+    static func centredOffset(content: CGSize, viewport: CGSize) -> CGSize {
+        clampedOffset(CGSize(width: (viewport.width - content.width) / 2,
+                             height: (viewport.height - content.height) / 2),
+                      content: content, viewport: viewport)
+    }
+}
+
+/// An identity's real media posts as circles. Inline this is a still,
+/// centred preview with no drag gesture of its own — it sits inside the
+/// identity page's main scroll view, so a vertical drag starting on it
+/// must scroll the page, exactly like a drag starting on the grid. The
+/// free drag lives only in the dedicated Explore presentation, where
+/// there is no page scroll to steal. A tap on a circle opens that post
+/// in both places. Strictly an optional third layout beside the grid
+/// and the list, which stay equal and complete — this canvas shows at
+/// most `CircleMediaCanvasLayout.cap` visual media posts and says so
+/// when it is holding fewer than the identity has loaded. Only posts
+/// the identity page already loaded (and was allowed to load) appear;
+/// nothing is fetched, invented or reordered here.
+struct ProfileCircleMediaCanvas: View {
+    let posts: [SocialPost]
+    var tint: Color
+    var onOpen: (SocialPost) -> Void
+
+    @State private var exploring = false
+    /// A post tapped inside Explore, opened once the cover has actually
+    /// dismissed so navigation never happens underneath it.
+    @State private var pendingPost: SocialPost?
+
+    private var mediaPosts: [SocialPost] { posts.filter(Self.hasVisualMedia) }
+
+    /// The same visual test the grid tile makes: a thumbnail or preview,
+    /// or an image-like original. Audio and files keep the grid and list.
+    private static func hasVisualMedia(_ post: SocialPost) -> Bool {
+        guard let media = post.primaryMedia else { return false }
+        if media.thumbnailURL != nil || media.previewURL != nil { return true }
+        let kind = media.kind.lowercased()
+        return kind.contains("image") || kind.contains("photo") || kind.contains("gif")
+    }
+
+    var body: some View {
+        let media = mediaPosts
+        if media.isEmpty {
+            ModulaEmptyState(
+                title: "No media to explore",
+                message: "Circles show this identity's photo and video posts. The grid and list show every post.",
+                symbol: "circles.hexagongrid"
+            )
+            .padding(.vertical, 8)
+            .accessibilityIdentifier("profile.circles.empty")
+        } else {
+            let shown = Array(media.prefix(CircleMediaCanvasLayout.cap))
+            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                preview(shown)
+                HStack(spacing: ModulaSpacing.sm) {
+                    Text(caption(total: media.count, exploring: false))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("Explore") { exploring = true }
+                        .font(.footnote.weight(.semibold))
+                        .frame(minHeight: ModulaLayout.minimumTouch)
+                        .accessibilityIdentifier("profile.circles.explore")
+                }
+            }
+            .accessibilityIdentifier("profile.circles")
+            .fullScreenCover(isPresented: $exploring, onDismiss: {
+                if let post = pendingPost {
+                    pendingPost = nil
+                    onOpen(post)
+                }
+            }) {
+                ProfileCircleMediaExplore(
+                    shown: shown,
+                    caption: caption(total: media.count, exploring: true),
+                    tint: tint
+                ) { post in
+                    pendingPost = post
+                    exploring = false
+                }
+            }
+        }
+    }
+
+    private func caption(total: Int, exploring: Bool) -> String {
+        let shown = CircleMediaCanvasLayout.shown(count: total)
+        let action = exploring
+            ? "Drag to explore, tap a circle to open."
+            : "Tap a circle to open, or Explore to drag around the canvas."
+        if shown < total {
+            return "\(action) Showing the first \(shown) of \(total) media posts loaded — the grid shows them all."
+        }
+        return action
+    }
+
+    /// The inline preview: centred by arithmetic on every render, with
+    /// no stored offset to go stale and deliberately no gesture — the
+    /// page's own scroll owns every drag that starts here, and the
+    /// circles themselves are plain buttons like grid tiles.
+    private func preview(_ shown: [SocialPost]) -> some View {
+        GeometryReader { geo in
+            let content = CircleMediaCanvasLayout.contentSize(count: shown.count)
+            CircleMediaCircles(
+                shown: shown, tint: tint,
+                offset: CircleMediaCanvasLayout.centredOffset(content: content, viewport: geo.size),
+                onOpen: onOpen
+            )
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
+        }
+        .frame(height: 400)
+        .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+    }
+}
+
+/// The circles themselves, shared by the still preview and Explore so
+/// the two can never pack or label a post differently.
+private struct CircleMediaCircles: View {
+    let shown: [SocialPost]
+    var tint: Color
+    var offset: CGSize
+    var onOpen: (SocialPost) -> Void
+
+    var body: some View {
+        let centres = CircleMediaCanvasLayout.centres(count: shown.count)
+        ZStack(alignment: .topLeading) {
+            Color.primary.opacity(0.04)
+            ForEach(Array(shown.enumerated()), id: \.element.id) { index, post in
+                let centre = centres[index]
+                Button {
+                    onOpen(post)
+                } label: {
+                    ProfilePostTile(post: post, tint: tint)
+                        .frame(width: CircleMediaCanvasLayout.diameter,
+                               height: CircleMediaCanvasLayout.diameter)
+                        .clipShape(Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(ModulaPressStyle(scale: 0.95))
+                .position(x: centre.x + offset.width, y: centre.y + offset.height)
+                .accessibilityIdentifier("profile.circles.\(post.id)")
+            }
+        }
+    }
+}
+
+/// The dedicated canvas: full screen, no scroll view around it, so the
+/// drag can own the surface without taking anything from the page.
+/// Done and Reset view keep the drag from being the only way to
+/// understand or leave the surface.
+private struct ProfileCircleMediaExplore: View {
+    let shown: [SocialPost]
+    let caption: String
+    var tint: Color
+    var onOpen: (SocialPost) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var offset: CGSize = .zero
+    @State private var dragStart: CGSize?
+    @State private var placed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            HStack(spacing: ModulaSpacing.sm) {
+                Text("Circles")
+                    .font(.headline)
+                Spacer(minLength: 0)
+                Button("Reset view") { placed = false }
+                    .font(.footnote.weight(.semibold))
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                    .disabled(shown.isEmpty)
+                    .accessibilityIdentifier("profile.circles.reset")
+                Button("Done") { dismiss() }
+                    .font(.footnote.weight(.semibold))
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                    .accessibilityIdentifier("profile.circles.done")
+            }
+            if shown.isEmpty {
+                ModulaEmptyState(
+                    title: "No media to explore",
+                    message: "Circles show this identity's photo and video posts. The grid and list show every post.",
+                    symbol: "circles.hexagongrid"
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("profile.circles.explore.empty")
+            } else {
+                canvas
+                Text(caption)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(ModulaLayout.contentInset)
+        .accessibilityIdentifier("profile.circles.explore.canvas")
+    }
+
+    private var canvas: some View {
+        GeometryReader { geo in
+            let content = CircleMediaCanvasLayout.contentSize(count: shown.count)
+            CircleMediaCircles(shown: shown, tint: tint, offset: offset, onOpen: onOpen)
+                .frame(width: geo.size.width, height: geo.size.height)
+                .clipped()
+                // A real drag (past a tap's wobble) pans; a tap still
+                // opens. High priority is safe here and only here: this
+                // presentation has no scroll view to hand the drag to.
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 12)
+                        .onChanged { value in
+                            if dragStart == nil { dragStart = offset }
+                            let start = dragStart ?? .zero
+                            offset = CircleMediaCanvasLayout.clampedOffset(
+                                CGSize(width: start.width + value.translation.width,
+                                       height: start.height + value.translation.height),
+                                content: content, viewport: geo.size)
+                        }
+                        .onEnded { _ in dragStart = nil }
+                )
+                .onAppear { place(content: content, viewport: geo.size) }
+                .onChange(of: placed) { _, isPlaced in
+                    if !isPlaced { place(content: content, viewport: geo.size) }
+                }
+                .onChange(of: geo.size) { _, size in
+                    offset = CircleMediaCanvasLayout.clampedOffset(offset, content: content, viewport: size)
+                }
+                // The media can shrink, grow or be replaced under a
+                // dragged offset (a refresh while Explore is open):
+                // reclamp against the new packing at once, so a stale
+                // offset can never leave an empty or unreachable canvas.
+                .onChange(of: shown.map(\.id)) { _, ids in
+                    dragStart = nil
+                    offset = CircleMediaCanvasLayout.clampedOffset(
+                        offset,
+                        content: CircleMediaCanvasLayout.contentSize(count: ids.count),
+                        viewport: geo.size)
+                }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+    }
+
+    /// Start (and Reset) centred on the packing, clamped like any drag.
+    private func place(content: CGSize, viewport: CGSize) {
+        let target = CircleMediaCanvasLayout.centredOffset(content: content, viewport: viewport)
+        withAnimation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .snappy) { offset = target }
+        placed = true
     }
 }

@@ -70,6 +70,67 @@ struct CreationCapabilities: Sendable, Equatable {
         return value
     }()
 
+    /// The one draft-media capacity, shared by the store, the picker
+    /// and `CreationValidator` so they can never disagree. Carousel
+    /// off means one item; a stated `maxMediaCount` caps the draft at
+    /// that many; carousel on with no stated count is genuinely
+    /// uncapped (`nil`) -- no server limit is invented here. A stated
+    /// count of zero or less is normalised to zero, never a negative
+    /// limit and never quietly turned into an allowance: attachments
+    /// are unavailable for that draft, and the store, picker,
+    /// validator and messages all say that rather than naming a
+    /// nonsensical count. A picker may still bound one pick for its
+    /// own UI, but that is a batch size, never a draft limit, and
+    /// repeated picks stay open.
+    var mediaLimit: Int? {
+        let stated = maxMediaCount.map { max(0, $0) }
+        guard carouselPost else { return min(1, stated ?? 1) }
+        return stated
+    }
+
+    /// Slots left in a draft already holding `existingCount` items,
+    /// or `nil` when the draft is uncapped. Never negative: a draft
+    /// restored over the limit has no slots, and nothing is removed
+    /// behind the person's back to make room.
+    func remainingMediaSlots(existingCount: Int) -> Int? {
+        mediaLimit.map { max(0, $0 - max(0, existingCount)) }
+    }
+
+    /// Why a draft can take nothing more, when it cannot: `nil`
+    /// while a slot is left or the draft is uncapped. One copy for
+    /// the media stage, the dock hints and the refusal banner, so
+    /// they can never disagree -- and it is true over the limit as
+    /// well as at it. A restored draft with 11 items at limit 10 is
+    /// not told to "remove one to add another": removing one only
+    /// brings it within the limit, and the copy says how many a free slot
+    /// really takes.
+    func mediaCapacityNotice(existingCount: Int) -> CreationMediaCapacityNotice? {
+        guard let limit = mediaLimit else { return nil }
+        let existing = max(0, existingCount)
+        guard existing >= limit else { return nil }
+        if limit == 0 {
+            return CreationMediaCapacityNotice(
+                title: "Attachments aren't available.",
+                detail: existing == 0
+                    ? "This draft can't hold attachments."
+                    : "This draft can't hold attachments. Remove its \(existing) \(existing == 1 ? "item" : "items") before posting.")
+        }
+        let held = "up to \(limit) \(limit == 1 ? "item" : "items")"
+        guard existing > limit else {
+            return CreationMediaCapacityNotice(
+                title: "This draft is full.",
+                detail: "It can hold \(held). Remove one to add another.")
+        }
+        // Over the limit, so at least two items and an excess of at
+        // least one: a free slot takes one removal past the limit.
+        let excess = existing - limit
+        return CreationMediaCapacityNotice(
+            title: "This draft is over the limit.",
+            detail: "It has \(existing) items, but it can hold \(held). "
+                + "Remove \(excess) \(excess == 1 ? "item" : "items") to bring it within the limit, "
+                + "or \(excess + 1) items to add another.")
+    }
+
     func canPublish(_ kind: CreationKind) -> Bool {
         switch kind {
         case .post: textPost
@@ -114,6 +175,16 @@ struct CreationCapabilities: Sendable, Equatable {
             .reel: "Post reels from Reels → Create: a public video post, which GET /v1/reels lists once processed."
         ]
     }
+}
+
+/// The full-draft notice as a heading and its detail, so the media
+/// stage can show both and a banner or accessibility hint can say
+/// the same thing in one sentence.
+struct CreationMediaCapacityNotice: Equatable, Sendable {
+    let title: String
+    let detail: String
+
+    var message: String { title + " " + detail }
 }
 
 enum CreationTool: String, CaseIterable, Identifiable, Sendable, Hashable {
@@ -189,5 +260,59 @@ struct ComposerCapabilities: Sendable, Equatable {
             editWindowSeconds: edits?["windowSeconds"]?.number ?? 3_600,
             editMaxCount: edits?["maxEdits"]?.int ?? 5
         )
+    }
+}
+
+/// What one attach action actually did, whole. Every store attach
+/// path counts into this instead of overwriting one error per item,
+/// so a mixed pick is reported once, with exact numbers: what was
+/// added, what the draft had no room for, what was unsupported and
+/// what simply failed. Nothing is skipped silently.
+struct CreationAttachOutcome: Equatable, Sendable {
+    var added = 0
+    var skippedForCapacity = 0
+    var unsupported = 0
+    var failed = 0
+    /// The draft limit the capacity refusals were made against, so
+    /// the message names the real number. `nil` only when uncapped,
+    /// in which case there are no capacity refusals to explain.
+    var limit: Int?
+
+    var total: Int { added + skippedForCapacity + unsupported + failed }
+
+    mutating func merge(_ other: CreationAttachOutcome) {
+        added += other.added
+        skippedForCapacity += other.skippedForCapacity
+        unsupported += other.unsupported
+        failed += other.failed
+        if limit == nil { limit = other.limit }
+    }
+
+    /// `nil` when everything picked was added; otherwise one honest
+    /// sentence per thing that happened, counts included.
+    var message: String? {
+        guard skippedForCapacity + unsupported + failed > 0 else { return nil }
+        var parts: [String] = []
+        if added > 0 { parts.append("Added \(added) of \(total).") }
+        if skippedForCapacity > 0 {
+            let items = skippedForCapacity == 1 ? "1 item wasn't" : "\(skippedForCapacity) items weren't"
+            if let limit, limit > 0 {
+                parts.append("\(items) added because this draft can hold up to \(limit) \(limit == 1 ? "item" : "items").")
+            } else if limit != nil {
+                parts.append("\(items) added because attachments aren't available for this draft.")
+            } else {
+                parts.append("\(items) added because this draft is full.")
+            }
+        }
+        if unsupported > 0 {
+            parts.append(unsupported == 1
+                ? "1 item had an unsupported type or size."
+                : "\(unsupported) items had an unsupported type or size.")
+        }
+        if failed > 0 {
+            parts.append(failed == 1 ? "1 item couldn't be added." : "\(failed) items couldn't be added.")
+        }
+        parts.append("Your draft is safe.")
+        return parts.joined(separator: " ")
     }
 }

@@ -128,3 +128,129 @@ struct ModulaTapRippleModifier: ViewModifier {
         }
     }
 }
+
+// MARK: - Scroll edge warp (find 434)
+
+/// Pure caps and gates for the edge warp, unit-tested. The audit found
+/// edge blur (ModulaEdgeBlur, the panel fades, the tab rail mask) and a
+/// pull-to-refresh warp, but nothing that lets a card be felt pulling
+/// through a rail's edge. This is that cue and no more: a narrow band,
+/// a few points of pull, no colour split and no blur, so a caption
+/// crossing the band stays legible.
+enum ModulaScrollEdgeWarpMetrics {
+    /// The band the warp lives in, from each edge. The shader also caps
+    /// it at a quarter of the rail, so a narrow rail never warps whole.
+    static let band: CGFloat = 28
+    /// Most a sample point may move inwards, at the edge itself.
+    static let pull: CGFloat = 5
+    /// Most the vertical pinch may move a sample point.
+    static let pinch: CGFloat = 3
+    /// The solid fade that replaces the warp under Reduce Transparency.
+    static let solidFadeWidth: CGFloat = 18
+
+    enum Treatment: Equatable { case plain, solidFade, warp }
+
+    /// Reduce Motion is plain scroll, full stop. Reduce Transparency
+    /// gets a solid edge fade rather than a distorted translucent one.
+    /// Otherwise the one effects budget decides: Settings, Effects, Off
+    /// removes it (the warp is optional, and that is the switch people
+    /// already have), and Low Power pauses it with every other effect.
+    static func treatment(reduceMotion: Bool, reduceTransparency: Bool,
+                          budget: ModulaEffectsBudget) -> Treatment {
+        if reduceMotion { return .plain }
+        if reduceTransparency { return .solidFade }
+        return budget.animated ? .warp : .plain
+    }
+
+    /// Which edges still hide content, from the scroll geometry alone.
+    /// An edge with nothing beyond it is never warped or faded, so the
+    /// first card at rest is drawn exactly as it was.
+    static func hidden(contentOffsetX: CGFloat, containerWidth: CGFloat,
+                       contentWidth: CGFloat, insetLeading: CGFloat,
+                       insetTrailing: CGFloat) -> ModulaRailFade {
+        let start = -insetLeading
+        let end = contentWidth + insetTrailing - containerWidth
+        guard end > start + 1 else { return ModulaRailFade() }
+        return ModulaRailFade(leading: contentOffsetX > start + 1,
+                              trailing: contentOffsetX < end - 1)
+    }
+}
+
+private struct ModulaScrollEdgeWarpModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @Environment(\.colorSchemeContrast) private var systemContrast
+    @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
+    @AppStorage(ModulaEffectsIntensity.storageKey) private var intensityRaw = ModulaEffectsIntensity.fallback.rawValue
+    @ModulaLivePalette private var palette
+    @Environment(\.layoutDirection) private var layoutDirection
+    @State private var hidden = ModulaRailFade()
+
+    func body(content: Content) -> some View {
+        let reduced = ModulaEffectGate.reduceMotion(systemReduceMotion)
+        let opaque = ModulaGlassAccessibility.resolve(
+            systemReduceTransparency: systemReduceTransparency,
+            systemContrast: systemContrast, inApp: inAppContrastTransparency).opaque
+        let treatment = ModulaScrollEdgeWarpMetrics.treatment(
+            reduceMotion: reduced, reduceTransparency: opaque,
+            budget: ModulaEffectsBudget.resolve(intensity: .stored(intensityRaw),
+                                                reduceMotion: reduced,
+                                                lowPower: ModulaPowerMonitor.shared.lowPower))
+        content
+            // Booleans only: the state changes when an edge starts or
+            // stops hiding content, never per scroll frame.
+            .onScrollGeometryChange(for: ModulaRailFade.self) { geometry in
+                ModulaScrollEdgeWarpMetrics.hidden(
+                    contentOffsetX: geometry.contentOffset.x,
+                    containerWidth: geometry.containerSize.width,
+                    contentWidth: geometry.contentSize.width,
+                    insetLeading: geometry.contentInsets.leading,
+                    insetTrailing: geometry.contentInsets.trailing)
+            } action: { _, value in
+                if value != hidden { hidden = value }
+            }
+            .distortionEffect(
+                ShaderLibrary.modulaScrollEdgeWarp(
+                    .boundingRect,
+                    .float(Float(ModulaScrollEdgeWarpMetrics.band)),
+                    .float(Float(ModulaScrollEdgeWarpMetrics.pull)),
+                    .float(Float(ModulaScrollEdgeWarpMetrics.pinch)),
+                    // The shader thinks in physical edges; the scroll
+                    // geometry in leading and trailing.
+                    .float((layoutDirection == .rightToLeft ? hidden.trailing : hidden.leading) ? 1 : 0),
+                    .float((layoutDirection == .rightToLeft ? hidden.leading : hidden.trailing) ? 1 : 0)),
+                maxSampleOffset: CGSize(width: ModulaScrollEdgeWarpMetrics.pull,
+                                        height: ModulaScrollEdgeWarpMetrics.pinch),
+                isEnabled: treatment == .warp && (hidden.leading || hidden.trailing))
+            .overlay(alignment: .leading) {
+                if treatment == .solidFade, hidden.leading {
+                    solidFade(from: .leading, to: .trailing)
+                }
+            }
+            .overlay(alignment: .trailing) {
+                if treatment == .solidFade, hidden.trailing {
+                    solidFade(from: .trailing, to: .leading)
+                }
+            }
+    }
+
+    private func solidFade(from: UnitPoint, to: UnitPoint) -> some View {
+        LinearGradient(colors: [palette.canvas, palette.canvas.opacity(0)],
+                       startPoint: from, endPoint: to)
+            .frame(width: ModulaScrollEdgeWarpMetrics.solidFadeWidth)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// Find 434 on one horizontal media rail: a subtle capped warp in a
+    /// narrow band at each edge that still hides cards, a solid fade
+    /// under Reduce Transparency, plain scroll under Reduce Motion,
+    /// Effects Off or Low Power. Visual only -- hit testing, paging and
+    /// VoiceOver keep the cards discrete, so callers still label each
+    /// card with its position. Media rails only; never a text feed.
+    func modulaScrollEdgeWarp() -> some View {
+        modifier(ModulaScrollEdgeWarpModifier())
+    }
+}

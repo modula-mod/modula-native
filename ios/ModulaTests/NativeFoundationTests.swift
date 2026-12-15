@@ -624,3 +624,115 @@ final class AppearanceCustomisationTests: XCTestCase {
         XCTAssertGreaterThan(AppearanceStore.contrastRatio("#FFFFFF", "#2A251D") ?? 0, 14)
     }
 }
+
+// MARK: - Toast Undo, reachable and held (council session 2)
+//
+// The presenters themselves need a phone and VoiceOver; what is pinned
+// here is every decision underneath them -- which toasts are timed, which
+// are held, and what a held toast does to the ones behind it.
+
+@MainActor
+final class ModulaToastAccessibilityTests: XCTestCase {
+    private func toast(_ message: String, action: Bool = false) -> ModulaToast {
+        let undo: (@MainActor () -> Void)?; if action { undo = {} } else { undo = nil }
+        return ModulaToast(message: message, symbol: "eye.slash", tone: .info,
+                           actionTitle: action ? "Undo" : nil, action: undo)
+    }
+
+    func testActionToastIsHeldUntimedWhileAssistiveTechRuns() {
+        XCTAssertNil(ModulaToastPolicy.autoDismissDelay(
+            hasReachableAction: true, voiceOverRunning: true, switchControlRunning: false))
+        XCTAssertNil(ModulaToastPolicy.autoDismissDelay(
+            hasReachableAction: true, voiceOverRunning: false, switchControlRunning: true))
+        XCTAssertNil(ModulaToastPolicy.autoDismissDelay(
+            hasReachableAction: true, voiceOverRunning: true, switchControlRunning: true))
+    }
+
+    func testTimersAreUnchangedOtherwise() {
+        // Sighted timings, and plain confirmations under assistive tech:
+        // their announcement already carried them, so they still leave.
+        XCTAssertEqual(ModulaToastPolicy.autoDismissDelay(
+            hasReachableAction: true, voiceOverRunning: false, switchControlRunning: false), 4.0)
+        XCTAssertEqual(ModulaToastPolicy.autoDismissDelay(
+            hasReachableAction: false, voiceOverRunning: false, switchControlRunning: false), 2.0)
+        XCTAssertEqual(ModulaToastPolicy.autoDismissDelay(
+            hasReachableAction: false, voiceOverRunning: true, switchControlRunning: false), 2.0)
+        XCTAssertEqual(ModulaToastPolicy.autoDismissDelay(
+            hasReachableAction: false, voiceOverRunning: false, switchControlRunning: true), 2.0)
+    }
+
+    func testOnlyARenderedButtonCountsAsAnAction() {
+        // A closure no presenter can draw must never hold a toast.
+        XCTAssertTrue(toast("Post hidden", action: true).hasReachableAction)
+        XCTAssertFalse(toast("Post hidden").hasReachableAction)
+        XCTAssertFalse(ModulaToast(message: "Post hidden", symbol: "eye.slash", tone: .info,
+                                   actionTitle: nil, action: {}).hasReachableAction)
+        XCTAssertFalse(ModulaToast(message: "Post hidden", symbol: "eye.slash", tone: .info,
+                                   actionTitle: "  ", action: {}).hasReachableAction)
+        XCTAssertFalse(ModulaToast(message: "Post hidden", symbol: "eye.slash", tone: .info,
+                                   actionTitle: "Undo", action: nil).hasReachableAction)
+    }
+
+    func testHeldActionToastsNeverCoalesceIntoOneAnother() {
+        let hidden = toast("Post hidden", action: true)
+        let hiddenAgain = toast("Post hidden", action: true)
+        // The old coalesce replaced the Undo closure: the first recovery
+        // would have been lost without a word.
+        XCTAssertFalse(ModulaToastPolicy.shouldCoalesce(
+            current: hidden, incoming: hiddenAgain, assistiveTechRunning: true))
+        // Nor may an action be buried in a plain confirmation, or a plain
+        // confirmation absorbed into a held Undo.
+        XCTAssertFalse(ModulaToastPolicy.shouldCoalesce(
+            current: toast("Post hidden"), incoming: hidden, assistiveTechRunning: true))
+        XCTAssertFalse(ModulaToastPolicy.shouldCoalesce(
+            current: hidden, incoming: toast("Post hidden"), assistiveTechRunning: true))
+        // Plain repeats still coalesce, and sighted behaviour is untouched.
+        XCTAssertTrue(ModulaToastPolicy.shouldCoalesce(
+            current: toast("Saved"), incoming: toast("Saved"), assistiveTechRunning: true))
+        XCTAssertTrue(ModulaToastPolicy.shouldCoalesce(
+            current: hidden, incoming: hiddenAgain, assistiveTechRunning: false))
+        XCTAssertFalse(ModulaToastPolicy.shouldCoalesce(
+            current: hidden, incoming: toast("Chat archived", action: true), assistiveTechRunning: true))
+    }
+
+    func testHeldToastSwallowsNoActionBehindIt() {
+        // Five recoveries behind a held toast, three of them worded the
+        // same: every one waits its turn, in order, duplicates included.
+        var queue: [ModulaToast] = []
+        let waiting = [toast("Post hidden", action: true),
+                       toast("Chat archived", action: true),
+                       toast("Post hidden", action: true),
+                       toast("Removed from Saved", action: true),
+                       toast("Post hidden", action: true)]
+        for next in waiting {
+            queue = ModulaToastPolicy.enqueue(next, into: queue, assistiveTechRunning: true)
+        }
+        XCTAssertEqual(queue.map(\.id), waiting.map(\.id))
+    }
+
+    func testPlainConfirmationsStayBoundedAndNeverEvictAnAction() {
+        let undo = toast("Post hidden", action: true)
+        var queue = [undo]
+        for message in ["One", "Two", "Three", "Four", "Five"] {
+            queue = ModulaToastPolicy.enqueue(toast(message), into: queue, assistiveTechRunning: true)
+        }
+        // At most three plain confirmations, oldest first out; the Undo
+        // they arrived behind is still first in line.
+        XCTAssertEqual(queue.map(\.message), ["Post hidden", "Three", "Four", "Five"])
+        // A repeat of one already waiting adds nothing.
+        queue = ModulaToastPolicy.enqueue(toast("Five"), into: queue, assistiveTechRunning: true)
+        XCTAssertEqual(queue.map(\.message), ["Post hidden", "Three", "Four", "Five"])
+    }
+
+    func testSightedQueueIsExactlyWhatItWas() {
+        var queue: [ModulaToast] = []
+        for message in ["One", "Two", "Three", "Four"] {
+            queue = ModulaToastPolicy.enqueue(toast(message, action: true), into: queue,
+                                              assistiveTechRunning: false)
+        }
+        XCTAssertEqual(queue.map(\.message), ["Two", "Three", "Four"])
+        queue = ModulaToastPolicy.enqueue(toast("Four", action: true), into: queue,
+                                          assistiveTechRunning: false)
+        XCTAssertEqual(queue.map(\.message), ["Two", "Three", "Four"])
+    }
+}

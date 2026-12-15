@@ -286,13 +286,20 @@ enum MessageFocusLayout {
     /// Height of the grouped card: one header + one button row per group,
     /// hairlines between groups, and the More row underneath when present.
     /// The More submenu is plain rows — use `submenuHeight(childCount:)`.
-    static func groupedMenuHeight(groupCount: Int, hasMore: Bool) -> CGFloat {
-        guard groupCount > 0 || hasMore else { return 0 }
+    static func groupedMenuHeight(groupCount: Int, hasMore: Bool, hasInfo: Bool = false) -> CGFloat {
+        guard groupCount > 0 || hasMore || hasInfo else { return 0 }
         let groups = CGFloat(groupCount) * (groupHeaderHeight + groupRowHeight)
-        let dividers = CGFloat(max(0, groupCount - 1)) + (hasMore && groupCount > 0 ? 1 : 0)
+        var dividers = CGFloat(max(0, groupCount - 1)) + (hasMore && groupCount > 0 ? 1 : 0)
+        if hasInfo && (groupCount > 0 || hasMore) { dividers += 1 }
         let more = hasMore ? rowHeight : 0
-        return groups + dividers + more + menuVerticalPadding
+        let info = hasInfo ? rowHeight : 0
+        return groups + dividers + more + info + menuVerticalPadding
     }
+
+    /// Find 413: the info expansion inside the same tray. Fixed so the
+    /// clamp in `resolve` can keep it on screen; the rows scroll inside
+    /// it at accessibility sizes instead of growing past the screen.
+    static let infoPanelHeight: CGFloat = 304
 
     /// Height of the More submenu: Back row + one plain row per child,
     /// plus one divider after Back and one between each pair of children
@@ -321,6 +328,101 @@ enum MessageFocusLayout {
     }
 }
 
+/// Find 413: what the tray's info expansion may truthfully say about one
+/// message. Pure so the honesty rules are unit-tested.
+///
+/// Encryption is per message, never per chat label: only an `e2ee-`
+/// envelope id proves this message travelled as ciphertext. A plain
+/// message in a chat treated as encrypted is named as plain, a local
+/// bubble has not been sent at all, and everything else is plainly not
+/// end-to-end encrypted. Receipts keep find 168's bargain: read is
+/// shown only when the server offers receipts and this person has them
+/// shown, and the tray never names who read it or when — no seen-by
+/// pressure in a menu opened to react.
+enum MessageTrayInfo {
+    struct Row: Equatable, Identifiable, Sendable {
+        let id: String
+        let title: String
+        let value: String
+        let symbol: String
+    }
+
+    static func rows(message: Message, treatedAsEncrypted: Bool,
+                     receiptsAvailable: Bool, receiptsShown: Bool) -> [Row] {
+        var rows: [Row] = []
+        let sender = message.isOwn ? "You" : message.sender.displayName
+        let handle = message.sender.handle.trimmingCharacters(in: .whitespaces)
+        rows.append(Row(id: "sender", title: "From",
+                        value: !message.isOwn && !handle.isEmpty ? "\(sender) (@\(handle))" : sender,
+                        symbol: "person.crop.circle"))
+        rows.append(Row(id: "sent", title: message.id.hasPrefix("local-") ? "Written" : "Sent",
+                        value: message.sentAt.formatted(date: .abbreviated, time: .shortened),
+                        symbol: "clock"))
+        if let editedAt = message.editedAt {
+            rows.append(Row(id: "edited", title: "Edited",
+                            value: editedAt.formatted(date: .abbreviated, time: .shortened),
+                            symbol: "pencil"))
+        }
+        rows.append(encryptionRow(message: message, treatedAsEncrypted: treatedAsEncrypted))
+        if message.isOwn, let delivery = deliveryRow(message: message, receiptsAvailable: receiptsAvailable,
+                                                     receiptsShown: receiptsShown) {
+            rows.append(delivery)
+        }
+        if let expiresAt = message.expiresAt {
+            rows.append(Row(id: "expires", title: "Disappears",
+                            value: expiresAt.formatted(date: .abbreviated, time: .shortened),
+                            symbol: "timer"))
+        }
+        if message.isForwarded {
+            rows.append(Row(id: "forwarded", title: "Forwarded",
+                            value: message.forwardedName ?? "Original sender hidden",
+                            symbol: "arrowshape.turn.up.right"))
+        }
+        return rows
+    }
+
+    static func encryptionRow(message: Message, treatedAsEncrypted: Bool) -> Row {
+        if message.id.hasPrefix("local-") {
+            return Row(id: "encryption", title: "Encryption",
+                       value: "Not sent yet, so nothing has travelled anywhere.", symbol: "clock")
+        }
+        if message.id.hasPrefix("e2ee-") {
+            return Row(id: "encryption", title: "Encryption",
+                       value: "Encrypted envelope. Modula relayed ciphertext, not readable text.",
+                       symbol: "lock.fill")
+        }
+        if treatedAsEncrypted {
+            return Row(id: "encryption", title: "Encryption",
+                       value: "Not encrypted. This arrived as a plain message in an encrypted chat.",
+                       symbol: "lock.open")
+        }
+        return Row(id: "encryption", title: "Encryption",
+                   value: "Not end-to-end encrypted.", symbol: "lock.open")
+    }
+
+    static func deliveryRow(message: Message, receiptsAvailable: Bool, receiptsShown: Bool) -> Row? {
+        let value: String
+        switch message.delivery {
+        case .sending: value = "Sending"
+        case .failed: value = "Not sent"
+        case .sent: value = "Sent"
+        case .delivered: value = "Delivered"
+        case .read:
+            // Read implies delivered; with receipts off or unavailable
+            // the tray stops at delivered and says why, never who/when.
+            if receiptsAvailable && receiptsShown {
+                value = "Read"
+            } else if receiptsAvailable {
+                value = "Delivered. Read receipts are not shown."
+            } else {
+                value = "Delivered"
+            }
+        case .unknown: return nil
+        }
+        return Row(id: "delivery", title: "Delivery", value: value, symbol: "checkmark.message")
+    }
+}
+
 struct MessageFocusOverlay: View {
     let request: MessageFocusRequest
     var currentReaction: String?
@@ -335,6 +437,7 @@ struct MessageFocusOverlay: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var shown = false
     @State private var showingMore = false
+    @State private var showingInfo = false
 
     var body: some View {
         GeometryReader { proxy in
@@ -342,9 +445,11 @@ struct MessageFocusOverlay: View {
             // The More submenu is plain rows (Back + children); the grouped
             // card measures from its groups + the More row underneath.
             // (A ternary: ViewBuilder treats an if/else statement as views.)
-            let menuHeight: CGFloat = showingMore
-                ? MessageFocusLayout.submenuHeight(childCount: visibleMenuActions.count)
-                : MessageFocusLayout.groupedMenuHeight(groupCount: focusGroups.count, hasMore: hasMoreRow)
+            let menuHeight: CGFloat = showingInfo
+                ? MessageFocusLayout.infoPanelHeight
+                : showingMore
+                    ? MessageFocusLayout.submenuHeight(childCount: visibleMenuActions.count)
+                    : MessageFocusLayout.groupedMenuHeight(groupCount: focusGroups.count, hasMore: hasMoreRow, hasInfo: true)
             let layout = MessageFocusLayout.resolve(
                 bubble: request.frame,
                 menuHeight: menuHeight,
@@ -365,7 +470,7 @@ struct MessageFocusOverlay: View {
                         .scaleEffect(shown && !reduceMotion ? 1.03 : 1, anchor: request.message.isOwn ? .trailing : .leading)
                         .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
                         .allowsHitTesting(false)
-                    if !request.actions.isEmpty { actionMenu.scaleEffect(shown ? 1 : 0.6, anchor: request.message.isOwn ? .topTrailing : .topLeading) }
+                    actionMenu.scaleEffect(shown ? 1 : 0.6, anchor: request.message.isOwn ? .topTrailing : .topLeading)
                 }
                 .frame(width: request.frame.width, alignment: request.message.isOwn ? .trailing : .leading)
                 .offset(x: origin.x, y: origin.y - (request.canReact ? MessageFocusLayout.barHeight + MessageFocusLayout.gap : 0))
@@ -437,7 +542,9 @@ struct MessageFocusOverlay: View {
 
     private var actionMenu: some View {
         VStack(spacing: 0) {
-            if showingMore {
+            if showingInfo {
+                infoPanel
+            } else if showingMore {
                 Button {
                     showingMore = false
                 } label: {
@@ -466,12 +573,89 @@ struct MessageFocusOverlay: View {
                     if index < focusGroups.count - 1 || hasMoreRow { Divider().padding(.leading, 16) }
                 }
                 if let more = moreAction { menuRowButton(more) }
+                if !focusGroups.isEmpty || hasMoreRow { Divider().padding(.leading, 16) }
+                Button {
+                    showingInfo = true
+                } label: {
+                    HStack {
+                        Text("Info")
+                        Spacer(minLength: 16)
+                        Image(systemName: "info.circle")
+                    }
+                    .font(.body)
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, ModulaSpacing.md)
+                    .frame(minHeight: 44)
+                    .frame(height: MessageFocusLayout.rowHeight)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Message info")
+                .accessibilityIdentifier("messages.focus.action.info")
             }
         }
         .padding(.vertical, 4)
-        .frame(width: 240)
+        .frame(width: showingInfo ? 280 : 240)
         .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
         .accessibilityIdentifier("messages.focus.menu")
+    }
+
+    /// Find 413: info expands inside the same tray — back returns to
+    /// react/act, nothing opens a second menu or sheet.
+    private var infoPanel: some View {
+        VStack(spacing: 0) {
+            Button {
+                showingInfo = false
+            } label: {
+                HStack {
+                    Image(systemName: "chevron.left")
+                    Text("Back")
+                    Spacer(minLength: 16)
+                }
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Color.primary)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Back to message actions")
+            .accessibilityIdentifier("messages.focus.info.back")
+            Divider().padding(.leading, 16)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(MessageTrayInfo.rows(
+                        message: request.message,
+                        treatedAsEncrypted: app.messaging.isTreatedAsEncrypted(request.message.conversationID),
+                        receiptsAvailable: app.messaging.capabilities.readReceipts,
+                        receiptsShown: ModulaPreferences.chatShowReadReceipts)) { row in
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: row.symbol)
+                                .font(.body)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 22)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(row.title)
+                                    .font(.caption2.weight(.semibold))
+                                    .textCase(.uppercase)
+                                    .foregroundStyle(.secondary)
+                                Text(row.value)
+                                    .font(.subheadline)
+                                    .foregroundStyle(Color.primary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("messages.focus.info.\(row.id)")
+                    }
+                }
+                .padding(16)
+            }
+        }
+        .frame(height: MessageFocusLayout.infoPanelHeight - MessageFocusLayout.menuVerticalPadding)
+        .accessibilityIdentifier("messages.focus.info")
     }
 
     /// One control group: a small caption and a row of icon buttons, each a

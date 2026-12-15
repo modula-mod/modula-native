@@ -712,7 +712,7 @@ struct ModuleDetailV2View: View {
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 12) {
-                        ForEach(art.screenshots) { shot in
+                        ForEach(Array(art.screenshots.enumerated()), id: \.element.id) { index, shot in
                             Button { zoomedShot = shot } label: {
                                 VStack(alignment: .leading, spacing: 8) {
                                     ModuleArtImage(source: shot.source) {
@@ -736,6 +736,9 @@ struct ModuleDetailV2View: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(shot.alt)
+                            // Find 434: the warp is visual only, so the
+                            // cards stay discrete and each says where it is.
+                            .accessibilityValue("\(index + 1) of \(art.screenshots.count)")
                             .accessibilityHint("Shows the screenshot larger")
                         }
                     }
@@ -743,6 +746,10 @@ struct ModuleDetailV2View: View {
                 }
                 .modulaHorizontalRail()
                 .scrollTargetBehavior(.viewAligned)
+                // Find 434: a media rail, so the capped edge cue belongs
+                // here; plain under Reduce Motion, Effects Off or Low
+                // Power, a solid fade under Reduce Transparency.
+                .modulaScrollEdgeWarp()
                 .accessibilityIdentifier("module.screenshots")
             }
         }

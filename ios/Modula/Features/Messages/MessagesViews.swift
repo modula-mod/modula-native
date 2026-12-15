@@ -67,7 +67,7 @@ struct MessagesRootView: View {
                 } detail: {
                     switch route {
                     case .conversation(let id):
-                        ConversationView(conversationID: id)
+                        ConversationRouteView(conversationID: id)
                             .modulaZoomDestination(id: "conversation.\(id)", namespace: routeTransitions, reduceMotion: reduceMotion)
                     default:
                         ContentUnavailableView(
@@ -97,7 +97,7 @@ struct MessagesRootView: View {
                 case .conversation(let id):
                     // Plain push (t217u #10): the zoom morph snapshotted the whole thread, which read
                     // as a coloured flash plus a lag on open. A standard push starts drawing at once.
-                    ConversationView(conversationID: id)
+                    ConversationRouteView(conversationID: id)
                 }
             }
             }
@@ -123,6 +123,56 @@ struct MessagesRootView: View {
     private var hidesSystemBackButton: Bool {
         if case .conversation = route { return true }
         return false
+    }
+}
+
+/// Find 455: the one door into a thread. The folder already asked for
+/// Face ID, but a push tap, a deep link or a restored route went
+/// straight to `ConversationView` — the lock held only where it was
+/// drawn. Now every conversation route asks, and the locked screen
+/// names nobody: no title, no avatar, no preview.
+struct ConversationRouteView: View {
+    let conversationID: ConversationID
+    @Environment(AppEnvironment.self) private var app
+    @State private var notice: String?
+
+    var body: some View {
+        if LockedChatPolicy.mayOpen(
+            hidden: app.messaging.isHidden(conversationID),
+            unlockedThisSession: app.messaging.hiddenUnlockedThisSession) {
+            ConversationView(conversationID: conversationID)
+        } else {
+            VStack(spacing: 16) {
+                Image(systemName: "lock.fill")
+                    .font(.largeTitle)
+                    .foregroundStyle(.secondary)
+                Text("This chat is hidden")
+                    .font(.headline)
+                Text(LockedChatPolicy.honestLimits)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                if let notice {
+                    Text(notice).font(.footnote).foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                }
+                Button("Unlock with Face ID or passcode") {
+                    Task {
+                        guard MessagePrivacyAuth.isAvailable else {
+                            notice = "Turn on a device passcode or Face ID in iOS Settings to open hidden chats."
+                            return
+                        }
+                        if await MessagePrivacyAuth.confirm(reason: "Open hidden chats") {
+                            app.messaging.unlockHiddenFolder()
+                        }
+                    }
+                }
+                .buttonStyle(.modulaPrimary)
+            }
+            .padding(ModulaLayout.contentInset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityIdentifier("messages.hidden.gate")
+        }
     }
 }
 
@@ -1226,7 +1276,7 @@ struct ConversationListView: View {
             }
             Button(app.messaging.isHidden(conversation.id) ? "Unhide" : "Hide", systemImage: app.messaging.isHidden(conversation.id) ? "eye" : "eye.slash") {
                 if app.messaging.isHidden(conversation.id) {
-                    app.messaging.unhide(conversation.id)
+                    Task { await app.messaging.unhide(conversation.id) }
                 } else {
                     Task { await hideSelected(ids: [conversation.id]) }
                 }
@@ -1338,7 +1388,7 @@ struct ConversationListView: View {
         Button("Chat Settings") { infoSheetID = conversation.id }
         Button("Move to Folder…") { folderSheetIDs = [conversation.id] }
         Button(app.messaging.isHidden(conversation.id) ? "Unhide" : "Hide") {
-            if app.messaging.isHidden(conversation.id) { app.messaging.unhide(conversation.id) }
+            if app.messaging.isHidden(conversation.id) { Task { await app.messaging.unhide(conversation.id) } }
             else { Task { await hideSelected(ids: [conversation.id]) } }
         }
         Button("Select") {
@@ -1644,9 +1694,19 @@ struct ConversationListView: View {
         }
         let ok = await MessagePrivacyAuth.confirm(reason: "Hide these chats")
         guard ok else { return }
-        for id in targets { app.messaging.hide(id) }
-        selectedIDs = []
-        selecting = false
+        // Hiding can refuse (notifications not confirmed private):
+        // say so, and keep the refused chats selected for a retry.
+        var refused = false
+        for id in targets {
+            if await app.messaging.hide(id) { selectedIDs.remove(id) } else { refused = true }
+        }
+        if refused {
+            hideNotice = app.messaging.actionError ?? "Some chats were not hidden."
+            app.messaging.clearActionError()
+        } else {
+            selectedIDs = []
+            selecting = false
+        }
     }
 
     private func openHidden() async {
@@ -2163,7 +2223,7 @@ struct ConversationView: View {
                 // Design section 10.2 preview: exactly what will be
                 // sent, in plain language, before anything leaves the
                 // device. Only the reported message is disclosed.
-                Text("This chat is end-to-end encrypted, so Modula can't read it. Reporting shares the message you selected — \u{201C}\(disclosureReportFor?.body.text ?? "")\u{201D} — with Modula's safety team, exactly as it appears on your phone. Nothing else from this chat is sent.")
+                Text("Encryption is turned on for this chat, so this message travelled as ciphertext. Reporting shares the message you selected — \u{201C}\(disclosureReportFor?.body.text ?? "")\u{201D} — with Modula's safety team, exactly as it appears on your phone. Nothing else from this chat is sent.")
             }
             // Composer floats over the thread so messages scroll under its glass.
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -4452,6 +4512,21 @@ struct MessageBubble: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .accessibilityIdentifier("messages.bubble.time")
+                        // Find 413: long-press is an accelerator, never the
+                        // only door. Tapping a message already shows its
+                        // time; the same tap now shows a visible way into
+                        // the identical react / act / info tray.
+                        if !isPreview, !selecting, !message.isDeleted, onFocus != nil {
+                            Button { requestFocus() } label: {
+                                Label("Actions", systemImage: "ellipsis.circle")
+                                    .font(.caption.weight(.semibold))
+                                    .frame(minHeight: ModulaLayout.minimumTouch)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("messages.bubble.actions")
+                        }
                     }
                     if message.delivery == .failed {
                         Button("Retry") { onAction(.init(id: "retry", title: "Retry")) }
@@ -4568,6 +4643,9 @@ struct MessageBubble: View {
         .accessibilityActions {
             if message.delivery == .failed {
                 Button("Retry") { onAction(.init(id: "retry", title: "Retry")) }
+            }
+            if !message.isDeleted, onFocus != nil {
+                Button("Message actions and info") { requestFocus() }
             }
             ForEach(voiceOverActions) { action in
                 Button(action.accessibilityLabel ?? action.title) { onAction(action) }
@@ -6294,6 +6372,15 @@ struct ChatInfoSheet: View {
 
     private var conversation: Conversation? { app.messaging.conversation(id: conversationID) }
     private var messages: [Message] { app.messaging.messages(for: conversationID) }
+    /// Find 432: every conversation states its real encryption state.
+    /// The row used to exist only for one-to-one chats and always read
+    /// "End-to-end", turned on or not.
+    private var encryptionTruth: ConversationEncryptionTruth.State {
+        ConversationEncryptionTruth.state(
+            kind: conversation?.kind ?? .unknown,
+            treatedAsEncrypted: app.messaging.isTreatedAsEncrypted(conversationID),
+            loadedMessageIDs: messages.map(\.id))
+    }
     private var starred: [Message] { messages.filter { app.messaging.isStarred($0.id) }.reversed() }
 
     private var matches: [Message] {
@@ -6354,14 +6441,23 @@ struct ChatInfoSheet: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    if conversation?.kind == .direct, let remote = conversation?.participants.first {
-                        infoGroup("Encryption", footer: "End-to-end encryption is available for one-to-one chats. Group chats are not end-to-end encrypted yet.") {
+                    if let conversation {
+                        infoGroup("Encryption", footer: encryptionTruth.headline) {
                             NavigationLink {
-                                E2EEEncryptionInfoView(conversationID: conversationID, remoteActorID: remote.id, remoteName: remote.displayName)
+                                E2EEEncryptionInfoView(
+                                    conversationID: conversationID,
+                                    remoteActorID: conversation.kind == .direct ? (conversation.participants.first?.id ?? "") : "",
+                                    remoteName: conversation.kind == .direct ? (conversation.participants.first?.displayName ?? "") : "",
+                                    kind: conversation.kind,
+                                    initiallyTreatedAsEncrypted: app.messaging.isTreatedAsEncrypted(conversationID),
+                                    loadedMessageIDs: messages.map(\.id))
                             } label: {
-                                infoRow("Encryption and safety number", symbol: "lock.fill", value: "End-to-end")
+                                infoRow(conversation.kind == .direct ? "Encryption and safety number" : "Encryption",
+                                        symbol: encryptionTruth.symbol, value: encryptionTruth.rowValue)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityIdentifier("messages.info.encryption")
+                            .accessibilityLabel("Encryption. \(encryptionTruth.headline)")
                         }
                     }
                     if conversation?.kind == .group, app.messaging.capabilities.groups {
@@ -7812,6 +7908,7 @@ enum MessagingNotificationLevel {
         switch level {
         case "all": return "All Messages"
         case "mentions": return "Mentions Only"
+        case "generic": return "No Names"
         case "none": return "Nothing"
         default: return level.capitalized
         }
@@ -7819,6 +7916,7 @@ enum MessagingNotificationLevel {
     static func icon(_ level: String) -> String {
         switch level {
         case "mentions": return "at"
+        case "generic": return "bell.badge"
         case "none": return "bell.slash"
         default: return "bell"
         }

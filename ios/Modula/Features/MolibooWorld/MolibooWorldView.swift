@@ -260,6 +260,13 @@ struct MolibooWorldView: View {
     /// Goals domain (modula-goals DESIGN §7): the goals surface is
     /// presented from Home, beside the care panel — not a new tab.
     @State private var showGoalsSheet = false
+    /// This visit's ONE goals store, shared by the Home goals card
+    /// and the Goals sheet, so a record intent keeps its
+    /// idempotency key across both. Scoped to the account it was
+    /// made for and replaced when that changes; it holds no disk
+    /// state, and signing out unmounts this tree altogether.
+    @State private var goalsStore: GoalsStore?
+    @State private var goalsStoreAccountID: String?
     /// Presence §2.4.1: a mode the user chose themselves THIS visit
     /// beats any goal-card pre-selection returning mid-visit.
     @State private var userChoseModeThisVisit = false
@@ -607,7 +614,7 @@ struct MolibooWorldView: View {
             Group {
                 // Shared-sheet step 5.
                 ModulaSheet(sizing: .full) {
-                    GoalsListView(client: app.client, companion: resident) { goal in
+                    GoalsListView(client: app.client, sharedStore: goalsStore, companion: resident) { goal in
                         // Goals §6.3: the card routes to World with a
                         // SUGGESTED mode, through the S3 seam — the
                         // suggestion is requested here and applied
@@ -714,6 +721,16 @@ struct MolibooWorldView: View {
             Task(priority: .utility) { MolibooPortrait.warmThumbs(ids: ids) }
         }
         .task(id: app.auth.account?.accountId) {
+            // The shared goals store follows the account: made for
+            // this account, dropped and remade if the account
+            // changes under this visit, and never remade on a mere
+            // re-arrival -- that would throw away a pending record
+            // intent's idempotency key.
+            let accountID = app.auth.account?.accountId
+            if goalsStoreAccountID != accountID || goalsStore == nil {
+                goalsStoreAccountID = accountID
+                goalsStore = accountID == nil ? nil : GoalsStore(client: app.client)
+            }
             // Keyed by account: a new identity starts unconfirmed,
             // and every arrival re-earns the Focus + Quiet Hours
             // confirmation before the figure may sound.
@@ -1545,7 +1562,9 @@ struct MolibooWorldView: View {
                 .accessibilityIdentifier("world.goals.open").accessibilityHint("Opens your goals")
             }
             .padding(.top, ModulaSpacing.xs)
-            MolibooGoalsSummaryCard(client: app.client, goalsSheetOpen: showGoalsSheet) { showGoalsSheet = true }
+            MolibooGoalsSummaryCard(client: app.client, store: goalsStore,
+                                    accountID: app.auth.account?.accountId,
+                                    goalsSheetOpen: showGoalsSheet) { showGoalsSheet = true }
             Text("Activities").font(.headline).padding(.top, ModulaSpacing.xs).accessibilityAddTraits(.isHeader)
             MolibooActionGrid(life: life, asleep: careState.asleep, columns: 4) { performAction($0) }
             Button { route = .together } label: {

@@ -60,6 +60,9 @@ final class LiveRoomEngine: RoomDelegate {
                 try await setMicrophoneEnabled(true)
             }
             state = .connected
+            // Seed presence from the room itself, not only from later
+            // join/leave delegates, so people already here are counted.
+            remoteParticipantCount = room.remoteParticipants.count
             refreshRemoteVideo()
         } catch {
             state = .failed(error.localizedDescription)
@@ -127,6 +130,7 @@ final class LiveRoomEngine: RoomDelegate {
         Task { @MainActor [weak self] in
             guard let self else { return }
             state = .connected
+            remoteParticipantCount = room.remoteParticipants.count
             refreshRemoteVideo()
         }
     }

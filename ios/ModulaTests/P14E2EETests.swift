@@ -895,3 +895,69 @@ final class Find168SignalPolicyTests: XCTestCase {
             privacyControls: false, privacyLoaded: false, privacy: MessagingPrivacy()))
     }
 }
+
+/// Find 432: every conversation states its real encryption state, and
+/// no state claims a proven guarantee while the two-phone proof is owed.
+final class ConversationEncryptionTruthTests: XCTestCase {
+
+    private func state(_ kind: ConversationKind, _ treated: Bool, _ ids: [String] = []) -> ConversationEncryptionTruth.State {
+        ConversationEncryptionTruth.state(kind: kind, treatedAsEncrypted: treated, loadedMessageIDs: ids)
+    }
+
+    func testPlainDirectNeverReadsEndToEnd() {
+        let s = state(.direct, false, ["a", "b"])
+        XCTAssertEqual(s.mode, .notEndToEnd)
+        XCTAssertEqual(s.rowValue, "Not end-to-end")
+        XCTAssertEqual(s.symbol, "lock.open")
+        XCTAssertTrue(s.detail.contains("none of the 2"))
+        XCTAssertTrue(s.visibleToModula.contains("readable form"))
+    }
+
+    func testGroupAndRequestAndUnknownAllStatePlain() {
+        for kind in [ConversationKind.group, .request, .unknown] {
+            let s = state(kind, false)
+            XCTAssertEqual(s.mode, .notEndToEnd, "\(kind)")
+            XCTAssertTrue(s.headline.contains("not end-to-end encrypted"), "\(kind)")
+        }
+        XCTAssertTrue(state(.group, false).detail.contains("no switch"))
+        XCTAssertTrue(state(.request, false).detail.contains("Accepting it does not encrypt"))
+    }
+
+    func testEncryptionOnCarriesOutstandingProofAndMixedHistory() {
+        let s = state(.direct, true, ["e2ee-1", "e2ee-2", "plain-1", "local-1"])
+        XCTAssertEqual(s.mode, .encryptionOn)
+        XCTAssertEqual(s.loadedEnvelopeCount, 2)
+        XCTAssertEqual(s.loadedPlainCount, 1) // the local bubble has not travelled
+        XCTAssertTrue(s.detail.contains(ConversationEncryptionTruth.proofOwed))
+        XCTAssertTrue(s.detail.contains("the plain ones stay plain"))
+        XCTAssertFalse(s.headline.contains("are end-to-end encrypted"))
+        XCTAssertTrue(s.rowValue.contains("in testing"))
+    }
+
+    func testMetadataAndAIBoundaryAreNamed() {
+        let on = state(.direct, true, ["e2ee-1"])
+        for word in ["ciphertext", "which device", "disappearing", "read times", "attachments", "Reporting"] {
+            XCTAssertTrue(on.visibleToModula.contains(word), word)
+        }
+        XCTAssertTrue(on.aiBoundary.contains("never handed the conversation"))
+        XCTAssertTrue(on.aiBoundary.contains("agree each time"))
+        XCTAssertTrue(on.aiBoundary.contains("not end-to-end encrypted"))
+        XCTAssertTrue(on.aiBoundary.contains("No AI feature in this chat reads the conversation silently"))
+        XCTAssertTrue(state(.group, false).aiBoundary.contains("never handed the conversation"))
+    }
+
+    func testNonDirectEncryptionRecordIsBlockedNotEncrypted() {
+        for kind in [ConversationKind.group, .request, .unknown] {
+            let s = state(kind, true, ["a"])
+            XCTAssertEqual(s.mode, .blocked, "\(kind)")
+            XCTAssertEqual(s.rowValue, "Paused")
+            XCTAssertTrue(s.detail.contains("refuses to send"), "\(kind)")
+            XCTAssertTrue(s.detail.contains("never") || s.detail.contains("rather than send in the clear"))
+        }
+    }
+
+    func testEmptyAndAllEnvelopeLoadedSentences() {
+        XCTAssertTrue(state(.direct, true).detail.contains("No sent messages are loaded"))
+        XCTAssertTrue(state(.direct, true, ["e2ee-1", "local-2"]).detail.contains("all 1 travelled"))
+    }
+}

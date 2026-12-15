@@ -172,6 +172,7 @@ enum AccountScopedDefaultsPurge {
         // The messaging, activity and reel stores also drop their in-memory copies in their
         // account-change resets, so a later save cannot rewrite these.
         "messages.hidden.v1",
+        "messages.hiddenPriorLevels.v1",
         "messages.archived.v1",
         "messages.lastRead.v1",
         "messages.outgoingColor.v1",
@@ -207,6 +208,9 @@ enum AccountScopedDefaultsPurge {
         // a composer next opens. ComposerDockStore is reset in memory
         // first in AppEnvironment, so a later save cannot rewrite it.
         "composer.dock.v1",
+        // Find 403: the pre-403 global comment order, now only a
+        // one-way inheritance for the primary identity.
+        "comments.sort",
     ]
 
     // MARK: Prefix families (scanned via dictionaryRepresentation)
@@ -224,6 +228,9 @@ enum AccountScopedDefaultsPurge {
         // the draft-text family above so text export never includes the
         // quoted excerpt; purged with the account all the same.
         "comments.draft-context.",
+        // Find 403: per-identity comment order; the key carries the
+        // acting actor id, so it goes with the account.
+        "comments.sort.v1.",
         // Moliboo care / life, one slot per character kind ID
         "moliboo.care.v1.",
         "moliboo.life.v1.",
@@ -253,6 +260,10 @@ enum AccountScopedDefaultsPurge {
         // (ProductHubSpineHintStore): the key carries the departed
         // identity, so it goes with the account like the rest.
         "productHub.spine.hintSeen.v1.",
+        // Identity shelf choices (find 399), one slot per account
+        // handle and visited identity: the keys themselves name the
+        // departing account and every identity it browsed.
+        "identity.shelf-choice.v1.",
     ]
 
     // MARK: Widget App-Group suite (Lab30WidgetSnapshot.appGroup)

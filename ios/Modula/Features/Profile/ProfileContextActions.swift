@@ -71,6 +71,7 @@ enum ProfileContextActions {
         var canChangeMedia = true
         var canRemoveMedia = true
         var canRepositionCover = true
+        var canShowAbout = true
     }
 
     static let production = Capabilities()
@@ -81,6 +82,9 @@ enum ProfileContextActions {
     ) -> [ModulaContextAction] {
         if isOwn {
             var items: [ModulaContextAction] = []
+            if capabilities.canShowAbout {
+                items.append(.init(id: "about-identity", title: "About this identity", systemImage: "info.circle"))
+            }
             if capabilities.canShare {
                 items.append(.init(id: "share", title: "Share Identity", systemImage: "square.and.arrow.up"))
             }
@@ -107,6 +111,9 @@ enum ProfileContextActions {
         }
 
         var items: [ModulaContextAction] = []
+        if capabilities.canShowAbout {
+            items.append(.init(id: "about-identity", title: "About this identity", systemImage: "info.circle"))
+        }
         if capabilities.canShare {
             items.append(.init(id: "share", title: "Share Identity", systemImage: "square.and.arrow.up"))
         }
@@ -157,6 +164,9 @@ enum ProfileContextActions {
             return moreMenu(isOwn: false, capabilities: capabilities)
         case .acting, .owned, .pageRole:
             var items: [ModulaContextAction] = []
+            if capabilities.canShowAbout {
+                items.append(.init(id: "about-identity", title: "About this identity", systemImage: "info.circle"))
+            }
             if capabilities.canShare {
                 items.append(.init(id: "share", title: "Share Identity", systemImage: "square.and.arrow.up"))
             }

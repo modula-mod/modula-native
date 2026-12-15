@@ -641,6 +641,19 @@ final class PostComposerSchedulingTests: XCTestCase {
         )
     }
 
+    func testFind417PreviewSentenceNamesExactInstantAndZone() throws {
+        let london = try XCTUnwrap(TimeZone(identifier: "Europe/London"))
+        let bucharest = try XCTUnwrap(TimeZone(identifier: "Europe/Bucharest"))
+        let instant = Date(timeIntervalSince1970: 1_797_000_000)
+        let sentence = ScheduledPostTimeZone.previewSentence(for: instant, timeZone: london)
+        XCTAssertTrue(sentence.hasPrefix("This post will be sent "))
+        XCTAssertTrue(sentence.contains(ScheduledPostTimeZone.line(for: instant, timeZone: london)))
+        XCTAssertTrue(sentence.hasSuffix("Europe/London."))
+        // The same instant in another zone is a different sentence, so
+        // travel can never silently change what the preview promised.
+        XCTAssertNotEqual(sentence, ScheduledPostTimeZone.previewSentence(for: instant, timeZone: bucharest))
+    }
+
     func testFind179TextOnlyDraftKeepsTheWordsAndNothingElse() throws {
         var post = fixtureScheduledPost()
         post.state = .failed
@@ -1238,5 +1251,387 @@ final class ComposerIdentityBlockerTests: XCTestCase {
         XCTAssertTrue(ComposerIdentitySwitchRules.hasMeaningfulDraft(poll))
         poll.poll?.durationHours = 24; poll.poll?.allowsMultiple = true
         XCTAssertTrue(ComposerIdentitySwitchRules.hasMeaningfulDraft(poll))
+    }
+}
+
+/// Council session 2, composer, same owner sequential: the
+/// unpublished-draft link gate (step 1 only) and attachment capacity
+/// truth. No test contacts a real URL -- the link fetch is an injected
+/// counter -- and every attach test runs the real store against real
+/// files in a temporary root. `PhotosPickerItem` cannot be built in a
+/// unit test, so the picker-image/video loops themselves are not
+/// exercised here; they share the same capacity check, append gate and
+/// outcome the file, captured-photo and camera-video paths prove. The
+/// view's own ordering -- GIF and panel downloads, dock capture and
+/// picking, voice recording and its haptic -- is not exercised either;
+/// the store preflights those paths call, and the copy they show, are.
+final class ComposerLinkGateTests: XCTestCase {
+
+    // MARK: - Link gate
+
+    func testCapabilityOffGivesNoPreviewURL() {
+        let text = "look at https://example.com/page please"
+        XCTAssertFalse(CreationCapabilities.production.linkPreview)
+        XCTAssertNil(ComposerLinkDetector.previewURL(
+            in: text, capabilities: .production, hasStructuredLink: false))
+        var on = CreationCapabilities.production
+        on.linkPreview = true
+        XCTAssertEqual(ComposerLinkDetector.previewURL(
+            in: text, capabilities: on, hasStructuredLink: false)?.host(), "example.com")
+        // A structured link already on the draft still means no card.
+        XCTAssertNil(ComposerLinkDetector.previewURL(
+            in: text, capabilities: on, hasStructuredLink: true))
+    }
+
+    func testHiddenLinkNeverProducesAPreviewEvenWhenEnabled() {
+        var on = CreationCapabilities.production
+        on.linkPreview = true
+        XCTAssertNil(ComposerLinkDetector.previewURL(
+            in: "secret ||https://example.com/hidden|| here",
+            capabilities: on, hasStructuredLink: false))
+    }
+
+    func testDisabledPreviewPerformsZeroFetches() async throws {
+        let counter = ScheduleCallCounter()
+        let disabled = try await ComposerLinkDetector.loadPreview(enabled: false) {
+            counter.increment()
+            return "fetched"
+        }
+        XCTAssertNil(disabled)
+        XCTAssertEqual(counter.count, 0, "capability off must not call the fetcher at all")
+        let enabled = try await ComposerLinkDetector.loadPreview(enabled: true) {
+            counter.increment()
+            return "fetched"
+        }
+        XCTAssertEqual(enabled, "fetched")
+        XCTAssertEqual(counter.count, 1)
+    }
+
+    func testFetchTaskIdentityCarriesTheGateNotOnlyTheURL() throws {
+        let url = try XCTUnwrap(URL(string: "https://example.com/page"))
+        let off = ComposerLinkPreviewCard(url: url, isEnabled: false).taskID
+        let on = ComposerLinkPreviewCard(url: url, isEnabled: true).taskID
+        XCTAssertNotEqual(off, on, "same URL, changed capability must restart the task")
+        XCTAssertEqual(on, ComposerLinkPreviewCard(url: url, isEnabled: true).taskID)
+        let other = try XCTUnwrap(URL(string: "https://example.com/other"))
+        XCTAssertNotEqual(on, ComposerLinkPreviewCard(url: other, isEnabled: true).taskID)
+    }
+}
+
+/// Attachment capacity truth (see the link-gate class above for the
+/// shared limits of these tests).
+final class ComposerCapacityTests: XCTestCase {
+
+    // MARK: - Capacity policy
+
+    func testOneCapacityForStorePickerAndValidator() {
+        XCTAssertEqual(CreationCapabilities.production.mediaLimit, 10)
+        XCTAssertEqual(CreationCapabilities.production.remainingMediaSlots(existingCount: 0), 10)
+        XCTAssertEqual(CreationCapabilities.production.remainingMediaSlots(existingCount: 9), 1)
+        XCTAssertEqual(CreationCapabilities.production.remainingMediaSlots(existingCount: 10), 0)
+        XCTAssertEqual(CreationCapabilities.production.remainingMediaSlots(existingCount: 14), 0)
+
+        var noCarousel = CreationCapabilities.production
+        noCarousel.carouselPost = false
+        XCTAssertEqual(noCarousel.mediaLimit, 1, "carousel off is one item, whatever the stated count")
+
+        var uncapped = CreationCapabilities.production
+        uncapped.maxMediaCount = nil
+        XCTAssertNil(uncapped.mediaLimit, "no stated count invents no server limit")
+        XCTAssertNil(uncapped.remainingMediaSlots(existingCount: 50))
+        XCTAssertEqual(CreationCapabilities.production.remainingMediaSlots(existingCount: -4), 10,
+                       "a nonsensical existing count never mints extra slots")
+    }
+
+    @MainActor
+    func testZeroOrNegativeStatedCountMeansNoAttachmentsNeverANegativeLimit() async throws {
+        for stated in [0, -3] {
+            for carousel in [true, false] {
+                var caps = CreationCapabilities.production
+                caps.maxMediaCount = stated
+                caps.carouselPost = carousel
+                XCTAssertEqual(caps.mediaLimit, 0, "stated \(stated), carousel \(carousel)")
+                XCTAssertEqual(caps.remainingMediaSlots(existingCount: 0), 0)
+                XCTAssertEqual(caps.remainingMediaSlots(existingCount: 2), 0)
+            }
+        }
+        XCTAssertEqual(CreationValidation.tooManyFiles(limit: 0).accessibilityHint,
+                       "Attachments aren’t available for this draft.")
+        XCTAssertEqual(CreationValidation.tooManyFiles(limit: 1).accessibilityHint,
+                       "You can attach up to 1 item.")
+
+        var negative = CreationCapabilities.production
+        negative.maxMediaCount = -3
+        let (store, root) = makeStore(capabilities: negative, existing: 0)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outcome = await store.attachFiles(try [file(root, "a.txt")])
+        XCTAssertEqual(outcome.added, 0)
+        XCTAssertEqual(outcome.skippedForCapacity, 1)
+        XCTAssertEqual(outcome.limit, 0)
+        XCTAssertTrue(store.draft.media.isEmpty)
+        XCTAssertEqual(importedFileCount(root.appendingPathComponent("media")), 0)
+        XCTAssertEqual(store.publishError,
+            "1 item wasn't added because attachments aren't available for this draft. Your draft is safe.")
+
+        // Media already on a zero-limit draft is refused whole by the
+        // validator at limit 0, never at a negative number.
+        let (carrying, carryingRoot) = makeStore(capabilities: negative, existing: 1)
+        defer { try? FileManager.default.removeItem(at: carryingRoot) }
+        XCTAssertEqual(CreationValidator.problem(for: carrying.draft, capabilities: negative),
+                       .tooManyFiles(limit: 0))
+        XCTAssertEqual(carrying.draft.media.count, 1)
+    }
+
+    // MARK: - Store attach paths
+
+    @MainActor
+    func testFilesStopAtTheLimitAndReportTheWholePick() async throws {
+        let (store, root) = makeStore(existing: 8)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let pick = try [
+            file(root, "a.txt"), file(root, "b.unknownext"),
+            root.appendingPathComponent("missing.txt"),
+            file(root, "c.txt"), file(root, "d.txt"), file(root, "e.txt")
+        ]
+        let outcome = await store.attachFiles(pick)
+        // The unsupported and missing files do not eat slots: the
+        // second good file still lands, and only the true excess is
+        // capacity-skipped. One message, exact counts, no last-error.
+        XCTAssertEqual(outcome, CreationAttachOutcome(
+            added: 2, skippedForCapacity: 2, unsupported: 1, failed: 1, limit: 10))
+        XCTAssertEqual(store.draft.media.count, 10)
+        XCTAssertEqual(store.publishError,
+            "Added 2 of 6. 2 items weren't added because this draft can hold up to 10 items. "
+            + "1 item had an unsupported type or size. 1 item couldn't be added. Your draft is safe.")
+        XCTAssertNil(CreationValidator.problem(for: store.draft, capabilities: store.capabilities),
+                     "a draft the store filled is never refused for a different number")
+    }
+
+    @MainActor
+    func testNinePlusThreeAndFullDraftImportsNothing() async throws {
+        let (store, root) = makeStore(existing: 9)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outcome = await store.attachFiles(try [file(root, "a.txt"), file(root, "b.txt"), file(root, "c.txt")])
+        XCTAssertEqual(outcome.added, 1)
+        XCTAssertEqual(outcome.skippedForCapacity, 2)
+        XCTAssertEqual(store.draft.media.count, 10)
+
+        let (full, fullRoot) = makeStore(existing: 10)
+        defer { try? FileManager.default.removeItem(at: fullRoot) }
+        let refused = await full.attachFiles(try [file(fullRoot, "x.txt"), file(fullRoot, "y.txt")])
+        XCTAssertEqual(refused.added, 0)
+        XCTAssertEqual(refused.skippedForCapacity, 2)
+        XCTAssertEqual(full.draft.media.count, 10)
+        XCTAssertEqual(importedFileCount(fullRoot.appendingPathComponent("media")), 0,
+                       "a refused item is not imported into the draft media store")
+        XCTAssertEqual(full.publishError,
+            "2 items weren't added because this draft can hold up to 10 items. Your draft is safe.")
+    }
+
+    @MainActor
+    func testCarouselOffHoldsOneAndUncappedHoldsMoreThanTen() async throws {
+        var noCarousel = CreationCapabilities.production
+        noCarousel.carouselPost = false
+        let (single, root) = makeStore(capabilities: noCarousel, existing: 0)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outcome = await single.attachFiles(try [file(root, "a.txt"), file(root, "b.txt"), file(root, "c.txt")])
+        XCTAssertEqual(outcome.added, 1)
+        XCTAssertEqual(outcome.skippedForCapacity, 2)
+        XCTAssertEqual(outcome.limit, 1)
+        XCTAssertNil(CreationValidator.problem(for: single.draft, capabilities: noCarousel))
+
+        var uncapped = CreationCapabilities.production
+        uncapped.maxMediaCount = nil
+        let (open, openRoot) = makeStore(capabilities: uncapped, existing: 0)
+        defer { try? FileManager.default.removeItem(at: openRoot) }
+        let many = try (0..<12).map { try file(openRoot, "f\($0).txt") }
+        let added = await open.attachFiles(many)
+        XCTAssertEqual(added.added, 12, "the picker's per-pick batch is not a draft limit")
+        XCTAssertEqual(added.skippedForCapacity, 0)
+        XCTAssertNil(added.message)
+        XCTAssertNil(CreationValidator.problem(for: open.draft, capabilities: uncapped))
+    }
+
+    @MainActor
+    func testFullDraftRefusesCameraBeforePreparingAndRestoredExcessIsKept() async {
+        let (store, root) = makeStore(existing: 10)
+        defer { try? FileManager.default.removeItem(at: root) }
+        // Bytes that could never be prepared, and a video that does
+        // not exist: capacity answers first, so neither is a failure
+        // and no re-encode or asset load is paid for.
+        let photo = await store.attachCapturedPhoto(Data([0, 1, 2]), mimeType: "image/jpeg")
+        XCTAssertEqual(photo.skippedForCapacity, 1)
+        XCTAssertEqual(photo.failed, 0)
+        let video = await store.attachCameraVideo(root.appendingPathComponent("nope.mov"))
+        XCTAssertEqual(video.skippedForCapacity, 1)
+        XCTAssertEqual(video.failed, 0)
+        XCTAssertEqual(store.draft.media.count, 10)
+
+        // A draft restored over the limit keeps every item: refused
+        // whole by the validator, never trimmed behind the person.
+        let (over, overRoot) = makeStore(existing: 11)
+        defer { try? FileManager.default.removeItem(at: overRoot) }
+        XCTAssertEqual(over.remainingMediaSlots, 0)
+        XCTAssertEqual(CreationValidator.problem(for: over.draft, capabilities: over.capabilities),
+                       .tooManyFiles(limit: 10))
+        let refused = await over.attachCapturedPhoto(Data([0]), mimeType: "image/jpeg")
+        XCTAssertEqual(refused.skippedForCapacity, 1)
+        XCTAssertEqual(over.draft.media.count, 11)
+    }
+
+    // MARK: - Full-draft copy and preflights (review 6342321245)
+
+    func testCapacityNoticeIsTrueAtAndOverTheLimit() {
+        let caps = CreationCapabilities.production
+        XCTAssertNil(caps.mediaCapacityNotice(existingCount: 9))
+        var uncapped = caps
+        uncapped.maxMediaCount = nil
+        XCTAssertNil(uncapped.mediaCapacityNotice(existingCount: 50),
+                     "an uncapped draft is never full")
+
+        XCTAssertEqual(caps.mediaCapacityNotice(existingCount: 10),
+            CreationMediaCapacityNotice(
+                title: "This draft is full.",
+                detail: "It can hold up to 10 items. Remove one to add another."))
+        // The restored 11-at-10 draft: removing one only brings it
+        // within the limit, so the copy must not promise a slot for it.
+        XCTAssertEqual(caps.mediaCapacityNotice(existingCount: 11),
+            CreationMediaCapacityNotice(
+                title: "This draft is over the limit.",
+                detail: "It has 11 items, but it can hold up to 10 items. "
+                    + "Remove 1 item to bring it within the limit, or 2 items to add another."))
+        XCTAssertEqual(caps.mediaCapacityNotice(existingCount: 14)?.detail,
+            "It has 14 items, but it can hold up to 10 items. "
+            + "Remove 4 items to bring it within the limit, or 5 items to add another.")
+
+        var single = caps
+        single.carouselPost = false
+        XCTAssertEqual(single.mediaCapacityNotice(existingCount: 1)?.detail,
+            "It can hold up to 1 item. Remove one to add another.")
+        XCTAssertEqual(single.mediaCapacityNotice(existingCount: 2)?.detail,
+            "It has 2 items, but it can hold up to 1 item. "
+            + "Remove 1 item to bring it within the limit, or 2 items to add another.")
+
+        var none = caps
+        none.maxMediaCount = 0
+        XCTAssertEqual(none.mediaCapacityNotice(existingCount: 0),
+            CreationMediaCapacityNotice(
+                title: "Attachments aren't available.",
+                detail: "This draft can't hold attachments."))
+        XCTAssertEqual(none.mediaCapacityNotice(existingCount: 1)?.detail,
+            "This draft can't hold attachments. Remove its 1 item before posting.")
+        XCTAssertEqual(none.mediaCapacityNotice(existingCount: 3)?.detail,
+            "This draft can't hold attachments. Remove its 3 items before posting.")
+    }
+
+    @MainActor
+    func testPreflightsRefuseBeforeDownloadCaptureOrRecording() {
+        // What the GIF and panel paths call before any network work:
+        // the same one-item outcome the store would have reported
+        // after the download, said before it.
+        let (full, root) = makeStore(existing: 10)
+        defer { try? FileManager.default.removeItem(at: root) }
+        XCTAssertTrue(full.refuseSingleAttachIfFull())
+        XCTAssertEqual(full.publishError,
+            "1 item wasn't added because this draft can hold up to 10 items. Your draft is safe.")
+        XCTAssertEqual(full.draft.media.count, 10)
+        // What the dock camera, video, file and voice tools call,
+        // when no item exists yet to count.
+        XCTAssertTrue(full.refuseAttachStartIfFull())
+        XCTAssertEqual(full.publishError,
+            "This draft is full. It can hold up to 10 items. Remove one to add another. Your draft is safe.")
+
+        let (over, overRoot) = makeStore(existing: 11)
+        defer { try? FileManager.default.removeItem(at: overRoot) }
+        XCTAssertTrue(over.refuseAttachStartIfFull())
+        XCTAssertEqual(over.publishError,
+            "This draft is over the limit. It has 11 items, but it can hold up to 10 items. "
+            + "Remove 1 item to bring it within the limit, or 2 items to add another. Your draft is safe.")
+        XCTAssertEqual(over.draft.media.count, 11, "refusing never trims the draft")
+
+        var none = CreationCapabilities.production
+        none.maxMediaCount = 0
+        let (zero, zeroRoot) = makeStore(capabilities: none, existing: 0)
+        defer { try? FileManager.default.removeItem(at: zeroRoot) }
+        XCTAssertTrue(zero.refuseSingleAttachIfFull())
+        XCTAssertEqual(zero.publishError,
+            "1 item wasn't added because attachments aren't available for this draft. Your draft is safe.")
+        XCTAssertTrue(zero.refuseAttachStartIfFull())
+
+        // A slot left, and an uncapped draft, refuse nothing and say
+        // nothing -- the preflights never invent an error.
+        let (room, roomRoot) = makeStore(existing: 9)
+        defer { try? FileManager.default.removeItem(at: roomRoot) }
+        XCTAssertFalse(room.refuseSingleAttachIfFull())
+        XCTAssertFalse(room.refuseAttachStartIfFull())
+        XCTAssertNil(room.mediaCapacityNotice)
+        XCTAssertNil(room.publishError)
+
+        var uncapped = CreationCapabilities.production
+        uncapped.maxMediaCount = nil
+        let (open, openRoot) = makeStore(capabilities: uncapped, existing: 12)
+        defer { try? FileManager.default.removeItem(at: openRoot) }
+        XCTAssertFalse(open.refuseSingleAttachIfFull())
+        XCTAssertFalse(open.refuseAttachStartIfFull())
+        XCTAssertNil(open.publishError)
+    }
+
+    @MainActor
+    func testPerItemCallsCanLeaveReportingToTheAggregate() async {
+        // The asset grid's shape: the per-item call publishes no
+        // message of its own, and the one aggregate is what is said.
+        let (store, root) = makeStore(existing: 10)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let refused = await store.attachCameraVideo(
+            root.appendingPathComponent("nope.mov"), reportsOutcome: false)
+        XCTAssertEqual(refused.skippedForCapacity, 1)
+        XCTAssertNil(store.publishError, "no intermediate per-item message")
+        var outcome = CreationAttachOutcome(limit: store.capabilities.mediaLimit)
+        outcome.merge(refused)
+        store.reportAttachOutcome(outcome)
+        XCTAssertEqual(store.publishError,
+            "1 item wasn't added because this draft can hold up to 10 items. Your draft is safe.")
+    }
+
+    // MARK: - Fixtures
+
+    @MainActor
+    private func makeStore(
+        capabilities: CreationCapabilities = .production,
+        existing: Int
+    ) -> (CreationStudioStore, URL) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let media = DraftMediaStore(fileStore: PrivateFileStore(
+            domain: .draftMedia, rootURL: root.appendingPathComponent("media")))
+        let drafts = DraftStore(
+            capabilities: DraftBackendCapabilities(),
+            fileStore: PrivateFileStore(domain: .drafts, rootURL: root.appendingPathComponent("drafts")),
+            mediaStore: media, autosaveMilliseconds: 1)
+        drafts.setAccountID("acct-cap")
+        let store = CreationStudioStore(
+            kind: .post, accountID: "acct-cap", originPath: nil, drafts: drafts,
+            mediaStore: media, publisher: SpyPublishingRepository(counter: ScheduleCallCounter()),
+            uploader: SpyMediaUploader(counter: ScheduleCallCounter()), capabilities: capabilities)
+        store.draft.media = (0..<existing).map {
+            CreationMedia(id: "existing-\($0)", kind: .document, filename: "acct-cap/existing-\($0).txt",
+                          altText: "", pixelWidth: nil, pixelHeight: nil, byteCount: 4,
+                          duration: nil, sensitive: false)
+        }
+        return (store, root)
+    }
+
+    private func file(_ root: URL, _ name: String) throws -> URL {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let url = root.appendingPathComponent(name)
+        try Data("real bytes for \(name)".utf8).write(to: url)
+        return url
+    }
+
+    private func importedFileCount(_ root: URL) -> Int {
+        guard let enumerator = FileManager.default.enumerator(
+            at: root, includingPropertiesForKeys: [.isRegularFileKey]) else { return 0 }
+        return enumerator.compactMap { $0 as? URL }
+            .filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true }
+            .count
     }
 }

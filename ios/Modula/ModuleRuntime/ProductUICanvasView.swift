@@ -105,6 +105,7 @@ struct ProductUICanvasView: View {
                             Button("Add") { runtime.perform(actionId: actionId) }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
+                                .disabled(!runtime.isActionAvailable(actionId))
                                 .accessibilityIdentifier("product-ui.canvas.add.\(actionId)")
                         }
                     }

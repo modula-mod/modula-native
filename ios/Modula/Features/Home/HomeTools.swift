@@ -468,6 +468,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     /// 2026-12-14 Board overhaul: the real Modula surfaces the Board was
     /// missing. Raw values are the stored ids — never rename a case.
     case notifications, inMail, scheduled, recents, stories
+    /// Find 447: the private long-range day grid, opt-in from the gallery.
+    case dayHeatmap
     var id: Self { self }
 
     var title: String {
@@ -520,6 +522,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .scheduled: "Scheduled"
         case .recents: "Recents"
         case .stories: "Stories"
+        case .dayHeatmap: "Your Days"
         }
     }
 
@@ -573,6 +576,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .scheduled: "clock.badge.checkmark"
         case .recents: "clock.arrow.circlepath"
         case .stories: "circle.dashed"
+        case .dayHeatmap: "square.grid.3x3.fill"
         }
     }
 
@@ -626,6 +630,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .scheduled: "Your next scheduled post, and any that failed"
         case .recents: "Places you opened recently on this iPhone"
         case .stories: "Stories from you and people you follow"
+        case .dayHeatmap: "Your days in Modula, private on this iPhone"
         }
     }
 
@@ -668,6 +673,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .scheduled: [.medium, .small, .large]
         case .recents: [.medium, .large, .small]
         case .stories: [.medium, .small, .large, .pill]
+        case .dayHeatmap: [.medium, .large]
         default: [.small, .medium, .circle, .pill, .large]
         }
     }
@@ -692,7 +698,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .notifications, .messages, .inMail, .scheduled, .drafts,
              .modules, .moliboo, .molibooCare, .stories, .recents,
-             .trending, .callsFavourites:
+             .trending, .callsFavourites, .dayHeatmap:
             true
         default:
             false
@@ -706,7 +712,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     static let galleryOrder: [BoardWidgetKind] = [
         .notifications, .messages, .inMail, .molibooCare, .moliboo,
         .drafts, .scheduled, .modules, .stories, .recents, .trending,
-        .callsFavourites, .quickActions, .activity, .streak,
+        .callsFavourites, .quickActions, .activity, .dayHeatmap, .streak,
         .nextEvent, .notes, .sticky, .checklist, .focus, .clock,
         .worldClock, .battery, .stopwatch, .countdown, .calculator,
         .converter, .tally, .habit, .mood, .water, .breathe,
@@ -882,6 +888,104 @@ enum BoardScreenTime {
             let date = calendar.date(byAdding: .day, value: -daysAgo, to: calendar.startOfDay(for: today)) ?? today
             return (date, days.contains(dayKey(date, calendar: calendar)))
         }
+    }
+}
+
+/// Find 447: a private, shame-free long-range day grid over the real
+/// per-day seconds BoardStore already banks (board.activity.<day>, split
+/// at local midnight) and the days it recorded. Nothing new is collected,
+/// nothing leaves this iPhone, and the account-change purge already
+/// removes both key families. A blank day is only ever blank: it may be
+/// rest, a day before Modula was installed, or a day before tracking
+/// existed, so no copy here calls it a miss, a break or a loss, and no
+/// streak is computed at all.
+enum BoardDayHeatmap {
+    struct Day: Equatable, Sendable {
+        let date: Date
+        let seconds: TimeInterval
+        let recorded: Bool
+        let isFuture: Bool
+        var level: Int { BoardDayHeatmap.level(seconds: seconds, recorded: recorded) }
+    }
+
+    struct Month: Equatable, Sendable, Identifiable {
+        let start: Date
+        let activeDays: Int
+        let minutes: Int
+        var id: Date { start }
+    }
+
+    /// Fixed thresholds, never relative to the busiest day: a quiet week
+    /// must not be redrawn darker or paler by what another week did, and
+    /// a recorded day under a minute still counts as a day you were here.
+    static func level(seconds: TimeInterval, recorded: Bool) -> Int {
+        guard recorded || seconds > 0 else { return 0 }
+        switch seconds {
+        case ..<(5 * 60): return 1
+        case ..<(15 * 60): return 2
+        case ..<(30 * 60): return 3
+        default: return 4
+        }
+    }
+
+    /// Column-major weeks ending with the current week, aligned to the
+    /// calendar's first weekday. Days after today are marked future and
+    /// carry no seconds, whatever a clock change left in the store.
+    static func weeks(count: Int, now: Date, calendar: Calendar,
+                      recorded: Set<String>, seconds: (String) -> TimeInterval) -> [[Day]] {
+        let count = max(1, count)
+        let today = calendar.startOfDay(for: now)
+        let offset = (calendar.component(.weekday, from: today) - calendar.firstWeekday + 7) % 7
+        let thisWeek = calendar.date(byAdding: .day, value: -offset, to: today) ?? today
+        let start = calendar.date(byAdding: .day, value: -7 * (count - 1), to: thisWeek) ?? thisWeek
+        return (0..<count).map { week in
+            (0..<7).map { weekday in
+                let date = calendar.date(byAdding: .day, value: week * 7 + weekday, to: start) ?? start
+                let future = date > today
+                let key = BoardScreenTime.dayKey(date, calendar: calendar)
+                return Day(date: date,
+                           seconds: future ? 0 : max(0, seconds(key)),
+                           recorded: !future && recorded.contains(key),
+                           isFuture: future)
+            }
+        }
+    }
+
+    static func activeDays(_ days: [Day]) -> Int { days.filter { $0.level > 0 }.count }
+    static func minutes(_ days: [Day]) -> Int { Int(days.reduce(0) { $0 + $1.seconds } / 60) }
+
+    /// The settings sheet's fence, matching the tile's pause: the store
+    /// is not acting-aware, so the months in words are the main
+    /// account's days and are never shown while acting as another
+    /// identity (a paused tile deliberately opens its settings, so
+    /// this is the surface that would leak). Hide and Remove stay.
+    static func monthsInWordsVisible(hidden: Bool, isActingAsNonPrimary: Bool) -> Bool {
+        !hidden && !isActingAsNonPrimary
+    }
+
+    /// The grid in words, month by month: the text and VoiceOver
+    /// equivalent, so colour is never the only way the days can be read.
+    static func months(days: [Day], calendar: Calendar) -> [Month] {
+        var order: [Date] = []
+        var grouped: [Date: [Day]] = [:]
+        for day in days where !day.isFuture {
+            let parts = calendar.dateComponents([.year, .month], from: day.date)
+            guard let start = calendar.date(from: parts) else { continue }
+            if grouped[start] == nil { order.append(start) }
+            grouped[start, default: []].append(day)
+        }
+        return order.sorted().map { start in
+            let days = grouped[start] ?? []
+            return Month(start: start, activeDays: activeDays(days), minutes: minutes(days))
+        }
+    }
+
+    /// One neutral sentence for the tile and its VoiceOver label. No
+    /// streak, no comparison, no goal.
+    static func summary(days: [Day], weeks: Int) -> String {
+        let active = activeDays(days)
+        if active == 0 { return "No days recorded yet on this iPhone." }
+        return "\(active) \(active == 1 ? "day" : "days") in Modula in the last \(weeks) weeks, \(minutes(days)) minutes in all. Blank days are just blank."
     }
 }
 
@@ -1178,6 +1282,20 @@ final class BoardStore {
             BoardScreenTime.allocations(start: $0, end: now, calendar: calendar)[key] ?? 0
         } ?? 0
         return Int((stored + live) / 60)
+    }
+
+    /// Find 447: the day grid's real aggregates -- the banked per-day
+    /// seconds plus the still-open interval, so today is true now, not
+    /// at the next checkpoint. Local days in the store's own calendar,
+    /// the same rules the banking used.
+    func dayHeatmap(weeks: Int, now: Date = Date()) -> [[BoardDayHeatmap.Day]] {
+        let live = activeSince.map {
+            BoardScreenTime.allocations(start: $0, end: now, calendar: calendar)
+        } ?? [:]
+        return BoardDayHeatmap.weeks(count: weeks, now: now, calendar: calendar,
+                                     recorded: recordedDays) { key in
+            defaults.double(forKey: "board.activity.\(key)") + (live[key] ?? 0)
+        }
     }
 
     /// Days in a row, from the recorded days when there are any beyond
@@ -1646,7 +1764,7 @@ struct BoardWidgetView: View {
             case .stopwatch: BoardStopwatchFace(size: size, widgetID: widget.id)
             case .callsFavourites: BoardFavouritesFace(size: size)
             case .connectNumber: BoardGatedFace(kind: shownKind, size: size)
-            case .focus: BoardFocusFace(size: size, widgetID: widget.id, minutes: Int(widget.setting("minutes", "25")) ?? 25)
+            case .focus: BoardFocusFace(size: size, widgetID: widget.id, minutes: BoardFocusLength.minutes(stored: widget.setting("minutes", "25")))
             case .decide: BoardDecideFace(size: size, mode: widget.setting("mode", "coin"))
             case .quote: BoardQuoteFace(size: size)
             case .breathe: BoardBreatheFace(size: size)
@@ -1682,6 +1800,7 @@ struct BoardWidgetView: View {
             case .scheduled: BoardScheduledFace(size: size)
             case .recents: BoardRecentsFace(size: size)
             case .stories: BoardStoriesFace(size: size)
+            case .dayHeatmap: BoardDayHeatmapFace(size: size, hidden: widget.setting("hidden", "0") == "1")
             }
             }
         }
@@ -2098,6 +2217,111 @@ struct BoardStreakFace: View {
             .padding(BoardMetrics.padding)
         default:
             BoardMetricFace(size: size, value: "\(streak)", label: streak == 1 ? "day streak" : "day streak", symbol: "flame.fill", tint: .orange)
+        }
+    }
+}
+
+/// Find 447: Your Days. Opt-in from the gallery, private to this iPhone,
+/// hideable from its own settings without removing it, and paused while
+/// acting as another identity (the store behind it is the main account's
+/// Board, not an acting-aware one). No streak, no goal, no comparison,
+/// and no public surface anywhere: the profile posting grid is a
+/// different, public thing and stays separate.
+struct BoardDayHeatmapFace: View {
+    let size: BoardWidgetSize
+    var hidden = false
+
+    /// Medium and large are the offered sizes; a Smart Stack can still
+    /// show this face at another size, so every size gets a true grid or
+    /// a true sentence, never a squeezed pretend one.
+    private var weekCount: Int {
+        switch size {
+        case .small, .circle, .tall: 13
+        case .medium, .large, .extraLarge, .pill: 26
+        }
+    }
+
+    var body: some View {
+        if hidden {
+            BoardStatusFace(size: size, title: "Your Days", symbol: "eye.slash",
+                            message: "Hidden. Tap to show your days again in its settings.")
+        } else {
+            TimelineView(.everyMinute) { context in content(now: context.date) }
+        }
+    }
+
+    private func content(now: Date) -> some View {
+        let weeks = BoardStore.shared.dayHeatmap(weeks: weekCount, now: now)
+        let days = weeks.flatMap { $0 }
+        let summary = BoardDayHeatmap.summary(days: days, weeks: weekCount)
+        return Group {
+            if size == .pill {
+                HStack(spacing: 10) {
+                    Image(systemName: "square.grid.3x3.fill")
+                        .font(.system(size: 18, weight: .semibold)).foregroundStyle(.secondary)
+                    Text(summary).font(.system(size: 14, weight: .medium))
+                        .lineLimit(2).minimumScaleFactor(0.7)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 24)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    BoardFaceHeader(title: "Your Days", symbol: "square.grid.3x3.fill",
+                                    trailing: "\(BoardDayHeatmap.activeDays(days)) days")
+                    if BoardDayHeatmap.activeDays(days) == 0 {
+                        Spacer(minLength: 0)
+                        Text("Days you open Modula will show here, on this iPhone only.")
+                            .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                    } else {
+                        grid(weeks)
+                        if size == .large || size == .extraLarge {
+                            Text("Blank days are just blank. Private to this iPhone; tap for the months in words.")
+                                .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                                .lineLimit(2).minimumScaleFactor(0.8)
+                        }
+                    }
+                }
+                .padding(BoardMetrics.padding)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Your Days. \(summary) Tap for the months in words, or to hide this.")
+        .accessibilityIdentifier("board.dayHeatmap")
+    }
+
+    private func grid(_ weeks: [[BoardDayHeatmap.Day]]) -> some View {
+        GeometryReader { proxy in
+            let gap: CGFloat = 3
+            let columns = CGFloat(max(1, weeks.count))
+            let side = max(3, min((proxy.size.width - gap * (columns - 1)) / columns,
+                                  (proxy.size.height - gap * 6) / 7))
+            HStack(alignment: .top, spacing: gap) {
+                ForEach(Array(weeks.enumerated()), id: \.offset) { _, week in
+                    VStack(spacing: gap) {
+                        ForEach(Array(week.enumerated()), id: \.offset) { _, day in
+                            RoundedRectangle(cornerRadius: min(3, side * 0.3), style: .continuous)
+                                .fill(day.isFuture ? Color.clear : fill(day.level))
+                                .frame(width: side, height: side)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityHidden(true)
+    }
+
+    /// One hue, four strengths, and a neutral blank. The summary and the
+    /// months in words carry the same facts, so colour is never alone.
+    private func fill(_ level: Int) -> Color {
+        switch level {
+        case 1: Color.green.opacity(0.28)
+        case 2: Color.green.opacity(0.5)
+        case 3: Color.green.opacity(0.75)
+        case 4: Color.green
+        default: Color.primary.opacity(0.08)
         }
     }
 }
@@ -3865,9 +4089,13 @@ struct BoardWidgetGallery: View {
 
 struct BoardWidgetSettingsSheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(AppEnvironment.self) private var app: AppEnvironment?
     let widgetID: String
     @Environment(\.dismiss) private var dismiss
     private var store: BoardStore { BoardStore.shared }
+    /// Same optional-environment read as BoardWidgetView, so the sheet
+    /// and the tile pause on exactly the same condition.
+    private var isActingAsNonPrimary: Bool { app?.actingActor.isActingAsNonPrimary == true }
 
     var body: some View {
         NavigationStack {
@@ -4017,10 +4245,57 @@ struct BoardWidgetSettingsSheet: View {
                 ModulaSegmentedControl(segments: ["15", "30", "60", "120"].map { .init(id: $0, title: "\($0) min") },
                                        selection: binding(widget, "goal", "30"), accessibilityLabel: "Daily goal", identifier: { "board.activity.goal.\($0)" })
             }
+        case .dayHeatmap:
+            group("Your Days", footer: "Counted on this iPhone only, from the time Modula is in front of you. Never shared, never on your identity, and removed when the account changes. Removing the widget hides it too; the days themselves are the same local count Time in Modula uses.") {
+                Toggle("Hide your days", isOn: Binding(get: { widget.setting("hidden", "0") == "1" },
+                                                       set: { v in set(widget, "hidden", v ? "1" : "0") }))
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("board.dayHeatmap.hidden")
+            }
+            // A paused tile deliberately opens these settings, so the
+            // fence must hold here too: while acting as another
+            // identity the months are neither computed nor shown, only
+            // the tile's own paused line. Hide above and Remove Widget
+            // below stay available either way.
+            if BoardDayHeatmap.monthsInWordsVisible(hidden: widget.setting("hidden", "0") == "1",
+                                                    isActingAsNonPrimary: isActingAsNonPrimary) {
+                group("The months in words") {
+                    let days = BoardStore.shared.dayHeatmap(weeks: 26).flatMap { $0 }
+                    let months = BoardDayHeatmap.months(days: days, calendar: .current)
+                    if BoardDayHeatmap.activeDays(days) == 0 {
+                        Text("No days recorded yet on this iPhone.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        ForEach(months) { month in
+                            HStack {
+                                Text(month.start, format: .dateTime.month(.wide).year())
+                                    .font(.subheadline.weight(.semibold))
+                                Spacer(minLength: 8)
+                                Text("\(month.activeDays) \(month.activeDays == 1 ? "day" : "days") · \(month.minutes) min")
+                                    .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                            .frame(minHeight: 32)
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                }
+            } else if isActingAsNonPrimary {
+                group("The months in words") {
+                    Text("Paused while you're acting as another identity.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
         case .focus:
-            group("Focus length") {
-                ModulaSegmentedControl(segments: ["10", "25", "45", "60"].map { .init(id: $0, title: "\($0) min") },
-                                       selection: binding(widget, "minutes", "25"), accessibilityLabel: "Focus length", identifier: { "board.focus.\($0)" })
+            group("Focus length", footer: "Drag the wheel sideways for any length from 1 to 120 minutes. Every five minutes is marked on the wheel, and the presets stay one tap away.") {
+                BoardFocusLengthWheel(minutes: Binding(
+                    get: { BoardFocusLength.minutes(stored: widget.setting("minutes", "25")) },
+                    set: { set(widget, "minutes", String(BoardFocusLength.clamped($0))) }))
+                // The presets this editor has always offered. A length
+                // chosen on the wheel that is not one of them simply
+                // leaves the row unselected; tapping one still lands
+                // on it exactly.
+                ModulaSegmentedControl(segments: BoardFocusLength.presets.map { .init(id: String($0), title: "\($0) min") },
+                                       selection: binding(widget, "minutes", "25"), accessibilityLabel: "Focus length presets", identifier: { "board.focus.\($0)" })
             }
         case .water:
             group("Daily goal") {
@@ -4520,6 +4795,269 @@ enum BoardTint: String, CaseIterable, Identifiable {
     @ViewBuilder var fill: some View {
         if self != .glass {
             LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing).opacity(0.62)
+        }
+    }
+}
+
+// MARK: - Focus length wheel (find 465)
+
+/// Find 465 — a tactile wheel for a precise value, only where Modula has
+/// a real bounded value that benefits from one. That is the Board Focus
+/// timer today: its length was four presets and nothing between, while
+/// the widget itself has always rendered any minute count. There is no
+/// media trim to put a wheel on and no camera value genuinely exposed,
+/// so neither gets a decorative one.
+///
+/// The numbers, kept pure so the feel is unit-tested without a finger:
+/// one to 120 minutes (far inside the Live Activity's eight-hour bound),
+/// the four presets the editor has always offered, and detents at
+/// meaningful units rather than every pixel — a light tick per minute
+/// crossed, a firmer one when a five-minute mark or either end is
+/// reached, and silence when the value has not changed.
+enum BoardFocusLength {
+    static let range = 1...120
+    static let presets = [10, 25, 45, 60]
+    /// Wheel travel per minute. The ticks are drawn at this spacing too,
+    /// so the drum never slips under the finger: what moves is what the
+    /// finger moved.
+    static let pointsPerMinute: CGFloat = 10
+
+    static func clamped(_ minutes: Int) -> Int {
+        min(max(minutes, range.lowerBound), range.upperBound)
+    }
+
+    /// What a stored setting means: an old preset or a wheel length as
+    /// written, an out-of-range number held at the nearest end, and
+    /// anything unparseable as the 25 minutes the widget has always
+    /// defaulted to — never a crash or a 999-minute timer.
+    static func minutes(stored: String) -> Int { clamped(Int(stored) ?? 25) }
+
+    /// Where the drum sits mid-drag, fraction and all. Dragging it left
+    /// brings the longer lengths in from the right, as a real drum does,
+    /// and it stops at both ends instead of stretching past them.
+    static func continuous(start: Int, translation: CGFloat) -> Double {
+        min(max(Double(start) - Double(translation / pointsPerMinute), Double(range.lowerBound)),
+            Double(range.upperBound))
+    }
+
+    static func minutes(start: Int, translation: CGFloat) -> Int {
+        clamped(Int(continuous(start: start, translation: translation).rounded()))
+    }
+
+    enum Detent: Equatable { case minute, landmark }
+
+    /// The tick a change earns, if any. A fast drag that jumps over a
+    /// five-minute mark still feels it; leaving a mark does not repeat
+    /// it, and pushing against an end the wheel is already at is silent
+    /// because nothing changed.
+    static func detent(from: Int, to: Int) -> Detent? {
+        guard from != to else { return nil }
+        if to == range.lowerBound || to == range.upperBound { return .landmark }
+        let crossed = (min(from, to)...max(from, to)).contains { $0 != from && $0 % 5 == 0 }
+        return crossed ? .landmark : .minute
+    }
+
+    /// The wheel takes sideways drags only. A drag that starts mostly
+    /// vertical is the person reaching for the sheet's scroll, so it is
+    /// latched out for that touch rather than changing the length on the
+    /// way past.
+    static func acceptsDrag(translation: CGSize) -> Bool {
+        abs(translation.width) >= abs(translation.height)
+    }
+
+    /// Only the ticks the drum can actually show, so a drag redraws a
+    /// window of the wheel rather than all 120 minutes of it.
+    static func visibleMinutes(around continuous: Double, width: CGFloat) -> ClosedRange<Int> {
+        let half = Int((width / pointsPerMinute / 2).rounded(.up)) + 1
+        let centre = Int(continuous.rounded())
+        return clamped(centre - half)...clamped(centre + half)
+    }
+
+    static func label(_ minutes: Int) -> String {
+        minutes == 1 ? "1 minute" : "\(minutes) minutes"
+    }
+}
+
+/// The Focus length as a drum you can feel: the exact length in text,
+/// a stepper beside it, and the wheel underneath — never the only route
+/// to a value. Detents go through `HapticEngine`, so Settings haptics
+/// Off silences the wheel with everything else; the drum is never clear
+/// glass, and under Reduce Transparency (the system's or Modula's own)
+/// the shared glass kit draws it solid and the ticks keep full strength
+/// to the edges instead of fading. VoiceOver gets an adjustable control
+/// whose value is the exact length, one minute per swipe.
+struct BoardFocusLengthWheel: View {
+    @Binding var minutes: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @Environment(\.modulaContrastTransparency) private var inAppContrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// The length under the finger. A drag writes to the widget once,
+    /// when the finger lifts — not on every minute crossed, which would
+    /// re-render the sheet's live preview and update a running timer's
+    /// Live Activity dozens of times for one choice.
+    @State private var draft: Int?
+    @State private var dragStart: Int?
+    @State private var dragTranslation: CGFloat = 0
+    @State private var dragRejected = false
+
+    private var displayed: Int { draft ?? minutes }
+    private var solid: Bool { systemReduceTransparency || inAppContrast == .reduceTransparency }
+    private var continuous: Double {
+        dragStart.map { BoardFocusLength.continuous(start: $0, translation: dragTranslation) }
+            ?? Double(displayed)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // Beside each other at ordinary sizes; stacked at
+            // accessibility sizes, where the exact length needs the
+            // whole line rather than wrapping around the stepper.
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    exactText
+                    stepper
+                }
+            } else {
+                HStack(spacing: 12) {
+                    exactText
+                    Spacer(minLength: 8)
+                    stepper
+                }
+            }
+            wheel
+        }
+    }
+
+    private var exactText: some View {
+        Text(BoardFocusLength.label(displayed))
+            .font(.title2.weight(.bold))
+            .monospacedDigit()
+            .contentTransition(reduceMotion ? .opacity : .numericText(value: Double(displayed)))
+            .accessibilityIdentifier("board.focus.exactLength")
+    }
+
+    private var stepper: some View {
+        Stepper("Focus length", value: Binding(get: { displayed }, set: { commit($0) }),
+                in: BoardFocusLength.range)
+            .labelsHidden()
+            .frame(minHeight: 44)
+            .accessibilityLabel("Focus length")
+            .accessibilityValue(BoardFocusLength.label(displayed))
+            .accessibilityIdentifier("board.focus.stepper")
+    }
+
+    private var wheel: some View {
+        GeometryReader { geo in
+            ZStack {
+                ForEach(BoardFocusLength.visibleMinutes(around: continuous, width: geo.size.width),
+                        id: \.self) { minute in
+                    tick(minute, width: geo.size.width)
+                        .offset(x: CGFloat(Double(minute) - continuous) * BoardFocusLength.pointsPerMinute)
+                }
+                // The fixed mark the drum turns under.
+                Capsule()
+                    .fill(Color.primary)
+                    .frame(width: 3, height: 40)
+                    .offset(y: -9)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .frame(height: 72)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous),
+                     interactive: false, neverClear: true)
+        .contentShape(Rectangle())
+        .gesture(drag)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Focus length wheel")
+        .accessibilityValue(BoardFocusLength.label(displayed))
+        .accessibilityHint("Swipe up or down to change by one minute")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: commit(displayed + 1)
+            case .decrement: commit(displayed - 1)
+            @unknown default: break
+            }
+        }
+        .accessibilityIdentifier("board.focus.wheel")
+    }
+
+    private func tick(_ minute: Int, width: CGFloat) -> some View {
+        let preset = BoardFocusLength.presets.contains(minute)
+        let five = minute % 5 == 0
+        let height: CGFloat = preset ? 30 : five ? 24 : 14
+        // Ticks settle towards the edges, as a drum curving away would —
+        // unless Reduce Transparency asked for full strength throughout.
+        let reach = max(1, Double(width / BoardFocusLength.pointsPerMinute / 2))
+        let fade = solid ? 1 : max(0.25, 1 - abs(Double(minute) - continuous) / reach * 0.75)
+        return ZStack {
+            Capsule()
+                .fill(Color.primary.opacity((five ? 0.75 : 0.4) * fade))
+                .frame(width: five ? 2.5 : 1.5, height: height)
+                .offset(y: -27 + height / 2)
+            if minute % 10 == 0 {
+                Text("\(minute)")
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .opacity(fade)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .offset(y: 20)
+            }
+        }
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 4)
+            .onChanged { value in
+                if dragStart == nil, !dragRejected {
+                    if BoardFocusLength.acceptsDrag(translation: value.translation) {
+                        dragStart = displayed
+                    } else {
+                        dragRejected = true
+                    }
+                }
+                guard let dragStart else { return }
+                dragTranslation = value.translation.width
+                updateDraft(BoardFocusLength.minutes(start: dragStart, translation: dragTranslation))
+            }
+            .onEnded { _ in
+                // One write for the whole drag, then the drum settles on
+                // the minute it was left nearest.
+                if let draft { minutes = draft }
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+                    draft = nil
+                    dragStart = nil
+                    dragTranslation = 0
+                }
+                dragRejected = false
+            }
+    }
+
+    private func updateDraft(_ next: Int) {
+        let next = BoardFocusLength.clamped(next)
+        guard next != displayed else { return }
+        let old = displayed
+        draft = next
+        playDetent(from: old, to: next)
+    }
+
+    private func commit(_ next: Int) {
+        let next = BoardFocusLength.clamped(next)
+        guard next != displayed else { return }
+        let old = displayed
+        minutes = next
+        playDetent(from: old, to: next)
+    }
+
+    private func playDetent(from old: Int, to next: Int) {
+        switch BoardFocusLength.detent(from: old, to: next) {
+        case .minute: HapticEngine.shared.play(.selection)
+        case .landmark: HapticEngine.shared.play(.dragThreshold)
+        case nil: break
         }
     }
 }
@@ -5412,7 +5950,7 @@ extension BoardWidgetKind {
         switch self {
         case .notifications, .messages, .inMail, .scheduled, .drafts, .modules,
              .moliboo, .molibooCare, .stories, .recents, .trending,
-             .callsFavourites, .quickActions, .activity, .streak, .connectNumber: .modula
+             .callsFavourites, .quickActions, .activity, .dayHeatmap, .streak, .connectNumber: .modula
         case .clock, .worldClock, .today, .countdown, .stopwatch, .yearProgress,
              .nextEvent, .month, .weekend, .dayLeft, .weekNumber, .daysSince: .time
         case .notes, .focus, .calculator, .converter, .battery, .tally, .sticky, .checklist: .productivity

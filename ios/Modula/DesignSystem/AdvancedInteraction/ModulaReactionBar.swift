@@ -179,6 +179,11 @@ struct ModulaReactionPicker: View {
     var onPick: (ModulaEmojiReactionOption) -> Void
     /// Shows the trailing "+" (full emoji grid). Nil hides it.
     var onMore: (() -> Void)? = nil
+    /// The write behind a pick will pause (a primary-only reaction
+    /// while a non-primary identity is acting). The pick is still
+    /// delivered so the caller can explain it, but it gets no
+    /// confirmation haptic for a reaction that will not happen.
+    var paused = false
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @State private var appeared = false
@@ -194,7 +199,7 @@ struct ModulaReactionPicker: View {
             ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
                 slot(id: option.id, index: index, title: option.title) {
                     Button {
-                        HapticEngine.shared.play(.reactionSelect)
+                        if !paused { HapticEngine.shared.play(.reactionSelect) }
                         onPick(option)
                     } label: {
                         MessageEmojiLabel(emoji: option.emoji, fontSize: emojiSize)

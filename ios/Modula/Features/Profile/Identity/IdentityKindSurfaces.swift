@@ -419,6 +419,7 @@ struct IdentityKindSurface<Posts: View>: View {
 
             VStack(alignment: .leading, spacing: 18) {
                 factRow
+                if let page, page.hours != nil { PageHoursSurface(page: page) }
                 if isActing { actingState }
                 actionRows
                 ForEach(presentation.sections(facts: facts, standing: standing)) { section in
@@ -811,6 +812,76 @@ struct IdentityPillSurface: ViewModifier {
             content.modulaPrimaryCTA()
         } else {
             content.modulaGlass(in: Capsule(), interactive: false)
+        }
+    }
+}
+
+/// Find 453: published hours on a Company/Page identity. Open-now is
+/// the server's derived claim; the next change is a UTC instant shown
+/// in the visitor's own time, beside the week in the page's zone. The
+/// away line appears only while closed, labelled as the page's own
+/// words — nothing was sent to anyone.
+struct PageHoursSurface: View {
+    let page: ProfilePageBlock
+    @ModulaLivePalette private var palette
+
+    private func instant(_ raw: String?) -> Date? {
+        guard let raw else { return nil }
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return parser.date(from: raw) ?? ISO8601DateFormatter().date(from: raw)
+    }
+
+    var body: some View {
+        if let hours = page.hours {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "clock")
+                        .foregroundStyle(palette.accent)
+                    // No derived claim from the server, no invented state.
+                    Text(page.openNow == true ? "Open now" : page.openNow == false ? "Closed" : "Opening hours")
+                        .font(.subheadline.weight(.semibold))
+                    if page.openNow == true, let closes = instant(page.closesAt) {
+                        Text("Closes \(closes.formatted(date: .omitted, time: .shortened)) your time")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    } else if page.openNow == false, let opens = instant(page.opensAt) {
+                        Text("Opens \(opens.formatted(.dateTime.weekday(.abbreviated).hour().minute())) your time")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                if page.openNow == false, let away = page.awayMessage, !away.isEmpty {
+                    Text(away).font(.subheadline).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                DisclosureGroup("Opening hours (\(hours.timeZone))") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(PageOpeningHours.days, id: \.self) { day in
+                            HStack {
+                                Text(PageOpeningHours.dayLabel(day)).frame(width: 110, alignment: .leading)
+                                Text((hours.weekly[day] ?? []).isEmpty
+                                     ? "Closed"
+                                     : (hours.weekly[day] ?? []).map { "\($0.opens)-\($0.closes)" }.joined(separator: ", "))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .font(.subheadline)
+                        }
+                        ForEach(hours.overrides, id: \.date) { override in
+                            HStack {
+                                Text(override.date).frame(width: 110, alignment: .leading)
+                                Text(override.intervals.isEmpty
+                                     ? "Closed"
+                                     : override.intervals.map { "\($0.opens)-\($0.closes)" }.joined(separator: ", "))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .font(.subheadline)
+                        }
+                    }
+                    .padding(.top, 6)
+                }
+                .font(.subheadline.weight(.medium))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("identity.kind.hours")
         }
     }
 }

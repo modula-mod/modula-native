@@ -151,27 +151,27 @@ final class AppearanceStore {
     /// 3:1 is the WCAG floor for user-interface components and large shapes.
     /// It is not small-text compliance, and accent must never be the only
     /// signal — every accent use keeps its label, icon or shape.
-    static let accentContrastFloor = 3.0
+    nonisolated static let accentContrastFloor = 3.0
     /// The canvases an accent has to survive: the light surface, Paper
     /// (the warm light canvas — Modula Teal clears it at exactly 3.00:1)
     /// and Dim, the lightest dark canvas. A colour that clears Dim clears
     /// every darker canvas by more, and one that clears white and Paper
     /// clears the cool light canvas between them. Raised surfaces are
     /// closer to mid-tone, so accent there is never the only signal.
-    static let accentCanvases = ["#FFFFFF", "#FAF6EE", "#1D242E"]
+    nonisolated static let accentCanvases = ["#FFFFFF", "#FAF6EE", "#1D242E"]
 
-    static func isReadableAccent(hex: String) -> Bool {
+    nonisolated static func isReadableAccent(hex: String) -> Bool {
         guard let normalized = normalizedHex(hex) else { return false }
         return accentCanvases.allSatisfy { (contrastRatio(normalized, $0) ?? 0) >= accentContrastFloor }
     }
 
-    static func contrastRatio(_ first: String, _ second: String) -> Double? {
+    nonisolated static func contrastRatio(_ first: String, _ second: String) -> Double? {
         guard let a = relativeLuminance(hex: first), let b = relativeLuminance(hex: second) else { return nil }
         return (max(a, b) + 0.05) / (min(a, b) + 0.05)
     }
 
     /// WCAG relative luminance of a `#RRGGBB` colour.
-    static func relativeLuminance(hex: String) -> Double? {
+    nonisolated static func relativeLuminance(hex: String) -> Double? {
         guard let normalized = normalizedHex(hex),
               let value = UInt64(normalized.dropFirst(), radix: 16) else { return nil }
         func linear(_ channel: UInt64) -> Double {
@@ -183,7 +183,7 @@ final class AppearanceStore {
             + 0.0722 * linear(value & 255)
     }
 
-    static func normalizedHex(_ raw: String) -> String? {
+    nonisolated static func normalizedHex(_ raw: String) -> String? {
         var hex = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         if hex.hasPrefix("#") { hex.removeFirst() }
         guard hex.count == 6, hex.allSatisfy(\.isHexDigit) else { return nil }
