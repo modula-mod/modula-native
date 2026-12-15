@@ -31,6 +31,8 @@ struct HomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.modulaHeroScope) private var heroScope
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ModulaLivePalette private var palette
     /// Round 42: read once per screen life, so the divider doesn't jump while you scroll.
     @State private var lastVisitCutoff: Date? = HomeLastVisit.previous()
     /// Comments pulled down collapse into this floating bubble; tap it to reopen.
@@ -201,7 +203,7 @@ struct HomeView: View {
             .scrollPosition($scrollPosition)
             .modulaSoftScrollEdge()
             .modulaFreezesScrollDuringReactions()
-            .modulaPinnedTopBar {
+            .modulaPinnedTopBar(backdrop: !pinnedBarIsTabs) {
                 pinnedBarContent
             }
             .environment(\.modulaTopChromeBottom, topChromeBottom)
@@ -368,6 +370,15 @@ struct HomeView: View {
     /// otherwise the switcher compacts into the feed pill on scroll — the
     /// pill lives in the bar, directly under the top chrome, so it can
     /// never drift down the screen.
+    /// True while the pinned bar holds the text tabs. The tabs are
+    /// plain text on opaque canvas, so the bar draws no edge blur
+    /// behind or below them; the pills that swap into the slot still
+    /// get the backdrop that keeps post text from passing under them.
+    private var pinnedBarIsTabs: Bool {
+        !(!isServerFeed && app.home.state(for: mode).newerAvailable)
+            && !showsBackToTop && !feedSwitcherCollapsed
+    }
+
     @ViewBuilder
     private var pinnedBarContent: some View {
         let state = app.home.state(for: mode)
@@ -387,7 +398,7 @@ struct HomeView: View {
     }
 
     /// The scrollable page (sections in Edit Home order, Edit Home button,
-    /// filter chips for social feeds, then the feed slot), extracted from
+    /// then the feed slot), extracted from
     /// `body` so the main view expression stays type-checkable.
     private func homeScrollContent(_ state: HomeModeState, visibleSections: [HomeSection]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -412,17 +423,6 @@ struct HomeView: View {
                 .buttonStyle(.plain)
                 .padding(.leading, ModulaLayout.contentInset + leadingInteractionInset)
                 .accessibilityIdentifier("home.edit")
-
-                if MolibooSaysFlags.isEnabled {
-                    MolibooSaysCard()
-                        .padding(.leading, ModulaLayout.contentInset + leadingInteractionInset)
-                        .padding(.trailing, ModulaLayout.contentInset + trailingInteractionInset)
-                }
-
-                if !isServerFeed {
-                    feedFilterChips
-                        .padding(.bottom, ModulaSpacing.xxs)
-                }
 
                 feedContent(state)
             }
@@ -823,79 +823,96 @@ struct HomeView: View {
         .accessibilityIdentifier(identifier)
     }
 
-    /// Which feed, pinned under the Home header (same pinned-bar pattern as
-    /// Drafts/Activity). The binding reads the current feed id, so the
-    /// control also follows the edge-loop swipe and the Feeds sheet; tapping
-    /// a segment selects that feed in place (`.home(feedID)`), like the
-    /// Feeds sheet does. Segments come from the pinned feeds, never
-    /// hardcoded here.
+    /// Which feed, pinned under the Home header: plain text tabs on
+    /// the canvas (Andrei, 2026-12-15 -- not segmented controls), with
+    /// the feed filter and the Feeds sheet beside them. The binding
+    /// reads the current feed id, so the tabs also follow the
+    /// edge-loop swipe and the Feeds sheet; tapping a tab selects
+    /// that feed in place (`.home(feedID)`), like the Feeds sheet
+    /// does. Tabs come from the pinned feeds, in pin order, never
+    /// hardcoded here, and scroll in their own frame so Filters and
+    /// + stay reachable on a narrow phone and at large text sizes.
+    /// The row is opaque canvas with one hairline under the whole
+    /// row: the pinned bar's edge blur holds the pills that swap
+    /// into this slot, but no blur shows behind or under the tabs.
     private var homeFeedSwitcher: some View {
-        ModulaSegmentedControl(
-            "Feeds",
-            selection: Binding(
-                get: { currentSegment },
-                set: { segment in
-                    guard segment.id != feedID else { return }
-                    app.navigation.replaceContext(with: .home(segment.id))
-                    HapticEngine.shared.play(.navigation)
-                }
-            ),
-            options: switcherSegments,
-            symbol: { $0.symbol },
-            identifier: { "home.feed.\($0.id)" }
-        ) { $0.title }
-        .padding(.leading, ModulaLayout.contentInset + leadingInteractionInset)
-        .padding(.trailing, ModulaLayout.contentInset + trailingInteractionInset)
-        .padding(.vertical, 6)
+        HStack(alignment: .bottom, spacing: 0) {
+            ModulaSegmentedControl(
+                "Feeds",
+                selection: Binding(
+                    get: { currentSegment },
+                    set: { segment in
+                        guard segment.id != feedID else { return }
+                        app.navigation.replaceContext(with: .home(segment.id))
+                        HapticEngine.shared.play(.navigation)
+                    }
+                ),
+                options: switcherSegments,
+                identifier: { "home.feed.\($0.id)" }
+            ) { $0.title }
+            .textTabs()
+            .frame(maxWidth: .infinity)
+            // The filter only filters the social timelines (a server
+            // feed's items never passed through it), so its button is
+            // only here where it does something.
+            if !isServerFeed {
+                feedFilterMenu
+            }
+            Button {
+                PresentationCoordinator.present(.homeFeeds, in: app.navigation)
+                HapticEngine.shared.play(.navigation)
+            } label: {
+                Image(systemName: "plus")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(palette.primary)
+                    .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Add or pin feeds")
+            .accessibilityHint("Opens your feeds, where feeds can be pinned to these tabs")
+            .accessibilityIdentifier("home.feed.add")
+        }
+        .padding(.leading, ModulaLayout.contentInset + leadingInteractionInset - 12)
+        .padding(.trailing, trailingInteractionInset + 4)
         .frame(maxWidth: .infinity)
+        .background(palette.canvas)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(palette.separator).frame(height: 1)
+                .accessibilityHidden(true)
+        }
         .accessibilityIdentifier("home.feed.switcher")
     }
 
-    /// Compact feed pill while the switcher is collapsed on scroll: names the
-    /// current feed, taps open the Feeds sheet, swipes switch feeds (same 44pt
-    /// threshold as the accessory edge-loop swipe). The swipe looks in
-    /// `switcherSegments`, not `segments`, so a transient feed (a deep-linked
-    /// feed that is not a segment yet) can swipe to its neighbours instead
-    /// of being a no-op. Scrolling back to the top brings the full switcher
-    /// back. The pill lives in the pinned bar, not in an overlay — it cannot
-    /// drift down the screen.
-    private var feedSwitcherPill: some View {
-        let segment = currentSegment
-        return ModulaFloatingPill(title: segment.title, symbol: segment.symbol, identifier: "home.feed.pill") {
-            PresentationCoordinator.present(.homeFeeds, in: app.navigation)
-            HapticEngine.shared.play(.navigation)
-        }
-        .simultaneousGesture(DragGesture(minimumDistance: 14).onEnded { value in
-            guard abs(value.translation.width) > abs(value.translation.height) * 1.4,
-                  abs(value.translation.width) > 44,
-                  let next = segment.neighbour(value.translation.width < 0 ? 1 : -1, in: switcherSegments) else { return }
-            guard next.id != feedID else { return }
-            app.navigation.replaceContext(with: .home(next.id))
-            HapticEngine.shared.play(.navigation)
-        })
-        .accessibilityLabel("Current feed: \(segment.title)")
-        .accessibilityHint("Tap for all feeds, swipe left or right to change feed")
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: if let next = segment.neighbour(1, in: switcherSegments) { app.navigation.replaceContext(with: .home(next.id)) }
-            case .decrement: if let next = segment.neighbour(-1, in: switcherSegments) { app.navigation.replaceContext(with: .home(next.id)) }
-            @unknown default: break
+    /// The feed filter, up top beside the tabs (Andrei, 2026-12-15:
+    /// the lower filter bar lives up here as one button with a
+    /// dropdown). Every case filters the loaded feed by real post
+    /// fields, exactly as the bar did; the state is the same one
+    /// `feedFilter` for Home's social timelines, seeded from the
+    /// same saved default, and the bar's long-press actions (the
+    /// loaded count, make this the default, reset) live in the menu
+    /// so nothing the bar could do is lost. An active filter is
+    /// never hidden: the button names it and carries an accent dot,
+    /// and the collapsed feed pill names it too.
+    private var feedFilterMenu: some View {
+        Menu {
+            Picker("Feed filter", selection: Binding(get: { feedFilter }, set: { filter in
+                withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) { feedFilter = filter }
+                HapticEngine.shared.play(.selection)
+            })) {
+                ForEach(HomeFeedFilter.allCases) { filter in
+                    Label(filter.title, systemImage: filter.symbol).tag(filter)
+                }
             }
-        }
-    }
-
-    /// Reference filter chips; each filters the loaded feed by real post fields.
-    private var feedFilterChips: some View {
-        // Shared segmented control; long-press the row to make the current filter Home's default.
-        ModulaSegmentedControl("Feed filter", selection: Binding(get: { feedFilter }, set: { filter in
-            withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) { feedFilter = filter }
-        }), options: HomeFeedFilter.allCases, symbol: { $0.symbol }, identifier: { "home.filter.\($0.rawValue)" }) { $0.title }
-            // Full-bleed rail: when the chips scroll they run to the screen edges with an inset,
-            // instead of being clipped at the right padding.
-            .scrollInset(ModulaLayout.contentInset + leadingInteractionInset)
-            .contextMenu {
+            .pickerStyle(.inline)
+            Section {
                 let count = app.home.visiblePosts(for: mode).filter(feedFilter.matches).count
                 Text("\(count) loaded \(count == 1 ? "post" : "posts")")
+                if feedFilter != .all {
+                    Button("Clear filter", systemImage: "xmark.circle") {
+                        withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) { feedFilter = .all }
+                    }
+                }
                 if defaultFeedFilterRaw == feedFilter.rawValue {
                     Button("Default filter", systemImage: "checkmark") {}
                         .disabled(true)
@@ -912,8 +929,72 @@ struct HomeView: View {
                     }
                 }
             }
-            .accessibilityHint("Long-press to make the selected filter the default")
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "line.3.horizontal.decrease")
+                    .font(.body.weight(.semibold))
+                // The active filter by name, while there is room for a
+                // name: at accessibility sizes the dot and the
+                // accessibility value carry it and the tabs keep the
+                // width they need.
+                if feedFilter != .all, !dynamicTypeSize.isAccessibilitySize {
+                    Text(feedFilter.title)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                }
+            }
+            .foregroundStyle(feedFilter == .all ? palette.secondary : palette.accent)
+            .padding(.horizontal, 8)
+            .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
+            .overlay(alignment: .topTrailing) {
+                if feedFilter != .all {
+                    Circle().fill(palette.accent).frame(width: 7, height: 7)
+                        .padding(.top, 7).padding(.trailing, 5)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Filters")
+        .accessibilityValue(feedFilter.title)
+        .accessibilityHint("Choose which posts this feed shows")
+        .accessibilityIdentifier("home.filter.menu")
+    }
 
+    /// Compact feed pill while the switcher is collapsed on scroll: names the
+    /// current feed, taps open the Feeds sheet, swipes switch feeds (same 44pt
+    /// threshold as the accessory edge-loop swipe). The swipe looks in
+    /// `switcherSegments`, not `segments`, so a transient feed (a deep-linked
+    /// feed that is not a segment yet) can swipe to its neighbours instead
+    /// of being a no-op. Scrolling back to the top brings the full switcher
+    /// back. The pill lives in the pinned bar, not in an overlay — it cannot
+    /// drift down the screen.
+    private var feedSwitcherPill: some View {
+        let segment = currentSegment
+        // The filter button collapses away with the tabs, so an active
+        // filter is named here instead of silently shaping the feed.
+        let activeFilter = (!isServerFeed && feedFilter != .all) ? feedFilter.title : nil
+        return ModulaFloatingPill(title: activeFilter.map { "\(segment.title) · \($0)" } ?? segment.title, symbol: segment.symbol, identifier: "home.feed.pill") {
+            PresentationCoordinator.present(.homeFeeds, in: app.navigation)
+            HapticEngine.shared.play(.navigation)
+        }
+        .simultaneousGesture(DragGesture(minimumDistance: 14).onEnded { value in
+            guard abs(value.translation.width) > abs(value.translation.height) * 1.4,
+                  abs(value.translation.width) > 44,
+                  let next = segment.neighbour(value.translation.width < 0 ? 1 : -1, in: switcherSegments) else { return }
+            guard next.id != feedID else { return }
+            app.navigation.replaceContext(with: .home(next.id))
+            HapticEngine.shared.play(.navigation)
+        })
+        .accessibilityLabel(activeFilter.map { "Current feed: \(segment.title), filter \($0)" } ?? "Current feed: \(segment.title)")
+        .accessibilityHint("Tap for all feeds, swipe left or right to change feed")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: if let next = segment.neighbour(1, in: switcherSegments) { app.navigation.replaceContext(with: .home(next.id)) }
+            case .decrement: if let next = segment.neighbour(-1, in: switcherSegments) { app.navigation.replaceContext(with: .home(next.id)) }
+            @unknown default: break
+            }
+        }
     }
 
     private var modeCaption: some View {
@@ -3509,7 +3590,7 @@ struct HomeBriefingCard: View {
 struct MolibooDayMood {
     enum Tone: Equatable { case celebrate, sleepy, missedYou, needsCare, happy, calm }
     let tone: Tone
-    /// One short line in the Moliboo's voice, for the hero and the "Moliboo says" card.
+    /// One short line in the Moliboo's voice, for the hero.
     let line: String
     /// The care emotion this mood is grounded in (drives the figure's expression).
     let emotion: MolibooEmotion
@@ -3634,106 +3715,6 @@ struct MolibooBriefing {
     }
 }
 
-// MARK: - "Moliboo says" (feature 2)
-//
-// A daily note from the Moliboo, on Home under the Today card. One note per
-// day, picked deterministically from the day + the equipped Moliboo + what's
-// actually true (care, streak, latest moment), so it feels alive instead of
-// generic. There is no Board widget system in this tree (see the manifest),
-// so this is built as a Home card in the HomeTodayCard pattern — a
-// self-contained view that can move into the Board's widget slot unchanged
-// when the Board code lands. Tap it to open the Moliboo world.
-
-enum MolibooSaysFlags {
-    static let key = "moliboo.says.enabled"
-    /// On by default: the note is real on-device data, not a stub.
-    static var isEnabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
-}
-
-struct MolibooSaysCard: View {
-    @Environment(AppEnvironment.self) private var app
-
-    var body: some View {
-        let residentState = MolibooResidentCenter.shared.state
-        let resident = residentState.companion
-        let now = Date()
-        let dayMood = MolibooDayMood.resolve(now: now, resident: resident, streak: MascotProgressStore.shared.streak)
-        let note = resident.map { MolibooSaysNote.today(resident: $0, dayMood: dayMood, now: now) } ?? (residentState.unresolvedMessage ?? "")
-        Button {
-            HapticEngine.shared.play(.navigation)
-            app.navigation.open(.settings(.moliboo))
-        } label: {
-            HStack(alignment: .top, spacing: 12) {
-                if let dna = resident?.dna {
-                    MolibooGenesisDNAFigure(dna: dna, size: 52).accessibilityHidden(true)
-                } else {
-                    Image(systemName: "pawprint.fill").font(.title2).foregroundStyle(.secondary).accessibilityHidden(true)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(resident.map { "\($0.displayName) says" } ?? residentState.unresolvedTitle ?? "Your Moliboo")
-                            .font(.headline)
-                        Spacer()
-                        Image(systemName: dayMood.emotion.symbol)
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                    }
-                    Text(note)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: true, specular: true)
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("home.molibooSays")
-        .task { await MolibooResidentCenter.shared.load(client: app.client, accountID: app.auth.account?.accountId) }
-    }
-}
-
-enum MolibooSaysNote {
-    /// The note for today. Deterministic for the day (same note all day, a new
-    /// one tomorrow) and grounded in what's actually true right now — the
-    /// day's mood first, then the latest care moment, then the streak and
-    /// bond, then a small daily rotation of warm lines.
-    @MainActor
-    static func today(resident: MolibooGenesisCompanion, dayMood: MolibooDayMood, now: Date = Date()) -> String {
-        let care = MolibooCareStore.shared.state(for: resident.registryID)
-        let life = MolibooCareStore.shared.life(for: resident.registryID)
-        let streak = MascotProgressStore.shared.streak
-        // Never the hero's own line: the mood line is already on screen
-        // a few cards up, and this card repeated it word for word
-        // ("Pip is getting sleepy…" twice in one scroll, 2026-12-12
-        // video). The note below is the second true thing, or a quiet one.
-        if let moment = life.moments.first {
-            return moment.text
-        }
-        if streak >= 3 { return "Day \(streak) together — \(resident.displayName) is proud of the streak." }
-        if care.bondLevel > 1 { return "\(resident.displayName) is growing with you — bond level \(care.bondLevel)." }
-        let lines = [
-            "\(resident.displayName) is here whenever you need a hand.",
-            "A quiet day is a good day for building something small.",
-            "\(resident.displayName) saved you a sunny spot for later.",
-        ]
-        return lines[Self.dayIndex(for: now, resident: resident, count: lines.count)]
-    }
-
-    /// Stable day index: the same (day, Moliboo) always picks the same line.
-    private static func dayIndex(for now: Date, resident: MolibooGenesisCompanion, count: Int) -> Int {
-        let key = Self.dayKey(now) + resident.registryID
-        var hash = 0
-        for scalar in key.unicodeScalars { hash = (hash &* 31) &+ Int(scalar.value) }
-        return abs(hash) % max(count, 1)
-    }
-
-    private static func dayKey(_ date: Date, calendar: Calendar = .current) -> String {
-        let c = calendar.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
-    }
-}
-
 private extension View {
     /// Pins the bar's content under the navigation bar, matching
     /// Drafts/Activity. The bar's content swaps in place (switcher, feed
@@ -3741,7 +3722,7 @@ private extension View {
     /// separate overlay below it any more, so no pill can drift down the
     /// screen while shrinking.
     @ViewBuilder
-    func modulaPinnedTopBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
+    func modulaPinnedTopBar<Bar: View>(backdrop: Bool = true, @ViewBuilder _ bar: () -> Bar) -> some View {
         // One full-width backdrop on every OS (2026-12-13 video: the
         // iOS 26 safeAreaBar had none, so the centred Following pill
         // floated bare over post text passing underneath). The bar
@@ -3749,7 +3730,11 @@ private extension View {
         // blur holds through it and fades below.
         let strip = bar()
             .frame(maxWidth: .infinity)
-            .background { ModulaEdgeBlur(edge: .top, solid: 0.65).padding(.bottom, -ModulaEdgeBlur.restingFade) }
+            .background {
+                if backdrop {
+                    ModulaEdgeBlur(edge: .top, solid: 0.65).padding(.bottom, -ModulaEdgeBlur.restingFade)
+                }
+            }
         if #available(iOS 26.0, *) {
             self.safeAreaBar(edge: .top, spacing: 0) { strip }
         } else {
