@@ -200,13 +200,13 @@ enum RNLocalImportHarness {
     /// plus the identity id the root props can carry. Declarative
     /// capabilities are another runtime's words and are refused here,
     /// not granted and then answered unsupported.
-    static var allowedPermissions: Set<String> {
+    nonisolated static var allowedPermissions: Set<String> {
         ModuleCapabilityBroker.rnBridgeActions
             .filter { !FinanceBridge.isScoped($0) }
             .union([ModulePolicy.identityUserID])
     }
 
-    static func isLocalRN(_ release: ModuleCachedRelease) -> Bool {
+    nonisolated static func isLocalRN(_ release: ModuleCachedRelease) -> Bool {
         release.frontendMediaType == RNContributionPackage.mediaType
             && release.releaseId.hasPrefix("local:")
     }
@@ -284,7 +284,7 @@ enum RNLocalImportHarness {
         try activation.removeLocalModule(accountID: accountID, moduleId: moduleID)
     }
 
-    static func describe(_ error: RNContributionError) -> String {
+    nonisolated static func describe(_ error: RNContributionError) -> String {
         switch error {
         case .empty: "the bundle is empty"
         case .tooLarge: "the bundle is over \(RNContributionPackage.maximumBundleBytes) bytes"
