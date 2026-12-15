@@ -172,6 +172,7 @@ enum AccountScopedDefaultsPurge {
         // The messaging, activity and reel stores also drop their in-memory copies in their
         // account-change resets, so a later save cannot rewrite these.
         "messages.hidden.v1",
+        "messages.hiddenPriorLevels.v1",
         "messages.archived.v1",
         "messages.lastRead.v1",
         "messages.outgoingColor.v1",

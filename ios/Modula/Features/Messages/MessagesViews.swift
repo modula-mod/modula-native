@@ -67,7 +67,7 @@ struct MessagesRootView: View {
                 } detail: {
                     switch route {
                     case .conversation(let id):
-                        ConversationView(conversationID: id)
+                        ConversationRouteView(conversationID: id)
                             .modulaZoomDestination(id: "conversation.\(id)", namespace: routeTransitions, reduceMotion: reduceMotion)
                     default:
                         ContentUnavailableView(
@@ -97,7 +97,7 @@ struct MessagesRootView: View {
                 case .conversation(let id):
                     // Plain push (t217u #10): the zoom morph snapshotted the whole thread, which read
                     // as a coloured flash plus a lag on open. A standard push starts drawing at once.
-                    ConversationView(conversationID: id)
+                    ConversationRouteView(conversationID: id)
                 }
             }
             }
@@ -123,6 +123,56 @@ struct MessagesRootView: View {
     private var hidesSystemBackButton: Bool {
         if case .conversation = route { return true }
         return false
+    }
+}
+
+/// Find 455: the one door into a thread. The folder already asked for
+/// Face ID, but a push tap, a deep link or a restored route went
+/// straight to `ConversationView` — the lock held only where it was
+/// drawn. Now every conversation route asks, and the locked screen
+/// names nobody: no title, no avatar, no preview.
+struct ConversationRouteView: View {
+    let conversationID: ConversationID
+    @Environment(AppEnvironment.self) private var app
+    @State private var notice: String?
+
+    var body: some View {
+        if LockedChatPolicy.mayOpen(
+            hidden: app.messaging.isHidden(conversationID),
+            unlockedThisSession: app.messaging.hiddenUnlockedThisSession) {
+            ConversationView(conversationID: conversationID)
+        } else {
+            VStack(spacing: 16) {
+                Image(systemName: "lock.fill")
+                    .font(.largeTitle)
+                    .foregroundStyle(.secondary)
+                Text("This chat is hidden")
+                    .font(.headline)
+                Text(LockedChatPolicy.honestLimits)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                if let notice {
+                    Text(notice).font(.footnote).foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                }
+                Button("Unlock with Face ID or passcode") {
+                    Task {
+                        guard MessagePrivacyAuth.isAvailable else {
+                            notice = "Turn on a device passcode or Face ID in iOS Settings to open hidden chats."
+                            return
+                        }
+                        if await MessagePrivacyAuth.confirm(reason: "Open hidden chats") {
+                            app.messaging.unlockHiddenFolder()
+                        }
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+            }
+            .padding(ModulaLayout.contentInset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityIdentifier("messages.hidden.gate")
+        }
     }
 }
 
@@ -7812,6 +7862,7 @@ enum MessagingNotificationLevel {
         switch level {
         case "all": return "All Messages"
         case "mentions": return "Mentions Only"
+        case "generic": return "No Names"
         case "none": return "Nothing"
         default: return level.capitalized
         }
@@ -7819,6 +7870,7 @@ enum MessagingNotificationLevel {
     static func icon(_ level: String) -> String {
         switch level {
         case "mentions": return "at"
+        case "generic": return "bell.badge"
         case "none": return "bell.slash"
         default: return "bell"
         }

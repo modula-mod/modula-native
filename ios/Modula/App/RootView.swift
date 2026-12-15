@@ -196,6 +196,10 @@ struct RootView: View {
                 // Appearance writes debounce 200 ms; backgrounding must
                 // not lose the last choice inside that window.
                 app.appearance.flushPendingSave()
+                // Find 455: hidden chats relock when Modula leaves the
+                // screen, so an unlocked folder never waits open
+                // behind the app switcher.
+                app.messaging.lockHiddenFolder()
                 ModulaPlayerPool.shared.releasePrepared()
             } else {
                 app.runtime.lifecycle("inactive")

@@ -168,6 +168,9 @@ final class MessagingStore {
     /// Device-only hidden chats, revealed after Face ID / device passcode in the current session.
     private var hiddenIDs: Set<ConversationID> = MessagingIDSetStore.load("messages.hidden.v1")
     private(set) var hiddenUnlockedThisSession = false
+    /// Find 455: the notification level each hidden chat had before it
+    /// was locked, so unlocking restores it instead of guessing.
+    private var hiddenPriorLevels: [ConversationID: String] = MessagingLocalStore.dictionary("messages.hiddenPriorLevels.v1")
     /// Device-only folder name per conversation (never synced).
     private var folderAssignments: [ConversationID: String] = MessagingLocalStore.dictionary("messages.folders.v1")
     /// Local unmute deadlines for timed mute. The server mute flag is still boolean.
@@ -2264,11 +2267,13 @@ final class MessagingStore {
         archivedIDs = []
         archivedSnapshots = [:]
         hiddenIDs = []
+        hiddenPriorLevels = [:]
         lastReadIDs = [:]
         outgoingColorRaw = [:]
         MessagingIDSetStore.save([], "messages.archived.v1")
         MessagingArchiveSnapshotStore.save([:])
         MessagingIDSetStore.save([], "messages.hidden.v1")
+        MessagingLocalStore.save([:], "messages.hiddenPriorLevels.v1")
         MessagingLocalStore.save([:], "messages.lastRead.v1")
         MessagingLocalStore.save([:], "messages.outgoingColor.v1")
     }
@@ -2442,14 +2447,37 @@ final class MessagingStore {
     }
 
     func hide(_ id: ConversationID) {
+        guard !hiddenIDs.contains(id) else { return }
+        // Find 455: the lock reaches the lock screen. The chat's
+        // notification level becomes generic (or silent on a server
+        // that does not offer generic yet) before the folder closes,
+        // and the level it had is kept here, on this iPhone only.
+        let offered = capabilities.features4.notificationLevels
+        if let target = LockedChatPolicy.levelOnLock(offered: offered),
+           let conversation = conversations.first(where: { $0.id == id }) {
+            let prior = conversation.notificationLevel ?? "all"
+            if prior != target {
+                hiddenPriorLevels[id] = prior
+                MessagingLocalStore.save(hiddenPriorLevels, "messages.hiddenPriorLevels.v1")
+                Task { await setNotificationLevel(id, level: target) }
+            }
+        }
         hiddenIDs.insert(id)
         MessagingIDSetStore.save(hiddenIDs, "messages.hidden.v1")
+        // Hits already loaded for this chat leave search with it.
+        historyHits.removeAll { $0.conversationID == id }
         HapticEngine.shared.play(.confirmation)
     }
 
     func unhide(_ id: ConversationID) {
         hiddenIDs.remove(id)
         MessagingIDSetStore.save(hiddenIDs, "messages.hidden.v1")
+        if let restore = LockedChatPolicy.levelOnUnlock(
+            prior: hiddenPriorLevels[id], offered: capabilities.features4.notificationLevels) {
+            Task { await setNotificationLevel(id, level: restore) }
+        }
+        hiddenPriorLevels[id] = nil
+        MessagingLocalStore.save(hiddenPriorLevels, "messages.hiddenPriorLevels.v1")
         HapticEngine.shared.play(.selection)
     }
 
@@ -3086,6 +3114,10 @@ extension MessagingStore {
     /// the records live in the Keychain; called on return to the inbox and
     /// around every batch, never from view rendering.
     func pruneEncryptedHistoryHits() {
+        // Find 455: a hidden chat is out of global search too, locked
+        // or unlocked. Search inside the chat still works once it is
+        // open; the inbox field must never surface its words.
+        historyHits.removeAll { isHidden($0.conversationID) }
         guard !historyHits.isEmpty else { return }
         var treatedByConversation: [ConversationID: Bool] = [:]
         historyHits = Self.searchHitsExcludingEncrypted(historyHits) { id in
@@ -3119,7 +3151,7 @@ extension MessagingStore {
             pruneEncryptedHistoryHits()
             let seen = Set(historyHits.map(\.id))
             let newHits = Self.searchHitsExcludingEncrypted(page.items) { isTreatedAsEncrypted($0) }
-                .filter { !seen.contains($0.id) }
+                .filter { !seen.contains($0.id) && !isHidden($0.conversationID) }
             historyHits.append(contentsOf: newHits)
             historyCursor = page.nextCursor
             historyHasMore = Self.historySearchHasContinuation(

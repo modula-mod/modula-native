@@ -25,6 +25,34 @@ enum MessagePrivacyAuth {
     }
 }
 
+/// Find 455: what locking a chat does to its notifications, pure so
+/// the combinations are testable. The server is told a notification
+/// level, never that the chat is locked. `generic` notifies without
+/// naming anyone; a server that does not offer it yet gets `none`,
+/// because silence is honest and a named lock-screen push is not.
+/// Unlocking restores the level the chat had before, when the server
+/// still offers it.
+enum LockedChatPolicy {
+    static func levelOnLock(offered: [String]) -> String? {
+        if offered.contains("generic") { return "generic" }
+        if offered.contains("none") { return "none" }
+        return nil
+    }
+
+    static func levelOnUnlock(prior: String?, offered: [String]) -> String? {
+        guard let prior, offered.contains(prior) else { return nil }
+        return prior
+    }
+
+    /// Every route into a thread asks this, not only the folder: a
+    /// push tap or a deep link must not walk past the lock.
+    static func mayOpen(hidden: Bool, unlockedThisSession: Bool) -> Bool {
+        !hidden || unlockedThisSession
+    }
+
+    static let honestLimits = "Hidden chats are locked on this iPhone with Face ID or your device passcode, and stay out of the chat list and search. Notifications name nobody. This is not encryption and not a secret from anyone who can unlock this iPhone: calls can still arrive, the other person still has their copy, and there is no Modula code to forget or recover."
+}
+
 /// Identifies a batch of conversations for a sheet presentation.
 struct IdentifiedIDList: Identifiable {
     let ids: [ConversationID]
@@ -166,7 +194,7 @@ struct HiddenChatsView: View {
         Group {
             if items.isEmpty {
                 ContentUnavailableView("No hidden chats", systemImage: "eye.slash",
-                                       description: Text("Hidden chats stay on this iPhone and are locked behind Face ID or your device passcode."))
+                                       description: Text(LockedChatPolicy.honestLimits))
             } else {
                 List(items) { conversation in
                     Button { onOpen(conversation) } label: {

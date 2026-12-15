@@ -1015,3 +1015,58 @@ final class ChatGifStickerTests: XCTestCase {
                        "> q\n{{sticker:anim:party}}\nwords")
     }
 }
+
+/// Finds 455 and 453: the locked-chat notification rule, the one door
+/// into a thread, and page hours decoding. Pure, no network.
+final class LockedChatsAndPageHoursTests: XCTestCase {
+    func testLockingAsksForGenericAndFallsBackToSilence() {
+        XCTAssertEqual(LockedChatPolicy.levelOnLock(offered: ["all", "mentions", "generic", "none"]), "generic")
+        // A server without generic yet: silence, never a named push.
+        XCTAssertEqual(LockedChatPolicy.levelOnLock(offered: ["all", "mentions", "none"]), "none")
+        XCTAssertNil(LockedChatPolicy.levelOnLock(offered: []))
+    }
+
+    func testUnlockingRestoresOnlyWhatTheServerStillOffers() {
+        XCTAssertEqual(LockedChatPolicy.levelOnUnlock(prior: "mentions", offered: ["all", "mentions", "generic", "none"]), "mentions")
+        XCTAssertNil(LockedChatPolicy.levelOnUnlock(prior: "mentions", offered: ["all", "none"]))
+        XCTAssertNil(LockedChatPolicy.levelOnUnlock(prior: nil, offered: ["all"]))
+    }
+
+    func testEveryRouteAsksTheLock() {
+        XCTAssertTrue(LockedChatPolicy.mayOpen(hidden: false, unlockedThisSession: false))
+        XCTAssertFalse(LockedChatPolicy.mayOpen(hidden: true, unlockedThisSession: false))
+        XCTAssertTrue(LockedChatPolicy.mayOpen(hidden: true, unlockedThisSession: true))
+        // The limits are stated, not sold.
+        XCTAssertTrue(LockedChatPolicy.honestLimits.contains("not encryption"))
+        XCTAssertTrue(LockedChatPolicy.honestLimits.contains("calls can still arrive"))
+    }
+
+    func testPageHoursDecodeAndRoundTrip() throws {
+        let value = try JSONDecoder().decode(JSONValue.self, from: Data("""
+        {"category":"company","links":[],"verifiedOrganisation":false,"teamCount":0,
+         "hours":{"timeZone":"Europe/London",
+                  "weekly":{"mon":[{"opens":"09:00","closes":"17:00"}],
+                            "tue":[{"opens":"09:00","closes":"12:30"},{"opens":"13:30","closes":"17:00"}]},
+                  "overrides":[{"date":"2026-12-25","intervals":[]}]},
+         "openNow":false,"opensAt":"2026-12-15T13:30:00.000Z","closesAt":null,
+         "awayMessage":"Back after lunch."}
+        """.utf8))
+        let page = try XCTUnwrap(ProfilePageBlock.from(value))
+        XCTAssertEqual(page.hours?.timeZone, "Europe/London")
+        XCTAssertEqual(page.hours?.weekly["mon"], [PageHoursInterval(opens: "09:00", closes: "17:00")])
+        XCTAssertEqual(page.hours?.weekly["sun"], [])
+        XCTAssertEqual(page.openNow, false)
+        XCTAssertEqual(page.awayMessage, "Back after lunch.")
+        // Split days plus an override: shown and preserved, not flattened.
+        XCTAssertEqual(page.hours?.isSimple, false)
+        XCTAssertEqual(PageOpeningHours.from(page.hours?.json), page.hours)
+    }
+
+    func testAPageWithoutHoursClaimsNothing() throws {
+        let value = try JSONDecoder().decode(JSONValue.self, from: Data(
+            #"{"category":"brand","links":[],"verifiedOrganisation":true,"teamCount":2}"#.utf8))
+        let page = try XCTUnwrap(ProfilePageBlock.from(value))
+        XCTAssertNil(page.hours)
+        XCTAssertNil(page.openNow)
+    }
+}

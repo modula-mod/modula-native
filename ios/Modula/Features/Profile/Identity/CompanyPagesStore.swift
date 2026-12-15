@@ -416,9 +416,17 @@ final class CompanyPagesStore {
     }
 
     @discardableResult
-    func createPage(actorId: String, handle: String, category: String, about: String?, links: [PageLinkItem]) async -> Bool {
+    func createPage(actorId: String, handle: String, category: String, about: String?, links: [PageLinkItem],
+                    hours: PageOpeningHours? = nil, awayMessage: String? = nil) async -> Bool {
         do {
-            let page = try await client.createPage(actorId: actorId, category: category, about: about, links: links)
+            let page = try await client.createPage(actorId: actorId, category: category, about: about, links: links, hours: hours, awayMessage: awayMessage)
+            // An older server ignores fields it does not know. Hours
+            // sent and not echoed were not saved, and the editor must
+            // say so rather than close over a claim that is not live.
+            if hours != nil, page != nil, page?.hours == nil {
+                actionError = "The page was created, but opening hours are not available on the server yet."
+                return false
+            }
             if let page {
                 pageBlockLoaded.insert(actorId)
                 pageBlocks[actorId] = page
@@ -449,9 +457,14 @@ final class CompanyPagesStore {
     }
 
     @discardableResult
-    func updatePage(actorId: String, category: String, about: String?, links: [PageLinkItem]) async -> Bool {
+    func updatePage(actorId: String, category: String, about: String?, links: [PageLinkItem],
+                    hours: PageOpeningHours? = nil, awayMessage: String? = nil) async -> Bool {
         do {
-            let page = try await client.updatePage(actorId: actorId, category: category, about: about, links: links)
+            let page = try await client.updatePage(actorId: actorId, category: category, about: about, links: links, hours: hours, awayMessage: awayMessage)
+            if hours != nil, page?.hours == nil {
+                actionError = "Opening hours are not available on the server yet, so they were not saved."
+                return false
+            }
             pageBlockLoaded.insert(actorId)
             pageBlocks[actorId] = page
             actionError = nil
