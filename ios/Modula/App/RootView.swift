@@ -93,6 +93,9 @@ struct RootView: View {
                 ModulaSheet(sizing: presentation.sheetSizing) { PresentationView(presentation: presentation) }
             }
             .modulaSheetStyle()
+            // The proof this sheet committed: only a sheet that appeared
+            // can be queued against, because only it will call onDismiss.
+            .onAppear { navigation.presentationDidAppear() }
         }
         .overlay {
             // Morphs from Dynamic Island (or notch/status fallback). Shared by every `flash`.
@@ -600,7 +603,7 @@ struct RouteView: View {
         case .developer(.callScreens): CallScreensGallery()
         case .developer(let route): DevelopmentRouteView(title: route.rawValue.capitalized, symbol: "hammer")
         case .command:
-            CommandCenterView(context: .global)
+            CommandCenterView(context: .global, isPushedRoute: true)
         case .saved(let section):
             SavedView(section: {
                 switch section {

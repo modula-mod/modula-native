@@ -441,6 +441,7 @@ final class CommandExecutionTests: XCTestCase {
             let navigation = NavigationCoordinator()
             navigation.spatialEnabledOverride = false
             navigation.presented = .createPicker
+            navigation.presentationDidAppear()
             XCTAssertEqual(
                 CommandExecutor.perform(action, navigation: navigation) { navigation.present($0) },
                 .executed
@@ -460,6 +461,7 @@ final class CommandExecutionTests: XCTestCase {
     func testComposeFromTheCreatePickerPresentsAfterDismissal() {
         let navigation = NavigationCoordinator()
         navigation.presented = .createPicker
+        navigation.presentationDidAppear()
         XCTAssertEqual(
             CommandExecutor.perform(.composeStart(.post), navigation: navigation) { navigation.present($0) },
             .executed
@@ -482,6 +484,48 @@ final class CommandExecutionTests: XCTestCase {
             .executed
         )
         XCTAssertEqual(navigation.presented, .composer(.post))
+    }
+
+    func testPushedCommandRouteIsReplacedByItsDestinationNotPoppedAfter() {
+        // Review 6353715559: the pushed Command Centre opened the
+        // destination and only then dismissed itself, so the pop could
+        // remove the destination just opened. A route removes the
+        // command route first; a presentation leaves it underneath.
+        let navigation = NavigationCoordinator()
+        navigation.spatialEnabledOverride = false
+        navigation.open(.post("under", .root))
+        navigation.open(.command)
+        XCTAssertEqual(navigation.path(for: .home), [.post("under", .root), .command])
+        XCTAssertEqual(
+            CommandExecutor.perform(
+                .routeOpen(.post("p1", .root)),
+                navigation: navigation,
+                beforeOpeningRoute: { navigation.removePushedCommandRoute() }
+            ) { navigation.present($0) },
+            .executed
+        )
+        XCTAssertEqual(navigation.path(for: .home), [.post("under", .root), .post("p1", .root)],
+                       "Command replaced by the destination, Back keeps the screen underneath")
+
+        navigation.open(.command)
+        XCTAssertEqual(
+            CommandExecutor.perform(
+                .composeStart(.post),
+                navigation: navigation,
+                beforeOpeningRoute: { navigation.removePushedCommandRoute() }
+            ) { navigation.present($0) },
+            .executed
+        )
+        XCTAssertEqual(navigation.presented, .composer(.post))
+        XCTAssertEqual(navigation.path(for: .home).last, .command,
+                       "A presentation never pops the pushed screen under it")
+
+        // The removal itself can only ever take Command Centre off.
+        let other = NavigationCoordinator()
+        other.spatialEnabledOverride = false
+        other.open(.post("p1", .root))
+        other.removePushedCommandRoute()
+        XCTAssertEqual(other.path(for: .home), [.post("p1", .root)])
     }
 
     func testUnavailableCommandDoesNotExecute() {
