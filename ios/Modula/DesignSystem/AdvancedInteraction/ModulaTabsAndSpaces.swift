@@ -172,7 +172,7 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     /// content: a full touch target with room for the underline under
     /// the title, at every text size. The titles themselves grow past
     /// it at accessibility sizes -- this is a floor, never a cap.
-    static let textTabMinimumHeight: CGFloat = 48
+    static var textTabMinimumHeight: CGFloat { 48 }
 
     init(segments: [Segment], selection: Binding<ID>, forceScroll: Bool = false, compact: Bool = false,
          accessibilityLabel: String = "Tabs", identifier: ((ID) -> String)? = nil, onSelection: ((ID) -> Void)? = nil) {
