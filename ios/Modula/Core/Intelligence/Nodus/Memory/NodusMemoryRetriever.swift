@@ -32,18 +32,21 @@ struct NodusMemoryRetriever: Sendable {
             .sorted { $0.updatedAt > $1.updatedAt }
             .map { NodusMemoryMatch(item: $0, relevance: 1) }
         guard !queryTerms.isEmpty else { return Array(pinned.prefix(topK)) }
-        // Ask first needs both halves, in this order: explicit
-        // recall intent in the person's own words, and a specific
-        // subject phrase (see promptedMatch). Without the intent
-        // -- an ordinary question, a statement, a reminder to do
-        // something -- ask-first surfaces nothing at all, however
-        // exact the wording it happens to share with a memory,
-        // pinned memories included.
-        let promptedSegments = door == .promptedOnly ? Self.segments(query) : []
-        let promptedPhrases = Self.subjectPhrases(promptedSegments)
+        // Ask first needs an explicit interrogative recall whose
+        // own object is a specific subject phrase (see
+        // authorizedRecallPhrases). Intent and subject are never
+        // computed over the whole query and combined afterwards:
+        // the only phrases that exist here are the ones a recall
+        // question itself authorised, so wording from any other
+        // sentence, clause or request cannot borrow that intent.
+        // Without one -- an ordinary question, a statement, an
+        // instruction to store or to act -- ask-first surfaces
+        // nothing at all, however exact the wording it happens to
+        // share with a memory, pinned memories included.
+        let promptedPhrases = door == .promptedOnly
+            ? Self.authorizedRecallPhrases(query) : []
         if door == .promptedOnly {
-            guard Self.hasExplicitRecallIntent(promptedSegments),
-                  !promptedPhrases.isEmpty else { return [] }
+            guard !promptedPhrases.isEmpty else { return [] }
         }
         let matched = eligible.filter { door == .promptedOnly || !$0.isPinned }.compactMap { item -> NodusMemoryMatch? in
             let overlap: Set<String>
@@ -76,17 +79,41 @@ struct NodusMemoryRetriever: Sendable {
     /// by hoping a word list is complete. A Personal memory
     /// surfaces under ask-first only when BOTH hold:
     ///
-    /// 1. Explicit recall intent: the person actually asked for
-    ///    a memory -- a recall verb addressed to the Moliboo
-    ///    ("do you remember", "can you recall", a clause-initial
-    ///    "remember ..."), a question about
-    ///    what they themselves said ("what did I tell you", "what
-    ///    did I say about", "did I mention"), or the Romanian
-    ///    equivalents ("iti amintesti", "ce ti-am spus"). An ordinary
-    ///    question about the same words, a statement, the person
-    ///    remembering something themselves ("I remember ..."), and
-    ///    a reminder to act ("remember to ...", "remind me to ...")
-    ///    are none of them asking, and surface nothing.
+    /// 1. An explicit interrogative recall, bound to its own
+    ///    object. The unit is one sentence, and it must end in a
+    ///    question mark: the punctuation is read, never discarded,
+    ///    so a statement wearing a question's words asks nothing.
+    ///    After an optional greeting, the sentence's first clause
+    ///    must open with one of the closed interrogative markers
+    ///    below -- "do you remember", "can you recall", "what did
+    ///    I tell you about", "did I mention", the Romanian
+    ///    equivalents -- and the subject phrase must be that
+    ///    marker's immediate object: the next two tokens, past an
+    ///    optional "about"/"despre" and one determiner. Nothing
+    ///    else in the query is ever a candidate. A later sentence,
+    ///    a coordinated or comma-joined request, an alternative
+    ///    after "or", and every word after the object contribute
+    ///    no phrase, so "do you remember the Porto build? Make a
+    ///    new sleep schedule", the same two intents in the other
+    ///    order, and both joined in one sentence can surface at
+    ///    most the Porto build and nothing the planning request
+    ///    named. A marker
+    ///    buried mid-clause or in a later clause is someone else's
+    ///    question, a hypothetical or a report, not this person
+    ///    asking, and a quoted sentence asks nothing either.
+    ///    Negation anywhere in the question sentence -- not, never,
+    ///    nothing, without, a contraction's "t", Romanian nu or
+    ///    niciodata -- refuses the whole sentence, so a subject
+    ///    the person said not to bring up is never the one that
+    ///    retrieves it. The shapes that ordinarily mean "store
+    ///    this" are not markers at all, question mark or not:
+    ///    clause-initial or bare "remember ...", "please/can/will
+    ///    you remember ...", "keep this in your memory", "from
+    ///    your memory", memorise, note, save and their kin, and
+    ///    neither are imperatives ("remind me about ..."), an
+    ///    ordinary question, the person remembering something
+    ///    themselves, or a reminder to act. Recall is asked for
+    ///    in a question or not at all.
     /// 2. A genuinely specific subject: a subject phrase of two
     ///    subject terms that stand next to each other, in the same
     ///    order, in the ORIGINAL tokens of both the query and the
@@ -123,12 +150,16 @@ struct NodusMemoryRetriever: Sendable {
     /// adjectives, and none needs to.
     ///
     /// Privacy beats recall, and the losses are real and accepted:
-    /// ask-first now answers only an explicit request to recall,
-    /// and only for a subject phrase worded adjacently in both the
-    /// question and the memory -- "what did I tell you about my
-    /// sister" surfaces nothing, and neither does a subject raised
-    /// in a different order, across a comma, or with any word at
-    /// all in between. Digit tokens, plurals and other final -s,
+    /// ask-first now answers only a question-marked interrogative
+    /// recall, and only for the subject phrase that is its
+    /// immediate object, worded adjacently in both the question
+    /// and the memory -- "what did I tell you about my sister"
+    /// surfaces nothing, and neither does a subject raised in a
+    /// different order, across a comma, with any word at all in
+    /// between, behind an adjective or a "how"/"when", as the
+    /// second thing a sentence asks about, without a question
+    /// mark, or in any sentence that also negates something.
+    /// Digit tokens, plurals and other final -s,
     /// and nouns that wear a verb, adjective or degree ending
     /// ("sister", "mother", "therapy", "city", "forest", "family",
     /// "building") count for nothing here. What remains is the
@@ -169,59 +200,204 @@ struct NodusMemoryRetriever: Sendable {
         return segments
     }
 
-    /// The recall verbs that, addressed to the Moliboo, ask for a
-    /// memory. Finite and closed, like the phrases below: intent
-    /// is a small set of ways of asking, not open vocabulary.
+    /// The recall verbs, never a subject term themselves: asking
+    /// to recall is not the thing asked about.
     private static let recallVerbs: Set<String> = [
         "remember", "recall", "recollect",
     ]
 
-    /// Explicit recall intent, in either language, as consecutive
-    /// original tokens inside one clause: questions about what the
-    /// person themselves told, said or mentioned, being reminded
-    /// of something, and the Romanian equivalents (diacritic-
-    /// folded, so "ce ti-am spus" is ce/ti/am/spus).
-    private static let recallPhrases: [[String]] = [
-        ["what", "did", "i", "tell"], ["what", "did", "i", "say"],
-        ["what", "have", "i", "told"], ["what", "have", "i", "said"],
-        ["what", "i", "told", "you"], ["did", "i", "tell", "you"],
-        ["have", "i", "told", "you"],
-        ["did", "i", "mention"], ["have", "i", "mentioned"],
-        ["what", "did", "i", "mention"], ["remind", "me", "what"],
-        ["remind", "me", "about"], ["what", "do", "you", "know", "about", "me"],
-        ["from", "your", "memory"], ["in", "your", "memory"],
+    /// The closed interrogative markers, in either language, as
+    /// consecutive original tokens opening a clause. Every one is
+    /// a question about a memory that already exists. Deliberately
+    /// absent, because they ordinarily mean "store this" or are
+    /// not questions at all: bare or clause-initial "remember",
+    /// "please/can/could/will you remember" ("can you remember my
+    /// schedule starts at midnight?" is an instruction to
+    /// memorise, where "can you recall" can only retrieve), the
+    /// bare meta phrases "in/from your memory" and "din memoria
+    /// ta", and the imperatives "remind me ..." and
+    /// "aminteste-mi ...". No open vocabulary is listed here: a
+    /// way of asking that is not one of these simply does not open
+    /// ask-first.
+    private static let recallMarkers: [[String]] = [
+        ["do", "you", "remember", "what", "i", "told", "you", "about"],
+        ["do", "you", "remember", "what", "i", "said", "about"],
+        ["what", "did", "i", "tell", "you", "about"],
+        ["what", "have", "i", "told", "you", "about"],
+        ["do", "you", "remember", "anything", "about"],
+        ["do", "you", "recall", "anything", "about"],
+        ["what", "do", "you", "remember", "about"],
+        ["what", "do", "you", "recall", "about"],
+        ["what", "did", "i", "mention", "about"],
+        ["what", "did", "i", "say", "about"],
+        ["what", "have", "i", "said", "about"],
+        ["did", "i", "tell", "you", "about"],
+        ["have", "i", "told", "you", "about"],
+        ["do", "you", "still", "remember"],
+        ["do", "you", "still", "recall"],
+        ["do", "you", "still", "recollect"],
+        ["do", "you", "remember"], ["do", "you", "recall"],
+        ["do", "you", "recollect"], ["can", "you", "recall"],
+        ["could", "you", "recall"], ["can", "you", "recollect"],
+        ["could", "you", "recollect"], ["did", "i", "mention"],
+        ["have", "i", "mentioned"],
+        ["ce", "ti", "am", "spus", "despre"],
+        ["ce", "ti", "am", "zis", "despre"],
+        ["ce", "iti", "amintesti", "despre"],
+        ["ce", "ai", "retinut", "despre"],
+        ["ai", "retinut", "despre"], ["ti", "am", "mentionat"],
         ["iti", "amintesti"], ["ti", "amintesti"],
-        ["ce", "ti", "am", "spus"], ["ce", "ti", "am", "zis"],
-        ["ti", "am", "mentionat"], ["aminteste", "mi", "ce"],
-        ["aminteste", "mi", "despre"], ["ce", "ai", "retinut"],
-        ["ai", "retinut", "despre"], ["ce", "stii", "despre", "mine"],
-        ["din", "memoria", "ta"],
     ]
 
-    private static func hasExplicitRecallIntent(_ segments: [[String]]) -> Bool {
-        for segment in segments {
-            // A recall verb addressed to the Moliboo: opening a
-            // clause, after "please", or with "you" just before it
-            // ("do you still remember"). Anyone else remembering
-            // something -- "I remember", "she will remember", "the
-            // app should remember" -- is a statement, and a
-            // reminder to act ("remember to sleep") asks for no
-            // memory either.
-            for index in segment.indices where recallVerbs.contains(segment[index]) {
-                let before = index > 0 ? segment[index - 1] : ""
-                let after = index + 1 < segment.count ? segment[index + 1] : ""
-                let addressed = index == 0 || before == "please"
-                    || segment[max(0, index - 2)..<index].contains("you")
-                if addressed, after != "to" { return true }
+    /// Negation, closed class in either language, including what
+    /// the tokenizer makes of contractions: "don't" and "can't"
+    /// leave a lone "t", Romanian "n-ai" a lone "n". One of these
+    /// anywhere in the question sentence refuses it whole.
+    private static let negations: Set<String> = [
+        "not", "no", "nope", "nah", "never", "neither", "nor",
+        "none", "nothing", "nobody", "nowhere", "cannot", "cant",
+        "wont", "dont", "isnt", "arent", "wasnt", "werent",
+        "hasnt", "havent", "hadnt", "wouldnt", "couldnt",
+        "shouldnt", "mustnt", "didnt", "doesnt", "aint", "t",
+        "without", "forget",
+        "nu", "n", "nici", "niciodata", "nimic", "nimeni",
+        "nicaieri", "fara", "uita",
+    ]
+
+    /// What may stand before the marker: a greeting or a discourse
+    /// word, nothing with content of its own. Any other word first
+    /// -- "she asked", "if I ask", "make a schedule and" -- and
+    /// the clause is not this person opening a recall question.
+    private static let greetingWords: Set<String> = [
+        "hi", "hey", "hello", "please", "so", "well", "ok", "okay",
+        "and", "moliboo", "salut", "buna", "deci", "si",
+    ]
+
+    /// The one determiner that may stand between a marker and its
+    /// object ("the Porto build", "my sleep schedule").
+    private static let objectDeterminers: Set<String> = [
+        "the", "a", "an", "my", "our", "this", "that",
+        "o", "un", "acea", "acel", "aceasta", "acesta",
+    ]
+
+    private struct QuerySentence {
+        let clauses: [[String]]
+        let isQuestion: Bool
+        let isQuoted: Bool
+    }
+
+    /// The query as sentences of clauses of folded tokens, with
+    /// the terminator kept: a question mark is what makes a
+    /// sentence a question, and discarding it is what once made
+    /// "remember my sleep schedule starts at midnight" read as
+    /// asking. Full stops and exclamation marks end statements;
+    /// any other punctuation ends a clause inside the sentence,
+    /// and a quotation mark anywhere marks the sentence quoted.
+    private static func querySentences(_ value: String) -> [QuerySentence] {
+        var sentences: [QuerySentence] = []
+        var clauses: [[String]] = []
+        var clause: [String] = []
+        var token = ""
+        var quoted = false
+        func endToken() {
+            if !token.isEmpty { clause.append(token); token = "" }
+        }
+        func endClause() {
+            endToken()
+            if !clause.isEmpty { clauses.append(clause); clause = [] }
+        }
+        func endSentence(isQuestion: Bool) {
+            endClause()
+            if !clauses.isEmpty {
+                sentences.append(QuerySentence(
+                    clauses: clauses, isQuestion: isQuestion,
+                    isQuoted: quoted))
             }
-            for phrase in recallPhrases where phrase.count <= segment.count {
-                for start in 0...(segment.count - phrase.count)
-                where Array(segment[start..<(start + phrase.count)]) == phrase {
-                    return true
+            clauses = []
+            quoted = false
+        }
+        for character in value.folding(
+            options: [.caseInsensitive, .diacriticInsensitive], locale: .current) {
+            if character.isLetter || character.isNumber {
+                token.append(character)
+            } else if character.isWhitespace || character == "-"
+                        || character == "'" || character == "\u{2019}" {
+                endToken()
+            } else if character == "?" || character == "\u{FF1F}" {
+                endSentence(isQuestion: true)
+            } else if character == "." || character == "!"
+                        || character == "\u{2026}" {
+                endSentence(isQuestion: false)
+            } else {
+                if "\"\u{201C}\u{201D}\u{00AB}\u{00BB}".contains(character) {
+                    quoted = true
                 }
+                endClause()
             }
         }
-        return false
+        endSentence(isQuestion: false)
+        return sentences
+    }
+
+    /// The only subject phrases ask-first may ever match: one per
+    /// question sentence at most, the immediate object of the
+    /// interrogative marker that opens its first content clause.
+    /// Intent and subject are bound here, in one place, so there
+    /// is no whole-query intent for another sentence's, clause's
+    /// or request's wording to borrow, and no phrase list for a
+    /// negated or stored subject to hide in. Two recall questions
+    /// in one message each authorise their own object; everything
+    /// after an object -- a coordinated request, an alternative,
+    /// a relative clause -- authorises nothing.
+    private static func authorizedRecallPhrases(_ query: String) -> Set<String> {
+        var phrases: Set<String> = []
+        let markers = recallMarkers.sorted { $0.count > $1.count }
+        for sentence in querySentences(query)
+        where sentence.isQuestion && !sentence.isQuoted {
+            // Negation refuses the sentence whole, wherever in it
+            // the negation stands: a negated recall and a recall
+            // of a subject the same sentence says not to bring up
+            // are refused on the same terms. Negation in some
+            // other sentence refuses only that sentence.
+            guard !sentence.clauses.flatMap({ $0 })
+                .contains(where: { negations.contains($0) }) else { continue }
+            var clauses = sentence.clauses
+            while let first = clauses.first,
+                  first.allSatisfy({ greetingWords.contains($0) }) {
+                clauses.removeFirst()
+            }
+            guard var clause = clauses.first else { continue }
+            while let first = clause.first, greetingWords.contains(first) {
+                clause.removeFirst()
+            }
+            // Anchored, longest first: the marker opens the clause
+            // or there is no marker, and "do you remember anything
+            // about" is never read as "do you remember" with an
+            // object called anything.
+            guard let marker = markers.first(where: { clause.starts(with: $0) })
+            else { continue }
+            var index = marker.count
+            if index < clause.count,
+               clause[index] == "about" || clause[index] == "despre" {
+                index += 1
+            }
+            if index < clause.count,
+               objectDeterminers.contains(clause[index]) {
+                index += 1
+            }
+            // The immediate object, exactly: the next two original
+            // tokens, both subject terms. A "how", an adjective, a
+            // digit or any other word there and this question
+            // authorises nothing, however specific its later
+            // wording.
+            guard index + 1 < clause.count else { continue }
+            let first = clause[index]
+            let second = clause[index + 1]
+            guard first != second, first.count >= 4, second.count >= 4,
+                  isSubject(first), isSubject(second) else { continue }
+            phrases.insert(first + "\u{1}" + second)
+        }
+        return phrases
     }
 
     private static func isSubject(_ term: String) -> Bool {
