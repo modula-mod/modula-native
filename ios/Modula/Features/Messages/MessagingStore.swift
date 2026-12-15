@@ -219,7 +219,43 @@ final class MessagingStore {
 
     /// Server-owned unread total. Never summed from loaded rows.
     private(set) var accountUnreadCount: Int?
-    private(set) var actionError: String?
+    private(set) var actionError: String? {
+        didSet {
+            // Every direct assignment elsewhere in the store is an
+            // unscoped error; only setActionError may keep a scope,
+            // so a later load failure can never wear an old chat's id.
+            if !isSettingScopedActionError { actionErrorConversationID = nil }
+        }
+    }
+    @ObservationIgnored private var isSettingScopedActionError = false
+    /// The chat a scoped actionError belongs to, when it has one.
+    /// ConversationView renders the error in that thread (chat P0:
+    /// send failures used to be set here and shown nowhere in the
+    /// chat), and a scoped error never leaks into another thread.
+    private(set) var actionErrorConversationID: ConversationID?
+    /// Automatic E2EE enrolment failure, shown in messaging instead
+    /// of swallowed. Cleared by the next successful repair.
+    private(set) var e2eeEnrolmentError: String?
+    /// Durable encrypted text waiting on this iPhone, current account
+    /// only. The Keychain store is the truth; this is its loaded copy.
+    private(set) var e2eeQueuedTexts: [E2EEQueuedText] = []
+    @ObservationIgnored private var e2eeQueueAccountID: String?
+    /// This account's real actor ids once known, so views can resolve
+    /// the one non-self participant without guessing.
+    private(set) var e2eeOwnActorIDs: Set<String> = []
+    @ObservationIgnored private var e2eeLifecycleTask: Task<Void, Never>?
+    /// Account whose enrolment and maintenance already succeeded this
+    /// launch, so opening messaging again is a repair only after a
+    /// failure, never a key-count request every time.
+    @ObservationIgnored private var e2eeLifecycleAccountID: String?
+
+    func setActionError(_ message: String, conversationID: ConversationID?) {
+        isSettingScopedActionError = true
+        actionError = message
+        isSettingScopedActionError = false
+        actionErrorConversationID = conversationID
+    }
+
     private(set) var privacy = MessagingPrivacy()
     private(set) var privacyState: MessagingLoadState = .idle
     private(set) var presenceByActor: [String: PresenceItem] = [:]
@@ -743,6 +779,9 @@ final class MessagingStore {
     var searchIsLocalOnly: Bool { true }
 
     func loadInboxIfNeeded() async {
+        // Messaging opening is an enrolment lifecycle point (chat
+        // P0), even when the inbox itself is already loaded.
+        ensureE2EEEnrolledInBackground()
         guard conversationState == .idle || conversations.isEmpty else { return }
         await refreshInbox()
     }
@@ -769,7 +808,10 @@ final class MessagingStore {
                 conversationState = .loaded
                 actionError = userMessage(api, fallback: "Couldn't load messages.")
             } else if let cached = await repository.cachedConversations(), !cached.items.isEmpty {
-                conversations = cached.items
+                // Through adoptInbox, never a bare assignment: the
+                // offline cache was one of the paths that left the
+                // persisted encryption record behind the live list.
+                adoptInbox(cached.items, replacing: false)
                 conversationState = .loaded
                 actionError = userMessage(api, fallback: "Couldn't load messages.")
             } else {
@@ -784,6 +826,10 @@ final class MessagingStore {
         guard conversationHasMore, let cursor = conversationCursor else { return }
         do {
             let page = try await repository.conversations(cursor: cursor)
+            // Pagination was the other missing adoption path: a chat
+            // beyond the first page could be live-e2ee while the
+            // router's persisted record said nothing.
+            recordServerEncryption(page.items)
             let seen = Set(conversations.map(\.id))
             conversations.append(contentsOf: page.items.filter { !seen.contains($0.id) })
             conversationCursor = page.nextCursor
@@ -800,14 +846,299 @@ final class MessagingStore {
     /// state (the live Conversation value first, then the persisted
     /// E2EEServerEncryptionStore record) OR the local enablement
     /// record says so. Plaintext is allowed only when both say off.
-    static let encryptedRouteUnavailableCopy =
-        "This chat is encrypted, but Modula can't reach the person to encrypt to right now. Nothing was sent."
-
     func isTreatedAsEncrypted(_ id: ConversationID) -> Bool {
         E2EERoutingRule.isTreatedAsEncrypted(
-            serverEncryption: conversation(id: id)?.encryption ?? E2EEServerEncryptionStore.encryption(for: id),
+            liveServerEncryption: conversation(id: id)?.encryption,
+            persistedServerEncryption: E2EEServerEncryptionStore.encryption(for: id),
             localEnabled: E2EEEnabledStore.isEnabled(conversationID: id)
         )
+    }
+
+    /// The one adoption write for server encryption state. Every path
+    /// that adopts a Conversation — warm cache, inbox refresh and
+    /// poll, the offline cache, pagination, start, request accept,
+    /// group create, the grace-outbox fetch and archived snapshots —
+    /// goes through here, so the persisted record the router reads can
+    /// never lag the live list again (chat P0). The record itself is
+    /// sticky: a payload without the field cannot erase "e2ee".
+    func recordServerEncryption(_ items: [Conversation]) {
+        for item in items {
+            E2EEServerEncryptionStore.record(conversationID: item.id, encryption: item.encryption)
+        }
+    }
+
+    // MARK: E2EE lifecycle, participant and durable text queue (chat P0)
+
+    /// Automatic enrolment at a lifecycle point, coalesced. Sign-in
+    /// and launch reach this through probeCapabilities; messaging
+    /// opening calls it again, which is a no-op after a success and
+    /// a real repair after a failure.
+    func ensureE2EEEnrolledInBackground() {
+        guard e2eeLifecycleTask == nil else { return }
+        e2eeLifecycleTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await ensureE2EEEnrolled()
+            e2eeLifecycleTask = nil
+        }
+    }
+
+    func ensureE2EEEnrolled() async {
+        let generation = accountGeneration
+        guard let binding = await client.currentAccountBinding(),
+              isCurrentAccountGeneration(generation) else { return }
+        loadE2EEQueue(accountID: binding.accountID)
+        if let cached = E2EEOwnActorStore.load(accountID: binding.accountID) {
+            e2eeOwnActorIDs = Set(cached.actorIDs)
+        }
+        if e2eeLifecycleAccountID == binding.accountID, e2eeEnrolmentError == nil {
+            for id in Array(threads.keys) { injectE2EEQueuedTexts(into: id) }
+            return
+        }
+        let service = E2EEService(client: client)
+        do {
+            try await service.ensureEnrolled()
+            guard isCurrentAccountGeneration(generation) else { return }
+            e2eeEnrolmentError = nil
+        } catch {
+            guard isCurrentAccountGeneration(generation) else { return }
+            // Visible, content-free, and retried at the next lifecycle
+            // point or encrypted send. Never a silent try?.
+            e2eeEnrolmentError = "Encrypted messaging could not be set up on this iPhone yet. "
+                + E2EEFailure.message(for: error, recipientName: nil, queued: false, sendContext: false)
+            return
+        }
+        // Actor ids and key maintenance ride along, but neither can
+        // undo a successful enrolment: participant resolution retries
+        // the identities read when a chat actually needs it.
+        if let actors = try? await service.ownActors(),
+           isCurrentAccountGeneration(generation) {
+            e2eeOwnActorIDs = Set(actors.actorIDs)
+        }
+        await service.performKeyMaintenance()
+        guard isCurrentAccountGeneration(generation) else { return }
+        e2eeLifecycleAccountID = binding.accountID
+        for id in Array(threads.keys) { injectE2EEQueuedTexts(into: id) }
+    }
+
+    private func loadE2EEQueue(accountID: String) {
+        guard e2eeQueueAccountID != accountID else { return }
+        e2eeQueueAccountID = accountID
+        e2eeQueuedTexts = E2EEQueuedTextStore.load(accountID: accountID)
+    }
+
+    @discardableResult
+    private func persistE2EEQueue(_ entries: [E2EEQueuedText]) -> Bool {
+        guard E2EEQueuedTextStore.save(entries) else { return false }
+        e2eeQueuedTexts = entries
+        return true
+    }
+
+    func e2eeQueuedTexts(for id: ConversationID) -> [E2EEQueuedText] {
+        e2eeQueuedTexts.filter { $0.conversationID == id }
+    }
+
+    /// The one non-self actor from what is already known, for views.
+    /// Nil until the account's actor ids are known — a view shows no
+    /// one-to-one encryption actions rather than guessing.
+    func cachedE2EERemote(for id: ConversationID) -> ConversationParticipant? {
+        guard let conversation = conversation(id: id) else { return nil }
+        return E2EEParticipantResolver.remote(
+            kind: conversation.kind,
+            participants: conversation.participants,
+            ownActorIDs: e2eeOwnActorIDs
+        )
+    }
+
+    /// The one non-self actor, fetching the account's actor ids when
+    /// they are not known yet. Throws invalidParticipantSet for a
+    /// group, a missing chat, or anything but exactly one other
+    /// actor; network and server failures throw as themselves so the
+    /// thread can say offline or the server code.
+    func e2eeRemote(for id: ConversationID) async throws -> ConversationParticipant {
+        let generation = accountGeneration
+        guard let conversation = conversation(id: id), conversation.kind == .direct else {
+            throw E2EECryptoError.invalidParticipantSet
+        }
+        if e2eeOwnActorIDs.isEmpty {
+            let actors = try await E2EEService(client: client).ownActors()
+            guard isCurrentAccountGeneration(generation) else { throw APIError.accountChanged }
+            e2eeOwnActorIDs = Set(actors.actorIDs)
+        }
+        guard let remote = E2EEParticipantResolver.remote(
+            kind: conversation.kind,
+            participants: conversation.participants,
+            ownActorIDs: e2eeOwnActorIDs
+        ) else { throw E2EECryptoError.invalidParticipantSet }
+        return remote
+    }
+
+    /// Persist first, send second. A retry of the same logical send
+    /// (the share sheet's clientMessageId, a grace entry's attempt)
+    /// finds its existing entry instead of queueing the words twice.
+    private func enqueueE2EEText(
+        text: String, conversation id: ConversationID,
+        remote: ConversationParticipant, replyTo: MessageReplyPreview?,
+        clientMessageId: String?, viewer: ConversationParticipant
+    ) async throws -> E2EEQueuedText {
+        guard let binding = await client.currentAccountBinding() else {
+            throw APIError.unauthenticated
+        }
+        loadE2EEQueue(accountID: binding.accountID)
+        if let clientMessageId, !clientMessageId.isEmpty,
+           let existing = e2eeQueuedTexts.first(where: {
+               $0.conversationID == id && $0.clientMessageId == clientMessageId
+           }) {
+            guard existing.remoteActorID == remote.id else {
+                throw E2EECryptoError.invalidParticipantSet
+            }
+            return existing
+        }
+        let entry = E2EEQueuedText(
+            id: UUID().uuidString,
+            accountID: binding.accountID,
+            conversationID: id,
+            remoteActorID: remote.id,
+            remoteName: remote.displayName,
+            text: text,
+            replyID: replyTo?.id,
+            replySenderName: replyTo?.senderName,
+            replyBody: replyTo?.body,
+            replyDeleted: replyTo?.deleted ?? false,
+            clientMessageId: clientMessageId,
+            disappearingSeconds: conversation(id: id)?.disappearingTtlSeconds,
+            createdAt: Date(),
+            viewerID: viewer.id,
+            viewerHandle: viewer.handle,
+            viewerName: viewer.displayName,
+            state: .queuedBeforeEncryption,
+            preparedEnvelope: nil,
+            lastFailure: nil
+        )
+        guard persistE2EEQueue(e2eeQueuedTexts + [entry]) else {
+            throw APIError.secureStorage
+        }
+        return entry
+    }
+
+    /// One dispatch of one queued entry. Before encryption, retry
+    /// re-resolves the participant (and refuses if the chat now names
+    /// someone else), re-enrols this device and re-reads the
+    /// recipient's keys inside prepareText. The exact prepared body
+    /// is persisted BEFORE the first POST; after that, retry only
+    /// re-posts that body. Success deletes the entry; every failure
+    /// keeps it with content-free copy for the thread.
+    private func dispatchE2EEQueuedText(_ entryID: String, generation: Int) async throws -> String? {
+        guard var entry = e2eeQueuedTexts.first(where: { $0.id == entryID }) else {
+            throw E2EECryptoError.encryptedRouteUnavailable
+        }
+        let service = E2EEService(client: client)
+        do {
+            try await service.ensureEnrolled()
+            guard isCurrentAccountGeneration(generation) else { throw APIError.accountChanged }
+            e2eeEnrolmentError = nil
+            if entry.preparedEnvelope == nil {
+                let remote = try await e2eeRemote(for: entry.conversationID)
+                guard remote.id == entry.remoteActorID else {
+                    throw E2EECryptoError.invalidParticipantSet
+                }
+                entry.remoteName = remote.displayName
+                let prepared = try await service.prepareText(
+                    entry.text,
+                    conversationID: entry.conversationID,
+                    remoteActorID: entry.remoteActorID,
+                    disappearingSeconds: entry.disappearingSeconds,
+                    clientEnvelopeId: capabilities.e2eeMedia ? entry.id : nil
+                )
+                guard isCurrentAccountGeneration(generation) else { throw APIError.accountChanged }
+                entry.preparedEnvelope = prepared
+                entry.state = .preparedEnvelope
+                entry.lastFailure = nil
+                // The ratchet has advanced. If the exact body cannot
+                // be persisted it is NOT posted: the entry stays
+                // queued-before-encryption and a later retry encrypts
+                // a fresh counter the recipient can still open, rather
+                // than risking an unrecorded envelope.
+                guard persistE2EEQueue(e2eeQueuedTexts.map { $0.id == entry.id ? entry : $0 }) else {
+                    throw APIError.secureStorage
+                }
+            }
+            guard let prepared = entry.preparedEnvelope else { throw E2EECryptoError.noSession }
+            let envelopeID = try await service.postEnvelope(
+                conversationID: entry.conversationID, body: prepared
+            )
+            guard isCurrentAccountGeneration(generation) else { throw APIError.accountChanged }
+            // Acknowledged: the entry goes. If that write fails the
+            // in-memory copy still goes, so this session cannot send
+            // it twice; a relaunch copy can only be re-posted by an
+            // explicit retry of the exact same envelope.
+            let remaining = e2eeQueuedTexts.filter { $0.id != entry.id }
+            if !persistE2EEQueue(remaining) { e2eeQueuedTexts = remaining }
+            return envelopeID
+        } catch {
+            if isCurrentAccountGeneration(generation),
+               var kept = e2eeQueuedTexts.first(where: { $0.id == entryID }) {
+                kept.lastFailure = E2EEFailure.message(
+                    for: error, recipientName: kept.remoteName, queued: true
+                )
+                persistE2EEQueue(e2eeQueuedTexts.map { $0.id == kept.id ? kept : $0 })
+            }
+            throw error
+        }
+    }
+
+    /// Queued words back in the thread after a relaunch or refresh,
+    /// as their own failed bubbles. Local ids carry the queue id, so
+    /// the bubble's Retry is the entry's retry.
+    func injectE2EEQueuedTexts(into id: ConversationID) {
+        let entries = e2eeQueuedTexts(for: id)
+        guard !entries.isEmpty, threads[id] != nil else { return }
+        var items = threads[id] ?? []
+        for entry in entries where !items.contains(where: { $0.id == entry.localMessageID }) {
+            items.append(entry.message())
+        }
+        threads[id] = MessagingOrdering.messagesChronological(items)
+    }
+
+    /// Explicit retry of one queued entry, from its bubble or the
+    /// queue bar. Recipient keys are re-checked on the
+    /// before-encryption path; a prepared envelope is re-posted exact.
+    @discardableResult
+    func retryE2EEQueuedText(_ entryID: String) async -> Bool {
+        let generation = accountGeneration
+        if e2eeQueueAccountID == nil, let binding = await client.currentAccountBinding() {
+            loadE2EEQueue(accountID: binding.accountID)
+        }
+        guard let entry = e2eeQueuedTexts.first(where: { $0.id == entryID }) else { return false }
+        // One dispatch per entry at a time: a double tap must never
+        // encrypt the same words twice or post two envelopes.
+        guard !sendingIDs.contains(entry.localMessageID) else { return false }
+        let id = entry.conversationID
+        if threads[id] == nil { threads[id] = [] }
+        injectE2EEQueuedTexts(into: id)
+        markSending(localID: entry.localMessageID, in: id)
+        sendingIDs.insert(entry.localMessageID)
+        do {
+            let envelopeID = try await dispatchE2EEQueuedText(entryID, generation: generation)
+            sendingIDs.remove(entry.localMessageID)
+            guard isCurrentAccountGeneration(generation) else { return false }
+            updateMessage(entry.localMessageID, in: id) { $0.delivery = .sent; $0.localDraft = nil }
+            if let envelopeID {
+                renameLocalMessage(entry.localMessageID, in: id, toEnvelopeID: envelopeID)
+            }
+            if actionErrorConversationID == id { clearActionError() }
+            HapticEngine.shared.play(.success)
+            return true
+        } catch {
+            sendingIDs.remove(entry.localMessageID)
+            guard isCurrentAccountGeneration(generation) else { return false }
+            markFailed(localID: entry.localMessageID, in: id)
+            setActionError(
+                E2EEFailure.message(for: error, recipientName: entry.remoteName, queued: true),
+                conversationID: id
+            )
+            HapticEngine.shared.play(.failure)
+            return false
+        }
     }
 
     /// Audit R1, receive side: a plaintext (non-envelope) message that
@@ -904,7 +1235,8 @@ final class MessagingStore {
         let generation = accountGeneration
         guard isTreatedAsEncrypted(id),
               let conversation = conversation(id: id), conversation.kind == .direct,
-              let remote = conversation.participants.first else { return 0 }
+              let remote = try? await e2eeRemote(for: id) else { return 0 }
+        guard isCurrentAccountGeneration(generation) else { return 0 }
         let service = E2EEService(client: client)
         guard let batch = try? await service.receive(conversationID: id, remoteActorID: remote.id) else { return 0 }
         guard isCurrentAccountGeneration(generation) else { return 0 }
@@ -1062,6 +1394,7 @@ final class MessagingStore {
         }
         let added = mergeLatest(page, into: id).filter { !$0.isOwn }
         let encryptedAdded = await mergeEncryptedEnvelopes(into: id)
+        injectE2EEQueuedTexts(into: id)
         if !added.isEmpty || encryptedAdded > 0 { typingPeople[id] = [] }
         if !added.isEmpty, capabilities.markRead, (try? await repository.markRead(conversation: id)) != nil {
             clearUnreadLocally(id)
@@ -1089,11 +1422,12 @@ final class MessagingStore {
         #if DEBUG
         if MessagingDebugFixture.isEnabled { return }
         #endif
-        // E2EE key maintenance lifecycle point (audit R3/R4): app
-        // session start — one-time prekey top-up on the server's
-        // low-stock signal, and signed prekey rotation when due.
-        // Best-effort and fire-and-forget; it never blocks probing.
-        Task { await E2EEService(client: client).performKeyMaintenance() }
+        // E2EE lifecycle point (chat P0, audit R3/R4): app launch
+        // and sign-in both reach this probe. Automatic own-device
+        // enrolment or repair first — visible on failure, never
+        // swallowed — then actor ids and key maintenance. It never
+        // blocks probing.
+        ensureE2EEEnrolledInBackground()
         if let v3 = await repository.probeV3() {
             var merged = v3
             merged.report = true
@@ -1163,10 +1497,17 @@ final class MessagingStore {
     /// received envelope's local id, so edit / delete-for-everyone /
     /// report on my own messages resolve the real envelope id.
     private func renameLocalMessage(_ localID: MessageID, in id: ConversationID, toEnvelopeID envelopeID: String) {
+        renameMessage(localID, in: id, to: E2EEEnvelopeMerger.localID(forEnvelopeID: envelopeID))
+    }
+
+    /// Re-key one bubble without dropping a field: envelope ids on
+    /// success, and the durable queue id the moment an encrypted
+    /// text is persisted (chat P0).
+    private func renameMessage(_ localID: MessageID, in id: ConversationID, to newID: MessageID) {
         guard var items = threads[id], let index = items.firstIndex(where: { $0.id == localID }) else { return }
         let old = items[index]
         items[index] = Message(
-            id: E2EEEnvelopeMerger.localID(forEnvelopeID: envelopeID), conversationID: old.conversationID, sender: old.sender,
+            id: newID, conversationID: old.conversationID, sender: old.sender,
             body: old.body, sentAt: old.sentAt, delivery: old.delivery, isOwn: old.isOwn, localDraft: old.localDraft,
             reactions: old.reactions, replyTo: old.replyTo, editedAt: old.editedAt, isDeleted: old.isDeleted,
             kind: old.kind, attachments: old.attachments, mentions: old.mentions, clientMessageId: old.clientMessageId,
@@ -1183,9 +1524,9 @@ final class MessagingStore {
     /// the key-change gate — and never falls back to the plaintext
     /// routes, which cannot resolve e2ee- ids.
     private func sendControlEnvelope(kind: String, text: String, target message: Message) async -> Bool {
-        guard let targetEnvelopeID = E2EEEnvelopeMerger.envelopeID(forLocalID: message.id),
-              let remote = conversation(id: message.conversationID)?.participants.first else { return false }
+        guard let targetEnvelopeID = E2EEEnvelopeMerger.envelopeID(forLocalID: message.id) else { return false }
         do {
+            let remote = try await e2eeRemote(for: message.conversationID)
             try await E2EEService(client: client).sendText(
                 text, conversationID: message.conversationID, remoteActorID: remote.id,
                 contentType: kind, targetEnvelopeID: targetEnvelopeID
@@ -1553,6 +1894,13 @@ final class MessagingStore {
     }
 
     private func refreshThread(_ id: ConversationID, markRead: Bool) async {
+        // Chat P0: opening a chat repairs enrolment in the background
+        // and loads this account's durable queue, so waiting words
+        // are back in the thread instead of lost with the last launch.
+        if e2eeQueueAccountID == nil, let binding = await client.currentAccountBinding() {
+            loadE2EEQueue(accountID: binding.accountID)
+        }
+        ensureE2EEEnrolledInBackground()
         // Item 13: seed from the on-disk warm cache so a cold open renders
         // instantly. The network refresh below then renders as `.refreshing`
         // on top of the cached content instead of the skeleton.
@@ -1567,6 +1915,7 @@ final class MessagingStore {
             let page = try await repository.conversation(id, cursor: nil)
             mergeLatest(page, into: id)
             await mergeEncryptedEnvelopes(into: id)
+            injectE2EEQueuedTexts(into: id)
             threadState[id] = .loaded
             if markRead, capabilities.markRead {
                 if (try? await repository.markRead(conversation: id)) != nil { clearUnreadLocally(id) }
@@ -1577,6 +1926,7 @@ final class MessagingStore {
                 actionError = userMessage(api, fallback: "Couldn't load messages.")
             } else if let cached = await repository.cachedMessages(for: id), !cached.items.isEmpty {
                 threads[id] = MessagingOrdering.messagesChronological(cached.items)
+                injectE2EEQueuedTexts(into: id)
                 threadState[id] = .loaded
             } else {
                 threadState[id] = .failed(userMessage(api, fallback: "Couldn't load messages."))
@@ -1595,9 +1945,10 @@ final class MessagingStore {
     /// a retry with the original message instead of a duplicate. Callers
     /// with no retry of their own leave it nil and get a fresh id, exactly
     /// as before. Either way the id only goes on the wire when the server
-    /// has confirmed idempotent send. The encrypted route cannot use it:
-    /// the relay assigns envelope ids and accepts no client identity, so
-    /// an encrypted retry is still a new envelope.
+    /// has confirmed idempotent send. The encrypted route keeps the
+    /// caller's id on its durable queue entry instead: a retry finds
+    /// the same entry, re-checks the recipient before encryption, or
+    /// re-posts the exact prepared envelope after it (chat P0).
     func sendPrepared(text: String, conversation id: ConversationID, clientMessageId: String? = nil) async -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
@@ -1605,31 +1956,41 @@ final class MessagingStore {
             actionError = "Couldn't send message."
             return false
         }
+        let callerClientMessageId = clientMessageId
         let clientMessageId = capabilities.idempotentSend ? (clientMessageId ?? freshClientMessageId()) : nil
+        let generation = accountGeneration
+        var queuedEntry: E2EEQueuedText?
+        var remoteName: String?
         do {
-            var confirmed: Message?
-            let (route, sentEnvelopeID) = try await e2eeRouter.performWithEnvelopeID(
-                text: text,
-                conversationID: id,
-                remoteActorID: conversation(id: id).flatMap { $0.kind == .direct ? $0.participants.first?.id : nil },
-                disappearingSeconds: conversation(id: id)?.disappearingTtlSeconds
-            ) {
-                confirmed = try await repository.send(
-                    conversation: id,
-                    message: MessageDraft(conversationID: id, text: text, clientMessageId: clientMessageId)
+            if isTreatedAsEncrypted(id) {
+                // Chat P0: exactly one non-self actor, words persisted
+                // in the Keychain queue before anything is encrypted,
+                // own enrolment repaired, recipient keys re-read. A
+                // recipient who has not enrolled is a waiting state
+                // in the thread, never a plaintext fallback.
+                let remote = try await e2eeRemote(for: id)
+                remoteName = remote.displayName
+                let viewer: ConversationParticipant
+                if let own = (threads[id] ?? []).last(where: { $0.isOwn }) {
+                    viewer = own.sender
+                } else {
+                    viewer = ConversationParticipant(
+                        id: await client.currentAccountID() ?? "me",
+                        handle: "", displayName: "You", avatarURL: nil
+                    )
+                }
+                let entry = try await enqueueE2EEText(
+                    text: text, conversation: id, remote: remote, replyTo: nil,
+                    clientMessageId: callerClientMessageId ?? clientMessageId, viewer: viewer
                 )
-            }
-            if route == .encrypted {
-                // The relay returns no Message to confirm with. Append a
-                // local sent copy when the thread is loaded, reusing the
-                // sender identity of an earlier own message in it. The
-                // copy is keyed by the real envelope id when the relay
-                // reported one, so it can be edited/deleted/reported.
-                if threads[id] != nil, let own = (threads[id] ?? []).last(where: { $0.isOwn }) {
+                queuedEntry = entry
+                let sentEnvelopeID = try await dispatchE2EEQueuedText(entry.id, generation: generation)
+                guard isCurrentAccountGeneration(generation) else { return false }
+                if threads[id] != nil {
                     let stored = Message(
                         id: sentEnvelopeID.map { E2EEEnvelopeMerger.localID(forEnvelopeID: $0) } ?? "local-\(UUID().uuidString)",
                         conversationID: id,
-                        sender: own.sender,
+                        sender: viewer,
                         body: .text(text),
                         sentAt: Date(),
                         delivery: .sent,
@@ -1643,6 +2004,22 @@ final class MessagingStore {
                 }
                 NotificationCenter.default.post(name: .modulaPushMoment, object: PushPrePromptMoment.messageSent.rawValue)
                 return true
+            }
+            var confirmed: Message?
+            // The router re-asks the full live-or-persisted-or-local
+            // rule with no remote: a chat that turned encrypted since
+            // the check above is blocked, never sent plain.
+            _ = try await e2eeRouter.performWithEnvelopeID(
+                text: text,
+                conversationID: id,
+                remoteActorID: nil,
+                disappearingSeconds: conversation(id: id)?.disappearingTtlSeconds,
+                liveServerEncryption: conversation(id: id)?.encryption
+            ) {
+                confirmed = try await repository.send(
+                    conversation: id,
+                    message: MessageDraft(conversationID: id, text: text, clientMessageId: clientMessageId)
+                )
             }
             guard let confirmed else { return false }
             let stored = Message(
@@ -1667,10 +2044,13 @@ final class MessagingStore {
             NotificationCenter.default.post(name: .modulaPushMoment, object: PushPrePromptMoment.messageSent.rawValue)
             return true
         } catch {
-            if (error as? E2EECryptoError) == .identityKeyChanged {
-                actionError = "Sending is paused until you accept the new security code. Open the encryption info for this chat to review it."
-            } else if (error as? E2EECryptoError) == .encryptedRouteUnavailable {
-                actionError = Self.encryptedRouteUnavailableCopy
+            guard isCurrentAccountGeneration(generation) else { return false }
+            if isTreatedAsEncrypted(id) || error is E2EECryptoError {
+                if queuedEntry != nil { injectE2EEQueuedTexts(into: id) }
+                setActionError(
+                    E2EEFailure.message(for: error, recipientName: remoteName, queued: queuedEntry != nil),
+                    conversationID: id
+                )
             } else {
                 actionError = "Couldn't send message."
             }
@@ -1735,63 +2115,102 @@ final class MessagingStore {
         items.append(optimistic)
         threads[id] = items
         sendingIDs.insert(localID)
+        let generation = accountGeneration
+        var activeLocalID = localID
+        var queuedEntry: E2EEQueuedText?
+        var remoteName: String?
         do {
+            if isTreatedAsEncrypted(id) {
+                // Chat P0, the whole fix in one path: resolve exactly
+                // one non-self actor, persist the words in the
+                // Keychain queue before encryption, re-key the bubble
+                // to the queue entry, then dispatch — own enrolment
+                // repaired, recipient keys read, trust gate honoured,
+                // exact envelope persisted before the POST. A
+                // recipient who has not enrolled leaves a waiting
+                // bubble and banner, never plaintext.
+                let remote = try await e2eeRemote(for: id)
+                remoteName = remote.displayName
+                let entry = try await enqueueE2EEText(
+                    text: text, conversation: id, remote: remote,
+                    replyTo: attempt.replyTo, clientMessageId: attempt.clientMessageId,
+                    viewer: viewer
+                )
+                queuedEntry = entry
+                guard isCurrentAccountGeneration(generation) else { throw APIError.accountChanged }
+                if entry.localMessageID != activeLocalID {
+                    if (threads[id] ?? []).contains(where: { $0.id == entry.localMessageID }) {
+                        remove(messageID: activeLocalID, in: id)
+                    } else {
+                        renameMessage(activeLocalID, in: id, to: entry.localMessageID)
+                    }
+                    sendingIDs.remove(activeLocalID)
+                    activeLocalID = entry.localMessageID
+                    sendingIDs.insert(activeLocalID)
+                    markSending(localID: activeLocalID, in: id)
+                }
+                let sentEnvelopeID = try await dispatchE2EEQueuedText(entry.id, generation: generation)
+                guard isCurrentAccountGeneration(generation) else { throw APIError.accountChanged }
+                // The relay returns no Message to confirm with: the
+                // bubble itself becomes the sent copy, re-keyed to the
+                // real envelope id when the relay reported one, so
+                // delete-for-everyone, edit and report work on it
+                // (audit R5/R8). The reply preview stays local; the
+                // envelope contract has no reply-to field.
+                updateMessage(activeLocalID, in: id) { $0.delivery = .sent; $0.localDraft = nil }
+                if let sentEnvelopeID {
+                    renameLocalMessage(activeLocalID, in: id, toEnvelopeID: sentEnvelopeID)
+                }
+                sendingIDs.remove(activeLocalID)
+                let settledID = sentEnvelopeID.map { E2EEEnvelopeMerger.localID(forEnvelopeID: $0) } ?? activeLocalID
+                let sent = threads[id]?.first(where: { $0.id == settledID })
+                if let sent { noteLocalSend(sent, preview: text) }
+                if actionErrorConversationID == id { clearActionError() }
+                NotificationCenter.default.post(name: .modulaPushMoment, object: PushPrePromptMoment.messageSent.rawValue)
+                HapticEngine.shared.play(.success)
+                return sent
+            }
             var confirmed: Message?
-            let (route, sentEnvelopeID) = try await e2eeRouter.performWithEnvelopeID(
+            // The router re-asks the full live-or-persisted-or-local
+            // rule with no remote: a chat that turned encrypted since
+            // the check above is blocked, never sent plain.
+            _ = try await e2eeRouter.performWithEnvelopeID(
                 text: text,
                 conversationID: id,
-                remoteActorID: conversation(id: id).flatMap { $0.kind == .direct ? $0.participants.first?.id : nil },
-                disappearingSeconds: conversation(id: id)?.disappearingTtlSeconds
+                remoteActorID: nil,
+                disappearingSeconds: conversation(id: id)?.disappearingTtlSeconds,
+                liveServerEncryption: conversation(id: id)?.encryption
             ) {
                 confirmed = try await repository.send(
                     conversation: id,
                     message: attempt.wireDraft(conversation: id, replyAllowed: capabilities.reply)
                 )
             }
-            if route == .encrypted {
-                // The relay returns no Message to confirm with: the
-                // optimistic bubble itself becomes the sent copy, and
-                // is re-keyed to the real envelope id when the relay
-                // reported one, so delete-for-everyone, edit and report
-                // work on it (audit R5/R8). The reply preview stays on
-                // the bubble locally; the envelope contract has no
-                // reply-to field.
-                var sent = optimistic
-                sent.delivery = .sent
-                sent.localDraft = nil
-                replace(localID: localID, in: id, with: sent)
-                if let sentEnvelopeID {
-                    renameLocalMessage(localID, in: id, toEnvelopeID: sentEnvelopeID)
-                }
-                sendingIDs.remove(localID)
-                noteLocalSend(sent, preview: text)
-                NotificationCenter.default.post(name: .modulaPushMoment, object: PushPrePromptMoment.messageSent.rawValue)
-                HapticEngine.shared.play(.success)
-                return threads[id]?.first(where: { $0.id == sentEnvelopeID.map { E2EEEnvelopeMerger.localID(forEnvelopeID: $0) } ?? localID }) ?? sent
-            }
             guard let confirmed else {
-                markFailed(localID: localID, in: id)
-                sendingIDs.remove(localID)
+                markFailed(localID: activeLocalID, in: id)
+                sendingIDs.remove(activeLocalID)
                 actionError = "Couldn't send message."
                 HapticEngine.shared.play(.failure)
                 return nil
             }
-            replace(localID: localID, in: id, with: confirmedWithDelivery(confirmed, fallbackReply: optimistic.replyTo))
-            sendingIDs.remove(localID)
+            replace(localID: activeLocalID, in: id, with: confirmedWithDelivery(confirmed, fallbackReply: optimistic.replyTo))
+            sendingIDs.remove(activeLocalID)
             HapticEngine.shared.play(.success)
             return threads[id]?.first(where: { $0.id == confirmed.id })
         } catch {
-            markFailed(localID: localID, in: id)
-            sendingIDs.remove(localID)
-            if (error as? E2EECryptoError) == .identityKeyChanged {
-                // Section 5.4: the key-change gate blocked this send.
-                // Same paused state the banner and the encryption info
-                // screen describe; the failed bubble keeps the words for
-                // a retry once the code is accepted, and nothing was
-                // sent in plaintext instead.
-                actionError = "Sending is paused until you accept the new security code. Open the encryption info for this chat to review it."
-            } else if (error as? E2EECryptoError) == .encryptedRouteUnavailable {
-                actionError = Self.encryptedRouteUnavailableCopy
+            sendingIDs.remove(activeLocalID)
+            guard isCurrentAccountGeneration(generation) else { return nil }
+            markFailed(localID: activeLocalID, in: id)
+            if isTreatedAsEncrypted(id) || error is E2EECryptoError {
+                // Distinct, in-thread and content-free: waiting for
+                // the recipient, a trust change, offline, the server
+                // code, acting identity or a participant set that is
+                // not exactly one other person. Queued words stay in
+                // the Keychain; nothing was sent in plaintext.
+                setActionError(
+                    E2EEFailure.message(for: error, recipientName: remoteName, queued: queuedEntry != nil),
+                    conversationID: id
+                )
             } else {
                 actionError = "Couldn't send message."
             }
@@ -1805,12 +2224,15 @@ final class MessagingStore {
         "pending-direct:" + handle.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "@"))
     }
 
-    /// Creates or reuses a direct conversation through `POST /v1/conversations`.
-    /// When `text` is present GreenField persists it as the first message
-    /// only if this request creates the conversation, and the route takes
-    /// no clientMessageId. Callers that need an idempotent, retryable send
-    /// (the share sheet, audit 15) therefore start with no text and send
-    /// through sendPrepared with their attempt id.
+    /// Creates or reuses a direct conversation through `POST /v1/conversations`,
+    /// always with NO text (chat P0). The conversation may already exist
+    /// and be encrypted beyond the loaded inbox pages, so words are
+    /// never handed to the creation route: its encryption state is
+    /// recorded from the server's answer first, and only then does any
+    /// first message go through the normal send path, which queues it
+    /// encrypted or sends it plain only for a chat known to be plain.
+    /// Callers that need their own attempt id (the share sheet, audit
+    /// 15) still start with no text and call sendPrepared themselves.
     func startConversation(handle: String, text: String?) async -> Conversation? {
         let cleanHandle = handle.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "@"))
@@ -1832,13 +2254,19 @@ final class MessagingStore {
             }
         }
         let repository = self.repository
-        let task = Task { try await repository.startConversation(handle: cleanHandle, text: firstMessage) }
+        let task = Task { try await repository.startConversation(handle: cleanHandle, text: nil) }
         startingConversations[requestKey] = task
         defer { startingConversations[requestKey] = nil }
         do {
             let conversation = try await task.value
             rememberStartedConversation(conversation)
             actionError = nil
+            if let firstMessage {
+                // The real conversation is returned even when this is
+                // queued or failed, so the waiting bubble and banner
+                // are where the person lands.
+                _ = await sendPrepared(text: firstMessage, conversation: conversation.id)
+            }
             return conversation
         } catch {
             actionError = directStartError(error)
@@ -1854,7 +2282,7 @@ final class MessagingStore {
         // that follows could take the plaintext route into an encrypted
         // chat. The server would refuse it, but the words would already
         // have left the device unencrypted.
-        E2EEServerEncryptionStore.record(conversationID: conversation.id, encryption: conversation.encryption)
+        recordServerEncryption([conversation])
         conversations.removeAll { $0.id == conversation.id }
         conversations.insert(conversation, at: 0)
         conversationState = .loaded
@@ -1875,7 +2303,7 @@ final class MessagingStore {
         let text = (drafts[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let inFlight = (threads[key] ?? []).contains { sendingIDs.contains($0.id) }
         guard !text.isEmpty, !inFlight else { return nil }
-        guard capabilities.startConversation else {
+        guard capabilities.startConversation, capabilities.send else {
             actionError = "Couldn't start this chat."
             return nil
         }
@@ -1888,19 +2316,24 @@ final class MessagingStore {
         return await startDirect(handle: handle, viewer: viewer, text: text)
     }
 
-    /// First send to someone with no chat yet: shows an optimistic bubble, creates the
-    /// conversation with the message via `POST /v1/conversations`, then moves the thread
-    /// under the real id. Returns the conversation on success; on failure the bubble is
-    /// marked failed (tap to retry) and keeps its own words, and the live draft is
-    /// never touched. `replacing` follows the chat send rule: a failed bubble is
-    /// removed only once this attempt is known to be starting.
+    /// First send to someone with no chat yet: shows an optimistic
+    /// bubble, creates or reuses the conversation with NO text,
+    /// records its encryption state from the server's answer, and
+    /// only then routes the words through the normal send path —
+    /// exactly as first-message media already did. A chat that turns
+    /// out to exist and be encrypted can therefore never receive the
+    /// first message plain (chat P0). The real conversation is
+    /// returned even when the send itself is queued or failed, so the
+    /// waiting bubble and its banner are where the person lands; a
+    /// failed start keeps the pending bubble for retry. `replacing`
+    /// follows the chat send rule.
     func startDirect(handle: String, viewer: ConversationParticipant, text rawText: String,
                      replacing failedMessageID: MessageID? = nil) async -> Conversation? {
         let key = Self.pendingDirectKey(handle)
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         let inFlight = (threads[key] ?? []).contains { sendingIDs.contains($0.id) }
         guard !text.isEmpty, !inFlight else { return nil }
-        guard capabilities.startConversation else {
+        guard capabilities.startConversation, capabilities.send else {
             actionError = "Couldn't start this chat."
             return nil
         }
@@ -1915,20 +2348,18 @@ final class MessagingStore {
         sendingIDs.insert(localID)
         do {
             let clean = handle.trimmingCharacters(in: CharacterSet(charactersIn: "@"))
-            let conversation = try await repository.startConversation(handle: clean, text: text)
+            let conversation = try await repository.startConversation(handle: clean, text: nil)
             sendingIDs.remove(localID)
-            conversations.removeAll { $0.id == conversation.id }
-            conversations.insert(conversation, at: 0)
-            conversationState = .loaded
-            // Carry the pending thread over so it isn't blank while it
-            // reloads. Only this attempt becomes sent: a bubble that
-            // failed earlier keeps its failed state and its words, so it
-            // can still be retried in the real chat instead of being
-            // quietly reported as delivered.
-            let carried = (threads[key] ?? []).map { m -> Message in
+            rememberStartedConversation(conversation)
+            // Carry earlier pending bubbles over so the chat isn't
+            // blank while it reloads and a bubble that failed earlier
+            // keeps its failed state and its words. This attempt is
+            // not carried: the normal send path below owns its bubble
+            // in the real chat, queued or sent.
+            let carried = (threads[key] ?? []).filter { $0.id != localID }.map { m -> Message in
                 Message(id: m.id, conversationID: conversation.id, sender: m.sender, body: m.body,
-                        sentAt: m.sentAt, delivery: m.id == localID ? .sent : m.delivery,
-                        isOwn: m.isOwn, localDraft: m.id == localID ? nil : m.localDraft,
+                        sentAt: m.sentAt, delivery: m.delivery,
+                        isOwn: m.isOwn, localDraft: m.localDraft,
                         reactions: m.reactions, replyTo: m.replyTo, editedAt: m.editedAt,
                         isDeleted: m.isDeleted, kind: m.kind, attachments: m.attachments,
                         mentions: m.mentions, clientMessageId: m.clientMessageId,
@@ -1940,6 +2371,7 @@ final class MessagingStore {
                 merged.append(message)
             }
             threads[conversation.id] = merged
+            threadState[conversation.id] = .loaded
             // Words typed while the first send was away follow the person
             // into the real chat, unless that chat already has a draft of
             // its own, which is never overwritten to make room.
@@ -1951,7 +2383,10 @@ final class MessagingStore {
             }
             threads[key] = nil
             threadState[key] = nil
-            HapticEngine.shared.play(.success)
+            _ = await send(
+                ChatSendAttempt(text: text, replyTo: nil, clientMessageId: freshClientMessageId()),
+                conversation: conversation.id, viewer: viewer
+            )
             Task { await self.refreshThread(conversation.id) }
             return conversation
         } catch {
@@ -1984,6 +2419,14 @@ final class MessagingStore {
         }
         if message.kind == .media || chatMediaAttempts[message.id] != nil {
             await retryChatMedia(message: message, viewer: viewer)
+            return
+        }
+        // Chat P0: a queued encrypted bubble retries its durable
+        // entry — recipient re-checked before encryption, exact
+        // envelope re-posted after it — never a rebuilt attempt that
+        // could re-encrypt under the same identity.
+        if let queueID = E2EEQueuedText.queueID(forLocalMessageID: message.id) {
+            await retryE2EEQueuedText(queueID)
             return
         }
         // Audit I02: the attempt is rebuilt from the failed bubble alone,
@@ -2054,6 +2497,7 @@ final class MessagingStore {
         requestBusyIDs.insert(request.id)
         do {
             let conversation = try await repository.acceptRequest(id: request.id)
+            recordServerEncryption([conversation])
             requests.removeAll { $0.id == request.id }
             if !conversations.contains(where: { $0.id == conversation.id }) {
                 conversations.insert(conversation, at: 0)
@@ -2269,6 +2713,14 @@ final class MessagingStore {
         receiptsByMessage = [:]
         hiddenUnlockedThisSession = false
         actionError = nil
+        actionErrorConversationID = nil
+        e2eeEnrolmentError = nil
+        e2eeQueuedTexts = []
+        e2eeQueueAccountID = nil
+        e2eeOwnActorIDs = []
+        e2eeLifecycleTask?.cancel()
+        e2eeLifecycleTask = nil
+        e2eeLifecycleAccountID = nil
         // Per-conversation local organisation is the previous account's data
         // too: folder assignments, per-chat nicknames, mute state and
         // per-chat wallpapers. Clear memory AND the persisted copies (the
@@ -2299,7 +2751,10 @@ final class MessagingStore {
         MessagingLocalStore.save([:], "messages.outgoingColor.v1")
     }
 
-    func clearActionError() { actionError = nil }
+    func clearActionError() {
+        actionError = nil
+        actionErrorConversationID = nil
+    }
 
     #if DEBUG
     func installDebugInbox(_ items: [Conversation]) {
@@ -2624,6 +3079,7 @@ final class MessagingStore {
     #endif
 
     private func rememberArchived(_ conversation: Conversation) {
+        recordServerEncryption([conversation])
         var stored = conversation
         stored.isArchived = true
         if let index = conversations.firstIndex(where: { $0.id == conversation.id }) {
@@ -2654,9 +3110,7 @@ final class MessagingStore {
         // every adopted conversation, so the routing rule (and the
         // composer router, which has no store access) can honour
         // server-e2ee even where this device has no local record.
-        for item in items {
-            E2EEServerEncryptionStore.record(conversationID: item.id, encryption: item.encryption)
-        }
+        recordServerEncryption(items)
         adoptServerChatPins(items)
         var incoming = items
         for index in incoming.indices {
@@ -2997,6 +3451,7 @@ extension MessagingStore {
         guard !clean.isEmpty else { return nil }
         do {
             let conversation = try await repository.createGroup(title: clean, description: description, handles: handles)
+            recordServerEncryption([conversation])
             conversations.removeAll { $0.id == conversation.id }
             conversations.insert(conversation, at: 0)
             conversationState = .loaded
@@ -3736,10 +4191,11 @@ extension MessagingStore {
             markFailed(localID: localID, in: id)
             if Task.isCancelled || error is CancellationError {
                 actionError = "Upload cancelled. Tap Retry to send it again."
-            } else if (error as? E2EECryptoError) == .identityKeyChanged {
-                actionError = "Sending is paused until you accept the new security code. Open the encryption info for this chat to review it."
-            } else if (error as? E2EECryptoError) == .encryptedRouteUnavailable {
-                actionError = Self.encryptedRouteUnavailableCopy
+            } else if error is E2EECryptoError {
+                setActionError(
+                    E2EEFailure.message(for: error, recipientName: cachedE2EERemote(for: id)?.displayName, queued: false),
+                    conversationID: id
+                )
             } else if case APIError.rejected(403, _) = error {
                 actionError = isPendingRequest(id)
                     ? "Accept this request before sending attachments."
@@ -3768,6 +4224,9 @@ extension MessagingStore {
         binding: GreenfieldClient.AccountBinding?, generation: Int
     ) async throws -> MessageID {
         let id = attempt.conversationID
+        // Chat P0: a chat that turned encrypted while files sat staged
+        // must not receive them plain, at upload time or send time.
+        guard !isTreatedAsEncrypted(id) else { throw E2EECryptoError.encryptedRouteUnavailable }
         var doneBytes = attempt.items.filter { attempt.uploaded[$0.id] != nil }.reduce(0) { $0 + $1.byteSize }
         for index in attempt.items.indices {
             let item = attempt.items[index]
@@ -3809,6 +4268,7 @@ extension MessagingStore {
             chatMediaProgress[localID] = min(0.99, Double(doneBytes) / Double(attempt.totalBytes))
         }
         try Task.checkCancellation()
+        guard !isTreatedAsEncrypted(id) else { throw E2EECryptoError.encryptedRouteUnavailable }
         let confirmed = try await repository.send(
             conversation: id,
             message: MessageDraft(
@@ -3841,10 +4301,10 @@ extension MessagingStore {
     ) async throws -> MessageID {
         let id = attempt.conversationID
         guard capabilities.e2eeMedia else { throw E2EECryptoError.encryptedRouteUnavailable }
-        guard let chat = conversation(id: id), chat.kind == .direct,
-              let remote = chat.participants.first, !remote.id.isEmpty else {
-            throw E2EECryptoError.encryptedRouteUnavailable
+        guard let chat = conversation(id: id), chat.kind == .direct else {
+            throw E2EECryptoError.invalidParticipantSet
         }
+        let remote = try await e2eeRemote(for: id)
         var doneBytes = attempt.items.filter { attempt.sealed[$0.id] != nil }.reduce(0) { $0 + $1.byteSize }
         for item in attempt.items {
             if attempt.sealed[item.id] != nil { continue }
@@ -4135,10 +4595,10 @@ extension MessagingStore {
                 // record, fell through to the plaintext pipeline below
                 // with the recording in the clear.
                 guard let encryptedConversation = conversation(id: id),
-                      encryptedConversation.kind == .direct,
-                      let remote = encryptedConversation.participants.first, !remote.id.isEmpty else {
-                    throw E2EECryptoError.encryptedRouteUnavailable
+                      encryptedConversation.kind == .direct else {
+                    throw E2EECryptoError.invalidParticipantSet
                 }
+                let remote = try await e2eeRemote(for: id)
                 let data = try Data(contentsOf: note.fileURL)
                 let voiceEnvelopeID = try await E2EEService(client: client).sendVoiceNote(
                     audio: data, durationMs: note.durationMs, waveform: note.waveform,
@@ -4153,9 +4613,11 @@ extension MessagingStore {
                 NotificationCenter.default.post(name: .modulaPushMoment, object: PushPrePromptMoment.messageSent.rawValue)
                 return threads[id]?.first(where: { $0.id == voiceEnvelopeID.map { E2EEEnvelopeMerger.localID(forEnvelopeID: $0) } ?? localID })
             }
+            guard !isTreatedAsEncrypted(id) else { throw E2EECryptoError.encryptedRouteUnavailable }
             let data = try Data(contentsOf: note.fileURL)
             let prepared = PreparedMedia(id: localID, kind: .audio, data: data, mimeType: mime, filename: "voice.m4a", altText: "Voice note")
             let uploaded = try await GreenfieldMediaUploader(client: client).upload(prepared, progress: { _ in }, sessionCreated: { _, _ in })
+            guard !isTreatedAsEncrypted(id) else { throw E2EECryptoError.encryptedRouteUnavailable }
             let confirmed = try await repository.send(
                 conversation: id,
                 message: MessageDraft(
@@ -4174,10 +4636,11 @@ extension MessagingStore {
         } catch {
             markFailed(localID: localID, in: id)
             sendingIDs.remove(localID)
-            if (error as? E2EECryptoError) == .identityKeyChanged {
-                actionError = "Sending is paused until you accept the new security code. Open the encryption info for this chat to review it."
-            } else if (error as? E2EECryptoError) == .encryptedRouteUnavailable {
-                actionError = Self.encryptedRouteUnavailableCopy
+            if error is E2EECryptoError || isTreatedAsEncrypted(id) {
+                setActionError(
+                    E2EEFailure.message(for: error, recipientName: cachedE2EERemote(for: id)?.displayName, queued: false),
+                    conversationID: id
+                )
             } else {
                 actionError = "Couldn't send voice note."
             }
@@ -4750,7 +5213,7 @@ extension MessagingStore {
             guard let page = try? await repository.conversations(cursor: cursor) else { return false }
             guard isCurrentAccountGeneration(generation) else { return false }
             if let found = page.items.first(where: { $0.id == id }) {
-                E2EEServerEncryptionStore.record(conversationID: found.id, encryption: found.encryption)
+                recordServerEncryption([found])
                 if conversation(id: id) == nil { conversations.append(found) }
                 return true
             }
@@ -4903,5 +5366,85 @@ struct UndoSendGracePicker: View {
         }
         .padding(.vertical, 6)
         .accessibilityIdentifier("messages.undoSendGrace")
+    }
+}
+
+
+/// Chat P0: the store's actionError, finally rendered in the
+/// conversation it belongs to. Send failures used to be set on the
+/// store and shown nowhere in the thread, so a recipient who had
+/// never enrolled looked like a message that simply vanished.
+/// Automatic-enrolment failure rides here too, visible until a
+/// repair succeeds. A scoped error never shows in another chat.
+struct ConversationActionErrorBanner: View {
+    let conversationID: ConversationID
+    @Environment(AppEnvironment.self) private var app
+
+    private var scopedError: String? {
+        guard let message = app.messaging.actionError else { return nil }
+        let scope = app.messaging.actionErrorConversationID
+        return scope == nil || scope == conversationID ? message : nil
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if let enrolment = app.messaging.e2eeEnrolmentError {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle")
+                    Text(enrolment).font(.footnote)
+                    Spacer(minLength: 8)
+                    Button("Retry") { app.messaging.ensureE2EEEnrolledInBackground() }
+                        .font(.footnote.weight(.semibold))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .accessibilityIdentifier("messages.e2ee.enrolmentError")
+            }
+            if let message = scopedError {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.circle")
+                    Text(message).font(.footnote)
+                    Spacer(minLength: 8)
+                    Button("Dismiss") { app.messaging.clearActionError() }
+                        .font(.footnote.weight(.semibold))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .accessibilityIdentifier("messages.conversation.actionError")
+            }
+        }
+    }
+}
+
+/// Durable encrypted text waiting in this chat (chat P0): why it is
+/// waiting, in the words recorded at the last failure, and an
+/// explicit Retry that re-checks the recipient's keys before
+/// encryption or re-posts the exact prepared envelope after it. The
+/// words themselves are the failed bubble in the thread; this bar
+/// never repeats them.
+struct ChatE2EEQueueBar: View {
+    let conversationID: ConversationID
+    @Environment(AppEnvironment.self) private var app
+
+    private var entries: [E2EEQueuedText] { app.messaging.e2eeQueuedTexts(for: conversationID) }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ForEach(entries) { entry in
+                HStack(spacing: 10) {
+                    Image(systemName: entry.state == .preparedEnvelope ? "lock.fill" : "clock")
+                    Text(entry.lastFailure ?? "Encrypted message kept on this iPhone.")
+                        .font(.footnote)
+                    Spacer(minLength: 8)
+                    Button("Retry") {
+                        Task { await app.messaging.retryE2EEQueuedText(entry.id) }
+                    }
+                    .font(.footnote.weight(.semibold))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .accessibilityIdentifier("messages.e2ee.queued")
+            }
+        }
     }
 }

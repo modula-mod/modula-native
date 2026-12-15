@@ -1724,6 +1724,14 @@ struct ConversationListView: View {
 
     @ViewBuilder
     private var errorBanner: some View {
+        if let enrolment = app.messaging.e2eeEnrolmentError {
+            MessagesRetryBanner(message: enrolment) {
+                await app.messaging.ensureE2EEEnrolled()
+            }
+            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.bottom, 12)
+            .accessibilityIdentifier("messages.e2ee.enrolmentError")
+        }
         if let message = app.messaging.actionError {
             MessagesRetryBanner(message: "Showing saved messages. \(message)") {
                 app.messaging.clearActionError()
@@ -2176,8 +2184,8 @@ struct ConversationView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // Round 8: celebration words + send/receive flourishes (ChatAmbientWallpapers.swift).
             .chatMessageEffects(conversationID)
-            .modifier(E2EEScreenshotDetectionModifier(conversationID: conversationID, remoteActorID: app.messaging.conversation(id: conversationID)?.participants.first?.id ?? ""))
-            .modifier(E2EEKeyChangeBannerModifier(remoteActorID: app.messaging.conversation(id: conversationID)?.participants.first?.id ?? "", remoteName: app.messaging.conversation(id: conversationID)?.participants.first?.displayName ?? "This contact"))
+            .modifier(E2EEScreenshotDetectionModifier(conversationID: conversationID, remoteActorID: app.messaging.cachedE2EERemote(for: conversationID)?.id ?? ""))
+            .modifier(E2EEKeyChangeBannerModifier(remoteActorID: app.messaging.cachedE2EERemote(for: conversationID)?.id ?? "", remoteName: app.messaging.cachedE2EERemote(for: conversationID)?.displayName ?? "This contact"))
             .environment(\.chatThemeAccent, app.messaging.bubbleAccent(for: conversationID))
             .background {
                 if let theme = app.messaging.theme(for: conversationID), !ChatThemePalette.background(theme).isEmpty {
@@ -2295,6 +2303,8 @@ struct ConversationView: View {
                         // stops them overlapping the field and stops bubbles bleeding through.
                         EmptyView()
                     } else {
+                        ConversationActionErrorBanner(conversationID: conversationID)
+                        ChatE2EEQueueBar(conversationID: conversationID)
                         ChatGraceOutboxBar(conversationID: conversationID)
                         gestureTip
                         ConversationComposerDock(
@@ -6513,8 +6523,8 @@ struct ChatInfoSheet: View {
                             NavigationLink {
                                 E2EEEncryptionInfoView(
                                     conversationID: conversationID,
-                                    remoteActorID: conversation.kind == .direct ? (conversation.participants.first?.id ?? "") : "",
-                                    remoteName: conversation.kind == .direct ? (conversation.participants.first?.displayName ?? "") : "",
+                                    initialRemoteActorID: conversation.kind == .direct ? (app.messaging.cachedE2EERemote(for: conversationID)?.id ?? "") : "",
+                                    initialRemoteName: conversation.kind == .direct ? (app.messaging.cachedE2EERemote(for: conversationID)?.displayName ?? "") : "",
                                     kind: conversation.kind,
                                     initiallyTreatedAsEncrypted: app.messaging.isTreatedAsEncrypted(conversationID),
                                     loadedMessageIDs: messages.map(\.id))

@@ -190,8 +190,8 @@ struct E2EEEncryptionInfoView: View {
     /// Empty when there is no single other identity (group, request
     /// without a loaded participant): the state still shows, the
     /// one-to-one safety-number sections do not.
-    let remoteActorID: String
-    let remoteName: String
+    let initialRemoteActorID: String
+    let initialRemoteName: String
     /// Find 432: the real kind, the store's treated-as-encrypted
     /// answer (live server state first, then the persisted record,
     /// then local enablement) and the loaded message ids, so the
@@ -209,6 +209,14 @@ struct E2EEEncryptionInfoView: View {
     @State private var encryptionEnabled: Bool?
     @State private var enabling = false
     @State private var enableError: String?
+    /// The one non-self actor, resolved on load (chat P0). The
+    /// initial value is only the store's cached resolution; this
+    /// screen never guesses with participants.first.
+    @State private var resolvedRemoteActorID: String?
+    @State private var resolvedRemoteName: String?
+
+    private var remoteActorID: String { resolvedRemoteActorID ?? initialRemoteActorID }
+    private var remoteName: String { resolvedRemoteName ?? initialRemoteName }
 
     private var service: E2EEService { E2EEService(client: app.client) }
 
@@ -365,6 +373,15 @@ struct E2EEEncryptionInfoView: View {
     }
 
     private func load() async {
+        if kind == .direct {
+            do {
+                let remote = try await app.messaging.e2eeRemote(for: conversationID)
+                resolvedRemoteActorID = remote.id
+                resolvedRemoteName = remote.displayName
+            } catch {
+                statusMessage = E2EEFailure.message(for: error, recipientName: nil, queued: false, sendContext: false)
+            }
+        }
         // Audit R1: the info screen must be honest about the mixed
         // state — a conversation the SERVER has marked e2ee shows as
         // encrypted here even when this device has no local record
@@ -374,9 +391,20 @@ struct E2EEEncryptionInfoView: View {
             localEnabled: E2EEEnabledStore.isEnabled(conversationID: conversationID)
         )
         guard effectiveEnabled, kind == .direct, !remoteActorID.isEmpty else { return }
-        try? await service.enrol()
-        let state = try? await service.ensureSession(conversationID: conversationID, remoteActorID: remoteActorID)
-        if let state { trustState = state }
+        do {
+            try await service.ensureEnrolled()
+        } catch {
+            statusMessage = "Encrypted messaging could not be set up on this iPhone yet. "
+                + E2EEFailure.message(for: error, recipientName: remoteName, queued: false, sendContext: false)
+            return
+        }
+        do {
+            trustState = try await service.ensureSession(conversationID: conversationID, remoteActorID: remoteActorID)
+        } catch {
+            // Waiting for the recipient, offline, or the server code:
+            // said here, not swallowed into an empty devices list.
+            statusMessage = E2EEFailure.message(for: error, recipientName: remoteName, queued: false, sendContext: false)
+        }
         if SafetyNumberGate.canShowHere(encryptionOn: effectiveEnabled),
            let record = E2EETrustStore.record(for: remoteActorID) {
             let mine = E2EEKeyStore.loadOrGenerate()
@@ -385,17 +413,23 @@ struct E2EEEncryptionInfoView: View {
         devices = await service.devices(for: remoteActorID)
     }
 
-    /// The enablement point for the composer swap: enrol this device,
-    /// flip the conversation's server-side encryption flag via the
-    /// existing endpoint, and only then record enablement on this
-    /// device (E2EEEnabledStore) — a failed enable records nothing, so
-    /// the composer never routes encrypted for a chat the server has
-    /// not marked.
+    /// The enablement point for the composer swap: enrol this
+    /// device, prove the recipient has verifiable keys, flip the
+    /// conversation's server-side encryption flag via the existing
+    /// endpoint, and only then record enablement on this device
+    /// (E2EEEnabledStore). Chat P0: the recipient preflight runs
+    /// BEFORE the flip, so turning encryption on can never trap a
+    /// new chat whose other person has not enrolled yet — the chat
+    /// stays plain and usable, with the reason on screen, until they
+    /// open modula once. A failed enable records nothing.
     private func enable() async {
         enabling = true
         enableError = nil
         do {
-            try await service.enrol()
+            let remote = try await app.messaging.e2eeRemote(for: conversationID)
+            resolvedRemoteActorID = remote.id
+            resolvedRemoteName = remote.displayName
+            try await service.preflightRecipient(remoteActorID: remote.id)
             try await service.enableEncryption(conversationID: conversationID)
             E2EEEnabledStore.setEnabled(true, conversationID: conversationID)
             E2EEServerEncryptionStore.record(conversationID: conversationID, encryption: "e2ee")
@@ -406,7 +440,8 @@ struct E2EEEncryptionInfoView: View {
             await service.performKeyMaintenance()
             await load()
         } catch {
-            enableError = "Couldn't turn on encryption. Check your connection and try again."
+            enableError = "Encryption was not turned on, so this chat still works as it did. "
+                + E2EEFailure.message(for: error, recipientName: remoteName, queued: false, sendContext: false)
         }
         enabling = false
     }
