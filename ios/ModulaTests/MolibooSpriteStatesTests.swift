@@ -105,6 +105,32 @@ final class MolibooSpriteStatesTests: XCTestCase {
         // Other signals are untouched by the milestone timing.
         XCTAssertEqual(stage(.working(runID: "r1"), elapsed: 0.2), .review)
         XCTAssertEqual(stage(.blocked, elapsed: 0.2), .waiting)
+        // A real failure plays the recovering failed clip; unavailable
+        // (blocked) stays waiting, and dozing outranks both.
+        XCTAssertEqual(stage(.failed, elapsed: 0.2), .failed)
+        XCTAssertEqual(stage(.failed, dozing: true, elapsed: 0.2), .sleep)
+        let failed = AliveMolibooBehaviour.plan(.init(movement: .run, expression: .tease, signal: .failed))
+        XCTAssertFalse(failed.allowsRoaming)
+        XCTAssertEqual(failed.statusLabel, "That didn't work")
+        XCTAssertNil(AliveMolibooAmbientScheduler.beat(index: 0, context: .init(signal: .failed), dozing: false))
+    }
+
+    func testBathShakesDryAndMilestoneSparklesAreReachable() {
+        let bubbles = MolibooSpriteClips.wallDuration(.bathBubbles, tempo: 1, lowPower: false)
+        XCTAssertEqual(MolibooLife.chained(.bathBubbles, elapsed: bubbles / 2, tempo: 1, lowPower: false).state, .bathBubbles)
+        let shake = MolibooLife.chained(.bathBubbles, elapsed: bubbles + 0.1, tempo: 1, lowPower: false)
+        XCTAssertEqual(shake.state, .shakeDry)
+        XCTAssertEqual(shake.elapsed, 0.1, accuracy: 0.001)
+        XCTAssertGreaterThan(MolibooLife.reactionSpan(.bathBubbles, cycles: 1, tempo: 1, lowPower: false), bubbles)
+        XCTAssertEqual(MolibooLife.chained(.munch, elapsed: 99, tempo: 1, lowPower: false).state, .munch)
+        // Celebration sparkles only inside the real milestone window.
+        XCTAssertEqual(MolibooLife.milestoneEffect(signal: .milestone(id: "m1"), dozing: false, elapsed: 0.2), .celebrate)
+        XCTAssertNil(MolibooLife.milestoneEffect(signal: .milestone(id: "m1"), dozing: false, elapsed: 1.7))
+        XCTAssertNil(MolibooLife.milestoneEffect(signal: .milestone(id: " "), dozing: false, elapsed: 0.2))
+        XCTAssertNil(MolibooLife.milestoneEffect(signal: .milestone(id: "m1"), dozing: true, elapsed: 0.2))
+        for signal in [AliveMolibooSignal.none, .quietHours, .blocked, .failed, .working(runID: "r")] {
+            XCTAssertNil(MolibooLife.milestoneEffect(signal: signal, dozing: false, elapsed: 0.2))
+        }
     }
 
     func testLookCompass() {

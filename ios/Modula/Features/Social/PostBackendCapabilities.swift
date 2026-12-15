@@ -26,8 +26,16 @@ struct PostBackendCapabilities: Sendable, Equatable {
     /// GET /v1/posts/:id/reactions breakdown (counts by type, no identities). Live in greenfield.
     var reactionsSummary = true
     var sharesList = false
-    var reportPost = false
-    var reportComment = false
+    /// The live menus already report: a post report is POST /v1/reports
+    /// against the author with the post id in details (PostMenuExecutor),
+    /// a comment report is the same route with targetType "comment"
+    /// (PostRepository.reportComment), and Settings lists /v1/reports/me.
+    /// These stayed false, so only the data/accessibility menu hid rows
+    /// the live menu shows -- the two menus disagreed. Server acceptance
+    /// of every category is not proven here; a refused report surfaces
+    /// as an error, never a fake success.
+    var reportPost = true
+    var reportComment = true
     var muteAuthor = true
     /// Find 164: no server feed-feedback exists (Home For You is the same
     /// public ranking for everyone bar blocks/mutes), so this stays off
