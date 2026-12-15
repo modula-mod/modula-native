@@ -447,7 +447,8 @@ private struct SavedPostRow: View {
             Button("Unsave", systemImage: "bookmark.slash", role: .destructive, action: onUnsave)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button("Unsave", role: .destructive, action: onUnsave)
+            Button("Unsave", systemImage: "bookmark.slash", role: .destructive, action: onUnsave)
+            .tint(ModulaSwipeTint.red.color)
         }
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens the saved post")

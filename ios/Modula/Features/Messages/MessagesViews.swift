@@ -1524,7 +1524,7 @@ struct ConversationListView: View {
 
     /// Settings › Gestures › "Swipe left on a chat": the standard set, or one action first (full swipe) then the rest.
     /// Round 61: trailing swipe = Archive (full swipe, with Undo) · Mute · More. A chosen
-    /// Settings › Gestures action still leads. One set of colours: accent, black/white, grey.
+    /// Settings › Gestures action still leads. Colours come from ModulaSwipeTint: the root .primary tint was white under a white label in dark mode.
     @ViewBuilder
     private func trailingSwipe(_ conversation: Conversation) -> some View {
         let order = InboxSwipeAction.trailingOrder(first: InboxSwipeAction(rawValue: trailingSwipeRaw),
@@ -1535,7 +1535,7 @@ struct ConversationListView: View {
             HapticEngine.shared.play(.selection)
             moreFor = conversation
         } label: { Label("More", systemImage: "ellipsis.circle.fill") }
-        .tint(Color(uiColor: .systemGray))
+        .tint(ModulaSwipeTint.neutral.color)
     }
 
     /// Round 61: leading swipe = the chosen action (Read/Unread by default, full swipe) + Pin.
@@ -1554,7 +1554,7 @@ struct ConversationListView: View {
                 Label(app.messaging.isPinned(conversation.id) ? "Unpin" : "Pin",
                       systemImage: app.messaging.isPinned(conversation.id) ? "pin.slash.fill" : "pin.fill")
             }
-            .tint(Color(uiColor: .darkGray))
+            .tint(ModulaSwipeTint.neutralDark.color)
         case .mute where app.messaging.capabilities.mute:
             Button {
                 HapticEngine.shared.play(.selection)
@@ -1562,10 +1562,10 @@ struct ConversationListView: View {
             } label: {
                 Label(conversation.isMuted ? "Unmute" : "Mute", systemImage: conversation.isMuted ? "bell.fill" : "bell.slash.fill")
             }
-            .tint(Color(uiColor: .darkGray))
+            .tint(ModulaSwipeTint.neutralDark.color)
         case .archive where app.messaging.capabilities.archive:
             Button { archiveWithUndo(conversation) } label: { Label("Archive", systemImage: "archivebox.fill") }
-                .tint(.primary)
+                .tint(ModulaSwipeTint.indigo.color)
         default:
             // Fix: the swipe ignored the on-device "marked unread" flag (the row showed a dot but the swipe
             // offered "Unread" again), and offered nothing when the server can't mark unread. It now
@@ -1580,14 +1580,14 @@ struct ConversationListView: View {
                     MessagingExtras.shared.clearUnreadMark(conversation.id)
                     if server { Task { await app.messaging.markConversationRead(conversation.id) } }
                 } label: { Label("Read", systemImage: "checkmark.message.fill") }
-                .tint(.primary)
+                .tint(ModulaSwipeTint.blue.color)
             case .markUnread(let server):
                 Button {
                     HapticEngine.shared.play(.selection)
                     if server { Task { await app.messaging.markConversationUnread(conversation.id) } }
                     else { MessagingExtras.shared.markUnread(conversation.id) }
                 } label: { Label("Unread", systemImage: "message.badge.filled.fill") }
-                .tint(.primary)
+                .tint(ModulaSwipeTint.blue.color)
             case .none:
                 EmptyView()
             }
@@ -5324,12 +5324,13 @@ struct MessageRequestsView: View {
                         Button {
                             Task { _ = await app.messaging.block(request.sender) }
                         } label: { Label("Block", systemImage: "hand.raised.fill") }
-                        .tint(.orange)
+                        .tint(ModulaSwipeTint.orange.color)
                     }
                     if app.messaging.capabilities.declineRequest {
                         Button(role: .destructive) {
                             Task { await app.messaging.declineRequest(request) }
                         } label: { Label("Decline", systemImage: "xmark") }
+                        .tint(ModulaSwipeTint.red.color)
                     }
                 }
                 .swipeActions(edge: .leading) {
@@ -5341,7 +5342,7 @@ struct MessageRequestsView: View {
                                 }
                             }
                         } label: { Label("Accept", systemImage: "checkmark") }
-                        .tint(.green)
+                        .tint(ModulaSwipeTint.green.color)
                     }
                 }
             }
@@ -8252,10 +8253,11 @@ struct ScheduledMessagesSheet: View {
                         .listRowBackground(Color.clear)
                         .swipeActions(edge: .trailing) {
                             Button("Delete", systemImage: "trash", role: .destructive) { Task { await app.messaging.cancelScheduled(item) } }
+                            .tint(ModulaSwipeTint.red.color)
                         }
                         .swipeActions(edge: .leading) {
                             Button("Send Now", systemImage: "paperplane") { Task { await app.messaging.sendScheduledNow(item) } }
-                                .tint(.primary)
+                                .tint(ModulaSwipeTint.blue.color)
                         }
                         .contextMenu {
                             Button("Send Now", systemImage: "paperplane") { Task { await app.messaging.sendScheduledNow(item) } }
@@ -8584,7 +8586,9 @@ struct ManageChatFoldersSheet: View {
                         .buttonStyle(.plain)
                         .swipeActions {
                             Button("Delete", systemImage: "trash", role: .destructive) { Task { await app.messaging.deleteFolder(folder) } }
+                            .tint(ModulaSwipeTint.red.color)
                             Button("Rename", systemImage: "pencil") { name = folder.name; emoji = folder.emoji ?? ""; naming = folder }
+                            .tint(ModulaSwipeTint.blue.color)
                         }
                         .contextMenu {
                             Button("Choose Chats", systemImage: "checklist") { choosingChats = folder }
@@ -8805,6 +8809,7 @@ struct SavedMessagesView: View {
                         .buttonStyle(.plain)
                         .swipeActions {
                             Button("Remove", systemImage: "bookmark.slash", role: .destructive) { Task { await app.messaging.unsave(item) } }
+                            .tint(ModulaSwipeTint.red.color)
                         }
                         .contextMenu {
                             Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
