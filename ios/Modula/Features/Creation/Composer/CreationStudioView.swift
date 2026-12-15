@@ -855,9 +855,11 @@ struct CreationStudioView: View {
             // of offering a pick (or a camera) whose every item the
             // store would have to refuse.
             VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-                Text("This draft is full.")
+                Text(limit == 0 ? "Attachments aren't available." : "This draft is full.")
                     .font(.body.weight(.semibold))
-                Text("It can hold up to \(limit) \(limit == 1 ? "item" : "items"). Remove one to add another.")
+                Text(limit == 0
+                    ? "This draft can't hold attachments."
+                    : "It can hold up to \(limit) \(limit == 1 ? "item" : "items"). Remove one to add another.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -2119,6 +2121,20 @@ struct ComposerLinkPreviewCard: View {
     /// The capability, carried in: off renders nothing and fetches
     /// nothing, whatever the call site did.
     let isEnabled: Bool
+
+    /// The fetch task is keyed by the gate as well as the URL, never
+    /// the URL alone: if the capability changes under a mounted card
+    /// with the same URL, SwiftUI cancels the old task and starts a
+    /// fresh one, so enabling can fetch and disabling clears the
+    /// metadata and fetches nothing. A URL-only identity would leave
+    /// whichever state the card first mounted with.
+    struct TaskID: Equatable {
+        let url: URL
+        let isEnabled: Bool
+    }
+
+    var taskID: TaskID { TaskID(url: url, isEnabled: isEnabled) }
+
     @State private var metadata: LPLinkMetadata?
     @State private var failed = false
 
@@ -2140,8 +2156,9 @@ struct ComposerLinkPreviewCard: View {
                 .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
             }
         }
-        .accessibilityLabel("Link preview for \(url.host() ?? url.absoluteString)")
-        .task(id: url) {
+        .accessibilityLabel(isEnabled ? "Link preview for \(url.host() ?? url.absoluteString)" : "")
+        .accessibilityHidden(!isEnabled)
+        .task(id: taskID) {
             metadata = nil
             failed = false
             guard isEnabled else { return }
@@ -2156,6 +2173,9 @@ struct ComposerLinkPreviewCard: View {
                 guard !Task.isCancelled else { return }
                 metadata = result
             } catch {
+                // A cancelled task (URL or gate changed) must not
+                // write its failure over the fresh task's state.
+                guard !Task.isCancelled else { return }
                 failed = true
             }
         }

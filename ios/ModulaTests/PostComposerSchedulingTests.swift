@@ -1291,6 +1291,15 @@ final class ComposerLinkGateTests: XCTestCase {
         XCTAssertEqual(counter.count, 1)
     }
 
+    func testFetchTaskIdentityCarriesTheGateNotOnlyTheURL() throws {
+        let url = try XCTUnwrap(URL(string: "https://example.com/page"))
+        let off = ComposerLinkPreviewCard(url: url, isEnabled: false).taskID
+        let on = ComposerLinkPreviewCard(url: url, isEnabled: true).taskID
+        XCTAssertNotEqual(off, on, "same URL, changed capability must restart the task")
+        XCTAssertEqual(on, ComposerLinkPreviewCard(url: url, isEnabled: true).taskID)
+        let other = try XCTUnwrap(URL(string: "https://example.com/other"))
+        XCTAssertNotEqual(on, ComposerLinkPreviewCard(url: other, isEnabled: true).taskID)
+    }
 }
 
 /// Attachment capacity truth (see the link-gate class above for the
@@ -1314,6 +1323,47 @@ final class ComposerCapacityTests: XCTestCase {
         uncapped.maxMediaCount = nil
         XCTAssertNil(uncapped.mediaLimit, "no stated count invents no server limit")
         XCTAssertNil(uncapped.remainingMediaSlots(existingCount: 50))
+        XCTAssertEqual(CreationCapabilities.production.remainingMediaSlots(existingCount: -4), 10,
+                       "a nonsensical existing count never mints extra slots")
+    }
+
+    @MainActor
+    func testZeroOrNegativeStatedCountMeansNoAttachmentsNeverANegativeLimit() async throws {
+        for stated in [0, -3] {
+            for carousel in [true, false] {
+                var caps = CreationCapabilities.production
+                caps.maxMediaCount = stated
+                caps.carouselPost = carousel
+                XCTAssertEqual(caps.mediaLimit, 0, "stated \(stated), carousel \(carousel)")
+                XCTAssertEqual(caps.remainingMediaSlots(existingCount: 0), 0)
+                XCTAssertEqual(caps.remainingMediaSlots(existingCount: 2), 0)
+            }
+        }
+        XCTAssertEqual(CreationValidation.tooManyFiles(limit: 0).accessibilityHint,
+                       "Attachments aren’t available for this draft.")
+        XCTAssertEqual(CreationValidation.tooManyFiles(limit: 1).accessibilityHint,
+                       "You can attach up to 1 item.")
+
+        var negative = CreationCapabilities.production
+        negative.maxMediaCount = -3
+        let (store, root) = makeStore(capabilities: negative, existing: 0)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outcome = await store.attachFiles(try [file(root, "a.txt")])
+        XCTAssertEqual(outcome.added, 0)
+        XCTAssertEqual(outcome.skippedForCapacity, 1)
+        XCTAssertEqual(outcome.limit, 0)
+        XCTAssertTrue(store.draft.media.isEmpty)
+        XCTAssertEqual(importedFileCount(root.appendingPathComponent("media")), 0)
+        XCTAssertEqual(store.publishError,
+            "1 item wasn't added because attachments aren't available for this draft. Your draft is safe.")
+
+        // Media already on a zero-limit draft is refused whole by the
+        // validator at limit 0, never at a negative number.
+        let (carrying, carryingRoot) = makeStore(capabilities: negative, existing: 1)
+        defer { try? FileManager.default.removeItem(at: carryingRoot) }
+        XCTAssertEqual(CreationValidator.problem(for: carrying.draft, capabilities: negative),
+                       .tooManyFiles(limit: 0))
+        XCTAssertEqual(carrying.draft.media.count, 1)
     }
 
     // MARK: - Store attach paths

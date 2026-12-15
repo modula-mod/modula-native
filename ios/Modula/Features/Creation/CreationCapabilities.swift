@@ -74,9 +74,14 @@ struct CreationCapabilities: Sendable, Equatable {
     /// and `CreationValidator` so they can never disagree. Carousel
     /// off means one item; a stated `maxMediaCount` caps the draft at
     /// that many; carousel on with no stated count is genuinely
-    /// uncapped (`nil`) -- no server limit is invented here. A picker
-    /// may still bound one pick for its own UI, but that is a batch
-    /// size, never a draft limit, and repeated picks stay open.
+    /// uncapped (`nil`) -- no server limit is invented here. A stated
+    /// count of zero or less is normalised to zero, never a negative
+    /// limit and never quietly turned into an allowance: attachments
+    /// are unavailable for that draft, and the store, picker,
+    /// validator and messages all say that rather than naming a
+    /// nonsensical count. A picker may still bound one pick for its
+    /// own UI, but that is a batch size, never a draft limit, and
+    /// repeated picks stay open.
     var mediaLimit: Int? {
         let stated = maxMediaCount.map { max(0, $0) }
         guard carouselPost else { return min(1, stated ?? 1) }
@@ -88,7 +93,7 @@ struct CreationCapabilities: Sendable, Equatable {
     /// restored over the limit has no slots, and nothing is removed
     /// behind the person's back to make room.
     func remainingMediaSlots(existingCount: Int) -> Int? {
-        mediaLimit.map { max(0, $0 - existingCount) }
+        mediaLimit.map { max(0, $0 - max(0, existingCount)) }
     }
 
     func canPublish(_ kind: CreationKind) -> Bool {
@@ -246,8 +251,10 @@ struct CreationAttachOutcome: Equatable, Sendable {
         if added > 0 { parts.append("Added \(added) of \(total).") }
         if skippedForCapacity > 0 {
             let items = skippedForCapacity == 1 ? "1 item wasn't" : "\(skippedForCapacity) items weren't"
-            if let limit {
+            if let limit, limit > 0 {
                 parts.append("\(items) added because this draft can hold up to \(limit) \(limit == 1 ? "item" : "items").")
+            } else if limit != nil {
+                parts.append("\(items) added because attachments aren't available for this draft.")
             } else {
                 parts.append("\(items) added because this draft is full.")
             }

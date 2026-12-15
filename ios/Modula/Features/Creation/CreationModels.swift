@@ -399,7 +399,9 @@ enum CreationValidation: Equatable, Sendable {
         case .empty: "Write something to publish."
         case .kindUnavailable(let kind): "\(kind.title) publishing isn’t available yet."
         case .unsupportedMedia: "This media type can’t be published yet."
-        case .tooManyFiles(let limit): "You can attach up to \(limit) items."
+        case .tooManyFiles(let limit):
+            limit > 0 ? "You can attach up to \(limit) \(limit == 1 ? "item" : "items")."
+                      : "Attachments aren’t available for this draft."
         case .invalidURL: "Enter a valid link."
         case .pollTooFewOptions: "Polls need at least two options."
         case .pollMissingQuestion: "Add a poll question."
