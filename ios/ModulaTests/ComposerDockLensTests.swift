@@ -102,7 +102,7 @@ final class ComposerDockLensTests: XCTestCase {
             audience: .everyone, identityName: "Modula", identityKind: "company identity",
             hasMedia: true, scheduled: false)
         XCTAssertTrue(rows.first { $0.id == "download" }!.answer.contains("no download switch"))
-        XCTAssertTrue(rows.first { $0.id == "reply" }!.answer.contains("no separate reply limit"))
+        XCTAssertEqual(rows.first { $0.id == "reply" }!.answer, ReplyPermissionSelection.everyone.explanation)
     }
 
     func testWrongIdentityGuard() {

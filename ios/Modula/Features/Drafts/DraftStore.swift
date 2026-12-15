@@ -830,7 +830,11 @@ final class DraftStore {
         guard scoped.hasContent else { return }
         if let existing = postDraft(id: scoped.id) {
             scoped.feed = existing.feed
-            scoped.replyPermission = existing.replyPermission
+            // Find 402: replyPermission is NOT preserved from the old
+            // copy any more. The composer carries the real choice now,
+            // and every other caller passes a whole draft (a restore
+            // should restore its snapshot limit, a branch its own), so
+            // keeping the existing value would silently undo the pill.
             scoped.publishToATProto = existing.publishToATProto
             scoped.serverID = existing.serverID
             scoped.serverVersion = existing.serverVersion

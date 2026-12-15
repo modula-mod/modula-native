@@ -143,6 +143,12 @@ enum ComposerShapePlanner {
         if preparingMedia {
             result.blockedReason = "Your media is still being prepared. Wait for it to finish before sending anywhere, so nothing goes without its attachment."
         }
+        // Find 402: the reply limit is a post term. No other
+        // destination has a field for it, so a limit the person set is
+        // named before the explicit send, never dropped quietly.
+        if destination != .post, draft.effectiveReplyPermission != .everyone {
+            result.warnings.append("Your reply limit (\(draft.effectiveReplyPermission.title)) belongs to the post. This \(destination.title) has no reply limit, so this send will not carry it.")
+        }
         return result
     }
 
@@ -216,9 +222,9 @@ enum ComposerShapePlanner {
         ComposerShapePlan(
             destination: .post,
             blockedReason: linkBlock(draft) ?? problem,
-            audienceLine: draft.scheduledAt == nil
+            audienceLine: (draft.scheduledAt == nil
                 ? "\(draft.audience.title). \(draft.audience.explanation)"
-                : "\(draft.audience.title), at the time you scheduled. \(draft.audience.explanation)",
+                : "\(draft.audience.title), at the time you scheduled. \(draft.audience.explanation)") + " Replies: \(draft.effectiveReplyPermission.title).",
             carriedLine: carried(draft)
         )
     }

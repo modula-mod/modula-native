@@ -1127,15 +1127,87 @@ enum CommentFilter: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Find 403: explicit reply order, named for what it really does.
+/// There is deliberately no "Relevant": Modula has no viewer-relevance
+/// signals for comments (no follow-graph weighting, topic match or
+/// quality score), and relabelling a reaction count as relevance
+/// would be a fake. Relevant stays gated until such signals exist
+/// with reasons a person can read. The old "Top" is gone too: it added
+/// likeCount to every reaction, so a like counted twice and nobody
+/// could say what Top meant. Liked counts likes only, once. No ads
+/// are inserted in any order, and threads keep chronological replies.
 enum CommentSort: String, CaseIterable, Identifiable, Sendable {
-    case best, newest, oldest
+    case recent, liked, oldest
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .best: "Top"
-        case .newest: "Newest"
+        case .recent: "Recent"
+        case .liked: "Liked"
         case .oldest: "Oldest"
         }
+    }
+    var explanation: String {
+        switch self {
+        case .recent: "Newest comments first. A pinned comment stays first."
+        case .liked: "Most likes first, newest breaking a tie. A pinned comment stays first."
+        case .oldest: "Oldest comments first. A pinned comment stays first."
+        }
+    }
+
+    /// Stored choices from before find 403 keep their meaning as
+    /// closely as honesty allows: Top was a reaction order, so it
+    /// becomes Liked; Newest is Recent.
+    static func stored(_ raw: String?) -> CommentSort? {
+        switch raw {
+        case "best": .liked
+        case "newest": .recent
+        default: raw.flatMap { CommentSort(rawValue: $0) }
+        }
+    }
+
+    /// Pure, stable order for top-level comments. Pinned first in
+    /// every sort (the author's pin is explicit, not ranking), then
+    /// the chosen key, then time, then id, so equal comments never
+    /// swap places between renders.
+    func ordered(_ items: [SocialComment]) -> [SocialComment] {
+        items.sorted { lhs, rhs in
+            if lhs.pinned != rhs.pinned { return lhs.pinned }
+            switch self {
+            case .liked:
+                if lhs.likeCount != rhs.likeCount { return lhs.likeCount > rhs.likeCount }
+                if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+            case .recent:
+                if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+            case .oldest:
+                if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+            }
+            return lhs.id < rhs.id
+        }
+    }
+}
+
+/// Find 403: the order is remembered per identity, like comment
+/// drafts. A page you moderate by Recent does not reorder your own
+/// reading. Keys carry the acting actor id, so the whole family is in
+/// the central account purge.
+enum CommentSortPreference {
+    static let prefix = "comments.sort.v1."
+    static func key(actingActorId: String?) -> String {
+        prefix + (actingActorId ?? "primary")
+    }
+    static func load(actingActorId: String?, defaults: UserDefaults = .standard) -> CommentSort {
+        if let saved = CommentSort.stored(defaults.string(forKey: key(actingActorId: actingActorId))) {
+            return saved
+        }
+        // The pre-403 global choice was the primary identity's in
+        // practice; only the primary inherits it.
+        if actingActorId == nil, let legacy = CommentSort.stored(defaults.string(forKey: "comments.sort")) {
+            return legacy
+        }
+        return .recent
+    }
+    static func save(_ sort: CommentSort, actingActorId: String?, defaults: UserDefaults = .standard) {
+        defaults.set(sort.rawValue, forKey: key(actingActorId: actingActorId))
     }
 }
 
@@ -1255,12 +1327,11 @@ struct PostCommentsView: View {
     @State private var assistantHandled: Set<String> = []
     @State private var assistantBrain = MascotBrain()
     @AppStorage(ModulaMascotSettings.key(for: .comments)) private var commentsMascotShown = ModulaMascotSettings.defaultShown(.comments)
-    /// Remembered: the comments sheet reopens with the order you last picked.
-    @AppStorage("comments.sort") private var sortRaw = CommentSort.best.rawValue
-    private var sort: CommentSort {
-        get { CommentSort(rawValue: sortRaw) ?? .best }
-        nonmutating set { sortRaw = newValue.rawValue }
-    }
+    /// Find 403: remembered per identity, loaded with the store under
+    /// the identity this sheet opened as. Recent until then, never an
+    /// unexplained order.
+    @State private var sort: CommentSort = .recent
+    @State private var sortActingActorId: String?
     @State private var searchText = ""
     @State private var showsSearch = false
     @State private var commentFilter: CommentFilter = .everyone
@@ -1461,6 +1532,8 @@ struct PostCommentsView: View {
                 actingActorId: app.actingActor.actingActorId
             )
             store = created
+            sortActingActorId = app.actingActor.actingActorId
+            sort = CommentSortPreference.load(actingActorId: sortActingActorId)
             restoredDraft = created.draft.isEmpty ? nil : created.draft
             await created.load()
             await scanAssistantDrafts(in: created)
@@ -1602,9 +1675,17 @@ struct PostCommentsView: View {
             // Sort is a compact glass menu picker; "Collapse all replies" lives in it too
             // (no stray floating button in the header).
             Menu {
-                Picker("Sort comments", selection: Binding(get: { sort }, set: { sort = $0; HapticEngine.shared.play(.selection) })) {
+                Picker("Sort comments", selection: Binding(get: { sort }, set: {
+                    sort = $0
+                    CommentSortPreference.save($0, actingActorId: sortActingActorId)
+                    HapticEngine.shared.play(.selection)
+                })) {
                     ForEach(CommentSort.allCases) { option in
-                        Text(option.title).tag(option)
+                        VStack(alignment: .leading) {
+                            Text(option.title)
+                            Text(option.explanation)
+                        }
+                        .tag(option)
                     }
                 }
                 Picker("Show comments from", selection: Binding(get: { commentFilter }, set: { value in
@@ -1641,6 +1722,7 @@ struct PostCommentsView: View {
             .fixedSize()
             .accessibilityLabel("Sort comments")
             .accessibilityValue(sort.title)
+            .accessibilityHint(sort.explanation)
             .accessibilityIdentifier("comments.sort.menu")
             Button {
                 withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.22)) {
@@ -1893,27 +1975,7 @@ struct PostCommentsView: View {
     }
 
     private func sortedItems(_ items: [SocialComment]) -> [SocialComment] {
-        let pinned = { (c: SocialComment) in c.pinned ? 0 : 1 }
-        switch sort {
-        case .best:
-            return items.sorted {
-                if pinned($0) != pinned($1) { return pinned($0) < pinned($1) }
-                let lhs = $0.likeCount + $0.reactions.reduce(0) { $0 + $1.count }
-                let rhs = $1.likeCount + $1.reactions.reduce(0) { $0 + $1.count }
-                if lhs != rhs { return lhs > rhs }
-                return $0.createdAt > $1.createdAt
-            }
-        case .newest:
-            return items.sorted {
-                if pinned($0) != pinned($1) { return pinned($0) < pinned($1) }
-                return $0.createdAt > $1.createdAt
-            }
-        case .oldest:
-            return items.sorted {
-                if pinned($0) != pinned($1) { return pinned($0) < pinned($1) }
-                return $0.createdAt < $1.createdAt
-            }
-        }
+        sort.ordered(items)
     }
 
     private func sortedReplies(_ items: [SocialComment]) -> [SocialComment] {

@@ -65,6 +65,21 @@ struct PostPollCard: View {
         let mine = poll.viewerVotes.contains(option.id)
         let row = HStack(spacing: ModulaSpacing.xs) {
             if mine { Image(systemName: "checkmark.circle.fill").accessibilityHidden(true) }
+            // Find 405: the choice's own image, fixed size so options
+            // with and without one keep one rhythm and results never
+            // jump. Decorative to VoiceOver only in the sense that the
+            // row label below carries the real alt text.
+            if let imageURL = option.imageURL {
+                ModulaRemoteImage(url: imageURL, cacheKey: "poll-option:\(poll.id):\(option.id)", maximumPixelSize: 192) { phase in
+                    switch phase {
+                    case .success(let image): Image(uiImage: image).resizable().scaledToFill()
+                    default: Color.primary.opacity(0.08)
+                    }
+                }
+                .frame(width: 48, height: 48)
+                .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+                .accessibilityHidden(true)
+            }
             Text(option.text)
                 .font(.subheadline.weight(leading && showsResults ? .semibold : .regular))
                 .multilineTextAlignment(.leading)
@@ -95,12 +110,12 @@ struct PostPollCard: View {
             Button { vote(option) } label: { row.contentShape(Rectangle()) }
                 .buttonStyle(ModulaPressStyle())
                 .disabled(voting)
-                .accessibilityLabel("Vote \(option.text)")
+                .accessibilityLabel("Vote \(option.text)\(option.imageAltText.map { ". Image: \($0)" } ?? "")")
                 .accessibilityIdentifier("post.poll.option.\(option.id)")
         } else {
             row
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(option.text), \(percent) percent\(mine ? ", your vote" : "")")
+                .accessibilityLabel("\(option.text), \(percent) percent\(mine ? ", your vote" : "")\(option.imageAltText.map { ". Image: \($0)" } ?? "")")
         }
     }
 

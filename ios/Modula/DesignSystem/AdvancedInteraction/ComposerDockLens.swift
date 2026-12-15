@@ -209,9 +209,9 @@ enum ComposerLensVerdict: Equatable, Sendable {
 /// The lens, derived only from rules verified against the server
 /// (modula-latest main 03185d78, read 2026-12-14): post audience is
 /// exactly public / followers / private; comment create is gated by
-/// the visibility policy plus reply_permission, and this composer
-/// sends no reply restriction, so the server default (everyone who
-/// can see it) stands; quote create requires the policy to let the
+/// the visibility policy plus reply_permission (find 402: the composer
+/// now sends the chosen limit, enforced server-side by #451); quote
+/// create requires the policy to let the
 /// quoter see the post; there is no download permission for posts at
 /// all. Anything not established is said plainly, never guessed.
 enum ComposerIdentityLens {
@@ -239,6 +239,7 @@ enum ComposerIdentityLens {
 
     static func rows(
         audience: AudienceSelection,
+        replyPermission: ReplyPermissionSelection = .everyone,
         identityName: String,
         identityKind: String,
         hasMedia: Bool,
@@ -255,7 +256,7 @@ enum ComposerIdentityLens {
         }
         let reply = audience == .onlyMe
             ? "Only you. Nobody else can see it to reply."
-            : "People who can see it. This composer sets no separate reply limit, so the server default stands."
+            : replyPermission.explanation
         let quote = audience == .onlyMe
             ? "Nobody else. The server only lets someone quote a post it lets them see."
             : "People the server lets see it. A quote is a new post by them; the original keeps this audience."
@@ -419,6 +420,7 @@ enum ComposerPrivacyPreflight {
 
 struct ComposerLensSheet: View {
     var audience: AudienceSelection
+    var replyPermission: ReplyPermissionSelection = .everyone
     var identityName: String
     var identityKind: String
     var hasMedia: Bool
@@ -433,7 +435,7 @@ struct ComposerLensSheet: View {
             List {
                 Section("Identity lens") {
                     ForEach(ComposerIdentityLens.rows(
-                        audience: audience, identityName: identityName,
+                        audience: audience, replyPermission: replyPermission, identityName: identityName,
                         identityKind: identityKind, hasMedia: hasMedia, scheduled: scheduled
                     )) { row in
                         VStack(alignment: .leading, spacing: 3) {

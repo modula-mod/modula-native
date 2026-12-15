@@ -126,6 +126,56 @@ enum AudienceSelection: String, Codable, Sendable, Hashable, CaseIterable {
     }
 }
 
+/// Find 402: who may reply, separate from who may see the post.
+/// Exactly the server enum (posts.reply_permission, enforced on every
+/// comment path by server #451): everyone / followers / mentioned /
+/// none. There is no verified-only choice and no region choice: the
+/// server holds no coarse, audited region for an identity, so a region
+/// limit would have to guess from network or device signals. That is
+/// gated plainly in docs/design/x402-region-reply-scope-gate.md, never
+/// shipped as a silent filter. The audience still applies first, and
+/// the author may always reply to their own post (server rule).
+enum ReplyPermissionSelection: String, Codable, Sendable, Hashable, CaseIterable {
+    case everyone
+    case followers
+    case mentioned
+    // Named nobody, not none: on an optional draft field, .none
+    // would silently mean nil instead of this choice.
+    case nobody = "none"
+
+    var greenfieldValue: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .everyone: "Everyone"
+        case .followers: "Followers"
+        case .mentioned: "Mentioned"
+        case .nobody: "No one"
+        }
+    }
+
+    var explanation: String {
+        switch self {
+        case .everyone: "Anyone who can see this post can reply."
+        case .followers: "Identities that follow you, if they can see this post. You can always reply."
+        case .mentioned: "Identities mentioned in this post, if they can see it. You can always reply."
+        case .nobody: "Replies are off. You can still reply to your own post."
+        }
+    }
+
+    /// Fail closed: a missing or unknown stored value from a draft that
+    /// named one becomes No one, never Everyone. Callers that know the
+    /// field was simply absent (an old local draft) keep the server
+    /// default explicitly instead of coming through here.
+    static func known(greenfield raw: String?) -> ReplyPermissionSelection? {
+        raw.flatMap { ReplyPermissionSelection(rawValue: $0) }
+    }
+
+    init(greenfield raw: String?) {
+        self = ReplyPermissionSelection.known(greenfield: raw) ?? .nobody
+    }
+}
+
 struct CreationMedia: Identifiable, Codable, Equatable, Hashable, Sendable {
     var id: String
     var kind: Kind
@@ -300,6 +350,15 @@ struct CreationDraft: Identifiable, Codable, Equatable, Hashable, Sendable {
     /// Optional + defaulted so drafts persisted before this field
     /// decode as primary drafts.
     var actingActorId: String? = nil
+    /// Find 402: who may reply, chosen beside the audience before
+    /// typing. Optional + defaulted so a draft persisted before this
+    /// field decodes; nil is the server default (everyone who can see
+    /// it), which is what those drafts would have published as. A
+    /// stored draft that names a value always arrives set, through
+    /// `PostDraft.asCreationDraft`, unknown values failing closed.
+    var replyPermission: ReplyPermissionSelection? = nil
+
+    var effectiveReplyPermission: ReplyPermissionSelection { replyPermission ?? .everyone }
 
     static func fresh(
         kind: CreationKind,
@@ -578,6 +637,7 @@ enum CreationPayloadEncoder {
             "text": .string(draft.trimmedText),
             "kind": .string("text"),
             "audience": .string(draft.audience.greenfieldValue),
+            "replyPermission": .string(draft.effectiveReplyPermission.greenfieldValue),
             "idempotencyKey": .string(draft.idempotencyKey)
         ])
     }
@@ -608,6 +668,9 @@ enum CreationPayloadEncoder {
         var body: [String: JSONValue] = [
             "text": .string(draft.trimmedText),
             "audience": .string(draft.audience.greenfieldValue),
+            // Find 402: post create and scheduled posts both take this
+            // exact field server-side, so the pill is never decorative.
+            "replyPermission": .string(draft.effectiveReplyPermission.greenfieldValue),
             "idempotencyKey": .string(draft.idempotencyKey)
         ]
         if !draft.media.isEmpty {
