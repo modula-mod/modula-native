@@ -454,3 +454,63 @@ final class ComposerMediaStudioTests: XCTestCase {
         return (Int(pixel[0]), Int(pixel[1]), Int(pixel[2]))
     }
 }
+
+/// Finds 590 and 593: the pure contracts. The embedded picker itself
+/// is out-of-process system UI and the split-view extension needs an
+/// iPad window; neither is claimed from these tests.
+final class EmbeddedPickerArtworkTests: XCTestCase {
+    func testPickerLimitIsTheCallersAndNeverZero() {
+        XCTAssertEqual(ModulaEmbeddedPickerPolicy.clampedMaxSelection(0), 1)
+        XCTAssertEqual(ModulaEmbeddedPickerPolicy.clampedMaxSelection(2), 2)
+        XCTAssertFalse(ModulaEmbeddedPickerPolicy.canAdd(count: 0, maxSelection: 10))
+        XCTAssertTrue(ModulaEmbeddedPickerPolicy.canAdd(count: 2, maxSelection: 2))
+        XCTAssertFalse(ModulaEmbeddedPickerPolicy.canAdd(count: 3, maxSelection: 2))
+    }
+
+    func testMetadataChoiceIsHonoured() {
+        XCTAssertTrue(ModulaEmbeddedPickerPolicy.stripsLocation(keepOriginalPhotoData: false))
+        XCTAssertFalse(ModulaEmbeddedPickerPolicy.stripsLocation(keepOriginalPhotoData: true))
+    }
+
+    func testCompactStripIsShorterThanExpanded() {
+        XCTAssertLessThan(ModulaEmbeddedPickerPolicy.compactHeight,
+                          ModulaEmbeddedPickerPolicy.expandedMinimumHeight + 60)
+        XCTAssertGreaterThan(ModulaEmbeddedPickerPolicy.compactHeight, 100)
+    }
+
+    func testIdentityArtworkOnlyOnLargerWindows() {
+        XCTAssertTrue(ModulaArtworkExtensionPolicy.identityCover(
+            regularWidth: true, width: 820, isPhone: false, reduceTransparency: false))
+        // A phone never fakes it, even wide in landscape.
+        XCTAssertFalse(ModulaArtworkExtensionPolicy.identityCover(
+            regularWidth: true, width: 932, isPhone: true, reduceTransparency: false))
+        XCTAssertFalse(ModulaArtworkExtensionPolicy.identityCover(
+            regularWidth: false, width: 820, isPhone: false, reduceTransparency: false))
+        XCTAssertFalse(ModulaArtworkExtensionPolicy.identityCover(
+            regularWidth: true, width: 600, isPhone: false, reduceTransparency: false))
+        XCTAssertFalse(ModulaArtworkExtensionPolicy.identityCover(
+            regularWidth: true, width: 820, isPhone: false, reduceTransparency: true))
+    }
+
+    func testSplitExtensionOnlyForRealPhotoInRegularWidth() {
+        XCTAssertTrue(ModulaArtworkExtensionPolicy.splitPhoto(
+            regularWidth: true, isPhoto: true, reduceTransparency: false))
+        XCTAssertFalse(ModulaArtworkExtensionPolicy.splitPhoto(
+            regularWidth: true, isPhoto: false, reduceTransparency: false))
+        XCTAssertFalse(ModulaArtworkExtensionPolicy.splitPhoto(
+            regularWidth: false, isPhoto: true, reduceTransparency: false))
+        XCTAssertFalse(ModulaArtworkExtensionPolicy.splitPhoto(
+            regularWidth: true, isPhoto: true, reduceTransparency: true))
+    }
+
+    func testFittedBannerIsWholeAndKeepsAspect() {
+        let wide = ModulaArtworkExtensionPolicy.fittedSize(
+            image: CGSize(width: 3000, height: 1000), in: CGSize(width: 820, height: 324))
+        XCTAssertEqual(wide.width, 820, accuracy: 0.001)
+        XCTAssertEqual(wide.width / wide.height, 3, accuracy: 0.001)
+        let tall = ModulaArtworkExtensionPolicy.fittedSize(
+            image: CGSize(width: 1000, height: 1000), in: CGSize(width: 820, height: 324))
+        XCTAssertEqual(tall, CGSize(width: 324, height: 324))
+        XCTAssertEqual(ModulaArtworkExtensionPolicy.fittedSize(image: .zero, in: CGSize(width: 820, height: 324)), .zero)
+    }
+}

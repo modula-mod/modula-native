@@ -1014,6 +1014,10 @@ struct ModulaRichTextEditor: UIViewRepresentable {
     /// Eligible editors only. Secure, password, payment, email and
     /// handle fields are never this editor, and a host can still refuse.
     var keyboardEligible = false
+    /// Find 560: fail closed. A surface opts in by name; chat, In-Mail
+    /// and other sensitive composers never do until Writing Tools data
+    /// handling is verified on a real device.
+    var writingTools: ModulaWritingToolsPolicy = .disabled
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -1028,6 +1032,7 @@ struct ModulaRichTextEditor: UIViewRepresentable {
         tv.isScrollEnabled = false
         tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         tv.text = text
+        tv.writingToolsBehavior = writingTools.uiKit
         tv.accessibilityIdentifier = richText ? "composer.richfield" : "composer.plainfield"
         controller.textView = tv
         controller.commit = { [weak coordinator = context.coordinator] value in coordinator?.push(value) }
@@ -1051,6 +1056,7 @@ struct ModulaRichTextEditor: UIViewRepresentable {
                 autoCapitalise: autocapitalize,
                 onReturn: onReturn))
         tv.returnSends = returnSends
+        tv.writingToolsBehavior = writingTools.uiKit
         // Smart quotes/dashes would break HTML attributes like title="…".
         tv.smartQuotesType = richText ? .no : .default
         tv.smartDashesType = richText ? .no : .default
@@ -1058,7 +1064,10 @@ struct ModulaRichTextEditor: UIViewRepresentable {
         // landing mid-composition would destroy the marked text. The
         // composition owns the field until it commits, and textViewDidChange
         // then pushes what the person actually typed.
-        if tv.text != text, tv.markedTextRange == nil {
+        // Writing Tools owns the field while it is active (find 560):
+        // the binding is deliberately stale then, so an external write
+        // must not overwrite a proofread in progress.
+        if tv.text != text, tv.markedTextRange == nil, !tv.isWritingToolsActive {
             // I12: an external write preserves the selection where the text
             // around it is unchanged. This used to force the caret to the
             // end, so a restore, a dictation update or a translation threw
@@ -1129,6 +1138,10 @@ struct ModulaRichTextEditor: UIViewRepresentable {
         }
 
         func textViewDidChange(_ tv: UITextView) {
+            // Paused sync (find 560): no rehighlight, no binding push and
+            // therefore no draft save downstream while Writing Tools is
+            // manipulating the field. DidEnd pushes the settled text once.
+            guard !tv.isWritingToolsActive else { return }
             rehighlight(tv)
             if parent.text != tv.text { parent.text = tv.text }
             // refreshActive runs from textViewDidChangeSelection, which follows every edit.
@@ -1149,6 +1162,21 @@ struct ModulaRichTextEditor: UIViewRepresentable {
             if !parent.isFocused { parent.isFocused = true }
         }
         func textViewDidEndEditing(_ tv: UITextView) { if parent.isFocused { parent.isFocused = false } }
+
+        func textViewWritingToolsDidEnd(_ textView: UITextView) {
+            rehighlight(textView)
+            if parent.text != textView.text { parent.text = textView.text }
+        }
+
+        /// Protected ranges (find 560), relative to the enclosing
+        /// substring as the delegate contract asks: code, quoted lines,
+        /// links and typed references are never proposed for rewriting.
+        func textView(_ textView: UITextView, writingToolsIgnoredRangesIn enclosingRange: NSRange) -> [NSRange] {
+            let ns = textView.text as NSString
+            guard enclosingRange.location != NSNotFound,
+                  NSMaxRange(enclosingRange) <= ns.length else { return [] }
+            return ModulaWritingToolsPolicy.protectedRanges(in: ns.substring(with: enclosingRange))
+        }
 
         func textView(_ tv: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
             let field = tv as? ModulaComposerTextView
@@ -1371,5 +1399,76 @@ struct ModulaLinkInsertSheet: View {
             label = initialText
             focus = mode == .link ? 1 : (initialText.isEmpty ? 0 : 1)
         }
+    }
+}
+
+// MARK: - Writing Tools policy (find 560)
+
+/// Per-surface Writing Tools policy, verified against the installed
+/// iPhoneOS SDK: SwiftUI `writingToolsBehavior` and UIKit
+/// `UIWritingToolsBehavior` / ignored-range delegate are iOS 18.0,
+/// which is the deployment target. Disabled is the default everywhere;
+/// only a named public or long-form surface opts in. No E2EE, chat,
+/// In-Mail or otherwise sensitive composer opts in, and nothing here
+/// claims where Apple processes the text — that is unverified on device.
+enum ModulaWritingToolsPolicy: Sendable, Equatable {
+    case disabled, limited, complete
+
+    var swiftUI: WritingToolsBehavior {
+        switch self {
+        case .disabled: .disabled
+        case .limited: .limited
+        case .complete: .complete
+        }
+    }
+
+    var uiKit: UIWritingToolsBehavior {
+        switch self {
+        case .disabled: .none
+        case .limited: .limited
+        case .complete: .complete
+        }
+    }
+
+    /// SwiftUI text fields cannot declare ignored ranges, so long-form
+    /// SwiftUI surfaces get the full tool only while they hold nothing
+    /// protected; code or a quoted line turns it off for that field
+    /// rather than risking a rewrite of either.
+    static func longForm(text: String) -> Self {
+        protectedRanges(in: text).isEmpty ? .complete : .disabled
+    }
+
+    /// Code blocks and spans, quoted lines, links, maths and typed
+    /// references (@identity, #topic), merged where they overlap.
+    static func protectedRanges(in text: String) -> [NSRange] {
+        let patterns = [
+            "```[\\s\\S]*?```",
+            "`[^`\\n]+`",
+            "(?m)^>.*$",
+            "https?://\\S+",
+            "\\$[^$\\n]+\\$",
+            "(?<![\\w.])[@#][\\w.]+",
+        ]
+        let full = NSRange(location: 0, length: (text as NSString).length)
+        var ranges: [NSRange] = []
+        for pattern in patterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            ranges += regex.matches(in: text, range: full).map(\.range)
+        }
+        var merged: [NSRange] = []
+        for range in ranges.sorted(by: { $0.location < $1.location }) where range.length > 0 {
+            if let last = merged.last, range.location <= NSMaxRange(last) {
+                merged[merged.count - 1] = NSUnionRange(last, range)
+            } else {
+                merged.append(range)
+            }
+        }
+        return merged
+    }
+}
+
+extension View {
+    func modulaWritingTools(_ policy: ModulaWritingToolsPolicy) -> some View {
+        writingToolsBehavior(policy.swiftUI)
     }
 }

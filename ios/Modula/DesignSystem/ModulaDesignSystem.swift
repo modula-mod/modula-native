@@ -1890,6 +1890,41 @@ struct ModulaErrorState: View { var message: String; var retry: (() -> Void)?; v
 struct ModulaHero<Content: View>: View { var title: String; var subtitle: String; @ViewBuilder var artwork: Content; var body: some View { ZStack(alignment: .bottomLeading) { artwork.frame(maxWidth: .infinity).frame(height: ModulaLayout.heroHeight).clipped(); LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom); VStack(alignment: .leading) { Text(title).font(.largeTitle.bold()); Text(subtitle) }.foregroundStyle(.white).padding(ModulaLayout.heroPadding) }.clipShape(RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous)) } }
 struct ModulaMetadataRail: View { var values: [(String, String)]; var body: some View { HStack { ForEach(Array(values.enumerated()), id: \.offset) { _, value in ModulaMetric(value: value.0, label: value.1); Spacer() } }.padding(.vertical, 8) } }
 
+// MARK: - Accessibility row and heading contracts (finds 665, 802)
+
+/// One content builder in two layouts: a row at ordinary sizes, stacked
+/// leading at accessibility Dynamic Type sizes. Because the same views
+/// move between layouts instead of being built twice, a stateful control
+/// in the content is never duplicated and reading order stays the order
+/// the caller wrote. Callers keep fixed chrome (an icon tile, a chevron)
+/// outside it, and must not truncate in the stacked layout what the row
+/// truncated for width.
+struct ModulaAdaptiveRow<Content: View>: View {
+    var rowSpacing: CGFloat = 12
+    var stackedSpacing: CGFloat = 2
+    @ViewBuilder var content: Content
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: stackedSpacing))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: rowSpacing))
+        layout { content }
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+extension View {
+    /// A section heading with its level, not just the header trait, so
+    /// VoiceOver can say where a section sits. Sections are level two:
+    /// the page or panel title above them is the level-one name, and no
+    /// caller here invents a deeper hierarchy than the page really has.
+    /// Cards and rows never take this; only text that introduces a section.
+    func modulaHeading(_ level: AccessibilityHeadingLevel = .h2) -> some View {
+        accessibilityAddTraits(.isHeader).accessibilityHeading(level)
+    }
+}
+
 /// The one section header for the whole app (Round 21 merged DiscoverRailHeader, ActivitySectionHeader,
 /// InboxSectionHeader's chip, ModulaNumberSectionHeader and the per-screen `sectionHeader` / `sectionTitle`
 /// helpers into it). Four looks, one component:
@@ -1927,12 +1962,13 @@ struct ModulaSectionHeader: View {
                 Image(systemName: symbol)
                     .font(style == .title ? .headline : .subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
+                    .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(style == .title ? .title3.bold() : .headline)
                     .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
+                    .modulaHeading()
                 if let subtitle {
                     Text(subtitle)
                         .font(.subheadline)
@@ -1975,13 +2011,13 @@ struct ModulaSectionHeader: View {
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: count)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
+        .modulaHeading()
     }
 
     private var caption: some View {
         HStack(spacing: 6) {
-            if let symbol { Image(systemName: symbol).font(.caption.weight(.semibold)) }
-            Text(title).font(.footnote.weight(.semibold))
+            if let symbol { Image(systemName: symbol).font(.caption.weight(.semibold)).accessibilityHidden(true) }
+            Text(title).font(.footnote.weight(.semibold)).modulaHeading()
             Spacer(minLength: 0)
             if let action {
                 ModulaSectionHeaderAction(title: actionTitle ?? "See all", action: action, compact: true)
@@ -1990,7 +2026,6 @@ struct ModulaSectionHeader: View {
         }
         .foregroundStyle(.secondary)
         .textCase(nil)
-        .accessibilityAddTraits(.isHeader)
     }
 }
 

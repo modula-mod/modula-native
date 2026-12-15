@@ -2030,3 +2030,57 @@ final class PostDetailContentPlanTests: XCTestCase {
             alreadyShowing: true))
     }
 }
+
+// MARK: - Find 607: select one word, copy the whole body
+
+final class Find607608SelectableBodyTests: XCTestCase {
+    /// The gesture conflict, in code: a card and a bubble each keep
+    /// the long press they already had, and selection owns a long
+    /// press only inside the explicit mode. No surface has two.
+    func testOneLongPressOwnerPerSurface() {
+        XCTAssertEqual(ModulaSelectableBody.longPressOwner(for: .postCard), .postContextMenu)
+        XCTAssertEqual(ModulaSelectableBody.longPressOwner(for: .messageBubble), .messageMenu)
+        XCTAssertEqual(ModulaSelectableBody.longPressOwner(for: .explicitSelection), .textSelection)
+        XCTAssertFalse(ModulaSelectableBody.allowsInlineSelection(.postCard))
+        XCTAssertFalse(ModulaSelectableBody.allowsInlineSelection(.messageBubble))
+        XCTAssertTrue(ModulaSelectableBody.allowsInlineSelection(.explicitSelection))
+    }
+
+    func testPostBodyIsTheWordsAlone() {
+        XCTAssertEqual(
+            ModulaSelectableBody.post("  **Harbour** lights, ||the keeper did it|| honestly  "),
+            "Harbour lights, Spoiler hidden honestly")
+        // A markdown link contributes its visible words; its address
+        // has its own doors and is not smuggled into the body.
+        XCTAssertEqual(
+            ModulaSelectableBody.post("Read [the timetable](https://example.com/t) first"),
+            "Read the timetable first")
+        XCTAssertNil(ModulaSelectableBody.post(nil))
+        XCTAssertNil(ModulaSelectableBody.post("   \n  "))
+        // One region, internal shape kept: paragraphs are not flattened.
+        XCTAssertEqual(ModulaSelectableBody.post("one\n\ntwo"), "one\n\ntwo")
+    }
+
+    func testMessageBodyLeavesTheQuoteBehind() {
+        XCTAssertEqual(
+            ModulaSelectableBody.message("> your old words\n> and more of them\nmy answer"),
+            "my answer")
+        XCTAssertEqual(ModulaSelectableBody.message("just this"), "just this")
+        XCTAssertEqual(ModulaSelectableBody.message("> only a quote"), "")
+    }
+
+    /// The sheet's refusals name the audience, never a link or a QR
+    /// code, and an unchecked post is never treated as public.
+    func testSelectionRefusals() {
+        XCTAssertTrue(PostTextSelectionSheet.refusal(
+            access: .restricted("x"), visibility: .followers).contains("followers only"))
+        XCTAssertTrue(PostTextSelectionSheet.refusal(
+            access: .restricted("x"), visibility: .private).contains("private"))
+        XCTAssertTrue(PostTextSelectionSheet.refusal(
+            access: .unavailable("x"), visibility: nil).contains("could not check"))
+        XCTAssertTrue(PostTextSelectionSheet.refusal(
+            access: .unavailable("x"), visibility: .unknown).contains("could not check"))
+        XCTAssertEqual(PostTextSelectionSheet.refusal(access: .link, visibility: .public),
+                       "This post has no text to select.")
+    }
+}

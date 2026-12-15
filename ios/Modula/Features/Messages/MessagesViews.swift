@@ -1308,9 +1308,12 @@ struct ConversationListView: View {
                     HapticEngine.shared.play(.confirmation)
                 }
             }
-            if let body = conversation.lastMessage?.body, !body.isEmpty {
+            if let raw = conversation.lastMessage?.body,
+               !ModulaSelectableBody.message(raw).isEmpty {
                 Button("Last Message", systemImage: "text.bubble") {
-                    UIPasteboard.general.string = body
+                    // Find 607: the body alone, never its quote block
+                    // or a raw sticker token.
+                    UIPasteboard.general.string = ModulaSelectableBody.message(raw)
                     HapticEngine.shared.play(.confirmation)
                 }
             }
@@ -2192,7 +2195,7 @@ struct ConversationView: View {
                 if let theme = app.messaging.theme(for: conversationID), !ChatThemePalette.background(theme).isEmpty {
                     ChatThemeBackground(theme: theme)
                 } else {
-                    MessagesWallpaper(conversationID: conversationID)
+                    MessagesWallpaper(conversationID: conversationID, extendsUnderSidebar: true)
                 }
             }
             .environment(\.messagesWallpaperActive, app.messaging.wallpaper(for: conversationID) != .none
@@ -3530,7 +3533,9 @@ struct ConversationView: View {
                 showTranslate = true
             }
         case "copy":
-            UIPasteboard.general.string = MessagePreviewText.humanText(message.body.text)
+            // Find 607: Copy and Select text hand over the same
+            // body-only words; the quote block is not the sender's.
+            UIPasteboard.general.string = ModulaSelectableBody.message(message.body.text)
             HapticEngine.shared.play(.confirmation)
         case "retry":
             Task { await app.messaging.retry(message: message, viewer: viewer) }
@@ -3586,7 +3591,7 @@ struct ConversationView: View {
             MessagingExtras.shared.togglePin(message)
             HapticEngine.shared.play(.confirmation)
         case "selectText":
-            selectingText = IdentifiedMessageText(text: MessagePreviewText.humanText(MessageQuoteText.split(message.body.text).body))
+            selectingText = IdentifiedMessageText(text: ModulaSelectableBody.message(message.body.text))
         case "shareMessage":
             sharingText = IdentifiedMessageText(text: MessagePreviewText.humanText(MessageQuoteText.split(message.body.text).body))
         case let id where id.hasPrefix("remind:"):
@@ -6317,7 +6322,7 @@ struct DirectMessageView: View {
                     ForEach(pending) { message in
                         MessageBubble(message: message, showsStatus: true) { action in
                             if action.id == "retry" { retry(message) }
-                            if action.id == "copy" { UIPasteboard.general.string = MessagePreviewText.humanText(message.body.text) }
+                            if action.id == "copy" { UIPasteboard.general.string = ModulaSelectableBody.message(message.body.text) }
                         }
                         .onTapGesture { if message.delivery == .failed { retry(message) } }
                         .accessibilityHint(message.delivery == .failed ? "Not sent. Double tap to retry." : "")
@@ -7700,13 +7705,39 @@ struct ChatWallpaperPhoto: View {
 /// The thread background for a chat (or the global default when `conversationID` is nil).
 struct MessagesWallpaper: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let conversationID: ConversationID?
+    /// Find 593: true only from an open thread, the detail column of
+    /// Modula's one real NavigationSplitView. Lists, the hub and
+    /// previews have no sidebar to extend under and never ask.
+    var extendsUnderSidebar = false
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
         let store = app.messaging
         let theme = conversationID.map { store.wallpaper(for: $0) } ?? store.defaultWallpaper
-        ZStack {
+        let extends = extendsUnderSidebar && ModulaArtworkExtensionPolicy.splitPhoto(
+            regularWidth: sizeClass == .regular, isPhoto: theme == .photo,
+            reduceTransparency: reduceTransparency)
+        Group {
+            if extends, #available(iOS 26.0, *) {
+                // The real photo stays in the detail column and the
+                // system mirrors and blurs it into the safe area under
+                // the glass sidebar, instead of the sidebar hiding
+                // part of the real picture. No ignoresSafeArea here: the safe
+                // area is exactly what the effect extends into.
+                wallpaper(theme).backgroundExtensionEffect()
+            } else {
+                wallpaper(theme).ignoresSafeArea()
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func wallpaper(_ theme: MessagesWallpaperTheme) -> some View {
+        let store = app.messaging
+        return ZStack {
             if theme != .none {
                 let key = store.wallpaperKey(for: conversationID)
                 let style = store.wallpaperStyle(key: key)
@@ -7717,10 +7748,9 @@ struct MessagesWallpaper: View {
                 ChatWallpaperDarkDim()
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Crossfade when you switch wallpapers (a dissolve, which suits Reduce Motion too).
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: theme)
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
     }
 }
 

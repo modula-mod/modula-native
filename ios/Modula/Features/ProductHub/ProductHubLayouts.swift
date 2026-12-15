@@ -1368,12 +1368,18 @@ struct ProductHubItemCard: View {
                     .accessibilityLabel(accessibilityText)
             }
         }
+        .modifier(ModulaAccessibleCardDetails(
+            publisher: item.publisher.isEmpty ? nil
+                : item.publisher + (item.publisherVerified ? ", verified publisher" : ""),
+            summary: item.summary.isEmpty ? nil : item.summary))
         .accessibilityIdentifier("product.\(item.id)")
     }
 
+    /// Find 563: name, kind and the decisive state first; publisher
+    /// and summary are on-demand custom content above, so sweeping a
+    /// Hub or Gubic list stays short without losing anything visible.
     private var accessibilityText: String {
-        [item.name, ProductHubKinds.singular(item.kind), item.publisher.isEmpty ? nil : item.publisher,
-         item.publisherVerified ? "verified publisher" : nil, item.stateLine]
+        [item.name, ProductHubKinds.singular(item.kind), item.stateLine]
             .compactMap { $0 }.joined(separator: ", ")
     }
 

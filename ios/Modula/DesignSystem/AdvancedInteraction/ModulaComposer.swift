@@ -188,9 +188,11 @@ struct ModulaComposerTextField: View {
     var enabled = true
     var lineLimit: ClosedRange<Int> = 1...6
     @FocusState.Binding var focused: Bool
+    var writingTools: ModulaWritingToolsPolicy = .disabled
 
     var body: some View {
         TextField(prompt, text: $text, axis: .vertical)
+            .modulaWritingTools(writingTools)
             .focused($focused)
             .lineLimit(lineLimit)
             .textFieldStyle(.plain)
@@ -327,6 +329,8 @@ struct ModulaComposer: View {
     var hashtagSuggestions: [String] = []
     var onHashtagQuery: ((String?) -> Void)? = nil
     var showsFormatting = false
+    /// Find 560: disabled unless the host surface opts in by name.
+    var writingTools: ModulaWritingToolsPolicy = .disabled
     /// Hold the mic to record a voice note (tap still dictates).
     var onVoiceNote: ((ModulaVoiceNote) -> Void)? = nil
     /// Find 382: the named chat a voice note will go to. Only a composer
@@ -850,7 +854,8 @@ struct ModulaComposer: View {
                     onReturn: send,
                     onSelectionChange: { scheduleQueries(text) },
                     keyboardIdentity: keyboardLearns ? ModulaRecordingIdentity.key(accountId: app.auth.account?.accountId, actingActorId: app.actingActor.actingActorId) : nil,
-                    keyboardEligible: modulaKeyboardSurface
+                    keyboardEligible: modulaKeyboardSurface,
+                    writingTools: writingTools
                 )
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
@@ -859,7 +864,7 @@ struct ModulaComposer: View {
                 }
                 .accessibilityLabel(prompt)
             } else {
-                ModulaComposerTextField(prompt: prompt, text: $text, enabled: enabled, focused: $plainFocused)
+                ModulaComposerTextField(prompt: prompt, text: $text, enabled: enabled, focused: $plainFocused, writingTools: writingTools)
                     .autocorrectionDisabled(!spellCheck)
                     .textInputAutocapitalization(ModulaPreferences.composerAutoCapitalise ? .sentences : .never)
                     .submitLabel(.return)
