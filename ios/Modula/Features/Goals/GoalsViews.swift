@@ -19,6 +19,13 @@ import SwiftUI
 
 struct GoalsListView: View {
     let client: GreenfieldClient
+    /// The host's one goals store, when it has one: Home shares its
+    /// account-scoped store with this sheet, so a record intent
+    /// begun on the Home card and retried here (or the other way
+    /// round) keeps the same idempotency key instead of minting a
+    /// second store with a second key. Nil in a host without one,
+    /// where this sheet keeps its own, as before.
+    var sharedStore: GoalsStore?
     /// The resident, when the host has one: the empty state is
     /// warmed by this being's own figure, never a stand-in.
     var companion: MolibooGenesisCompanion?
@@ -46,7 +53,7 @@ struct GoalsListView: View {
                 }
         }
         .task {
-            if store == nil { store = GoalsStore(client: client) }
+            if store == nil { store = sharedStore ?? GoalsStore(client: client) }
             await store?.load(filter: filter)
         }
         .onChange(of: filter) { _, newFilter in

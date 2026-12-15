@@ -1792,6 +1792,57 @@ enum MolibooGoalsSummary {
         }.first
     }
 
+    /// The card's load state: the last page that really loaded, and
+    /// whether the latest load succeeded. The two are kept apart on
+    /// purpose. Display may keep the last page through a reload, as
+    /// it always has; the record action may not. If recording from
+    /// Home completed the focus goal and the reload on dismiss then
+    /// fails, the stale page still shows that goal as active with
+    /// its old percent, so offering Record progress on it would be
+    /// recording on a goal the server no longer has active. The
+    /// action therefore needs the latest load to have succeeded,
+    /// not merely a page to be present.
+    struct LoadState: Equatable {
+        /// The last page that really loaded; kept for display
+        /// through a reload and after a failed one.
+        private(set) var page: GoalPage? = nil
+        /// Nil until a load finishes, and again while one is in
+        /// flight; then whether that latest load succeeded.
+        private(set) var lastLoadSucceeded: Bool? = nil
+
+        init() {}
+
+        /// A failed read with nothing to show. A failed reload keeps
+        /// the last page on screen instead, as before.
+        var showsFailure: Bool { page == nil && lastLoadSucceeded == false }
+
+        /// The one goal Home may offer to record progress on: the
+        /// focus goal already shown, and only when the latest load
+        /// succeeded. Loading, a failed first read, a reload still
+        /// in flight or failed, an empty list and a list with
+        /// nothing active all offer no record action -- there is no
+        /// goal known to be active to record on, and none is
+        /// invented.
+        var recordTarget: GoalDto? {
+            guard lastLoadSucceeded == true, let page else { return nil }
+            return MolibooGoalsSummary.focus(page.items)
+        }
+
+        /// A load is starting, so the page on screen is no longer
+        /// known to be current: keep showing it, stop offering to
+        /// record on it until this load succeeds.
+        mutating func started() { lastLoadSucceeded = nil }
+
+        mutating func succeeded(with page: GoalPage) {
+            self.page = page
+            lastLoadSucceeded = true
+        }
+
+        /// Keep the last page for display; it is stale, so it must
+        /// not carry a record action.
+        mutating func failed() { lastLoadSucceeded = false }
+    }
+
     static func countLine(active: Int, hasMore: Bool) -> String {
         "\(active)\(hasMore ? "+" : "") active goal\(active == 1 && !hasMore ? "" : "s")"
     }
@@ -1799,42 +1850,110 @@ enum MolibooGoalsSummary {
 
 struct MolibooGoalsSummaryCard: View {
     let client: GreenfieldClient
+    /// The Home visit's one goals store, owned by World and shared
+    /// with the Goals sheet -- never a second store for this card, so
+    /// a record intent whose answer was lost keeps its idempotency
+    /// key whether the person retries here or in the sheet. Nil
+    /// until World has an account to scope it to; no store, no
+    /// record action.
+    var store: GoalsStore?
+    /// The account the loaded page must belong to. A change drops
+    /// the page before anything reloads, so one account's goals are
+    /// never shown -- or recorded on -- under another.
+    var accountID: String?
     /// True while the goals sheet is open; the card reloads when it
     /// closes, so progress recorded there is what home shows.
     var goalsSheetOpen: Bool = false
     let action: () -> Void
-    @State private var page: GoalPage?
-    @State private var loadFailed = false
+    @State private var load = MolibooGoalsSummary.LoadState()
+    @State private var loadedAccountID: String?
+    @State private var recordGoal: GoalDto?
+    /// Bumped when the record sheet closes, so the card reloads the
+    /// server's percent exactly as it does when the Goals sheet does.
+    @State private var reloadCount = 0
+
+    private var loadID: String { "\(accountID ?? "")|\(goalsSheetOpen)|\(reloadCount)" }
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: ModulaSpacing.sm) {
-                Image(systemName: "target").accessibilityHidden(true)
-                content
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            Button(action: action) {
+                HStack(spacing: ModulaSpacing.sm) {
+                    Image(systemName: "target").accessibilityHidden(true)
+                    content
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                // The 44pt target lives inside the button: in the
+                // loading and failed states the caption alone is
+                // well under it, and the card padding and glass
+                // around this button are not interactive.
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(ModulaSpacing.sm)
-            .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
-            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: true)
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("world.goals.card")
+            .accessibilityHint("Opens your goals")
+            // Record alone, by the council's decision: the existing
+            // record sheet for the focus goal shown above -- same
+            // store call, same per-intent idempotency, the person's
+            // own amount and unit, never a guessed increment. No
+            // Home reaction is added here, and a completion stays
+            // the S6 detector's moment, never celebrated twice.
+            if let store,
+               let goal = load.recordTarget {
+                Button {
+                    store.beginProgressIntent()
+                    recordGoal = goal
+                } label: {
+                    Label("Record progress", systemImage: "plus.circle")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .modulaGlass(in: Capsule(), interactive: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("world.goals.recordProgress")
+                .accessibilityHint("Records progress on \(goal.title)")
+            }
         }
-        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(ModulaSpacing.sm)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: false)
         .foregroundStyle(.primary)
-        .accessibilityIdentifier("world.goals.card")
-        .task(id: goalsSheetOpen) {
-            guard !goalsSheetOpen else { return }
-            do {
-                page = try await client.listGoals(filter: .active, limit: 50)
-                loadFailed = false
-            } catch {
-                if page == nil { loadFailed = true }
+        .task(id: loadID) {
+            if loadedAccountID != accountID {
+                loadedAccountID = accountID
+                load = MolibooGoalsSummary.LoadState()
+                recordGoal = nil
             }
+            guard !goalsSheetOpen, accountID != nil else { return }
+            load.started()
+            do {
+                let fetched = try await client.listGoals(filter: .active, limit: 50)
+                guard !Task.isCancelled else { return }
+                load.succeeded(with: fetched)
+            } catch {
+                // Any failure, not only the first read: the last
+                // page stays on screen, but a stale page must not
+                // offer Record progress (see LoadState).
+                if !Task.isCancelled { load.failed() }
+            }
+        }
+        .sheet(item: $recordGoal, onDismiss: { reloadCount += 1 }) { goal in
+            Group {
+                ModulaSheet(sizing: .form) {
+                    if let store {
+                        RecordProgressView(store: store, goal: goal) { recordGoal = nil }
+                    }
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 
     @ViewBuilder private var content: some View {
-        if let page, let goal = MolibooGoalsSummary.focus(page.items) {
+        if let page = load.page, let goal = MolibooGoalsSummary.focus(page.items) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(MolibooGoalsSummary.countLine(active: page.items.count, hasMore: page.hasMore))
                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -1846,11 +1965,11 @@ struct MolibooGoalsSummaryCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-        } else if page != nil {
+        } else if load.page != nil {
             Text("No active goals yet. Set one together — progress, streaks and deadlines will be real.")
                 .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
-        } else if loadFailed {
+        } else if load.showsFailure {
             Text("Your goals could not be loaded. Tap to open Goals.")
                 .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)
         } else {
