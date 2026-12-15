@@ -2167,7 +2167,7 @@ enum ComposerLinkDetector {
     /// Defence in depth for the fetch itself, and the test seam: a
     /// disabled preview does not call the fetcher even if a card was
     /// somehow built. The card's only fetch goes through here.
-    static func loadPreview<Value>(enabled: Bool, fetch: () async throws -> Value) async throws -> Value? {
+    @MainActor static func loadPreview<Value>(enabled: Bool, fetch: @MainActor () async throws -> Value) async throws -> Value? {
         guard enabled else { return nil }
         return try await fetch()
     }
