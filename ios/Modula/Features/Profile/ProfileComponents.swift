@@ -3849,15 +3849,26 @@ struct ProfileBuildingStatusLine: View {
     let text: String
     var onEdit: (() -> Void)? = nil
 
+    /// The line already says "Building", so a status the owner
+    /// typed starting with the same word never reads "Building
+    /// Building modula…" (2026-12-15 video). Display only; the
+    /// stored text is untouched, and nothing else is trimmed.
+    private var displayText: String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("building ") else { return trimmed }
+        return String(trimmed.dropFirst("building ".count))
+    }
+
     var body: some View {
         Button {
             onEdit?()
         } label: {
             HStack(spacing: 8) {
                 ProfileLiveDot(color: .green)
-                (Text("Building ").foregroundStyle(.secondary) + Text(text).fontWeight(.semibold))
+                (Text("Building ").foregroundStyle(.secondary) + Text(displayText).fontWeight(.semibold))
                     .font(.subheadline)
                     .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
             }

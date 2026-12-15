@@ -1159,6 +1159,24 @@ final class IdentityTextTabTests: XCTestCase {
         XCTAssertTrue(IdentityTextTabs.entries(shelves: [], shelfTitle: \.title, customs: []).isEmpty)
     }
 
+    func testSameNamedCustomCarriesItsTargetAndNothingIsDropped() {
+        let saved = ProfileTabDto(id: "hello", kind: "collection", builtinKey: nil,
+                                  title: "Saved", icon: nil,
+                                  target: ProfileTabTarget(collectionId: "c1", collectionName: "Hello"),
+                                  position: 0, hidden: false, version: 1,
+                                  createdAt: nil, updatedAt: nil)
+        let entries = IdentityTextTabs.entries(
+            shelves: [.posts, .saved], shelfTitle: \.title, customs: [saved])
+        XCTAssertEqual(entries.map(\.title), ["Posts", "Saved", "Saved \u00b7 Hello"],
+                       "A different destination is never deduped away; it is told apart")
+        let video = ProfileTabDto(id: "v", kind: "builtin", builtinKey: "video",
+                                  title: "Video", icon: nil, target: ProfileTabTarget(),
+                                  position: 0, hidden: false, version: 1,
+                                  createdAt: nil, updatedAt: nil)
+        XCTAssertEqual(video.identityDisplayTitle, "Reels",
+                       "The editor names the shelf the row shows")
+    }
+
     func testExactlyOneSelectionAndTheHiddenTransientIsNone() {
         let shelves: [ProfileShelfTab] = [.posts, .media]
         let customs = [custom("notes")]
@@ -1181,10 +1199,11 @@ final class IdentityTextTabTests: XCTestCase {
         defaults.removePersistentDomain(forName: name)
         XCTAssertEqual(IdentityTabLayoutStore.load(account: "me", handle: "ada", tab: .posts,
                                                    defaults: defaults), .grid)
-        // The old device-wide choice starts an unchosen slot...
+        // A legacy circles experiment never becomes an unchosen
+        // slot's opening canvas (2026-12-15 video)...
         defaults.set(ProfilePostLayout.circles.rawValue, forKey: IdentityTabLayoutStore.legacyKey)
         XCTAssertEqual(IdentityTabLayoutStore.load(account: "me", handle: "ada", tab: .posts,
-                                                   defaults: defaults), .circles)
+                                                   defaults: defaults), .grid)
         // ...and choosing writes the scoped slot alone.
         IdentityTabLayoutStore.save(.list, account: "Me", handle: "Ada", tab: .posts, defaults: defaults)
         XCTAssertEqual(defaults.string(forKey: IdentityTabLayoutStore.legacyKey),
@@ -1192,14 +1211,18 @@ final class IdentityTextTabTests: XCTestCase {
         XCTAssertEqual(IdentityTabLayoutStore.load(account: "me", handle: "ada", tab: .posts,
                                                    defaults: defaults), .list)
         XCTAssertEqual(IdentityTabLayoutStore.load(account: "me", handle: "bo", tab: .posts,
-                                                   defaults: defaults), .circles,
+                                                   defaults: defaults), .grid,
                        "One identity's list never rearranges another")
         XCTAssertEqual(IdentityTabLayoutStore.load(account: "other", handle: "ada", tab: .posts,
-                                                   defaults: defaults), .circles,
+                                                   defaults: defaults), .grid,
                        "No layout crosses accounts")
         XCTAssertEqual(IdentityTabLayoutStore.load(account: "me", handle: "ada", tab: .media,
-                                                   defaults: defaults), .circles,
+                                                   defaults: defaults), .grid,
                        "The slot is the tab's own")
+        // Circles chosen for this tab itself still stand.
+        IdentityTabLayoutStore.save(.circles, account: "me", handle: "ada", tab: .media, defaults: defaults)
+        XCTAssertEqual(IdentityTabLayoutStore.load(account: "me", handle: "ada", tab: .media,
+                                                   defaults: defaults), .circles)
         XCTAssertTrue(AccountScopedDefaultsPurge.accountKeyPrefixes.contains {
             IdentityTabLayoutStore.key(account: "me", handle: "ada", tab: .posts).hasPrefix($0)
         }, "The purge family must cover the real key, not a copy of it")

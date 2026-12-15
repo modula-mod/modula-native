@@ -29,6 +29,47 @@ struct ProfileShowcaseShelf: View {
     private var picks: [ModulaMascotKind] { ProfileShowcaseStore.decode(raw) }
 
     var body: some View {
+        Group {
+            if picks.isEmpty {
+                // One honest row when nothing is picked, not three
+                // big empty cards and a device footnote taking a
+                // screen of the identity (2026-12-15 video).
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Showcase").font(.subheadline.weight(.semibold))
+                        Text("Add your favourite Moliboos")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Button("Add") { editing = true }
+                        .buttonStyle(.modulaSecondary)
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: ModulaLayout.minimumTouch)
+                        .accessibilityIdentifier("profile.showcase.edit")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: false)
+            } else {
+                filled
+            }
+        }
+        .sheet(isPresented: $editing) {
+            Group {
+                ModulaSheet(sizing: .form) {
+                    ProfileShowcasePicker(selection: Binding(
+                        get: { picks },
+                        set: { raw = ProfileShowcaseStore.encode($0) }
+                    ))
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("profile.showcase")
+    }
+
+    private var filled: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 ModulaSectionHeader(title: "Showcase", subtitle: "Your favourite Moliboos")
@@ -47,22 +88,8 @@ struct ProfileShowcaseShelf: View {
             Label("Saved on this device for now", systemImage: "iphone")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
-                .accessibilityLabel("Showcase is saved on this device until profiles can sync it")
+                .accessibilityLabel("Showcase is saved on this device until identities can sync it")
         }
-        .sheet(isPresented: $editing) {
-            Group {
-                // Shared-sheet step 5.
-                ModulaSheet(sizing: .form) {
-                    ProfileShowcasePicker(selection: Binding(
-                        get: { picks },
-                        set: { raw = ProfileShowcaseStore.encode($0) }
-                    ))
-                }
-            }
-            .modulaSheetStyle()
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("profile.showcase")
     }
 
     @ViewBuilder private func slot(_ kind: ModulaMascotKind?) -> some View {
