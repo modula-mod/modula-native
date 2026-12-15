@@ -66,7 +66,6 @@ struct LiveBroadcasterView: View {
                         stream: stream,
                         engine: engine,
                         repository: repository,
-                        chatMode: chatMode,
                         stats: $stats,
                         onEnd: endLive
                     )
@@ -316,7 +315,7 @@ private struct LiveBroadcasterSetupView: View {
             HStack(spacing: ModulaSpacing.xs) {
                 Menu {
                     Picker("Comments", selection: $chatMode) {
-                        ForEach([LiveChatMode.open, .slow, .off], id: \.self) { Text($0.title).tag($0) }
+                        ForEach(LiveSafetyPolicy.modes, id: \.self) { Text($0.title).tag($0) }
                     }
                 } label: {
                     controlChip(chatMode == .open ? "Comments" : chatMode.title, symbol: "bubble.left", on: chatMode != .open)
@@ -366,12 +365,26 @@ private struct LiveBroadcasterSetupView: View {
 // MARK: - Live room (host)
 
 private struct LiveBroadcasterRoomView: View {
-    let stream: LiveStream
     let engine: LiveRoomEngine
     let repository: LiveRepository
-    let chatMode: LiveChatMode
     @Binding var stats: LiveSessionStats
     var onEnd: () async -> Void
+
+    /// Find 431: server-confirmed stream state, changeable during the
+    /// stream. Seeded from the go-live response (which already carries
+    /// the setup chat mode the PATCH applied), never from local picks.
+    @State private var control: LiveControlState
+    @State private var showSafety = false
+    private var stream: LiveStream { control.stream }
+
+    init(stream: LiveStream, engine: LiveRoomEngine, repository: LiveRepository,
+         stats: Binding<LiveSessionStats>, onEnd: @escaping () async -> Void) {
+        self.engine = engine
+        self.repository = repository
+        _stats = stats
+        self.onEnd = onEnd
+        _control = State(initialValue: LiveControlState(stream: stream))
+    }
 
     @State private var comments: [LiveChatMessage] = []
     @State private var hearts: [FloatingHeart] = []
@@ -418,6 +431,15 @@ private struct LiveBroadcasterRoomView: View {
                     sideActions
                 }
                 .padding(.horizontal, ModulaSpacing.sm)
+                if stream.chatMode != .open {
+                    Text(stream.chatMode == .off
+                         ? "Comments paused for viewers — you and your moderators can still post."
+                         : stream.chatMode.title)
+                        .font(.caption.weight(.semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(.black.opacity(0.55), in: Capsule())
+                        .accessibilityIdentifier("live.chatMode.banner")
+                }
                 inputBar
             }
 
@@ -443,8 +465,12 @@ private struct LiveBroadcasterRoomView: View {
                 message: message, hostActorId: stream.host.actorId,
                 onDelete: { await deleteMessage(message) },
                 onMute: { await muteViewer(message) },
-                onBan: { await banViewer(message) }
+                onBan: { await banViewer(message) },
+                onAppointModerator: { await appointModerator(message) }
             )
+        }
+        .sheet(isPresented: $showSafety) {
+            LiveSafetySheet(control: $control, repository: repository)
         }
         .statusBarHidden(true)
         .accessibilityIdentifier("live.room.host")
@@ -588,6 +614,10 @@ private struct LiveBroadcasterRoomView: View {
             ModulaGlassIconButton(title: "Flip camera", systemImage: "arrow.triangle.2.circlepath.camera", foreground: .white) {
                 Task { await engine.flipCamera() }
             }
+            ModulaGlassIconButton(title: "Live safety", systemImage: "shield.fill", foreground: .white) {
+                showSafety = true
+            }
+            .accessibilityIdentifier("live.safety")
         }
         .padding(.bottom, ModulaSpacing.xs)
     }
@@ -595,8 +625,10 @@ private struct LiveBroadcasterRoomView: View {
     private var inputBar: some View {
         LiveChatInputBar(
             state: $chat,
-            enabled: chatMode != .off,
-            showsCommentsOff: chatMode == .off,
+            // The server exempts the host and moderators from "off"
+            // (sendChat), so pausing viewers never silences the host.
+            enabled: true,
+            showsCommentsOff: false,
             inputIdentifier: "live.comment.input",
             sendIdentifier: "live.comment.send",
             onSend: sendComment,
@@ -719,6 +751,15 @@ private struct LiveBroadcasterRoomView: View {
         }
     }
 
+    private func appointModerator(_ message: LiveChatMessage) async {
+        do {
+            _ = try await repository.addModerator(id: stream.id, actorId: message.actorId)
+            modError = nil
+        } catch {
+            modError = (error as? LiveError)?.userFacingMessage ?? "Couldn't make that viewer a moderator."
+        }
+    }
+
     private func banViewer(_ message: LiveChatMessage) async {
         do {
             try await repository.banViewer(id: stream.id, actorId: message.actorId)
@@ -734,6 +775,7 @@ private struct LiveModerationSheet: View {
     var onDelete: () async -> Void
     var onMute: () async -> Void
     var onBan: () async -> Void
+    var onAppointModerator: () async -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -763,6 +805,9 @@ private struct LiveModerationSheet: View {
                             Button("Ban from this live", role: .destructive) {
                                 Task { await onBan(); dismiss() }
                             }
+                            Button("Make moderator") {
+                                Task { await onAppointModerator(); dismiss() }
+                            }
                         }
                     }
                 }
@@ -776,5 +821,172 @@ private struct LiveModerationSheet: View {
             }
         }
         .modulaSheetStyle()
+    }
+}
+
+// MARK: - Live safety, changeable during the stream (find 431)
+
+/// Only controls the server already enforces on a live stream: title
+/// correction and chat mode (PATCH, allowed while live), an emergency
+/// pause that is exactly chat mode "off", and host-appointed moderators.
+/// Deliberately absent, because the backend has none of them: audience
+/// changes (live_streams.audience is public-only), a pinned agenda,
+/// recording or replay (no egress; recording_url is never set), and
+/// analytics beyond the approximate heartbeat count already on screen.
+/// Every change is adopted from the server response; a failed call
+/// leaves the confirmed state on screen and says so.
+private struct LiveSafetySheet: View {
+    @Binding var control: LiveControlState
+    let repository: LiveRepository
+
+    @State private var draftTitle: String
+    @State private var moderators: [LiveModerator]?
+    @State private var moderatorsFailed = false
+    @State private var busy = false
+    @State private var errorMessage: String?
+    @Environment(\.dismiss) private var dismiss
+
+    init(control: Binding<LiveControlState>, repository: LiveRepository) {
+        _control = control
+        self.repository = repository
+        _draftTitle = State(initialValue: control.wrappedValue.stream.title)
+    }
+
+    var body: some View {
+        ModulaSheet(sizing: .form, contentScrolls: true) {
+            NavigationStack {
+                List {
+                    if let errorMessage {
+                        Section { Text(errorMessage).foregroundStyle(.red) }
+                    }
+                    Section("Comments") {
+                        ForEach(LiveSafetyPolicy.modes, id: \.self) { mode in
+                            Button {
+                                Task { await apply(mode: mode) }
+                            } label: {
+                                HStack {
+                                    Text(mode.title)
+                                    Spacer()
+                                    if control.stream.chatMode == mode {
+                                        Image(systemName: "checkmark")
+                                            .accessibilityLabel("Current")
+                                    }
+                                }
+                            }
+                            .disabled(busy || control.stream.chatMode == mode)
+                            .accessibilityIdentifier("live.safety.mode.\(mode.rawValue)")
+                        }
+                        if control.stream.chatMode == .off {
+                            Button("Resume comments") {
+                                Task { await apply(mode: control.resumeMode) }
+                            }
+                            .disabled(busy)
+                            .accessibilityIdentifier("live.safety.resume")
+                        } else {
+                            Button("Pause comments now", role: .destructive) {
+                                Task { await apply(mode: .off) }
+                            }
+                            .disabled(busy)
+                            .accessibilityIdentifier("live.safety.pause")
+                        }
+                    }
+                    Section {
+                        TextField("Title", text: $draftTitle)
+                            .accessibilityIdentifier("live.safety.title")
+                        Button("Save title") { Task { await saveTitle() } }
+                            .disabled(busy || LiveSafetyPolicy.validatedTitle(draftTitle) == nil
+                                      || LiveSafetyPolicy.validatedTitle(draftTitle) == control.stream.title)
+                            .accessibilityIdentifier("live.safety.title.save")
+                    } header: {
+                        Text("Title")
+                    } footer: {
+                        Text("Viewers see the correction on their next update, within about 15 seconds.")
+                    }
+                    Section {
+                        if let moderators {
+                            if moderators.isEmpty {
+                                Text("No moderators yet. Make someone a moderator from their comment.")
+                                    .foregroundStyle(.secondary)
+                            }
+                            ForEach(moderators) { moderator in
+                                HStack {
+                                    Text(moderator.handle.isEmpty ? "moderator" : moderator.handle)
+                                    Spacer()
+                                    Button("Remove", role: .destructive) {
+                                        Task { await remove(moderator) }
+                                    }
+                                    .disabled(busy)
+                                }
+                            }
+                        } else if moderatorsFailed {
+                            Text("Moderators could not be loaded.").foregroundStyle(.secondary)
+                        } else {
+                            Text("Loading moderators…").foregroundStyle(.secondary)
+                        }
+                    } header: {
+                        Text("Moderators")
+                    } footer: {
+                        Text("Everyone can watch this live; the audience cannot be changed. No recording or replay is started from here, and viewer counts are approximate.")
+                    }
+                }
+                .navigationTitle("Live safety")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { dismiss() }
+                    }
+                }
+            }
+        }
+        .modulaSheetStyle()
+        .task { await loadModerators() }
+    }
+
+    private func apply(mode: LiveChatMode) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            control.confirm(try await repository.updateStream(id: control.stream.id, chatMode: mode))
+            errorMessage = nil
+        } catch {
+            errorMessage = (error as? LiveError)?.userFacingMessage
+                ?? "Couldn't change comments. They are still \(control.stream.chatMode.title.lowercased())."
+        }
+    }
+
+    private func saveTitle() async {
+        guard !busy, let title = LiveSafetyPolicy.validatedTitle(draftTitle) else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            control.confirm(try await repository.updateStream(id: control.stream.id, title: title))
+            draftTitle = control.stream.title
+            errorMessage = nil
+        } catch {
+            errorMessage = (error as? LiveError)?.userFacingMessage
+                ?? "Couldn't save the title. Viewers still see the old one."
+        }
+    }
+
+    private func loadModerators() async {
+        do {
+            moderators = try await repository.moderators(id: control.stream.id)
+        } catch {
+            moderatorsFailed = true
+            errorMessage = (error as? LiveError)?.userFacingMessage ?? "Couldn't load moderators."
+        }
+    }
+
+    private func remove(_ moderator: LiveModerator) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            moderators = try await repository.removeModerator(id: control.stream.id, actorId: moderator.actorId)
+            errorMessage = nil
+        } catch {
+            errorMessage = (error as? LiveError)?.userFacingMessage ?? "Couldn't remove that moderator."
+        }
     }
 }

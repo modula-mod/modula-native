@@ -459,8 +459,12 @@ struct LiveViewerView: View {
             guard !Task.isCancelled else { return }
             do {
                 let fresh = try await repository.stream(id: currentStream.id)
-                if fresh.status != .live {
-                    currentStream = fresh
+                // Find 431: adopt the whole confirmed stream while live,
+                // so a host's title correction or emergency chat pause
+                // reaches viewers on this poll -- the server already
+                // enforces the mode on send, this makes it visible.
+                currentStream = LiveSafetyPolicy.adopted(fresh: fresh, current: currentStream)
+                if currentStream.status != .live {
                     await engine.disconnect()
                     return
                 }

@@ -824,3 +824,66 @@ final class Finds376379387Tests: XCTestCase {
         XCTAssertNotNil(InboxPullStage.search.releaseTitle)
     }
 }
+
+
+/// Find 431: mid-stream safety policies. Pure state only; the server
+/// enforcement (PATCH while live, sendChat modes, moderator routes) is
+/// pinned in the server suite, and no simulator run is claimed here.
+final class LiveSafetyPolicyTests: XCTestCase {
+    private func stream(id: String = "live-1", title: String = "Old", mode: LiveChatMode = .slow) -> LiveStream {
+        LiveStream(id: id, host: LiveHost(actorId: "host-1", handle: "ana"), title: title,
+                   status: .live, audience: "public", scheduledFor: nil, startedAt: nil,
+                   endedAt: nil, viewerCount: 0, peakViewers: 0, chatMode: mode,
+                   recordingURL: nil, replayReelId: nil, createdAt: nil, updatedAt: nil)
+    }
+
+    func testPauseRemembersAndResumeRestoresTheInterruptedMode() {
+        var control = LiveControlState(stream: stream(mode: .followers))
+        XCTAssertTrue(control.confirm(stream(mode: .off)))
+        XCTAssertEqual(control.stream.chatMode, .off)
+        XCTAssertEqual(control.resumeMode, .followers,
+                       "resuming must not silently reopen a followers-only room")
+        XCTAssertTrue(control.confirm(stream(mode: .followers)))
+        XCTAssertEqual(control.resumeMode, .open, "a later pause starts from the then-current mode")
+        XCTAssertTrue(control.confirm(stream(mode: .off)))
+        XCTAssertEqual(control.resumeMode, .followers)
+    }
+
+    func testOnlyTheSameStreamsConfirmedResponseIsAdopted() {
+        var control = LiveControlState(stream: stream())
+        XCTAssertFalse(control.confirm(stream(id: "live-2", title: "Other", mode: .off)))
+        XCTAssertEqual(control.stream.title, "Old")
+        XCTAssertEqual(control.stream.chatMode, .slow)
+        XCTAssertTrue(control.confirm(stream(title: "Corrected", mode: .slow)))
+        XCTAssertEqual(control.stream.title, "Corrected")
+    }
+
+    func testViewerPollAdoptsTitleAndPauseNotOnlyTheEnd() {
+        let current = stream()
+        let fresh = stream(title: "Corrected", mode: .off)
+        XCTAssertEqual(LiveSafetyPolicy.adopted(fresh: fresh, current: current), fresh)
+        XCTAssertEqual(LiveSafetyPolicy.adopted(fresh: stream(id: "live-2"), current: current), current)
+    }
+
+    func testTitleBoundsMatchTheServer() {
+        XCTAssertNil(LiveSafetyPolicy.validatedTitle("   "))
+        XCTAssertEqual(LiveSafetyPolicy.validatedTitle("  Hello  "), "Hello")
+        XCTAssertNotNil(LiveSafetyPolicy.validatedTitle(String(repeating: "a", count: 140)))
+        XCTAssertNil(LiveSafetyPolicy.validatedTitle(String(repeating: "a", count: 141)))
+        XCTAssertEqual(LiveSafetyPolicy.modes, [.open, .slow, .followers, .off])
+    }
+
+    func testModeratorsDecodeTheServerShapeAndDropIdlessEntries() throws {
+        let raw = #"{"moderators":[{"actorId":"a1","handle":"bea","displayName":"Bea","grantedBy":"host-1"},{"handle":"ghost"},{"actorId":"","handle":"empty"}]}"#
+        let value = try JSONDecoder().decode(JSONValue.self, from: Data(raw.utf8))
+        XCTAssertEqual(LivePayloadDecoder.moderators(from: value),
+                       [LiveModerator(actorId: "a1", handle: "bea", displayName: "Bea")])
+        XCTAssertTrue(LivePayloadDecoder.moderators(from: nil).isEmpty)
+    }
+
+    func testModeratorPathsEscapeBothIds() {
+        XCTAssertEqual(LiveRepository.Paths.moderators("live-1"), "/v1/live/streams/live-1/moderators")
+        XCTAssertEqual(LiveRepository.Paths.moderator("live-1", actorId: "a/b"),
+                       "/v1/live/streams/live-1/moderators/a%2Fb")
+    }
+}

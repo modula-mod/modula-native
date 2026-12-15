@@ -193,6 +193,64 @@ struct LiveChatSendState: Equatable {
     }
 }
 
+struct LiveModerator: Identifiable, Equatable, Sendable {
+    var id: String { actorId }
+    var actorId: String
+    var handle: String
+    var displayName: String?
+}
+
+/// Find 431: the host's mid-stream safety state. It only ever holds what
+/// the server confirmed -- a title or chat-mode change is adopted from
+/// the PATCH response (server updateStream allows both while scheduled
+/// OR live, and sendChat enforces open/slow/followers/off, with the host
+/// and moderators exempt from "off"), never optimistically at the tap.
+/// Pausing remembers the mode it interrupted so resuming restores slow or
+/// followers-only instead of silently reopening the room to everyone.
+struct LiveControlState: Equatable, Sendable {
+    private(set) var stream: LiveStream
+    private(set) var modeBeforePause: LiveChatMode?
+
+    init(stream: LiveStream) { self.stream = stream }
+
+    var resumeMode: LiveChatMode { modeBeforePause ?? .open }
+
+    /// Adopts a server-confirmed stream. A different stream's response
+    /// (a stale task finishing late) changes nothing.
+    @discardableResult
+    mutating func confirm(_ fresh: LiveStream) -> Bool {
+        guard fresh.id == stream.id else { return false }
+        if fresh.chatMode == .off, stream.chatMode != .off {
+            modeBeforePause = stream.chatMode
+        } else if fresh.chatMode != .off {
+            modeBeforePause = nil
+        }
+        stream = fresh
+        return true
+    }
+}
+
+enum LiveSafetyPolicy {
+    /// Every mode the server enforces (live_streams.chat_mode CHECK).
+    static let modes: [LiveChatMode] = [.open, .slow, .followers, .off]
+    /// Server title bounds (LIVE_TITLE_MIN/MAX_LENGTH); the server
+    /// re-checks, this only stops a doomed round-trip.
+    static let titleMaxLength = 140
+
+    static func validatedTitle(_ raw: String) -> String? {
+        let title = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, title.count <= titleMaxLength else { return nil }
+        return title
+    }
+
+    /// A viewer's poll adopts the whole fresh stream -- title correction
+    /// and chat pause included -- not only the ended state. A response
+    /// for another stream is ignored.
+    static func adopted(fresh: LiveStream, current: LiveStream) -> LiveStream {
+        fresh.id == current.id ? fresh : current
+    }
+}
+
 struct LiveViewerEntry: Identifiable, Equatable, Sendable {
     var id: String { actorId }
     var actorId: String
@@ -679,6 +737,21 @@ enum LivePayloadDecoder {
             )
         }
         return (count, viewers)
+    }
+
+    /// Server shape: {moderators: [{actorId, handle, displayName,
+    /// avatarUrl, grantedBy, grantedAt}]}. Entries without an actor id
+    /// are dropped, never invented.
+    static func moderators(from value: JSONValue?) -> [LiveModerator] {
+        let items = value?["moderators"]?.array ?? value?["items"]?.array ?? []
+        return items.compactMap { item in
+            guard let actorId = item["actorId"]?.string, !actorId.isEmpty else { return nil }
+            return LiveModerator(
+                actorId: actorId,
+                handle: item["handle"]?.string ?? "",
+                displayName: item["displayName"]?.string
+            )
+        }
     }
 
     static func isFollowing(from value: JSONValue?) -> Bool? {

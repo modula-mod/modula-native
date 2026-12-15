@@ -39,6 +39,10 @@ actor LiveRepository {
         static func mute(_ id: String) -> String { "/v1/live/streams/\(escape(id))/mute" }
         static func ban(_ id: String) -> String { "/v1/live/streams/\(escape(id))/ban" }
         static func report(_ id: String) -> String { "/v1/live/streams/\(escape(id))/report" }
+        static func moderators(_ id: String) -> String { "/v1/live/streams/\(escape(id))/moderators" }
+        static func moderator(_ id: String, actorId: String) -> String {
+            "/v1/live/streams/\(escape(id))/moderators/\(escape(actorId))"
+        }
         static func followProfile(_ actorId: String) -> String { "/v1/profiles/\(escape(actorId))/follow" }
 
         static func list(status: LiveStreamStatus? = nil, cursor: String?, limit: Int = 30) -> String {
@@ -327,6 +331,40 @@ actor LiveRepository {
             let _: JSONValue = try await client.authenticatedJSON(
                 "POST", path: Paths.ban(id), body: .object(["actorId": .string(actorId)])
             )
+        } catch {
+            throw LiveError.from(error)
+        }
+    }
+
+    // MARK: - Moderators (find 431; host-appointed, server-enforced)
+
+    func moderators(id: String) async throws -> [LiveModerator] {
+        do {
+            let value: JSONValue = try await client.authenticatedJSON("GET", path: Paths.moderators(id))
+            return LivePayloadDecoder.moderators(from: value)
+        } catch {
+            throw LiveError.from(error)
+        }
+    }
+
+    /// The server answers the whole updated list, so the sheet shows
+    /// confirmed moderators only. Only the host may appoint; the host
+    /// themself is rejected server-side.
+    func addModerator(id: String, actorId: String) async throws -> [LiveModerator] {
+        do {
+            let value: JSONValue = try await client.authenticatedJSON(
+                "POST", path: Paths.moderators(id), body: .object(["actorId": .string(actorId)])
+            )
+            return LivePayloadDecoder.moderators(from: value)
+        } catch {
+            throw LiveError.from(error)
+        }
+    }
+
+    func removeModerator(id: String, actorId: String) async throws -> [LiveModerator] {
+        do {
+            let value: JSONValue = try await client.authenticatedJSON("DELETE", path: Paths.moderator(id, actorId: actorId))
+            return LivePayloadDecoder.moderators(from: value)
         } catch {
             throw LiveError.from(error)
         }
