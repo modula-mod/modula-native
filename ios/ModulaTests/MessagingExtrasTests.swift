@@ -1014,6 +1014,53 @@ final class ChatGifStickerTests: XCTestCase {
         XCTAssertEqual(ChatPendingStickers.combinedText(typed: "> q\nwords", stickers: [party]),
                        "> q\n{{sticker:anim:party}}\nwords")
     }
+
+    /// The remaining raw-token leaks after the chat composer fix:
+    /// every String-only surface reads stored comment and chat text
+    /// through ModulaRichText.plainText (comment quotes and reply
+    /// excerpts, the pinned-chat bubble, share, translation and
+    /// accessibility text), and it used to pass the token through.
+    func testPlainTextNeverShowsAStickerToken() {
+        let quoted = ModulaRichText.plainText("{{sticker:sprout:01_02_forex}}\nnice")
+        XCTAssertFalse(quoted.contains("{{"), quoted)
+        XCTAssertTrue(quoted.contains("[Sticker]"), quoted)
+        XCTAssertTrue(quoted.contains("nice"), quoted)
+        XCTAssertEqual(ModulaRichText.plainText(unknown), "[Sticker unavailable]")
+        // Markup still renders around it, and a hidden token is
+        // redacted with its run, never decoded into [Sticker].
+        let hidden = ModulaRichText.plainText("||{{sticker:anim:party}}||")
+        XCTAssertFalse(hidden.contains("{{"), hidden)
+        XCTAssertFalse(hidden.contains("[Sticker]"), hidden)
+        XCTAssertFalse(ModulaRichText.plainText("**bold** {{sticker:anim:party}}").contains("**"))
+        // A comment this build cannot draw is counted, not stripped
+        // to nothing (the comment row renders that count).
+        let comment = ModulaLocalSticker.parse(unknown + "\nwords")
+        XCTAssertEqual(comment.unavailableTokens, [unknown])
+        XCTAssertEqual(comment.text, "words")
+    }
+
+    /// Editing a scheduled message handed the stored text itself to
+    /// the field, raw token and GIF address included. The field now
+    /// holds the words alone and the staged items go back unchanged.
+    func testScheduledEditHidesTokensAndKeepsThem() {
+        let stored = "{{sticker:anim:party}} " + unknown + "\n" + gif + "\nwords"
+        let edit = ChatStagedTextEdit(stored: stored)
+        XCTAssertEqual(edit.words, "words")
+        XCTAssertFalse(edit.words.contains("{{"))
+        XCTAssertFalse(edit.words.contains("giphy"))
+        XCTAssertTrue(edit.hasStagedItems)
+        XCTAssertEqual(edit.stagedSummary, "2 stickers and 1 GIF stay attached.")
+        XCTAssertEqual(edit.recombined(words: "words"), stored)
+        XCTAssertEqual(edit.recombined(words: "changed"),
+                       "{{sticker:anim:party}} " + unknown + "\n" + gif + "\nchanged")
+        // Words alone stay words alone, with nothing claimed attached.
+        let plain = ChatStagedTextEdit(stored: "just words")
+        XCTAssertFalse(plain.hasStagedItems)
+        XCTAssertNil(plain.stagedSummary)
+        XCTAssertEqual(plain.recombined(words: "edited"), "edited")
+        XCTAssertEqual(ChatStagedTextEdit(stored: "{{sticker:anim:party}}").stagedSummary,
+                       "1 sticker stays attached.")
+    }
 }
 
 /// Finds 455 and 453: the locked-chat notification rule, the one door

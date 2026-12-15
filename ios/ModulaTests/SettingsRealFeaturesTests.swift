@@ -770,9 +770,26 @@ final class SettingsRealFeaturesTests: XCTestCase {
     }
 
     func testPasskeyCreationNeedsMatchingAssociation() {
-        XCTAssertFalse(PasskeySupport.nativeCreationReady(bundleID: "digital.modula.app.native", hasEntitlement: true))
-        XCTAssertFalse(PasskeySupport.nativeCreationReady(bundleID: "digital.modula.app", hasEntitlement: false))
-        XCTAssertTrue(PasskeySupport.nativeCreationReady(bundleID: "digital.modula.app", hasEntitlement: true))
+        // The real app, entitlement declared, file published: ready.
+        XCTAssertTrue(PasskeySupport.nativeCreationReady(
+            bundleID: "digital.modula.app.native", hasEntitlement: true, associationPublished: true))
+        // The file is prepared but not published today, so the same
+        // build fails closed rather than offering a button iOS refuses.
+        XCTAssertFalse(PasskeySupport.nativeCreationReady(
+            bundleID: "digital.modula.app.native", hasEntitlement: true, associationPublished: false))
+        XCTAssertFalse(PasskeySupport.nativeCreationReady(
+            bundleID: "digital.modula.app.native", hasEntitlement: false, associationPublished: true))
+        // The bundle an older constant wrongly named, and the test and
+        // extension bundles, are never this app.
+        for bundle in ["digital.modula.app", "digital.modula.app.native.ModulaTests",
+                       "digital.modula.app.native.liveactivities"] {
+            XCTAssertFalse(PasskeySupport.nativeCreationReady(
+                bundleID: bundle, hasEntitlement: true, associationPublished: true), bundle)
+        }
+        XCTAssertFalse(PasskeySupport.nativeCreationReady(
+            bundleID: "digital.modula.app.native", teamID: "OTHERTEAM1",
+            hasEntitlement: true, associationPublished: true))
+        XCTAssertEqual(PasskeySupport.expectedAppID, "M29V4ZGUNK.digital.modula.app.native")
     }
 }
 
