@@ -63,6 +63,11 @@ private struct SearchScreenContent: View {
     @AppStorage("search.saved.v1") private var savedRaw = ""
     /// People you opened from Search, newest first (on this iPhone only).
     @State private var recentPeople: [SearchRecentPerson] = SearchRecentPeople.load()
+    /// Find 406: advanced filters for this search, and the editor over it.
+    /// Account-scoped with the rest of the screen, so a switch starts clean.
+    @State private var advanced = AdvancedSearchFilters()
+    @State private var showsAdvanced = false
+    @State private var savedReload = 0
     @Namespace private var scopeNS
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Overlay mode: the panel header's field. Focused on open.
@@ -212,6 +217,12 @@ private struct SearchScreenContent: View {
         let content = ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if includeScopeChips { scopeChips() }
+                if let hint = SearchQuerySyntax.hint(query) {
+                    syntaxCaption(hint)
+                }
+                if chromeScope != .moliboos && chromeScope != .topics {
+                    advancedBar
+                }
                 // Computed once per pass (it reads recents from disk); was evaluated twice.
                 let suggestions = typeahead
                 if !suggestions.isEmpty {
@@ -221,6 +232,13 @@ private struct SearchScreenContent: View {
                     molibooResults(limit: nil)
                 } else if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && chromeScope != .topics {
                     if !savedSearches.isEmpty { savedRow }
+                    SavedSocialSearchesRow(reloadToken: savedReload) { item in
+                        advanced = item.filters
+                        if item.entityTypes == ["post"] { chromeScope = .posts }
+                        else if item.entityTypes == ["profile"] { chromeScope = .people }
+                        query = item.query
+                        HapticEngine.shared.play(.selection)
+                    }
                     if !recentPeople.isEmpty { recentPeopleRow }
                     DiscoverSearchIdle(onPickRecent: { query = $0 }, onPickSuggestion: { query = $0 },
                                        identifierPrefix: isOverlay ? "spatial.search" : nil)
@@ -281,15 +299,29 @@ private struct SearchScreenContent: View {
             // and route the new search through the same handle; the store's generation
             // guard drops any reply that still lands late.
             searchTask?.cancel()
-            searchTask = Task { await app.discover.performSearch(query: SearchQuerySyntax.term(query), section: chromeScope.section) }
+            searchTask = Task { await app.discover.performSearch(query: SearchQuerySyntax.term(query), section: chromeScope.section, filters: advanced) }
         }
         .onChange(of: app.discover.search.results.map(\.id)) { _, _ in
             if chromeScope == .all { allCounts = Self.counts(app.discover.search.results) }
         }
         .task {
             if !query.isEmpty || chromeScope == .topics {
-                await app.discover.performSearch(query: SearchQuerySyntax.term(query), section: chromeScope.section)
+                await app.discover.performSearch(query: SearchQuerySyntax.term(query), section: chromeScope.section, filters: advanced)
             }
+        }
+        .onChange(of: advanced) { _, _ in
+            guard chromeScope != .moliboos else { return }
+            allCounts = [:]
+            scheduleSearch()
+        }
+        .sheet(isPresented: $showsAdvanced) {
+            AdvancedSearchEditor(
+                query: SearchQuerySyntax.term(query),
+                entityTypes: chromeScope == .posts ? ["post"] : chromeScope == .people ? ["profile"] : [],
+                filters: advanced,
+                onApply: { advanced = $0 },
+                onSaved: { savedReload += 1 }
+            )
         }
         .onDisappear { searchTask?.cancel() }
         .accessibilityIdentifier("search.root")
@@ -316,7 +348,7 @@ private struct SearchScreenContent: View {
         let visible = visibleResults
         let isSearching = state.loadState == .loading || state.loadState == .refreshing
         switch state.loadState {
-        case _ where !state.matches(query: SearchQuerySyntax.term(query), section: chromeScope.section):
+        case _ where !state.matches(query: SearchQuerySyntax.term(query), section: chromeScope.section, filters: advanced):
             // Audit 4: during the debounce, and in the moment between a
             // scope tap and the store taking the new request, the state is
             // still the previous request's. Its rows are not this search's
@@ -326,7 +358,7 @@ private struct SearchScreenContent: View {
             ProgressView("Searching…").frame(maxWidth: .infinity, minHeight: 180)
         case .failed(let message) where state.results.isEmpty:
             ModulaErrorState(message: message) {
-                Task { await app.discover.performSearch(query: SearchQuerySyntax.term(query), section: chromeScope.section) }
+                Task { await app.discover.performSearch(query: SearchQuerySyntax.term(query), section: chromeScope.section, filters: advanced) }
             }
         case _ where visible.isEmpty:
             VStack(spacing: 14) {
@@ -580,7 +612,7 @@ private struct SearchScreenContent: View {
         searchTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 280_000_000)
             guard !Task.isCancelled, chromeScope != .moliboos else { return }
-            await app.discover.performSearch(query: SearchQuerySyntax.term(query), section: chromeScope.section)
+            await app.discover.performSearch(query: SearchQuerySyntax.term(query), section: chromeScope.section, filters: advanced)
         }
     }
 
@@ -611,6 +643,42 @@ private struct SearchScreenContent: View {
                                  showsPills: $showsFilterPills) { filterPills }
                 .padding(.vertical, ModulaSpacing.xs)
         }
+    }
+
+    /// Find 406: filters, said plainly. The count is what is really set;
+    /// clearing is one tap and never hidden in the editor.
+    private var advancedBar: some View {
+        HStack(spacing: ModulaSpacing.sm) {
+            Button {
+                showsAdvanced = true
+            } label: {
+                Label(advanced.isEmpty ? "Filters" : "Filters · \(advanced.activeCount)",
+                      systemImage: "slider.horizontal.3")
+                    .font(.footnote.weight(.semibold))
+            }
+            .accessibilityIdentifier("search.advanced.open")
+            if !advanced.isEmpty {
+                Button("Clear") { advanced = AdvancedSearchFilters() }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("search.advanced.clear")
+            }
+            Spacer()
+        }
+        .frame(minHeight: 44)
+    }
+
+    private func syntaxCaption(_ hint: SearchQuerySyntax.Hint) -> some View {
+        let term = SearchQuerySyntax.term(query)
+        return Label {
+            Text(hint == .people ? "Searching people for “\(term)”" : "Searching topics for “\(term)”")
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: hint == .people ? "at" : "number")
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .accessibilityIdentifier("search.syntax")
     }
 
     /// The editable source of truth: scope, the query itself, and — in

@@ -7,6 +7,9 @@ protocol DiscoverRepository: Sendable {
     func posts(cursor: String?) async throws -> PostsPage
     func modules(cursor: String?) async throws -> ModulesPage
     func search(query: String, entityType: String?, cursor: String?) async throws -> SearchPage
+    /// Find 406: the same search with advanced social filters, checked
+    /// by the server against the live rows at read time.
+    func search(query: String, entityType: String?, cursor: String?, filters: AdvancedSearchFilters) async throws -> SearchPage
     func follow(person: DiscoverPerson) async throws
     func unfollow(person: DiscoverPerson) async throws
     /// P10 — hashtag timeline. Falls back to post search for #tag while the server
@@ -38,6 +41,16 @@ protocol DiscoverRepository: Sendable {
     func clearAlgorithmPreference(for tag: String) async throws
     /// Sign-out / account switch: drop every cached page.
     func clearCaches() async
+}
+
+extension DiscoverRepository {
+    /// Test doubles and any repository without a server: no filters is
+    /// the plain search, and filters it cannot honour are an error,
+    /// never a silent unfiltered answer.
+    func search(query: String, entityType: String?, cursor: String?, filters: AdvancedSearchFilters) async throws -> SearchPage {
+        guard filters.isEmpty else { throw APIError.invalidResponse }
+        return try await search(query: query, entityType: entityType, cursor: cursor)
+    }
 }
 
 actor GreenfieldDiscoverRepository: DiscoverRepository {
@@ -339,6 +352,21 @@ actor GreenfieldDiscoverRepository: DiscoverRepository {
         return page
     }
 
+    func search(query: String, entityType: String?, cursor: String?, filters: AdvancedSearchFilters) async throws -> SearchPage {
+        guard !filters.isEmpty else {
+            return try await search(query: query, entityType: entityType, cursor: cursor)
+        }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return SearchPage(results: [], nextCursor: nil) }
+        // Never cached: the whole point of these filters is read-time
+        // truth, so a block, a private audience or a dropped count takes
+        // effect on the next search instead of waiting out a session.
+        return try await fetchSearch(trimmed: trimmed,
+                                     typeParam: entityType.flatMap { $0.isEmpty ? nil : ("entityType", $0) },
+                                     cursor: cursor, ephemeral: false,
+                                     extra: filters.queryParameters)
+    }
+
     /// One scoped, no-history search for surfaces whose words must not
     /// become the account's search history (the chat composer's Moliboo
     /// sheet). The server parser takes comma-separated `entityTypes`, so
@@ -357,7 +385,8 @@ actor GreenfieldDiscoverRepository: DiscoverRepository {
     }
 
     private func fetchSearch(trimmed: String, typeParam: (String, String)?,
-                             cursor: String?, ephemeral: Bool) async throws -> SearchPage {
+                             cursor: String?, ephemeral: Bool,
+                             extra: [(String, String)] = []) async throws -> SearchPage {
         var params = "q=\(Self.queryEscaped(trimmed) ?? trimmed)&limit=20"
         if let typeParam, let encoded = Self.queryEscaped(typeParam.1) {
             params += "&\(typeParam.0)=\(encoded)"
@@ -366,6 +395,9 @@ actor GreenfieldDiscoverRepository: DiscoverRepository {
             params += "&cursor=\(encoded)"
         }
         if ephemeral { params += "&ephemeral=true" }
+        for (key, value) in extra {
+            if let encoded = Self.queryEscaped(value) { params += "&\(key)=\(encoded)" }
+        }
         let value = try await client.json("GET", path: "/v1/search?\(params)")
         return DiscoverPayloadDecoder.searchPage(from: value)
     }
