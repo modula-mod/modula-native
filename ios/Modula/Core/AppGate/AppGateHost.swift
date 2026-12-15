@@ -48,8 +48,10 @@ struct AppGateHost: View {
             set: { presented in if !presented, app.push.prePromptPresented { app.push.dismissPrePrompt() } }
         )) {
             Group {
-                // Shared-sheet step 5.
-                ModulaSheet(sizing: .content()) {
+                // Shared-sheet step 5. Find 468: the explanation scrolls
+                // (examples plus what will and will not happen), so it
+                // takes the scrollable sizing, not a measured card.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
                     PushPrePromptSheet()
                         .environment(app)
                 }

@@ -287,29 +287,29 @@ enum PushPrePromptMoment: String, Sendable {
     case settings
 }
 
-/// Never on launch. Offer after a moment that shows the value, at most three
-/// times, with a growing cool-down after each "Not now".
+/// Never on launch, and never a nag (X find 468). The explanation
+/// may be offered once, at a moment a real feature needs it; one
+/// "Not now" — or swiping it away, which records the same dismissal
+/// — stops every automatic offer and every tap-through primer, for
+/// good. There is no cool-down after which asking resumes. The only
+/// way back is the person returning themselves: the explicit tap
+/// in Settings, which is always honoured while iOS is undecided.
 struct PushPrePromptPolicy: Equatable, Sendable {
     var launches: Int
     var dismissals: Int
+    /// When the explanation was last declined. Kept as the record
+    /// that it was; no timing is derived from it any more.
     var lastDismissedAt: Date?
-
-    static let maxDismissals = 3
-    static let coolDown: TimeInterval = 7 * 24 * 60 * 60
 
     func shouldOffer(
         moment: PushPrePromptMoment,
         status: UNAuthorizationStatus,
         signedIn: Bool,
-        flagEnabled: Bool,
-        now: Date = Date()
+        flagEnabled: Bool
     ) -> Bool {
         guard flagEnabled, signedIn, status == .notDetermined else { return false }
         if moment == .settings { return true }
-        guard dismissals < Self.maxDismissals else { return false }
-        if let lastDismissedAt, now.timeIntervalSince(lastDismissedAt) < Self.coolDown * Double(max(1, dismissals)) {
-            return false
-        }
+        guard dismissals == 0 else { return false }
         switch moment {
         case .messageSent: return true
         case .activityViewed: return launches >= 2
@@ -317,20 +317,34 @@ struct PushPrePromptPolicy: Equatable, Sendable {
         }
     }
 
-    /// Whether a tap-through primer (onboarding, First Run) may offer the
-    /// one-time iOS prompt: same back-off as the soft pre-prompt — flag on,
-    /// still undecided, at most three "Another time", growing cool-down — so
-    /// a dismissal minutes earlier is never re-asked by the next screen.
-    /// Unlike `shouldOffer` there is no launch or sign-in condition: the user
-    /// reaches a primer by tapping through setup, never on launch.
-    func allowsPrimer(status: UNAuthorizationStatus, flagEnabled: Bool, now: Date = Date()) -> Bool {
-        guard flagEnabled, status == .notDetermined else { return false }
-        guard dismissals < Self.maxDismissals else { return false }
-        if let lastDismissedAt, now.timeIntervalSince(lastDismissedAt) < Self.coolDown * Double(max(1, dismissals)) {
-            return false
-        }
-        return true
+    /// Whether a tap-through primer (onboarding, First Run) may offer
+    /// the one-time iOS prompt: flag on, still undecided, and never
+    /// declined — a "Not now" anywhere is not re-asked by the next
+    /// screen, or by any later one. Unlike `shouldOffer` there is no
+    /// launch or sign-in condition: the person reaches a primer by
+    /// tapping through setup, never on launch.
+    func allowsPrimer(status: UNAuthorizationStatus, flagEnabled: Bool) -> Bool {
+        flagEnabled && status == .notDetermined && dismissals == 0
     }
+}
+
+/// What the explanation shows before the system prompt (find 468):
+/// clearly labelled examples drawn only from categories Modula
+/// really sends (`PushCategoryKey`), in that category's own plain
+/// words. No names, no message text, no time, no app icon — nothing
+/// that could be mistaken for a real notification or carry private
+/// content, and nothing pre-ticked: these choose no category.
+struct PushPrePromptExample: Equatable, Identifiable, Sendable {
+    let category: PushCategoryKey
+    var id: String { category.id }
+    var title: String { category.title }
+    var detail: String { category.detail }
+    var symbol: String { category.symbol }
+    /// Read as an example, because that is what it is.
+    var accessibilityLabel: String { "Example. \(title). \(detail)." }
+
+    static let all: [PushPrePromptExample] =
+        [.mentions, .messages, .follows, .molibooCare].map(PushPrePromptExample.init)
 }
 
 extension Notification.Name {
@@ -431,15 +445,16 @@ final class PushNotificationController {
         }
     }
 
-    /// Whether onboarding may show its notification primer. Same back-off as the soft
-    /// pre-prompt (at most three "Another time", growing cool-down) and still never on
+    /// Whether onboarding may show its notification primer. Same rule as the soft
+    /// pre-prompt (one "Not now" anywhere stops it) and still never on
     /// launch: the user reaches it by tapping through onboarding. Allowed before sign-in;
     /// the token registers on the next sign-in via `accountChanged`.
     var offersOnboardingPrimer: Bool {
         policy.allowsPrimer(status: authorization, flagEnabled: flagEnabled)
     }
 
-    /// "Turn On" in the soft pre-prompt: only now does iOS show its one-time alert.
+    /// "Continue" in the explanation: only now does iOS show its own prompt,
+    /// and nothing is allowed until the person chooses there.
     func requestPermission() async {
         prePromptPresented = false
         let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])) ?? false

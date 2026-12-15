@@ -274,6 +274,16 @@ struct AudioRoomCreateSheet: View {
     @State private var record = false
     @State private var isCreating = false
     @State private var error: String?
+    /// X find 467: corrections beside their fields. Filled on blur
+    /// and on submit only, never while a value is being typed, and
+    /// an error never clears what was entered.
+    @State private var fieldErrors: [AudioRoomCreateField: AudioRoomCreateFieldError] = [:]
+    /// The summary exists only after a submit that found work left;
+    /// the token moves on every such submit so the form can scroll
+    /// to it again.
+    @State private var showsSummary = false
+    @State private var summaryToken = 0
+    @FocusState private var focused: AudioRoomCreateField?
 
     private var store: AudioRoomStore { app.audioRooms }
 
@@ -284,12 +294,40 @@ struct AudioRoomCreateSheet: View {
         // in its own navigation bar.
         ModulaSheet(sizing: .form, contentScrolls: true) {
             NavigationStack {
+                ScrollViewReader { proxy in
                 Form {
+                    if showsSummary, !fieldErrors.isEmpty {
+                        Section("Before this room can start") {
+                            ForEach(AudioRoomCreateField.allCases, id: \.self) { field in
+                                if let fieldError = fieldErrors[field] {
+                                    Button {
+                                        withAnimation { proxy.scrollTo(field, anchor: .center) }
+                                        if field != .starts { focused = field }
+                                    } label: {
+                                        Label("\(field.title): \(fieldError.message)",
+                                              systemImage: "exclamationmark.circle")
+                                            .multilineTextAlignment(.leading)
+                                    }
+                                    .accessibilityIdentifier("audioRooms.create.summary.\(field.rawValue)")
+                                }
+                            }
+                        }
+                        .id("audioRooms.create.summary")
+                    }
                     Section("Room") {
                         TextField("Title", text: $title)
+                            .focused($focused, equals: .title)
+                            .accessibilityHint(fieldErrors[.title]?.message ?? "")
                             .accessibilityIdentifier("audioRooms.create.title")
+                            .id(AudioRoomCreateField.title)
+                        fieldErrorRow(.title)
                         TextField("Description (optional)", text: $description, axis: .vertical)
                             .lineLimit(3...)
+                            .focused($focused, equals: .description)
+                            .accessibilityHint(fieldErrors[.description]?.message ?? "")
+                            .accessibilityIdentifier("audioRooms.create.description")
+                            .id(AudioRoomCreateField.description)
+                        fieldErrorRow(.description)
                     }
                     Section("When") {
                         Toggle("Schedule for later", isOn: $schedule)
@@ -301,6 +339,8 @@ struct AudioRoomCreateSheet: View {
                                 in: Date()...,
                                 displayedComponents: [.date, .hourAndMinute]
                             )
+                            .id(AudioRoomCreateField.starts)
+                            fieldErrorRow(.starts)
                         } else {
                             Text("Goes live as soon as you create it.")
                                 .font(.footnote)
@@ -321,7 +361,8 @@ struct AudioRoomCreateSheet: View {
                     }
                     if let error {
                         Section {
-                            Text(error).foregroundStyle(.red).font(.subheadline)
+                            Label(error, systemImage: "exclamationmark.circle")
+                                .foregroundStyle(.red).font(.subheadline)
                         }
                     }
                     Section {
@@ -340,23 +381,80 @@ struct AudioRoomCreateSheet: View {
                         Button(schedule ? "Schedule room" : "Start room") {
                             Task { await create() }
                         }
-                        .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty || isCreating)
+                        // Never disabled for a form rule: submit is
+                        // what shows the summary, instead of a grey
+                        // button with no explanation.
+                        .disabled(isCreating)
                         .accessibilityIdentifier("audioRooms.create.confirm")
                     }
+                }
+                .onChange(of: summaryToken) { _, _ in
+                    withAnimation { proxy.scrollTo("audioRooms.create.summary", anchor: .top) }
+                }
+                .onChange(of: focused) { previous, _ in
+                    // Blur is the moment a field is checked; typing
+                    // in it never is.
+                    if let previous { validate(previous) }
+                }
+                .onChange(of: schedule) { _, isScheduled in
+                    if !isScheduled { fieldErrors[.starts] = nil }
+                }
                 }
             }
         }
         .modulaSheetStyle()
     }
 
+    /// The correction beside its field: icon and words, never
+    /// colour alone, with room to wrap at large Dynamic Type.
+    @ViewBuilder
+    private func fieldErrorRow(_ field: AudioRoomCreateField) -> some View {
+        if let fieldError = fieldErrors[field] {
+            Label(fieldError.message, systemImage: "exclamationmark.circle")
+                .font(.footnote)
+                .foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("audioRooms.create.error.\(field.rawValue)")
+        }
+    }
+
+    private func validate(_ field: AudioRoomCreateField) {
+        let found = AudioRoomCreateValidation.error(
+            for: field, title: title, description: description,
+            schedule: schedule, startsAt: startsAt)
+        let previous = fieldErrors[field]
+        fieldErrors[field] = found
+        // Announced once, when it first appears or changes; the row
+        // itself stays readable beside the field afterwards.
+        if let found, found != previous {
+            AccessibilityNotification.Announcement("\(field.title): \(found.message)").post()
+        }
+    }
+
     private func create() async {
+        let remaining = AudioRoomCreateValidation.errors(
+            title: title, description: description,
+            schedule: schedule, startsAt: startsAt)
+        fieldErrors = Dictionary(uniqueKeysWithValues: remaining.map { ($0.field, $0) })
+        guard remaining.isEmpty else {
+            showsSummary = true
+            summaryToken += 1
+            AccessibilityNotification.Announcement(
+                remaining.count == 1 ? "One thing to fix before this room can start."
+                                     : "\(remaining.count) things to fix before this room can start.").post()
+            return
+        }
+        showsSummary = false
         isCreating = true
         error = nil
         defer { isCreating = false }
         do {
+            // Exactly what was entered: over-long text is a field
+            // error above now, never a silent truncation. The
+            // server remains authoritative either way.
             let room = try await store.create(
-                title: String(title.prefix(AudioRoomLimits.maxTitleLength)),
-                description: description.isEmpty ? nil : String(description.prefix(AudioRoomLimits.maxDescriptionLength)),
+                title: title,
+                description: description.isEmpty ? nil : description,
                 scheduledAt: schedule ? startsAt : nil,
                 recordingEnabled: record && store.capabilities.canRecord
             )

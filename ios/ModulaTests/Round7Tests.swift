@@ -72,4 +72,31 @@ final class Round7Tests: XCTestCase {
             XCTAssertLessThanOrEqual(ModulaGrid.mediaColumns(width: width), ModulaGrid.mediaColumns(width: width, size: .compact))
         }
     }
+
+    // MARK: Diagram picker (X find 466)
+
+    func testDiagramCountsAreTheRealGridCounts() {
+        let options = MediaGridDiagramOption.options(width: 393)
+        XCTAssertEqual(options.map(\.size), ModulaGridSize.allCases)
+        XCTAssertEqual(options.map(\.columns), [2, 3, 4])
+        for width: CGFloat in [320, 375, 393, 440, 820, 1024] {
+            for accessibility in [false, true] {
+                for option in MediaGridDiagramOption.options(width: width, accessibilitySize: accessibility) {
+                    XCTAssertEqual(option.columns,
+                                   ModulaGrid.mediaColumns(width: width, size: option.size,
+                                                           accessibilitySize: accessibility),
+                                   "diagram must match the applied grid at \(width)")
+                }
+            }
+        }
+    }
+
+    func testNoDiagramBeforeARealWidthAndCountsInWords() {
+        XCTAssertTrue(MediaGridDiagramOption.options(width: 0).isEmpty,
+                      "the width-0 fallback is three for every size; drawing it would lie")
+        XCTAssertEqual(MediaGridDiagramOption(size: .large, columns: 2).countText, "2 columns")
+        XCTAssertEqual(MediaGridDiagramOption(size: .large, columns: 1).countText, "1 column")
+        XCTAssertEqual(MediaGridDiagramOption(size: .standard, columns: 3).accessibilityLabel,
+                       "Standard, 3 columns at this width")
+    }
 }
