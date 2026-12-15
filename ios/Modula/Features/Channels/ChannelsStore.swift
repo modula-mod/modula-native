@@ -485,9 +485,7 @@ final class ChannelsStore {
             pendingPolls[channelID] = nil
             var state = postsState(for: channelID)
             if let index = state.posts.firstIndex(where: { $0.id == pending.postID }) {
-                state.posts[index].poll = update.poll
-                state.posts[index].pollResultsVisible = update.resultsVisible
-                state.posts[index].kind = .poll
+                state.posts[index].applyPoll(update)
                 postsByChannel[channelID] = state
             }
             return true
@@ -568,6 +566,11 @@ final class ChannelsStore {
         var state = postsState(for: channelID)
         guard let index = state.posts.firstIndex(where: { $0.id == postID }),
               var poll = state.posts[index].poll else { return }
+        // The server refuses a change on a locked poll with 409; do not
+        // flash a vote it will never keep. Re-tapping the same option is
+        // a server no-op, so it needs no request either.
+        if poll.viewerVotes.contains(optionID) { return }
+        if !poll.viewerVotes.isEmpty && !state.posts[index].pollAllowsVoteChanges { return }
         voteBusyIDs.insert(postID)
         defer { voteBusyIDs.remove(postID) }
         let generation = generation
@@ -585,8 +588,7 @@ final class ChannelsStore {
             guard generation == self.generation else { return }
             var state = postsState(for: channelID)
             if let index = state.posts.firstIndex(where: { $0.id == postID }) {
-                state.posts[index].poll = update.poll
-                state.posts[index].pollResultsVisible = update.resultsVisible
+                state.posts[index].applyPoll(update)
             }
             postsByChannel[channelID] = state
         } catch {
@@ -601,6 +603,40 @@ final class ChannelsStore {
                 notFound: "That poll is not available any more.",
                 forbidden: "Follow this channel to vote in its polls."
             )
+        }
+    }
+
+    /// Owner only on the server; the UI offers it only there, and the
+    /// repository's primary-identity refusal still stands behind it.
+    /// No optimistic flip: a version conflict must leave the poll exactly
+    /// as it was, with the error said out loud.
+    @discardableResult
+    func cancelPoll(channelID: String, postID: String) async -> Bool {
+        guard !voteBusyIDs.contains(postID) else { return false }
+        guard let post = postsState(for: channelID).posts.first(where: { $0.id == postID }),
+              post.poll != nil, let version = post.pollVersion else { return false }
+        voteBusyIDs.insert(postID)
+        defer { voteBusyIDs.remove(postID) }
+        let generation = generation
+        do {
+            let update = try await repository.cancelPoll(
+                channelID: channelID, postID: postID, expectedVersion: version
+            )
+            guard generation == self.generation else { return false }
+            var state = postsState(for: channelID)
+            if let index = state.posts.firstIndex(where: { $0.id == postID }) {
+                state.posts[index].applyPoll(update)
+            }
+            postsByChannel[channelID] = state
+            return true
+        } catch {
+            guard generation == self.generation else { return false }
+            actionError = Self.friendlyMessage(
+                for: error,
+                notFound: "That poll is not available any more.",
+                forbidden: "Only the channel owner can end this poll."
+            )
+            return false
         }
     }
 

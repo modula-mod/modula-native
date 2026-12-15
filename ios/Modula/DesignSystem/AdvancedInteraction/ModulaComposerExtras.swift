@@ -682,3 +682,67 @@ enum ModulaRichText {
 
     static func hasSpoiler(_ text: String) -> Bool { ModulaMarkup.hasHiddenContent(text) }
 }
+
+// MARK: - Find 607: select one word, or copy the whole body
+
+/// Which long press owns which surface, and what a body is.
+///
+/// A post card's long press is its context menu (reactions, Share,
+/// Copy text) and a message bubble's is its own menu (reply, react,
+/// copy); the cards also carry live links, mentions, swipe and list
+/// scrolling. Enabling SwiftUI text selection inline would put two
+/// long-press recognisers on the same words, and on a post it would
+/// also walk straight past the checked audience gate that Copy text
+/// takes (`PostSharing.ifPublic`): a followers-only or private post
+/// could be copied word by word without the server ever being asked.
+/// So selection is an explicit mode, as messages already had it: the
+/// menu offers Select text, and that sheet holds exactly one
+/// selectable region -- the body alone -- beside an explicit Copy all.
+/// No header, identity, timestamp, quote block, poll, caption or
+/// chrome is inside that region, so neither a partial selection nor
+/// Copy all can carry them.
+enum ModulaSelectableBody {
+    enum Surface: Equatable, Sendable {
+        case postCard, messageBubble, explicitSelection
+    }
+
+    enum LongPressOwner: Equatable, Sendable {
+        case postContextMenu, messageMenu, textSelection
+    }
+
+    /// One owner per surface, never two: this is the gesture-conflict
+    /// rule the views follow, pinned in tests rather than discovered
+    /// by a finger.
+    static func longPressOwner(for surface: Surface) -> LongPressOwner {
+        switch surface {
+        case .postCard: .postContextMenu
+        case .messageBubble: .messageMenu
+        case .explicitSelection: .textSelection
+        }
+    }
+
+    static func allowsInlineSelection(_ surface: Surface) -> Bool {
+        longPressOwner(for: surface) == .textSelection
+    }
+
+    /// A post body as it reads: markup markers gone, an unrevealed
+    /// spoiler or details run still its fixed placeholder (find 253a),
+    /// nothing of the author, time, poll or quoted post. Callers pass
+    /// the SERVER copy they have just checked, never a cached one.
+    /// A markdown link contributes its visible words; Copy link and
+    /// Open link remain the doors to its address.
+    static func post(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let body = ModulaRichText.plainText(raw)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return body.isEmpty ? nil : body
+    }
+
+    /// A message body alone: the leading quote block is somebody
+    /// else's words and stays out, visible sticker tokens read as
+    /// [Sticker], and the sender's own words stay as written.
+    static func message(_ raw: String) -> String {
+        MessagePreviewText.humanText(MessageQuoteText.split(raw).body)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}

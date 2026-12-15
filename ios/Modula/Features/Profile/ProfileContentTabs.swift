@@ -426,7 +426,7 @@ extension ModulaProfile {
         let builtins: [(key: String, title: String, icon: String)] = [
             ("posts", "Posts", "square.grid.2x2"),
             ("media", "Media", "photo"),
-            ("video", "Video", "play.rectangle"),
+            ("video", "Reels", "play.rectangle"),
             ("modules", "Modules", "square.grid.3x3"),
             ("saved", "Saved", "bookmark"),
         ]
@@ -461,6 +461,34 @@ enum ProfileStripSelection: Hashable, Identifiable {
 
     static func selection(for tab: ProfileTabDto) -> ProfileStripSelection {
         tab.isBuiltin ? .builtin(tab.builtinKey ?? "posts") : .custom(tab.id)
+    }
+}
+
+extension ProfileTabDto {
+    /// The name the identity row actually shows. Built-ins are named
+    /// by the shelf they open (the server's "video" built-in is the
+    /// Reels shelf), never by a DTO title the row ignores, so the
+    /// editor and the row can never disagree. Custom tabs keep the
+    /// owner's own title.
+    var identityDisplayTitle: String {
+        guard isBuiltin else { return title }
+        switch builtinKey {
+        case "posts": return "Posts"
+        case "media": return "Media"
+        case "video": return "Reels"
+        case "modules": return "Modules"
+        case "saved": return "Saved"
+        default: return title
+        }
+    }
+
+    /// What a custom tab points at, in words, when the target names
+    /// itself. Used only to tell two same-named tabs apart.
+    var identityTargetName: String? {
+        let name = target.collectionName ?? target.feedTitle
+        guard let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        return name
     }
 }
 
@@ -528,6 +556,11 @@ struct ProfileCustomTabContent: View {
 /// reorder, hide/show, delete. Built-ins are hide-only, never deletable.
 /// Chrome follows the Settings design system for its form-like surfaces.
 struct ProfileTabsEditorView: View {
+    /// People shelves the row carries beside the server tab set
+    /// (Followers, Following, Connections, Links where real).
+    /// No built-in governs them, so they are shown, not edited:
+    /// the editor must still account for every word in the row.
+    var peopleTitles: [String] = []
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var editMode: EditMode = .active
@@ -559,16 +592,41 @@ struct ProfileTabsEditorView: View {
                 } footer: {
                     Text("Drag to reorder. Built-in tabs can be hidden but not deleted. A tab flagged Not linked stays hidden until you pick one of your own collections, feeds or modules as its target — it never shows someone else's content.")
                 }
+                if !peopleTitles.isEmpty {
+                    Section {
+                        ForEach(peopleTitles, id: \.self) { title in
+                            HStack(spacing: 12) {
+                                Image(systemName: "person.2")
+                                    .foregroundStyle(.secondary)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(title).lineLimit(1)
+                                    Text("Always shown")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                            }
+                            .accessibilityIdentifier("profile.tabs.editor.people.\(title)")
+                        }
+                    } header: {
+                        Text("People")
+                    } footer: {
+                        Text("These shelves follow your identity itself, so they are not reordered or hidden here.")
+                    }
+                }
                 Section {
                     Button {
                         showsCreate = true
                     } label: {
-                        Label("New Custom Tab", systemImage: "plus.circle")
+                        Label("New custom tab", systemImage: "plus.circle")
+                            .frame(minHeight: ModulaLayout.minimumTouch)
                     }
+                    .accessibilityIdentifier("profile.tabs.editor.new")
                 }
             }
+            .contentMargins(.bottom, 24, for: .scrollContent)
             .environment(\.editMode, $editMode)
-            .navigationTitle("Profile Tabs")
+            .navigationTitle("Identity tabs")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -596,10 +654,10 @@ struct ProfileTabsEditorView: View {
 
     private func row(_ tab: ProfileTabDto) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: tab.icon ?? "rectangle.stack")
+            Image(systemName: ModulaSystemSymbol.validated(tab.icon, fallback: "rectangle.stack"))
                 .foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 1) {
-                Text(tab.title).lineLimit(1)
+                Text(tab.identityDisplayTitle).lineLimit(1)
                 Text(subtitle(tab))
                     .font(.caption)
                     .foregroundStyle(tab.target.isUnresolved ? Color.orange : Color.secondary)
@@ -607,9 +665,13 @@ struct ProfileTabsEditorView: View {
             }
             Spacer()
             Menu {
-                Button("Rename", systemImage: "pencil") {
-                    renameText = tab.title
-                    renameTarget = tab
+                // Built-ins are hide-only: the row names them by their
+                // shelf, so a rename here would change nothing on show.
+                if !tab.isBuiltin {
+                    Button("Rename", systemImage: "pencil") {
+                        renameText = tab.title
+                        renameTarget = tab
+                    }
                 }
                 Button(tab.hidden ? "Show Tab" : "Hide Tab", systemImage: tab.hidden ? "eye" : "eye.slash") {
                     Task { await store.setHidden(tab, hidden: !tab.hidden) }
@@ -627,7 +689,7 @@ struct ProfileTabsEditorView: View {
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
-            .accessibilityLabel("Actions for \(tab.title)")
+            .accessibilityLabel("Actions for \(tab.identityDisplayTitle)")
         }
         .opacity(tab.hidden ? 0.55 : 1)
         .accessibilityIdentifier("profile.tabs.editor.\(tab.id)")
@@ -667,7 +729,7 @@ struct ProfileTabCreateView: View {
     var body: some View {
         NavigationStack {
             SettingsScrollCanvas {
-                SettingsHeroBanner(title: "New Tab", subtitle: "A custom tab on your profile, backed by one of your own collections, feeds, modules or a link.", symbol: "rectangle.stack.badge.plus")
+                SettingsHeroBanner(title: "New Tab", subtitle: "A custom tab on your identity, backed by one of your own collections, feeds, modules or a link.", symbol: "rectangle.stack.badge.plus")
                 SettingsGroup(title: "Type") {
                     ModulaSegmentedControl("Type", selection: $kind, segments: [
                         ("collection", "Collection"),
@@ -743,7 +805,7 @@ struct ProfileTabCreateView: View {
                 }
             }
         case "module":
-            SettingsGroup(title: "Module", subtitle: "Only modules that declare a profile surface can host a tab; the server checks the declaration when the tab is created and will say so if a module doesn't qualify.") {
+            SettingsGroup(title: "Module", subtitle: "Only modules that declare an identity surface can host a tab; the server checks the declaration when the tab is created and will say so if a module doesn't qualify.") {
                 let installed = app.catalogue.products.filter { app.catalogue.installedIDs.contains($0.id) }
                 if installed.isEmpty {
                     Text("No modules are installed yet. Install one from Product Hub first.")
@@ -984,13 +1046,19 @@ enum IdentityShelfChoiceStore {
     }
 }
 
-/// The anchored dropdown a selected shelf offers, as plain data.
+/// The anchored View dropdown a shelf offers, as plain data. Every
+/// option is named in words; a symbol beside it is decoration, never
+/// the only truth.
 struct IdentityShelfMenu {
     struct Option: Identifiable {
         let id: String
         let title: String
         let symbol: String
         let selected: Bool
+        /// A standing identifier where the option already had one
+        /// (the layout and grid-size rows); nil keeps the shelf-view
+        /// identifier the dropdown always used.
+        var identifier: String? = nil
         let action: () -> Void
     }
     struct Section: Identifiable {
@@ -1001,106 +1069,288 @@ struct IdentityShelfMenu {
     let sections: [Section]
 }
 
-/// Identity shelves as icons, the selected one expanded to its real
-/// name -- which the chosen view may have renamed -- with a chevron
-/// only when that shelf has views to offer. Tapping another icon
-/// selects it; tapping the selected shelf opens its dropdown anchored
-/// to the tab itself. Icon-only is never the only truth: every tab
-/// keeps its name for VoiceOver, accessibility text sizes show every
-/// name and scroll, targets stay 44 points, and Reduce Motion lands
-/// the change at once.
-struct IdentityShelfTabBar: View {
-    let tabs: [ProfileShelfTab]
-    let selected: ProfileShelfTab
-    let title: (ProfileShelfTab) -> String
-    let menu: (ProfileShelfTab) -> IdentityShelfMenu?
-    let onSelect: (ProfileShelfTab) -> Void
+/// The posts layout one viewer chose for one tab of one identity.
+/// Remembered per account, per identity and per tab, so circles on
+/// one identity never rearrange another, and no choice crosses
+/// accounts (the prefix is in the account purge). A slot nobody has
+/// chosen yet reads the old device-wide layout once as its starting
+/// point; choosing writes the scoped slot alone, never the global.
+enum IdentityTabLayoutStore {
+    static let legacyKey = "profile.postLayout"
 
-    @State private var openTab: ProfileShelfTab?
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    static func key(account: String?, handle: String, tab: ProfileShelfTab) -> String {
+        "identity.tab-layout.v1.\((account ?? "signed-out").lowercased()).\(handle.lowercased()).\(tab.rawValue)"
+    }
+
+    static func load(account: String?, handle: String, tab: ProfileShelfTab,
+                     defaults: UserDefaults = .standard) -> ProfilePostLayout {
+        if let scoped = defaults.string(forKey: key(account: account, handle: handle, tab: tab)),
+           let layout = ProfilePostLayout(rawValue: scoped) {
+            return layout
+        }
+        // The legacy device-wide choice may start an unchosen slot
+        // in grid or list, never in circles: a circles experiment
+        // on one identity used to become every identity's opening
+        // canvas (2026-12-15 video). Circles stand only where this
+        // tab itself was explicitly chosen, above.
+        let legacy = defaults.string(forKey: legacyKey)
+            .flatMap(ProfilePostLayout.init(rawValue:))
+        return legacy == .list ? .list : .grid
+    }
+
+    static func save(_ layout: ProfilePostLayout, account: String?, handle: String,
+                     tab: ProfileShelfTab, defaults: UserDefaults = .standard) {
+        defaults.set(layout.rawValue, forKey: key(account: account, handle: handle, tab: tab))
+    }
+}
+
+/// One selection in the identity text row: a built-in shelf or one
+/// real custom tab from the server DTO. A single value, so the row
+/// can never show a shelf and a custom tab selected at once.
+enum IdentityTextTabSelection: Hashable {
+    case shelf(ProfileShelfTab)
+    case custom(String)
+}
+
+/// One named tab in the row, as plain data.
+struct IdentityTextTabEntry: Identifiable, Equatable {
+    let selection: IdentityTextTabSelection
+    let title: String
+    /// A link tab, marked with a small arrow and named as a link
+    /// for VoiceOver; its content still opens in place first.
+    let isLink: Bool
+
+    var id: String {
+        switch selection {
+        case .shelf(let shelf): "shelf:\(shelf.rawValue)"
+        case .custom(let custom): "custom:\(custom)"
+        }
+    }
+
+    var accessibilityIdentifier: String {
+        switch selection {
+        case .shelf(let shelf): "profile.tab.\(shelf.rawValue)"
+        case .custom(let custom): "profile.tab.custom.\(custom)"
+        }
+    }
+}
+
+/// The row's order and selection, pure so they are testable without
+/// a screen. The shelves stand first, exactly as the shelf policy
+/// sent them, then the identity's real custom tabs in their DTO
+/// order. That is the honest order the client holds: the shelf set
+/// adds people shelves no built-in governs and drops shelves with
+/// nothing real under them, so interleaving by DTO position would
+/// pretend a single order the server never sent. Nothing is
+/// hardcoded, no count is invented, and a repeated id can never
+/// draw twice.
+enum IdentityTextTabs {
+    static func entries(shelves: [ProfileShelfTab],
+                        shelfTitle: (ProfileShelfTab) -> String,
+                        customs: [ProfileTabDto]) -> [IdentityTextTabEntry] {
+        var seen: Set<String> = []
+        let shelfEntries = shelves.map {
+            IdentityTextTabEntry(selection: .shelf($0), title: shelfTitle($0), isLink: false)
+        }
+        // A custom tab is a different destination from a shelf of
+        // the same name (the filmed second "Saved" is the owner's
+        // Hello collection), so nothing is dropped or deleted:
+        // a colliding custom carries its target's name beside its
+        // own title. Collisions are counted over the whole row,
+        // shelves and customs alike.
+        var nameCounts: [String: Int] = [:]
+        for name in shelfEntries.map(\.title) + customs.map(\.title) {
+            nameCounts[name.lowercased(), default: 0] += 1
+        }
+        let customEntries = customs.map { tab in
+            var title = tab.title
+            if nameCounts[title.lowercased(), default: 0] > 1,
+               let target = tab.identityTargetName,
+               target.caseInsensitiveCompare(title) != .orderedSame {
+                title = "\(title) · \(target)"
+            }
+            return IdentityTextTabEntry(selection: .custom(tab.id), title: title,
+                                        isLink: tab.kind == "link")
+        }
+        return (shelfEntries + customEntries).filter { seen.insert($0.id).inserted }
+    }
+
+    /// Exactly one tab on show: the custom tab while one that still
+    /// exists is open, else the shelf while it stands in the bar.
+    /// The owner's own hidden built-in, opened transiently by its
+    /// count, is the one honest none: it never rejoins the bar the
+    /// owner chose, and its content says it is hidden.
+    static func selected(shelf: ProfileShelfTab, shelves: [ProfileShelfTab],
+                         customID: String?, customs: [ProfileTabDto]) -> IdentityTextTabSelection? {
+        if let customID, customs.contains(where: { $0.id == customID }) {
+            return .custom(customID)
+        }
+        return shelves.contains(shelf) ? .shelf(shelf) : nil
+    }
+}
+
+/// Identity tabs as one quiet row of words (Andrei, 2026-12-15: the
+/// icon capsule, the layout segmented control and the chip row under
+/// them were three controls saying one thing). Every tab always
+/// carries its real name -- the chosen view may have renamed a shelf
+/// -- the selected word is bold over a static accent underline, and
+/// the row scrolls in its own slot when the words need the room.
+/// No capsule, pill, glass, icon or count; no travelling indicator
+/// (that component has its own home, and this row needs none).
+/// Targets stay at least 44 points in a 48-point row that grows with
+/// Dynamic Type, VoiceOver hears the name and the selection, the
+/// order follows the layout direction, and Reduce Motion lands the
+/// change at once. Tabs switch by tap alone: horizontal gestures
+/// over the content belong to post carousels.
+struct IdentityShelfTabBar: View {
+    let entries: [IdentityTextTabEntry]
+    let selected: IdentityTextTabSelection?
+    let accent: Color
+    let onSelect: (IdentityTextTabSelection) -> Void
+
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private var reduce: Bool { ModulaEffectGate.reduceMotion(systemReduceMotion) }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: ModulaSpacing.hairline) {
-                    ForEach(tabs) { tab in
-                        button(tab).id(tab)
+                HStack(spacing: 18) {
+                    ForEach(entries) { entry in
+                        button(entry).id(entry.id)
                     }
                 }
-                .padding(3)
-                .modulaGlass(in: Capsule(), interactive: false)
             }
             .modulaHorizontalRail()
             .onChange(of: selected) { _, value in
-                withAnimation(reduce ? nil : .snappy(duration: 0.3)) {
-                    proxy.scrollTo(value, anchor: .center)
-                }
+                scrollSelected(value, proxy: proxy, animated: true)
+            }
+            // A fresh copy of this row (the floating pinned copy, or
+            // first opening) starts at the leading edge, so without
+            // this the selected tab stood scrolled off and the row
+            // showed no selection at all (2026-12-15 video).
+            .onAppear { scrollSelected(selected, proxy: proxy, animated: false) }
+            .onChange(of: entries.map(\.id)) { _, _ in
+                scrollSelected(selected, proxy: proxy, animated: false)
             }
         }
-        .animation(reduce ? nil : .snappy(duration: 0.3), value: selected)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Identity shelves")
+        .accessibilityLabel("Identity tabs")
     }
 
-    private func button(_ tab: ProfileShelfTab) -> some View {
-        let isSelected = tab == selected
-        let expanded = isSelected || dynamicTypeSize.isAccessibilitySize
-        let hasMenu = menu(tab) != nil
+    private func scrollSelected(_ value: IdentityTextTabSelection?,
+                                proxy: ScrollViewProxy, animated: Bool) {
+        guard let value, let entry = entries.first(where: { $0.selection == value })
+        else { return }
+        withAnimation(animated && !reduce ? .snappy(duration: 0.3) : nil) {
+            proxy.scrollTo(entry.id, anchor: .center)
+        }
+    }
+
+    private func button(_ entry: IdentityTextTabEntry) -> some View {
+        let isSelected = entry.selection == selected
         return Button {
-            if isSelected {
-                if hasMenu { openTab = openTab == tab ? nil : tab }
-            } else {
-                openTab = nil
-                onSelect(tab)
-            }
+            if !isSelected { onSelect(entry.selection) }
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: tab.symbol)
-                    .symbolVariant(isSelected ? .fill : .none)
-                    .font(.footnote.weight(.semibold))
-                    .accessibilityHidden(true)
-                if expanded {
-                    Text(title(tab))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .transition(.opacity)
-                }
-                if isSelected, hasMenu {
-                    Image(systemName: "chevron.down")
+            HStack(spacing: 3) {
+                Text(entry.title)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                if entry.isLink {
+                    Text("↗")
                         .font(.caption2.weight(.bold))
+                        .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                 }
             }
-            .font(.subheadline.weight(isSelected ? .semibold : .medium))
-            .foregroundStyle(isSelected ? Color(uiColor: .systemBackground) : Color.primary)
-            .padding(.horizontal, expanded ? 14 : 10)
-            .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
-            .background(isSelected ? Color.primary : Color.clear, in: Capsule())
+            .font(.subheadline.weight(isSelected ? .bold : .medium))
+            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+            .frame(minWidth: ModulaLayout.minimumTouch, minHeight: 48)
+            .overlay(alignment: .bottom) {
+                if isSelected {
+                    // Full-strength accent, thick enough to read at a
+                    // glance over the blur; the 2.5 pt tint vanished.
+                    Capsule()
+                        .fill(accent)
+                        .frame(height: 3.5)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(entry.isLink ? "\(entry.title), link" : entry.title)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityIdentifier(entry.accessibilityIdentifier)
+    }
+}
+
+/// The one trailing View entry: a plain word that opens the shelf's
+/// real options -- what to show, the named sort, the layout and
+/// grid size where they apply, and the address of the view -- each
+/// named, the standing choice checked. It replaces the chevron
+/// inside the selected tab and the icon segmented control beside
+/// it, and it stands only where a shelf has options to honour.
+struct IdentityShelfViewButton: View {
+    let menu: IdentityShelfMenu
+    /// What is on show now, in words, for VoiceOver.
+    let value: String
+
+    @State private var open = false
+
+    var body: some View {
+        Button {
+            open.toggle()
+        } label: {
+            // A real button beside the plain-text tabs (Andrei,
+            // 2026-12-15): a glass capsule with its chevron, never
+            // another word in the row. No shader or filter wraps
+            // it, so nothing UIKit-backed sits in a filtered layer.
+            HStack(spacing: 4) {
+                Text("View")
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.bold))
+                    .accessibilityHidden(true)
+            }
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 14)
+            .frame(minWidth: ModulaLayout.minimumTouch,
+                   minHeight: ModulaLayout.minimumTouch)
+            .modulaGlass(in: Capsule(), interactive: true)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(title(tab))
-        .accessibilityHint(isSelected && hasMenu ? "Shows views for this section" : "")
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityIdentifier("profile.tab.\(tab.rawValue)")
-        .popover(isPresented: Binding(
-            get: { openTab == tab },
-            set: { if !$0 { openTab = nil } }
-        ), arrowEdge: .top) {
-            if let shelfMenu = menu(tab) {
-                dropdown(shelfMenu)
-                    .presentationCompactAdaptation(.popover)
+        .accessibilityLabel("View")
+        .accessibilityValue(value)
+        .accessibilityHint("Shows view, sort and layout options for this tab")
+        .accessibilityIdentifier("profile.shelf.view")
+        // A detent sheet, not the old compact popover (Andrei,
+        // 2026-12-15: "I cannot even scroll inside the actual
+        // dropdown"). The popover carried a fixed 520 pt frame;
+        // opened low on the page the system clipped it to the
+        // room under its anchor, its own scroll view never got
+        // the drag, and the page moved behind a truncated menu.
+        // The sheet always fits with safe margins, `contentScrolls`
+        // makes the rows scroll inside it rather than resizing it,
+        // the page behind cannot move while it is open, and an
+        // outside tap, a swipe down or a choice closes it.
+        .sheet(isPresented: $open) {
+            ModulaSheet(sizing: .form, title: "View", contentScrolls: true) {
+                dropdown
             }
+            .modulaSheetStyle()
         }
     }
 
-    private func dropdown(_ shelfMenu: IdentityShelfMenu) -> some View {
+    /// Every option, in the sheet's own scroll view: no fixed
+    /// height to clip, whatever the text size or screen.
+    private var dropdown: some View {
+        ScrollView {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(shelfMenu.sections) { section in
+            ForEach(menu.sections) { section in
                 if let heading = section.title {
                     Text(heading)
                         .font(.caption.weight(.semibold))
@@ -1112,7 +1362,7 @@ struct IdentityShelfTabBar: View {
                 }
                 ForEach(section.options) { option in
                     Button {
-                        openTab = nil
+                        open = false
                         option.action()
                     } label: {
                         HStack(spacing: ModulaSpacing.sm) {
@@ -1138,21 +1388,15 @@ struct IdentityShelfTabBar: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(option.title)
                     .accessibilityAddTraits(option.selected ? [.isButton, .isSelected] : .isButton)
-                    .accessibilityIdentifier("profile.shelf.view.\(option.id)")
+                    .accessibilityIdentifier(option.identifier ?? "profile.shelf.view.\(option.id)")
                 }
             }
         }
         .padding(.vertical, 6)
-        .frame(width: 280)
-        .background {
-            if reduceTransparency {
-                Color(uiColor: .systemBackground)
-            } else {
-                Color.clear.modulaGlass(
-                    in: RoundedRectangle(cornerRadius: 20, style: .continuous),
-                    interactive: false)
-            }
+        .padding(.bottom, 24)
+        .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .contentMargins(.bottom, 12, for: .scrollContent)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("profile.shelf.dropdown")
     }
@@ -1319,7 +1563,10 @@ struct ProfileCircleMediaCanvas: View {
     /// page's own scroll owns every drag that starts here, and the
     /// circles themselves are plain buttons like grid tiles.
     private func preview(_ shown: [SocialPost]) -> some View {
-        GeometryReader { geo in
+        // As tall as the packing on show, capped: six circles used
+        // to float in a fixed 400 pt black void (2026-12-15 video).
+        let needed = CircleMediaCanvasLayout.contentSize(count: shown.count).height + 24
+        return GeometryReader { geo in
             let content = CircleMediaCanvasLayout.contentSize(count: shown.count)
             CircleMediaCircles(
                 shown: shown, tint: tint,
@@ -1329,7 +1576,7 @@ struct ProfileCircleMediaCanvas: View {
             .frame(width: geo.size.width, height: geo.size.height)
             .clipped()
         }
-        .frame(height: 400)
+        .frame(height: min(400, max(150, needed)))
         .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
     }
 }

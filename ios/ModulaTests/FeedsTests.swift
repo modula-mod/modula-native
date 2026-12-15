@@ -788,3 +788,19 @@ private extension FeedsStoreTests.StubFeedsRepository {
     func setFeaturedError(_ error: any Error) { self.featuredError = error }
     func setDiscoverError(_ error: any Error) { self.discoverError = error }
 }
+
+final class FeedSymbolValidationTests: XCTestCase {
+    private func feed(icon: String?, kind: FeedKind = .topic) -> ModulaFeed {
+        ModulaFeed(id: "community-814", title: "Community", description: "", icon: icon,
+                   kind: kind, author: "Someone", likeCount: 0, liked: false,
+                   installCount: nil, pinned: false, installed: true)
+    }
+
+    func testUndrawableServerIconFallsBackToTheKindSymbol() {
+        XCTAssertEqual(feed(icon: "photo").symbol, "photo", "a drawable community icon is kept")
+        XCTAssertEqual(feed(icon: "modula.no.such.symbol.814").symbol, "tag")
+        XCTAssertEqual(feed(icon: "modula.no.such.symbol.814", kind: .unknown).symbol, "rectangle.stack")
+        XCTAssertEqual(feed(icon: nil).symbol, "tag")
+        XCTAssertEqual(feed(icon: "  ").symbol, "tag")
+    }
+}

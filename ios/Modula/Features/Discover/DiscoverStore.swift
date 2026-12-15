@@ -124,6 +124,17 @@ final class DiscoverStore {
     /// paths themselves still publish without a generation check
     /// (pre-existing), so the store is not race-free as a whole.
     private var scopeGenerations: [DiscoverRoute: Int] = [:]
+    /// Find 891: one generation per hashtag timeline. A refresh bumps
+    /// its tag, a later page holds the generation it started under,
+    /// and an identity change bumps every known tag -- so a timeline
+    /// requested for the previous identity (or before a fresher
+    /// refresh) is dropped whole instead of writing that identity's
+    /// posts, cursor, counts and follow state back into a store the
+    /// reset had just emptied. Incremented, never cleared or zeroed,
+    /// matching searchGeneration. The topic-feed paths beside these
+    /// still publish without a generation check (pre-existing); this
+    /// slice is the hashtag surface only.
+    private var hashtagGenerations: [String: Int] = [:]
 
     convenience init(client: GreenfieldClient) {
         self.init(repository: GreenfieldDiscoverRepository(client: client), client: client)
@@ -245,6 +256,8 @@ final class DiscoverStore {
 
     func refreshHashtag(_ tag: String) async {
         let normalized = HashtagTag.normalized(tag)
+        let generation = hashtagGenerations[normalized, default: 0] + 1
+        hashtagGenerations[normalized] = generation
         var state = hashtagTimelines[normalized] ?? HashtagTimelineState(tag: normalized)
         let hasContent = !state.items.isEmpty
         state.loadState = hasContent ? .refreshing : .loading
@@ -252,6 +265,7 @@ final class DiscoverStore {
         hashtagTimelines[normalized] = state
         do {
             let page = try await repository.hashtagPosts(tag: normalized, cursor: nil)
+            guard hashtagGenerations[normalized] == generation else { return }
             state.items = page.posts.items
             state.nextCursor = page.posts.nextCursor
             state.postCount = page.postCount
@@ -267,11 +281,13 @@ final class DiscoverStore {
             hashtagTimelines[normalized] = state
             actionError = nil
         } catch let api as APIError {
+            guard hashtagGenerations[normalized] == generation else { return }
             state.loadState = hasContent ? .loaded : .failed(api.userFacingMessage)
             state.lastError = api.userFacingMessage
             hashtagTimelines[normalized] = state
             if !hasContent { actionError = api.userFacingMessage }
         } catch {
+            guard hashtagGenerations[normalized] == generation else { return }
             state.loadState = hasContent ? .loaded : .failed("Unable to load this hashtag.")
             state.lastError = "Unable to load this hashtag."
             hashtagTimelines[normalized] = state
@@ -282,10 +298,12 @@ final class DiscoverStore {
         let normalized = HashtagTag.normalized(tag)
         guard var state = hashtagTimelines[normalized],
               let cursor = state.nextCursor, state.loadState == .loaded else { return }
+        let generation = hashtagGenerations[normalized, default: 0]
         state.loadState = .loadingMore
         hashtagTimelines[normalized] = state
         do {
             let page = try await repository.hashtagPosts(tag: normalized, cursor: cursor)
+            guard hashtagGenerations[normalized, default: 0] == generation else { return }
             let existing = Set(state.items.map(\.id))
             state.items.append(contentsOf: page.posts.items.filter { !existing.contains($0.id) })
             state.nextCursor = page.posts.nextCursor
@@ -297,6 +315,7 @@ final class DiscoverStore {
             state.loadState = .loaded
             hashtagTimelines[normalized] = state
         } catch {
+            guard hashtagGenerations[normalized, default: 0] == generation else { return }
             state.loadState = .loaded
             hashtagTimelines[normalized] = state
             actionError = (error as? APIError)?.userFacingMessage ?? "Could not load more posts."
@@ -718,6 +737,13 @@ final class DiscoverStore {
         // zero or clear, matching searchGeneration.
         for scope in DiscoverRoute.allCases {
             scopeGenerations[scope, default: 0] += 1
+        }
+        // Find 891, the same rule for hashtag timelines: a refresh or
+        // page in flight for the previous identity must not pass its
+        // guard after the reset. Every tag that ever loaded is known
+        // here; increment each, never clear.
+        for tag in Array(hashtagGenerations.keys) {
+            hashtagGenerations[tag, default: 0] += 1
         }
         UserDefaults.standard.removeObject(forKey: TopicPreferences.storageKey)
         // Drop the repository's cached pages (dashboard, search) so the next account is

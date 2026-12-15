@@ -524,7 +524,7 @@ struct LiveViewerView: View {
     private var endedBody: some View {
         VStack(spacing: 20) {
             Spacer()
-            Image(systemName: "dot.radiowaves.left.and.right.slash").font(.system(size: 56)).foregroundStyle(.white.opacity(0.8))
+            Image(systemName: ModulaSystemSymbol.validated("dot.radiowaves.left.and.right.slash", fallback: "dot.radiowaves.left.and.right")).font(.system(size: 56)).foregroundStyle(.white.opacity(0.8))
             Text("This live has ended")
                 .font(.title.bold()).foregroundStyle(.white)
             if !currentStream.displayTitle.isEmpty {

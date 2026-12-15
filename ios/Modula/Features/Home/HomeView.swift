@@ -14,23 +14,28 @@ struct HomeView: View {
     @State private var commentsPost: SocialPost?
     @State private var reportTarget: SocialPost?
     @State private var blockTarget: SocialPost?
-    /// True once the story tray has scrolled under the navigation bar; the
-    /// tray then "folds" into a small avatar stack beside the title.
-    @State private var storyTrayFolded = false
-    /// Find 32: the folded stack, opened into named avatars.
-    @State private var foldedStoriesExpanded = false
     /// True once the feed switcher has scrolled under the navigation bar; the
     /// pinned switcher then compacts into the feed pill in the same bar —
     /// the bar's content swaps, its position never moves.
     /// Same fold point as the story tray (110/170 hysteresis) so the header
     /// compacts as one unit instead of jumping twice.
     @State private var feedSwitcherCollapsed = false
+    /// True once the tabs row has scrolled away (Andrei, 2026-12-15
+    /// 19:32, final design): no pinned row, no reveal row, no pill --
+    /// the current feed name appears in the slim top bar next to the
+    /// logo and opens the feed picker.
+    @State private var homeTabsAway = false
+    @State private var homeTabsHeight: CGFloat = 48
+    /// The liquid header expanded into the feed picker, in place.
+    @State private var feedPickerOpen = false
     /// Scroll offset, per feed (iOS 18 `ScrollPosition`): switching
     /// back to a feed restores where you left it; a new feed opens at the top.
     @State private var scrollPosition = ScrollPosition()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.modulaHeroScope) private var heroScope
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ModulaLivePalette private var palette
     /// Round 42: read once per screen life, so the divider doesn't jump while you scroll.
     @State private var lastVisitCutoff: Date? = HomeLastVisit.previous()
     /// Comments pulled down collapse into this floating bubble; tap it to reopen.
@@ -45,10 +50,16 @@ struct HomeView: View {
     @State private var feedFilter: HomeFeedFilter = HomeFeedFilter(rawValue: UserDefaults.standard.string(forKey: "home.feedFilter.default") ?? "") ?? .all
     @AppStorage("home.feedFilter.default") private var defaultFeedFilterRaw = HomeFeedFilter.all.rawValue
     @State private var editingQuickActions = false
-    @State private var showsBackToTop = false
+    @AppStorage(ModulaEffectsIntensity.storageKey) private var effectsIntensityRaw = ModulaEffectsIntensity.fallback.rawValue
     @AppStorage(HomeQuickAction.storageKey) private var quickActionsRaw = HomeQuickAction.defaultRaw
     @AppStorage(HomeSectionLayout.storageKey) private var homeSectionsRaw = HomeSectionLayout.defaultRaw
     @State private var editingHome = false
+    /// True while Home's Board tab is showing. The Board is not a
+    /// feed and never becomes one: the route still names the feed
+    /// underneath, so a feed tab, a deep link or the Feeds sheet
+    /// lands exactly where it would have, and no server feed can
+    /// collide with it (feed ids are built-ins or UUIDs).
+    @State private var showsBoard = false
     /// Header bottom edge in global space: the scroll view's top + its top safe-area inset (the
     /// nav bar with search/bell/chat). Passed to post cards so their action rail stays below it.
     @State private var topChromeBottom: CGFloat = 0
@@ -162,6 +173,20 @@ struct HomeView: View {
         return HomeFeedSegment.unloaded(id: feedID)
     }
 
+    /// The Board tab. First, before the feeds: it is the person's
+    /// own console, it must be visible without scrolling the tabs
+    /// past every pinned feed, and it is never pinned away -- pins
+    /// are feed state, and the Board is not a feed.
+    private var boardTab: HomeFeedSegment {
+        HomeFeedSegment(id: "board", title: "Board", symbol: "square.grid.2x2")
+    }
+
+    /// What the text tabs show: Board, then the pinned feeds in pin
+    /// order. The collapsed pill keeps swiping between feeds alone
+    /// (`switcherSegments`), so a pill swipe can never select a
+    /// feed id that does not exist.
+    private var tabSegments: [HomeFeedSegment] { [boardTab] + switcherSegments }
+
     /// Title of the feed Home is showing — the segment title. For the three
     /// social modes this is the mode's subtitle ("Following", "For You",
     /// "Modules"); for server feeds it is the feed's title ("Video", …).
@@ -195,31 +220,47 @@ struct HomeView: View {
         // Speed: the Edit Home layout string is parsed once per render (it was parsed twice).
         let visibleSections = HomeSectionLayout.visible(homeSectionsRaw)
         ZStack(alignment: .top) {
+          if showsBoard {
+            // The full Board in place, under the same tabs: its pages,
+            // widgets, gallery, edit mode and wallpaper, not the
+            // widgets strip a feed section can still show. Embedded,
+            // so it stays inside the tabs instead of claiming the
+            // whole screen and blurring its top edge.
+            VStack(spacing: 0) {
+                homeFeedSwitcher
+                BoardView(isEmbedded: true)
+            }
+          } else {
             ScrollView {
                 homeScrollContent(state, visibleSections: visibleSections)
             }
             .scrollPosition($scrollPosition)
+            .scrollDisabled(feedPickerOpen)
+            .accessibilityHidden(feedPickerOpen)
             .modulaSoftScrollEdge()
+            // Home draws the shared theme-matched progressive blur
+            // itself; the system top edge would blur the same content
+            // a second time underneath it.
+            .modulaCustomScrollEdge(.top)
+            // Explicit on Home's own scroll view, not only inherited from
+            // the tab stack: the accessory strip (Tools / Modules /
+            // Quick, one swipeable bar) plus the tab capsule are reserved
+            // as empty scroll space, so the last post, Catch up card or
+            // PDF footer can always rest clear of both bars.
+            .contentMargins(.bottom, shellChromeMetrics.reservedBottomHeight, for: .scrollContent)
             .modulaFreezesScrollDuringReactions()
-            .modulaPinnedTopBar {
-                pinnedBarContent
+            // Only the shared progressive blur fade under the slim top
+            // bar: the tabs themselves are in the scroll content and
+            // scroll away normally, taking no space while reading.
+            .overlay(alignment: .top) {
+                ModulaEdgeBlur(edge: .top,
+                               reduceTransparency: ModulaEffectsIntensity.stored(effectsIntensityRaw) == .off ? true : nil)
+                    .frame(height: ModulaEdgeBlur.restingFade)
             }
             .environment(\.modulaTopChromeBottom, topChromeBottom)
             .onGeometryChange(for: CGFloat.self) { proxy in
                 (proxy.frame(in: .global).minY + proxy.safeAreaInsets.top).rounded()
             } action: { topChromeBottom = $0 }
-            .onScrollGeometryChange(for: Bool.self) { [storyTrayFolded] geometry in
-                // Bool output keeps this cheap: the action only runs when the
-                // fold state flips. Hysteresis stops the toolbar swap flickering
-                // (and the header jumping) when scrolling back up near the Stories row.
-                let y = geometry.contentOffset.y + geometry.contentInsets.top
-                return storyTrayFolded ? y > 110 : y > 170
-            } action: { _, folded in
-                withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
-                    storyTrayFolded = folded
-                    if !folded { foldedStoriesExpanded = false }
-                }
-            }
             .onScrollGeometryChange(for: Bool.self) { [feedSwitcherCollapsed] geometry in
                 // Same fold point as the story tray (110/170 hysteresis): the
                 // switcher collapses away once the feed itself is what fills
@@ -231,10 +272,22 @@ struct HomeView: View {
                     feedSwitcherCollapsed = collapsed
                 }
             }
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.contentInsets.top > 2_400
-            } action: { _, far in
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { showsBackToTop = far }
+            .onScrollGeometryChange(for: Bool.self) { [homeTabsAway, homeTabsHeight] geometry in
+                // Hysteresis around the row's own height, so the feed
+                // name in the top bar cannot flicker at the boundary.
+                let y = geometry.contentOffset.y + geometry.contentInsets.top
+                return homeTabsAway ? y > homeTabsHeight - 16 : y > homeTabsHeight + 12
+            } action: { _, away in
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) {
+                    homeTabsAway = away
+                }
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                // Quantised to 4 pt; the store publishes only when the
+                // bar actually flips, so this costs the scroll nothing.
+                ((geometry.contentOffset.y + geometry.contentInsets.top) / 4).rounded() * 4
+            } action: { _, offset in
+                FeedChromeScrollState.shared.update(offset: offset)
             }
             .onScrollPhaseChange { _, phase in
                 if phase == .interacting { HomeMascotCompanion.noteActivity() }
@@ -246,28 +299,37 @@ struct HomeView: View {
                 HapticEngine.shared.play(.lightImpact)
                 ModulaMascotEvent.post(.refresh)
             }
+          }
         }
         .overlay(alignment: .bottom) {
             // Companion rests with the hero only: once the feed is what
             // fills the screen it steps away, so it can never cover a
             // post action (2026-12-13 video: bookmark under the Moliboo).
-            if visibleSections.contains(.moliboo) {
+            if !showsBoard, visibleSections.contains(.moliboo) {
                 HomeMascotCompanion(hidden: commentsPost != nil || editingHome || feedSwitcherCollapsed)
                     .padding(.horizontal, 8)
                     .frame(height: 260)
                     .frame(maxHeight: .infinity, alignment: .bottom)
             }
         }
+        .overlay { homeFeedPickerHeader }
         .sheet(isPresented: $editingHome) {
             Group {
-                // Shared-sheet step 4c: the section list is scrollable, so
-                // .form ([.medium, .large]) is the honest sizing — the same
-                // detents, now owned by ModulaSheet.
-                ModulaSheet(sizing: .form, contentScrolls: true) {
+                // A visual editor with a preview, presets, a gallery
+                // and widgets needs the screen, not half of it.
+                ModulaSheet(sizing: .full, contentScrolls: true) {
                     HomeSectionEditor(raw: $homeSectionsRaw)
                 }
             }
             .modulaSheetStyle()
+        }
+        .onDisappear {
+            feedPickerOpen = false
+            FeedChromeScrollState.shared.show()
+        }
+        .onChange(of: showsBoard) { _, _ in FeedChromeScrollState.shared.show() }
+        .onReceive(NotificationCenter.default.publisher(for: .modulaHomeShowBoard)) { _ in
+            showsBoard = true
         }
         // Back online: a feed that failed (or is showing the offline warm page) refreshes itself.
         .onReceive(NotificationCenter.default.publisher(for: .modulaConnectivityRestored)) { _ in
@@ -287,10 +349,15 @@ struct HomeView: View {
         // No .modulaSoftScrollEdge() here: the ScrollView above already applies it, and a
         // second application on the whole page re-anchors the bottom fade away from the
         // scroll view's bottom edge (the blur "jumping up" over content). One anchor only.
-        .navigationTitle("Modula")
+        .navigationTitle(showsBoard ? "Board" : "modula")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            homeToolbar
+            // On the Board its own toolbar (add widget, options,
+            // Done while editing) is the bar; Home's wordmark and
+            // search capsule would only crowd it out.
+            if !showsBoard {
+                homeToolbar
+            }
         }
         .task(id: feedID) {
             // Independent reads go out together: the feed list, the feed
@@ -319,6 +386,8 @@ struct HomeView: View {
             // list row): remember where the old feed was, restore the new
             // feed's offset if it was visited this session, else open at
             // the top. VoiceOver announces the new feed by title.
+            showsBoard = false
+            FeedChromeScrollState.shared.show()
             app.home.saveScrollOffset(scrollPosition.point?.y ?? 0, for: old)
             scrollPosition.scrollTo(point: CGPoint(x: 0, y: app.home.scrollOffset(for: new) ?? 0))
             if UIAccessibility.isVoiceOverRunning {
@@ -362,67 +431,216 @@ struct HomeView: View {
         .accessibilityValue(RouteSerializer.serialize(.home(feedID)))
     }
 
-    /// The pinned bar's content, extracted from `body` so the main view
-    /// expression stays type-checkable. The bar never moves: only this
-    /// content swaps. Newer posts and back-to-top take the slot first;
-    /// otherwise the switcher compacts into the feed pill on scroll — the
-    /// pill lives in the bar, directly under the top chrome, so it can
-    /// never drift down the screen.
-    @ViewBuilder
-    private var pinnedBarContent: some View {
-        let state = app.home.state(for: mode)
-        if !isServerFeed, state.newerAvailable {
-            newerPill(state.newer)
-                .transition(barContentTransition)
-        } else if showsBackToTop {
-            backToTopPill
-                .transition(barContentTransition)
-        } else if feedSwitcherCollapsed {
-            feedSwitcherPill
-                .transition(barContentTransition)
-        } else {
-            homeFeedSwitcher
-                .transition(barContentTransition)
+    /// Pick a tab segment in place: Board, or a real feed. The one
+    /// path the tabs and the top-bar picker share, so they can never
+    /// disagree; feed scroll offsets are saved/restored on feedID
+    /// change, so position stays sensible.
+    private func selectHomeSegment(_ segment: HomeFeedSegment) {
+        if segment.id == boardTab.id {
+            showsBoard = true
+            HapticEngine.shared.play(.navigation)
+            return
         }
+        showsBoard = false
+        guard segment.id != feedID else { return }
+        app.navigation.replaceContext(with: .home(segment.id))
+        HapticEngine.shared.play(.navigation)
+    }
+
+    /// The current feed name in the slim top bar, next to the logo,
+    /// once the tabs have scrolled away (Andrei, 2026-12-15 19:32),
+    /// and -- his 19:37 idea -- the header itself is the picker:
+    /// tapping the name liquid-expands the header in place
+    /// (`homeFeedPickerHeader`), the real feeds inside it, and
+    /// picking one melts it back. No native Menu, no sheet, no
+    /// floating dropdown, and nothing in a shader or filtered
+    /// layer: a plain SwiftUI button in the toolbar, a pure Path
+    /// background below it.
+    private var homeFeedPicker: some View {
+        Button {
+            feedPickerOpen.toggle()
+            HapticEngine.shared.play(.selection)
+        } label: {
+            HStack(spacing: 3) {
+                Text(showsBoard ? boardTab.title : currentSegment.title)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.bold))
+                    .rotationEffect(.degrees(feedPickerOpen && !reduceMotion ? 180 : 0))
+            }
+            .foregroundStyle(palette.primary)
+            .padding(.horizontal, 10)
+            .frame(minHeight: 36)
+            .background(palette.elevated, in: Capsule())
+            .overlay(Capsule().strokeBorder(palette.separator, lineWidth: 1))
+            .frame(maxWidth: 150, minHeight: ModulaLayout.minimumTouch)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: feedPickerOpen)
+        .accessibilityLabel("Feed, \(showsBoard ? boardTab.title : currentSegment.title)")
+        .accessibilityValue(feedPickerOpen ? "Expanded" : "Collapsed")
+        .accessibilityHint("Choose a feed")
+        .accessibilityIdentifier("home.feed.picker")
+    }
+
+    private var feedPickerEffectsOff: Bool {
+        ModulaEffectsIntensity.stored(effectsIntensityRaw) == .off
+    }
+
+    /// The liquid header expanded in place, attached to the slim top
+    /// bar with no gap: the bar's own surface grows down, its bottom
+    /// edge drooping at the centre while it travels and settling to
+    /// a shallow melt (the #817 Path, adapted; original modula
+    /// adaptation of the melting-header idea, no copied art). The
+    /// background is the shared theme-matched progressive blur
+    /// settling into the live surface, so Standard, Dim and OLED
+    /// each get their own tone and Reduce Transparency or Effects
+    /// Off goes opaque at identical geometry. Rows scroll inside
+    /// the header itself when the list is long; the feed behind is
+    /// scroll-disabled and covered by the close catcher, so it can
+    /// neither scroll nor take a tap while the picker is open.
+    /// Reduce Motion and Effects Off drop the deformation and the
+    /// travel: the same header, simply present or not.
+    private var homeFeedPickerHeader: some View {
+        GeometryReader { proxy in
+            let rows = tabSegments.count + 2 + (isServerFeed ? 0 : HomeFeedFilter.allCases.count)
+            let estimated = CGFloat(rows) * 50 + 88
+            let cap = proxy.size.height * (dynamicTypeSize.isAccessibilitySize ? 0.82 : 0.66)
+            let target = min(estimated, cap, 560)
+            let deform = !reduceMotion && !feedPickerEffectsOff
+            let shape = LiquidHeaderExpansionShape(
+                bulge: deform ? (feedPickerOpen ? 10 : 24) : 0,
+                cornerRadius: 28)
+            VStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(tabSegments) { segment in
+                            feedPickerRow(title: segment.title, symbol: segment.symbol,
+                                          selected: segment.id == (showsBoard ? boardTab.id : feedID)) {
+                                feedPickerOpen = false
+                                selectHomeSegment(segment)
+                            }
+                        }
+                        if !isServerFeed, !showsBoard {
+                            feedPickerSection("Filters")
+                            ForEach(HomeFeedFilter.allCases) { filter in
+                                feedPickerRow(title: filter.title, symbol: filter.symbol,
+                                              selected: feedFilter == filter) {
+                                    withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) { feedFilter = filter }
+                                    HapticEngine.shared.play(.selection)
+                                    feedPickerOpen = false
+                                }
+                            }
+                        }
+                        feedPickerSection("Home")
+                        feedPickerRow(title: "Customise Home", symbol: "slider.horizontal.3", selected: false) {
+                            feedPickerOpen = false
+                            editingHome = true
+                        }
+                        feedPickerRow(title: "Add or pin feeds", symbol: "plus", selected: false) {
+                            feedPickerOpen = false
+                            PresentationCoordinator.present(.homeFeeds, in: app.navigation)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                    .padding(.bottom, 22)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: feedPickerOpen ? target : 0)
+                .frame(maxWidth: .infinity)
+                .background {
+                    ZStack {
+                        ModulaEdgeBlur(edge: .top, base: .surface, extendsIntoSafeArea: false,
+                                       solid: 0.92,
+                                       reduceTransparency: feedPickerEffectsOff ? true : nil)
+                            .clipShape(shape)
+                        shape.stroke(palette.separator, lineWidth: 1)
+                    }
+                }
+                .opacity(feedPickerOpen ? 1 : 0)
+                .accessibilityHidden(!feedPickerOpen)
+                Color.black.opacity(feedPickerOpen ? 0.16 : 0)
+                    .contentShape(Rectangle())
+                    .onTapGesture { feedPickerOpen = false }
+                    .accessibilityLabel("Close feed picker")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { feedPickerOpen = false }
+                    .accessibilityHidden(!feedPickerOpen)
+            }
+            .animation(reduceMotion || feedPickerEffectsOff ? nil : .spring(duration: 0.42, bounce: 0.14),
+                       value: feedPickerOpen)
+        }
+        .allowsHitTesting(feedPickerOpen)
+    }
+
+    private func feedPickerSection(_ title: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(palette.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 4)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func feedPickerRow(title: String, symbol: String, selected: Bool,
+                               action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.body.weight(.semibold))
+                    .frame(width: 28)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.body.weight(selected ? .semibold : .regular))
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(palette.accent)
+                        .accessibilityHidden(true)
+                }
+            }
+            .foregroundStyle(palette.primary)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(selected ? palette.elevated : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     /// The scrollable page (sections in Edit Home order, Edit Home button,
-    /// filter chips for social feeds, then the feed slot), extracted from
+    /// then the feed slot), extracted from
     /// `body` so the main view expression stays type-checkable.
     private func homeScrollContent(_ state: HomeModeState, visibleSections: [HomeSection]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             // Vertical rhythm on the spacing scale: sections 12pt apart, a section's own
             // header and content 8pt apart (Gestalt proximity), matching the Home reference.
             LazyVStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                // Tabs + Filters/+ at the top, scrolling away normally.
+                homeFeedSwitcher
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { height in
+                        if height > 0, abs(height - homeTabsHeight) > 0.5 { homeTabsHeight = height }
+                    }
+                if !isServerFeed, state.newerAvailable {
+                    newerPill(state.newer)
+                        .frame(maxWidth: .infinity)
+                }
                 // Sections in the order (and visibility) chosen in Edit Home; the feed stays last.
                 ForEach(visibleSections) { section in
                     homeSection(section, state: state)
                 }
 
-                Button {
-                    editingHome = true
-                    HapticEngine.shared.play(.selection)
-                } label: {
-                    Label("Edit Home", systemImage: "slider.horizontal.3")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.leading, ModulaLayout.contentInset + leadingInteractionInset)
-                .accessibilityIdentifier("home.edit")
-
-                if MolibooSaysFlags.isEnabled {
-                    MolibooSaysCard()
-                        .padding(.leading, ModulaLayout.contentInset + leadingInteractionInset)
-                        .padding(.trailing, ModulaLayout.contentInset + trailingInteractionInset)
-                }
-
-                if !isServerFeed {
-                    feedFilterChips
-                        .padding(.bottom, ModulaSpacing.xxs)
-                }
 
                 feedContent(state)
             }
@@ -438,21 +656,20 @@ struct HomeView: View {
     /// so the main view expression stays type-checkable.
     @ToolbarContentBuilder
     private var homeToolbar: some ToolbarContent {
-        if storyTrayFolded, showsStoryTray, !foldedStoryGroups.isEmpty {
-            ToolbarItem(placement: .principal) {
-                foldedStoryTray
-            }
-        } else {
-            ToolbarItem(placement: .principal) {
-                Group {
-                    switch app.appearance.brandWordmark {
-                    case .modula:
-                        ModulaWordmark(height: ModulaLayout.homeWordmarkHeight)
-                    case .moliboos:
-                        MoliboosWordmark(height: ModulaLayout.homeWordmarkHeight)
-                    }
+        // The wordmark stays: scrolling no longer swaps it for a folded
+        // story tray (Andrei, 2026-12-15 -- logo, actions and the
+        // tabs slide away and back).
+        ToolbarItem(placement: .principal) {
+            // The one shell wordmark: Home and the sidebar draw the
+            // traced asset at exactly the same size (Andrei,
+            // 2026-12-15), Dynamic Type included.
+            HStack(spacing: 8) {
+                ModulaShellWordmark(brand: app.appearance.brandWordmark)
+                    .accessibilityAddTraits(.isHeader)
+                if homeTabsAway {
+                    homeFeedPicker
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92, anchor: .leading)))
                 }
-                .accessibilityAddTraits(.isHeader)
             }
         }
         // Search + Activity + Messages share one glass capsule (Create moved to the
@@ -823,79 +1040,124 @@ struct HomeView: View {
         .accessibilityIdentifier(identifier)
     }
 
-    /// Which feed, pinned under the Home header (same pinned-bar pattern as
-    /// Drafts/Activity). The binding reads the current feed id, so the
-    /// control also follows the edge-loop swipe and the Feeds sheet; tapping
-    /// a segment selects that feed in place (`.home(feedID)`), like the
-    /// Feeds sheet does. Segments come from the pinned feeds, never
-    /// hardcoded here.
+    /// Which feed, under the Home header: plain text tabs on
+    /// the canvas (Andrei, 2026-12-15 -- not segmented controls), with
+    /// the feed filter and the Feeds sheet beside them. The binding
+    /// reads the current feed id, so the tabs also follow the
+    /// edge-loop swipe and the Feeds sheet; tapping a tab selects
+    /// that feed in place (`.home(feedID)`), like the Feeds sheet
+    /// does. Tabs come from the pinned feeds, in pin order, never
+    /// hardcoded here, and scroll in their own frame so Filters and
+    /// + stay reachable on a narrow phone and at large text sizes.
     private var homeFeedSwitcher: some View {
-        ModulaSegmentedControl(
-            "Feeds",
-            selection: Binding(
-                get: { currentSegment },
-                set: { segment in
-                    guard segment.id != feedID else { return }
-                    app.navigation.replaceContext(with: .home(segment.id))
-                    HapticEngine.shared.play(.navigation)
+      ScrollViewReader { tabProxy in
+        HStack(alignment: .center, spacing: 6) {
+            ModulaSegmentedControl(
+                "Home tabs",
+                selection: Binding(
+                    get: { showsBoard ? boardTab : currentSegment },
+                    set: { selectHomeSegment($0) }
+                ),
+                options: tabSegments,
+                identifier: { "home.feed.\($0.id)" }
+            ) { $0.title }
+            .textTabs()
+            .frame(maxWidth: .infinity)
+            // The filter only filters the social timelines (a server
+            // feed's items never passed through it), so its button is
+            // only here where it does something.
+            if showsBoard || isServerFeed {
+                // Customise, up top: Home sections
+                // here, widgets from the Board's own add button and
+                // options in the navigation bar above.
+                Button {
+                    editingHome = true
+                    HapticEngine.shared.play(.selection)
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(palette.primary)
+                        .frame(width: 38, height: 38)
+                        .background(palette.elevated, in: Circle())
+                        .overlay(Circle().strokeBorder(palette.separator, lineWidth: 1))
+                        .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                        .contentShape(Rectangle())
                 }
-            ),
-            options: switcherSegments,
-            symbol: { $0.symbol },
-            identifier: { "home.feed.\($0.id)" }
-        ) { $0.title }
-        .padding(.leading, ModulaLayout.contentInset + leadingInteractionInset)
-        .padding(.trailing, ModulaLayout.contentInset + trailingInteractionInset)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity)
-        .accessibilityIdentifier("home.feed.switcher")
-    }
-
-    /// Compact feed pill while the switcher is collapsed on scroll: names the
-    /// current feed, taps open the Feeds sheet, swipes switch feeds (same 44pt
-    /// threshold as the accessory edge-loop swipe). The swipe looks in
-    /// `switcherSegments`, not `segments`, so a transient feed (a deep-linked
-    /// feed that is not a segment yet) can swipe to its neighbours instead
-    /// of being a no-op. Scrolling back to the top brings the full switcher
-    /// back. The pill lives in the pinned bar, not in an overlay — it cannot
-    /// drift down the screen.
-    private var feedSwitcherPill: some View {
-        let segment = currentSegment
-        return ModulaFloatingPill(title: segment.title, symbol: segment.symbol, identifier: "home.feed.pill") {
-            PresentationCoordinator.present(.homeFeeds, in: app.navigation)
-            HapticEngine.shared.play(.navigation)
-        }
-        .simultaneousGesture(DragGesture(minimumDistance: 14).onEnded { value in
-            guard abs(value.translation.width) > abs(value.translation.height) * 1.4,
-                  abs(value.translation.width) > 44,
-                  let next = segment.neighbour(value.translation.width < 0 ? 1 : -1, in: switcherSegments) else { return }
-            guard next.id != feedID else { return }
-            app.navigation.replaceContext(with: .home(next.id))
-            HapticEngine.shared.play(.navigation)
-        })
-        .accessibilityLabel("Current feed: \(segment.title)")
-        .accessibilityHint("Tap for all feeds, swipe left or right to change feed")
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: if let next = segment.neighbour(1, in: switcherSegments) { app.navigation.replaceContext(with: .home(next.id)) }
-            case .decrement: if let next = segment.neighbour(-1, in: switcherSegments) { app.navigation.replaceContext(with: .home(next.id)) }
-            @unknown default: break
+                .buttonStyle(.plain)
+                .accessibilityLabel("Customise Home")
+                .accessibilityHint("Choose and order your Home sections")
+                .accessibilityIdentifier("home.board.customise")
+            } else if !isServerFeed {
+                feedFilterMenu
+            }
+            if !showsBoard {
+              Button {
+                PresentationCoordinator.present(.homeFeeds, in: app.navigation)
+                HapticEngine.shared.play(.navigation)
+            } label: {
+                Image(systemName: "plus")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(palette.primary)
+                    .frame(width: 38, height: 38)
+                    .background(palette.elevated, in: Circle())
+                    .overlay(Circle().strokeBorder(palette.separator, lineWidth: 1))
+                    .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Add or pin feeds")
+            .accessibilityHint("Opens your feeds, where feeds can be pinned to these tabs")
+              .accessibilityIdentifier("home.feed.add")
             }
         }
+        .padding(.leading, ModulaLayout.contentInset + leadingInteractionInset - 12)
+        .padding(.trailing, trailingInteractionInset + 4)
+        .frame(maxWidth: .infinity)
+        // No opaque slab and no hairline: the top bar's shared
+        // ModulaEdgeBlur is the background, settling into the active
+        // theme canvas (Standard / Dim / OLED alike) and fading out
+        // below the tabs, so content scrolls under with no hard edge.
+        .accessibilityIdentifier("home.feed.switcher")
+        .onChange(of: feedFilter) { _, _ in
+            // A filter change brings the selected tab back into view.
+            // Selection itself already does (the control's own
+            // onChange); a finger scrolling the tabs is never fought.
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) {
+                tabProxy.scrollTo(showsBoard ? boardTab : currentSegment, anchor: .center)
+            }
+        }
+      }
     }
 
-    /// Reference filter chips; each filters the loaded feed by real post fields.
-    private var feedFilterChips: some View {
-        // Shared segmented control; long-press the row to make the current filter Home's default.
-        ModulaSegmentedControl("Feed filter", selection: Binding(get: { feedFilter }, set: { filter in
-            withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) { feedFilter = filter }
-        }), options: HomeFeedFilter.allCases, symbol: { $0.symbol }, identifier: { "home.filter.\($0.rawValue)" }) { $0.title }
-            // Full-bleed rail: when the chips scroll they run to the screen edges with an inset,
-            // instead of being clipped at the right padding.
-            .scrollInset(ModulaLayout.contentInset + leadingInteractionInset)
-            .contextMenu {
+    /// The feed filter, up top beside the tabs (Andrei, 2026-12-15:
+    /// the lower filter bar lives up here as one button with a
+    /// dropdown). Every case filters the loaded feed by real post
+    /// fields, exactly as the bar did; the state is the same one
+    /// `feedFilter` for Home's social timelines, seeded from the
+    /// same saved default, and the bar's long-press actions (the
+    /// loaded count, make this the default, reset) live in the menu
+    /// so nothing the bar could do is lost. An active filter is
+    /// never hidden: the button names it and carries an accent dot,
+    /// and the collapsed feed pill names it too.
+    private var feedFilterMenu: some View {
+        Menu {
+            Picker("Feed filter", selection: Binding(get: { feedFilter }, set: { filter in
+                withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) { feedFilter = filter }
+                HapticEngine.shared.play(.selection)
+            })) {
+                ForEach(HomeFeedFilter.allCases) { filter in
+                    Label(filter.title, systemImage: filter.symbol).tag(filter)
+                }
+            }
+            .pickerStyle(.inline)
+            Section {
                 let count = app.home.visiblePosts(for: mode).filter(feedFilter.matches).count
                 Text("\(count) loaded \(count == 1 ? "post" : "posts")")
+                if feedFilter != .all {
+                    Button("Clear filter", systemImage: "xmark.circle") {
+                        withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) { feedFilter = .all }
+                    }
+                }
                 if defaultFeedFilterRaw == feedFilter.rawValue {
                     Button("Default filter", systemImage: "checkmark") {}
                         .disabled(true)
@@ -912,8 +1174,47 @@ struct HomeView: View {
                     }
                 }
             }
-            .accessibilityHint("Long-press to make the selected filter the default")
-
+            Section {
+                // The Edit Home row that wasted a line under the composer
+                // is gone; customising lives here (and as the visible
+                // sliders button on the Board and server feeds).
+                Button("Customise Home", systemImage: "slider.horizontal.3") {
+                    editingHome = true
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "line.3.horizontal.decrease")
+                    .font(.body.weight(.semibold))
+                // The active filter by name, while there is room for a
+                // name: at accessibility sizes the dot and the
+                // accessibility value carry it and the tabs keep the
+                // width they need.
+                if feedFilter != .all, !dynamicTypeSize.isAccessibilitySize {
+                    Text(feedFilter.title)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                }
+            }
+            .foregroundStyle(feedFilter == .all ? palette.primary : palette.accent)
+            .padding(.horizontal, 10)
+            .frame(minWidth: 38, minHeight: 38)
+            .background(palette.elevated, in: Capsule())
+            .overlay(Capsule().strokeBorder(palette.separator, lineWidth: 1))
+            .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
+            .overlay(alignment: .topTrailing) {
+                if feedFilter != .all {
+                    Circle().fill(palette.accent).frame(width: 7, height: 7)
+                        .padding(.top, 7).padding(.trailing, 5)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Filters")
+        .accessibilityValue(feedFilter.title)
+        .accessibilityHint("Choose which posts this feed shows")
+        .accessibilityIdentifier("home.filter.menu")
     }
 
     private var modeCaption: some View {
@@ -933,23 +1234,6 @@ struct HomeView: View {
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityIdentifier("home.offline")
-    }
-
-    /// Round 22: the shared `ModulaFloatingPill`; long-press still also refreshes.
-    private var backToTopPill: some View {
-        ModulaFloatingPill(title: "Back to top", symbol: "arrow.up", identifier: "home.backToTop") {
-            ModulaTabReselect.post(.home)
-        }
-        .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
-            ModulaTabReselect.post(.home)
-            HapticEngine.shared.play(.lightImpact)
-            Task { await refreshCurrentFeed() }
-        })
-        .accessibilityHint("Long-press to also refresh")
-        .accessibilityAction(named: "Back to top and refresh") {
-            ModulaTabReselect.post(.home)
-            Task { await refreshCurrentFeed() }
-        }
     }
 
     /// New: the pill says how many posts arrived and shows up to three of their authors.
@@ -1144,6 +1428,7 @@ struct HomeView: View {
                     // Swipe left = share, right = save. Nested PDF/media carousels keep paging.
                     .modifier(PostSwipeActions(
                         enabled: resolved.media.count <= 1,
+                        warpTreatment: PostSwipeWarpPolicy.treatment(for: resolved),
                         saved: resolved.saved,
                         accent: app.appearance.liveAccent,
                         onSave: {
@@ -1176,7 +1461,7 @@ struct HomeView: View {
                         }
                     }
                 }
-                if mode != .forYou, state.loadState == .loaded, visiblePosts.count < 3 {
+                if mode != .forYou, state.loadState == .loaded, feedFilter == .all, !visiblePosts.isEmpty, visiblePosts.count < 3 {
                     HomeCatchUpSection(
                         excluding: Set(visiblePosts.map(\.id)),
                         onOpen: { openPost($0) }
@@ -1312,36 +1597,16 @@ struct HomeView: View {
     }
 
     private var skeleton: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            ForEach(0..<3, id: \.self) { index in
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 10) {
-                        Circle().fill(Color.primary.opacity(0.08)).frame(width: 38, height: 38)
-                        VStack(alignment: .leading, spacing: 6) {
-                            Capsule().fill(Color.primary.opacity(0.10)).frame(width: 128, height: 12)
-                            Capsule().fill(Color.primary.opacity(0.06)).frame(width: 72, height: 10)
-                        }
-                        Spacer()
-                        Circle().fill(Color.primary.opacity(0.06)).frame(width: 28, height: 28)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.top, 12)
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .fill(Color.primary.opacity(index == 1 ? 0.07 : 0.05))
-                        .frame(height: index == 1 ? 280 : 220)
-                        .overlay(alignment: .bottomTrailing) {
-                            Capsule().fill(Color.primary.opacity(0.06)).frame(width: 44, height: 140)
-                                .padding(12)
-                        }
-                    Capsule().fill(Color.primary.opacity(0.06)).frame(height: 40)
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, 8)
-                }
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false)
+        // The shared post-shaped row, not three 220-280 pt grey slabs
+        // with a fake action rail: a relaunch reads as posts loading,
+        // at the height text posts actually take.
+        VStack(alignment: .leading, spacing: 20) {
+            ForEach(0..<3, id: \.self) { _ in
+                ModulaSkeletonRow(showsMedia: false)
             }
         }
         .padding(.top, 8)
-        .redacted(reason: .placeholder)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("Loading posts")
     }
 
@@ -1369,123 +1634,6 @@ struct HomeView: View {
         let stack = Array((unseen.isEmpty ? real : unseen).prefix(3))
         let pills = Array(stack.prefix(2))
         return FoldedStorySelection(stack: stack, pills: pills, remainder: real.count - pills.count)
-    }
-
-    private var foldedStoryGroups: [StoryGroup] {
-        Self.foldedStorySelection(from: app.stories.trayGroups).stack
-    }
-
-    /// Find 32: the folded tray is anonymous circles until asked. One
-    /// tap opens it into the same people, named — each pill opens that
-    /// person's story, not whichever happened to be first. Order never
-    /// changes between the two states, so VoiceOver walks the same row;
-    /// names are the real first name, truncated at the tail rather than
-    /// shrunk, with the full name in the accessibility label.
-    @ViewBuilder
-    private var foldedStoryTray: some View {
-        let selection = Self.foldedStorySelection(from: app.stories.trayGroups)
-        let groups = selection.stack
-        let unseenCount = app.stories.trayGroups.filter { !$0.isComposerPlaceholder && $0.ring == .unseen }.count
-        if foldedStoriesExpanded {
-            HStack(spacing: 4) {
-                // Two named pills fit a toolbar beside the header capsule;
-                // a third would only truncate every name to a letter. The
-                // rest are one honest "+n" into Stories.
-                ForEach(selection.pills) { group in
-                    Button {
-                        Task { await openStory(group) }
-                    } label: {
-                        HStack(spacing: 5) {
-                            ModulaAvatar(initials: group.author.initials, url: group.author.avatarURL, size: 24)
-                                .padding(1.5)
-                                .background(
-                                    Circle().strokeBorder(
-                                        group.ring == .unseen ? app.appearance.liveAccent : Color.secondary.opacity(0.4),
-                                        lineWidth: 1.5
-                                    )
-                                )
-                            Text(Self.storyFirstName(group.author.displayName))
-                                .font(.caption.weight(.semibold))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .frame(maxWidth: 56, alignment: .leading)
-                        }
-                        .padding(.horizontal, 6)
-                        .frame(minHeight: ModulaLayout.minimumTouch)
-                        .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .modulaGlass(in: Capsule(), interactive: true)
-                    .accessibilityLabel("\(group.author.displayName), \(group.ring == .unseen ? "unseen story" : "story")")
-                    .accessibilityIdentifier("home.stories.folded.\(group.id)")
-                }
-                if selection.remainder > 0 {
-                    Button {
-                        app.navigation.open(.stories(.root))
-                        HapticEngine.shared.play(.navigation)
-                    } label: {
-                        Text("+\(selection.remainder)")
-                            .font(.caption.weight(.bold))
-                            .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("All stories")
-                    .accessibilityIdentifier("home.stories.folded.all")
-                }
-                Button {
-                    withAnimation(ModulaMotion.animation(.railCollapse, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
-                        foldedStoriesExpanded = false
-                    }
-                    HapticEngine.shared.play(.selection)
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.caption.weight(.bold))
-                        .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Collapse stories")
-                .accessibilityIdentifier("home.stories.folded.collapse")
-            }
-            .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92, anchor: .leading)))
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("home.stories.folded.expanded")
-        } else {
-            Button {
-                // An interruptible spring (find 43): tapping again mid-flight
-                // retargets it instead of restarting a fixed-duration ease.
-                withAnimation(ModulaMotion.animation(.railExpand, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
-                    foldedStoriesExpanded = true
-                }
-                HapticEngine.shared.play(.selection)
-            } label: {
-                HStack(spacing: ModulaSpacing.xs) {
-                    ModulaWordmark(height: 22)
-                    HStack(spacing: -8) {
-                        ForEach(groups) { group in
-                            ModulaAvatar(initials: group.author.initials, url: group.author.avatarURL, size: 24)
-                                .padding(1.5)
-                                .background(
-                                    Circle().strokeBorder(
-                                        group.ring == .unseen ? app.appearance.liveAccent : Color.secondary.opacity(0.4),
-                                        lineWidth: 1.5
-                                    )
-                                )
-                        }
-                    }
-                }
-                .frame(minHeight: ModulaLayout.minimumTouch)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .transition(reduceMotion ? .opacity : .scale(scale: 0.8, anchor: .top).combined(with: .opacity))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(unseenCount > 0 ? String(localized: "Stories, \(unseenCount) new") : String(localized: "Stories"))
-            .accessibilityHint("Shows whose stories these are")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier("home.stories.folded")
-        }
     }
 
     /// First name for a story pill; the whole name when it is one word,
@@ -1715,18 +1863,44 @@ extension HomeView {
 ///   time, not per-frame body re-runs.
 struct PostSwipeActions: ViewModifier {
     var enabled: Bool
+    /// What this card may do while it slides. The default is the safe
+    /// one: a caller that has not audited its card never rasterises it.
+    var warpTreatment: PostSwipeWarpPolicy.Treatment = .slideOnly
     var saved: Bool
     var accent: Color
     var onSave: () -> Void
     var onShare: () -> Void
     @AppStorage("gestures.postSwipeActions") private var allowed = true
+    @AppStorage(ModulaEffectsIntensity.storageKey) private var intensityRaw = ModulaEffectsIntensity.fallback.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var offset: CGFloat = 0
+    /// The finger's height relative to the card's centre, so the
+    /// liquid metal bends where the finger actually is.
+    @State private var touchYFromCenter: CGFloat = 0
+    /// The card's real place in the UIKit hierarchy. The swipe
+    /// recognizer's own view may not be in it at all, which is
+    /// why #805's scroll lock was handed an empty list -- see
+    /// `PostSwipeScrollDiscovery`.
+    @State private var anchorBox = PostSwipeAnchorBox()
     @State private var armed = false
     @State private var reactionPickerPresented = false
     /// True once this pan has posted the swipe-takeover close signal; reset on
     /// every terminal path so the next pan can post again.
     @State private var takeoverNotified = false
+    /// Rest, finger, or spring home. The liquid-metal shader is mounted
+    /// only in the last two, and only on a card the policy cleared:
+    /// at rest there is no `visualEffect` in the tree at all, so the
+    /// native Menu is never asked to draw into a filtered layer.
+    @State private var warpPhase: PostSwipeWarpPolicy.Phase = .rest
+    /// Which settle is current, so a spring a new finger interrupted
+    /// cannot unmount the new finger's warp when its completion lands.
+    @State private var settleGeneration = 0
+    /// Everything durable the card below can be asked to remember,
+    /// owned here because this modifier's identity never flips and
+    /// the card's does, twice per swipe (see `PostCardSwipeState`).
+    /// One box per row, for the row's whole life: the same lifetime
+    /// the card's own `@State` had before the warp existed.
+    @State private var cardState = PostCardSwipeState()
     private var threshold: CGFloat { PostGestureThresholds.swipeCommitDistance }
     /// The recognizer stays live while a reaction picker is up: disabling
     /// it then meant the takeover close below could never fire, so a
@@ -1745,16 +1919,110 @@ struct PostSwipeActions: ViewModifier {
     }
 
     func body(content: Content) -> some View {
+        // One rendered offset for the slide and the warp, so the
+        // metal can never bend on a card that is standing still
+        // (Reduce Motion, or a reaction picker up).
+        let renderedOffset = (reduceMotion || reactionPickerPresented) ? 0 : offset
+        // The one effects budget: Settings, Effects, Off removes
+        // the warp, Low Power pauses it, Reduce Motion (system or
+        // Modula's extra reduction) never starts it.
+        let reduced = ModulaEffectGate.reduceMotion(reduceMotion)
+        let warpAllowed = ModulaEffectsBudget.resolve(
+            intensity: .stored(intensityRaw), reduceMotion: reduced,
+            lowPower: ModulaPowerMonitor.shared.lowPower).animated
+        let warpMounted = PostSwipeWarpPolicy.isWarpMounted(
+            phase: warpPhase, treatment: warpTreatment,
+            effectsAllowed: warpAllowed, pickerPresented: reactionPickerPresented)
+        let swipeProgress = PostSwipeLiquidMetalMetrics.progress(
+            offset: renderedOffset, threshold: threshold)
         Group {
             if enabled && allowed {
-                content
-                    .offset(x: (reduceMotion || reactionPickerPresented) ? 0 : offset)
+                // Structurally absent at rest, on purpose. #805 kept
+                // the `visualEffect` mounted with the shader disabled
+                // (`isEnabled: abs(progress) > 0.001`) and Andrei's
+                // phone still drew Apple's yellow cannot-draw
+                // placeholder where the UIKit-backed Menu lives, on
+                // every swipe-enabled post (2026-12-15 screenshots:
+                // text, audio, document and PDF at rest; the two-media
+                // post swipe never touches kept its normal ellipsis).
+                // A disabled layer effect is therefore not a resting
+                // state this card may use, and SwiftUI offers no
+                // identity-preserving alternative: `visualEffect`
+                // returns one concrete effect type, so an identity
+                // effect at rest and a layer effect under the finger
+                // cannot be two answers from one closure, and
+                // `isEnabled` is the toggle the phone disproved.
+                // The branch is inside this modifier, over its
+                // content placeholder, and it flips once when a
+                // horizontal finger wins and once when the spring
+                // lands -- never per frame. Its two arms are distinct
+                // structural identities, so the card is rebuilt on
+                // each flip (review 6354604566): that is why nothing
+                // durable lives in the card. Expanded text, the
+                // translation block and its record, the spoiler, the
+                // community-note rating and the photo retry are in
+                // `cardState` above the branch and reach both arms
+                // through the environment, so an expanded or
+                // translated post keeps its height mid-finger; the
+                // cards a remount could still hurt (video, PDF,
+                // audio, polls, link cards) are the ones the policy
+                // keeps out of the warp branch altogether. What a
+                // rebuild can still drop is transient by
+                // construction, and `PostCardSwipeState` names it.
+                Group {
+                    if warpMounted {
+                        content
+                            // Inside the filtered layer the Menu becomes
+                            // its own label, drawn by SwiftUI: same
+                            // ellipsis, same 44 pt frame, nothing
+                            // UIKit-backed left to placeholder.
+                            .environment(\.modulaPostSwipeRasterising, true)
+                            // The card only, before it slides: the Save /
+                            // Share cues live in the background below and
+                            // stay crisp while the post bends.
+                            .modifier(PostSwipeLiquidMetal(
+                                progress: swipeProgress,
+                                touchYFromCenter: touchYFromCenter,
+                                saveTint: .orange, shareTint: accent))
+                    } else {
+                        content
+                    }
+                }
+                    .background {
+                        PostSwipeAnchor(box: anchorBox)
+                            .frame(width: 0, height: 0)
+                            .accessibilityHidden(true)
+                    }
+                    // On the card, before it travels. `offset` is
+                    // render-only and moves no layout, so an overlay
+                    // applied after it stayed on the resting slot
+                    // while the card slid out from under it -- the
+                    // colour gathered across the slot and the cue
+                    // area, not on the edge of the travelling video,
+                    // PDF or audio card (review 6354604566). The
+                    // Reduce Motion tint lives in the same overlay
+                    // and travels with it, such as it is: that card
+                    // is not offset at all. The Save / Share cues
+                    // stay in the background after the offset, on
+                    // the slot the card is leaving.
                     .overlay {
                         if reduceMotion, !reactionPickerPresented, abs(offset) > 8 {
                             (offset > 0 ? Color.orange : accent).opacity(0.16 * min(abs(offset) / threshold, 1))
                                 .allowsHitTesting(false)
+                        } else if !warpMounted, warpPhase != .rest, warpAllowed,
+                                  !reactionPickerPresented {
+                            // A card that may not be rasterised still
+                            // answers the finger: it slides whole, with
+                            // the action's colour gathering on its
+                            // leading edge. An overlay, never a filter,
+                            // so a playing video or a PDF page is drawn
+                            // by its own view throughout.
+                            PostSwipeEdgeSheen(progress: swipeProgress,
+                                               saveTint: .orange, shareTint: accent)
+                                .allowsHitTesting(false)
                         }
                     }
+                    .offset(x: renderedOffset)
                     .background {
                         HStack {
                             if !reactionPickerPresented, offset > 0 {
@@ -1768,22 +2036,47 @@ struct PostSwipeActions: ViewModifier {
                         .padding(.horizontal, 22)
                         .allowsHitTesting(false)
                     }
-                    // Keep the recognizer installed; flip `isEnabled` so an in-flight pan cancels
-                    // the moment the reaction picker preference becomes true.
-                    .gesture(PostSwipePan(isEnabled: swipeArmed, onChange: changed, onEnd: ended))
+                    // Installed only in this branch, so `isEnabled`
+                    // never flips false on a live recognizer: if this
+                    // branch or the card goes away mid-swipe, the
+                    // anchor's dismantle and the coordinator's deinit
+                    // hand the feed back (see `PostSwipePan`).
+                    .gesture(PostSwipePan(isEnabled: swipeArmed, anchorBox: anchorBox, onChange: changed, onEnd: ended))
             } else {
                 content
             }
         }
+        // Outside every conditional in this modifier, so the warp
+        // branch, the plain branch and swipe switched off all hand
+        // the card the one box.
+        .environment(\.modulaPostCardSwipeState, cardState)
         .onPreferenceChange(PostReactionPickerPresentedKey.self) { presented in
             reactionPickerPresented = presented
             if presented {
                 armed = false
                 offset = 0
+                restWarp()
             } else {
                 takeoverNotified = false
             }
         }
+        .onChange(of: enabled && allowed) { _, armedNow in
+            // Swipe switched off, or the card gained a second medium,
+            // mid-finger or mid-spring: the plain card is the whole
+            // story, with no warp state left to resume later.
+            if !armedNow {
+                armed = false
+                offset = 0
+                restWarp()
+            }
+        }
+    }
+
+    /// Back to rest at once, invalidating any settle completion still
+    /// on its way.
+    private func restWarp() {
+        settleGeneration += 1
+        warpPhase = .rest
     }
 
     private func cue(_ symbol: String, _ title: String, _ tint: Color, _ reveal: CGFloat) -> some View {
@@ -1802,7 +2095,7 @@ struct PostSwipeActions: ViewModifier {
         .accessibilityHidden(true)
     }
 
-    private func changed(_ translation: CGPoint) {
+    private func changed(_ translation: CGPoint, touchYFromCenter touchY: CGFloat) {
         // Picker is up and the finger is moving horizontally: the swipe pan owns
         // the touch now. Close the picker deterministically (H-S1) instead of
         // letting the pan die and the feed stay scroll-locked. Never moves the
@@ -1813,6 +2106,15 @@ struct PostSwipeActions: ViewModifier {
             }
             return
         }
+        // Only a finger the recognizer already decided was horizontal
+        // reaches here, so this is the first moment a warp may mount.
+        // A finger that catches the card mid-spring takes the phase
+        // back and invalidates that spring's completion.
+        if warpPhase != .dragging {
+            settleGeneration += 1
+            warpPhase = .dragging
+        }
+        if touchY != touchYFromCenter { touchYFromCenter = touchY }
         let dx = translation.x
         offset = abs(dx) > threshold ? (dx > 0 ? 1 : -1) * (threshold + (abs(dx) - threshold) * 0.3) : dx
         let now = abs(dx) > threshold
@@ -1831,6 +2133,7 @@ struct PostSwipeActions: ViewModifier {
             postSwipeTakeover()
             armed = false
             offset = 0
+            restWarp()
             takeoverNotified = false
             return
         }
@@ -1850,7 +2153,27 @@ struct PostSwipeActions: ViewModifier {
         // interpolating spring so it can carry that velocity; the units
         // conversion is the panel maths' (whole remaining distances per
         // second, clamped), not a second copy of it.
-        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : Self.settleSpring(offset: offset, velocity: velocity.x)) { offset = 0 }
+        // The warp (or the sheen) stays mounted through the settle:
+        // `offset` is set to zero in this one animated change, so a
+        // phase read from the state would unmount it on the first
+        // settle frame and the metal would snap flat while the card
+        // was still travelling. The Animatable progress unbends with
+        // the card, and the completion -- generation-checked, so a
+        // new finger or a picker in between wins -- is what returns
+        // the card to rest, live Menu and all, once the spring has
+        // logically completed and only its long tail is left. A cancelled pan
+        // arrives here as zero translation and settles the same way.
+        warpPhase = .settling
+        settleGeneration += 1
+        let generation = settleGeneration
+        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : Self.settleSpring(offset: offset, velocity: velocity.x),
+                      completionCriteria: .logicallyComplete) {
+            offset = 0
+        } completion: {
+            if settleGeneration == generation, warpPhase == .settling {
+                warpPhase = .rest
+            }
+        }
     }
 
     /// Response 0.38 / damping 0.72 as stiffness and damping, with the
@@ -1859,6 +2182,271 @@ struct PostSwipeActions: ViewModifier {
         .interpolatingSpring(stiffness: 273.44, damping: 23.81,
                              initialVelocity: Double(FullBodyPanelMath.relativeSpringVelocity(
                                 progressVelocity: velocity, progress: offset, target: 0)))
+    }
+}
+
+/// A weak handle on the card's anchor view, shared between the
+/// anchor and the swipe recognizer. A reference box, not rendered
+/// state: nothing draws differently when the view arrives.
+@MainActor
+final class PostSwipeAnchorBox {
+    weak var view: UIView?
+    /// The one scroll lock for this card, shared so the anchor
+    /// can unlock it on dismantle -- the teardown hook
+    /// `UIGestureRecognizerRepresentable` does not offer.
+    let scrollLock = PostSwipeScrollLock()
+
+    /// The card's state going away is a teardown too, wherever
+    /// the last reference is released: `unlockFromTeardown`
+    /// hops to the main actor if it has to, generation-checked.
+    deinit { scrollLock.unlockFromTeardown() }
+}
+
+/// Zero-size, non-interactive, and really inside the card -- the
+/// `ScrollTopHook` pattern. This is the view scroll discovery
+/// starts from, because it is a true descendant of the feed that
+/// scrolls the card; a `UIGestureRecognizerRepresentable`'s view
+/// is promised no such thing.
+private struct PostSwipeAnchor: UIViewRepresentable {
+    var box: PostSwipeAnchorBox
+
+    func makeCoordinator() -> Coordinator { Coordinator(box: box) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        box.view = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) { box.view = view }
+
+    /// The deterministic teardown for a swipe that never gets a
+    /// terminal finger: this anchor lives in the same branch of
+    /// the same card as the recognizer, so the card being
+    /// removed or swipe being switched off mid-swipe dismantles
+    /// it, and the feed is handed back here, on the main actor.
+    /// `unlock()` is idempotent, so a cancelled finger or a
+    /// deinitializer arriving as well changes nothing.
+    static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
+        coordinator.box.scrollLock.unlock()
+        if coordinator.box.view === view { coordinator.box.view = nil }
+    }
+
+    @MainActor
+    final class Coordinator {
+        let box: PostSwipeAnchorBox
+        init(box: PostSwipeAnchorBox) { self.box = box }
+    }
+}
+
+/// Whether a post card may be rasterised by the liquid-metal layer
+/// effect, and when that effect may exist at all.
+///
+/// Apple is explicit that a view backed by UIKit may not render into
+/// a filtered layer and shows a placeholder instead, and Andrei's
+/// phone proved the resting half of it on 2026-12-15: #805 mounted
+/// the `visualEffect` on every swipe-enabled card with the shader
+/// disabled at zero progress, and the native Menu still drew as a
+/// yellow square with a red prohibition sign at rest, while the
+/// two-media post swipe never touches kept its normal ellipsis. So
+/// the effect is absent at rest -- not disabled, absent -- and while
+/// a finger or its spring is live it covers only a card audited to
+/// be SwiftUI all the way down, with the Menu swapped for its own
+/// SwiftUI label (see `modulaPostSwipeRasterising`).
+///
+/// The audit, from the frameless feed card every swipe call site
+/// renders (`ImmersivePostCard`):
+///
+/// - Safe: byline, badges and affiliation, text and its translation
+///   control, a ready single photo (`PostMediaAspectImage`, a
+///   SwiftUI image or its shimmer), a quote and a shown community
+///   note, and the action row. The context menu is an interaction,
+///   not a drawn view, and the tap tracker and swipe anchor are
+///   recognizers and a zero-size background outside the filter.
+///   Safe to draw is not the whole audit, because mounting the
+///   effect remounts the card: every durable choice on these cards
+///   -- expanded text, the translation block and its finished
+///   record, a revealed spoiler, a community-note rating, a photo
+///   retry -- is hoisted into `PostCardSwipeState` above the
+///   conditional, and what remains inside is transient or re-read
+///   from geometry and the image cache on return.
+/// - Never rasterised: video (`ModulaPlayerLayerView`, an
+///   `AVPlayerLayer` representable, with a Menu and Pickers over
+///   it), PDF (a horizontal scroll of rendered pages with a
+///   `ProgressView` while the file lands), audio and documents
+///   (players and download states, `ProgressView` included),
+///   structured links and modules (the canonical renderer, whose
+///   metadata chips are a horizontal scroll), a free-text web-link
+///   card, articles and polls (live local state a remount could
+///   drop), media still processing (a `ProgressView` stage), and
+///   any set of more than one medium. Those cards slide whole with
+///   an edge sheen instead -- stated plainly, they do not bend.
+enum PostSwipeWarpPolicy {
+    enum Treatment: Equatable, Sendable {
+        /// Text, or one ready photo: the metal may bend it.
+        case liquidMetal
+        /// Everything else: slide and sheen, no filtered layer.
+        case slideOnly
+    }
+
+    enum Phase: Equatable, Sendable {
+        case rest
+        case dragging
+        case settling
+    }
+
+    /// The card's content, as plain facts so the rule is testable
+    /// without a post, a finger or a GPU.
+    struct Content: Equatable, Sendable {
+        var mediaKinds: [AttachmentKind] = []
+        /// The one medium is ready to draw, not still processing.
+        var singleMediaReady = true
+        var hasStructuredLink = false
+        var hasWebLinkCard = false
+        var hasModule = false
+        var hasArticle = false
+        var hasPoll = false
+    }
+
+    static func treatment(_ content: Content) -> Treatment {
+        guard !content.hasStructuredLink, !content.hasWebLinkCard,
+              !content.hasModule, !content.hasArticle, !content.hasPoll
+        else { return .slideOnly }
+        switch content.mediaKinds {
+        case []:
+            return .liquidMetal
+        case [.image]:
+            return content.singleMediaReady ? .liquidMetal : .slideOnly
+        default:
+            return .slideOnly
+        }
+    }
+
+    /// The same rule from a real post, through the one attachment
+    /// mapping the card itself renders, so a kind can never be read
+    /// two ways. A quote or a shown community note changes nothing:
+    /// both are SwiftUI text and images.
+    static func treatment(for post: SocialPost) -> Treatment {
+        let attachments = post.media.map(ModulaPostMapper.attachment)
+        return treatment(Content(
+            mediaKinds: attachments.map(\.kind),
+            singleMediaReady: attachments.first?.resolvedRemoteState == .ready,
+            hasStructuredLink: post.link != nil,
+            // The rich card PostBody draws for a free-text link, read
+            // a little wider than PostBody reads it: this scans the
+            // raw text, PostBody redacts hidden content first, so a
+            // link that lives only inside a spoiler slides instead
+            // of bending. Conservative on purpose -- the policy may
+            // refuse a card the card would have drawn plainly, never
+            // clear one carrying a link card.
+            hasWebLinkCard: post.link == nil && post.media.isEmpty
+                && post.text.flatMap { ModulaLinkDetector.firstWebURL(in: $0) } != nil,
+            hasModule: post.module != nil,
+            hasArticle: post.article != nil,
+            hasPoll: post.poll != nil))
+    }
+
+    /// The one mount decision. Rest never mounts, whatever the card;
+    /// a finger and its spring mount only a cleared card, only while
+    /// the effects budget allows animation (Effects Off, Low Power
+    /// and Reduce Motion all resolve to not animated), and never
+    /// under a reaction picker.
+    static func isWarpMounted(phase: Phase, treatment: Treatment,
+                              effectsAllowed: Bool, pickerPresented: Bool) -> Bool {
+        phase != .rest && treatment == .liquidMetal
+            && effectsAllowed && !pickerPresented
+    }
+}
+
+/// Pure caps for the liquid metal, so the warp's limits are
+/// testable without a finger or a GPU.
+enum PostSwipeLiquidMetalMetrics {
+    /// Past the commit threshold the card rubber-bands; the metal
+    /// may bend a little further with it, and no more.
+    static let maximumProgress: CGFloat = 1.2
+    /// The shader's displacement bound, with headroom: about
+    /// 14 pt of lead and wave sideways, 10 pt of pinch.
+    static let maxSampleOffset = CGSize(width: 16, height: 12)
+
+    /// Signed progress: right (Save) positive, left (Share)
+    /// negative, 1 at the commit threshold.
+    static func progress(offset: CGFloat, threshold: CGFloat) -> CGFloat {
+        guard threshold > 0, offset.isFinite else { return 0 }
+        return min(max(offset / threshold, -maximumProgress), maximumProgress)
+    }
+}
+
+/// Liquid metal on the one post being swiped (Andrei, 2026-12-15):
+/// `modulaPostLiquidMetal`, a single layer pass that bends the
+/// card towards the direction of travel, centred on the finger,
+/// with the action's colour in the sheen -- orange for Save, the
+/// accent for Share.
+///
+/// Mounted only while a horizontal finger or its spring is live,
+/// and only on a card `PostSwipeWarpPolicy` cleared, with the Menu
+/// already swapped for its SwiftUI label. There is no `isEnabled`
+/// resting state here: a mounted-but-disabled layer effect is what
+/// drew Apple's yellow placeholder over the Menu on Andrei's phone,
+/// so at rest this modifier is not in the tree at all.
+///
+/// `Animatable` on purpose, like `LockDissolve`: the spring back
+/// sets `offset` to zero in one animated state change, so a shader
+/// argument read straight from that state would snap to flat while
+/// the card was still travelling. Interpolating the progress here
+/// means the metal unbends with the card; the shader itself is
+/// identity at zero, and the settle completion unmounts it.
+private struct PostSwipeLiquidMetal: ViewModifier, @MainActor Animatable {
+    var progress: CGFloat
+    var touchYFromCenter: CGFloat
+    var saveTint: Color
+    var shareTint: Color
+    var animatableData: CGFloat { get { progress } set { progress = newValue } }
+
+    func body(content: Content) -> some View {
+        let progress = progress
+        let touchY = touchYFromCenter
+        let saveTint = saveTint
+        let shareTint = shareTint
+        content.visualEffect { view, proxy in
+            view.layerEffect(
+                ShaderLibrary.modulaPostLiquidMetal(
+                    .float2(proxy.size),
+                    .float(Float(progress)),
+                    .float(Float(touchY)),
+                    .color(saveTint),
+                    .color(shareTint)),
+                maxSampleOffset: PostSwipeLiquidMetalMetrics.maxSampleOffset)
+        }
+    }
+}
+
+/// The honest fallback for a card that may not be rasterised: no
+/// bend, no filter, just the action's colour gathering on the edge
+/// the card is being pulled towards, over a card that slides whole
+/// and keeps drawing its own video, PDF pages or player. Animatable
+/// for the same reason the metal is: the spring sets `offset` to
+/// zero at once, and the sheen must fade with the travel, not with
+/// the state change.
+private struct PostSwipeEdgeSheen: View, @MainActor Animatable {
+    var progress: CGFloat
+    var saveTint: Color
+    var shareTint: Color
+    var animatableData: CGFloat { get { progress } set { progress = newValue } }
+
+    var body: some View {
+        let amount = min(abs(progress), 1)
+        let tint = progress > 0 ? saveTint : shareTint
+        LinearGradient(
+            stops: [
+                .init(color: .clear, location: 0.55),
+                .init(color: tint.opacity(0.20 * amount), location: 1)
+            ],
+            startPoint: progress > 0 ? .leading : .trailing,
+            endPoint: progress > 0 ? .trailing : .leading)
+        .opacity(progress == 0 ? 0 : 1)
+        .accessibilityHidden(true)
     }
 }
 
@@ -1874,16 +2462,39 @@ struct PostSwipeActions: ViewModifier {
 ///   finger, so the feed scrolls exactly as if the card were plain;
 /// - horizontal, away from both shell edges, not starting inside a
 ///   real horizontal gallery (PDF pages, media carousels): it drives
-///   the card and holds the enclosing scroll view still for the rest
-///   of that one finger, re-enabling it on every terminal path --
-///   end, cancel, failure and the recognizer being disabled -- so
+///   the card and holds every enclosing scroll view still for the
+///   rest of that one finger (`PostSwipeScrollLock`: the scroll
+///   pans themselves are cancelled, not just `isScrollEnabled`,
+///   which the already-recognised feed pan and SwiftUI's own
+///   `.scrollDisabled` between them undid on Andrei's phone),
+///   restoring them on every terminal path -- end, cancel and
+///   failure, and teardown without any of those. The SDK's
+///   `UIGestureRecognizerRepresentable` has no dismantle hook
+///   and this recognizer is only installed while armed, so a
+///   card removed or a branch flipped mid-swipe never sees
+///   `isEnabled` go false and may never be cancelled: the
+///   anchor's `dismantleUIView` (same branch, same card)
+///   unlocks deterministically, and the coordinator's and the
+///   lock's deinitializers unlock again idempotently -- the
+///   display link's target is weak, so they can run -- so
 ///   scrolling can never latch off.
+///
+/// Which scroll views those are is decided at the touch's start,
+/// from the card's UIKit anchor and the window's hit test, never
+/// from this recognizer's view (`PostSwipeScrollDiscovery` says
+/// why: that walk is what left #805 holding nothing on Andrei's
+/// phone). The offsets pinned are still the ones found when
+/// horizontal wins, so the few points the feed may have drifted
+/// while the axis was undecided are kept, not jumped back.
 struct PostSwipePan: UIGestureRecognizerRepresentable {
     var isEnabled: Bool = true
-    var onChange: (CGPoint) -> Void
+    var anchorBox: PostSwipeAnchorBox
+    var onChange: (CGPoint, CGFloat) -> Void
     var onEnd: (CGPoint, CGPoint) -> Void
 
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        Coordinator(scrollLock: anchorBox.scrollLock)
+    }
 
     func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
         let recognizer = UILongPressGestureRecognizer()
@@ -1902,13 +2513,14 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
 
     func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
         let coordinator = context.coordinator
-        let location = recognizer.location(in: recognizer.view?.window)
+        let anchor = anchorBox.view
+        let location = recognizer.location(in: anchor?.window ?? recognizer.view?.window)
         switch recognizer.state {
         case .began:
-            coordinator.begin(at: location, in: recognizer.view)
+            coordinator.begin(at: location, anchor: anchor, recognizerView: recognizer.view)
         case .changed:
-            if let translation = coordinator.track(location, in: recognizer.view) {
-                onChange(translation)
+            if let translation = coordinator.track(location, anchor: anchor) {
+                onChange(translation, coordinator.touchYFromCenter)
             }
         case .ended:
             let result = coordinator.finish(at: location)
@@ -1922,6 +2534,7 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
         }
     }
 
+    @MainActor
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         private var start: CGPoint?
         private var axis: PostGestureArbitration.Axis = .undecided
@@ -1929,26 +2542,57 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
         private var lastLocation: CGPoint?
         private var lastTime: TimeInterval = 0
         private var velocity: CGPoint = .zero
-        /// The scroll view this finger is holding still, only ever one
-        /// that was enabled when the swipe won its axis.
-        private weak var lockedScroll: UIScrollView?
+        /// The card's one scroll lock, shared with the anchor so
+        /// its dismantle can hand the feed back too: the scroll
+        /// views this finger is holding still, from the moment
+        /// horizontal won until this finger -- or this card --
+        /// ends.
+        private let scrollLock: PostSwipeScrollLock
+        /// What discovery found at the touch's start, before the
+        /// card or the feed had moved: the list to hold if this
+        /// finger turns out horizontal.
+        private var capturedScrollViews: [UIScrollView] = []
+        private var retriedDiscovery = false
+        /// The finger's height relative to the card's centre, for
+        /// the liquid metal. The anchor sits at that centre, so
+        /// this needs no card geometry of its own; no anchor, no
+        /// offset, and the metal bends around the middle.
+        private(set) var touchYFromCenter: CGFloat = 0
 
-        func begin(at location: CGPoint, in view: UIView?) {
+        init(scrollLock: PostSwipeScrollLock) { self.scrollLock = scrollLock }
+
+        /// No dismantle hook exists for a gesture representable,
+        /// so release is this coordinator's teardown: if SwiftUI
+        /// drops it mid-swipe without a cancelled finger, the
+        /// feed is still handed back. Idempotent with the
+        /// anchor's dismantle, whichever runs first.
+        deinit { scrollLock.unlockFromTeardown() }
+
+        func begin(at location: CGPoint, anchor: UIView?, recognizerView: UIView?) {
             unlockScroll()
+            capturedScrollViews = []
+            retriedDiscovery = false
             start = location
             axis = .undecided
             velocity = .zero
             lastLocation = location
             lastTime = Date().timeIntervalSinceReferenceDate
-            let width = view?.window?.bounds.width ?? 0
+            let window = anchor?.window ?? recognizerView?.window
+            let hit = window?.hitTest(location, with: nil)
+            capturedScrollViews = PostSwipeScrollDiscovery.scrollViews(anchor: anchor, hit: hit)
+            touchYFromCenter = anchor.map {
+                location.y - $0.convert(CGPoint(x: $0.bounds.midX, y: $0.bounds.midY), to: nil).y
+            } ?? 0
+            let width = window?.bounds.width ?? 0
             rejected = width <= 0
                 || PostGestureArbitration.startIsExcluded(x: location.x, windowWidth: width)
-                || Self.startsInHorizontalGallery(location, under: view)
+                || PostSwipeScrollDiscovery.startsInHorizontalGallery(
+                    location, anchor: anchor, hit: hit, fallbackRoot: recognizerView)
         }
 
         /// The card's translation while this finger is a horizontal
         /// swipe, nil while undecided, rejected, or scrolling's.
-        func track(_ location: CGPoint, in view: UIView?) -> CGPoint? {
+        func track(_ location: CGPoint, anchor: UIView?) -> CGPoint? {
             guard !rejected, let start else { return nil }
             let now = Date().timeIntervalSinceReferenceDate
             if let lastLocation, now - lastTime > 0.001 {
@@ -1960,9 +2604,20 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
             let translation = CGSize(width: location.x - start.x, height: location.y - start.y)
             axis = PostGestureArbitration.axis(translation: translation, current: axis)
             guard axis == .horizontal else { return nil }
-            if lockedScroll == nil, let scroll = Self.enclosingScrollView(of: view), scroll.isScrollEnabled {
-                scroll.isScrollEnabled = false
-                lockedScroll = scroll
+            if !scrollLock.isLocked {
+                if capturedScrollViews.isEmpty, !retriedDiscovery {
+                    // Nothing at the touch's start -- the anchor
+                    // may only have reached the hierarchy since.
+                    // One more look, from the same start point,
+                    // rather than a swipe that never holds the
+                    // feed; never a discovery per frame.
+                    retriedDiscovery = true
+                    capturedScrollViews = PostSwipeScrollDiscovery.scrollViews(
+                        anchor: anchor, hit: anchor?.window?.hitTest(start, with: nil))
+                }
+                scrollLock.lock(capturedScrollViews)
+            } else {
+                scrollLock.reassert()
             }
             return CGPoint(x: translation.width, y: translation.height)
         }
@@ -1970,6 +2625,8 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
         func finish(at location: CGPoint) -> (translation: CGPoint, velocity: CGPoint)? {
             defer {
                 unlockScroll()
+                capturedScrollViews = []
+                retriedDiscovery = false
                 start = nil
                 axis = .undecided
                 rejected = false
@@ -1979,39 +2636,10 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
             return (CGPoint(x: location.x - start.x, y: location.y - start.y), velocity)
         }
 
-        func unlockScroll() {
-            lockedScroll?.isScrollEnabled = true
-            lockedScroll = nil
-        }
+        func unlockScroll() { scrollLock.unlock() }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
-
-        private static func enclosingScrollView(of view: UIView?) -> UIScrollView? {
-            var node = view?.superview
-            while let current = node {
-                if let scroll = current as? UIScrollView { return scroll }
-                node = current.superview
-            }
-            return nil
-        }
-
-        /// PDF pages and media carousels own the horizontal fingers
-        /// that start inside them. Only a scroll view that truly
-        /// scrolls sideways counts -- never the vertical feed.
-        private static func startsInHorizontalGallery(_ location: CGPoint, under view: UIView?) -> Bool {
-            guard let view else { return false }
-            for subview in view.subviews where !subview.isHidden && subview.alpha > 0.01 {
-                if let scroll = subview as? UIScrollView,
-                   PostGestureArbitration.isHorizontalScroll(contentSize: scroll.contentSize,
-                                                             boundsSize: scroll.bounds.size),
-                   scroll.bounds.contains(scroll.convert(location, from: nil)) {
-                    return true
-                }
-                if startsInHorizontalGallery(location, under: subview) { return true }
-            }
-            return false
-        }
     }
 }
 
@@ -2081,7 +2709,15 @@ private struct HomeCatchUpSection: View {
             .filter { !excluding.contains($0.id) }
             .filter { post in
                 guard let a = post.author else { return false }
-                if let own = app.profile.ownProfile, own.handle.caseInsensitiveCompare(a.handle) == .orderedSame { return false }
+                // Never suggest the person to themselves. The one
+                // ownership source knows the account id, primary
+                // handle, acting identity, owned identities and pages
+                // even before the own identity finishes loading --
+                // the loaded-handle-only check suggested Andrei to
+                // Andrei whenever it had not.
+                if app.postOwnership(for: post).isOwn { return false }
+                if let own = app.profile.ownProfile,
+                   own.actorID == a.id || own.handle.caseInsensitiveCompare(a.handle) == .orderedSame { return false }
                 if ModulaFixtureFilter.isFixture(name: a.displayName, handle: a.handle) { return false }
                 return !(post.text ?? "").isEmpty || !post.media.isEmpty
             }
@@ -2510,11 +3146,16 @@ private struct HomeComposerPrompt: View {
                 .clipShape(Circle())
                 .accessibilityHidden(true)
         } else {
-            Image(systemName: "person.crop.circle.fill")
-                .font(.system(size: 32))
-                .foregroundStyle(.secondary)
-                .frame(width: 36, height: 36)
-                .accessibilityHidden(true)
+            // The known own identity's initials (account facts included,
+            // so they are right before the identity loads), never a
+            // generic person icon that flashes into a photo.
+            ModulaAvatar(
+                initials: ProfileTabAvatarRenderer.initials(profile: app.profile.ownProfile, account: app.auth.account),
+                url: app.profile.ownProfile?.avatarURL,
+                size: 36,
+                name: app.profile.ownProfile?.displayName
+            )
+            .accessibilityHidden(true)
         }
     }
 
@@ -2545,7 +3186,7 @@ private struct HomeComposerPrompt: View {
     /// (post, story, reel and the rest), like the sidebar's long-press menu.
     private var createPickerIcon: some View {
         Button {
-            app.navigation.presented = .createPicker
+            app.navigation.present(.createPicker)
             HapticEngine.shared.play(.navigation)
         } label: {
             Image(systemName: "plus")
@@ -2707,7 +3348,7 @@ enum HomeSection: String, CaseIterable, Identifiable {
         case .moliboo: "Floating companion"
         case .board: "Widgets from your Board"
         case .pinnedModules: "Modules pinned in the dock"
-        case .connect: "Your Modula Number"
+        case .connect: "modula Connect preview"
         case .favourites: "One-tap calls"
         case .recentChats: "Latest conversations"
         case .reels: "Jump into Reels"
@@ -2868,22 +3509,62 @@ enum HomePreset: String, CaseIterable, Identifiable {
     }
 }
 
-/// Edit Home: presets, a live miniature preview, show / hide, drag to reorder (with haptics),
-/// and per-section density / style. Persists immediately; Reset restores defaults.
+/// Edit Home as a visual editor (Andrei, 2026-12-15: "make it
+/// better, much better"): a live miniature of the Home being built,
+/// presets as cards, the sections on Home as a drag-to-reorder list
+/// with a remove on each, the rest as a gallery to add from, the
+/// person's real Board widgets with the real widget gallery, undo
+/// for every change in the sheet, and Reset. It was one settings
+/// list of toggles. Persists immediately through the same keys as
+/// before, which the account purge already clears on an identity
+/// switch, so one identity's Home never reaches the next.
+/// A section is only offered while it can actually show something:
+/// Today stays out until its game-systems routes exist, instead of
+/// a toggle that changes nothing on Home.
 struct HomeSectionEditor: View {
     @Binding var raw: String
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppEnvironment.self) private var app
+    @ModulaLivePalette private var palette
     @AppStorage(HomeSectionOptions.storageKey) private var optionsRaw = ""
     @State private var entries: [HomeSectionLayout.Entry] = []
     @State private var expanded: HomeSection?
+    @State private var showsWidgetGallery = false
+    @State private var history: [Snapshot] = []
 
-    private var visibleSections: [HomeSection] { entries.filter(\.visible).map(\.section) }
+    private struct Snapshot {
+        var entries: [HomeSectionLayout.Entry]
+        var optionsRaw: String
+    }
+
+    private func isAvailable(_ section: HomeSection) -> Bool {
+        section != .today || HomeTodayFlags.isEnabled
+    }
+    private var availableEntries: [HomeSectionLayout.Entry] { entries.filter { isAvailable($0.section) } }
+    private var onHome: [HomeSectionLayout.Entry] { availableEntries.filter(\.visible) }
+    private var offHome: [HomeSectionLayout.Entry] { availableEntries.filter { !$0.visible } }
+    private var visibleSections: [HomeSection] { onHome.map(\.section) }
     private var activePreset: HomePreset? { HomePreset.allCases.first { HomeSectionLayout.encode(entries) == $0.raw } }
 
+    /// Every change remembers the Home before it, so Undo is always
+    /// one tap and a preset or Reset is never a trap.
+    private func change(_ work: () -> Void) {
+        history.append(Snapshot(entries: entries, optionsRaw: optionsRaw))
+        if history.count > 30 { history.removeFirst() }
+        withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.82)) { work() }
+    }
+
+    private func undo() {
+        guard let last = history.popLast() else { return }
+        withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.82)) {
+            entries = last.entries
+            optionsRaw = last.optionsRaw
+        }
+        HapticEngine.shared.play(.selection)
+    }
+
     var body: some View {
-        // Speed: resolved once per render (each preset chip used to re-encode the whole layout 5×).
         let active = activePreset
         NavigationStack {
             List {
@@ -2894,26 +3575,9 @@ struct HomeSectionEditor: View {
                 }
                 Section("Presets") {
                     ScrollView(.horizontal) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 10) {
                             ForEach(HomePreset.allCases) { preset in
-                                let on = active == preset
-                                Button {
-                                    withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8)) {
-                                        entries = HomeSectionLayout.decode(preset.raw)
-                                    }
-                                    HapticEngine.shared.play(.success)
-                                } label: {
-                                    Label(preset.title, systemImage: preset.symbol)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(on ? Color.modulaOnPrimary : .primary)
-                                        .padding(.horizontal, 14).frame(height: 36)
-                                        .background { if on { Capsule().fill(Color.modulaPrimaryFill) } }
-                                        .contentShape(Capsule())
-                                }
-                                .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
-                                .modulaGlass(in: Capsule(), interactive: true)
-                                .accessibilityAddTraits(on ? .isSelected : [])
-                                .accessibilityIdentifier("home.edit.preset.\(preset.rawValue)")
+                                presetCard(preset, on: active == preset)
                             }
                         }
                         .padding(.vertical, 2)
@@ -2923,71 +3587,82 @@ struct HomeSectionEditor: View {
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
                 }
                 Section {
-                    ForEach($entries) { $entry in
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(spacing: 12) {
-                                Image(systemName: entry.section.symbol)
-                                    .font(.body.weight(.semibold))
-                                    .frame(width: 28)
-                                    .symbolEffect(.bounce, value: entry.visible)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(entry.section.title).font(.body)
-                                    Text(entry.section.blurb).font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer(minLength: 8)
-                                if entry.section.hasOptions && entry.visible {
-                                    Button {
-                                        withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85)) {
-                                            expanded = expanded == entry.section ? nil : entry.section
-                                        }
-                                        HapticEngine.shared.play(.selection)
-                                    } label: {
-                                        Image(systemName: "slider.horizontal.3")
-                                            .font(.subheadline.weight(.semibold))
-                                            .foregroundStyle(expanded == entry.section ? Color.modulaOnPrimary : .primary)
-                                            .frame(width: 32, height: 32)
-                                            .background(Circle().fill(expanded == entry.section ? Color.modulaPrimaryFill : Color.primary.opacity(0.08)))
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel("\(entry.section.title) options")
-                                }
-                                Toggle(entry.section.title, isOn: $entry.visible)
-                                    .labelsHidden()
-                            }
-                            if expanded == entry.section && entry.visible {
-                                options(for: entry.section)
-                                    .transition(.opacity.combined(with: .move(edge: .top)))
-                            }
-                        }
-                        .accessibilityIdentifier("home.edit.\(entry.section.rawValue)")
+                    ForEach(onHome) { entry in
+                        sectionRow(entry)
                     }
                     .onMove { from, to in
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.82)) { entries.move(fromOffsets: from, toOffset: to) }
+                        change {
+                            var visible = onHome
+                            visible.move(fromOffsets: from, toOffset: to)
+                            let visibleIDs = Set(visible.map(\.id))
+                            entries = visible + entries.filter { !visibleIDs.contains($0.id) }
+                        }
                         HapticEngine.shared.play(.success)
                     }
+                    if onHome.isEmpty {
+                        Text("Just your feed. Add a section below whenever you like.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
                 } header: {
-                    Text("Sections")
+                    Text("On your Home")
                 } footer: {
-                    Text("Drag to reorder. Your feed always stays at the bottom.")
+                    Text("Drag to reorder. Your feed always stays at the bottom, and Following stays chronological.")
+                }
+                if !offHome.isEmpty {
+                    Section("Add to Home") {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
+                            ForEach(offHome) { entry in
+                                addCard(entry.section)
+                            }
+                        }
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                    }
+                }
+                Section {
+                    widgets
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                } header: {
+                    Text("Board widgets")
+                } footer: {
+                    Text("Your real widgets, at their real sizes. Placement and size are edited on the Board itself.")
                 }
             }
-            .toggleStyle(SettingsHapticToggleStyle())
             .environment(\.editMode, .constant(.active))
-            .navigationTitle("Edit Home")
+            .navigationTitle("Customise Home")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Reset") {
-                        withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8)) {
+                        change {
                             entries = HomeSectionLayout.decode(HomeSectionLayout.defaultRaw)
+                            optionsRaw = ""
                         }
-                        optionsRaw = ""
                         HapticEngine.shared.play(.warning)
                     }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        undo()
+                    } label: {
+                        Image(systemName: "arrow.uturn.backward")
+                    }
+                    .disabled(history.isEmpty)
+                    .accessibilityLabel("Undo")
+                    .accessibilityIdentifier("home.edit.undo")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     MessagesDoneButton { dismiss() }
                 }
+            }
+            .sheet(isPresented: $showsWidgetGallery) {
+                Group {
+                    ModulaSheet(sizing: .full, contentScrolls: true) {
+                        BoardWidgetGallery(page: 0)
+                    }
+                }
+                .modulaSheetStyle()
             }
             .onAppear { entries = HomeSectionLayout.decode(raw) }
             .onChange(of: entries) { _, value in
@@ -2997,66 +3672,248 @@ struct HomeSectionEditor: View {
         .accessibilityIdentifier("home.edit.sheet")
     }
 
-    /// Miniature Home: a bar per visible section in order, springing as you edit.
+    private func presetCard(_ preset: HomePreset, on: Bool) -> some View {
+        let count = preset.sections.filter(isAvailable).count
+        return Button {
+            change { entries = HomeSectionLayout.decode(preset.raw) }
+            HapticEngine.shared.play(.success)
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                Image(systemName: preset.symbol)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(on ? palette.accent : palette.secondary)
+                Text(preset.title).font(.subheadline.weight(.bold)).foregroundStyle(.primary)
+                Text("\(count) sections").font(.caption).foregroundStyle(.secondary)
+                // The preset's own sections, named, so a card is a
+                // choice someone can read rather than a word.
+                Text(preset.sections.filter(isAvailable).prefix(3).map(\.title).joined(separator: " · "))
+                    .font(.caption2).foregroundStyle(.secondary)
+                    .lineLimit(2).multilineTextAlignment(.leading)
+            }
+            .frame(width: 132, alignment: .topLeading)
+            .frame(minHeight: 104, alignment: .topLeading)
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(palette.surface))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(on ? palette.accent : palette.separator, lineWidth: on ? 2 : 1))
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityIdentifier("home.edit.preset.\(preset.rawValue)")
+    }
+
+    private func sectionRow(_ entry: HomeSectionLayout.Entry) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                Image(systemName: entry.section.symbol)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(palette.accent)
+                    .frame(width: 38, height: 38)
+                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(palette.accent.opacity(0.13)))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(entry.section.title).font(.body.weight(.medium))
+                    Text(entry.section.blurb).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                if entry.section.hasOptions {
+                    Button {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85)) {
+                            expanded = expanded == entry.section ? nil : entry.section
+                        }
+                        HapticEngine.shared.play(.selection)
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(entry.section.title) options")
+                }
+                Button {
+                    change {
+                        if let index = entries.firstIndex(where: { $0.section == entry.section }) {
+                            entries[index].visible = false
+                        }
+                        if expanded == entry.section { expanded = nil }
+                    }
+                    HapticEngine.shared.play(.selection)
+                } label: {
+                    Image(systemName: "minus.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                        .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Remove \(entry.section.title) from Home")
+                .accessibilityIdentifier("home.edit.\(entry.section.rawValue).remove")
+            }
+            if expanded == entry.section {
+                options(for: entry.section)
+                    .transition(.opacity)
+            }
+        }
+        .accessibilityIdentifier("home.edit.\(entry.section.rawValue)")
+    }
+
+    private func addCard(_ section: HomeSection) -> some View {
+        Button {
+            change {
+                guard let index = entries.firstIndex(where: { $0.section == section }) else { return }
+                var entry = entries.remove(at: index)
+                entry.visible = true
+                entries.append(entry)
+            }
+            HapticEngine.shared.play(.success)
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Image(systemName: section.symbol)
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(palette.accent)
+                    Spacer()
+                    Image(systemName: "plus.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(palette.accent)
+                }
+                Text(section.title).font(.subheadline.weight(.bold)).foregroundStyle(.primary)
+                    .multilineTextAlignment(.leading)
+                Text(section.blurb).font(.caption).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.leading)
+            }
+            .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(palette.surface))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(palette.separator, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))
+        .accessibilityLabel("Add \(section.title) to Home")
+        .accessibilityHint(section.blurb)
+        .accessibilityIdentifier("home.edit.\(section.rawValue).add")
+    }
+
+    /// The person's actual Board widgets, rendered by the Board's own
+    /// widget view and never interactive here, with the real gallery
+    /// one tap away. No sample widgets and no invented data.
+    private var widgets: some View {
+        let layout = BoardStore.shared.layout
+        let shown = BoardRailFacts.widgets(in: layout)
+        let total = BoardRailFacts.total(in: layout)
+        return VStack(alignment: .leading, spacing: 12) {
+            if shown.isEmpty {
+                Text("No widgets yet. Your Board is waiting.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(shown) { widget in
+                            let fitted = BoardRailFacts.frame(widget.size)
+                            BoardWidgetChrome(size: widget.size, tint: widget.setting("tint", "glass")) {
+                                BoardWidgetView(widget: widget)
+                            }
+                            .frame(width: fitted.width, height: fitted.height)
+                            .allowsHitTesting(false)
+                            .frame(height: BoardRailFacts.height)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(widget.kind.title)
+                        }
+                    }
+                }
+            }
+            HStack(spacing: 10) {
+                Button {
+                    showsWidgetGallery = true
+                    HapticEngine.shared.play(.selection)
+                } label: {
+                    Label("Add widget", systemImage: "plus")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: ModulaLayout.minimumTouch)
+                }
+                .buttonStyle(.plain)
+                .modulaPrimaryCTA()
+                .accessibilityIdentifier("home.edit.widgets.add")
+                if total > 0 {
+                    Text(total == 1 ? "1 widget on your Board" : "\(total) widgets on your Board")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    /// The Home being built, named section by section under the same
+    /// text tabs, updating as it is edited. A miniature, and it says
+    /// so by being one: the sections are the real order and names,
+    /// never invented content inside them.
     private func preview(active activePreset: HomePreset?) -> some View {
         HStack(alignment: .top, spacing: 16) {
-            VStack(spacing: 4) {
-                Capsule().fill(Color.primary.opacity(0.25)).frame(width: 28, height: 4).padding(.bottom, 4)
-                let options = HomeSectionOptions.decode(optionsRaw)
-                ForEach(visibleSections.prefix(9)) { section in
-                    let opt = options[section] ?? HomeSectionOptions.Value()
-                    HStack(spacing: 4) {
-                        Image(systemName: section.symbol).font(.system(size: 7, weight: .bold))
-                        RoundedRectangle(cornerRadius: 2).fill(Color.primary.opacity(0.35)).frame(height: 3)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 8) {
+                    Text("Board").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                    VStack(spacing: 2) {
+                        Text("Following").font(.system(size: 9, weight: .bold))
+                        Capsule().fill(palette.accent).frame(height: 2)
+                    }
+                    Text("For You").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                }
+                Rectangle().fill(palette.separator).frame(height: 1)
+                ForEach(visibleSections.prefix(8)) { section in
+                    HStack(spacing: 5) {
+                        Image(systemName: section.symbol).font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(palette.accent)
+                        Text(section.title).font(.system(size: 8, weight: .semibold)).lineLimit(1)
                     }
                     .padding(.horizontal, 6)
-                    .frame(height: previewHeight(section, opt))
-                    .frame(maxWidth: .infinity)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color.primary.opacity(opt.style == .card ? 0.12 : 0.04)))
-                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(palette.surface))
+                    .transition(.opacity)
                 }
-                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)).frame(height: 26)
-                    .overlay(Text("Feed").font(.system(size: 7, weight: .bold)).foregroundStyle(.secondary))
+                if visibleSections.count > 8 {
+                    Text("+\(visibleSections.count - 8) more").font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)).frame(height: 30)
+                    .overlay(Text("Your feed").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary))
                 Spacer(minLength: 0)
             }
-            .padding(8)
-            .frame(width: 96, height: 190, alignment: .top)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.primary.opacity(0.25), lineWidth: 1.5))
+            .padding(9)
+            .frame(width: 154, height: 252, alignment: .top)
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(palette.canvas))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.25), lineWidth: 1.5))
             .clipped()
             VStack(alignment: .leading, spacing: 6) {
-                Text("Live preview").font(.headline)
-                Text("\(visibleSections.count) of \(HomeSection.allCases.count) sections on")
+                Text("Your Home").font(.headline)
+                Text("\(visibleSections.count) of \(availableEntries.count) sections on")
                     .font(.subheadline).foregroundStyle(.secondary)
                     .contentTransition(.numericText())
                 if let activePreset {
                     Label(activePreset.title, systemImage: activePreset.symbol)
                         .font(.caption.weight(.bold))
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Capsule().fill(Color.primary.opacity(0.1)))
-                        .transition(.scale.combined(with: .opacity))
+                        .foregroundStyle(palette.accent)
                 } else {
                     Text("Custom").font(.caption.weight(.bold)).foregroundStyle(.secondary)
                 }
+                Text("Drag sections into the order you want, remove what you do not, and add from the gallery below. Undo brings any of it back.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
         .padding(14)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
+            .strokeBorder(palette.separator, lineWidth: 1))
         .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8), value: entries)
-        .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8), value: optionsRaw)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Preview: \(visibleSections.map(\.title).joined(separator: ", "))")
-    }
-
-    private func previewHeight(_ section: HomeSection, _ opt: HomeSectionOptions.Value) -> CGFloat {
-        let base: CGFloat = switch section {
-        case .greeting: 30
-        case .board, .reels: 22
-        case .stories, .favourites, .recentChats: 16
-        default: 12
-        }
-        return base * (opt.density == .compact ? 0.75 : opt.density == .large ? 1.3 : 1)
+        .accessibilityLabel("Preview: \(visibleSections.map(\.title).joined(separator: ", ")), then your feed")
     }
 
     @ViewBuilder
@@ -3064,6 +3921,7 @@ struct HomeSectionEditor: View {
         let binding = Binding<HomeSectionOptions.Value>(
             get: { HomeSectionOptions.value(section, in: optionsRaw) },
             set: { value in
+                history.append(Snapshot(entries: entries, optionsRaw: optionsRaw))
                 var map = HomeSectionOptions.decode(optionsRaw)
                 map[section] = value
                 optionsRaw = HomeSectionOptions.encode(map)
@@ -3233,30 +4091,26 @@ struct HomeExtraSection: View {
     }
 
     private var reels: some View {
+        // A door to Reels, honestly drawn as one: three gradient
+        // cards used to stand in for videos that were not these
+        // videos, which is dummy content however pretty it was.
         Button {
             app.navigation.push(.reels(.feed))
             HapticEngine.shared.play(.navigation)
         } label: {
-            HStack(spacing: 10) {
-                ForEach(0..<3, id: \.self) { i in
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(LinearGradient(colors: [Color.primary.opacity(0.22 - Double(i) * 0.05), Color.primary.opacity(0.06)],
-                                             startPoint: .top, endPoint: .bottom))
-                        .frame(width: 64 * scale, height: 100 * scale)
-                        .overlay(Image(systemName: "play.fill").font(.title3).foregroundStyle(.primary.opacity(0.6)))
-                        .rotationEffect(.degrees(Double(i - 1) * 4))
-                }
-                VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                Image(systemName: "play.rectangle.fill")
+                    .font(.title2)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
                     Text("Reels").font(.headline).foregroundStyle(.primary)
                     Text("Short videos in Modula").font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Label("Watch", systemImage: "play.fill").font(.caption.weight(.bold))
-                        .foregroundStyle(Color.modulaOnPrimary)
-                        .padding(.horizontal, 12).frame(height: 28)
-                        .background(Capsule().fill(Color.modulaPrimaryFill))
                 }
                 Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.tertiary)
             }
+            .frame(minHeight: 56 * scale)
+            .contentShape(Rectangle())
         }
         .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: nil))
         .accessibilityLabel("Watch Reels")
@@ -3509,7 +4363,7 @@ struct HomeBriefingCard: View {
 struct MolibooDayMood {
     enum Tone: Equatable { case celebrate, sleepy, missedYou, needsCare, happy, calm }
     let tone: Tone
-    /// One short line in the Moliboo's voice, for the hero and the "Moliboo says" card.
+    /// One short line in the Moliboo's voice, for the hero.
     let line: String
     /// The care emotion this mood is grounded in (drives the figure's expression).
     let emotion: MolibooEmotion
@@ -3630,130 +4484,6 @@ struct MolibooBriefing {
         case (let m?, nil): return m
         case (nil, let f?): return f
         case (nil, nil): return nil
-        }
-    }
-}
-
-// MARK: - "Moliboo says" (feature 2)
-//
-// A daily note from the Moliboo, on Home under the Today card. One note per
-// day, picked deterministically from the day + the equipped Moliboo + what's
-// actually true (care, streak, latest moment), so it feels alive instead of
-// generic. There is no Board widget system in this tree (see the manifest),
-// so this is built as a Home card in the HomeTodayCard pattern — a
-// self-contained view that can move into the Board's widget slot unchanged
-// when the Board code lands. Tap it to open the Moliboo world.
-
-enum MolibooSaysFlags {
-    static let key = "moliboo.says.enabled"
-    /// On by default: the note is real on-device data, not a stub.
-    static var isEnabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
-}
-
-struct MolibooSaysCard: View {
-    @Environment(AppEnvironment.self) private var app
-
-    var body: some View {
-        let residentState = MolibooResidentCenter.shared.state
-        let resident = residentState.companion
-        let now = Date()
-        let dayMood = MolibooDayMood.resolve(now: now, resident: resident, streak: MascotProgressStore.shared.streak)
-        let note = resident.map { MolibooSaysNote.today(resident: $0, dayMood: dayMood, now: now) } ?? (residentState.unresolvedMessage ?? "")
-        Button {
-            HapticEngine.shared.play(.navigation)
-            app.navigation.open(.settings(.moliboo))
-        } label: {
-            HStack(alignment: .top, spacing: 12) {
-                if let dna = resident?.dna {
-                    MolibooGenesisDNAFigure(dna: dna, size: 52).accessibilityHidden(true)
-                } else {
-                    Image(systemName: "pawprint.fill").font(.title2).foregroundStyle(.secondary).accessibilityHidden(true)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Text(resident.map { "\($0.displayName) says" } ?? residentState.unresolvedTitle ?? "Your Moliboo")
-                            .font(.headline)
-                        Spacer()
-                        Image(systemName: dayMood.emotion.symbol)
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                    }
-                    Text(note)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: true, specular: true)
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("home.molibooSays")
-        .task { await MolibooResidentCenter.shared.load(client: app.client, accountID: app.auth.account?.accountId) }
-    }
-}
-
-enum MolibooSaysNote {
-    /// The note for today. Deterministic for the day (same note all day, a new
-    /// one tomorrow) and grounded in what's actually true right now — the
-    /// day's mood first, then the latest care moment, then the streak and
-    /// bond, then a small daily rotation of warm lines.
-    @MainActor
-    static func today(resident: MolibooGenesisCompanion, dayMood: MolibooDayMood, now: Date = Date()) -> String {
-        let care = MolibooCareStore.shared.state(for: resident.registryID)
-        let life = MolibooCareStore.shared.life(for: resident.registryID)
-        let streak = MascotProgressStore.shared.streak
-        // Never the hero's own line: the mood line is already on screen
-        // a few cards up, and this card repeated it word for word
-        // ("Pip is getting sleepy…" twice in one scroll, 2026-12-12
-        // video). The note below is the second true thing, or a quiet one.
-        if let moment = life.moments.first {
-            return moment.text
-        }
-        if streak >= 3 { return "Day \(streak) together — \(resident.displayName) is proud of the streak." }
-        if care.bondLevel > 1 { return "\(resident.displayName) is growing with you — bond level \(care.bondLevel)." }
-        let lines = [
-            "\(resident.displayName) is here whenever you need a hand.",
-            "A quiet day is a good day for building something small.",
-            "\(resident.displayName) saved you a sunny spot for later.",
-        ]
-        return lines[Self.dayIndex(for: now, resident: resident, count: lines.count)]
-    }
-
-    /// Stable day index: the same (day, Moliboo) always picks the same line.
-    private static func dayIndex(for now: Date, resident: MolibooGenesisCompanion, count: Int) -> Int {
-        let key = Self.dayKey(now) + resident.registryID
-        var hash = 0
-        for scalar in key.unicodeScalars { hash = (hash &* 31) &+ Int(scalar.value) }
-        return abs(hash) % max(count, 1)
-    }
-
-    private static func dayKey(_ date: Date, calendar: Calendar = .current) -> String {
-        let c = calendar.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
-    }
-}
-
-private extension View {
-    /// Pins the bar's content under the navigation bar, matching
-    /// Drafts/Activity. The bar's content swaps in place (switcher, feed
-    /// pill, newer-posts pill, back-to-top pill) — nothing sits in a
-    /// separate overlay below it any more, so no pill can drift down the
-    /// screen while shrinking.
-    @ViewBuilder
-    func modulaPinnedTopBar<Bar: View>(@ViewBuilder _ bar: () -> Bar) -> some View {
-        // One full-width backdrop on every OS (2026-12-13 video: the
-        // iOS 26 safeAreaBar had none, so the centred Following pill
-        // floated bare over post text passing underneath). The bar
-        // content is centred in a full-width strip; the shared edge
-        // blur holds through it and fades below.
-        let strip = bar()
-            .frame(maxWidth: .infinity)
-            .background { ModulaEdgeBlur(edge: .top, solid: 0.65).padding(.bottom, -ModulaEdgeBlur.restingFade) }
-        if #available(iOS 26.0, *) {
-            self.safeAreaBar(edge: .top, spacing: 0) { strip }
-        } else {
-            self.safeAreaInset(edge: .top, spacing: 0) { strip }
         }
     }
 }

@@ -1,6 +1,37 @@
 import SwiftUI
 import UIKit
 
+/// Find 842: the Moliboo home scroller, quantised. The offset was only
+/// ever read as two questions -- is the need bubble still near the top,
+/// is the scene ambience still near enough to animate -- yet it was
+/// published as a continuous CGFloat, written to view state every 8pt
+/// of travel, invalidating the home for answers that had not changed.
+/// These steps are the value handed to onScrollGeometryChange, which
+/// fires only when the value changes, so an ordinary scroll writes no
+/// state at all and crossing a line writes once. Each line keeps a
+/// dead band (the old line turns a step back on; it takes a little
+/// more travel to turn it off), so a finger resting on a threshold
+/// cannot flicker an animation on and off. No speed claim: nothing
+/// here has been profiled, and no pagination gate rides along.
+struct MolibooHomeScrollSteps: Equatable, Sendable {
+    var needBubbleNear = true
+    var ambienceNear = true
+
+    static let needBubbleOn: CGFloat = 90
+    static let needBubbleOff: CGFloat = 104
+    static let ambienceOn: CGFloat = 520
+    static let ambienceOff: CGFloat = 552
+
+    /// The raw content offset, exactly as this scroller always read it
+    /// (no inset added), so the lines stay where they were.
+    static func next(previous: MolibooHomeScrollSteps, offset: CGFloat) -> MolibooHomeScrollSteps {
+        guard offset.isFinite else { return previous }
+        return MolibooHomeScrollSteps(
+            needBubbleNear: offset < (previous.needBubbleNear ? needBubbleOff : needBubbleOn),
+            ambienceNear: offset < (previous.ambienceNear ? ambienceOff : ambienceOn))
+    }
+}
+
 /// Where the painted home art sits in its container, as pure numbers,
 /// anchored to the GROUND the being stands on, not only to the
 /// container rectangle (review 6321202910).
@@ -272,7 +303,7 @@ struct MolibooWorldView: View {
     @State private var userChoseModeThisVisit = false
     @State private var game: MolibooMiniGame?
     @State private var sheet: Section?
-    @State private var scrollY: CGFloat = 0
+    @State private var scrollSteps = MolibooHomeScrollSteps()
     @State private var scrollPosition = ScrollPosition(edge: .top)
     @State private var toast: String?
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -504,7 +535,18 @@ struct MolibooWorldView: View {
                 composerShown: shows("composer") && residentState.isResident),
                 for: .scrollContent)
             // Nothing scrolls under the clock: content fades out beneath a scene-coloured status-bar scrim.
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y } action: { _, y in if route == nil, abs(y - scrollY) >= 8 { scrollY = y } }
+            // Find 842: steps, never a continuous offset (see
+            // MolibooHomeScrollSteps). The old route guard froze a
+            // continuous value while a route was pushed; a step is
+            // recorded whenever it genuinely changes, so returning
+            // from a route can never leave a stale answer waiting for
+            // the next crossing. Attached directly to this ScrollView,
+            // so it can never report a nested rail.
+            .onScrollGeometryChange(for: MolibooHomeScrollSteps.self) { [scrollSteps] geometry in
+                MolibooHomeScrollSteps.next(previous: scrollSteps, offset: geometry.contentOffset.y)
+            } action: { _, steps in
+                if steps != scrollSteps { scrollSteps = steps }
+            }
             // Outside tap dismisses the mode reel's named panel, as in
             // the Hub: simultaneous, so the home keeps every scroll and
             // tap -- this only closes the panel above it.
@@ -937,7 +979,7 @@ struct MolibooWorldView: View {
                     // "Needs a bath" -- through the same store path
                     // (cooldowns and all) as the Care sheet.
                     if speech == nil, !showWelcome, residentState.isResident, let need = MolibooNeed.top(careState) {
-                        MolibooNeedBubble(need: need, animating: motionAllowed && scrollY < 90) {
+                        MolibooNeedBubble(need: need, animating: motionAllowed && scrollSteps.needBubbleNear) {
                             performAction(need.careAction)
                         }
                             .offset(x: 92, y: -118)
@@ -1014,7 +1056,7 @@ struct MolibooWorldView: View {
                 // outright off screen, in Low Power and under Reduce
                 // Motion; the painting never moves, so nothing jumps.
                 MolibooSceneAmbience(scene: residentScene, period: period,
-                                     animating: motionAllowed && scrollY < 520)
+                                     animating: motionAllowed && scrollSteps.ambienceNear)
                     .frame(width: geo.size.width, height: geo.size.height)
                 if let dnaSky {
                     MolibooStageParticleField(sky: dnaSky)

@@ -61,7 +61,7 @@ struct AttachmentViewerRouter: View {
             NavigationStack {
                 ContentUnavailableView(
                     "Attachment unavailable",
-                    systemImage: "doc.questionmark",
+                    systemImage: ModulaSystemSymbol.validated("doc.questionmark", fallback: "doc"),
                     description: Text("This attachment has no supported local or remote content.")
                 )
                 .toolbar {
@@ -425,7 +425,7 @@ struct ModulaLocalFilePreview: View {
     var body: some View {
         Group {
             if failed {
-                ContentUnavailableView("Preview unavailable", systemImage: "doc.questionmark",
+                ContentUnavailableView("Preview unavailable", systemImage: ModulaSystemSymbol.validated("doc.questionmark", fallback: "doc"),
                                        description: Text("Modula could not show this file. It is still on this iPhone, and you can delete it."))
             } else {
                 switch ModulaLocalFilePreviewKind.resolve(url) {

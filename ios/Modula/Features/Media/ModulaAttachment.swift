@@ -168,7 +168,7 @@ struct ModulaAttachment: Identifiable, Codable, Hashable, Sendable {
         if let accessibilityDescription { values.append(accessibilityDescription) }
         values.append(kind == .pdf ? "PDF document" : kind.rawValue.capitalized)
         values.append(displayName)
-        if let pages = metadata.pageCount, pages > 0 { values.append("\(pages) pages") }
+        if let pages = metadata.pageCount, pages > 0 { values.append(pages == 1 ? "1 page" : "\(pages) pages") }
         if let byteSize, byteSize > 0 { values.append(ByteCountFormatter.string(fromByteCount: byteSize, countStyle: .file)) }
         if let duration, duration > 0 { values.append(Self.durationLabel(duration)) }
         return values.reduce(into: [String]()) { result, value in

@@ -352,11 +352,12 @@ struct NodusMemoryView: View {
         .padding(.vertical, ModulaSpacing.hairline)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = NodusMemoryDeleteTarget(item: item, partition: partition) }
+            .tint(ModulaSwipeTint.red.color)
             if item.active {
                 Button("Disable", systemImage: "pause.circle") {
                     Task { await perform { try await app.nodusMemoryStore.setActive(id: item.id, partition: partition, active: false); return nil } }
                 }
-                .tint(.indigo)
+                .tint(ModulaSwipeTint.indigo.color)
             }
         }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
@@ -364,7 +365,7 @@ struct NodusMemoryView: View {
                 Button("Enable", systemImage: "play.circle") {
                     Task { await perform { try await app.nodusMemoryStore.setActive(id: item.id, partition: partition, active: true); return nil } }
                 }
-                .tint(.green)
+                .tint(ModulaSwipeTint.green.color)
             }
         }
         .contextMenu {

@@ -822,9 +822,10 @@ struct ReelRemixDraftsView: View {
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("reels.draft.\(draft.id)")
                         .swipeActions {
-                            Button("Delete", role: .destructive) {
+                            Button("Delete", systemImage: "trash", role: .destructive) {
                                 ReelRemixDraftStore.shared.remove(draft)
                             }
+                            .tint(ModulaSwipeTint.red.color)
                         }
                         if let candidate = draft.linkCandidate {
                             candidateSection(draft: draft, candidate: candidate)

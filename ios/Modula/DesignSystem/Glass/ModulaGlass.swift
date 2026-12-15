@@ -109,6 +109,10 @@ private struct ModulaGlassModifier<S: Shape>: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.colorSchemeContrast) private var systemContrast
     @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
+    /// Find 561: Button Shapes, under its current SDK name
+    /// (`accessibilityShowButtonShapes` is renamed to this; iOS 14+,
+    /// back-deployed). Interactive glass gets a real border.
+    @Environment(\.accessibilityShowBorders) private var showBorders
     @ModulaLivePalette private var palette
 
     private var accessibility: ModulaGlassAccessibility {
@@ -123,6 +127,8 @@ private struct ModulaGlassModifier<S: Shape>: ViewModifier {
 
     /// The increased-contrast border, identical in every branch below: a
     /// control's edge must not depend on which fill happened to draw it.
+    private var needsBorder: Bool { accessibility.increasedContrast || (showBorders && interactive) }
+
     private var increasedContrastBorder: some View {
         shape.stroke(Color.primary.opacity(ModulaGlassAccessibility.increasedContrastBorderOpacity),
                      lineWidth: ModulaGlassAccessibility.increasedContrastBorderWidth)
@@ -138,7 +144,7 @@ private struct ModulaGlassModifier<S: Shape>: ViewModifier {
                 .background(palette.surface.opacity(accessibility.opaque ? 1 : 0.94), in: shape)
                 .background((tint ?? .clear).opacity(prominent ? 0.9 : 0.18), in: shape)
                 .overlay {
-                    if accessibility.increasedContrast {
+                    if needsBorder {
                         increasedContrastBorder
                     } else {
                         shape.stroke(Color.primary.opacity(0.08), lineWidth: 0.7)
@@ -150,7 +156,7 @@ private struct ModulaGlassModifier<S: Shape>: ViewModifier {
                 // it is now a slightly whiter glass tint instead.
                 .glassEffect(glass, in: shape)
                 .overlay {
-                    if accessibility.increasedContrast {
+                    if needsBorder {
                         // No specular rim here: a bright fading edge is the
                         // opposite of what increased contrast asked for.
                         increasedContrastBorder
@@ -168,7 +174,7 @@ private struct ModulaGlassModifier<S: Shape>: ViewModifier {
                 .background(accessibility.opaque ? AnyShapeStyle(palette.surface) : AnyShapeStyle(.regularMaterial), in: shape)
                 .background((tint ?? .clear).opacity(prominent ? 0.9 : 0.18), in: shape)
                 .overlay {
-                    if accessibility.increasedContrast {
+                    if needsBorder {
                         increasedContrastBorder
                     } else {
                         shape.stroke(
@@ -633,5 +639,33 @@ extension View {
 extension View {
     func modulaGlassPresentation(fallback: some ShapeStyle = .regularMaterial) -> some View {
         modifier(ModulaGlassPresentation(fallback: AnyShapeStyle(fallback)))
+    }
+}
+
+// MARK: - Concise VoiceOver cards (find 563)
+
+/// A card speaks its name and decisive state first (its label); the
+/// rest is structured custom content VoiceOver reads on demand, from
+/// the same loaded fields the card already shows. Nil or empty fields
+/// are absent, never spoken as blanks. Native SwiftUI only — no RN
+/// equivalent is claimed.
+struct ModulaAccessibleCardDetails: ViewModifier {
+    let publisher: String?
+    let summary: String?
+
+    func body(content: Content) -> some View {
+        switch (publisher?.isEmpty == false ? publisher : nil,
+                summary?.isEmpty == false ? summary : nil) {
+        case let (publisher?, summary?):
+            content
+                .accessibilityCustomContent(Text("Publisher"), Text(verbatim: publisher))
+                .accessibilityCustomContent(Text("About"), Text(verbatim: summary))
+        case let (publisher?, nil):
+            content.accessibilityCustomContent(Text("Publisher"), Text(verbatim: publisher))
+        case let (nil, summary?):
+            content.accessibilityCustomContent(Text("About"), Text(verbatim: summary))
+        case (nil, nil):
+            content
+        }
     }
 }

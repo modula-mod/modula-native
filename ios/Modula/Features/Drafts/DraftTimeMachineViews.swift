@@ -281,7 +281,7 @@ struct DraftCaptureInboxSection: View {
                         Button("Start a draft") {
                             if let id = app.drafts.draftFromCapture(id: capture.id) {
                                 app.drafts.pendingResumeID = id
-                                app.navigation.presented = .composer(.post)
+                                app.navigation.present(.composer(.post))
                             } else {
                                 message = "That capture couldn’t become a draft."
                             }

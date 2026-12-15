@@ -34,7 +34,11 @@ struct HashtagTimelineView: View {
                 if HashtagTag.isValid(tag) { topicMenu }
             }
         }
-        .task(id: normalized) {
+        // Find 891: keyed to the acting identity as well as the tag,
+        // so switching identity cancels this load and starts the new
+        // identity's own; the store's per-tag generation drops any
+        // reply that ignores cancellation and finishes anyway.
+        .task(id: "\(app.auth.account?.accountId ?? "signed-out")|\(normalized)") {
             await app.discover.loadHashtagIfNeeded(normalized)
             // The search fallback carries no follow state — the followed list is
             // the second source for it (server, never inferred locally).

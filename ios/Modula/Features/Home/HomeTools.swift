@@ -227,6 +227,13 @@ struct HomeSummarySheet: View {
 /// Former "Tools" sheet: refresh and Manage following now live in the Feeds sheet / accessory once each.
 typealias HomeFeedToolsSheet = HomeFeedsSheet
 
+extension Notification.Name {
+    /// The Feeds sheet asking Home to show its Board tab. The Board is
+    /// Home-local state, not a route or a feed, so this is the one
+    /// hand-off; Home owns the state and answers it.
+    static let modulaHomeShowBoard = Notification.Name("modula.home.showBoard")
+}
+
 struct HomeFeedsSheet: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -259,12 +266,16 @@ struct HomeFeedsSheet: View {
     /// All My Feeds in pin order; before the list loads, the three Home
     /// modes, as today.
     private var sheetCards: [SheetFeedCard] {
+        // Board first, exactly as in the tabs: it was missing from this
+        // grid altogether. Never pinned or unpinned -- pins are feed
+        // state and the Board is not a feed.
+        let board = SheetFeedCard(id: "board", title: "Board", blurb: "Your widgets and console", symbol: "square.grid.2x2", pinned: nil)
         if app.feeds.myFeeds.isEmpty {
-            return HomeMode.allCases.map {
+            return [board] + HomeMode.allCases.map {
                 SheetFeedCard(id: $0.rawValue, title: $0.heroSubtitle, blurb: $0.feedBlurb, symbol: $0.feedSymbol, pinned: nil)
             }
         }
-        return app.feeds.myFeeds.map { feed in
+        return [board] + app.feeds.myFeeds.map { feed in
             let blurb = HomeMode(rawValue: feed.id)?.feedBlurb ?? feed.description
             return SheetFeedCard(id: feed.id, title: feed.title, blurb: blurb, symbol: feed.symbol, pinned: app.feeds.isSegmentMember(feed))
         }
@@ -347,7 +358,11 @@ struct HomeFeedsSheet: View {
         let accent = app.appearance.liveAccent
         return ZStack(alignment: .bottomTrailing) {
             Button {
-                app.navigation.replaceContext(with: .home(card.id))
+                if card.id == "board" {
+                    NotificationCenter.default.post(name: .modulaHomeShowBoard, object: nil)
+                } else {
+                    app.navigation.replaceContext(with: .home(card.id))
+                }
                 HapticEngine.shared.play(.navigation)
                 dismiss()
             } label: {
@@ -3174,6 +3189,11 @@ struct BoardStopwatchFace: View {
 // MARK: Board screen
 
 struct BoardView: View {
+    /// Inside Home's Board tab, under the text tabs: the Board keeps
+    /// its pages, gallery, edit mode and toolbar, but stays in the
+    /// frame it was given -- no claiming the safe areas, and no top
+    /// edge blur under a row of plain text tabs.
+    var isEmbedded = false
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -3215,7 +3235,7 @@ struct BoardView: View {
                 layout.wallpaper,
                 context: BoardWallpaperContext(selection: paletteSelection, scheme: systemScheme))
             ZStack {
-                BoardWallpaper(name: layout.wallpaper).ignoresSafeArea()
+                BoardWallpaper(name: layout.wallpaper).ignoresSafeArea(.all, edges: isEmbedded ? [] : .all)
                 TabView(selection: $page) {
                     ForEach(Array(layout.pages.enumerated()), id: \.element.id) { index, boardPage in
                         pageView(boardPage, at: index, topClearance: topClearance, bottomClearance: bottomClearance).tag(index)
@@ -3224,9 +3244,10 @@ struct BoardView: View {
                 .tabViewStyle(.page(indexDisplayMode: .never))
                 // Round 19: widgets scroll under the glass navigation bar and the floating tab bar, and the
                 // shared progressive blur (ModulaEdgeBlur) takes them out gradually at both edges instead of a hard cut.
-                .ignoresSafeArea(.container, edges: [.top, .bottom])
+                .ignoresSafeArea(.container, edges: isEmbedded ? [] : [.top, .bottom])
             }
             .overlay(alignment: .top) {
+              if !isEmbedded {
                 // Progressive blur under the inline nav bar (same component as
                 // Discover/Profile): fades in as the page scrolls, so content
                 // never collides with the bar. At rest nothing sits behind it.
@@ -3245,6 +3266,7 @@ struct BoardView: View {
                 .opacity(topBlurOpacity)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: topBlurOpacity)
                 .allowsHitTesting(false)
+              }
             }
             .overlay(alignment: .bottom) {
                 ZStack(alignment: .bottom) {
@@ -3684,7 +3706,7 @@ struct BoardView: View {
         app.drafts.pendingResumeID = latest.id
         switch latest.kind {
         case .post:
-            app.navigation.presented = .composer(.post)
+            app.navigation.present(.composer(.post))
         case .inMail:
             app.navigation.open(.messages(.inMail(.compose)))
         case .story:

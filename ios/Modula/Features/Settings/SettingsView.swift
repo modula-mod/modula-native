@@ -15,8 +15,9 @@ struct SettingsGroup<Content: View>: View {
                 Text(title).font(.footnote.weight(.semibold)).tracking(0.4).foregroundStyle(.secondary)
                     .textCase(.uppercase).padding(.leading, 14)
                     // M05: a real heading, so the VoiceOver Headings rotor can
-                    // move group to group on a long Settings page.
-                    .accessibilityAddTraits(.isHeader)
+                    // move group to group on a long Settings page. Find 802
+                    // adds the level the trait alone never carried.
+                    .modulaHeading()
                     .settingsAnchor(ifPresent: anchor)
             }
             SettingsGlassCard { content }

@@ -146,11 +146,34 @@ extension View {
         modifier(ModulaHorizontalRailModifier(edgeToEdge: true, inset: inset))
     }
 
+    /// Find 634: a panel whose whole content is shorter than the space
+    /// it is given sits in the middle instead of clinging to the top.
+    /// Only the alignment role is set (iOS 18, the deployment target),
+    /// so the initial offset and size-change behaviour stay the system
+    /// defaults: content that does not fit starts at the top, scrolls
+    /// normally, and a reader who has scrolled is never moved. Callers
+    /// pass false while real rows or a form are showing, so lists and
+    /// keyboards never float; chat and feeds do not use this at all.
+    func modulaCentresShortContent(_ enabled: Bool = true) -> some View {
+        modifier(ModulaCentresShortContent(enabled: enabled))
+    }
+
     /// Apply to a vertical feed `ScrollView`: while any descendant reports
     /// `postReactionPickerPresented(true)` (hold-to-react picker / emoji scrub), the scroll
     /// view stops scrolling so the scrub drag can't also move the feed.
     func modulaFreezesScrollDuringReactions() -> some View {
         modifier(ModulaReactionScrollLock())
+    }
+}
+
+private struct ModulaCentresShortContent: ViewModifier {
+    let enabled: Bool
+    func body(content: Content) -> some View {
+        if enabled {
+            content.defaultScrollAnchor(.center, for: .alignment)
+        } else {
+            content
+        }
     }
 }
 

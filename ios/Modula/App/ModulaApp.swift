@@ -129,12 +129,12 @@ struct ModulaApp: App {
             ModulaKeyboardCommands(
                 openCommandCenter: {
                     guard environment.gate.state == .ready else { return }
-                    environment.navigation.presented = .commandCenter
+                    environment.navigation.present(.commandCenter)
                     HapticEngine.shared.play(.contextOpen)
                 },
                 openCreate: {
                     guard environment.gate.state == .ready else { return }
-                    environment.navigation.presented = .createPicker
+                    environment.navigation.present(.createPicker)
                 },
                 openSearch: {
                     guard environment.gate.state == .ready else { return }
@@ -225,7 +225,7 @@ final class ModulaAppDelegate: NSObject, UIApplicationDelegate {
             signedIn: environment.auth.isSignedIn,
             capabilities: environment.commandCapabilities()
         ) { presentation in
-            environment.navigation.presented = presentation
+            environment.navigation.present(presentation)
         }
     }
 }

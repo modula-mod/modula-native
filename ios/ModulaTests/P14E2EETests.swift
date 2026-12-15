@@ -907,7 +907,7 @@ final class ConversationEncryptionTruthTests: XCTestCase {
     func testPlainDirectNeverReadsEndToEnd() {
         let s = state(.direct, false, ["a", "b"])
         XCTAssertEqual(s.mode, .notEndToEnd)
-        XCTAssertEqual(s.rowValue, "Not end-to-end")
+        XCTAssertEqual(s.rowValue, "Standard")
         XCTAssertEqual(s.symbol, "lock.open")
         XCTAssertTrue(s.detail.contains("none of the 2"))
         XCTAssertTrue(s.visibleToModula.contains("readable form"))
@@ -988,5 +988,470 @@ final class SafetyNumberGateTests: XCTestCase {
         XCTAssertEqual(SafetyNumberGate.chatInfoRowTitle(proofRecorded: true, isDirect: false, encryptionOn: true), "Encryption")
         XCTAssertEqual(SafetyNumberGate.chatInfoRowTitle(proofRecorded: true, isDirect: true, encryptionOn: true),
                        "Encryption and safety number")
+    }
+}
+
+
+/// Chat P0 (2026-12-15): production showed eight 404 NOT_FOUND key
+/// reads, no enrolment POST and no envelope, because the recipient
+/// had never enrolled, sends never enrolled the sender, and every
+/// failure collapsed into a banner the thread did not render. These
+/// pin the pure decisions under the fix: live-or-persisted routing,
+/// server-authoritative encryption records, exactly-one-non-self participants,
+/// recipient-missing versus route-missing, distinct content-free
+/// failure copy, and the durable account-bound text queue.
+@MainActor
+final class ChatP0E2EETests: XCTestCase {
+
+    override func setUp() {
+        super.setUp()
+        E2EEQueuedTextStore.purgeAll()
+        E2EEOwnActorStore.purgeAll()
+        E2EEEnrolmentStore.purgeAll()
+    }
+
+    override func tearDown() {
+        E2EEQueuedTextStore.purgeAll()
+        E2EEOwnActorStore.purgeAll()
+        E2EEEnrolmentStore.purgeAll()
+        super.tearDown()
+    }
+
+    private func person(_ id: String, _ name: String) -> ConversationParticipant {
+        ConversationParticipant(id: id, handle: id, displayName: name, avatarURL: nil)
+    }
+
+    func testLiveEncryptionWinsWhenPersistedRecordLags() {
+        // The cache and pagination divergence: live says e2ee, the
+        // persisted record says nothing, local is off.
+        XCTAssertTrue(E2EERoutingRule.isTreatedAsEncrypted(
+            liveServerEncryption: "e2ee", persistedServerEncryption: nil, localEnabled: false))
+        // Server #536: a recognised live value is authoritative in
+        // BOTH directions. A fresh standard answer frees a chat the
+        // records still call encrypted — that is the trapped chat
+        // recovering — and a fresh encrypted answer blocks plain
+        // whatever the records say.
+        XCTAssertFalse(E2EERoutingRule.isTreatedAsEncrypted(
+            liveServerEncryption: "plaintext", persistedServerEncryption: "e2ee", localEnabled: true))
+        XCTAssertTrue(E2EERoutingRule.isTreatedAsEncrypted(
+            liveServerEncryption: "e2ee", persistedServerEncryption: "plaintext", localEnabled: false))
+        // No recognised live value: the records fail closed together,
+        // so an enable whose refresh never landed is never read as
+        // standard because the persisted record is older.
+        XCTAssertTrue(E2EERoutingRule.isTreatedAsEncrypted(
+            liveServerEncryption: nil, persistedServerEncryption: "plaintext", localEnabled: true))
+        XCTAssertTrue(E2EERoutingRule.isTreatedAsEncrypted(
+            liveServerEncryption: "something-new", persistedServerEncryption: "e2ee", localEnabled: false))
+        XCTAssertFalse(E2EERoutingRule.isTreatedAsEncrypted(
+            liveServerEncryption: "plaintext", persistedServerEncryption: nil, localEnabled: false))
+    }
+
+    func testRouterHonoursLiveEncryptionAndBlocksWithoutRemote() {
+        let router = E2EEComposerRouter(
+            isEnabled: { _ in false },
+            serverEncryption: { _ in nil },
+            sendEncrypted: { _, _, _, _ in nil }
+        )
+        XCTAssertEqual(
+            router.route(conversationID: "c1", remoteActorID: "bob", liveServerEncryption: "e2ee"),
+            .encrypted)
+        XCTAssertEqual(
+            router.route(conversationID: "c1", remoteActorID: nil, liveServerEncryption: "e2ee"),
+            .blocked)
+        XCTAssertEqual(
+            router.route(conversationID: "c1", remoteActorID: nil, liveServerEncryption: nil),
+            .plaintext)
+    }
+
+    func testEncryptionRecordFollowsTheServer() {
+        // A recognised incoming value replaces the record, standard
+        // included: nothing is sticky once the server can switch.
+        XCTAssertEqual(E2EEServerEncryptionStore.merged(existing: "e2ee", incoming: "plaintext"), "plaintext")
+        XCTAssertEqual(E2EEServerEncryptionStore.merged(existing: "plaintext", incoming: "e2ee"), "e2ee")
+        XCTAssertEqual(E2EEServerEncryptionStore.merged(existing: nil, incoming: "e2ee"), "e2ee")
+        // An omitted or unrecognised field is not evidence either way.
+        XCTAssertEqual(E2EEServerEncryptionStore.merged(existing: "e2ee", incoming: nil), "e2ee")
+        XCTAssertEqual(E2EEServerEncryptionStore.merged(existing: "plaintext", incoming: nil), "plaintext")
+        XCTAssertEqual(E2EEServerEncryptionStore.merged(existing: "e2ee", incoming: "something-new"), "e2ee")
+        XCTAssertNil(E2EEServerEncryptionStore.merged(existing: nil, incoming: nil))
+    }
+
+    func testParticipantResolverNeedsExactlyOneNonSelfActor() {
+        let me = person("actor-me", "Me")
+        let page = person("actor-page", "My Page")
+        let bob = person("actor-bob", "Bob")
+        let carol = person("actor-carol", "Carol")
+        let own: Set<String> = ["actor-me", "actor-page"]
+        // Self first must not win, which participants.first allowed.
+        XCTAssertEqual(
+            E2EEParticipantResolver.remote(kind: .direct, participants: [me, bob], ownActorIDs: own)?.id,
+            "actor-bob")
+        XCTAssertEqual(
+            E2EEParticipantResolver.remote(kind: .direct, participants: [bob], ownActorIDs: own)?.id,
+            "actor-bob")
+        // Duplicate rows for one actor collapse.
+        XCTAssertEqual(
+            E2EEParticipantResolver.remote(kind: .direct, participants: [me, bob, bob], ownActorIDs: own)?.id,
+            "actor-bob")
+        XCTAssertNil(E2EEParticipantResolver.remote(kind: .direct, participants: [me, page], ownActorIDs: own))
+        XCTAssertNil(E2EEParticipantResolver.remote(kind: .direct, participants: [me, bob, carol], ownActorIDs: own))
+        XCTAssertNil(E2EEParticipantResolver.remote(kind: .group, participants: [me, bob], ownActorIDs: own))
+        XCTAssertNil(E2EEParticipantResolver.remote(kind: .direct, participants: [bob], ownActorIDs: []))
+        XCTAssertNil(E2EEParticipantResolver.remote(kind: .direct, participants: [], ownActorIDs: own))
+    }
+
+    func testRecipientMissingIsNotRouteMissing() {
+        XCTAssertEqual(
+            E2EEService.mapRecipientFetchError(APIError.rejected(404, "NOT_FOUND")) as? E2EECryptoError,
+            .recipientNotEnrolled)
+        XCTAssertEqual(
+            E2EEService.mapRecipientFetchError(APIError.routeNotFound) as? APIError,
+            .routeNotFound)
+        XCTAssertThrowsError(try E2EEService.parseBundle(from: .object(["devices": .array([])]))) { error in
+            XCTAssertEqual(error as? E2EECryptoError, .recipientNotEnrolled)
+        }
+    }
+
+    func testFailureCopyIsDistinctAndContentFree() {
+        let waiting = E2EEFailure.message(
+            for: E2EECryptoError.recipientNotEnrolled, recipientName: "Bob", queued: true)
+        XCTAssertTrue(waiting.contains("Waiting for Bob to set up encrypted messaging"))
+        XCTAssertTrue(waiting.contains("open modula once"))
+        XCTAssertTrue(waiting.contains("kept on this iPhone"))
+        XCTAssertTrue(waiting.contains("not sent plain"))
+
+        let trust = E2EEFailure.message(
+            for: E2EECryptoError.identityKeyChanged, recipientName: "Bob", queued: true)
+        XCTAssertTrue(trust.contains("new security code"))
+
+        let offline = E2EEFailure.message(
+            for: URLError(.notConnectedToInternet), recipientName: "Bob", queued: true)
+        XCTAssertTrue(offline.contains("offline"))
+
+        let server = E2EEFailure.message(
+            for: APIError.rejected(500, "SERVER_ERROR"), recipientName: "Bob", queued: true)
+        XCTAssertTrue(server.contains("500 SERVER_ERROR"))
+
+        // A hostile or sloppy server code cannot put words, spaces or
+        // punctuation into the thread.
+        let sloppy = E2EEFailure.message(
+            for: APIError.rejected(500, "secret words! <script>"), recipientName: "Bob", queued: false)
+        XCTAssertFalse(sloppy.contains("secret words"))
+        XCTAssertFalse(sloppy.contains("<"))
+
+        let acting = E2EEFailure.message(
+            for: E2EECryptoError.actingIdentityUnsupported, recipientName: "Bob", queued: true)
+        XCTAssertTrue(acting.contains("only available as yourself"))
+
+        // Media and voice pass queued: false and get no false promise.
+        let unqueued = E2EEFailure.message(
+            for: E2EECryptoError.recipientNotEnrolled, recipientName: "Bob", queued: false)
+        XCTAssertFalse(unqueued.contains("kept on this iPhone"))
+        XCTAssertTrue(unqueued.contains("Nothing was sent plain"))
+    }
+
+    private func queuedText(state: E2EEQueuedText.State = .queuedBeforeEncryption,
+                            prepared: [String: JSONValue]? = nil) -> E2EEQueuedText {
+        E2EEQueuedText(
+            id: "11111111-2222-3333-4444-555555555555",
+            accountID: "account-1",
+            conversationID: "conv-1",
+            remoteActorID: "actor-bob",
+            remoteName: "Bob",
+            text: "words that must survive",
+            replyID: "m1", replySenderName: "Bob", replyBody: "earlier", replyDeleted: false,
+            clientMessageId: "attempt-1",
+            disappearingSeconds: nil,
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+            viewerID: "account-1", viewerHandle: "me", viewerName: "Me",
+            state: state, preparedEnvelope: prepared,
+            lastFailure: "Waiting for Bob"
+        )
+    }
+
+    func testQueuedTextPersistsAccountBoundWithItsBubble() {
+        let entry = queuedText()
+        XCTAssertTrue(E2EEQueuedTextStore.save([entry]))
+        XCTAssertEqual(E2EEQueuedTextStore.load(accountID: "account-1"), [entry])
+        XCTAssertTrue(E2EEQueuedTextStore.load(accountID: "account-2").isEmpty)
+        XCTAssertEqual(E2EEQueuedText.queueID(forLocalMessageID: entry.localMessageID), entry.id)
+        XCTAssertNil(E2EEQueuedText.queueID(forLocalMessageID: "local-ordinary"))
+        let bubble = entry.message()
+        XCTAssertEqual(bubble.id, entry.localMessageID)
+        XCTAssertEqual(bubble.body.text, "words that must survive")
+        XCTAssertEqual(bubble.localDraft, "words that must survive")
+        XCTAssertEqual(bubble.delivery, .failed)
+        XCTAssertEqual(bubble.replyTo?.id, "m1")
+    }
+
+    func testPreparedEnvelopeRoundTripsExact() {
+        // After the ratchet advances, retry may only re-post this
+        // body. The queue must give it back field for field.
+        let body: [String: JSONValue] = [
+            "senderDeviceId": .string("device-1"),
+            "contentType": .string("message"),
+            "ciphertext": .string("aGVsbG8="),
+            "clientEnvelopeId": .string("11111111-2222-3333-4444-555555555555"),
+            "ephemeralPublic": .string("eHl6"),
+        ]
+        let entry = queuedText(state: .preparedEnvelope, prepared: body)
+        XCTAssertTrue(E2EEQueuedTextStore.save([entry]))
+        let loaded = E2EEQueuedTextStore.load(accountID: "account-1")
+        XCTAssertEqual(loaded.first?.state, .preparedEnvelope)
+        XCTAssertEqual(loaded.first?.preparedEnvelope, body)
+    }
+
+    func testOwnActorsAndEnrolmentAreAccountBound() {
+        let actors = E2EEOwnActors(accountID: "account-1", actorIDs: ["actor-me"], primaryActorID: "actor-me")
+        XCTAssertTrue(E2EEOwnActorStore.save(actors))
+        XCTAssertEqual(E2EEOwnActorStore.load(accountID: "account-1"), actors)
+        XCTAssertNil(E2EEOwnActorStore.load(accountID: "account-2"))
+
+        let record = E2EEEnrolmentRecord(accountID: "account-1", deviceID: "d1", identityPublicKey: "a2V5")
+        XCTAssertTrue(E2EEEnrolmentStore.save(record))
+        XCTAssertEqual(E2EEEnrolmentStore.load(), record)
+    }
+}
+
+
+/// Per-chat encrypted <-> standard switching (server #536): the
+/// capability, the switch and events contracts, the timeline mixed
+/// history is judged under, the system rows, the explicit words,
+/// and the queued words that never follow a chat into standard on
+/// their own. Pure decisions, no server.
+@MainActor
+final class ChatModeSwitchTests: XCTestCase {
+
+    private let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+    private func at(_ seconds: TimeInterval) -> Date { t0.addingTimeInterval(seconds) }
+
+    private func event(_ id: String, _ mode: E2EEChatMode, _ seconds: TimeInterval,
+                       actor: String = "bob") -> E2EEEncryptionEvent {
+        E2EEEncryptionEvent(eventID: id, conversationID: "c1", mode: mode,
+                            actorID: actor, at: at(seconds))
+    }
+
+    private func capabilities(e2ee: [String: JSONValue]?) -> MessagingBackendCapabilities? {
+        var object: [String: JSONValue] = ["version": .number(3)]
+        if let e2ee { object["e2ee"] = .object(e2ee) }
+        return MessagingPayloadDecoder.capabilitiesV3(from: .object(object))
+    }
+
+    func testModeSwitchCapabilityAndOldServer() {
+        let current = capabilities(e2ee: ["enabled": .bool(true), "modeSwitch": .bool(true)])
+        XCTAssertEqual(current?.e2eeModeSwitch, true)
+        XCTAssertEqual(current?.e2eeEnabled, true)
+        // An old server never advertises it, so no switch is offered.
+        XCTAssertEqual(capabilities(e2ee: ["enabled": .bool(true)])?.e2eeModeSwitch, false)
+        XCTAssertEqual(capabilities(e2ee: nil)?.e2eeModeSwitch, false)
+        // The way back to standard is not behind the feature flag.
+        let flaggedOff = capabilities(e2ee: ["enabled": .bool(false), "modeSwitch": .bool(true)])
+        XCTAssertEqual(flaggedOff?.e2eeModeSwitch, true)
+        XCTAssertEqual(flaggedOff?.e2eeEnabled, false)
+        XCTAssertTrue(E2EEChatModeSwitchCopy.unavailable.contains("isn't available on this server"))
+    }
+
+    func testSwitchResponseParsing() throws {
+        let standard = try E2EEService.parseModeSwitch(from: .object([
+            "conversationId": .string("c1"), "encryption": .string("plaintext"),
+            "changed": .bool(true)]), conversationID: "c1")
+        XCTAssertEqual(standard.mode, .standard)
+        XCTAssertTrue(standard.changed)
+        let idempotent = try E2EEService.parseModeSwitch(from: .object([
+            "conversationId": .string("c1"), "encryption": .string("e2ee"),
+            "changed": .bool(false)]), conversationID: "c1")
+        XCTAssertEqual(idempotent.mode, .encrypted)
+        XCTAssertFalse(idempotent.changed)
+        // Another chat's answer, or a mode this phone does not know,
+        // is not evidence this chat moved.
+        XCTAssertThrowsError(try E2EEService.parseModeSwitch(from: .object([
+            "conversationId": .string("c2"), "encryption": .string("plaintext")]),
+            conversationID: "c1"))
+        XCTAssertThrowsError(try E2EEService.parseModeSwitch(from: .object([
+            "conversationId": .string("c1"), "encryption": .string("quantum")]),
+            conversationID: "c1"))
+    }
+
+    func testEventsParsingSortsAndDropsInvalidRows() {
+        func row(_ id: String, _ chat: String, _ mode: String, _ actor: String, _ time: String) -> JSONValue {
+            .object(["eventId": .string(id), "conversationId": .string(chat),
+                     "encryption": .string(mode), "actorId": .string(actor),
+                     "at": .string(time)])
+        }
+        let events = E2EEService.parseEncryptionEvents(from: .object(["items": .array([
+            row("e2", "c1", "plaintext", "bob", "2026-12-15T12:00:00.000Z"),
+            row("e1", "c1", "e2ee", "me", "2026-12-15T11:00:00.000Z"),
+            row("other", "c2", "e2ee", "bob", "2026-12-15T11:30:00.000Z"),
+            row("bad-mode", "c1", "quantum", "bob", "2026-12-15T11:30:00.000Z"),
+            row("", "c1", "e2ee", "bob", "2026-12-15T11:30:00.000Z"),
+            row("no-actor", "c1", "e2ee", "", "2026-12-15T11:30:00.000Z"),
+            row("no-time", "c1", "e2ee", "bob", "not a date"),
+        ])]), conversationID: "c1")
+        XCTAssertEqual(events.map(\.eventID), ["e1", "e2"])
+        XCTAssertEqual(events.map(\.mode), [.encrypted, .standard])
+        XCTAssertTrue(E2EEService.parseEncryptionEvents(from: .object([:]), conversationID: "c1").isEmpty)
+    }
+
+    func testTimelineJudgesEachMoment() {
+        let events = [event("e1", .encrypted, 100), event("e2", .standard, 200),
+                      event("e3", .encrypted, 300)]
+        XCTAssertEqual(E2EEEncryptionTimeline.mode(at: at(0), events: events), .standard)
+        XCTAssertEqual(E2EEEncryptionTimeline.mode(at: at(100), events: events), .encrypted)
+        XCTAssertEqual(E2EEEncryptionTimeline.mode(at: at(150), events: events), .encrypted)
+        XCTAssertEqual(E2EEEncryptionTimeline.mode(at: at(200), events: events), .standard)
+        XCTAssertEqual(E2EEEncryptionTimeline.mode(at: at(999), events: events), .encrypted)
+        XCTAssertNil(E2EEEncryptionTimeline.mode(at: at(0), events: []))
+        // At the server's latest-100 bound, what came before the first
+        // loaded switch is unknown, never guessed.
+        let bounded = (0..<100).map { event("e\($0)", $0.isMultiple(of: 2) ? .encrypted : .standard,
+                                             TimeInterval($0 * 10)) }
+        XCTAssertNil(E2EEEncryptionTimeline.mode(at: at(-5), events: bounded))
+        XCTAssertEqual(E2EEEncryptionTimeline.mode(at: at(0), events: bounded), .encrypted)
+    }
+
+    func testMixedHistoryGuard() {
+        let bob = ConversationParticipant(id: "bob", handle: "bob", displayName: "Bob", avatarURL: nil)
+        func plain(_ id: String, _ seconds: TimeInterval) -> Message {
+            Message(id: id, conversationID: "c1", sender: bob, body: .text("words \(id)"),
+                    sentAt: at(seconds), delivery: .sent, isOwn: false)
+        }
+        let events = [event("e1", .encrypted, 100), event("e2", .standard, 200)]
+        // The chat is standard now: standard-period words stay
+        // readable, a plain row from the encrypted period is held.
+        let judged = MessagingStore.applyingEncryptionGuard(
+            to: [plain("before", 0), plain("during", 150), plain("after", 250)],
+            treatedAsEncrypted: false, events: events)
+        XCTAssertEqual(judged[0].body.text, "words before")
+        XCTAssertFalse(judged[1].body.text.contains("words during"))
+        XCTAssertTrue(judged[1].body.text.contains("while this chat was encrypted"))
+        XCTAssertEqual(judged[2].body.text, "words after")
+        // And encrypted again, the standard periods stay readable.
+        let again = MessagingStore.applyingEncryptionGuard(
+            to: [plain("after", 250)], treatedAsEncrypted: true,
+            events: events + [event("e3", .encrypted, 300)])
+        XCTAssertEqual(again[0].body.text, "words after")
+        // No history read: the current mode judges, as before.
+        XCTAssertFalse(MessagingStore.applyingEncryptionGuard(
+            to: [plain("x", 0)], treatedAsEncrypted: true, events: nil)[0].body.text.contains("words x"))
+        XCTAssertEqual(MessagingStore.applyingEncryptionGuard(
+            to: [plain("x", 0)], treatedAsEncrypted: false, events: [])[0].body.text, "words x")
+    }
+
+    func testEventPlacement() {
+        let messages: [(id: String, sentAt: Date)] = [("m1", at(100)), ("m2", at(300))]
+        let slots = E2EEEncryptionEventPlacement.place(
+            events: [event("early", .encrypted, 0), event("middle", .standard, 200),
+                     event("late", .encrypted, 400)],
+            messages: messages, hasOlder: false)
+        XCTAssertEqual(slots.before["m1"]?.map(\.eventID), ["early"])
+        XCTAssertEqual(slots.before["m2"]?.map(\.eventID), ["middle"])
+        XCTAssertEqual(slots.trailing.map(\.eventID), ["late"])
+        // Older history unloaded: a switch older than the window waits
+        // for the messages that would place it.
+        let windowed = E2EEEncryptionEventPlacement.place(
+            events: [event("early", .encrypted, 0), event("middle", .standard, 200)],
+            messages: messages, hasOlder: true)
+        XCTAssertNil(windowed.before["m1"])
+        XCTAssertEqual(windowed.before["m2"]?.map(\.eventID), ["middle"])
+        // A chat with switches and no messages still shows its rows.
+        XCTAssertEqual(E2EEEncryptionEventPlacement.place(
+            events: [event("only", .standard, 0)], messages: [], hasOlder: false
+        ).trailing.map(\.eventID), ["only"])
+    }
+
+    func testEventActorWords() {
+        let bob = ConversationParticipant(id: "bob", handle: "bob", displayName: "Bob", avatarURL: nil)
+        XCTAssertEqual(event("e1", .standard, 0, actor: "me")
+            .text(ownActorIDs: ["me"], participants: [bob]),
+            "You switched this chat to standard.")
+        XCTAssertEqual(event("e2", .encrypted, 0)
+            .text(ownActorIDs: ["me"], participants: [bob]),
+            "Bob switched this chat to encrypted.")
+        XCTAssertEqual(event("e3", .standard, 0, actor: "stranger")
+            .text(ownActorIDs: ["me"], participants: [bob]),
+            "Someone in this chat switched this chat to standard.")
+    }
+
+    func testStandardConfirmationSaysWhatChanges() {
+        let text = E2EEChatModeSwitchCopy.standardConfirmation(remoteName: "Bob", queuedCount: 2)
+        XCTAssertTrue(text.contains("New messages in this chat will be standard"))
+        XCTAssertTrue(text.contains("not end-to-end encrypted"))
+        XCTAssertTrue(text.contains("already sent encrypted stay encrypted"))
+        XCTAssertTrue(text.contains("Bob will see a note in the chat"))
+        XCTAssertTrue(text.contains("2 encrypted messages"))
+        XCTAssertTrue(text.contains("will not be sent as standard unless you choose"))
+        let bare = E2EEChatModeSwitchCopy.standardConfirmation(remoteName: nil, queuedCount: 0)
+        XCTAssertTrue(bare.contains("the other person will see a note"))
+        XCTAssertFalse(bare.contains("kept on this iPhone"))
+    }
+
+    func testQueuedChoiceAndPreparedDuplicateWarning() {
+        let waiting = E2EEChatModeSwitchCopy.queuedChoice(preparedEnvelope: false)
+        XCTAssertTrue(waiting.contains("has not been sent as standard"))
+        XCTAssertTrue(waiting.contains("Keep it queued"))
+        XCTAssertFalse(waiting.contains("twice"))
+        XCTAssertTrue(E2EEChatModeSwitchCopy.queuedChoice(preparedEnvelope: true)
+            .contains("could deliver it twice"))
+    }
+
+    func testSwitchFailureCodesAreWaitingStates() {
+        XCTAssertEqual(E2EEFailure.classify(APIError.rejected(409, "E2EE_SENDER_KEYS_MISSING")),
+                       .senderKeysMissing)
+        XCTAssertEqual(E2EEFailure.classify(APIError.rejected(409, "E2EE_RECIPIENT_KEYS_MISSING")),
+                       .recipientNotEnrolled)
+        XCTAssertEqual(E2EEFailure.classify(APIError.rejected(404, "E2EE_DEVICE_KEYS_NOT_FOUND")),
+                       .recipientNotEnrolled)
+        XCTAssertEqual(E2EEFailure.classify(E2EECryptoError.chatModeChanged), .modeChanged)
+        let waiting = E2EEFailure.message(
+            for: APIError.rejected(409, "E2EE_RECIPIENT_KEYS_MISSING"),
+            recipientName: "Bob", queued: false, sendContext: false)
+        XCTAssertTrue(waiting.contains("Bob"))
+        XCTAssertFalse(waiting.contains("E2EE_RECIPIENT_KEYS_MISSING"))
+    }
+
+    func testRouterStandardAnswerBeatsLocalRecord() {
+        let router = E2EEComposerRouter(
+            isEnabled: { _ in true },
+            serverEncryption: { _ in "e2ee" },
+            sendEncrypted: { _, _, _, _ in nil })
+        XCTAssertEqual(router.route(conversationID: "c1", remoteActorID: "bob",
+                                    liveServerEncryption: "plaintext"), .plaintext)
+        XCTAssertEqual(router.route(conversationID: "c1", remoteActorID: "bob",
+                                    liveServerEncryption: "e2ee"), .encrypted)
+        XCTAssertEqual(router.route(conversationID: "c1", remoteActorID: nil,
+                                    liveServerEncryption: nil), .blocked)
+    }
+
+    func testGraceWordsNeedAnExplicitChoice() throws {
+        func entry(_ stamp: Bool?) -> ChatGraceOutboxEntry {
+            ChatGraceOutboxEntry(
+                id: "g1", conversationID: "c1", text: "words", replyID: nil,
+                replySenderName: nil, replyBody: nil, replyDeleted: false,
+                clientMessageId: nil, dispatchAt: t0, viewerID: "me",
+                viewerHandle: "me", viewerName: "Me", state: .held,
+                wasEncrypted: stamp)
+        }
+        XCTAssertTrue(entry(true).needsEncryptionChoice(currentEncrypted: false, everEncrypted: true))
+        XCTAssertFalse(entry(true).needsEncryptionChoice(currentEncrypted: true, everEncrypted: true))
+        XCTAssertFalse(entry(false).needsEncryptionChoice(currentEncrypted: false, everEncrypted: true))
+        // Unstamped, from before switching: a chat with recorded
+        // switches is judged encrypted, one without is not.
+        XCTAssertTrue(entry(nil).needsEncryptionChoice(currentEncrypted: false, everEncrypted: true))
+        XCTAssertFalse(entry(nil).needsEncryptionChoice(currentEncrypted: false, everEncrypted: false))
+        // And an entry persisted before the stamp existed still decodes.
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: JSONEncoder().encode(entry(true))) as? [String: Any])
+        object.removeValue(forKey: "wasEncrypted")
+        let decoded = try JSONDecoder().decode(
+            ChatGraceOutboxEntry.self,
+            from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertNil(decoded.wasEncrypted)
+    }
+
+    func testPlainReplyTargetMustBeAServerRow() {
+        XCTAssertEqual(ChatSendAttempt.plainReplyID("m1"), "m1")
+        XCTAssertNil(ChatSendAttempt.plainReplyID("e2ee-1"))
+        XCTAssertNil(ChatSendAttempt.plainReplyID("local-1"))
+        XCTAssertNil(ChatSendAttempt.plainReplyID(nil))
     }
 }

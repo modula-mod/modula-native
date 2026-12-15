@@ -272,6 +272,7 @@ struct ArticleEditorView: View {
             .scrollContentBackground(.hidden)
             .background(writingSurface.background(scheme: scheme) ?? Color.primary.opacity(0.04))
             .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+            .modulaWritingTools(.longForm(text: store.draft.longPostText))
             .accessibilityIdentifier("article.editor.longPostText")
             .accessibilityLabel("Long post text")
             if !store.draft.longPostText.isEmpty {
@@ -310,6 +311,7 @@ struct ArticleEditorView: View {
                 set: { store.draft.title = $0 }
             ), axis: .vertical)
             .font(.system(.title, design: writingDesign, weight: .bold))
+            .modulaWritingTools(.limited)
             .accessibilityIdentifier("article.editor.title")
             TextField("Subtitle (optional)", text: Binding(
                 get: { store.draft.subtitle },
@@ -317,6 +319,7 @@ struct ArticleEditorView: View {
             ), axis: .vertical)
             .font(.system(.subheadline, design: writingDesign))
             .foregroundStyle(.secondary)
+            .modulaWritingTools(.limited)
             .accessibilityIdentifier("article.editor.subtitle")
             headerImageEditor
             Divider()
@@ -325,7 +328,7 @@ struct ArticleEditorView: View {
             }
             addBlockMenu(after: nil)
             audiencePicker
-            Text("Formatting: **bold**, _italic_ and `code` work inside paragraph and quote text.")
+            Text("Formatting: **bold**, _italic_ and `code` work inside paragraph and quote text. Writing Tools, where your device offers them, leave quotes and code alone.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -346,6 +349,7 @@ struct ArticleEditorView: View {
                     set: { store.setAltText(imageID: header.id, text: $0) }
                 ))
                 .font(.caption)
+                .modulaWritingTools(.disabled)
                 .accessibilityIdentifier("article.editor.headerAltText")
                 Button("Remove header image", role: .destructive) { store.clearHeaderImage() }
                     .font(.caption)
@@ -409,6 +413,7 @@ struct ArticleEditorView: View {
                         set: { store.setAltText(imageID: image.id, text: $0) }
                     ))
                     .font(.caption)
+                    .modulaWritingTools(.disabled)
                     Button("Remove image", role: .destructive) { store.clearBlockImage(blockID: block.id) }
                         .font(.caption)
                 } else {
@@ -438,6 +443,7 @@ struct ArticleEditorView: View {
                 ), axis: .vertical)
                 .font(blockFont(block.kind))
                 .lineSpacing(writingSurface.lineSpacing)
+                .modulaWritingTools(blockWritingTools(block))
                 .accessibilityIdentifier("article.editor.blockText")
             }
         }
@@ -462,6 +468,18 @@ struct ArticleEditorView: View {
                 .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
         }
         .accessibilityIdentifier("article.editor.addBlock")
+    }
+
+    /// Find 560: a quote is somebody else's words and alt text is an
+    /// exact description, so neither is ever offered; headings get the
+    /// limited tool; a paragraph holding code or a reference gets none,
+    /// because a SwiftUI field cannot protect part of itself.
+    private func blockWritingTools(_ block: SocialArticleDraft.ArticleDraftBlock) -> ModulaWritingToolsPolicy {
+        switch block.kind {
+        case "quote": .disabled
+        case "heading1", "heading2", "heading3": .limited
+        default: .longForm(text: block.text)
+        }
     }
 
     private func blockKindLabel(_ kind: String) -> String {

@@ -712,15 +712,24 @@ actor ScriptedDiscoverRepository: DiscoverRepository {
         var page: PostsPage?
     }
 
+    struct HashtagResponse: Sendable {
+        var hold: String?
+        var page: HashtagTimelinePage?
+        var fails = false
+    }
+
     private let gate: AuditRequestGate
     private var responses: [Response]
     private var postsResponses: [PostsResponse]
+    private var hashtagResponses: [HashtagResponse]
     private var calls: [String] = []
 
-    init(gate: AuditRequestGate, responses: [Response], postsResponses: [PostsResponse] = []) {
+    init(gate: AuditRequestGate, responses: [Response], postsResponses: [PostsResponse] = [],
+         hashtagResponses: [HashtagResponse] = []) {
         self.gate = gate
         self.responses = responses
         self.postsResponses = postsResponses
+        self.hashtagResponses = hashtagResponses
     }
 
     func recordedCalls() -> [String] { calls }
@@ -747,7 +756,13 @@ actor ScriptedDiscoverRepository: DiscoverRepository {
     func modules(cursor: String?) async throws -> ModulesPage { throw APIError.invalidResponse }
     func follow(person: DiscoverPerson) async throws { throw APIError.invalidResponse }
     func unfollow(person: DiscoverPerson) async throws { throw APIError.invalidResponse }
-    func hashtagPosts(tag: String, cursor: String?) async throws -> HashtagTimelinePage { throw APIError.invalidResponse }
+    func hashtagPosts(tag: String, cursor: String?) async throws -> HashtagTimelinePage {
+        guard !hashtagResponses.isEmpty else { throw APIError.invalidResponse }
+        let response = hashtagResponses.removeFirst()
+        if let hold = response.hold { await gate.hold(hold) }
+        if response.fails { throw APIError.rejected(400, "VALIDATION_FAILED") }
+        return response.page ?? HashtagTimelinePage(posts: PostsPage(items: [], nextCursor: nil), hashtag: nil)
+    }
     func explore(cursor: String?) async throws -> ExplorePage { throw APIError.invalidResponse }
     func topicFeeds() async throws -> [DiscoverTopic] { throw APIError.invalidResponse }
     func topicFeed(slug: String) async throws -> DiscoverTopic { throw APIError.invalidResponse }
@@ -908,5 +923,124 @@ final class SearchRequestOwnershipTests: XCTestCase {
         XCTAssertNil(store.posts.nextCursor)
         XCTAssertEqual(store.posts.loadState, .idle)
         XCTAssertNil(store.actionError)
+    }
+}
+
+// MARK: - Find 891 / 842: hashtag ownership and home scroll steps
+
+/// WRITTEN, NOT EXECUTED on the VPS (no Xcode toolchain); the Mac session
+/// owns the first run.
+@MainActor
+final class HashtagRequestOwnershipTests: XCTestCase {
+    private func post(_ id: String) -> DiscoverPost {
+        DiscoverPost(id: id, author: nil, createdAt: Date(), text: nil, kind: .text,
+                     media: nil, likeCount: 0, replyCount: 0, audience: nil)
+    }
+
+    private func page(_ ids: [String], cursor: String? = nil) -> HashtagTimelinePage {
+        HashtagTimelinePage(posts: PostsPage(items: ids.map(post), nextCursor: cursor), hashtag: nil)
+    }
+
+    /// An identity change while a hashtag refresh is in flight: the
+    /// previous identity's posts, cursor and loaded state never write
+    /// themselves back into the emptied store.
+    func testIdentityChangeDropsAnInFlightHashtagRefresh() async {
+        let gate = AuditRequestGate()
+        let fake = ScriptedDiscoverRepository(gate: gate, responses: [], hashtagResponses: [
+            .init(hold: "tag", page: page(["old-1"], cursor: "c1")),
+        ])
+        let store = DiscoverStore(repository: fake)
+        let loading = Task { await store.refreshHashtag("#modula") }
+        await gate.waitForArrival("tag")
+        store.resetForAccountChange()
+        await gate.release("tag")
+        await loading.value
+        XCTAssertTrue(store.hashtagTimeline(for: "modula").items.isEmpty)
+        XCTAssertNil(store.hashtagTimeline(for: "modula").nextCursor)
+        XCTAssertEqual(store.hashtagTimeline(for: "modula").loadState, .idle)
+        XCTAssertNil(store.actionError)
+    }
+
+    /// A stale failure is dropped the same way: no error state and no
+    /// action error land on the next identity.
+    func testIdentityChangeDropsAnInFlightHashtagFailure() async {
+        let gate = AuditRequestGate()
+        let fake = ScriptedDiscoverRepository(gate: gate, responses: [], hashtagResponses: [
+            .init(hold: "tag-fail", fails: true),
+        ])
+        let store = DiscoverStore(repository: fake)
+        let loading = Task { await store.refreshHashtag("modula") }
+        await gate.waitForArrival("tag-fail")
+        store.resetForAccountChange()
+        await gate.release("tag-fail")
+        await loading.value
+        XCTAssertEqual(store.hashtagTimeline(for: "modula").loadState, .idle)
+        XCTAssertNil(store.actionError)
+    }
+
+    /// A page requested before a fresher refresh appends nothing and
+    /// moves no cursor once that refresh owns the timeline.
+    func testStaleHashtagPageIsDroppedWhole() async {
+        let gate = AuditRequestGate()
+        let fake = ScriptedDiscoverRepository(gate: gate, responses: [], hashtagResponses: [
+            .init(page: page(["a"], cursor: "c1")),
+            .init(hold: "tag-more", page: page(["b"], cursor: "c2")),
+            .init(page: page(["x"])),
+        ])
+        let store = DiscoverStore(repository: fake)
+        await store.refreshHashtag("modula")
+        let paging = Task { await store.loadMoreHashtag("modula") }
+        await gate.waitForArrival("tag-more")
+        await store.refreshHashtag("modula")
+        await gate.release("tag-more")
+        await paging.value
+        XCTAssertEqual(store.hashtagTimeline(for: "modula").items.map(\.id), ["x"])
+        XCTAssertNil(store.hashtagTimeline(for: "modula").nextCursor)
+        XCTAssertEqual(store.hashtagTimeline(for: "modula").loadState, .loaded)
+    }
+
+    /// The ordinary path still loads, pages and settles.
+    func testHashtagLoadAndPageStillWork() async {
+        let gate = AuditRequestGate()
+        let fake = ScriptedDiscoverRepository(gate: gate, responses: [], hashtagResponses: [
+            .init(page: page(["a"], cursor: "c1")),
+            .init(page: page(["a", "b"])),
+        ])
+        let store = DiscoverStore(repository: fake)
+        await store.refreshHashtag("#Modula")
+        await store.loadMoreHashtag("modula")
+        XCTAssertEqual(store.hashtagTimeline(for: "modula").items.map(\.id), ["a", "b"])
+        XCTAssertEqual(store.hashtagTimeline(for: "modula").loadState, .loaded)
+    }
+}
+
+final class MolibooHomeScrollStepsTests: XCTestCase {
+    func testOrdinaryTravelChangesNothing() {
+        let start = MolibooHomeScrollSteps()
+        XCTAssertEqual(MolibooHomeScrollSteps.next(previous: start, offset: 0), start)
+        XCTAssertEqual(MolibooHomeScrollSteps.next(previous: start, offset: 60), start)
+        XCTAssertEqual(MolibooHomeScrollSteps.next(previous: start, offset: -40), start)
+    }
+
+    func testLinesKeepTheirDeadBands() {
+        let start = MolibooHomeScrollSteps()
+        // Inside the band the previous answer stands, both ways.
+        XCTAssertTrue(MolibooHomeScrollSteps.next(previous: start, offset: 100).needBubbleNear)
+        let away = MolibooHomeScrollSteps.next(previous: start, offset: 200)
+        XCTAssertFalse(away.needBubbleNear)
+        XCTAssertTrue(away.ambienceNear)
+        XCTAssertFalse(MolibooHomeScrollSteps.next(previous: away, offset: 100).needBubbleNear)
+        XCTAssertTrue(MolibooHomeScrollSteps.next(previous: away, offset: 80).needBubbleNear)
+        XCTAssertTrue(MolibooHomeScrollSteps.next(previous: start, offset: 540).ambienceNear)
+        let deep = MolibooHomeScrollSteps.next(previous: start, offset: 900)
+        XCTAssertEqual(deep, MolibooHomeScrollSteps(needBubbleNear: false, ambienceNear: false))
+        XCTAssertFalse(MolibooHomeScrollSteps.next(previous: deep, offset: 540).ambienceNear)
+        XCTAssertTrue(MolibooHomeScrollSteps.next(previous: deep, offset: 500).ambienceNear)
+    }
+
+    func testNonFiniteOffsetKeepsThePreviousAnswer() {
+        let deep = MolibooHomeScrollSteps(needBubbleNear: false, ambienceNear: false)
+        XCTAssertEqual(MolibooHomeScrollSteps.next(previous: deep, offset: .nan), deep)
+        XCTAssertEqual(MolibooHomeScrollSteps.next(previous: deep, offset: .infinity), deep)
     }
 }

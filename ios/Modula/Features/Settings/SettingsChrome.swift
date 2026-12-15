@@ -210,6 +210,10 @@ struct SettingsDesignedUnavailableCanvas: View {
 /// already reserves the floating chrome in the scroll margins, and
 /// the old fixed 120 pt here stacked on top of it as a blank screenful.
 struct SettingsScrollCanvas<Content: View>: View {
+    /// Find 634, opt-in per page and per state: true only while the
+    /// page is an empty or recovery state with nothing to read from
+    /// the top. Rows, forms and skeletons keep the top.
+    var centresShortContent = false
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -222,6 +226,7 @@ struct SettingsScrollCanvas<Content: View>: View {
             .padding(.bottom, 32)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .modulaCentresShortContent(centresShortContent)
         .settingsAnchorScrolling()
         .modulaSoftScrollEdge()
         .settingsFlowPage()
@@ -643,6 +648,7 @@ struct SettingsTileRow: View {
     /// Round 25: search text to bold inside the title (Settings search results).
     var highlight: String? = nil
     var action: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         Button {
@@ -651,18 +657,27 @@ struct SettingsTileRow: View {
         } label: {
             HStack(spacing: 12) {
                 SettingsIconTile(symbol: symbol)
-                VStack(alignment: .leading, spacing: 1) {
-                    // Round 23: wraps instead of shrinking / truncating.
-                    Text(highlight.map { ModulaSearchHighlight.attributed(title, query: $0) } ?? AttributedString(title))
-                        .foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
-                    if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                // Find 665: the value used to be squeezed to one truncated
+                // line beside the title at every size. At accessibility
+                // sizes the same views stack and the value is read whole;
+                // the tile and chevron stay where they were.
+                ModulaAdaptiveRow {
+                    VStack(alignment: .leading, spacing: 1) {
+                        // Round 23: wraps instead of shrinking / truncating.
+                        Text(highlight.map { ModulaSearchHighlight.attributed(title, query: $0) } ?? AttributedString(title))
+                            .foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+                        if let subtitle, !subtitle.isEmpty {
+                            Text(subtitle).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-                }
-                Spacer(minLength: 8)
-                if let value, !value.isEmpty {
-                    Text(value).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                        .padding(.trailing, showsChevron ? 4 : 0)
+                    if let value, !value.isEmpty {
+                        Spacer(minLength: 8)
+                        Text(value).foregroundStyle(.secondary)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                            .truncationMode(.middle)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.trailing, showsChevron ? 4 : 0)
+                    }
                 }
                 if showsChevron {
                     Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
@@ -778,6 +793,9 @@ struct GeneralBehaviourSettingsPage: View {
     @AppStorage("gestures.postSwipeActions") private var postSwipeActions = true
     @AppStorage("settings.keyboard.periodShortcut") private var autocorrect = true
     @AppStorage("settings.keyboard.capsLock") private var autoCaps = true
+    @AppStorage(ModulaPreferences.Key.modulaKeyboard) private var modulaKeyboard = false
+    @AppStorage(ModulaPreferences.Key.keyboardLanguage) private var keyboardLanguage = "en"
+    @State private var learnedCleared = false
     @AppStorage("settings.finder.includeModules") private var includeModules = true
     @AppStorage("settings.finder.peopleFirst") private var peopleFirst = false
     @AppStorage("settings.sharing.includeHandle") private var includeHandle = true
@@ -907,6 +925,35 @@ struct GeneralBehaviourSettingsPage: View {
                 SettingsTileToggle(title: "Autocorrect in composers", symbol: "keyboard", isOn: $autocorrect).settingsAnchor("settings.keyboard.periodShortcut")
                 SettingsDivider()
                 SettingsTileToggle(title: "Auto-capitalise sentences", symbol: "textformat", isOn: $autoCaps).settingsAnchor("settings.keyboard.capsLock")
+                SettingsDivider()
+                SettingsTileToggle(title: "modula keyboard", symbol: "keyboard.fill", isOn: $modulaKeyboard)
+                    .settingsAnchor("settings.keyboard.modulaKeyboard")
+                    .accessibilityIdentifier("settings.keyboard.modulaKeyboard")
+                Text("Our keyboard inside chats, posts, comments and In-Mail, in English and Română with long-press ă â î ș ț. The Apple keyboard is always one tap away inside it, and password, payment, email and handle fields never use it. Suggestions come from the system spell checker and words learned only on this device — not Apple's autocorrect, and no swipe typing or dictation in the keyboard itself. Nothing you type is logged or sent anywhere.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if modulaKeyboard {
+                    SettingsDivider()
+                    HStack(spacing: 12) {
+                        SettingsIconTile(symbol: "globe")
+                        Text("Keyboard language")
+                        Spacer()
+                        Picker("Keyboard language", selection: $keyboardLanguage) {
+                            ForEach(ModulaKeyboardLanguage.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                    }
+                    .frame(minHeight: 52)
+                    .accessibilityIdentifier("settings.keyboard.language")
+                    SettingsDivider()
+                    Button(learnedCleared ? "Learned words cleared" : "Clear learned words", role: .destructive) {
+                        ModulaKeyboardLearnedWords().clear(
+                            identity: ModulaRecordingIdentity.key(accountId: app.auth.account?.accountId, actingActorId: app.actingActor.actingActorId))
+                        learnedCleared = true
+                    }
+                    .frame(minHeight: 52)
+                    .accessibilityIdentifier("settings.keyboard.clearLearned")
+                }
             }
             shortcutList
             SettingsGroup(title: "Search", anchor: "behaviour.search") {
@@ -1097,7 +1144,7 @@ struct PrivacySafetySettingsPage: View {
             SettingsGroup(title: "Privacy", subtitle: "Your email and phone number are never shown on your identity.", anchor: "privacy.privacy") {
                 SettingsTileRow(title: "Blocked Accounts", symbol: "nosign") { app.navigation.open(.settings(.privacy(.blocked))) }
                 SettingsDivider()
-                SettingsTileRow(title: "Safety & Reporting", subtitle: "Muted words, sensitive content", symbol: "shield.checkered") { app.navigation.open(.settings(.safety(.root))) }
+                SettingsTileRow(title: "Safety & Reporting", subtitle: "Muted words, sensitive content", symbol: ModulaSystemSymbol.validated("shield.checkered", fallback: "shield")) { app.navigation.open(.settings(.safety(.root))) }
                 SettingsDivider()
                 SettingsTileRow(title: "Export Your Data", symbol: "square.and.arrow.up") { app.navigation.open(.settings(.dataStorage(.export))) }
                 SettingsDivider()

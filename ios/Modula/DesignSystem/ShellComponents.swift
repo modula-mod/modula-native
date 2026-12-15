@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import Combine
 import AudioToolbox
 import Network
@@ -53,6 +54,121 @@ final class ModulaScrollActivity {
     static let shared = ModulaScrollActivity()
     private(set) var isScrolling = false
     func set(_ scrolling: Bool) { if isScrolling != scrolling { isScrolling = scrolling } }
+}
+
+// MARK: - Feed chrome hide-on-scroll (Andrei, 2026-12-15)
+
+/// Pure direction-and-hysteresis policy for hiding the tab capsule and
+/// the accessory strip above it while the Home feed scrolls down.
+/// Travel accumulates only while the direction holds, so jitter at a
+/// boundary can never flicker the bar: hiding needs 64 pt of sustained
+/// downward travel past 140 pt, returning needs 36 pt back up, and the
+/// top of the feed always shows the bar. The first sample only seeds,
+/// so a feed restored deep in its scroll never starts stranded.
+enum FeedChromeHidePolicy {
+    struct State: Equatable, Sendable {
+        var hidden = false
+        var lastOffset: CGFloat?
+        var travel: CGFloat = 0
+    }
+
+    static let topZone: CGFloat = 32
+    static let minimumOffset: CGFloat = 140
+    static let hideTravel: CGFloat = 64
+    static let showTravel: CGFloat = 36
+
+    nonisolated static func next(_ state: State, offset: CGFloat, keepVisible: Bool) -> State {
+        if keepVisible || offset <= topZone {
+            return State(hidden: false, lastOffset: max(offset, 0), travel: 0)
+        }
+        guard let last = state.lastOffset else {
+            return State(hidden: false, lastOffset: offset, travel: 0)
+        }
+        var next = state
+        next.lastOffset = offset
+        let delta = offset - last
+        guard delta != 0 else { return next }
+        if next.travel != 0, (next.travel > 0) != (delta > 0) {
+            next.travel = delta
+        } else {
+            next.travel += delta
+        }
+        if !next.hidden, offset >= minimumOffset, next.travel >= hideTravel {
+            next.hidden = true
+            next.travel = 0
+        } else if next.hidden, next.travel <= -showTravel {
+            next.hidden = false
+            next.travel = 0
+        }
+        return next
+    }
+}
+
+/// The Home feed's scroll verdict, read only by the shell. Samples land
+/// in an ignored policy state and publish solely when the Bool flips,
+/// so a scroll frame re-renders neither the feed nor the shell.
+@MainActor @Observable
+final class FeedChromeScrollState {
+    static let shared = FeedChromeScrollState()
+    private(set) var hidden = false
+    @ObservationIgnored private var policy = FeedChromeHidePolicy.State()
+
+    func update(offset: CGFloat) {
+        // VoiceOver and Switch Control navigation is never hidden away.
+        let keepVisible = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+        policy = FeedChromeHidePolicy.next(policy, offset: offset, keepVisible: keepVisible)
+        if hidden != policy.hidden { hidden = policy.hidden }
+    }
+
+    /// Leaving the feed, opening the Board or switching feed: the bar
+    /// is simply back, and the next sample re-seeds from wherever the
+    /// feed really is.
+    func show() {
+        policy = FeedChromeHidePolicy.State()
+        if hidden { hidden = false }
+    }
+}
+
+/// A header surface attached to the top of the screen whose bottom
+/// edge droops at the centre, adapted from the liquid Path work in
+/// draft #817 (`LiquidEdgeShape`) for a header that expands in place.
+/// Pure Path, background only -- never a mask or clip over text, no
+/// shader, no blur metaball. The bulge lives inside the rect (the
+/// sides rest higher, the centre reaches the bottom), so the shape
+/// can carry a progressive-blur background without spilling it.
+struct LiquidHeaderExpansionShape: Shape {
+    var bulge: CGFloat
+    var cornerRadius: CGFloat
+
+    var animatableData: CGFloat {
+        get { bulge }
+        set { bulge = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        guard rect.width > 0, rect.height > 0 else { return path }
+        let r = min(cornerRadius, rect.width / 2, rect.height / 2)
+        let droop = min(max(bulge, 0), rect.height / 2)
+        let baseY = rect.maxY - droop
+        let midX = rect.midX
+        let c = rect.width * 0.28
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: baseY - r))
+        path.addQuadCurve(to: CGPoint(x: rect.maxX - r, y: baseY),
+                          control: CGPoint(x: rect.maxX, y: baseY))
+        path.addCurve(to: CGPoint(x: midX, y: rect.maxY),
+                      control1: CGPoint(x: midX + c, y: baseY),
+                      control2: CGPoint(x: midX + c * 0.45, y: rect.maxY))
+        path.addCurve(to: CGPoint(x: rect.minX + r, y: baseY),
+                      control1: CGPoint(x: midX - c * 0.45, y: rect.maxY),
+                      control2: CGPoint(x: midX - c, y: baseY))
+        path.addQuadCurve(to: CGPoint(x: rect.minX, y: baseY - r),
+                          control: CGPoint(x: rect.minX, y: baseY))
+        path.closeSubpath()
+        return path
+    }
 }
 
 /// A modifier, not a plain extension, so the opaque fill can read the

@@ -363,3 +363,40 @@ bump; per-capability quotas server-side; deployment of function.invoke.
 Native needs next: the Fabric governed-media host component and attach,
 an allowlisted component set (remote image URIs), a CPU/memory watchdog,
 and device proof of a local production bundle end to end (including which UIManager path the runtime takes and whether both module proxies can be guarded on device).
+
+## 8. Declared gesture arbitration (find 564)
+
+No gesture library is adopted by this section, and none may be added
+without its licence, exact version, native-module and store review
+first — section 2 already forbids contributions shipping native code
+or dependencies with native modules, so any gesture engine is the
+host's, pinned by the host. Whether or not one is ever adopted, a
+contribution that wants a gesture the shell also uses must declare it;
+undeclared means the shell wins, always.
+
+A declaration is a table in the manifest, one row per gesture, closed
+vocabulary only: gesture (`swipe|pinch|drag|longPress|doubleTap`),
+region (a declared surface region, never arbitrary coordinates),
+relation to each shell gesture it meets (`competes|simultaneous|
+exclusive|failsTo`), and the visible or assistive alternative that
+does the same job without the gesture. A row with no alternative is
+refused: a gesture is never the only way to do anything.
+
+| Shell gesture | Default | A declaration may ask |
+|---|---|---|
+| Shell scroll | Shell wins | Simultaneous only for pinch; a vertical drag competes and loses unless the region is not scrollable |
+| Panel dismiss / pull | Shell wins | Nothing. Dismissal is never trappable |
+| Tab and dock navigation, edge back | Shell wins | Nothing at screen edges; interior swipes may compete |
+| Long-press menus | Shell wins | Exclusive inside a declared canvas region, with a visible menu alternative |
+| Game controls | No host today | Exclusive inside the game surface only, shell dismissal and navigation still reserved |
+
+Rules: the host arbitrates, JS never sees a shell gesture it was not
+granted; relations are resolved at prepare time and an unknown or
+contradictory row refuses the surface rather than guessing; VoiceOver,
+Switch Control and keyboard routes are the declared alternatives, not
+an afterthought; arbitration must not add scroll jank — a surface that
+cannot decide within the host's gesture deadline loses to the shell.
+Proof owed before any claim: a first-party diagnostic surface with a
+declared table, exercised on device for scroll, dismissal and the
+assistive alternative. Today there is no RN panel/tab host and no game
+host, so this is contract, not behaviour.

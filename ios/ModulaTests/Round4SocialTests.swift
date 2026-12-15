@@ -355,3 +355,15 @@ final class StoryComposerAvailabilityTests: XCTestCase {
         layer.straighten(); XCTAssertEqual(layer.rotation, 0)
     }
 }
+
+final class StoryBakingLoadingTests: XCTestCase {
+    func testBakingNeverShowsASpinnerAndLiveCanvasIsUnchanged() {
+        XCTAssertTrue(StoryLayerLoadingPolicy.showsSpinner(isBaking: false, hasImage: false),
+                      "the live canvas still says a GIF or cutout is loading")
+        XCTAssertFalse(StoryLayerLoadingPolicy.showsSpinner(isBaking: false, hasImage: true))
+        XCTAssertFalse(StoryLayerLoadingPolicy.showsSpinner(isBaking: true, hasImage: false),
+                       "an unloaded layer is omitted from the file, never flattened as a spinner")
+        XCTAssertFalse(StoryLayerLoadingPolicy.showsSpinner(isBaking: true, hasImage: true),
+                       "a loaded GIF bakes its first frame")
+    }
+}

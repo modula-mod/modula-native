@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import CoreHaptics
+import os
 
 enum ModulaSpacing { static let hairline = GeneratedDesignContract.Spacing.hairline; static let xxs = GeneratedDesignContract.Spacing.xxs; static let xs = GeneratedDesignContract.Spacing.xs; static let sm = GeneratedDesignContract.Spacing.sm; static let md = GeneratedDesignContract.Spacing.md; static let lg = GeneratedDesignContract.Spacing.lg; static let xl = GeneratedDesignContract.Spacing.xl }
 enum ModulaRadius {
@@ -22,8 +23,17 @@ enum ModulaLayout {
     static let hairlineOpacity = GeneratedDesignContract.Elevation.hairlineOpacity
     /// Near-edge gutter for full-width Home/Profile posts (Edge Picker still carves the trailing edge).
     static let postBleedGutter = 4.0
-    /// Home top-chrome wordmark. Fits an inline nav bar without hitting hamburger / + / chat.
-    static let homeWordmarkHeight = 28.0
+    /// The shell wordmark -- Home's top bar and the sidebar header, the
+    /// two places the brand names the shell itself. One token, the
+    /// sidebar's size (Andrei, 2026-12-15: Home the same size as the
+    /// sidebar; Home was a fixed 28, the sidebar 26 scaled), scaled
+    /// with Dynamic Type in `ModulaShellWordmark` and capped so an
+    /// accessibility size cannot crowd the header controls out. Other
+    /// wordmarks are other roles and keep their own sizes: the page
+    /// title's mark above a large title, the folded story tray beside
+    /// its avatars, auth, splash, lock, cards and inline marks.
+    static let shellWordmarkHeight = 26.0
+    static let shellWordmarkMaximumHeight = 34.0
     /// Extra bottom scroll margin so the floating tab accessory never covers the last rows.
     static let accessoryClearance = 56.0
     static let railRestingWidth = 46.0
@@ -33,11 +43,79 @@ enum ModulaLayout {
     /// Stage height for a post whose media is missing or has no declared size.
     static let mediaUnavailableHeight = GeneratedDesignContract.Layout.mediaUnavailableHeight
 }
+/// The one check for a system symbol name Modula cannot guarantee:
+/// a server, module, extension or package can name a symbol this
+/// iOS does not have (a few local literals are just as unproven),
+/// and SwiftUI draws an unknown
+/// name as nothing at all -- a blank slot where a control should be.
+/// A name is drawable only when UIImage(systemName:) resolves it on
+/// this device; anything else takes the caller's local fallback.
+/// Results are cached (bounded), because rails and registries ask
+/// for the same names on every render.
+enum ModulaSystemSymbol {
+    /// Longer than any symbol this iOS ships, short enough that a
+    /// server or a package cannot hand the cache an essay for a key
+    /// (review 6354604566). A name past it is not a symbol name, so
+    /// it is refused before it is looked up or remembered.
+    static let maximumNameLength = 128
+    private static let cache = OSAllocatedUnfairLock(initialState: [String: Bool]())
+
+    /// The trimmed name when this iOS can draw it, nil otherwise.
+    /// For a caller whose honest fallback is no icon, or a symbol
+    /// chosen from local state.
+    static func existing(_ candidate: String?) -> String? {
+        guard let name = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !name.isEmpty, name.count <= maximumNameLength,
+              isDrawable(name) else { return nil }
+        return name
+    }
+
+    /// The candidate when drawable, else the local fallback. A
+    /// fallback this iOS cannot draw either still never leaves a
+    /// blank slot.
+    static func validated(_ candidate: String?, fallback: String) -> String {
+        existing(candidate) ?? existing(fallback) ?? "square"
+    }
+
+    private static func isDrawable(_ name: String) -> Bool {
+        if let cached = cache.withLock({ $0[name] }) { return cached }
+        let drawable = UIImage(systemName: name) != nil
+        cache.withLock { if $0.count < 512 || $0[name] != nil { $0[name] = drawable } }
+        return drawable
+    }
+}
 /// Named brand colours from the design contract (soft lavender behind Premium glass).
 enum ModulaBrandPalette {
     static let lavenderMist = GeneratedDesignContract.Palette.lavenderMist
     static let lavender = GeneratedDesignContract.Palette.lavender
     static let lavenderDeep = GeneratedDesignContract.Palette.lavenderDeep
+}
+/// Swipe-action backgrounds (2026-12-15, Saved showed a blank white swipe
+/// in dark mode). A list swipe paints its background from the button tint
+/// and draws the label in white, and the app root sets .tint(.primary) --
+/// white in dark mode, black in light -- so a swipe button with no tint of
+/// its own, or tinted .primary, is white under a white label. The
+/// destructive role alone did not save it, and .accentColor is no refuge
+/// either: the AccentColor asset (#369CAA) is 3.23:1 under white. Every
+/// swipe button therefore carries one of these fixed colours, each at
+/// least 4.5:1 under a white label in both schemes (pinned by
+/// AppearanceExperienceTests); the bright system yellow, green, orange
+/// and grey they replace were all under that line.
+enum ModulaSwipeTint: UInt, CaseIterable {
+    case red = 0xD92D20
+    case blue = 0x175CD3
+    case indigo = 0x3538CD
+    case green = 0x067647
+    case orange = 0xB54708
+    case amber = 0xA15C07
+    case neutral = 0x475467
+    case neutralDark = 0x344054
+
+    var color: Color {
+        Color(red: Double((rawValue >> 16) & 255) / 255,
+              green: Double((rawValue >> 8) & 255) / 255,
+              blue: Double(rawValue & 255) / 255)
+    }
 }
 /// Premium screen metrics from the design contract.
 typealias ModulaPremiumMetrics = GeneratedDesignContract.Premium
@@ -953,23 +1031,23 @@ struct ModulaAvatar: View {
     static func initials(from name: String) -> String {
         let words = name.split(whereSeparator: { $0 == " " || $0 == "@" || $0 == "." }).prefix(2)
         let letters = words.compactMap(\.first).map { String($0).uppercased() }.joined()
-        return letters.isEmpty ? "?" : letters
+        return letters.isEmpty ? "M" : letters
     }
 
     /// Round 22 polish: while the photo loads the monogram breathes softly instead of a spinner
     /// (a spinner in a 22pt avatar read as an error). Still under Reduce Motion.
     private var loadingView: some View {
+        // Stable initials, no breathing opacity: a known person never
+        // flashes through a placeholder state on the way to their
+        // photo, and the memory cache seeds re-appearing avatars
+        // with the photo itself.
         initialsView
-            .phaseAnimator(ModulaEffectGate.reduceMotion(reduceMotion) ? [1.0] : [1.0, 0.55]) { view, value in
-                view.opacity(value)
-            } animation: { _ in .easeInOut(duration: 0.9) }
             .accessibilityLabel("Loading profile avatar")
     }
 
     private var failureView: some View {
-        Circle()
-            .fill(Color.secondary.opacity(0.12))
-            .overlay(Image(systemName: "person.crop.circle.badge.exclamationmark").foregroundStyle(.secondary))
+        // The person's initials, not a generic person icon.
+        initialsView
             .accessibilityLabel("Profile avatar could not be loaded")
     }
 }
@@ -1839,6 +1917,41 @@ struct ModulaErrorState: View { var message: String; var retry: (() -> Void)?; v
 struct ModulaHero<Content: View>: View { var title: String; var subtitle: String; @ViewBuilder var artwork: Content; var body: some View { ZStack(alignment: .bottomLeading) { artwork.frame(maxWidth: .infinity).frame(height: ModulaLayout.heroHeight).clipped(); LinearGradient(colors: [.clear, .black.opacity(0.75)], startPoint: .center, endPoint: .bottom); VStack(alignment: .leading) { Text(title).font(.largeTitle.bold()); Text(subtitle) }.foregroundStyle(.white).padding(ModulaLayout.heroPadding) }.clipShape(RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous)) } }
 struct ModulaMetadataRail: View { var values: [(String, String)]; var body: some View { HStack { ForEach(Array(values.enumerated()), id: \.offset) { _, value in ModulaMetric(value: value.0, label: value.1); Spacer() } }.padding(.vertical, 8) } }
 
+// MARK: - Accessibility row and heading contracts (finds 665, 802)
+
+/// One content builder in two layouts: a row at ordinary sizes, stacked
+/// leading at accessibility Dynamic Type sizes. Because the same views
+/// move between layouts instead of being built twice, a stateful control
+/// in the content is never duplicated and reading order stays the order
+/// the caller wrote. Callers keep fixed chrome (an icon tile, a chevron)
+/// outside it, and must not truncate in the stacked layout what the row
+/// truncated for width.
+struct ModulaAdaptiveRow<Content: View>: View {
+    var rowSpacing: CGFloat = 12
+    var stackedSpacing: CGFloat = 2
+    @ViewBuilder var content: Content
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: stackedSpacing))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: rowSpacing))
+        layout { content }
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+extension View {
+    /// A section heading with its level, not just the header trait, so
+    /// VoiceOver can say where a section sits. Sections are level two:
+    /// the page or panel title above them is the level-one name, and no
+    /// caller here invents a deeper hierarchy than the page really has.
+    /// Cards and rows never take this; only text that introduces a section.
+    func modulaHeading(_ level: AccessibilityHeadingLevel = .h2) -> some View {
+        accessibilityAddTraits(.isHeader).accessibilityHeading(level)
+    }
+}
+
 /// The one section header for the whole app (Round 21 merged DiscoverRailHeader, ActivitySectionHeader,
 /// InboxSectionHeader's chip, ModulaNumberSectionHeader and the per-screen `sectionHeader` / `sectionTitle`
 /// helpers into it). Four looks, one component:
@@ -1876,12 +1989,13 @@ struct ModulaSectionHeader: View {
                 Image(systemName: symbol)
                     .font(style == .title ? .headline : .subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
+                    .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(style == .title ? .title3.bold() : .headline)
                     .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
+                    .modulaHeading()
                 if let subtitle {
                     Text(subtitle)
                         .font(.subheadline)
@@ -1924,13 +2038,13 @@ struct ModulaSectionHeader: View {
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: count)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
+        .modulaHeading()
     }
 
     private var caption: some View {
         HStack(spacing: 6) {
-            if let symbol { Image(systemName: symbol).font(.caption.weight(.semibold)) }
-            Text(title).font(.footnote.weight(.semibold))
+            if let symbol { Image(systemName: symbol).font(.caption.weight(.semibold)).accessibilityHidden(true) }
+            Text(title).font(.footnote.weight(.semibold)).modulaHeading()
             Spacer(minLength: 0)
             if let action {
                 ModulaSectionHeaderAction(title: actionTitle ?? "See all", action: action, compact: true)
@@ -1939,7 +2053,6 @@ struct ModulaSectionHeader: View {
         }
         .foregroundStyle(.secondary)
         .textCase(nil)
-        .accessibilityAddTraits(.isHeader)
     }
 }
 

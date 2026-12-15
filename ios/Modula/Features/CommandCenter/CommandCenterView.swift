@@ -2,6 +2,12 @@ import SwiftUI
 
 struct CommandCenterView: View {
     var context: CommandContext = .global
+    /// True only for the pushed `.command` route; the central sheet is
+    /// the default. Which one this view is cannot be read off
+    /// `navigation.presented` (that only says some sheet was up), and
+    /// the two leave differently: the sheet's transition dismisses it,
+    /// the pushed route is removed from the path before a route opens.
+    var isPushedRoute = false
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -329,21 +335,27 @@ struct CommandCenterView: View {
             AccessibilityNotification.Announcement(message).post()
             return
         }
+        // In the central sheet the executor's transition owns the
+        // dismissal (queue, clear, run from onDismiss); dismissing here
+        // too is what killed the composer it had just queued. Pushed as
+        // a route, a route destination first takes this view off the
+        // path and a presentation leaves it underneath: dismiss() after
+        // either popped the destination just opened.
         let outcome = CommandExecutor.execute(
             command,
             navigation: app.navigation,
             signedIn: app.auth.isSignedIn,
-            ownIdentity: app.ownIdentitySharePayload
+            ownIdentity: app.ownIdentitySharePayload,
+            beforeOpeningRoute: { leavePushedCommandForRoute() }
         ) { presentation in
-            app.navigation.presented = presentation
+            app.navigation.present(presentation)
         }
         switch outcome {
         case .executed:
             app.commandRecents.record(command)
             HapticEngine.shared.play(.confirmation)
-            dismiss()
         case .requiresSignIn(let route):
-            dismiss()
+            leavePushedCommandForRoute()
             app.navigation.requestAuthentication(returningTo: route)
         case .unavailable, .unsupported:
             HapticEngine.shared.play(.failure)
@@ -441,13 +453,21 @@ struct CommandCenterView: View {
         }
     }
 
+    /// The pushed route leaving for another route: off the path first,
+    /// never a dismiss() after the destination has opened. In the sheet
+    /// this is a no-op and the central transition owns the dismissal.
+    private func leavePushedCommandForRoute() {
+        if isPushedRoute { app.navigation.removePushedCommandRoute() }
+    }
+
     private func openSearch() {
+        leavePushedCommandForRoute()
         app.navigation.openWhenPresentationClears(.search(.root(nil)))
-        dismiss()
     }
 
     private func openIntelligence() {
-        // Presenting replaces this sheet (presented is a single slot).
+        // A presentation: the central transition dismisses the sheet
+        // first, and the pushed route stays underneath the new sheet.
         PresentationCoordinator.present(.intelligenceChat, in: app.navigation)
     }
 
@@ -506,15 +526,15 @@ struct CommandCenterView: View {
             title: product.name,
             subtitle: app.catalogue.installedIDs.contains(product.id) ? "Installed" : "Module"
         ) {
-            app.navigation.open(.productHub(.module(product.id, .overview)))
-            dismiss()
+            leavePushedCommandForRoute()
+            app.navigation.openWhenPresentationClears(.productHub(.module(product.id, .overview)))
         }
     }
 
     private func open(_ hit: SearchHit) {
         guard let destination = hit.destination else { return }
-        app.navigation.open(destination)
-        dismiss()
+        leavePushedCommandForRoute()
+        app.navigation.openWhenPresentationClears(destination)
     }
 }
 
@@ -660,8 +680,7 @@ struct CreateActionPicker: View {
                     .accessibilityIdentifier("create.live")
                 }
                 Button {
-                    dismiss()
-                    app.navigation.open(.audioRooms(.list))
+                    app.navigation.openWhenPresentationClears(.audioRooms(.list))
                 } label: {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
@@ -705,19 +724,21 @@ struct CreateActionPicker: View {
             availability: item.availability,
             action: item.action
         )
+        // The picker is only ever the central sheet: the executor queues
+        // the composer or route, clears the sheet, and onDismiss
+        // delivers it. No dismiss() here, or the queued destination dies
+        // with the picker (the Create flicker).
         let outcome = CommandExecutor.execute(
             command,
             navigation: app.navigation,
             signedIn: app.auth.isSignedIn,
             ownIdentity: app.ownIdentitySharePayload
         ) { presentation in
-            app.navigation.presented = presentation
+            app.navigation.present(presentation)
         }
         if outcome == .executed {
             HapticEngine.shared.play(.confirmation)
-            dismiss()
         } else if case .requiresSignIn(let route) = outcome {
-            dismiss()
             app.navigation.requestAuthentication(returningTo: route)
         }
     }

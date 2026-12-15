@@ -1,3 +1,4 @@
+import Accessibility
 import Charts
 import SwiftUI
 
@@ -17,6 +18,7 @@ struct CreatorInsightsView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColour
     @ModulaLivePalette private var palette
     @State private var window = 28
     @State private var insights: CreatorInsightsResponse?
@@ -212,6 +214,15 @@ struct CreatorInsightsView: View {
                         )
                         .foregroundStyle(barColour(peak: shown.value(point) == peak && peak > 0))
                         .cornerRadius(3)
+                        // Find 561: the busiest day is not colour alone.
+                        if differentiateWithoutColour, peak > 0, shown.value(point) == peak {
+                            PointMark(
+                                x: .value("Day", point.day, unit: .day),
+                                y: .value(shown.rawValue, shown.value(point))
+                            )
+                            .symbol(.diamond)
+                            .foregroundStyle(palette.primary)
+                        }
                     }
                     .chartYAxis {
                         AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) {
@@ -226,8 +237,13 @@ struct CreatorInsightsView: View {
                         }
                     }
                     .frame(height: 180)
-                    .accessibilityLabel("\(shown.rawValue) per day")
-                    .accessibilityValue("Total \(total.formatted()) over \(window) days. Busiest day \(peak.formatted()).")
+                    // Find 562: a real Audio Graph descriptor from the
+                    // same records the bars draw, not a label summary.
+                    .accessibilityChartDescriptor(CreatorInsightsChartDescriptor(
+                        metric: shown.rawValue,
+                        days: insights.series.filter { $0.day != .distantPast }
+                            .map { (Self.chartDayLabel($0.day), shown.value($0)) },
+                        total: total, peak: peak, window: window))
                 }
             }
             .padding(.bottom, 8)
@@ -235,6 +251,17 @@ struct CreatorInsightsView: View {
             // grow-from-zero reveal over numbers already read.
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: shown)
         }
+    }
+
+    /// Series days are UTC dates; labelling them in the local zone
+    /// could speak the day before.
+    nonisolated static func chartDayLabel(_ day: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_GB")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "d MMM yyyy"
+        return formatter.string(from: day)
     }
 
     nonisolated static func trendLabel(_ change: Double) -> String {
@@ -442,5 +469,44 @@ struct InvoicesListView: View {
         } catch {
             self.error = "Couldn’t load invoices."
         }
+    }
+}
+
+// MARK: - Audio Graph (find 562)
+
+/// VoiceOver can hear this chart and scrub to a day's value. Discrete,
+/// because these are daily counts: nothing is interpolated between
+/// days, a day the server did not send is absent rather than zero, and
+/// the summary is the same total and busiest day shown on screen.
+/// Device VoiceOver proof is still owed before this is claimed working.
+struct CreatorInsightsChartDescriptor: AXChartDescriptorRepresentable {
+    let metric: String
+    let days: [(String, Int)]
+    let total: Int
+    let peak: Int
+    let window: Int
+
+    func makeChartDescriptor() -> AXChartDescriptor {
+        let top = Double(max(peak, 1))
+        return AXChartDescriptor(
+            title: "\(metric) per day",
+            summary: "Total \(total.formatted()) over \(window) days. Busiest day \(peak.formatted()).",
+            xAxis: AXCategoricalDataAxisDescriptor(title: "Day", categoryOrder: days.map(\.0)),
+            yAxis: AXNumericDataAxisDescriptor(
+                title: metric, range: 0...top,
+                gridlinePositions: Array(Set([0, top / 2, top])).sorted(),
+                valueDescriptionProvider: { Int($0.rounded()).formatted() }),
+            series: [AXDataSeriesDescriptor(
+                name: metric, isContinuous: false,
+                dataPoints: days.map { AXDataPoint(x: $0.0, y: Double($0.1)) })])
+    }
+
+    func updateChartDescriptor(_ descriptor: AXChartDescriptor) {
+        let fresh = makeChartDescriptor()
+        descriptor.title = fresh.title
+        descriptor.summary = fresh.summary
+        descriptor.xAxis = fresh.xAxis
+        descriptor.yAxis = fresh.yAxis
+        descriptor.series = fresh.series
     }
 }
