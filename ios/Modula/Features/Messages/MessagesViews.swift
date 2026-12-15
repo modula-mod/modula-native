@@ -2100,7 +2100,9 @@ struct ConversationView: View {
     @State private var floatingDayHide: Task<Void, Never>?
     @State private var pinnedBeforeKeyboard = false
     @State private var pinnedBeforeInfo = false
-    @State private var unseenCount = 0
+    /// Find 491: explicit pause plus the genuinely-new tail IDs.
+    @State private var autoScroll = ChatAutoScrollTracker()
+    @Namespace private var rotorNamespace
     @State private var forwarding: Message?
     @State private var editHistoryFor: Message?
     @State private var showInfo = false
@@ -2782,6 +2784,7 @@ struct ConversationView: View {
                             // Tight spacing inside a run of messages, roomier between senders.
                             .padding(.top, index == 0 ? 0 : (position.startsGroup ? 8 : 2))
                             .id(message.id)
+                            .accessibilityRotorEntry(id: message.id, in: rotorNamespace)
                             // New bubbles pop up from their side with a spring; plain fade under Reduce Motion.
                             .transition(reduceMotion
                                 ? .opacity
@@ -2813,7 +2816,8 @@ struct ConversationView: View {
                 }
                 // Only pin to the newest message while the reader is already there.
                 // Leaving this on while scrolling history yanks the thread when content size changes.
-                .modifier(BottomAnchorIfNeeded(pinned: isAtBottom))
+                .modifier(BottomAnchorIfNeeded(pinned: isAtBottom && !autoScroll.isPaused))
+                .modifier(ChatRotorModifier(items: items, namespace: rotorNamespace, proxy: proxy))
                 // A little room under the newest bubble; the composer's safe-area inset (which tracks
                 // the keyboard) does the rest, so no big dead gap above the composer.
                 .contentMargins(.bottom, 12, for: .scrollContent)
@@ -2869,7 +2873,7 @@ struct ConversationView: View {
                     guard atBottom != isAtBottom else { return }
                     withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
                         isAtBottom = atBottom
-                        if atBottom { unseenCount = 0 }
+                        if atBottom { autoScroll.reachedBottom() }
                     }
                     if atBottom, let last = items.last?.id { app.messaging.markReadLocally(last, in: conversationID, generation: threadGeneration) }
                 }
@@ -2902,29 +2906,41 @@ struct ConversationView: View {
                 .task(id: items.isEmpty) {
                     guard !items.isEmpty, !didInitialScroll, jumpTarget == nil else { return }
                     didInitialScroll = true
+                    _ = autoScroll.observe(ids: items.map(\.id))
                     ModulaSignpost.end("ChatOpen", conversationID)
                     try? await Task.sleep(for: .milliseconds(30))
                     var t = Transaction(); t.disablesAnimations = true
                     withTransaction(t) { if let last = items.last?.id { proxy.scrollTo(last, anchor: .bottom) } }
                 }
-                .onChange(of: items.last?.id) { _, _ in
-                    guard let last = items.last else { return }
-                    if last.isOwn || isAtBottom {
+                .onChange(of: items.map(\.id)) { _, ids in
+                    // Find 491: genuinely new tail IDs, each once. A
+                    // batch counts its whole batch, an edit or a
+                    // deletion counts nothing, and older history paged
+                    // in at the top is never news. Following happens
+                    // only at the end and unpaused; sending resumes.
+                    let fresh = autoScroll.observe(ids: ids)
+                    guard !fresh.isEmpty else { return }
+                    let freshMessages = items.filter { fresh.contains($0.id) }
+                    if freshMessages.contains(where: \.isOwn) {
+                        autoScroll.resume()
                         scrollToLatest(items, proxy: proxy)
-                        app.messaging.markReadLocally(last.id, in: conversationID, generation: threadGeneration)
+                        if let last = items.last { app.messaging.markReadLocally(last.id, in: conversationID, generation: threadGeneration) }
+                    } else if isAtBottom && !autoScroll.isPaused {
+                        scrollToLatest(items, proxy: proxy)
+                        if let last = items.last { app.messaging.markReadLocally(last.id, in: conversationID, generation: threadGeneration) }
                     } else {
-                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { unseenCount += 1 }
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { autoScroll.noteNew(fresh) }
                     }
                     // Screen effects also play for a fresh incoming 🎉 / "happy birthday" / ❤️ while the chat is open
                     // (never for history, the first page, or old messages arriving late). Overlay is skipped under Reduce Motion.
-                    if didInitialScroll,
+                    if didInitialScroll, let last = freshMessages.last,
                        let kind = ChatScreenEffect.incoming(text: last.body.text, isOwn: last.isOwn, isDeleted: last.isDeleted, sentAt: last.sentAt) {
                         ChatScreenEffectCenter.shared.play(kind)
                     }
                 }
                 // The typing dots join the end of the thread; follow them only if the reader is there.
                 .onChange(of: app.messaging.typingPeople[conversationID]?.isEmpty == false) { _, typing in
-                    guard typing, isAtBottom else { return }
+                    guard typing, isAtBottom, !autoScroll.isPaused else { return }
                     withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { proxy.scrollTo("messages.typing", anchor: .bottom) }
                 }
                 .onChange(of: jumpTarget) { _, target in
@@ -2937,7 +2953,7 @@ struct ConversationView: View {
                 // before the keyboard animates, and re-pin once it is up. Readers in history keep
                 // their place (the top of the viewport doesn't move).
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-                    pinnedBeforeKeyboard = isAtBottom
+                    pinnedBeforeKeyboard = isAtBottom && !autoScroll.isPaused
                 }
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
                     guard pinnedBeforeKeyboard else { return }
@@ -2947,7 +2963,7 @@ struct ConversationView: View {
                 // including anything that arrived while the sheet was up.
                 .onChange(of: showInfo) { _, open in
                     if open {
-                        pinnedBeforeInfo = isAtBottom
+                        pinnedBeforeInfo = isAtBottom && !autoScroll.isPaused
                     } else if pinnedBeforeInfo {
                         Task { @MainActor in
                             try? await Task.sleep(for: .milliseconds(80))
@@ -3034,24 +3050,38 @@ struct ConversationView: View {
         }
     }
 
-    /// Jump-to-latest button; becomes a "N new messages" pill when replies arrive off-screen.
+    /// Find 491: Pause while following; Latest, with the genuinely
+    /// new count, while paused or reading history. The count is new
+    /// message IDs since the reader stopped following -- not unread,
+    /// and no read receipt is inferred from it. Both are real visible
+    /// buttons, so assistive tech never needs the scroll gesture.
     @ViewBuilder
     private func jumpControl(items: [Message], proxy: ScrollViewProxy) -> some View {
-        if !isAtBottom && !composerBusy {
-            // The centred titled pill is wide enough to overlap the
-            // bottom-leading "First unread" button when both show, so lift
-            // it above that button (44 pt tall + 6 pt gap). The plain 36 pt
-            // circle never overlaps, so it stays at the bottom.
-            let liftsAboveFirstUnread = firstUnreadID != nil && unseenCount > 0
-            // Round 22: the shared `ModulaFloatingPill` (glass circle, black/white pill with a count).
-            ModulaFloatingPill(title: unseenCount > 0 ? (unseenCount == 1 ? "1 new message" : "\(unseenCount) new messages") : nil,
-                               symbol: "arrow.down", prominent: unseenCount > 0, compact: true, identifier: "messages.jumpToLatest") {
-                unseenCount = 0
-                scrollToLatest(items, proxy: proxy)
+        if !composerBusy {
+            if autoScroll.isPaused || !isAtBottom {
+                let count = autoScroll.newCount
+                let liftsAboveFirstUnread = firstUnreadID != nil && count > 0
+                ModulaFloatingPill(title: count > 0 ? "\(count) new — Latest" : (autoScroll.isPaused ? "Latest" : nil),
+                                   symbol: "arrow.down", prominent: count > 0, compact: true, identifier: "messages.jumpToLatest") {
+                    autoScroll.resume()
+                    scrollToLatest(items, proxy: proxy)
+                }
+                .padding(.bottom, liftsAboveFirstUnread ? 56 : 6)
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.8).combined(with: .opacity))
+                .accessibilityLabel(count > 0 ? "\(count) new messages. Jump to latest" : "Jump to latest message")
+            } else if !items.isEmpty {
+                HStack {
+                    Spacer()
+                    ModulaFloatingPill(title: "Pause", symbol: "pause", compact: true, identifier: "messages.pauseAutoScroll") {
+                        autoScroll.pause()
+                    }
+                    .accessibilityLabel("Pause following new messages")
+                    .accessibilityHint("New messages stop moving the thread until you choose Latest or send one")
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 6)
+                .transition(.opacity)
             }
-            .padding(.bottom, liftsAboveFirstUnread ? 56 : 6)
-            .transition(reduceMotion ? .opacity : .scale(scale: 0.8).combined(with: .opacity))
-            .accessibilityLabel(unseenCount > 0 ? "\(unseenCount) new messages. Jump to latest" : "Jump to latest message")
         }
     }
 

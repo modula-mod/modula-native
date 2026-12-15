@@ -364,11 +364,31 @@ private struct SearchScreenContent: View {
             VStack(spacing: 14) {
                 ModulaEmptyState(title: "No results for “\(query)”", message: "Check the spelling or try a broader search.", symbol: "magnifyingglass")
                     .frame(minHeight: 200)
+                // Find 489: the way back, with the server's
+                // post-authorisation count. The only filter this
+                // screen can remove today is its scope, so that is
+                // the only option shown; when the server checked and
+                // found nothing wider, no wider search is promised.
+                // A server too old to answer keeps the plain button.
+                // The query stays in the field, editable, either way.
                 if chromeScope != .all {
-                    Button("Search everything instead") {
-                        withAnimation(reduceMotion ? nil : .snappy) { chromeScope = .all }
+                    if let option = state.recovery?.first(where: { $0.remove == "entityTypes" }) {
+                        Button("Search everything — \(option.countLabel)") {
+                            withAnimation(reduceMotion ? nil : .snappy) { chromeScope = .all }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .accessibilityIdentifier("search.recovery.everything")
+                    } else if state.recovery == nil {
+                        Button("Search everything instead") {
+                            withAnimation(reduceMotion ? nil : .snappy) { chromeScope = .all }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                    } else {
+                        Text("Nothing in \(chromeScope.title), and nothing wider that you can see either.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
                     }
-                    .font(.subheadline.weight(.semibold))
                 }
                 DiscoverSearchIdle(onPickRecent: { query = $0 }, onPickSuggestion: { query = $0 },
                                    identifierPrefix: isOverlay ? "spatial.search" : nil)

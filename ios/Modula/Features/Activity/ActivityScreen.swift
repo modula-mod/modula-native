@@ -29,6 +29,7 @@ struct ActivityScreen: View {
     /// Unread IDs captured at load, so read rows stay in "New" until the next refresh.
     @State private var newIDs: Set<ActivityEventID> = []
     @State private var scrollPosition = ScrollPosition(edge: .top)
+    @State private var showsTray = false
 
     var body: some View {
         Group {
@@ -213,6 +214,8 @@ struct ActivityScreen: View {
                     .disabled(unread == 0)
                     if mode != .requests {
                         Button("Follow Requests", systemImage: "person.badge.plus") { app.navigation.open(.activity(.requests)) }
+                        Button("Cleared and Snoozed", systemImage: "tray") { showsTray = true }
+                            .accessibilityIdentifier("activity.tray.open")
                     }
                     Divider()
                     Button("Notification Settings", systemImage: "bell.badge") {
@@ -223,6 +226,10 @@ struct ActivityScreen: View {
                 }
                 .accessibilityIdentifier("activity.options")
             }
+        }
+        .sheet(isPresented: $showsTray) {
+            NavigationStack { NotificationTrayView() }
+                .modulaSheetStyle()
         }
     }
 
