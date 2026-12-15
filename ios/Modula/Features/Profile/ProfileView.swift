@@ -1875,6 +1875,16 @@ struct ProfileView: View {
                     )
                     .padding(.vertical, 8)
                 }
+            } else if shelf == .posts && postLayout.wrappedValue == .circles {
+                ProfileCircleMediaCanvas(
+                    posts: items,
+                    tint: heroTint,
+                    onOpen: { post in
+                        app.navigation.open(.post(post.id, .root))
+                        HapticEngine.shared.play(.navigation)
+                    }
+                )
+                .transition(gridListTransition)
             } else if grid {
                 ProfilePostGrid(
                     posts: items,
@@ -2091,6 +2101,16 @@ struct ProfileView: View {
                 } else {
                     emptyPosts(for: profile, compact: true)
                 }
+            } else if postLayout.wrappedValue == .circles {
+                ProfileCircleMediaCanvas(
+                    posts: items,
+                    tint: heroTint,
+                    onOpen: { post in
+                        app.navigation.open(.post(post.id, .root))
+                        HapticEngine.shared.play(.navigation)
+                    }
+                )
+                .transition(gridListTransition)
             } else if postLayout.wrappedValue == .grid {
                 ProfilePostGrid(
                     posts: items,

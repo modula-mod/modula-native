@@ -67,6 +67,14 @@ private struct SearchScreenContent: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Overlay mode: the panel header's field. Focused on open.
     @FocusState private var fieldFocused: Bool
+    /// Find 440: the sentence bar's state, and the two All-scope
+    /// preferences its pills edit — the same Settings keys `orderAll`
+    /// reads through `ModulaPreferences`, bound here so a pill tap
+    /// re-renders the results it just changed.
+    @State private var sentenceCollapsed = false
+    @State private var showsFilterPills = false
+    @AppStorage(ModulaPreferences.Key.finderIncludeModules) private var includesModules = true
+    @AppStorage(ModulaPreferences.Key.finderPeopleFirst) private var peopleFirst = false
 
     private enum ChromeScope: Hashable, CaseIterable {
         case all, people, posts, modules, moliboos, topics
@@ -137,6 +145,8 @@ private struct SearchScreenContent: View {
                     .padding(.top, ModulaSpacing.sm)
                     scopeChips(idPrefix: "spatial.search")
                         .padding(.horizontal, ModulaLayout.contentInset)
+                    sentenceBar
+                        .padding(.horizontal, ModulaLayout.contentInset)
                 }
                 // Measured: the dismiss drag's header zone is this field
                 // and these tabs, exactly, not a hardcoded height.
@@ -160,7 +170,11 @@ private struct SearchScreenContent: View {
                 fieldFocused = true
             }
         } else {
-            scrollContent(includeScopeChips: true)
+            VStack(spacing: 0) {
+                sentenceBar
+                    .padding(.horizontal, ModulaLayout.contentInset)
+                scrollContent(includeScopeChips: true)
+            }
                 .navigationTitle("Search")
                 .navigationBarTitleDisplayMode(.inline)
                 .searchable(text: $query, prompt: "Search people, posts, modules, Moliboos")
@@ -198,9 +212,6 @@ private struct SearchScreenContent: View {
         let content = ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if includeScopeChips { scopeChips() }
-                if let hint = SearchQuerySyntax.hint(query) {
-                    syntaxCaption(hint)
-                }
                 // Computed once per pass (it reads recents from disk); was evaluated twice.
                 let suggestions = typeahead
                 if !suggestions.isEmpty {
@@ -227,6 +238,17 @@ private struct SearchScreenContent: View {
         }
         // Enhancements-50: dragging results tucks the keyboard away; a tick confirms a submitted search.
         .fullBodyPanelScroll()
+        .onScrollGeometryChange(for: CGFloat.self) { geometry in
+            // Find 440, bucketed: only crossing a threshold is news, so
+            // an ordinary scroll writes no state at all.
+            let offset = geometry.contentOffset.y + geometry.contentInsets.top
+            if offset > SearchFilterSentence.collapseOffset { return SearchFilterSentence.collapseOffset + 1 }
+            if offset < SearchFilterSentence.expandOffset { return 0 }
+            return SearchFilterSentence.expandOffset
+        } action: { _, offset in
+            let next = SearchFilterSentence.collapsed(current: sentenceCollapsed, offset: offset)
+            if next != sentenceCollapsed { sentenceCollapsed = next }
+        }
         .scrollDismissesKeyboard(.immediately)
         .modulaSoftScrollEdge()
         // One blur language for the panel family: in the frosted overlay
@@ -416,7 +438,10 @@ private struct SearchScreenContent: View {
     /// Moliboos are an on-device catalogue (no search endpoint), so they are matched locally by
     /// name and personality. Premium kinds are listed but stay locked behind Premium.
     private var molibooMatches: [ModulaMascotKind] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // The same term the sentence names and the server is asked for:
+        // a leading "@" / "#" is syntax, not part of a Moliboo's name.
+        let q = SearchQuerySyntax.term(query)
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let all = ModulaMascotKind.allCases
         guard !q.isEmpty else { return chromeScope == .moliboos ? all.filter { !$0.isPremium } : [] }
         return all.filter { $0.name.lowercased().contains(q) || $0.personality.lowercased().contains(q) }
@@ -574,17 +599,88 @@ private struct SearchScreenContent: View {
         return c
     }
 
-    private func syntaxCaption(_ hint: SearchQuerySyntax.Hint) -> some View {
-        let term = SearchQuerySyntax.term(query)
-        return Label {
-            Text(hint == .people ? "Searching people for “\(term)”" : "Searching topics for “\(term)”")
-                .fixedSize(horizontal: false, vertical: true)
-        } icon: {
-            Image(systemName: hint == .people ? "at" : "number")
+    /// Find 440: the active filters as a sentence, pinned under the
+    /// field so scrolling can collapse it to the pills it describes.
+    /// Absent until there is a query; the sentence is rendered from the
+    /// state below and never parsed back into it.
+    @ViewBuilder private var sentenceBar: some View {
+        if let sentence = SearchFilterSentence.sentence(
+            query: query, scopeID: chromeScope.title.lowercased(), scopeTitle: chromeScope.title,
+            includesModules: includesModules, peopleFirst: peopleFirst) {
+            SearchSentenceHeader(sentence: sentence, collapsed: sentenceCollapsed,
+                                 showsPills: $showsFilterPills) { filterPills }
+                .padding(.vertical, ModulaSpacing.xs)
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .accessibilityIdentifier("search.syntax")
+    }
+
+    /// The editable source of truth: scope, the query itself, and — in
+    /// All, the only scope they affect — the two result preferences.
+    private var filterPills: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: ModulaSpacing.xs) {
+                Menu {
+                    ForEach(ChromeScope.allCases, id: \.self) { scope in
+                        Button(scope.title) {
+                            withAnimation(reduceMotion ? nil : .snappy) { chromeScope = scope }
+                        }
+                    }
+                } label: {
+                    filterPill(chromeScope.title, symbol: "chevron.up.chevron.down")
+                }
+                .accessibilityLabel("Search scope, \(chromeScope.title)")
+                .accessibilityIdentifier("search.pill.scope")
+                Button {
+                    query = ""
+                    showsFilterPills = false
+                    HapticEngine.shared.play(.selection)
+                } label: {
+                    filterPill("“\(query.trimmingCharacters(in: .whitespacesAndNewlines))”", symbol: "xmark")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+                .accessibilityIdentifier("search.pill.query")
+                if chromeScope == .all {
+                    Button {
+                        includesModules.toggle()
+                        HapticEngine.shared.play(.selection)
+                    } label: {
+                        filterPill(includesModules ? "Modules included" : "Without modules",
+                                   symbol: includesModules ? "shippingbox.fill" : "shippingbox",
+                                   isOn: !includesModules)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("search.pill.modules")
+                    Button {
+                        peopleFirst.toggle()
+                        HapticEngine.shared.play(.selection)
+                    } label: {
+                        filterPill("People first", symbol: peopleFirst ? "person.2.fill" : "person.2",
+                                   isOn: peopleFirst)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(peopleFirst ? .isSelected : [])
+                    .accessibilityIdentifier("search.pill.people-first")
+                }
+                if showsFilterPills {
+                    Button("Done") { showsFilterPills = false }
+                        .font(.footnote.weight(.semibold))
+                        .frame(minHeight: ModulaLayout.minimumTouch)
+                        .accessibilityIdentifier("search.pill.done")
+                }
+            }
+        }
+        .accessibilityIdentifier("search.pills")
+    }
+
+    private func filterPill(_ title: String, symbol: String, isOn: Bool = false) -> some View {
+        Label(title, systemImage: symbol)
+            .font(.footnote.weight(.semibold))
+            .lineLimit(1)
+            .padding(.horizontal, 12)
+            .frame(minHeight: SearchFilterSentence.pillMinHeight)
+            .background(Color.primary.opacity(isOn ? 0.16 : 0.07), in: Capsule())
+            .foregroundStyle(.primary)
+            .contentShape(Capsule())
     }
 
     private var hasQuery: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
