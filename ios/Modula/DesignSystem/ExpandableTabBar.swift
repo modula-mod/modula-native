@@ -162,8 +162,15 @@ enum TabBarShrinkScrub {
     /// A clear upward drag belongs to the capsule's Modules lift, even
     /// one that began as a long-press: the scrub stands down whole
     /// rather than selecting a tab under a rising panel.
+    /// The lift recognises at 16 pt from touch-down with 1.35x vertical
+    /// dominance; this drag only starts after a long-press that allows
+    /// 10 pt, so 6 pt of dominant upward travel here can already be a
+    /// recognised lift there. Yield on the lift's own dominance rule at
+    /// that worst-case offset: one touch can never both select a tab
+    /// and open the Modules Dock, Reduce Motion included.
     static func yieldsToModulesLift(translation: CGSize) -> Bool {
-        translation.height < -28 && abs(translation.height) > abs(translation.width)
+        translation.height <= -6
+            && abs(translation.height) > abs(translation.width) * PostGestureThresholds.verticalDominanceRatio
     }
 
     /// Sliding well off the bar cancels the landing (and sliding back
@@ -1673,8 +1680,15 @@ struct ExpandableTabBar: View {
                     barHaptic(.selection)
                 }
             }
-            .onEnded { _ in
-                let target = scrubTouchCancelled ? nil : scrubbedTab
+            .onEnded { value in
+                // A fast flick can end without a final onChanged: judge
+                // the release translation by the same lift rule.
+                var cancelled = scrubTouchCancelled
+                if case .second(true, let drag?) = value,
+                   TabBarShrinkScrub.yieldsToModulesLift(translation: drag.translation) {
+                    cancelled = true
+                }
+                let target = cancelled ? nil : scrubbedTab
                 scrubbedTab = nil
                 scrubTouchDecided = false
                 scrubTouchCancelled = false

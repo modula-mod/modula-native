@@ -922,8 +922,16 @@ final class ExpandableTabBarTests: XCTestCase {
             translation: CGSize(width: 4, height: -40)), "Up belongs to the Modules lift")
         XCTAssertFalse(TabBarShrinkScrub.yieldsToModulesLift(
             translation: CGSize(width: 90, height: -40)), "A sideways scrub stays a scrub")
+        XCTAssertTrue(TabBarShrinkScrub.yieldsToModulesLift(
+            translation: CGSize(width: 0, height: -20)),
+            "The 16-to-28 window belongs to the lift, Reduce Motion included")
+        XCTAssertTrue(TabBarShrinkScrub.yieldsToModulesLift(
+            translation: CGSize(width: 4, height: -20)))
         XCTAssertFalse(TabBarShrinkScrub.yieldsToModulesLift(
-            translation: CGSize(width: 0, height: -20)))
+            translation: CGSize(width: 90, height: -20)),
+            "A sideways scrub with upward drift stays a scrub")
+        XCTAssertFalse(TabBarShrinkScrub.yieldsToModulesLift(
+            translation: CGSize(width: 0, height: -5)))
     }
 
     func testScrubMapsTheFingerInBothDirectionsAndClamps() {
