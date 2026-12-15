@@ -2293,6 +2293,7 @@ struct ConversationView: View {
                         // stops them overlapping the field and stops bubbles bleeding through.
                         EmptyView()
                     } else {
+                        ChatGraceOutboxBar(conversationID: conversationID)
                         gestureTip
                         ConversationComposerDock(
                             conversationID: conversationID,
@@ -3219,6 +3220,18 @@ struct ConversationView: View {
         // typed from now on are the next message, and nothing this send
         // does later can read or replace them.
         guard let attempt = app.messaging.takeDraftForSend(conversation: conversationID, replyTo: target) else { return }
+        // Find 492: opt-in grace holds the attempt in the local outbox
+        // before any fly-in or success signal. The bar above the
+        // composer says "Sending in Xs", never "Sent"; a failed hold
+        // puts the words back instead of sending or losing them.
+        let grace = UndoSendGrace.seconds()
+        if grace > 0 {
+            if !app.messaging.enqueueGrace(attempt, conversation: conversationID, viewer: viewer, seconds: grace) {
+                app.messaging.drafts[conversationID] = ChatGraceOutboxEntry.restoredDraft(
+                    held: attempt.text, current: app.messaging.drafts[conversationID] ?? "")
+            }
+            return
+        }
         HapticEngine.shared.play(.lightImpact)
         let cleanText = ModulaLocalSticker.extract(text).text
         // Words, or "GIF" alone: a provider address never flies.
@@ -6482,6 +6495,9 @@ struct ChatInfoSheet: View {
                             .frame(minHeight: 44)
                             .accessibilityIdentifier("messages.chatInfo.lock")
                         }
+                    }
+                    infoGroup("Sending") {
+                        UndoSendGracePicker()
                     }
                     infoGroup("Customise", footer: "Only you see your nickname, wallpaper and bubble colour.") {
                         NavigationLink {
