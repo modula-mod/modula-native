@@ -634,7 +634,7 @@ final class AppearanceCustomisationTests: XCTestCase {
 @MainActor
 final class ModulaToastAccessibilityTests: XCTestCase {
     private func toast(_ message: String, action: Bool = false) -> ModulaToast {
-        let undo: (@MainActor () -> Void)? = action ? {} : nil
+        let undo: (@MainActor () -> Void)?; if action { undo = {} } else { undo = nil }
         return ModulaToast(message: message, symbol: "eye.slash", tone: .info,
                            actionTitle: action ? "Undo" : nil, action: undo)
     }
