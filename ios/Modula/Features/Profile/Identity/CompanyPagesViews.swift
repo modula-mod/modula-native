@@ -1047,3 +1047,38 @@ struct PageManageSheet: View {
         }
     }
 }
+
+// MARK: - No wrong-name tap
+
+/// The paused-write explanation, once, at the moment of the tap: an
+/// alert that can hold the sentence and the way back, never a timed
+/// toast and never a banner on every row. Applied by the shell so
+/// feed, detail, Reels and profile share it, and again by the comments
+/// sheet and Live cover, which the shell cannot present over. No manual
+/// VoiceOver announcement: the system already announces a presented
+/// alert, and one posted here would fire once per mounted copy on top
+/// of the alert itself.
+struct EngagementPauseAlert: ViewModifier {
+    @Environment(AppEnvironment.self) private var app
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Not sent under this name", isPresented: Binding(
+                get: { app.actingActor.engagementPause != nil },
+                set: { if !$0 { app.actingActor.dismissEngagementPause() } }
+            )) {
+                Button("Switch back to yourself") {
+                    app.actingActor.setActingAsPrimary()
+                }
+                Button("Keep acting", role: .cancel) {
+                    app.actingActor.dismissEngagementPause()
+                }
+            } message: {
+                Text(app.actingActor.engagementPause?.message ?? "")
+            }
+    }
+}
+
+extension View {
+    func engagementPauseAlert() -> some View { modifier(EngagementPauseAlert()) }
+}

@@ -439,6 +439,7 @@ actor GreenfieldClient {
     /// `X-Acting-Actor` header per request and fails closed.
     private var actingActorId: String?
     private var actingActorRejectionHandler: (@Sendable () -> Void)?
+    private var primaryOnlyEngagementHandler: (@Sendable (PrimaryOnlyEngagement) -> Void)?
 
     func setActingActorId(_ actorId: String?) { actingActorId = actorId }
 
@@ -453,6 +454,24 @@ actor GreenfieldClient {
     /// write under another name.
     func setActingActorRejectionHandler(_ handler: (@Sendable () -> Void)?) {
         actingActorRejectionHandler = handler
+    }
+
+    func setPrimaryOnlyEngagementHandler(
+        _ handler: (@Sendable (PrimaryOnlyEngagement) -> Void)?
+    ) {
+        primaryOnlyEngagementHandler = handler
+    }
+
+    /// The seam every primary-only engagement write checks BEFORE any
+    /// optimistic state or request. While a non-primary identity is
+    /// acting the write is paused and the shell is told why, in place;
+    /// as the primary nothing changes. The client is the one acting
+    /// state every store already holds, so feed, detail, Reels and
+    /// profile cannot drift apart.
+    func primaryOnlyEngagementIsPaused(_ action: PrimaryOnlyEngagement) -> Bool {
+        guard actingActorId != nil else { return false }
+        primaryOnlyEngagementHandler?(action)
+        return true
     }
 
     /// Non-secret origin label for diagnostics (fixture vs production host).

@@ -349,12 +349,12 @@ struct FeedItemRow: View {
                 onOpenPost: { openPost(post) },
                 onOpenAuthor: { openAuthor(post) },
                 onLike: {
-                    if !post.liked { ModulaMascotEvent.post(.like) }
+                    if !post.liked { app.actingActor.celebrateEngagement(.like) }
                     Task { await app.postActions.toggleLike(post) }
                 },
                 onComment: { openPost(post) },
                 onRepost: {
-                    ModulaMascotEvent.post(.repost)
+                    app.actingActor.celebrateEngagement(.repost)
                     Task { await app.postActions.toggleRepost(post) }
                 },
                 onSave: {

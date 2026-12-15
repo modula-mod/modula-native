@@ -945,6 +945,7 @@ final class PostCommentsStore {
     // MARK: Reactions, polls, pins, reports
 
     func react(_ comment: SocialComment, type: String) async {
+        guard !(await client.primaryOnlyEngagementIsPaused(.commentReaction)) else { return }
         guard let index = items.firstIndex(where: { $0.id == comment.id }) else { return }
         let previous = items[index]
         let removing = previous.viewerReaction == type
@@ -968,6 +969,7 @@ final class PostCommentsStore {
     }
 
     func vote(_ comment: SocialComment, option: Int?) async {
+        guard !(await client.primaryOnlyEngagementIsPaused(.commentPollVote)) else { return }
         do {
             if let fresh = try await repository.voteCommentPoll(commentID: comment.id, postID: postID, option: option),
                let index = items.firstIndex(where: { $0.id == comment.id }) {
@@ -1348,7 +1350,8 @@ struct PostCommentsView: View {
                     comment: comment,
                     viewerReaction: comment.viewerReaction,
                     onReact: { type in Task { await store.react(comment, type: type) } },
-                    onDismiss: { withAnimation(.easeOut(duration: 0.18)) { menuComment = nil } }
+                    onDismiss: { withAnimation(.easeOut(duration: 0.18)) { menuComment = nil } },
+                    reactionPaused: app.actingActor.isActingAsNonPrimary
                 ) {
                     commentMenu(comment, store: store)
                 }
@@ -1997,7 +2000,7 @@ struct PostCommentsView: View {
         let liked = comment.viewerReaction == "like"
         return Button {
             Task { await store.react(comment, type: "like") }
-            HapticEngine.shared.play(.confirmation)
+            if !app.actingActor.isActingAsNonPrimary { HapticEngine.shared.play(.confirmation) }
         } label: {
             VStack(spacing: 1) {
                 Image(systemName: liked ? "heart.fill" : "heart")
@@ -2145,7 +2148,8 @@ struct PostCommentsView: View {
                     }
                 }
                 if !comment.media.isEmpty {
-                    CommentMediaContent(media: comment.media, postID: postID) { option in
+                    CommentMediaContent(media: comment.media, postID: postID,
+                                        votePaused: app.actingActor.isActingAsNonPrimary) { option in
                         Task { await store.vote(comment, option: option) }
                     }
                 }
@@ -2153,7 +2157,8 @@ struct PostCommentsView: View {
                     ModulaRichLinkCard(url: url, compact: true, shareGate: .post(postID))
                 }
                 if !comment.reactions.isEmpty {
-                    CommentReactionChips(reactions: comment.reactions, viewerReaction: comment.viewerReaction) { type in
+                    CommentReactionChips(reactions: comment.reactions, viewerReaction: comment.viewerReaction,
+                                         reactionPaused: app.actingActor.isActingAsNonPrimary) { type in
                         Task { await store.react(comment, type: type) }
                     }
                 }
@@ -2198,6 +2203,7 @@ struct PostCommentsView: View {
         .modifier(CommentRowSwipeModifier(
             accent: app.appearance.liveAccent,
             reduceMotion: reduceMotion,
+            reactionPaused: app.actingActor.isActingAsNonPrimary,
             onReply: {
                 store.quoting = nil
                 store.replyingTo = comment
@@ -2251,7 +2257,7 @@ struct PostCommentsView: View {
             Button {
                 menuComment = nil
                 Task { await store.react(comment, type: "like") }
-                HapticEngine.shared.play(.confirmation)
+                if !app.actingActor.isActingAsNonPrimary { HapticEngine.shared.play(.confirmation) }
             } label: { Label(comment.viewerReaction == "like" ? "Unlike" : "Like", systemImage: comment.viewerReaction == "like" ? "heart.slash" : "heart") }
             Button {
                 menuComment = nil
@@ -2785,6 +2791,7 @@ struct PostCommentsSheet: View {
                 }
             )
         }
+        .engagementPauseAlert()
     }
 }
 
@@ -3007,6 +3014,9 @@ struct CommentQuickEmojiRow: View {
 private struct CommentRowSwipeModifier: ViewModifier {
     let accent: Color
     let reduceMotion: Bool
+    /// The double-tap reaction will pause while acting: it is still
+    /// delivered so the store can explain it, with no burst or haptic.
+    let reactionPaused: Bool
     let onReply: () -> Void
     let onDoubleTap: () -> Void
     /// Resets automatically when the drag ends *or is cancelled* (e.g. the scroll view takes
@@ -3055,6 +3065,7 @@ private struct CommentRowSwipeModifier: ViewModifier {
             )
             .simultaneousGesture(TapGesture(count: 2).onEnded {
                 onDoubleTap()
+                guard !reactionPaused else { return }
                 burst += 1
                 HapticEngine.shared.play(.lightImpact)
             })

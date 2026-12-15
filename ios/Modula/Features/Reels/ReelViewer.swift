@@ -894,6 +894,8 @@ struct ReelPageView: View {
             guard reel.postID != nil else { return }
             let post = resolved
             Task { await app.postActions.toggleLike(post) }
+            // A paused like gets the explanation, never the burst.
+            guard !app.actingActor.isActingAsNonPrimary else { return }
             HapticEngine.shared.play(.reactionSelect)
             if !post.liked { heartBurst += 1 }
         case "s": savedRate = Double(playback.cycleRate())
@@ -968,9 +970,11 @@ struct ReelPageView: View {
                 return
             }
             guard reel.postID != nil, ModulaPreferences.doubleTapToLike else { return }
-            heartPoint = event.location
             let post = resolved
             if !post.liked { Task { await app.postActions.toggleLike(post) } }
+            // A paused like gets the explanation, never the burst.
+            guard !app.actingActor.isActingAsNonPrimary else { return }
+            heartPoint = event.location
             HapticEngine.shared.play(.reactionSelect) // same haptic as picking a reaction
             heartBurst += 1
         }
@@ -1015,7 +1019,8 @@ struct ReelPageView: View {
                     options: PostEmojiReaction.quick.map { ModulaEmojiReactionOption(id: $0.emoji, emoji: $0.emoji, title: $0.title) },
                     selectedID: resolved.liked ? (PostEmojiReactionStore.shared.emoji(for: resolved.id) ?? PostEmojiReaction.heart.emoji) : nil,
                     onPick: { option in react(option.emoji) },
-                    onMore: nil
+                    onMore: nil,
+                    paused: app.actingActor.isActingAsNonPrimary
                 )
                 .environment(\.colorScheme, .dark)
                 .position(x: x, y: anchor.midY - origin.y)
@@ -1034,7 +1039,16 @@ struct ReelPageView: View {
     private func react(_ emoji: String) {
         let option = PostEmojiReaction.custom(emoji)
         let post = resolved
-        PostEmojiReactionStore.shared.set(emoji == PostEmojiReaction.heart.emoji ? nil : emoji, for: post.id)
+        // Paused while acting: no persistent emoji and no burst.
+        guard PostEmojiReactionStore.shared.commit(
+            emoji == PostEmojiReaction.heart.emoji ? nil : emoji,
+            for: post.id,
+            isPaused: app.actingActor.isActingAsNonPrimary
+        ) else {
+            closeReactions()
+            app.actingActor.noteEngagementPaused(.reaction)
+            return
+        }
         heartPoint = nil
         heartBurst += 1
         closeReactions()

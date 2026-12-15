@@ -378,6 +378,7 @@ final class ProfileStore {
             actionError = "Sign in to follow."
             return
         }
+        guard !(await client.primaryOnlyEngagementIsPaused(.follow)) else { return }
         let key = sessionKey(identity, handleHint: handleHint)
         guard var state = sessions[key], var profile = state.profile, !profile.isFollowing else { return }
         let previous = profile
@@ -406,6 +407,7 @@ final class ProfileStore {
     }
 
     func unfollow(identity: ProfileIdentity, handleHint: String?) async {
+        guard !(await client.primaryOnlyEngagementIsPaused(.follow)) else { return }
         let key = sessionKey(identity, handleHint: handleHint)
         guard var state = sessions[key], var profile = state.profile, profile.isFollowing else { return }
         let previous = profile
@@ -516,6 +518,7 @@ final class ProfileStore {
     /// Follow by id + handle without a loaded profile session (e.g. from a post's author menu).
     @discardableResult
     func follow(profileID: ProfileID, handle: String) async -> Bool {
+        guard !(await client.primaryOnlyEngagementIsPaused(.follow)) else { return false }
         do {
             _ = try await repository.follow(profileID: profileID, handle: handle)
             HapticEngine.shared.play(.followComplete)

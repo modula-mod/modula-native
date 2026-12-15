@@ -47,7 +47,7 @@ struct ReelTikTokRail: View {
                 // The release after a long-press (strip opened) must not also toggle the like.
                 if suppressLikeTap { suppressLikeTap = false; return }
                 Task { await app.postActions.toggleLike(post) }
-                HapticEngine.shared.play(.lightImpact)
+                if !app.actingActor.isActingAsNonPrimary { HapticEngine.shared.play(.lightImpact) }
             }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { heartFrame = $0 }
             // Quick taps finish long before 0.4 s, so this never delays a normal like.
@@ -62,6 +62,7 @@ struct ReelTikTokRail: View {
                 }
             })
             .accessibilityAction(named: "React") { onReactionsRequested?(heartFrame) }
+            .accessibilityHint(app.actingActor.engagementPauseHint(.like) ?? "")
             railButton("bubble.right.fill", count: post.replyCount, active: false, label: "Comments", id: "ellipsis.bubble.fill") { onComment() }
             railButton(post.saved ? "bookmark.fill" : "bookmark", count: 0, active: post.saved, label: post.saved ? "Unsave" : "Save", id: "bookmark.fill") {
                 Task { await app.postActions.toggleSave(post) }
@@ -119,6 +120,7 @@ struct ReelTikTokRail: View {
                 .disabled(justFollowed)
                 .accessibilityLabel(justFollowed ? "Following \(reel.creator.displayName)" : "Follow \(reel.creator.displayName)")
                 .accessibilityIdentifier("reels.follow")
+                .accessibilityHint(app.actingActor.engagementPauseHint(.follow) ?? "")
             }
         }
         .padding(.bottom, ModulaSpacing.xs)

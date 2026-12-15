@@ -40,6 +40,7 @@ struct RootView: View {
             accessoryVisible: accessoryVisible(policy: policy),
             actingAsPillVisible: app.actingActor.actingIdentityName != nil)
         shell(navigation: navigation, policy: policy, chromeMetrics: chromeMetrics)
+        .engagementPauseAlert()
         .fontDesign(appearance.fontDesign)
         .environment(\.trailingInteractionInset, clearance.trailing)
         .environment(\.leadingInteractionInset, clearance.leading)

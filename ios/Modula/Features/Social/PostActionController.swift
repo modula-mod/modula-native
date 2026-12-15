@@ -5,6 +5,7 @@ import Observation
 @MainActor @Observable
 final class PostActionController {
     private let repository: GreenfieldPostRepository
+    private let client: GreenfieldClient
     private let state: PostStateStore
     private var likeGeneration: [SocialPostID: UInt64] = [:]
     private var saveGeneration: [SocialPostID: UInt64] = [:]
@@ -16,6 +17,7 @@ final class PostActionController {
 
     init(client: GreenfieldClient, state: PostStateStore, capabilities: PostBackendCapabilities = .production) {
         self.repository = GreenfieldPostRepository(client: client, capabilities: capabilities)
+        self.client = client
         self.state = state
         self.capabilities = capabilities
     }
@@ -50,6 +52,7 @@ final class PostActionController {
     /// server's fresh poll (nil when voting is unavailable or the request failed, so the card rolls back).
     func votePoll(_ post: SocialPost, optionID: String) async -> SocialPost? {
         guard capabilities.pollVote, let poll = state.resolved(post).poll, !poll.isClosed() else { return nil }
+        guard !(await client.primaryOnlyEngagementIsPaused(.pollVote)) else { return nil }
         do {
             let freshPoll = try await repository.votePostPoll(postID: post.id, optionID: optionID)
             state.setPoll(postID: post.id, poll: freshPoll)
@@ -147,6 +150,7 @@ final class PostActionController {
 
     func toggleLike(_ post: SocialPost) async {
         guard capabilities.like else { return }
+        guard !(await client.primaryOnlyEngagementIsPaused(.like)) else { return }
         if capabilities.multiReactions {
             let current = state.resolved(post)
             await setReaction(current, reaction: current.viewerReaction == nil && !current.liked ? .like : nil)
@@ -190,6 +194,7 @@ final class PostActionController {
 
     /// Commits a reaction. With like-only HTTP, non-like values are rejected unless multiReactions is enabled.
     func setReaction(_ post: SocialPost, reaction: SocialReaction?) async {
+        guard !(await client.primaryOnlyEngagementIsPaused(.reaction)) else { return }
         let current = state.resolved(post)
         if capabilities.multiReactions {
             guard reactionsInFlight.insert(post.id).inserted else { return }
@@ -271,6 +276,7 @@ final class PostActionController {
 
     func toggleRepost(_ post: SocialPost) async {
         guard capabilities.repost else { return }
+        guard !(await client.primaryOnlyEngagementIsPaused(.repost)) else { return }
         let current = state.resolved(post)
         let next = !current.reposted
         let snapshot = current.engagement

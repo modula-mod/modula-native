@@ -31,6 +31,7 @@ struct PostReactionPicker: View {
     var onSelect: (SocialReaction?) -> Void
     var onCancel: () -> Void
 
+    @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showsEmojiPanel = false
     @State private var burst: String?
@@ -39,6 +40,10 @@ struct PostReactionPicker: View {
     private var options: [PostEmojiReaction] {
         multiEnabled ? PostEmojiReaction.quick : [PostEmojiReaction.heart]
     }
+
+    /// Only a picker bound to a real post is an engagement write; the
+    /// unbound catalogue fixture picks nothing anyone can see.
+    private var isPaused: Bool { postID != nil && app.actingActor.isActingAsNonPrimary }
 
     private var selectedEmoji: String? {
         guard current != nil else { return nil }
@@ -50,7 +55,8 @@ struct PostReactionPicker: View {
             options: options.map { ModulaEmojiReactionOption(id: $0.emoji, emoji: $0.emoji, title: $0.title) },
             selectedID: selectedEmoji,
             onPick: { pick($0.emoji) },
-            onMore: postID == nil || !multiEnabled ? nil : { showsEmojiPanel = true }
+            onMore: postID == nil || !multiEnabled ? nil : { showsEmojiPanel = true },
+            paused: isPaused
         )
         .overlay { PickerReactionBurst(glyph: burst, trigger: burstTrigger).allowsHitTesting(false) }
         .sheet(isPresented: $showsEmojiPanel) {
@@ -74,7 +80,18 @@ struct PostReactionPicker: View {
         let removing = selectedEmoji == emoji
         let option = PostEmojiReaction.custom(emoji)
         if let postID {
-            PostEmojiReactionStore.shared.set(removing || emoji == PostEmojiReaction.heart.emoji ? nil : emoji, for: postID)
+            // Paused while acting: no persistent emoji and no burst,
+            // just the explanation. Closing first so the alert is not
+            // asked to present over this picker.
+            guard PostEmojiReactionStore.shared.commit(
+                removing || emoji == PostEmojiReaction.heart.emoji ? nil : emoji,
+                for: postID,
+                isPaused: isPaused
+            ) else {
+                onCancel()
+                app.actingActor.noteEngagementPaused(.reaction)
+                return
+            }
         }
         fire(glyph: removing ? nil : emoji) { onSelect(removing ? nil : option.reaction) }
     }

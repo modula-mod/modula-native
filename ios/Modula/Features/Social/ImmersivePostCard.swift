@@ -102,20 +102,36 @@ struct PostEmojiReaction: Identifiable, Hashable, Sendable {
 final class PostEmojiReactionStore {
     static let shared = PostEmojiReactionStore()
     private(set) var emojis: [String: String] = [:]
-    @ObservationIgnored private let key = "post.emojiReactions.v1"
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let key: String
 
-    private init() {
-        emojis = (UserDefaults.standard.dictionary(forKey: key) as? [String: String]) ?? [:]
+    init(defaults: UserDefaults = .standard, key: String = "post.emojiReactions.v1") {
+        self.defaults = defaults
+        self.key = key
+        emojis = (defaults.dictionary(forKey: key) as? [String: String]) ?? [:]
     }
 
     func emoji(for postID: SocialPostID) -> String? { emojis[postID] }
 
-    func set(_ emoji: String?, for postID: SocialPostID) {
+    /// The one write path into this persistent store. A reaction that
+    /// will pause while a non-primary identity is acting commits
+    /// nothing -- no changed or cleared emoji on an already-reacted
+    /// post, no latent emoji waiting to surface when the primary later
+    /// reacts -- and the caller must not burst or confirm it either.
+    /// Returns whether the write proceeded.
+    @discardableResult
+    func commit(_ emoji: String?, for postID: SocialPostID, isPaused: Bool) -> Bool {
+        guard !isPaused else { return false }
+        set(emoji, for: postID)
+        return true
+    }
+
+    private func set(_ emoji: String?, for postID: SocialPostID) {
         emojis[postID] = emoji
         if emojis.count > 600 {
             emojis = Dictionary(uniqueKeysWithValues: emojis.prefix(400).map { ($0.key, $0.value) })
         }
-        UserDefaults.standard.set(emojis, forKey: key)
+        defaults.set(emojis, forKey: key)
     }
 }
 
@@ -379,7 +395,7 @@ struct ImmersivePostCard: View {
             Group {
                 // Shared-sheet step 5.
                 ModulaSheet(sizing: .form) {
-                    ReactionGridSheet { emoji in
+                    ReactionGridSheet(paused: app.actingActor.isActingAsNonPrimary) { emoji in
                         showsReactionGrid = false
                         apply(.custom(emoji))
                     }
@@ -684,6 +700,8 @@ struct ImmersivePostCard: View {
         .simultaneousGesture(TapGesture(count: 2).onEnded {
             guard ModulaPreferences.doubleTapToLike else { return }
             if !post.liked && post.viewerReaction == nil { onLike() }
+            // A paused like gets the explanation, never the burst.
+            guard !app.actingActor.isActingAsNonPrimary else { return }
             HapticEngine.shared.play(.reactionSelect) // same haptic as picking a reaction
             heartBurst += 1
         })
@@ -740,7 +758,8 @@ struct ImmersivePostCard: View {
             .accessibilityValue(reactionCount > 0 ? "\(reactionCount)" : "")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { onLike() }
-            .accessibilityHint("Tap to like. Touch and hold for more reactions.")
+            .accessibilityHint(app.actingActor.engagementPauseHint(.like)
+                               ?? "Tap to like. Touch and hold for more reactions.")
             .accessibilityIdentifier("home.action.like.\(post.id)")
     }
 
@@ -760,6 +779,7 @@ struct ImmersivePostCard: View {
         guard !suppressHeartTap else { return }
         if showsReactions { closePicker(); return }
         onLike()
+        guard !app.actingActor.isActingAsNonPrimary else { return }
         if !reacted {
             heartBurst += 1
             HapticEngine.shared.play(.confirmation)
@@ -870,10 +890,21 @@ struct ImmersivePostCard: View {
     }
 
     private func apply(_ option: PostEmojiReaction, fling: Bool = false) {
+        // Paused while acting: the explanation, never a persistent
+        // emoji, a burst or a confirmation haptic. The controller
+        // guards again, but this view used to write its own store first.
+        guard PostEmojiReactionStore.shared.commit(
+            option.emoji == PostEmojiReaction.heart.emoji ? nil : option.emoji,
+            for: post.id,
+            isPaused: app.actingActor.isActingAsNonPrimary
+        ) else {
+            closePicker()
+            app.actingActor.noteEngagementPaused(.reaction)
+            return
+        }
         HapticEngine.shared.play(fling ? .success : .confirmation)
         let origin = reactionFrames[option.emoji].map { CGPoint(x: $0.midX, y: $0.midY) }
             ?? CGPoint(x: heartFrame.midX, y: heartFrame.midY)
-        PostEmojiReactionStore.shared.set(option.emoji == PostEmojiReaction.heart.emoji ? nil : option.emoji, for: post.id)
         closePicker()
         heartBurst += option.emoji == PostEmojiReaction.heart.emoji && !fling ? 1 : 0
         if !calm {
@@ -1005,7 +1036,8 @@ struct ImmersivePostCard: View {
             coordinateSpace: space,
             onFrame: { id, frame in reactionFrames[id] = frame },
             onPick: { apply(.custom($0.emoji)) },
-            onMore: { openGrid() }
+            onMore: { openGrid() },
+            paused: app.actingActor.isActingAsNonPrimary
         )
         .accessibilityIdentifier("post.reaction.picker")
     }
@@ -1475,6 +1507,7 @@ struct ImmersivePostCard: View {
             onRepost()
         }
         .accessibilityIdentifier("home.action.repost.\(post.id)")
+                .accessibilityHint(app.actingActor.engagementPauseHint(.repost) ?? "")
         detailActionButton(post.saved ? "Unsave" : "Save", symbol: post.saved ? "bookmark.fill" : "bookmark", count: 0, active: post.saved) {
             saveBounce += 1
             onSave()
@@ -1849,6 +1882,7 @@ struct ImmersivePostCard: View {
             }
             feedActionButton("Repost", symbol: "arrow.2.squarepath", count: post.repostCount, active: post.reposted, action: onRepost)
                 .accessibilityIdentifier("home.action.repost.\(post.id)")
+                .accessibilityHint(app.actingActor.engagementPauseHint(.repost) ?? "")
             Spacer(minLength: 0)
             feedActionButton(post.saved ? "Unsave" : "Save", symbol: post.saved ? "bookmark.fill" : "bookmark", count: 0, active: post.saved, action: onSave)
                 .accessibilityIdentifier("home.action.save.\(post.id)")
@@ -2033,6 +2067,9 @@ struct ImmersivePostContextPanel: View {
 
 /// "+" grid: every emoji maps onto one of the server's 8 reaction types. Searchable by name.
 struct ReactionGridSheet: View {
+    /// While a non-primary identity is acting the pick will pause in
+    /// the card, so the grid must not confirm it by haptic first.
+    var paused = false
     var onPick: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -2059,7 +2096,7 @@ struct ReactionGridSheet: View {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 10) {
                             ForEach(results, id: \.0) { item in
                                 Button {
-                                    HapticEngine.shared.play(.reactionSelect)
+                                    if !paused { HapticEngine.shared.play(.reactionSelect) }
                                     onPick(item.0)
                                 } label: {
                                     Text(item.0)
