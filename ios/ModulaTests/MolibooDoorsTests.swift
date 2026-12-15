@@ -278,11 +278,16 @@ final class MolibooDoorsTests: XCTestCase {
         XCTAssertTrue(retriever.retrieve(
             query: "Porto build", snapshot: snapshot, conversationID: nil,
             door: .denied).isEmpty)
-        // Ask first: only what the person's own words matched, no
+        // Ask first without explicit recall intent surfaces
+        // nothing, however exact the shared wording.
+        XCTAssertTrue(retriever.retrieve(
+            query: "Porto build", snapshot: snapshot, conversationID: nil,
+            door: .promptedOnly).isEmpty)
+        // Ask first asked outright: only the subject raised, no
         // pinned injection.
         let prompted = retriever.retrieve(
-            query: "Porto build", snapshot: snapshot, conversationID: nil,
-            door: .promptedOnly)
+            query: "do you remember the Porto build?", snapshot: snapshot,
+            conversationID: nil, door: .promptedOnly)
         XCTAssertEqual(prompted.map(\.item.text), ["The Porto build uses CMake presets"])
         XCTAssertTrue(retriever.retrieve(
             query: "unrelated zebras", snapshot: snapshot, conversationID: nil,
@@ -299,7 +304,7 @@ final class MolibooDoorsTests: XCTestCase {
         snapshot.items = [
             item("Always use the metric system", pinned: true),
             item("The Porto build uses CMake presets"),
-            item("My sister is a doctor"),
+            item("My sister works at the clinic downtown"),
         ]
         let retriever = NodusMemoryRetriever()
         func prompted(_ query: String) -> [String] {
@@ -316,19 +321,28 @@ final class MolibooDoorsTests: XCTestCase {
         // inside a wider question, and two subject terms that only
         // co-occur are not a subject either.
         XCTAssertTrue(prompted("the build and the weather").isEmpty)
-        XCTAssertTrue(prompted("sister?").isEmpty)
-        XCTAssertTrue(prompted("sister weather").isEmpty)
-        XCTAssertTrue(prompted("doctor weather sister").isEmpty)
+        XCTAssertTrue(prompted("do you remember the clinic?").isEmpty)
+        XCTAssertTrue(prompted("do you remember clinic weather?").isEmpty)
+        XCTAssertTrue(prompted("what did I tell you about downtown weather clinic?").isEmpty)
         // No lone term counts, however it was capitalised, and two
-        // capitalised terms that merely co-occur are still only
-        // co-occurring. A shared subject phrase does count -- and
-        // the pinned entry surfaces only through the same match.
-        XCTAssertTrue(prompted("Porto?").isEmpty)
+        // terms that merely co-occur -- adjacent in the question
+        // but never in the memory -- are still only co-occurring.
+        // An explicit request naming a subject phrase the memory
+        // itself uses side by side does count, and the pinned entry
+        // surfaces only through exactly the same match.
+        XCTAssertTrue(prompted("do you remember Porto?").isEmpty)
         XCTAssertTrue(prompted("porto?").isEmpty)
-        XCTAssertTrue(prompted("Porto CMake").isEmpty)
-        XCTAssertEqual(prompted("metric system please"), ["Always use the metric system"])
-        XCTAssertEqual(prompted("sister doctor"), ["My sister is a doctor"])
-        XCTAssertEqual(prompted("Porto build"), ["The Porto build uses CMake presets"])
+        XCTAssertTrue(prompted("do you remember Porto CMake?").isEmpty)
+        XCTAssertTrue(prompted("metric system please").isEmpty)
+        XCTAssertEqual(
+            prompted("what did I tell you about the metric system?"),
+            ["Always use the metric system"])
+        XCTAssertEqual(
+            prompted("do you remember the clinic downtown?"),
+            ["My sister works at the clinic downtown"])
+        XCTAssertEqual(
+            prompted("can you recall the Porto build?"),
+            ["The Porto build uses CMake presets"])
     }
 
     // MARK: Settings failures -- binding first, exact rows or none
@@ -445,8 +459,8 @@ final class MolibooDoorsTests: XCTestCase {
             for query in ["\(word)?", "\(word) rained", "\(word) \(word) rained"] {
                 XCTAssertTrue(
                     retriever.retrieve(
-                        query: query, snapshot: snapshot, conversationID: nil,
-                        door: .promptedOnly).isEmpty,
+                        query: "do you remember \(query)", snapshot: snapshot,
+                        conversationID: nil, door: .promptedOnly).isEmpty,
                     "common word surfaced a memory: \(query)")
             }
         }
@@ -461,31 +475,36 @@ final class MolibooDoorsTests: XCTestCase {
                       "deoarece a plouat", "deoarece oamenii"] {
             XCTAssertTrue(
                 retriever.retrieve(
-                    query: query, snapshot: snapshot, conversationID: nil,
-                    door: .promptedOnly).isEmpty,
+                    query: "do you remember \(query)", snapshot: snapshot,
+                    conversationID: nil, door: .promptedOnly).isEmpty,
                 "common words surfaced a memory: \(query)")
         }
-        // A real multi-term subject in either language still opens
-        // ask-first, common words around it notwithstanding; the
-        // place alone does not.
-        snapshot.items = [item("Bunica din Brașov de întotdeauna")]
-        XCTAssertTrue(
-            retriever.retrieve(
-                query: "ceva despre Brașov?", snapshot: snapshot,
-                conversationID: nil, door: .promptedOnly).isEmpty)
+        // A real subject phrase asked for outright in Romanian
+        // still opens ask-first, common words around it
+        // notwithstanding; the place alone, the same phrase with no
+        // recall intent, and terms the memory keeps apart do not.
+        snapshot.items = [item("Casa bunicii din Brașov de întotdeauna")]
+        for query in ["îți amintești Brașov?", "casa bunicii?",
+                      "îți amintești bunicii Brașov?"] {
+            XCTAssertTrue(
+                retriever.retrieve(
+                    query: query, snapshot: snapshot,
+                    conversationID: nil, door: .promptedOnly).isEmpty,
+                "unasked or unadjacent subject surfaced: \(query)")
+        }
         XCTAssertEqual(
             retriever.retrieve(
-                query: "ceva despre bunica Brașov?", snapshot: snapshot,
+                query: "îți amintești casa bunicii?", snapshot: snapshot,
                 conversationID: nil, door: .promptedOnly).map(\.item.text),
-            ["Bunica din Brașov de întotdeauna"])
+            ["Casa bunicii din Brașov de întotdeauna"])
     }
 
     func testAskFirstCommonVerbsAndAdverbsNeverQualifyAloneOrInPairs() {
         // The review's named words first, then common inflections
         // chosen from outside the implementation: the regular verbs,
         // gerunds, -ly adverbs and evaluatives below appear in no
-        // list in the retriever, so only the suffix rules and the
-        // evidence thresholds can keep them closed. Every memory is
+        // list in the retriever, so only the suffix rules and
+        // original adjacency can keep them closed. Every memory is
         // pinned, and the queries put each word alone, in a wider
         // query, and next to a real subject term on each side --
         // where counting it would make a phrase.
@@ -508,10 +527,12 @@ final class MolibooDoorsTests: XCTestCase {
             "comfortable", "expensive", "nervous", "helpful", "endless",
         ]
         let retriever = NodusMemoryRetriever()
+        // Every query here asks outright, so only the subject rules
+        // -- never the missing intent -- can keep these closed.
         func prompted(_ query: String, _ snapshot: NodusMemorySnapshot) -> [String] {
             retriever.retrieve(
-                query: query, snapshot: snapshot, conversationID: nil,
-                door: .promptedOnly).map(\.item.text)
+                query: "do you remember \(query)", snapshot: snapshot,
+                conversationID: nil, door: .promptedOnly).map(\.item.text)
         }
         for word in common {
             var snapshot = NodusMemorySnapshot()
@@ -524,8 +545,8 @@ final class MolibooDoorsTests: XCTestCase {
             }
         }
         // Pairs, written as an exact shared phrase and put next to a
-        // real subject term, so counting either word would reach a
-        // phrase or three terms.
+        // real subject term, so counting either word would make a
+        // shared original-adjacent phrase.
         let pairs = [
             ("cannot", "thought"), ("wanted", "needed"),
             ("supposed", "changed"), ("suddenly", "worked"),
@@ -577,7 +598,7 @@ final class MolibooDoorsTests: XCTestCase {
         XCTAssertTrue(prompted("cannot?", snapshot).isEmpty)
     }
 
-    func testAskFirstOpensOnlyOnPhraseOrThreeSubjectTerms() {
+    func testAskFirstOpensOnlyOnExplicitRecallAndAnOriginalAdjacentPhrase() {
         var snapshot = NodusMemorySnapshot()
         snapshot.items = [
             item("The Porto build uses CMake presets"),
@@ -592,31 +613,45 @@ final class MolibooDoorsTests: XCTestCase {
                 query: query, snapshot: snapshot, conversationID: nil,
                 door: .promptedOnly).map(\.item.text)
         }
-        // A shared subject phrase in either language, and three
-        // subject terms raised in a different order with other
-        // subjects between them: the genuinely specific multi-term
-        // subjects that remain.
-        XCTAssertEqual(prompted("porto build"), ["The Porto build uses CMake presets"])
-        XCTAssertEqual(prompted("sister doctor appointment"), ["My sister is a doctor"])
+        // A subject phrase the memory uses side by side, asked for
+        // outright in either language: the genuinely specific
+        // subject that remains.
         XCTAssertEqual(
-            prompted("ceva despre grădina bunicii"), ["Grădina bunicii are roșii"])
+            prompted("do you remember the porto build?"),
+            ["The Porto build uses CMake presets"])
         XCTAssertEqual(
-            prompted("basil weather tomato recipe greenhouse"),
+            prompted("ce ți-am spus despre grădina bunicii?"),
+            ["Grădina bunicii are roșii"])
+        XCTAssertEqual(
+            prompted("what did I say about the tomato basil?"),
             ["The greenhouse shelf holds tomato basil"])
+        // No scattered-terms rule of any size, and no adjacency the
+        // original does not have: three real subjects in a
+        // different order, a subject the memory keeps apart with
+        // small words, and the same phrase reversed all stay
+        // closed even when asked outright.
+        XCTAssertTrue(
+            prompted("do you remember basil weather tomato recipe greenhouse?").isEmpty)
+        XCTAssertTrue(prompted("do you remember sister doctor?").isEmpty)
+        XCTAssertTrue(prompted("do you remember build porto?").isEmpty)
+        XCTAssertTrue(prompted("do you remember greenhouse tomato?").isEmpty)
         // The accepted losses: a lone word of any kind -- common,
         // proper, acronym-shaped or an identifier -- an identifier
-        // beside one real subject, and a plural.
-        XCTAssertTrue(prompted("pizza?").isEmpty)
-        XCTAssertTrue(prompted("greenhouse?").isEmpty)
-        XCTAssertTrue(prompted("cmake?").isEmpty)
-        XCTAssertTrue(prompted("modula701?").isEmpty)
-        XCTAssertTrue(prompted("modula701 branch").isEmpty)
-        XCTAssertTrue(prompted("cmake presets").isEmpty)
+        // beside one real subject, and a plural, all under explicit
+        // recall so the subject rules are what refuse them.
+        XCTAssertTrue(prompted("do you remember pizza?").isEmpty)
+        XCTAssertTrue(prompted("do you remember greenhouse?").isEmpty)
+        XCTAssertTrue(prompted("do you remember cmake?").isEmpty)
+        XCTAssertTrue(prompted("do you remember modula701?").isEmpty)
+        XCTAssertTrue(prompted("do you remember modula701 branch?").isEmpty)
+        XCTAssertTrue(prompted("do you remember cmake presets?").isEmpty)
         snapshot.items = [item("the porto build", pinned: true)]
-        XCTAssertTrue(prompted("porto?").isEmpty)
-        XCTAssertEqual(prompted("porto build"), ["the porto build"])
+        XCTAssertTrue(prompted("do you remember porto?").isEmpty)
+        XCTAssertTrue(prompted("porto build").isEmpty)
+        XCTAssertEqual(
+            prompted("do you remember the porto build?"), ["the porto build"])
         snapshot.items = [item("Porto is quiet", pinned: true)]
-        XCTAssertTrue(prompted("Porto?").isEmpty)
+        XCTAssertTrue(prompted("do you remember Porto?").isEmpty)
         // The allowed door is not narrowed by any of this.
         snapshot.items = [item("My sister is a doctor")]
         XCTAssertEqual(
@@ -670,37 +705,43 @@ final class MolibooDoorsTests: XCTestCase {
                 for query in queries {
                     XCTAssertTrue(
                         retriever.retrieve(
-                            query: query, snapshot: snapshot,
+                            query: "do you remember \(query)", snapshot: snapshot,
                             conversationID: nil, door: .promptedOnly).isEmpty,
                         "lone or digit term surfaced a memory: \(query) / \(memory)")
                 }
             }
         }
         // Capitalised terms that merely co-occur, in any spelling,
-        // are not a phrase; the phrase itself still works.
+        // are not a phrase; the phrase itself, asked for outright,
+        // still works.
         var snapshot = NodusMemorySnapshot()
-        snapshot.items = [item("WORK quiet garden SLEEP", pinned: true)]
+        snapshot.items = [item("WORK garden bench SLEEP", pinned: true)]
         func prompted(_ query: String) -> [String] {
             retriever.retrieve(
                 query: query, snapshot: snapshot, conversationID: nil,
                 door: .promptedOnly).map(\.item.text)
         }
-        XCTAssertTrue(prompted("work sleep").isEmpty)
-        XCTAssertTrue(prompted("WORK SLEEP").isEmpty)
-        XCTAssertEqual(prompted("quiet garden"), ["WORK quiet garden SLEEP"])
+        XCTAssertTrue(prompted("do you remember work sleep?").isEmpty)
+        XCTAssertTrue(prompted("do you remember WORK SLEEP?").isEmpty)
+        XCTAssertTrue(prompted("garden bench").isEmpty)
+        XCTAssertEqual(
+            prompted("do you remember the garden bench?"),
+            ["WORK garden bench SLEEP"])
     }
 
     func testAskFirstThirdPersonAndFlatAdverbsContributeNoEvidence() {
         // Review 6342552639, blocker 2: -s verbs and non--ly
-        // adverbs contribute no evidence alone, in a pair, or
-        // towards the three -- pinned included. The verbs below
+        // adverbs contribute no evidence alone or in a pair, even
+        // under explicit recall -- pinned included. The verbs below
         // are in no list in the retriever, so only the final--s
         // rule can remove them, and plurals go with them.
         let retriever = NodusMemoryRetriever()
+        // Every query asks outright, so only the subject rules can
+        // keep these closed.
         func prompted(_ query: String, _ snapshot: NodusMemorySnapshot) -> [String] {
             retriever.retrieve(
-                query: query, snapshot: snapshot, conversationID: nil,
-                door: .promptedOnly).map(\.item.text)
+                query: "do you remember \(query)", snapshot: snapshot,
+                conversationID: nil, door: .promptedOnly).map(\.item.text)
         }
         let verbs = [
             "works", "runs", "walks", "talks", "sleeps", "jumps",
@@ -727,9 +768,9 @@ final class MolibooDoorsTests: XCTestCase {
                     "-s or flat adverb surfaced a memory: \(query)")
             }
         }
-        // The review's own phrases and three-term case, exact
-        // shared wording, base-verb variants, and the same words
-        // piled beside one real subject.
+        // The review's own phrases, exact shared wording,
+        // base-verb variants, and the same words piled beside one
+        // real subject.
         let cases: [(memory: String, queries: [String])] = [
             ("She works hard every day",
              ["works hard", "works hard day"]),
@@ -765,10 +806,168 @@ final class MolibooDoorsTests: XCTestCase {
         for pinned in [true, false] {
             var snapshot = NodusMemorySnapshot()
             snapshot.items = [item(
-                "A quiet garden where she walks talks sleeps", pinned: pinned)]
+                "A garden bench where she walks talks sleeps", pinned: pinned)]
             XCTAssertEqual(
-                prompted("quiet garden", snapshot),
-                ["A quiet garden where she walks talks sleeps"])
+                prompted("the garden bench", snapshot),
+                ["A garden bench where she walks talks sleeps"])
+        }
+    }
+
+    func testAskFirstDeletedWordsManufactureNoAdjacencyAndDegreesAreNoSubject() {
+        // Review 6342608488 in its own cases first -- two base-verb
+        // clauses whose adverbs used to be deleted into a phrase, a
+        // deleted clause between two verbs, comparatives, common
+        // adjectives, three such terms at once -- then variants
+        // chosen outside the implementation. The queries ask
+        // outright wherever the subject rules are the point, so a
+        // missing recall intent is never what keeps them closed,
+        // and every memory is tried pinned and unpinned.
+        let retriever = NodusMemoryRetriever()
+        func prompted(_ query: String, _ memory: String, pinned: Bool) -> [String] {
+            var snapshot = NodusMemorySnapshot()
+            snapshot.items = [item(memory, pinned: pinned)]
+            return retriever.retrieve(
+                query: query, snapshot: snapshot, conversationID: nil,
+                door: .promptedOnly).map(\.item.text)
+        }
+        let closed: [(memory: String, queries: [String])] = [
+            ("I work hard, sleep deep only after therapy for panic",
+             ["how do I work hard and sleep deep?",
+              "do you remember how I work hard and sleep deep?",
+              "what did I tell you about work and sleep?",
+              "do you remember work sleep?",
+              "can you recall sleep panic?",
+              "do you remember work hard sleep deep?"]),
+            ("Cook, clean, drive only when anxiety allows",
+             ["cook and drive today",
+              "do you remember cook and drive today?",
+              "what did I say about cook drive?",
+              "do you remember clean drive?"]),
+            ("I walk before I sleep after panic",
+             ["do you remember walk sleep?",
+              "do you remember walk before sleep?",
+              "what did I tell you about walk and sleep?"]),
+            // Base-verb clauses in other verbs, and three at once:
+            // no clause here puts two of them side by side, and no
+            // number of scattered terms adds up to a subject.
+            ("I swim early, paint late, climb alone after clinic panic",
+             ["do you remember swim paint?",
+              "do you remember paint climb?",
+              "what did I tell you about swim paint climb?"]),
+            ("I dance in the morning, sing at night, read before bedtime panic",
+             ["do you remember dance sing?",
+              "do you remember sing read?",
+              "can you recall dance sing read?"]),
+            ("I work hard, cook slowly, sleep deep after panic",
+             ["do you remember work cook sleep?",
+              "what did I tell you about work cook sleep panic?"]),
+            ("The greenhouse shelf holds tomato basil",
+             ["do you remember greenhouse tomato shelf basil?"]),
+            // Degrees and adjective endings, typed as the exact
+            // phrase the memory uses, under explicit recall.
+            ("Faster stronger after clinic treatment",
+             ["do you remember faster stronger?",
+              "do you remember faster stronger clinic?",
+              "what did I tell you about faster stronger harder quieter?"]),
+            ("Older wiser kinder safer after panic treatment",
+             ["do you remember older wiser?",
+              "do you remember kinder safer?",
+              "can you recall older wiser kinder safer?"]),
+            ("Oldest wisest calmest after clinic panic",
+             ["do you remember oldest wisest?",
+              "do you remember wisest calmest?"]),
+            ("Happy angry after clinic treatment",
+             ["do you remember happy angry?",
+              "do you remember happy angry clinic?"]),
+            ("Sleepy grumpy lonely tiny cozy after panic",
+             ["do you remember sleepy grumpy?",
+              "do you remember lonely tiny?",
+              "what did I say about tiny cozy?"]),
+            ("Active useful nervous childish capable after clinic treatment",
+             ["do you remember active useful?",
+              "do you remember nervous childish?",
+              "do you remember childish capable?"]),
+            ("Organize activate celebrate after clinic",
+             ["do you remember organize activate?",
+              "do you remember activate celebrate?"]),
+            // Romanian on the same terms: clauses stay clauses, and
+            // the words between two terms are never deleted away.
+            ("Muncesc mult, dorm profund după clinica",
+             ["îți amintești muncesc dorm?",
+              "ce ți-am spus despre muncesc și dorm?"]),
+            ("Mai rapid și mai puternic după clinica",
+             ["îți amintești rapid puternic?"]),
+            // A comma, a colon, a digit, a one-letter word and a
+            // stopword each break adjacency exactly as a content
+            // word does, because adjacency is measured in the
+            // original tokens before anything is removed.
+            ("The garden, bench and panic", ["do you remember the garden bench?"]),
+            ("The garden: bench and panic", ["do you remember the garden bench?"]),
+            ("The garden 5 bench and panic", ["do you remember the garden bench?"]),
+            ("The garden a bench and panic", ["do you remember the garden bench?"]),
+            ("The garden and bench and panic", ["do you remember the garden bench?"]),
+            ("Porto and build after panic", ["do you remember the Porto build?"]),
+            ("Porto 701 build after panic", ["do you remember the Porto build?"]),
+        ]
+        for pinned in [true, false] {
+            for (memory, queries) in closed {
+                for query in queries {
+                    XCTAssertTrue(
+                        prompted(query, memory, pinned: pinned).isEmpty,
+                        "manufactured or degree subject surfaced: \(query) / \(memory)")
+                }
+            }
+        }
+        // Without explicit recall intent ask-first returns nothing,
+        // however specific and exact the shared phrase: an ordinary
+        // question, a request to be told, a reminder to act, and
+        // anyone else remembering are none of them asking.
+        let porto = "The Porto build uses CMake presets"
+        for pinned in [true, false] {
+            for query in ["Porto build", "tell me about the Porto build",
+                          "what is the Porto build?",
+                          "remember to check the Porto build",
+                          "remind me to visit the Porto build",
+                          "I remember the Porto build",
+                          "we remember the Porto build",
+                          "she will remember the Porto build",
+                          "the app should remember the Porto build"] {
+                XCTAssertTrue(
+                    prompted(query, porto, pinned: pinned).isEmpty,
+                    "unasked memory surfaced: \(query)")
+            }
+        }
+        // Explicit recall plus a subject phrase the memory itself
+        // uses side by side, in either language and in each way of
+        // asking, pinned on exactly the same terms as unpinned.
+        let open: [(memory: String, queries: [String])] = [
+            (porto,
+             ["do you remember the Porto build?",
+              "do you still remember the Porto build?",
+              "can you recall the Porto build?",
+              "what did I tell you about the Porto build?",
+              "what did I say about the Porto build?",
+              "did I mention the Porto build?",
+              "remind me about the Porto build",
+              "remember the Porto build?"]),
+            ("Always use the metric system",
+             ["what did I tell you about the metric system?"]),
+            ("My sister works at the clinic downtown",
+             ["do you remember the clinic downtown?"]),
+            ("Casa bunicii din Brașov",
+             ["îți amintești casa bunicii?",
+              "ce ți-am spus despre casa bunicii?"]),
+            ("Grădina bunicii are roșii",
+             ["ce ți-am zis despre grădina bunicii?"]),
+        ]
+        for pinned in [true, false] {
+            for (memory, queries) in open {
+                for query in queries {
+                    XCTAssertEqual(
+                        prompted(query, memory, pinned: pinned), [memory],
+                        "explicit recall of a specific subject stayed closed: \(query)")
+                }
+            }
         }
     }
 

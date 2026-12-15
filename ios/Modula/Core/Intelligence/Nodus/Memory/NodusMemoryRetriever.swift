@@ -32,13 +32,19 @@ struct NodusMemoryRetriever: Sendable {
             .sorted { $0.updatedAt > $1.updatedAt }
             .map { NodusMemoryMatch(item: $0, relevance: 1) }
         guard !queryTerms.isEmpty else { return Array(pinned.prefix(topK)) }
-        let promptedQuery = door == .promptedOnly
-            ? Self.subjectSequence(Self.tokens(query)) : []
-        // Ask first with fewer than two distinct subject terms
-        // asked about surfaces nothing at all: no single token --
-        // common, capitalised, shouted, an acronym or an
-        // identifier -- is ever enough on its own.
-        if door == .promptedOnly, Set(promptedQuery).count < 2 { return [] }
+        // Ask first needs both halves, in this order: explicit
+        // recall intent in the person's own words, and a specific
+        // subject phrase (see promptedMatch). Without the intent
+        // -- an ordinary question, a statement, a reminder to do
+        // something -- ask-first surfaces nothing at all, however
+        // exact the wording it happens to share with a memory,
+        // pinned memories included.
+        let promptedSegments = door == .promptedOnly ? Self.segments(query) : []
+        let promptedPhrases = Self.subjectPhrases(promptedSegments)
+        if door == .promptedOnly {
+            guard Self.hasExplicitRecallIntent(promptedSegments),
+                  !promptedPhrases.isEmpty else { return [] }
+        }
         let matched = eligible.filter { door == .promptedOnly || !$0.isPinned }.compactMap { item -> NodusMemoryMatch? in
             let overlap: Set<String>
             if door == .promptedOnly {
@@ -47,7 +53,7 @@ struct NodusMemoryRetriever: Sendable {
                 // the door, earns no boost, and a shared common word
                 // is not being asked about a memory.
                 guard let subjectOverlap = Self.promptedMatch(
-                    querySubjects: promptedQuery, memory: item.text) else { return nil }
+                    queryPhrases: promptedPhrases, memory: item.text) else { return nil }
                 overlap = subjectOverlap
             } else {
                 let memoryTerms = terms(item.text)
@@ -67,115 +73,216 @@ struct NodusMemoryRetriever: Sendable {
     }
 
     /// Prompted-only matching, fail closed by structure rather than
-    /// by hoping a word list is complete. Length, capitalisation
-    /// and spelling are no evidence at all: "cannot" and
-    /// "similarly" are long, "WORK" is shouted, "Sleep" after a
-    /// colon is capitalised, "NASA" and "CMake" carry internal
-    /// capitals, and "5pm", "2nd", "v2" and "modula701" mix
-    /// letters and digits -- none of that raises a subject, so
-    /// there is deliberately no distinctive-length rule, no
-    /// proper or identifier rule, and no lone-term rule of any
-    /// kind. Tokens are case- and diacritic-folded before anything
-    /// looks at them, and a token containing a digit is never a
-    /// subject term: naming a time, an ordinal, a version, a seat
-    /// or a year is no more raising what happens then than naming
-    /// a day. A Personal memory surfaces only on multi-term
-    /// evidence that the person raised its subject:
+    /// by hoping a word list is complete. A Personal memory
+    /// surfaces under ask-first only when BOTH hold:
     ///
-    /// 1. a shared subject phrase: two subject terms next to each
-    ///    other, in the same order, in both the query and the
-    ///    memory once non-subjects are removed ("metric system",
-    ///    "sister doctor", "porto build"). Two subject terms that
-    ///    merely co-occur, in either text, are not enough --
-    ///    however they were capitalised.
-    /// 2. three or more distinct subject terms in common, for a
-    ///    subject raised in a different order.
+    /// 1. Explicit recall intent: the person actually asked for
+    ///    a memory -- a recall verb addressed to the Moliboo
+    ///    ("do you remember", "can you recall", a clause-initial
+    ///    "remember ..."), a question about
+    ///    what they themselves said ("what did I tell you", "what
+    ///    did I say about", "did I mention"), or the Romanian
+    ///    equivalents ("iti amintesti", "ce ti-am spus"). An ordinary
+    ///    question about the same words, a statement, the person
+    ///    remembering something themselves ("I remember ..."), and
+    ///    a reminder to act ("remember to ...", "remind me to ...")
+    ///    are none of them asking, and surface nothing.
+    /// 2. A genuinely specific subject: a subject phrase of two
+    ///    subject terms that stand next to each other, in the same
+    ///    order, in the ORIGINAL tokens of both the query and the
+    ///    memory. Adjacency is measured before anything is removed
+    ///    and inside one clause, so no deleted word can manufacture
+    ///    it: "work hard and sleep deep" never puts work beside
+    ///    sleep, "cook, clean, drive" never puts cook beside drive,
+    ///    and a stopword, a one-letter word, a digit token or a
+    ///    comma between two terms breaks the phrase just as a
+    ///    content word does. There is no scattered-terms rule of
+    ///    any size: three, or thirty, terms that merely co-occur in
+    ///    both texts are not a subject the person raised, and no
+    ///    lone term -- common, capitalised, shouted, an acronym or
+    ///    an identifier -- is ever enough on its own.
     ///
-    /// Subject terms exclude the English and Romanian stopwords
-    /// below, the finite closed class (auxiliaries, irregular verb
-    /// forms, and the flat adverbs that do not end in -ly --
-    /// "hard", "fast", "deep", "loud" and their kin), and the
-    /// productive inflections that make verbs, adverbs and
-    /// evaluative adjectives -- final -s, -ly, -ed, -ing, -est,
-    /// -able/-ible, -ous, -ful, -less, -ive. Final -s is rejected
-    /// outright, with no attempt to tell a third-person verb from
-    /// a plural, so "works", "runs", "walks", "talks" and
-    /// "sleeps" contribute no evidence alone, in a pair, or
-    /// towards the three, and neither do "units" or "seedlings".
-    /// The lists only remove evidence; the thresholds above are
-    /// what keep an unlisted common word from opening the door by
-    /// itself or with one scattered companion.
+    /// Length, capitalisation and spelling are no evidence at all:
+    /// tokens are case- and diacritic-folded before anything looks
+    /// at them, and a token containing a digit is never a subject
+    /// term. Subject terms exclude the English and Romanian
+    /// stopwords and the finite closed class below, the recall
+    /// verbs themselves, and the productive endings that make
+    /// verbs, adverbs, adjectives and their degrees -- final -s,
+    /// -ed, -ing, -ize/-ise/-ate, -ly, adjectival -y, -able/-ible,
+    /// -ous, -ful, -ive, -ish, and the comparative and superlative
+    /// -er and -est, with the Romanian -esc/-easca, -oasa and
+    /// -bil/-bila on the same terms. So "faster stronger", "older
+    /// wiser", "happy angry" and "sleepy grumpy" carry no subject
+    /// evidence even typed as an exact phrase under explicit
+    /// recall, and neither do third-person verbs, gerunds or flat
+    /// adverbs. The lists only remove evidence; the two structural
+    /// halves above are what keep an unlisted common word, a base
+    /// verb in its own clause, or a pile of either from opening the
+    /// door. No list here tries to enumerate common verbs or
+    /// adjectives, and none needs to.
     ///
     /// Privacy beats recall, and the losses are real and accepted:
-    /// a lone word of any kind ("pizza?", "Porto?", "cmake?",
-    /// "modula701?", "5pm") surfaces nothing, times, ordinals,
-    /// versions and other digit tokens count for nothing even in
-    /// a phrase, plural nouns and -s acronyms count for nothing,
-    /// and nouns that wear a verb or adverb ending ("family",
-    /// "building", "seedling", "business") count for nothing
-    /// here. What remains is a genuinely specific multi-term
-    /// subject, asked about in the person's own words. The
-    /// allowed door and Specialist casebooks are untouched.
-    private static func tokens(_ value: String) -> [String] {
-        value.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-            .split { !$0.isLetter && !$0.isNumber }
-            .map(String.init)
-            .filter { $0.count > 1 }
+    /// ask-first now answers only an explicit request to recall,
+    /// and only for a subject phrase worded adjacently in both the
+    /// question and the memory -- "what did I tell you about my
+    /// sister" surfaces nothing, and neither does a subject raised
+    /// in a different order, across a comma, or with any word at
+    /// all in between. Digit tokens, plurals and other final -s,
+    /// and nouns that wear a verb, adjective or degree ending
+    /// ("sister", "mother", "therapy", "city", "forest", "family",
+    /// "building") count for nothing here. What remains is the
+    /// person explicitly asking about a specific subject in words
+    /// the memory itself uses side by side. The allowed door and
+    /// Specialist casebooks are untouched, and pinned memories get
+    /// exactly these terms and no others.
+    ///
+    /// Clauses of folded tokens, every token kept -- one-letter
+    /// words and digit tokens included, because they are what
+    /// stands between two terms in the original. Whitespace, a
+    /// hyphen and an apostrophe separate tokens inside a clause;
+    /// any other punctuation ends the clause, so terms on either
+    /// side of a comma, colon or full stop are never adjacent.
+    private static func segments(_ value: String) -> [[String]] {
+        var segments: [[String]] = []
+        var segment: [String] = []
+        var token = ""
+        func endToken() {
+            if !token.isEmpty { segment.append(token); token = "" }
+        }
+        func endSegment() {
+            endToken()
+            if !segment.isEmpty { segments.append(segment); segment = [] }
+        }
+        for character in value.folding(
+            options: [.caseInsensitive, .diacriticInsensitive], locale: .current) {
+            if character.isLetter || character.isNumber {
+                token.append(character)
+            } else if character.isWhitespace || character == "-"
+                        || character == "'" || character == "\u{2019}" {
+                endToken()
+            } else {
+                endSegment()
+            }
+        }
+        endSegment()
+        return segments
+    }
+
+    /// The recall verbs that, addressed to the Moliboo, ask for a
+    /// memory. Finite and closed, like the phrases below: intent
+    /// is a small set of ways of asking, not open vocabulary.
+    private static let recallVerbs: Set<String> = [
+        "remember", "recall", "recollect",
+    ]
+
+    /// Explicit recall intent, in either language, as consecutive
+    /// original tokens inside one clause: questions about what the
+    /// person themselves told, said or mentioned, being reminded
+    /// of something, and the Romanian equivalents (diacritic-
+    /// folded, so "ce ti-am spus" is ce/ti/am/spus).
+    private static let recallPhrases: [[String]] = [
+        ["what", "did", "i", "tell"], ["what", "did", "i", "say"],
+        ["what", "have", "i", "told"], ["what", "have", "i", "said"],
+        ["what", "i", "told", "you"], ["did", "i", "tell", "you"],
+        ["have", "i", "told", "you"],
+        ["did", "i", "mention"], ["have", "i", "mentioned"],
+        ["what", "did", "i", "mention"], ["remind", "me", "what"],
+        ["remind", "me", "about"], ["what", "do", "you", "know", "about", "me"],
+        ["from", "your", "memory"], ["in", "your", "memory"],
+        ["iti", "amintesti"], ["ti", "amintesti"],
+        ["ce", "ti", "am", "spus"], ["ce", "ti", "am", "zis"],
+        ["ti", "am", "mentionat"], ["aminteste", "mi", "ce"],
+        ["aminteste", "mi", "despre"], ["ce", "ai", "retinut"],
+        ["ai", "retinut", "despre"], ["ce", "stii", "despre", "mine"],
+        ["din", "memoria", "ta"],
+    ]
+
+    private static func hasExplicitRecallIntent(_ segments: [[String]]) -> Bool {
+        for segment in segments {
+            // A recall verb addressed to the Moliboo: opening a
+            // clause, after "please", or with "you" just before it
+            // ("do you still remember"). Anyone else remembering
+            // something -- "I remember", "she will remember", "the
+            // app should remember" -- is a statement, and a
+            // reminder to act ("remember to sleep") asks for no
+            // memory either.
+            for index in segment.indices where recallVerbs.contains(segment[index]) {
+                let before = index > 0 ? segment[index - 1] : ""
+                let after = index + 1 < segment.count ? segment[index + 1] : ""
+                let addressed = index == 0 || before == "please"
+                    || segment[max(0, index - 2)..<index].contains("you")
+                if addressed, after != "to" { return true }
+            }
+            for phrase in recallPhrases where phrase.count <= segment.count {
+                for start in 0...(segment.count - phrase.count)
+                where Array(segment[start..<(start + phrase.count)]) == phrase {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private static func isSubject(_ term: String) -> Bool {
         // No digit token is a subject (times, ordinals, versions,
-        // seats, years, identifiers), and no final -s is a subject
-        // (third-person verbs, and plurals with them).
+        // seats, years, identifiers), no final -s is a subject
+        // (third-person verbs, and plurals with them), and asking
+        // to recall is never itself the subject.
         guard term.count >= 3, !term.contains(where: { $0.isNumber }),
               !term.hasSuffix("s"), !stopwords.contains(term),
-              !closedClass.contains(term) else { return false }
-        // Productive non-subject endings, with a floor each so short
-        // nouns survive ("forest", "table", "king", "olive").
+              !closedClass.contains(term),
+              !recallVerbs.contains(term) else { return false }
+        // The productive non-subject endings, with a floor each so
+        // the shortest nouns survive ("king", "table", "olive",
+        // "sky"). Degrees are here in full: -er catches "faster"
+        // and "older" alike, -est "fastest" and "oldest", and
+        // adjectival -y "happy", "angry" and "sleepy" -- with the
+        // nouns that wear those endings accepted as losses.
         let endings: [(suffix: String, minimum: Int)] = [
-            ("ly", 5), ("ed", 5), ("ing", 6), ("est", 7), ("able", 7),
-            ("ible", 7), ("ous", 6), ("ful", 7), ("less", 7), ("ive", 8),
+            ("ly", 5), ("ed", 5), ("ing", 6), ("er", 5), ("est", 6),
+            ("y", 4), ("able", 6), ("ible", 6), ("ous", 6),
+            ("ful", 6), ("ive", 6), ("ish", 6), ("ize", 6),
+            ("ise", 7), ("ate", 8), ("esc", 6), ("easca", 7),
+            ("oasa", 6), ("bila", 6), ("bil", 7),
         ]
         return !endings.contains { term.count >= $0.minimum && term.hasSuffix($0.suffix) }
     }
 
-    private static func subjectSequence(_ tokens: [String]) -> [String] {
-        tokens.filter { isSubject($0) }
-    }
-
-    /// Adjacent subject pairs, in order. Both terms must carry some
-    /// weight; -s forms, digit tokens and flat adverbs never reach
-    /// a sequence, so no pair here can be built from them.
-    private static func subjectPhrases(_ sequence: [String]) -> Set<String> {
+    /// Subject phrases: two subject terms next to each other in
+    /// the original tokens of one clause, in order, each carrying
+    /// some weight. Nothing has been removed from the token
+    /// stream, so a pair here was adjacent as written -- no
+    /// deleted adverb, stopword, digit or comma can have made it.
+    private static func subjectPhrases(_ segments: [[String]]) -> Set<String> {
         var phrases: Set<String> = []
-        guard sequence.count >= 2 else { return phrases }
-        for index in 0..<(sequence.count - 1) {
-            let first = sequence[index]
-            let second = sequence[index + 1]
-            guard first != second, first.count >= 4, second.count >= 4 else { continue }
-            phrases.insert(first + "\u{1}" + second)
+        for segment in segments where segment.count >= 2 {
+            for index in 0..<(segment.count - 1) {
+                let first = segment[index]
+                let second = segment[index + 1]
+                guard first != second, first.count >= 4, second.count >= 4,
+                      isSubject(first), isSubject(second) else { continue }
+                phrases.insert(first + "\u{1}" + second)
+            }
         }
         return phrases
     }
 
     private static func promptedMatch(
-        querySubjects: [String], memory: String
+        queryPhrases: Set<String>, memory: String
     ) -> Set<String>? {
-        let memorySubjects = subjectSequence(tokens(memory))
-        let overlap = Set(querySubjects).intersection(memorySubjects)
-        // Multi-term or nothing, whatever the terms are.
-        guard overlap.count >= 2 else { return nil }
-        if overlap.count >= 3 { return overlap }
-        guard !subjectPhrases(querySubjects)
-            .isDisjoint(with: subjectPhrases(memorySubjects)) else { return nil }
-        return overlap
+        // One shared original-adjacent subject phrase, or nothing:
+        // no lone term, and no number of scattered terms.
+        let shared = queryPhrases.intersection(subjectPhrases(segments(memory)))
+        guard !shared.isEmpty else { return nil }
+        return Set(shared.flatMap { $0.split(separator: "\u{1}").map(String.init) })
     }
 
     /// The finite closed class the suffix rules cannot see:
     /// auxiliaries and contraction spellings, irregular past and
     /// participle forms, and adverbs with no -ly to give them away.
     /// Open vocabulary is not listed here and does not need to be --
-    /// the evidence thresholds above carry that weight.
+    /// explicit recall plus original adjacency carry that weight.
     private static let closedClass: Set<String> = [
         "cannot", "ought", "gonna", "wanna", "gotta", "dunno", "cant",
         "wont", "dont", "isnt", "arent", "wasnt", "werent", "hasnt",
