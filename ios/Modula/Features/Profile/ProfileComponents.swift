@@ -288,6 +288,50 @@ struct ProfileCover: View {
         ModulaScrollProgress.clamp(scrollProgress)
     }
 
+    // Extracted so the compiler type-checks the cover branches apart from body.
+    @ViewBuilder
+    private func coverSuccess(_ image: UIImage, width: CGFloat, stretch: CGFloat) -> some View {
+        if ModulaArtworkExtensionPolicy.identityCover(
+            regularWidth: sizeClass == .regular, width: width,
+            isPhone: UIDevice.current.userInterfaceIdiom == .phone,
+            reduceTransparency: reduceTransparency) {
+            // Find 593, larger windows only: the whole
+            // banner, uncropped, over its own mirrored
+            // and heavily blurred extension, so the
+            // glass chrome sits on the art's colour
+            // and no baked-in word is cut off a side.
+            ZStack {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .scaleEffect(x: -1, y: 1)
+                    .frame(width: width, height: coverHeight + stretch)
+                    .clipped()
+                    .blur(radius: ModulaArtworkExtensionPolicy.identityExtensionBlur, opaque: true)
+                    .accessibilityHidden(true)
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: width, height: coverHeight + stretch)
+            }
+            .frame(width: width, height: coverHeight + stretch)
+            .clipped()
+        } else {
+            // Edge to edge, aspect-fill, sharp (no
+            // letterbox / blurred side fill): the phone
+            // cover, exactly as it was.
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                // Round 8: the cover drifts a few points as you tilt (Full effects only).
+                .modulaMotionTilt(parallax: 8)
+                .frame(width: width, height: coverHeight + stretch)
+                .clipped()
+        }
+        // Banner softens as the page scrolls (and a touch while stretching).
+        .blur(radius: coverBlur(stretch: stretch), opaque: true)
+    }
+
     var body: some View {
         GeometryReader { proxy in
             let width = proxy.size.width
@@ -305,45 +349,7 @@ struct ProfileCover: View {
                     ) { phase in
                         switch phase {
                         case .success(let image):
-                            if ModulaArtworkExtensionPolicy.identityCover(
-                                regularWidth: sizeClass == .regular, width: width,
-                                isPhone: UIDevice.current.userInterfaceIdiom == .phone,
-                                reduceTransparency: reduceTransparency) {
-                                // Find 593, larger windows only: the whole
-                                // banner, uncropped, over its own mirrored
-                                // and heavily blurred extension, so the
-                                // glass chrome sits on the art's colour
-                                // and no baked-in word is cut off a side.
-                                ZStack {
-                                    Image(uiImage: image)
-                                        .resizable()
-                                        .scaledToFill()
-                                        .scaleEffect(x: -1, y: 1)
-                                        .frame(width: width, height: coverHeight + stretch)
-                                        .clipped()
-                                        .blur(radius: ModulaArtworkExtensionPolicy.identityExtensionBlur, opaque: true)
-                                        .accessibilityHidden(true)
-                                    Image(uiImage: image)
-                                        .resizable()
-                                        .scaledToFit()
-                                        .frame(width: width, height: coverHeight + stretch)
-                                }
-                                .frame(width: width, height: coverHeight + stretch)
-                                .clipped()
-                            } else {
-                                // Edge to edge, aspect-fill, sharp (no
-                                // letterbox / blurred side fill): the phone
-                                // cover, exactly as it was.
-                                Image(uiImage: image)
-                                    .resizable()
-                                    .scaledToFill()
-                                    // Round 8: the cover drifts a few points as you tilt (Full effects only).
-                                    .modulaMotionTilt(parallax: 8)
-                                    .frame(width: width, height: coverHeight + stretch)
-                                    .clipped()
-                            }
-                            // Banner softens as the page scrolls (and a touch while stretching).
-                            .blur(radius: coverBlur(stretch: stretch), opaque: true)
+                            coverSuccess(image, width: width, stretch: stretch)
                         case .failure:
                             fallbackComposition.overlay(alignment: .topTrailing) {
                                 Button("Retry cover", systemImage: "arrow.clockwise") { retryID += 1 }
