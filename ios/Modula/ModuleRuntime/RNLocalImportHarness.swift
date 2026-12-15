@@ -337,12 +337,13 @@ struct RNLocalImportHarnessView: View {
                 }
             }
             Section("Placement") {
-                Picker("Placement", selection: $placement) {
-                    Text("Module").tag(RNContributionPlacement.module)
-                    Text("Tab").tag(RNContributionPlacement.tab)
-                    Text("Panel").tag(RNContributionPlacement.panel)
-                }
-                .pickerStyle(.segmented)
+                ModulaSegmentedControl(
+                    segments: [
+                        .init(id: RNContributionPlacement.module, title: "Module"),
+                        .init(id: .tab, title: "Tab"),
+                        .init(id: .panel, title: "Panel"),
+                    ],
+                    selection: $placement, accessibilityLabel: "Placement")
                 .accessibilityIdentifier("rn.local-import.placement")
             }
             Section("Local imports") {
