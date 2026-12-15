@@ -1030,11 +1030,18 @@ final class HomeFeedPickerSizingTests: XCTestCase {
     }
 
     func testPanelCountsFilterSectionOnlyWithFilters() {
-        let without = HomeFeedPickerSizing.panelHeight(feedRows: 4, filterRows: 0, rowHeight: 50,
+        // Both sides stay under the 560 pt hard cap (300 and 486), so the
+        // difference is exactly the filter rows plus their section heading.
+        let without = HomeFeedPickerSizing.panelHeight(feedRows: 2, filterRows: 0, rowHeight: 50,
                                                        availableHeight: 2_000, accessibilitySize: false)
-        let with = HomeFeedPickerSizing.panelHeight(feedRows: 4, filterRows: 6, rowHeight: 50,
+        let with = HomeFeedPickerSizing.panelHeight(feedRows: 2, filterRows: 3, rowHeight: 50,
                                                     availableHeight: 2_000, accessibilitySize: false)
-        XCTAssertEqual(with - without, 6 * 50 + HomeFeedPickerSizing.sectionHeight)
+        XCTAssertEqual(with - without, 3 * 50 + HomeFeedPickerSizing.sectionHeight)
+        // A fuller panel estimates 736 and must stop at the hard cap instead.
+        XCTAssertEqual(
+            HomeFeedPickerSizing.panelHeight(feedRows: 4, filterRows: 6, rowHeight: 50,
+                                             availableHeight: 2_000, accessibilitySize: false),
+            560)
     }
 
     func testPanelCapsAndGrowsAtAccessibilitySizes() {
