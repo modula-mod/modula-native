@@ -4452,6 +4452,21 @@ struct MessageBubble: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .accessibilityIdentifier("messages.bubble.time")
+                        // Find 413: long-press is an accelerator, never the
+                        // only door. Tapping a message already shows its
+                        // time; the same tap now shows a visible way into
+                        // the identical react / act / info tray.
+                        if !isPreview, !selecting, !message.isDeleted, onFocus != nil {
+                            Button { requestFocus() } label: {
+                                Label("Actions", systemImage: "ellipsis.circle")
+                                    .font(.caption.weight(.semibold))
+                                    .frame(minHeight: ModulaLayout.minimumTouch)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("messages.bubble.actions")
+                        }
                     }
                     if message.delivery == .failed {
                         Button("Retry") { onAction(.init(id: "retry", title: "Retry")) }
@@ -4568,6 +4583,9 @@ struct MessageBubble: View {
         .accessibilityActions {
             if message.delivery == .failed {
                 Button("Retry") { onAction(.init(id: "retry", title: "Retry")) }
+            }
+            if !message.isDeleted, onFocus != nil {
+                Button("Message actions and info") { requestFocus() }
             }
             ForEach(voiceOverActions) { action in
                 Button(action.accessibilityLabel ?? action.title) { onAction(action) }
