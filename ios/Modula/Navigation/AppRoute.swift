@@ -188,7 +188,13 @@ enum HomeMode: String, CaseIterable, Codable, Hashable { case following, forYou 
 enum DiscoverRoute: String, CaseIterable, Codable, Hashable { case trending, explore, people, topics, posts, modules }
 enum SearchSection: String, CaseIterable, Codable, Hashable { case people, posts, modules, topics }
 enum ActivityMode: String, CaseIterable, Codable, Hashable { case all, mentions, requests }
-enum ProfileSection: String, CaseIterable, Codable, Hashable { case overview, posts, modules, followers, following, connections, links, edit }
+enum ProfileSection: String, CaseIterable, Codable, Hashable {
+    case overview, posts, modules, followers, following, connections, links, edit
+    /// Identity shelf filters in the address itself (find 399), so a
+    /// shared link opens the view it names, never a default.
+    case textPosts = "text-posts"
+    case media, photos, videos
+}
 enum ComposeRoute: String, CaseIterable, Codable, Hashable { case post, photo, video, link, poll, carousel, audio, movie }
 enum PostSection: String, CaseIterable, Codable, Hashable { case root, comments, reactions, quotes, edit }
 enum AuthRoute: String, CaseIterable, Codable, Hashable { case root, login, register, verify, forgotPassword = "forgot-password", resetPassword = "reset-password", welcome }

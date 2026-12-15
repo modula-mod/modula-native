@@ -259,6 +259,10 @@ enum AccountScopedDefaultsPurge {
         // (ProductHubSpineHintStore): the key carries the departed
         // identity, so it goes with the account like the rest.
         "productHub.spine.hintSeen.v1.",
+        // Identity shelf choices (find 399), one slot per account
+        // handle and visited identity: the keys themselves name the
+        // departing account and every identity it browsed.
+        "identity.shelf-choice.v1.",
     ]
 
     // MARK: Widget App-Group suite (Lab30WidgetSnapshot.appGroup)

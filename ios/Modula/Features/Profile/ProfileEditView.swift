@@ -38,7 +38,7 @@ struct ProfileEditView: View {
         guard let draft, let originalDraft else { return [] }
         return draft.changedFields(from: originalDraft).filter { field in
             switch field {
-            case .name, .bio, .pronouns, .location, .website, .visibility: true
+            case .name, .bio, .pronouns, .location, .website, .visibility, .look: true
             case .headline, .accent, .featured: false
             }
         }
@@ -190,7 +190,7 @@ struct ProfileEditView: View {
         return VStack(alignment: .leading, spacing: 0) {
             ProfileCover(
                 coverURL: liveProfile?.coverURL,
-                coverColour: liveProfile?.coverColour,
+                coverColour: draft != nil ? draft?.coverColour : liveProfile?.coverColour,
                 tint: accentPreview,
                 pocketCenterX: ModulaLayout.contentInset + avatarSize / 2,
                 pocketRadius: ProfileIdentityMetrics.carveRadius(avatarSize: avatarSize),
@@ -574,7 +574,104 @@ struct ProfileEditView: View {
 
             }
             .identitySurface(palette: palette, shape: app.appearance.interfaceShape)
+            identityColourEditor
         }
+    }
+
+    /// One free identity colour (find 409), saved to the public
+    /// cover colour the server already stores. Light and dark each
+    /// get their exact contrast-checked variant, shown here before
+    /// saving; words stay on the viewer's palette, and no colour
+    /// says anything about verification or Focus.
+    private var identityColourEditor: some View {
+        let chosen = draft?.coverColour?.uppercased()
+        return VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            Text("Identity colour")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(palette.primary)
+            Text("Free for everyone. Light and dark each get a readable version of your colour.")
+                .font(.subheadline)
+                .foregroundStyle(palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: ModulaSpacing.sm) {
+                    colourSwatch(title: "None", hex: nil, selected: chosen == nil)
+                    ForEach(ProfileAccent.allCases) { accent in
+                        colourSwatch(title: accent.title, hex: accent.hex,
+                                     selected: chosen == accent.hex.uppercased())
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .modulaHorizontalRail()
+            if let colour = IdentityLookColour(hex: draft?.coverColour) {
+                HStack(spacing: ModulaSpacing.sm) {
+                    lookPreview(title: "Light", colour: IdentityLook.variant(colour, dark: false), dark: false)
+                    lookPreview(title: "Dark", colour: IdentityLook.variant(colour, dark: true), dark: true)
+                }
+            }
+        }
+        .padding(ModulaSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .identitySurface(palette: palette, shape: app.appearance.interfaceShape)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("profile.edit.identityColour")
+    }
+
+    private func colourSwatch(title: String, hex: String?, selected: Bool) -> some View {
+        Button {
+            focus = nil
+            app.profile.updateEditingDraft { $0.coverColour = hex }
+            HapticEngine.shared.play(.selection)
+        } label: {
+            VStack(spacing: 5) {
+                ZStack {
+                    Circle()
+                        .fill(hex.map { Color(hex: $0) } ?? palette.elevated)
+                        .frame(width: 40, height: 40)
+                    if hex == nil {
+                        Image(systemName: "slash.circle")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(palette.secondary)
+                    }
+                    if selected {
+                        Image(systemName: "checkmark")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.45), radius: 2)
+                    }
+                }
+                .overlay(Circle().strokeBorder(selected ? palette.primary : palette.separator,
+                                               lineWidth: selected ? 2 : 1))
+                Text(title)
+                    .font(.caption.weight(selected ? .semibold : .regular))
+                    .foregroundStyle(palette.primary)
+                    .lineLimit(1)
+            }
+            .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityIdentifier("profile.edit.identityColour.\(title.lowercased())")
+    }
+
+    private func lookPreview(title: String, colour: IdentityLookColour, dark: Bool) -> some View {
+        HStack(spacing: ModulaSpacing.xs) {
+            Circle().fill(colour.color).frame(width: 18, height: 18)
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(dark ? Color.white : Color.black)
+        }
+        .padding(.horizontal, ModulaSpacing.sm)
+        .frame(minHeight: 36)
+        .background(dark ? Color.black : Color.white,
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .strokeBorder(palette.separator, lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title) version of your identity colour")
     }
 
     private var framePreview: some View {

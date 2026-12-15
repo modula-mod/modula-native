@@ -22,6 +22,23 @@ enum ProfileModulesLoadPolicy {
     }
 }
 
+/// When a shelf collection must be (re)loaded. A cancelled load
+/// leaves an idle collection behind, and a failed or not-yet-
+/// available first page leaves an empty one: existence is not a
+/// load, so all of those retry on the next opening instead of
+/// rendering an empty shelf that never loaded. A loaded empty is
+/// a real empty, and a load already in flight is left alone.
+enum ProfileShelfLoadPolicy {
+    static func shouldLoad(_ collection: ProfileCollectionState<SocialPost>?) -> Bool {
+        guard let collection else { return true }
+        switch collection.loadState {
+        case .idle, .unavailable: return true
+        case .failed: return collection.items.isEmpty
+        case .loading, .refreshing, .loaded, .notFound: return false
+        }
+    }
+}
+
 @MainActor @Observable
 final class ProfileStore {
     private let repository: GreenfieldProfileRepository
@@ -321,6 +338,107 @@ final class ProfileStore {
         }
     }
 
+    // MARK: - Identity shelf views (find 399)
+
+    func loadShelfPostsIfNeeded(_ identity: ProfileIdentity, handle: String,
+                                query: IdentityPostQuery) async {
+        guard !query.isStanding else {
+            await loadPostsIfNeeded(identity, handle: handle)
+            return
+        }
+        let state = sessions[sessionKey(identity, handleHint: handle)] ?? ProfileSessionState()
+        guard ProfileShelfLoadPolicy.shouldLoad(state.shelfPosts[query.key]) else { return }
+        await refreshShelfPosts(identity, handle: handle, query: query)
+    }
+
+    func refreshShelfPosts(_ identity: ProfileIdentity, handle: String,
+                           query: IdentityPostQuery) async {
+        let key = sessionKey(identity, handleHint: handle)
+        let epoch = accountEpoch
+        var state = sessions[key] ?? ProfileSessionState()
+        var collection = state.shelfPosts[query.key] ?? ProfileCollectionState()
+        let hasContent = !collection.items.isEmpty
+        collection.loadState = hasContent ? .refreshing : .loading
+        state.shelfPosts[query.key] = collection
+        sessions[key] = state
+        do {
+            let page = try await repository.posts(identity, handle: handle, cursor: nil, query: query)
+            guard epoch == accountEpoch else { return }
+            posts?.upsert(contentsOf: page.items)
+            collection.items = page.items.map { posts?.resolved($0) ?? $0 }
+            collection.nextCursor = page.nextCursor
+            collection.hasMore = page.hasMore
+            collection.loadState = .loaded
+            collection.lastError = nil
+        } catch {
+            guard epoch == accountEpoch else { return }
+            let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
+            if (error as? ProfileRepositoryError) == .unavailable {
+                // The server did not confirm this order (most-liked
+                // before server #503 is deployed). Nothing it sent
+                // may stand under the label, earlier pages included.
+                collection.items = []
+                collection.nextCursor = nil
+                collection.hasMore = false
+                collection.loadState = .unavailable
+                collection.lastError = nil
+            } else if cancelled, !hasContent {
+                // Idle, and the load policy retries idle: a shelf
+                // that never loaded is never an empty claim.
+                collection.loadState = .idle
+            } else {
+                collection.loadState = hasContent ? .loaded : .failed("Unable to load posts.")
+                if !hasContent { collection.lastError = "Unable to load posts." }
+            }
+        }
+        state = sessions[key] ?? state
+        state.shelfPosts[query.key] = collection
+        sessions[key] = state
+    }
+
+    func loadMoreShelfPosts(_ identity: ProfileIdentity, handle: String,
+                            query: IdentityPostQuery) async {
+        guard !query.isStanding else {
+            await loadMorePosts(identity, handle: handle)
+            return
+        }
+        let key = sessionKey(identity, handleHint: handle)
+        let flight = "\(key)|\(query.key)"
+        guard !loadingMorePostsKeys.contains(flight) else { return }
+        let epoch = accountEpoch
+        var state = sessions[key] ?? ProfileSessionState()
+        guard var collection = state.shelfPosts[query.key],
+              collection.hasMore, let cursor = collection.nextCursor else { return }
+        loadingMorePostsKeys.insert(flight)
+        defer { loadingMorePostsKeys.remove(flight) }
+        do {
+            let page = try await repository.posts(identity, handle: handle, cursor: cursor, query: query)
+            guard epoch == accountEpoch else { return }
+            posts?.upsert(contentsOf: page.items)
+            let seen = Set(collection.items.map(\.id))
+            collection.items.append(contentsOf: page.items.filter { !seen.contains($0.id) }.map { posts?.resolved($0) ?? $0 })
+            collection.nextCursor = page.nextCursor
+            collection.hasMore = page.hasMore
+            state = sessions[key] ?? state
+            state.shelfPosts[query.key] = collection
+            sessions[key] = state
+        } catch {
+            if epoch == accountEpoch, (error as? ProfileRepositoryError) == .unavailable {
+                // The pages already here were confirmed when they
+                // landed; an unconfirmed next page is refused and
+                // paging stops rather than continuing by recency.
+                collection.nextCursor = nil
+                collection.hasMore = false
+                state = sessions[key] ?? state
+                state.shelfPosts[query.key] = collection
+                sessions[key] = state
+                actionError = "Most liked is not available on this server yet."
+            } else {
+                actionError = "Unable to load more posts."
+            }
+        }
+    }
+
     func loadModulesIfNeeded(
         _ identity: ProfileIdentity,
         handle: String,
@@ -602,6 +720,9 @@ final class ProfileStore {
             if let visibility = saved.visibility {
                 draft.visibility = ProfileVisibility(parsing: visibility)
             }
+            if let look = saved.lookColour {
+                draft.coverColour = look.isEmpty ? nil : look
+            }
             if draft != .from(profile) {
                 status = .dirty
                 if saved.version != profile.version {
@@ -626,6 +747,8 @@ final class ProfileStore {
         var location: String?
         var website: String?
         var visibility: String?
+        /// Empty means the colour was cleared; nil is an older draft.
+        var lookColour: String?
     }
 
     private var editingKey: String?
@@ -647,7 +770,8 @@ final class ProfileStore {
         let saved = AutosavedDraft(
             version: draft.expectedVersion, displayName: draft.displayName, bio: draft.bio,
             headline: nil, pronouns: draft.pronouns, location: draft.location,
-            website: draft.website, visibility: draft.visibility.rawValue
+            website: draft.website, visibility: draft.visibility.rawValue,
+            lookColour: draft.coverColour ?? ""
         )
         if let data = try? JSONEncoder().encode(saved) {
             UserDefaults.standard.set(data, forKey: key)
@@ -878,6 +1002,7 @@ final class ProfileStore {
             else { return }
             var updated = current[keyPath: keyPath]
             updated.items = page.items
+            updated.appliedOrder = page.appliedOrder
             updated.nextCursor = page.nextCursor
             // "More" without a cursor is a malformed page, not a complete
             // list: the rows that arrived stay, but the list reads partial
@@ -938,6 +1063,17 @@ final class ProfileStore {
             // same cursor with a new page already in flight.
             guard updated.requestGeneration == generation,
                   updated.isLoadingMore, updated.nextCursor == cursor else { return }
+            guard page.appliedOrder == updated.appliedOrder else {
+                // The order changed under the cursor (a deploy, or a
+                // rollback): this page belongs to a different list,
+                // so it is refused rather than appended under
+                // headings it was never ordered by.
+                updated.isLoadingMore = false
+                updated.pageError = "Couldn’t load more people."
+                current[keyPath: keyPath] = updated
+                sessions[key] = current
+                return
+            }
             let seen = Set(updated.items.map(\.id))
             updated.items.append(contentsOf: page.items.filter { !seen.contains($0.id) })
             updated.isLoadingMore = false
