@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import UIKit
 
 struct DiscoverDashboardView: View {
     let dashboard: DiscoverDashboard
@@ -362,6 +363,10 @@ struct DiscoverMosaic: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @State private var selected: DiscoverTopic?
+    /// Find 653: one coordinator for the whole mosaic, at the tiles' old
+    /// mostly-on-screen threshold. Before this every reel tile at 70%
+    /// held its own decoder and played at once.
+    @State private var videoCoordinator = FeedVideoCoordinator(activationThreshold: 0.7)
     @Namespace private var tagSpace
     private let gap: CGFloat = 6
     private let unit: CGFloat = 118
@@ -500,7 +505,7 @@ struct DiscoverMosaic: View {
                 onReel(reel)
             }
         } label: {
-            DiscoverMosaicTileView(item: item)
+            DiscoverMosaicTileView(item: item, videoCoordinator: videoCoordinator)
                 .frame(width: size.width, height: size.height)
                 .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous).stroke(.white.opacity(0.12), lineWidth: 0.6))
@@ -512,8 +517,8 @@ struct DiscoverMosaic: View {
 
 private struct DiscoverMosaicTileView: View {
     let item: DiscoverMosaicTile
+    let videoCoordinator: FeedVideoCoordinator
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var onScreen = false
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
@@ -536,7 +541,7 @@ private struct DiscoverMosaicTileView: View {
                         }
                     }
                 }
-                if let url = reel.media?.url, onScreen,
+                if let url = reel.media?.url, videoCoordinator.activeVideoID == reel.id,
                    ModulaPreferences.allowsVideoAutoplay(systemReduceMotion: reduceMotion) {
                     MosaicLoopingVideo(url: url)
                         .transition(.opacity)
@@ -551,11 +556,24 @@ private struct DiscoverMosaicTileView: View {
             }
         }
         .contentShape(Rectangle())
-        .onScrollVisibilityChange(threshold: 0.7) { visible in
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { onScreen = visible }
+        // The feed's own quantised screen-visibility bucket, so the
+        // coordinator is told only when a tile's 5% bucket changes and
+        // picks the most visible reel (with its hysteresis). Post tiles
+        // report nothing.
+        .onGeometryChange(for: Int.self) { [viewportHeight] proxy in
+            ModulaVideoSurface.visibleBucket(proxy.frame(in: .global), viewportHeight: viewportHeight)
+        } action: { bucket in
+            if case .reel(let reel) = item {
+                videoCoordinator.updateVisibility(id: reel.id, fraction: Double(bucket) / 20)
+            }
+        }
+        .onDisappear {
+            if case .reel(let reel) = item { videoCoordinator.remove(id: reel.id) }
         }
         .accessibilityLabel(label)
     }
+
+    private var viewportHeight: CGFloat { UIScreen.main.bounds.height }
 
     private var label: String {
         switch item {
