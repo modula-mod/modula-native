@@ -1720,8 +1720,17 @@ struct PostSwipeActions: ViewModifier {
     var onSave: () -> Void
     var onShare: () -> Void
     @AppStorage("gestures.postSwipeActions") private var allowed = true
+    @AppStorage(ModulaEffectsIntensity.storageKey) private var intensityRaw = ModulaEffectsIntensity.fallback.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var offset: CGFloat = 0
+    /// The finger's height relative to the card's centre, so the
+    /// liquid metal bends where the finger actually is.
+    @State private var touchYFromCenter: CGFloat = 0
+    /// The card's real place in the UIKit hierarchy. The swipe
+    /// recognizer's own view may not be in it at all, which is
+    /// why #805's scroll lock was handed an empty list -- see
+    /// `PostSwipeScrollDiscovery`.
+    @State private var anchorBox = PostSwipeAnchorBox()
     @State private var armed = false
     @State private var reactionPickerPresented = false
     /// True once this pan has posted the swipe-takeover close signal; reset on
@@ -1745,10 +1754,35 @@ struct PostSwipeActions: ViewModifier {
     }
 
     func body(content: Content) -> some View {
+        // One rendered offset for the slide and the warp, so the
+        // metal can never bend on a card that is standing still
+        // (Reduce Motion, or a reaction picker up).
+        let renderedOffset = (reduceMotion || reactionPickerPresented) ? 0 : offset
+        // The one effects budget: Settings, Effects, Off removes
+        // the warp, Low Power pauses it, Reduce Motion (system or
+        // Modula's extra reduction) never starts it.
+        let reduced = ModulaEffectGate.reduceMotion(reduceMotion)
+        let warpAllowed = ModulaEffectsBudget.resolve(
+            intensity: .stored(intensityRaw), reduceMotion: reduced,
+            lowPower: ModulaPowerMonitor.shared.lowPower).animated
         Group {
             if enabled && allowed {
                 content
-                    .offset(x: (reduceMotion || reactionPickerPresented) ? 0 : offset)
+                    // The card only, before it slides: the Save /
+                    // Share cues live in the background below and
+                    // stay crisp while the post bends.
+                    .modifier(PostSwipeLiquidMetal(
+                        progress: PostSwipeLiquidMetalMetrics.progress(
+                            offset: renderedOffset, threshold: threshold),
+                        touchYFromCenter: touchYFromCenter,
+                        saveTint: .orange, shareTint: accent,
+                        isAllowed: warpAllowed))
+                    .background {
+                        PostSwipeAnchor(box: anchorBox)
+                            .frame(width: 0, height: 0)
+                            .accessibilityHidden(true)
+                    }
+                    .offset(x: renderedOffset)
                     .overlay {
                         if reduceMotion, !reactionPickerPresented, abs(offset) > 8 {
                             (offset > 0 ? Color.orange : accent).opacity(0.16 * min(abs(offset) / threshold, 1))
@@ -1770,7 +1804,7 @@ struct PostSwipeActions: ViewModifier {
                     }
                     // Keep the recognizer installed; flip `isEnabled` so an in-flight pan cancels
                     // the moment the reaction picker preference becomes true.
-                    .gesture(PostSwipePan(isEnabled: swipeArmed, onChange: changed, onEnd: ended))
+                    .gesture(PostSwipePan(isEnabled: swipeArmed, anchorBox: anchorBox, onChange: changed, onEnd: ended))
             } else {
                 content
             }
@@ -1802,7 +1836,7 @@ struct PostSwipeActions: ViewModifier {
         .accessibilityHidden(true)
     }
 
-    private func changed(_ translation: CGPoint) {
+    private func changed(_ translation: CGPoint, touchYFromCenter touchY: CGFloat) {
         // Picker is up and the finger is moving horizontally: the swipe pan owns
         // the touch now. Close the picker deterministically (H-S1) instead of
         // letting the pan die and the feed stay scroll-locked. Never moves the
@@ -1813,6 +1847,7 @@ struct PostSwipeActions: ViewModifier {
             }
             return
         }
+        if touchY != touchYFromCenter { touchYFromCenter = touchY }
         let dx = translation.x
         offset = abs(dx) > threshold ? (dx > 0 ? 1 : -1) * (threshold + (abs(dx) - threshold) * 0.3) : dx
         let now = abs(dx) > threshold
@@ -1862,6 +1897,100 @@ struct PostSwipeActions: ViewModifier {
     }
 }
 
+/// A weak handle on the card's anchor view, shared between the
+/// anchor and the swipe recognizer. A reference box, not rendered
+/// state: nothing draws differently when the view arrives.
+@MainActor
+final class PostSwipeAnchorBox {
+    weak var view: UIView?
+}
+
+/// Zero-size, non-interactive, and really inside the card -- the
+/// `ScrollTopHook` pattern. This is the view scroll discovery
+/// starts from, because it is a true descendant of the feed that
+/// scrolls the card; a `UIGestureRecognizerRepresentable`'s view
+/// is promised no such thing.
+private struct PostSwipeAnchor: UIViewRepresentable {
+    var box: PostSwipeAnchorBox
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        box.view = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) { box.view = view }
+}
+
+/// Pure caps for the liquid metal, so the warp's limits are
+/// testable without a finger or a GPU.
+enum PostSwipeLiquidMetalMetrics {
+    /// Past the commit threshold the card rubber-bands; the metal
+    /// may bend a little further with it, and no more.
+    static let maximumProgress: CGFloat = 1.2
+    /// The shader's displacement bound, with headroom: about
+    /// 14 pt of lead and wave sideways, 10 pt of pinch.
+    static let maxSampleOffset = CGSize(width: 16, height: 12)
+
+    /// Signed progress: right (Save) positive, left (Share)
+    /// negative, 1 at the commit threshold.
+    static func progress(offset: CGFloat, threshold: CGFloat) -> CGFloat {
+        guard threshold > 0, offset.isFinite else { return 0 }
+        return min(max(offset / threshold, -maximumProgress), maximumProgress)
+    }
+}
+
+/// Liquid metal on the one post being swiped (Andrei, 2026-12-15):
+/// `modulaPostLiquidMetal`, a single layer pass that bends the
+/// card towards the direction of travel, centred on the finger,
+/// with the action's colour in the sheen -- orange for Save, the
+/// accent for Share.
+///
+/// `Animatable` on purpose, like `LockDissolve`: the spring back
+/// sets `offset` to zero in one animated state change, so a shader
+/// argument read straight from that state would snap to flat while
+/// the card was still travelling, and an `isEnabled` read from it
+/// would switch the effect off on the first frame of the settle.
+/// Interpolating the progress here means the metal unbends with
+/// the card and the effect disables itself exactly when the card
+/// arrives. At rest it is disabled outright, so a feed nobody is
+/// swiping captures no card and runs no shader.
+///
+/// The whole card goes through it, media included: there is no
+/// earlier shader over a playing video in Modula to point at, the
+/// effect lives only for the length of one finger and its settle,
+/// and whether a video post bends or blanks is a phone check, not
+/// something a compile can claim.
+private struct PostSwipeLiquidMetal: ViewModifier, @MainActor Animatable {
+    var progress: CGFloat
+    var touchYFromCenter: CGFloat
+    var saveTint: Color
+    var shareTint: Color
+    var isAllowed: Bool
+    var animatableData: CGFloat { get { progress } set { progress = newValue } }
+
+    func body(content: Content) -> some View {
+        let progress = progress
+        let touchY = touchYFromCenter
+        let saveTint = saveTint
+        let shareTint = shareTint
+        let isAllowed = isAllowed
+        content.visualEffect { view, proxy in
+            view.layerEffect(
+                ShaderLibrary.modulaPostLiquidMetal(
+                    .float2(proxy.size),
+                    .float(Float(progress)),
+                    .float(Float(touchY)),
+                    .color(saveTint),
+                    .color(shareTint)),
+                maxSampleOffset: PostSwipeLiquidMetalMetrics.maxSampleOffset,
+                isEnabled: isAllowed && abs(progress) > 0.001)
+        }
+    }
+}
+
 /// The post swipe, rebuilt on the 2026-12-13 P0 rules (see
 /// PostGestureArbitration). Not a UIPanGestureRecognizer: a pan in a
 /// scroll view's subtree must either fight the scroll pan or wait for
@@ -1882,9 +2011,18 @@ struct PostSwipeActions: ViewModifier {
 ///   restoring them on every terminal path --
 ///   end, cancel, failure and the recognizer being disabled -- so
 ///   scrolling can never latch off.
+///
+/// Which scroll views those are is decided at the touch's start,
+/// from the card's UIKit anchor and the window's hit test, never
+/// from this recognizer's view (`PostSwipeScrollDiscovery` says
+/// why: that walk is what left #805 holding nothing on Andrei's
+/// phone). The offsets pinned are still the ones found when
+/// horizontal wins, so the few points the feed may have drifted
+/// while the axis was undecided are kept, not jumped back.
 struct PostSwipePan: UIGestureRecognizerRepresentable {
     var isEnabled: Bool = true
-    var onChange: (CGPoint) -> Void
+    var anchorBox: PostSwipeAnchorBox
+    var onChange: (CGPoint, CGFloat) -> Void
     var onEnd: (CGPoint, CGPoint) -> Void
 
     func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
@@ -1906,13 +2044,14 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
 
     func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
         let coordinator = context.coordinator
-        let location = recognizer.location(in: recognizer.view?.window)
+        let anchor = anchorBox.view
+        let location = recognizer.location(in: anchor?.window ?? recognizer.view?.window)
         switch recognizer.state {
         case .began:
-            coordinator.begin(at: location, in: recognizer.view)
+            coordinator.begin(at: location, anchor: anchor, recognizerView: recognizer.view)
         case .changed:
-            if let translation = coordinator.track(location, in: recognizer.view) {
-                onChange(translation)
+            if let translation = coordinator.track(location, anchor: anchor) {
+                onChange(translation, coordinator.touchYFromCenter)
             }
         case .ended:
             let result = coordinator.finish(at: location)
@@ -1937,23 +2076,42 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
         /// The scroll views this finger is holding still, from the
         /// moment horizontal won until this finger ends.
         private let scrollLock = PostSwipeScrollLock()
+        /// What discovery found at the touch's start, before the
+        /// card or the feed had moved: the list to hold if this
+        /// finger turns out horizontal.
+        private var capturedScrollViews: [UIScrollView] = []
+        private var retriedDiscovery = false
+        /// The finger's height relative to the card's centre, for
+        /// the liquid metal. The anchor sits at that centre, so
+        /// this needs no card geometry of its own; no anchor, no
+        /// offset, and the metal bends around the middle.
+        private(set) var touchYFromCenter: CGFloat = 0
 
-        func begin(at location: CGPoint, in view: UIView?) {
+        func begin(at location: CGPoint, anchor: UIView?, recognizerView: UIView?) {
             unlockScroll()
+            capturedScrollViews = []
+            retriedDiscovery = false
             start = location
             axis = .undecided
             velocity = .zero
             lastLocation = location
             lastTime = Date().timeIntervalSinceReferenceDate
-            let width = view?.window?.bounds.width ?? 0
+            let window = anchor?.window ?? recognizerView?.window
+            let hit = window?.hitTest(location, with: nil)
+            capturedScrollViews = PostSwipeScrollDiscovery.scrollViews(anchor: anchor, hit: hit)
+            touchYFromCenter = anchor.map {
+                location.y - $0.convert(CGPoint(x: $0.bounds.midX, y: $0.bounds.midY), to: nil).y
+            } ?? 0
+            let width = window?.bounds.width ?? 0
             rejected = width <= 0
                 || PostGestureArbitration.startIsExcluded(x: location.x, windowWidth: width)
-                || Self.startsInHorizontalGallery(location, under: view)
+                || PostSwipeScrollDiscovery.startsInHorizontalGallery(
+                    location, anchor: anchor, hit: hit, fallbackRoot: recognizerView)
         }
 
         /// The card's translation while this finger is a horizontal
         /// swipe, nil while undecided, rejected, or scrolling's.
-        func track(_ location: CGPoint, in view: UIView?) -> CGPoint? {
+        func track(_ location: CGPoint, anchor: UIView?) -> CGPoint? {
             guard !rejected, let start else { return nil }
             let now = Date().timeIntervalSinceReferenceDate
             if let lastLocation, now - lastTime > 0.001 {
@@ -1966,7 +2124,17 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
             axis = PostGestureArbitration.axis(translation: translation, current: axis)
             guard axis == .horizontal else { return nil }
             if !scrollLock.isLocked {
-                scrollLock.lock(Self.enclosingScrollViews(of: view))
+                if capturedScrollViews.isEmpty, !retriedDiscovery {
+                    // Nothing at the touch's start -- the anchor
+                    // may only have reached the hierarchy since.
+                    // One more look, from the same start point,
+                    // rather than a swipe that never holds the
+                    // feed; never a discovery per frame.
+                    retriedDiscovery = true
+                    capturedScrollViews = PostSwipeScrollDiscovery.scrollViews(
+                        anchor: anchor, hit: anchor?.window?.hitTest(start, with: nil))
+                }
+                scrollLock.lock(capturedScrollViews)
             } else {
                 scrollLock.reassert()
             }
@@ -1976,6 +2144,8 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
         func finish(at location: CGPoint) -> (translation: CGPoint, velocity: CGPoint)? {
             defer {
                 unlockScroll()
+                capturedScrollViews = []
+                retriedDiscovery = false
                 start = nil
                 axis = .undecided
                 rejected = false
@@ -1989,37 +2159,6 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
-
-        /// The vertical list and anything paging around it. A
-        /// gallery inside the card is a descendant, never an
-        /// ancestor, and fingers starting in one were rejected
-        /// in `begin`, so carousels and PDF pages keep theirs.
-        private static func enclosingScrollViews(of view: UIView?) -> [UIScrollView] {
-            var scrolls: [UIScrollView] = []
-            var node = view?.superview
-            while let current = node {
-                if let scroll = current as? UIScrollView { scrolls.append(scroll) }
-                node = current.superview
-            }
-            return scrolls
-        }
-
-        /// PDF pages and media carousels own the horizontal fingers
-        /// that start inside them. Only a scroll view that truly
-        /// scrolls sideways counts -- never the vertical feed.
-        private static func startsInHorizontalGallery(_ location: CGPoint, under view: UIView?) -> Bool {
-            guard let view else { return false }
-            for subview in view.subviews where !subview.isHidden && subview.alpha > 0.01 {
-                if let scroll = subview as? UIScrollView,
-                   PostGestureArbitration.isHorizontalScroll(contentSize: scroll.contentSize,
-                                                             boundsSize: scroll.bounds.size),
-                   scroll.bounds.contains(scroll.convert(location, from: nil)) {
-                    return true
-                }
-                if startsInHorizontalGallery(location, under: subview) { return true }
-            }
-            return false
-        }
     }
 }
 

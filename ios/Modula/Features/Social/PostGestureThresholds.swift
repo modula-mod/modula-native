@@ -223,6 +223,105 @@ final class PostSwipeScrollLock: NSObject {
     }
 }
 
+/// Finds the scroll views a post swipe has to hold still, and tells
+/// a gallery inside the card from a pager around it.
+///
+/// This is the half #805 got wrong. The swipe recognizer is a
+/// `UIGestureRecognizerRepresentable`, and Apple is explicit that
+/// the recognizer "may not be attached to a UIView in the
+/// hierarchy, or it may return a view with different geometry" --
+/// so walking `recognizer.view?.superview` never reached the
+/// SwiftUI feed, `PostSwipeScrollLock` was handed an empty list,
+/// and on Andrei's phone (2026-12-15, b2f86f37) the card slid
+/// while the feed scrolled under the same finger, exactly as
+/// before the lock existed. The swipe itself worked throughout,
+/// because that view still has a window to measure the finger in.
+///
+/// Discovery therefore never starts from the recognizer. It
+/// starts from a real, zero-size UIKit anchor placed inside the
+/// card (the `ScrollTopHook` pattern), which is a true descendant
+/// of whatever scrolls the card, and unions in the ancestors of
+/// whatever the window hit-tests at the touch's start point, so
+/// either route alone still finds the feed.
+@MainActor
+enum PostSwipeScrollDiscovery {
+    /// Every scroll view at or above `view`, nearest first. The
+    /// view itself counts: a hit test can land on the scroll view.
+    static func scrollAncestors(of view: UIView?) -> [UIScrollView] {
+        var scrolls: [UIScrollView] = []
+        var node = view
+        while let current = node {
+            if let scroll = current as? UIScrollView { scrolls.append(scroll) }
+            node = current.superview
+        }
+        return scrolls
+    }
+
+    /// The anchor's scroll views plus the hit view's, deduplicated,
+    /// anchor's first. Ancestors, not just the nearest, so a pager
+    /// around the vertical list is held too.
+    static func scrollViews(anchor: UIView?, hit: UIView?) -> [UIScrollView] {
+        var seen: Set<ObjectIdentifier> = []
+        return (scrollAncestors(of: anchor) + scrollAncestors(of: hit)).filter {
+            seen.insert(ObjectIdentifier($0)).inserted
+        }
+    }
+
+    /// Whether this finger started inside a horizontal gallery
+    /// (PDF pages, media carousels, in-card rails), which keeps
+    /// its own horizontal fingers.
+    ///
+    /// The rule is structural, not a size guess. Modula's posts
+    /// live in a vertical `ScrollView` (Home, Profile) inside a
+    /// non-paging `TabView`, and every gallery is a horizontal
+    /// scroll *inside* the card -- so a gallery is never an
+    /// ancestor of the card's anchor, while anything paging
+    /// around the feed always is. A horizontal scroll that is not
+    /// an anchor ancestor is therefore the card's, and one that
+    /// is belongs to the shell and gets held, not deferred to.
+    /// Only when there is no anchor in a window does size decide,
+    /// and then a full-window horizontal scroll is a pager and
+    /// anything smaller is a gallery.
+    ///
+    /// Two routes, because a hit test alone is not the whole
+    /// story: page dots or a tap layer drawn over a carousel are
+    /// what the window hit-tests, and the gallery is then no
+    /// ancestor of the hit view. So the enclosing list is also
+    /// scanned geometrically for a gallery containing the start
+    /// point -- the scan the old code ran under the recognizer's
+    /// view, now run under a view that is really there. It runs
+    /// once per finger, over the visible list only.
+    static func startsInHorizontalGallery(_ location: CGPoint, anchor: UIView?,
+                                          hit: UIView?, fallbackRoot: UIView?) -> Bool {
+        let enclosing = Set(scrollAncestors(of: anchor).map(ObjectIdentifier.init))
+        let anchored = anchor?.window != nil
+        func isGallery(_ scroll: UIScrollView) -> Bool {
+            guard PostGestureArbitration.isHorizontalScroll(contentSize: scroll.contentSize,
+                                                            boundsSize: scroll.bounds.size)
+            else { return false }
+            if anchored { return !enclosing.contains(ObjectIdentifier(scroll)) }
+            guard let window = scroll.window else { return true }
+            return scroll.bounds.height < window.bounds.height - 1
+                || scroll.bounds.width < window.bounds.width - 1
+        }
+        if scrollAncestors(of: hit).contains(where: isGallery) { return true }
+        guard let root = scrollAncestors(of: anchor).first ?? fallbackRoot else { return false }
+        return containsGallery(location, under: root, isGallery: isGallery)
+    }
+
+    private static func containsGallery(_ location: CGPoint, under view: UIView,
+                                        isGallery: (UIScrollView) -> Bool) -> Bool {
+        for subview in view.subviews where !subview.isHidden && subview.alpha > 0.01 {
+            if let scroll = subview as? UIScrollView, isGallery(scroll),
+               scroll.bounds.contains(scroll.convert(location, from: nil)) {
+                return true
+            }
+            if containsGallery(location, under: subview, isGallery: isGallery) { return true }
+        }
+        return false
+    }
+}
+
 /// A tracking drag that can never starve a scroll view: a zero-duration
 /// UIKit long-press with unlimited movement, recognizing simultaneously
 /// with every other recognizer and cancelling no touches. This replaces

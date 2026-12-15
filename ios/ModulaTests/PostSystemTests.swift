@@ -1202,6 +1202,109 @@ final class PostGestureArbitrationTests: XCTestCase {
         XCTAssertTrue(feed.panGestureRecognizer.isEnabled)
     }
 
+    /// A window, a horizontal pager around a vertical feed, a
+    /// card in the feed with its anchor, a gallery inside the
+    /// card and plain card content beside it. Modula's shell has
+    /// no pager today; one is built here anyway, because the
+    /// gallery rule has to tell the two apart if it ever gets one.
+    @MainActor
+    private func swipeHierarchy() -> (window: UIWindow, pager: UIScrollView, feed: UIScrollView,
+                                      anchor: UIView, gallery: UIScrollView,
+                                      inGallery: UIView, inCard: UIView) {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 393, height: 800))
+        let pager = UIScrollView(frame: window.bounds)
+        pager.contentSize = CGSize(width: 1179, height: 800)
+        let feed = UIScrollView(frame: window.bounds)
+        feed.contentSize = CGSize(width: 393, height: 6000)
+        let card = UIView(frame: CGRect(x: 0, y: 100, width: 393, height: 400))
+        let anchor = UIView(frame: CGRect(x: 196.5, y: 200, width: 0, height: 0))
+        let gallery = UIScrollView(frame: CGRect(x: 0, y: 50, width: 393, height: 200))
+        gallery.contentSize = CGSize(width: 1200, height: 200)
+        let inGallery = UIView(frame: CGRect(x: 0, y: 0, width: 393, height: 200))
+        let inCard = UIView(frame: CGRect(x: 0, y: 300, width: 393, height: 60))
+        window.addSubview(pager)
+        pager.addSubview(feed)
+        feed.addSubview(card)
+        card.addSubview(anchor)
+        card.addSubview(gallery)
+        gallery.addSubview(inGallery)
+        card.addSubview(inCard)
+        return (window, pager, feed, anchor, gallery, inGallery, inCard)
+    }
+
+    /// Andrei, 2026-12-15 (b2f86f37): swiping a post left or
+    /// right still moved the feed up and down. #805's lock was
+    /// sound and was handed nothing, because discovery walked up
+    /// from a `UIGestureRecognizerRepresentable`'s view, which
+    /// Apple does not promise is in the hierarchy at all. These
+    /// pin the routes that replace it.
+    @MainActor
+    func testSwipeDiscoveryFindsFeedAndPagerFromTheCardAnchor() {
+        let h = swipeHierarchy()
+        XCTAssertEqual(PostSwipeScrollDiscovery.scrollViews(anchor: h.anchor, hit: h.inCard),
+                       [h.feed, h.pager])
+        // Either route alone: no hit view, and no anchor.
+        XCTAssertEqual(PostSwipeScrollDiscovery.scrollViews(anchor: h.anchor, hit: nil),
+                       [h.feed, h.pager])
+        XCTAssertEqual(PostSwipeScrollDiscovery.scrollViews(anchor: nil, hit: h.inCard),
+                       [h.feed, h.pager])
+        // A detached view -- the recognizer's, in the build that
+        // failed -- finds nothing, which is why it is not asked.
+        XCTAssertTrue(PostSwipeScrollDiscovery.scrollViews(anchor: UIView(), hit: nil).isEmpty)
+        XCTAssertTrue(PostSwipeScrollDiscovery.scrollViews(anchor: nil, hit: nil).isEmpty)
+    }
+
+    @MainActor
+    func testSwipeDiscoveryDeduplicatesAndCountsAScrollViewItself() {
+        let h = swipeHierarchy()
+        // Anchor and hit share both scroll views; each is held once.
+        XCTAssertEqual(PostSwipeScrollDiscovery.scrollViews(anchor: h.anchor, hit: h.inCard).count, 2)
+        // A hit test can land on the scroll view rather than in it.
+        XCTAssertEqual(PostSwipeScrollDiscovery.scrollAncestors(of: h.feed), [h.feed, h.pager])
+    }
+
+    @MainActor
+    func testGalleryInsideTheCardIsNotThePagerAroundIt() {
+        let h = swipeHierarchy()
+        let inGallery = CGPoint(x: 196, y: 250) // gallery spans 150...350 in the window
+        let inCard = CGPoint(x: 196, y: 430)
+        // The finger is in the gallery, hit test and all.
+        XCTAssertTrue(PostSwipeScrollDiscovery.startsInHorizontalGallery(
+            inGallery, anchor: h.anchor, hit: h.inGallery, fallbackRoot: nil))
+        // Page dots over the carousel are what the window
+        // hit-tests, so the gallery is no ancestor of the hit
+        // view; the geometric scan of the list still finds it.
+        XCTAssertTrue(PostSwipeScrollDiscovery.startsInHorizontalGallery(
+            inGallery, anchor: h.anchor, hit: h.inCard, fallbackRoot: nil))
+        // Plain card: the horizontal pager around the feed is an
+        // ancestor of the anchor, so it is held, never deferred to.
+        XCTAssertFalse(PostSwipeScrollDiscovery.startsInHorizontalGallery(
+            inCard, anchor: h.anchor, hit: h.inCard, fallbackRoot: nil))
+    }
+
+    @MainActor
+    func testGalleryRuleWithoutAnAnchorFallsBackToSize() {
+        let h = swipeHierarchy()
+        XCTAssertTrue(PostSwipeScrollDiscovery.startsInHorizontalGallery(
+            CGPoint(x: 196, y: 250), anchor: nil, hit: h.inGallery, fallbackRoot: nil))
+        // The full-window pager is not a gallery, so a plain card
+        // still swipes with no anchor to ask.
+        XCTAssertFalse(PostSwipeScrollDiscovery.startsInHorizontalGallery(
+            CGPoint(x: 196, y: 430), anchor: nil, hit: h.inCard, fallbackRoot: nil))
+    }
+
+    func testLiquidMetalProgressIsSignedAndCapped() {
+        XCTAssertEqual(PostSwipeLiquidMetalMetrics.progress(offset: 0, threshold: 92), 0)
+        XCTAssertEqual(PostSwipeLiquidMetalMetrics.progress(offset: 92, threshold: 92), 1)
+        XCTAssertEqual(PostSwipeLiquidMetalMetrics.progress(offset: -46, threshold: 92), -0.5)
+        XCTAssertEqual(PostSwipeLiquidMetalMetrics.progress(offset: 400, threshold: 92),
+                       PostSwipeLiquidMetalMetrics.maximumProgress)
+        XCTAssertEqual(PostSwipeLiquidMetalMetrics.progress(offset: -400, threshold: 92),
+                       -PostSwipeLiquidMetalMetrics.maximumProgress)
+        XCTAssertEqual(PostSwipeLiquidMetalMetrics.progress(offset: 50, threshold: 0), 0)
+        XCTAssertEqual(PostSwipeLiquidMetalMetrics.progress(offset: .nan, threshold: 92), 0)
+    }
+
     func testClosedPanelShieldNeverOutlivesThePanel() {
         XCTAssertTrue(PostGestureArbitration.panelShouldHide(isOpen: false, isSummonTracking: false))
         XCTAssertFalse(PostGestureArbitration.panelShouldHide(isOpen: true, isSummonTracking: false))
