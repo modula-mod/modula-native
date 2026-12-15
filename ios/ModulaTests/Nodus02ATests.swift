@@ -1223,3 +1223,177 @@ final class NodusAccountPurgeTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: exportURL.path))
     }
 }
+
+@MainActor
+private final class LazyNodusFactoryCounter {
+    var count = 0
+}
+
+/// Council 2026-12-14 lazy Nodus stores. These prove the container
+/// AppEnvironment holds, in an isolated directory: AppEnvironment
+/// itself is never constructed in tests (it builds the whole app), so
+/// "not constructed at environment init" is proven as "the container
+/// environment init creates constructs nothing", plus the caller
+/// audit in the PR. Written, not run, until the combined loop.
+@MainActor
+final class LazyNodusStoresTests: XCTestCase {
+    private struct Fixture {
+        let root: URL
+        let conversationFiles: PrivateFileStore
+        let knowledgeFiles: PrivateFileStore
+        let memoryFiles: PrivateFileStore
+        let verificationFile: URL
+        let verificationExport: URL
+        let evaluationFile: URL
+        let evaluationExport: URL
+
+        init() {
+            root = FileManager.default.temporaryDirectory
+                .appendingPathComponent(UUID().uuidString, isDirectory: true)
+            conversationFiles = PrivateFileStore(domain: .nodusConversations, rootURL: root)
+            knowledgeFiles = PrivateFileStore(domain: .nodusKnowledge, rootURL: root)
+            memoryFiles = PrivateFileStore(domain: .nodusMemory, rootURL: root)
+            verificationFile = root.appending(path: "verification-state.json")
+            verificationExport = root.appending(path: "approved-learning-candidates.jsonl")
+            evaluationFile = root.appending(path: "developer-evaluations.json")
+            evaluationExport = root.appending(path: "developer-evaluations.jsonl")
+        }
+    }
+
+    private func makeStores(
+        _ fixture: Fixture,
+        counters: [String: LazyNodusFactoryCounter] = [:]
+    ) -> LazyNodusStores {
+        LazyNodusStores(
+            verification: {
+                counters["verification"]?.count += 1
+                return NodusVerificationStore(
+                    fileURL: fixture.verificationFile, approvedExportURL: fixture.verificationExport)
+            },
+            evaluation: {
+                counters["evaluation"]?.count += 1
+                return NodusDeveloperEvaluationStore(
+                    fileURL: fixture.evaluationFile, exportURL: fixture.evaluationExport)
+            },
+            conversation: {
+                counters["conversation"]?.count += 1
+                return NodusConversationStore(files: fixture.conversationFiles)
+            },
+            knowledge: {
+                counters["knowledge"]?.count += 1
+                return NodusKnowledgeStore(files: fixture.knowledgeFiles)
+            },
+            memory: {
+                counters["memory"]?.count += 1
+                return NodusMemoryStore(files: fixture.memoryFiles)
+            }
+        )
+    }
+
+    func testNothingConstructsUntilFirstUseAndIdentityIsStable() {
+        let fixture = Fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let names = ["verification", "evaluation", "conversation", "knowledge", "memory"]
+        let counters = Dictionary(uniqueKeysWithValues: names.map { ($0, LazyNodusFactoryCounter()) })
+        let stores = makeStores(fixture, counters: counters)
+
+        XCTAssertTrue(counters.values.allSatisfy { $0.count == 0 },
+                      "creating the container must construct no store")
+
+        let memory = stores.memory
+        XCTAssertTrue(memory === stores.memory)
+        XCTAssertEqual(counters["memory"]?.count, 1)
+        XCTAssertTrue(names.filter { $0 != "memory" }.allSatisfy { counters[$0]?.count == 0 },
+                      "opening one store must not construct the others")
+
+        XCTAssertTrue(stores.verification === stores.verification)
+        XCTAssertTrue(stores.evaluation === stores.evaluation)
+        XCTAssertTrue(stores.conversation === stores.conversation)
+        XCTAssertTrue(stores.knowledge === stores.knowledge)
+        XCTAssertTrue(counters.values.allSatisfy { $0.count == 1 },
+                      "repeat access must return the same instance, never reconstruct")
+    }
+
+    /// The privacy argument: files seeded by a previous launch, a
+    /// container that never opened any store, then an account change.
+    /// Every previous-account file and export must be gone. Knowledge
+    /// is the single designed exception to absence: its purge rewrites
+    /// the first-launch system seed, so the assertion is that nothing
+    /// of the previous account is in it, not that it is missing.
+    func testPurgeAfterNeverOpenedRemovesPreviousAccountFilesAndExports() async throws {
+        let fixture = Fixture()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+
+        // Previous launch, previous account.
+        let seededConversation = NodusConversationStore(files: fixture.conversationFiles)
+        let conversation = try await seededConversation.create()
+        _ = try await seededConversation.append(
+            NodusMessage(role: .user, text: "Private to account A"), to: conversation.id)
+        _ = try await seededConversation.createProject(name: "A Project", symbol: "folder")
+        try fixture.conversationFiles.saveData(Data([1, 2, 3]), filename: "attachment-a.jpg")
+
+        let seededMemory = NodusMemoryStore(files: fixture.memoryFiles)
+        _ = try await seededMemory.add(text: "My favourite colour is teal", kind: .preference, scope: .global)
+
+        let seededKnowledge = NodusKnowledgeStore(files: fixture.knowledgeFiles)
+        let userCollection = try await seededKnowledge.createCollection(name: "A Imports")
+        _ = try await seededKnowledge.add(
+            title: "A note", sourceType: .pastedText, sourceName: "test",
+            text: "The secret orchard code is UNIQUE-PURGE-101",
+            collectionID: NodusKnowledgeStore.myKnowledgeCollectionID)
+
+        let seededVerification = NodusVerificationStore(
+            fileURL: fixture.verificationFile, approvedExportURL: fixture.verificationExport)
+        _ = try await seededVerification.createMission(
+            question: "What is the current value?",
+            answer: NodusAnswer(
+                answer: "The current value is probably 100.",
+                confidence: NodusConfidence(answer: 0.2, evidence: 0.1, freshness: 0.04, band: .needsVerification),
+                freshness: .currentDataRequired, evidenceState: .noReliableEvidence,
+                verificationRecommended: true, abstained: false, reasons: ["Current evidence is required"],
+                modelVersion: "Nodus test", latencySeconds: 0.1, tokensPerSecond: 20),
+            reason: .freshnessRequired, connectivityAvailable: false)
+
+        let seededEvaluation = NodusDeveloperEvaluationStore(
+            fileURL: fixture.evaluationFile, exportURL: fixture.evaluationExport)
+        try await seededEvaluation.upsert(NodusDeveloperEvaluation(
+            id: UUID(), modelID: "nodus-r7-experimental", modelStage: .experimentalCandidate,
+            prompt: "Private prompt from account A", response: "No.", rating: .good,
+            confidence: .medium, freshness: .stable, note: nil,
+            createdAt: Date(timeIntervalSince1970: 1_800_000_000)))
+
+        XCTAssertTrue(fixture.conversationFiles.fileExists(filename: "conversations.json"))
+        XCTAssertTrue(fixture.conversationFiles.fileExists(filename: "library.json"))
+        XCTAssertTrue(fixture.memoryFiles.fileExists(filename: "memory.json"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.verificationFile.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.verificationExport.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.evaluationFile.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.evaluationExport.path))
+
+        // This launch never opened a Nodus surface.
+        let stores = makeStores(fixture)
+        await stores.purgeForAccountChange()
+
+        XCTAssertFalse(fixture.conversationFiles.fileExists(filename: "conversations.json"))
+        XCTAssertFalse(fixture.conversationFiles.fileExists(filename: "library.json"))
+        XCTAssertFalse(fixture.conversationFiles.fileExists(filename: "attachment-a.jpg"))
+        XCTAssertFalse(fixture.memoryFiles.fileExists(filename: "memory.json"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.verificationFile.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.verificationExport.path),
+                       "construct-then-purge must not leave the export the initialiser rewrote")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.evaluationFile.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: fixture.evaluationExport.path),
+                       "construct-then-purge must not leave the export the initialiser rewrote")
+
+        let knowledge = await stores.knowledge.snapshot()
+        XCTAssertFalse(knowledge.collections.contains { $0.id == userCollection.id })
+        XCTAssertEqual(
+            Set(knowledge.collections.map(\.id)),
+            [NodusKnowledgeStore.modulaCoreCollectionID, NodusKnowledgeStore.myKnowledgeCollectionID])
+        XCTAssertTrue(knowledge.items.allSatisfy { $0.collectionID == NodusKnowledgeStore.modulaCoreCollectionID })
+        let knowledgeBytes = try XCTUnwrap(fixture.knowledgeFiles.loadData(filename: "knowledge.json"))
+        let knowledgeText = String(decoding: knowledgeBytes, as: UTF8.self)
+        XCTAssertFalse(knowledgeText.contains("UNIQUE-PURGE-101"))
+        XCTAssertFalse(knowledgeText.contains("A Imports"))
+    }
+}
