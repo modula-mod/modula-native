@@ -468,6 +468,8 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     /// 2026-12-14 Board overhaul: the real Modula surfaces the Board was
     /// missing. Raw values are the stored ids — never rename a case.
     case notifications, inMail, scheduled, recents, stories
+    /// Find 447: the private long-range day grid, opt-in from the gallery.
+    case dayHeatmap
     var id: Self { self }
 
     var title: String {
@@ -520,6 +522,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .scheduled: "Scheduled"
         case .recents: "Recents"
         case .stories: "Stories"
+        case .dayHeatmap: "Your Days"
         }
     }
 
@@ -573,6 +576,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .scheduled: "clock.badge.checkmark"
         case .recents: "clock.arrow.circlepath"
         case .stories: "circle.dashed"
+        case .dayHeatmap: "square.grid.3x3.fill"
         }
     }
 
@@ -626,6 +630,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .scheduled: "Your next scheduled post, and any that failed"
         case .recents: "Places you opened recently on this iPhone"
         case .stories: "Stories from you and people you follow"
+        case .dayHeatmap: "Your days in Modula, private on this iPhone"
         }
     }
 
@@ -668,6 +673,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .scheduled: [.medium, .small, .large]
         case .recents: [.medium, .large, .small]
         case .stories: [.medium, .small, .large, .pill]
+        case .dayHeatmap: [.medium, .large]
         default: [.small, .medium, .circle, .pill, .large]
         }
     }
@@ -692,7 +698,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .notifications, .messages, .inMail, .scheduled, .drafts,
              .modules, .moliboo, .molibooCare, .stories, .recents,
-             .trending, .callsFavourites:
+             .trending, .callsFavourites, .dayHeatmap:
             true
         default:
             false
@@ -706,7 +712,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     static let galleryOrder: [BoardWidgetKind] = [
         .notifications, .messages, .inMail, .molibooCare, .moliboo,
         .drafts, .scheduled, .modules, .stories, .recents, .trending,
-        .callsFavourites, .quickActions, .activity, .streak,
+        .callsFavourites, .quickActions, .activity, .dayHeatmap, .streak,
         .nextEvent, .notes, .sticky, .checklist, .focus, .clock,
         .worldClock, .battery, .stopwatch, .countdown, .calculator,
         .converter, .tally, .habit, .mood, .water, .breathe,
@@ -882,6 +888,95 @@ enum BoardScreenTime {
             let date = calendar.date(byAdding: .day, value: -daysAgo, to: calendar.startOfDay(for: today)) ?? today
             return (date, days.contains(dayKey(date, calendar: calendar)))
         }
+    }
+}
+
+/// Find 447: a private, shame-free long-range day grid over the real
+/// per-day seconds BoardStore already banks (board.activity.<day>, split
+/// at local midnight) and the days it recorded. Nothing new is collected,
+/// nothing leaves this iPhone, and the account-change purge already
+/// removes both key families. A blank day is only ever blank: it may be
+/// rest, a day before Modula was installed, or a day before tracking
+/// existed, so no copy here calls it a miss, a break or a loss, and no
+/// streak is computed at all.
+enum BoardDayHeatmap {
+    struct Day: Equatable, Sendable {
+        let date: Date
+        let seconds: TimeInterval
+        let recorded: Bool
+        let isFuture: Bool
+        var level: Int { BoardDayHeatmap.level(seconds: seconds, recorded: recorded) }
+    }
+
+    struct Month: Equatable, Sendable, Identifiable {
+        let start: Date
+        let activeDays: Int
+        let minutes: Int
+        var id: Date { start }
+    }
+
+    /// Fixed thresholds, never relative to the busiest day: a quiet week
+    /// must not be redrawn darker or paler by what another week did, and
+    /// a recorded day under a minute still counts as a day you were here.
+    static func level(seconds: TimeInterval, recorded: Bool) -> Int {
+        guard recorded || seconds > 0 else { return 0 }
+        switch seconds {
+        case ..<5 * 60: return 1
+        case ..<15 * 60: return 2
+        case ..<30 * 60: return 3
+        default: return 4
+        }
+    }
+
+    /// Column-major weeks ending with the current week, aligned to the
+    /// calendar's first weekday. Days after today are marked future and
+    /// carry no seconds, whatever a clock change left in the store.
+    static func weeks(count: Int, now: Date, calendar: Calendar,
+                      recorded: Set<String>, seconds: (String) -> TimeInterval) -> [[Day]] {
+        let count = max(1, count)
+        let today = calendar.startOfDay(for: now)
+        let offset = (calendar.component(.weekday, from: today) - calendar.firstWeekday + 7) % 7
+        let thisWeek = calendar.date(byAdding: .day, value: -offset, to: today) ?? today
+        let start = calendar.date(byAdding: .day, value: -7 * (count - 1), to: thisWeek) ?? thisWeek
+        return (0..<count).map { week in
+            (0..<7).map { weekday in
+                let date = calendar.date(byAdding: .day, value: week * 7 + weekday, to: start) ?? start
+                let future = date > today
+                let key = BoardScreenTime.dayKey(date, calendar: calendar)
+                return Day(date: date,
+                           seconds: future ? 0 : max(0, seconds(key)),
+                           recorded: !future && recorded.contains(key),
+                           isFuture: future)
+            }
+        }
+    }
+
+    static func activeDays(_ days: [Day]) -> Int { days.filter { $0.level > 0 }.count }
+    static func minutes(_ days: [Day]) -> Int { Int(days.reduce(0) { $0 + $1.seconds } / 60) }
+
+    /// The grid in words, month by month: the text and VoiceOver
+    /// equivalent, so colour is never the only way the days can be read.
+    static func months(days: [Day], calendar: Calendar) -> [Month] {
+        var order: [Date] = []
+        var grouped: [Date: [Day]] = [:]
+        for day in days where !day.isFuture {
+            let parts = calendar.dateComponents([.year, .month], from: day.date)
+            guard let start = calendar.date(from: parts) else { continue }
+            if grouped[start] == nil { order.append(start) }
+            grouped[start, default: []].append(day)
+        }
+        return order.sorted().map { start in
+            let days = grouped[start] ?? []
+            return Month(start: start, activeDays: activeDays(days), minutes: minutes(days))
+        }
+    }
+
+    /// One neutral sentence for the tile and its VoiceOver label. No
+    /// streak, no comparison, no goal.
+    static func summary(days: [Day], weeks: Int) -> String {
+        let active = activeDays(days)
+        if active == 0 { return "No days recorded yet on this iPhone." }
+        return "\(active) \(active == 1 ? "day" : "days") in Modula in the last \(weeks) weeks, \(minutes(days)) minutes in all. Blank days are just blank."
     }
 }
 
@@ -1178,6 +1273,20 @@ final class BoardStore {
             BoardScreenTime.allocations(start: $0, end: now, calendar: calendar)[key] ?? 0
         } ?? 0
         return Int((stored + live) / 60)
+    }
+
+    /// Find 447: the day grid's real aggregates -- the banked per-day
+    /// seconds plus the still-open interval, so today is true now, not
+    /// at the next checkpoint. Local days in the store's own calendar,
+    /// the same rules the banking used.
+    func dayHeatmap(weeks: Int, now: Date = Date()) -> [[BoardDayHeatmap.Day]] {
+        let live = activeSince.map {
+            BoardScreenTime.allocations(start: $0, end: now, calendar: calendar)
+        } ?? [:]
+        return BoardDayHeatmap.weeks(count: weeks, now: now, calendar: calendar,
+                                     recorded: recordedDays) { key in
+            defaults.double(forKey: "board.activity.\(key)") + (live[key] ?? 0)
+        }
     }
 
     /// Days in a row, from the recorded days when there are any beyond
@@ -1682,6 +1791,7 @@ struct BoardWidgetView: View {
             case .scheduled: BoardScheduledFace(size: size)
             case .recents: BoardRecentsFace(size: size)
             case .stories: BoardStoriesFace(size: size)
+            case .dayHeatmap: BoardDayHeatmapFace(size: size, hidden: widget.setting("hidden", "0") == "1")
             }
             }
         }
@@ -2098,6 +2208,111 @@ struct BoardStreakFace: View {
             .padding(BoardMetrics.padding)
         default:
             BoardMetricFace(size: size, value: "\(streak)", label: streak == 1 ? "day streak" : "day streak", symbol: "flame.fill", tint: .orange)
+        }
+    }
+}
+
+/// Find 447: Your Days. Opt-in from the gallery, private to this iPhone,
+/// hideable from its own settings without removing it, and paused while
+/// acting as another identity (the store behind it is the main account's
+/// Board, not an acting-aware one). No streak, no goal, no comparison,
+/// and no public surface anywhere: the profile posting grid is a
+/// different, public thing and stays separate.
+struct BoardDayHeatmapFace: View {
+    let size: BoardWidgetSize
+    var hidden = false
+
+    /// Medium and large are the offered sizes; a Smart Stack can still
+    /// show this face at another size, so every size gets a true grid or
+    /// a true sentence, never a squeezed pretend one.
+    private var weekCount: Int {
+        switch size {
+        case .small, .circle, .tall: 13
+        case .medium, .large, .extraLarge, .pill: 26
+        }
+    }
+
+    var body: some View {
+        if hidden {
+            BoardStatusFace(size: size, title: "Your Days", symbol: "eye.slash",
+                            message: "Hidden. Tap to show your days again in its settings.")
+        } else {
+            TimelineView(.everyMinute) { context in content(now: context.date) }
+        }
+    }
+
+    private func content(now: Date) -> some View {
+        let weeks = BoardStore.shared.dayHeatmap(weeks: weekCount, now: now)
+        let days = weeks.flatMap { $0 }
+        let summary = BoardDayHeatmap.summary(days: days, weeks: weekCount)
+        return Group {
+            if size == .pill {
+                HStack(spacing: 10) {
+                    Image(systemName: "square.grid.3x3.fill")
+                        .font(.system(size: 18, weight: .semibold)).foregroundStyle(.secondary)
+                    Text(summary).font(.system(size: 14, weight: .medium))
+                        .lineLimit(2).minimumScaleFactor(0.7)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 24)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    BoardFaceHeader(title: "Your Days", symbol: "square.grid.3x3.fill",
+                                    trailing: "\(BoardDayHeatmap.activeDays(days)) days")
+                    if BoardDayHeatmap.activeDays(days) == 0 {
+                        Spacer(minLength: 0)
+                        Text("Days you open Modula will show here, on this iPhone only.")
+                            .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                    } else {
+                        grid(weeks)
+                        if size == .large || size == .extraLarge {
+                            Text("Blank days are just blank. Private to this iPhone; tap for the months in words.")
+                                .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                                .lineLimit(2).minimumScaleFactor(0.8)
+                        }
+                    }
+                }
+                .padding(BoardMetrics.padding)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Your Days. \(summary) Tap for the months in words, or to hide this.")
+        .accessibilityIdentifier("board.dayHeatmap")
+    }
+
+    private func grid(_ weeks: [[BoardDayHeatmap.Day]]) -> some View {
+        GeometryReader { proxy in
+            let gap: CGFloat = 3
+            let columns = CGFloat(max(1, weeks.count))
+            let side = max(3, min((proxy.size.width - gap * (columns - 1)) / columns,
+                                  (proxy.size.height - gap * 6) / 7))
+            HStack(alignment: .top, spacing: gap) {
+                ForEach(Array(weeks.enumerated()), id: \.offset) { _, week in
+                    VStack(spacing: gap) {
+                        ForEach(Array(week.enumerated()), id: \.offset) { _, day in
+                            RoundedRectangle(cornerRadius: min(3, side * 0.3), style: .continuous)
+                                .fill(day.isFuture ? Color.clear : fill(day.level))
+                                .frame(width: side, height: side)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityHidden(true)
+    }
+
+    /// One hue, four strengths, and a neutral blank. The summary and the
+    /// months in words carry the same facts, so colour is never alone.
+    private func fill(_ level: Int) -> Color {
+        switch level {
+        case 1: Color.green.opacity(0.28)
+        case 2: Color.green.opacity(0.5)
+        case 3: Color.green.opacity(0.75)
+        case 4: Color.green
+        default: Color.primary.opacity(0.08)
         }
     }
 }
@@ -4017,6 +4232,35 @@ struct BoardWidgetSettingsSheet: View {
                 ModulaSegmentedControl(segments: ["15", "30", "60", "120"].map { .init(id: $0, title: "\($0) min") },
                                        selection: binding(widget, "goal", "30"), accessibilityLabel: "Daily goal", identifier: { "board.activity.goal.\($0)" })
             }
+        case .dayHeatmap:
+            group("Your Days", footer: "Counted on this iPhone only, from the time Modula is in front of you. Never shared, never on your identity, and removed when the account changes. Removing the widget hides it too; the days themselves are the same local count Time in Modula uses.") {
+                Toggle("Hide your days", isOn: Binding(get: { widget.setting("hidden", "0") == "1" },
+                                                       set: { v in set(widget, "hidden", v ? "1" : "0") }))
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("board.dayHeatmap.hidden")
+            }
+            if widget.setting("hidden", "0") != "1" {
+                group("The months in words") {
+                    let days = BoardStore.shared.dayHeatmap(weeks: 26).flatMap { $0 }
+                    let months = BoardDayHeatmap.months(days: days, calendar: .current)
+                    if BoardDayHeatmap.activeDays(days) == 0 {
+                        Text("No days recorded yet on this iPhone.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        ForEach(months) { month in
+                            HStack {
+                                Text(month.start, format: .dateTime.month(.wide).year())
+                                    .font(.subheadline.weight(.semibold))
+                                Spacer(minLength: 8)
+                                Text("\(month.activeDays) \(month.activeDays == 1 ? "day" : "days") · \(month.minutes) min")
+                                    .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                            .frame(minHeight: 32)
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                }
+            }
         case .focus:
             group("Focus length") {
                 ModulaSegmentedControl(segments: ["10", "25", "45", "60"].map { .init(id: $0, title: "\($0) min") },
@@ -5412,7 +5656,7 @@ extension BoardWidgetKind {
         switch self {
         case .notifications, .messages, .inMail, .scheduled, .drafts, .modules,
              .moliboo, .molibooCare, .stories, .recents, .trending,
-             .callsFavourites, .quickActions, .activity, .streak, .connectNumber: .modula
+             .callsFavourites, .quickActions, .activity, .dayHeatmap, .streak, .connectNumber: .modula
         case .clock, .worldClock, .today, .countdown, .stopwatch, .yearProgress,
              .nextEvent, .month, .weekend, .dayLeft, .weekNumber, .daysSince: .time
         case .notes, .focus, .calculator, .converter, .battery, .tally, .sticky, .checklist: .productivity

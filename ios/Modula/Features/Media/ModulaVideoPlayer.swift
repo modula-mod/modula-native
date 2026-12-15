@@ -1293,6 +1293,290 @@ struct ModulaVideoDockExpanded: View {
 }
 
 
+
+// MARK: - Audio dock (find 446, the real in-app form)
+
+/// Find 446: an island that expands continuously into the full player.
+/// The system Dynamic Island cannot do that -- ActivityKit draws bounded
+/// compact, minimal and expanded regions in the extension, and a tap
+/// opens the app; there is no API that morphs the system island into an
+/// in-app player, and Modula's one Live Activity is the Board Focus
+/// timer. So this is the honest form: one in-app playback object for a
+/// real channel voice note, compact above the shell chrome and expanding
+/// in place into its full controls, with the same AVPlayer throughout,
+/// so playback never restarts or hands over.
+///
+/// What it deliberately is not: live audio (audio rooms have no media
+/// client in this build), a call surface, or a music player. A channel
+/// voice note carries no artwork and no waveform samples on the wire
+/// ({kind, url, mimeType, durationSeconds}), so none is drawn -- the
+/// progress, times and transport are the player's own, and a failed
+/// item says so instead of counting up over silence.
+enum ModulaAudioDockLogic {
+    static func progress(elapsed: TimeInterval, duration: TimeInterval) -> Double {
+        guard duration > 0, duration.isFinite else { return 0 }
+        return min(max(elapsed / duration, 0), 1)
+    }
+
+    static func seekSeconds(fraction: Double, duration: TimeInterval) -> TimeInterval {
+        guard duration > 0, duration.isFinite else { return 0 }
+        return min(max(fraction, 0), 1) * duration
+    }
+
+    static func skipped(elapsed: TimeInterval, by seconds: TimeInterval,
+                        duration: TimeInterval) -> TimeInterval {
+        let target = elapsed + seconds
+        guard duration > 0, duration.isFinite else { return max(0, target) }
+        return min(max(target, 0), duration)
+    }
+
+    static func clock(_ interval: TimeInterval) -> String {
+        let total = max(0, Int(interval.rounded()))
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+}
+
+@MainActor @Observable
+final class ModulaAudioDock {
+    static let shared = ModulaAudioDock()
+
+    struct Item: Equatable {
+        let url: URL
+        let title: String
+        let subtitle: String
+    }
+
+    private(set) var item: Item?
+    private(set) var isPlaying = false
+    private(set) var elapsed: TimeInterval = 0
+    private(set) var duration: TimeInterval = 0
+    private(set) var failed = false
+    var expanded = false
+
+    @ObservationIgnored private var player: AVPlayer?
+    @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var endObserver: NSObjectProtocol?
+    @ObservationIgnored private var identityKey: String?
+
+    private init() {}
+
+    /// Starts (or replaces) the docked note at the position the inline
+    /// row had really reached. No identity, no dock: a note must never
+    /// keep playing into the next account or acting identity.
+    @discardableResult
+    func play(url: URL, title: String, subtitle: String, durationHint: TimeInterval?,
+              startAt: TimeInterval, identityKey: String?) -> Bool {
+        guard let identityKey, !identityKey.isEmpty else { return false }
+        close()
+        self.identityKey = identityKey
+        item = Item(url: url, title: title, subtitle: subtitle)
+        duration = max(0, durationHint ?? 0)
+        elapsed = ModulaAudioDockLogic.skipped(elapsed: startAt, by: 0, duration: duration)
+        failed = false
+        expanded = false
+        let player = AVPlayer(url: url)
+        self.player = player
+        timeObserver = player.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] time in
+            Task { @MainActor in
+                guard let self, let current = self.player?.currentItem else { return }
+                if current.status == .failed {
+                    self.failed = true
+                    self.isPlaying = false
+                    return
+                }
+                let real = current.duration.seconds
+                if real.isFinite, real > 0 { self.duration = real }
+                if time.seconds.isFinite { self.elapsed = max(0, time.seconds) }
+            }
+        }
+        endObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.didPlayToEndTimeNotification,
+            object: player.currentItem, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.isPlaying = false
+                if self.duration > 0 { self.elapsed = self.duration }
+            }
+        }
+        if elapsed > 0 { player.seek(to: CMTime(seconds: elapsed, preferredTimescale: 600)) }
+        resume()
+        return true
+    }
+
+    func toggle() {
+        guard player != nil, !failed else { return }
+        if isPlaying {
+            player?.pause()
+            isPlaying = false
+        } else {
+            // A finished note plays again from the start, not from its end.
+            if duration > 0, elapsed >= duration { seek(to: 0) }
+            resume()
+        }
+    }
+
+    private func resume() {
+        guard let player else { return }
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .spokenAudio, options: [])
+        try? session.setActive(true)
+        // Settings, Audio, Voice playback speed, as every voice player.
+        player.defaultRate = ModulaPreferences.voicePlaybackSpeed
+        player.play()
+        player.rate = ModulaPreferences.voicePlaybackSpeed
+        isPlaying = true
+    }
+
+    func seek(to seconds: TimeInterval) {
+        let target = ModulaAudioDockLogic.skipped(elapsed: seconds, by: 0, duration: duration)
+        elapsed = target
+        player?.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+    }
+
+    func skip(by seconds: TimeInterval) {
+        seek(to: ModulaAudioDockLogic.skipped(elapsed: elapsed, by: seconds, duration: duration))
+    }
+
+    /// The host calls this whenever the account or acting identity moves,
+    /// including when it is first built after a switch.
+    func identityChanged(to key: String?) {
+        if item != nil, key != identityKey { close() }
+    }
+
+    func close() {
+        if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        timeObserver = nil
+        endObserver = nil
+        player?.pause()
+        player = nil
+        item = nil
+        identityKey = nil
+        isPlaying = false
+        elapsed = 0
+        duration = 0
+        failed = false
+        expanded = false
+    }
+}
+
+/// Compact above the shell chrome; tapping the note expands the same
+/// card in place into the full controls, and Minimise collapses it back.
+/// One view, one player: nothing is presented, so nothing can restart.
+struct ModulaAudioDockHost: View {
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.shellChromeMetrics) private var chromeMetrics
+    @State private var scrubbing: Double?
+    private var dock: ModulaAudioDock { ModulaAudioDock.shared }
+
+    private var identityKey: String? {
+        ModulaRecordingIdentity.key(accountId: app.auth.account?.accountId,
+                                    actingActorId: app.actingActor.actingActorId)
+    }
+
+    var body: some View {
+        Group {
+            if let item = dock.item {
+                card(item)
+                    .padding(.horizontal, ModulaSpacing.md)
+                    .padding(.bottom, chromeMetrics.reservedBottomHeight + ModulaSpacing.xs)
+            }
+        }
+        .onChange(of: identityKey, initial: true) { _, key in dock.identityChanged(to: key) }
+    }
+
+    private func card(_ item: ModulaAudioDock.Item) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Button { dock.toggle() } label: {
+                    Image(systemName: dock.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                        .font(.system(size: 34))
+                        .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(dock.failed)
+                .accessibilityLabel(dock.isPlaying ? "Pause voice note" : "Play voice note")
+                Button {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.85)) {
+                        dock.expanded.toggle()
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        Text(dock.failed ? "This voice note could not be played." : item.subtitle)
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(item.title), \(item.subtitle)")
+                .accessibilityHint(dock.expanded ? "Double tap to minimise the player" : "Double tap to expand the player")
+                Text("\(ModulaAudioDockLogic.clock(dock.elapsed)) / \(ModulaAudioDockLogic.clock(dock.duration))")
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    .accessibilityHidden(true)
+                Button { dock.close() } label: {
+                    Image(systemName: "xmark").font(.caption.bold())
+                        .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close player")
+            }
+            if dock.expanded, !dock.failed {
+                Slider(value: Binding(
+                    get: { scrubbing ?? ModulaAudioDockLogic.progress(elapsed: dock.elapsed, duration: dock.duration) },
+                    set: { scrubbing = $0 }
+                ), in: 0...1) { editing in
+                    if !editing, let value = scrubbing {
+                        dock.seek(to: ModulaAudioDockLogic.seekSeconds(fraction: value, duration: dock.duration))
+                        scrubbing = nil
+                    }
+                }
+                .disabled(dock.duration <= 0)
+                .accessibilityLabel("Voice note position")
+                .accessibilityValue("\(ModulaAudioDockLogic.clock(dock.elapsed)) of \(ModulaAudioDockLogic.clock(dock.duration))")
+                HStack(spacing: 16) {
+                    transport("gobackward.15", label: "Back 15 seconds") { dock.skip(by: -15) }
+                    transport(dock.isPlaying ? "pause.fill" : "play.fill",
+                              label: dock.isPlaying ? "Pause" : "Play") { dock.toggle() }
+                    transport("goforward.15", label: "Forward 15 seconds") { dock.skip(by: 15) }
+                    Spacer(minLength: 0)
+                    Button("Minimise") {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.85)) {
+                            dock.expanded = false
+                        }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                }
+            } else if !dock.failed {
+                ProgressView(value: ModulaAudioDockLogic.progress(elapsed: dock.elapsed, duration: dock.duration))
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .frame(maxWidth: 560)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("audio.dock")
+    }
+
+    private func transport(_ symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 20, weight: .semibold))
+                .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
 /// Last playback position for long videos opened full screen (≥ 60 s; kept between 10 s and the
 /// last 10 s). Local only.
 enum ModulaPlaybackPositions {

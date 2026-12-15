@@ -412,7 +412,7 @@ final class BoardWidgets1214Tests: XCTestCase {
         }
         XCTAssertEqual(BoardWidgetKind.activity.rawValue, "activity", "the stored id never moves")
         XCTAssertEqual(BoardWidgetKind.activity.title, "Time in Modula")
-        XCTAssertEqual(BoardWidgetKind.allCases.count, 48)
+        XCTAssertEqual(BoardWidgetKind.allCases.count, 49)
     }
 
     func testDefaultBoardIsModulaFirstAndSavedBoardsAreUntouched() throws {
@@ -633,4 +633,123 @@ private final class FakeBoardInMailRepository: InMailRepository {
     func markRead(thread id: InMailThreadID) async throws {}
     func markUnread(thread id: InMailThreadID, unread: Bool) async throws -> Bool { throw APIError.invalidResponse }
     func mailIdentity() async throws -> InMailMailIdentity? { nil }
+}
+
+/// Finds 446 and 447: the private day grid over the real banked
+/// aggregates, and the in-app audio dock's arithmetic and identity fence.
+/// AVPlayer itself is not exercised (no simulator, no network); what is
+/// pinned is that blank days stay blank, future days carry nothing, and
+/// no dock exists without an identity.
+@MainActor
+final class Finds446And447Tests: XCTestCase {
+    private var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Europe/London")!
+        calendar.firstWeekday = 2
+        return calendar
+    }
+
+    private func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12) -> Date {
+        calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour))!
+    }
+
+    func testLevelsAreFixedAndARecordedDayAlwaysCounts() {
+        XCTAssertEqual(BoardDayHeatmap.level(seconds: 0, recorded: false), 0)
+        XCTAssertEqual(BoardDayHeatmap.level(seconds: 20, recorded: true), 1, "under a minute is still a day you were here")
+        XCTAssertEqual(BoardDayHeatmap.level(seconds: 4 * 60, recorded: false), 1, "legacy seconds without a recorded day still count")
+        XCTAssertEqual(BoardDayHeatmap.level(seconds: 5 * 60, recorded: true), 2)
+        XCTAssertEqual(BoardDayHeatmap.level(seconds: 15 * 60, recorded: true), 3)
+        XCTAssertEqual(BoardDayHeatmap.level(seconds: 30 * 60, recorded: true), 4)
+        XCTAssertEqual(BoardDayHeatmap.level(seconds: 9 * 3_600, recorded: true), 4, "no busier-day rescaling")
+    }
+
+    func testWeeksEndWithThisWeekAndFutureDaysCarryNothing() {
+        let seconds: [String: TimeInterval] = [
+            "2026-12-13": 60, "2026-12-14": 1_800, "2026-12-15": 9_999, "2026-11-30": 600,
+        ]
+        let weeks = BoardDayHeatmap.weeks(
+            count: 3, now: date(2026, 12, 14), calendar: calendar,
+            recorded: ["2026-11-30", "2026-12-12", "2026-12-14", "2026-12-15"]) { seconds[$0] ?? 0 }
+        XCTAssertEqual(weeks.count, 3)
+        XCTAssertEqual(weeks.flatMap { $0 }.count, 21)
+        // Monday 2026-12-14 opens the last column.
+        XCTAssertEqual(weeks.last?.first?.date, calendar.startOfDay(for: date(2026, 12, 14)))
+        XCTAssertEqual(weeks.first?.first?.date, calendar.startOfDay(for: date(2026, 11, 30)))
+        let days = weeks.flatMap { $0 }
+        XCTAssertEqual(days.filter(\.isFuture).count, 6)
+        XCTAssertTrue(days.filter(\.isFuture).allSatisfy { $0.seconds == 0 && !$0.recorded && $0.level == 0 },
+                      "a clock change cannot light tomorrow")
+        // 30 Nov, 12 Dec (recorded, no minutes), 13 Dec (seconds), 14 Dec.
+        XCTAssertEqual(BoardDayHeatmap.activeDays(days), 4)
+        XCTAssertEqual(BoardDayHeatmap.minutes(days), 41)
+    }
+
+    func testMonthsInWordsAndANeutralSummary() {
+        let seconds: [String: TimeInterval] = ["2026-11-30": 600, "2026-12-14": 1_800]
+        let days = BoardDayHeatmap.weeks(
+            count: 3, now: date(2026, 12, 14), calendar: calendar,
+            recorded: ["2026-11-30", "2026-12-14"]) { seconds[$0] ?? 0 }.flatMap { $0 }
+        let months = BoardDayHeatmap.months(days: days, calendar: calendar)
+        XCTAssertEqual(months.map(\.activeDays), [1, 1])
+        XCTAssertEqual(months.map(\.minutes), [10, 30])
+        let summary = BoardDayHeatmap.summary(days: days, weeks: 3)
+        XCTAssertTrue(summary.contains("2 days"), summary)
+        for shaming in ["streak", "lost", "missed", "broken", "failed", "behind"] {
+            XCTAssertFalse(summary.lowercased().contains(shaming), summary)
+        }
+        XCTAssertEqual(BoardDayHeatmap.summary(days: [], weeks: 26),
+                       "No days recorded yet on this iPhone.")
+    }
+
+    func testStoreGridReadsBankedSecondsAndTheOpenInterval() {
+        let suite = "Finds446And447Tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = BoardStore(defaults: defaults, calendar: calendar)
+        store.appBecameActive(now: date(2026, 12, 13, 9))
+        store.appResigned(now: date(2026, 12, 13, 10))
+        store.appBecameActive(now: date(2026, 12, 14, 11))
+        let days = store.dayHeatmap(weeks: 2, now: date(2026, 12, 14, 12)).flatMap { $0 }
+        XCTAssertEqual(BoardDayHeatmap.activeDays(days), 2)
+        XCTAssertEqual(BoardDayHeatmap.minutes(days), 120, "the open hour is true now, not at the next checkpoint")
+        store.appResigned(now: date(2026, 12, 14, 12))
+    }
+
+    func testDayHeatmapKindIsOptInPrivateAndRegisteredOnce() {
+        XCTAssertEqual(BoardWidgetKind.dayHeatmap.sizes, [.medium, .large])
+        XCTAssertEqual(BoardWidgetKind.dayHeatmap.rawValue, "dayHeatmap")
+        XCTAssertEqual(BoardWidgetKind.galleryOrder.filter { $0 == .dayHeatmap }.count, 1)
+        XCTAssertTrue(BoardWidgetKind.dayHeatmap.pausesWhileActing,
+                      "the main account's days never show under another identity")
+        XCTAssertFalse(BoardLayout.default.pages.flatMap(\.widgets).contains { $0.kind == .dayHeatmap },
+                       "offered in the gallery, never inserted")
+    }
+
+    func testAudioDockArithmeticNeverInventsADuration() {
+        XCTAssertEqual(ModulaAudioDockLogic.progress(elapsed: 30, duration: 120), 0.25)
+        XCTAssertEqual(ModulaAudioDockLogic.progress(elapsed: 30, duration: 0), 0)
+        XCTAssertEqual(ModulaAudioDockLogic.progress(elapsed: 30, duration: .infinity), 0)
+        XCTAssertEqual(ModulaAudioDockLogic.progress(elapsed: 999, duration: 120), 1)
+        XCTAssertEqual(ModulaAudioDockLogic.seekSeconds(fraction: 0.5, duration: 120), 60)
+        XCTAssertEqual(ModulaAudioDockLogic.seekSeconds(fraction: 2, duration: 120), 120)
+        XCTAssertEqual(ModulaAudioDockLogic.seekSeconds(fraction: 0.5, duration: 0), 0)
+        XCTAssertEqual(ModulaAudioDockLogic.skipped(elapsed: 5, by: -15, duration: 120), 0)
+        XCTAssertEqual(ModulaAudioDockLogic.skipped(elapsed: 115, by: 15, duration: 120), 120)
+        XCTAssertEqual(ModulaAudioDockLogic.clock(0), "0:00")
+        XCTAssertEqual(ModulaAudioDockLogic.clock(75), "1:15")
+    }
+
+    func testAudioDockRefusesWithoutAnIdentity() {
+        let dock = ModulaAudioDock.shared
+        dock.close()
+        let url = URL(string: "https://api.modula.digital/media/voice.m4a")!
+        XCTAssertFalse(dock.play(url: url, title: "Voice note", subtitle: "Channel",
+                                 durationHint: 60, startAt: 0, identityKey: nil))
+        XCTAssertFalse(dock.play(url: url, title: "Voice note", subtitle: "Channel",
+                                 durationHint: 60, startAt: 0, identityKey: ""))
+        XCTAssertNil(dock.item)
+        XCTAssertFalse(dock.isPlaying)
+        dock.identityChanged(to: nil)
+        XCTAssertNil(dock.item)
+    }
 }
