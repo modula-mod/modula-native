@@ -1240,3 +1240,55 @@ final class ComposerIdentityBlockerTests: XCTestCase {
         XCTAssertTrue(ComposerIdentitySwitchRules.hasMeaningfulDraft(poll))
     }
 }
+
+/// Council session 2, composer, same owner sequential: the
+/// unpublished-draft link gate (step 1 only) and attachment capacity
+/// truth. No test contacts a real URL -- the link fetch is an injected
+/// counter -- and every attach test runs the real store against real
+/// files in a temporary root. `PhotosPickerItem` cannot be built in a
+/// unit test, so the picker-image/video loops themselves are not
+/// exercised here; they share the same capacity check, append gate and
+/// outcome the file, captured-photo and camera-video paths prove.
+final class ComposerLinkGateTests: XCTestCase {
+
+    // MARK: - Link gate
+
+    func testCapabilityOffGivesNoPreviewURL() {
+        let text = "look at https://example.com/page please"
+        XCTAssertFalse(CreationCapabilities.production.linkPreview)
+        XCTAssertNil(ComposerLinkDetector.previewURL(
+            in: text, capabilities: .production, hasStructuredLink: false))
+        var on = CreationCapabilities.production
+        on.linkPreview = true
+        XCTAssertEqual(ComposerLinkDetector.previewURL(
+            in: text, capabilities: on, hasStructuredLink: false)?.host(), "example.com")
+        // A structured link already on the draft still means no card.
+        XCTAssertNil(ComposerLinkDetector.previewURL(
+            in: text, capabilities: on, hasStructuredLink: true))
+    }
+
+    func testHiddenLinkNeverProducesAPreviewEvenWhenEnabled() {
+        var on = CreationCapabilities.production
+        on.linkPreview = true
+        XCTAssertNil(ComposerLinkDetector.previewURL(
+            in: "secret ||https://example.com/hidden|| here",
+            capabilities: on, hasStructuredLink: false))
+    }
+
+    func testDisabledPreviewPerformsZeroFetches() async throws {
+        let counter = ScheduleCallCounter()
+        let disabled = try await ComposerLinkDetector.loadPreview(enabled: false) {
+            counter.increment()
+            return "fetched"
+        }
+        XCTAssertNil(disabled)
+        XCTAssertEqual(counter.count, 0, "capability off must not call the fetcher at all")
+        let enabled = try await ComposerLinkDetector.loadPreview(enabled: true) {
+            counter.increment()
+            return "fetched"
+        }
+        XCTAssertEqual(enabled, "fetched")
+        XCTAssertEqual(counter.count, 1)
+    }
+
+}

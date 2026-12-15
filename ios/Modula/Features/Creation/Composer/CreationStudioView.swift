@@ -507,8 +507,21 @@ struct CreationStudioView: View {
                         .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                     }
 
-                    if store.draft.link == nil, let url = ComposerLinkDetector.firstURL(in: store.draft.text) {
-                        ComposerLinkPreviewCard(url: url)
+                    // Council session 2, step 1 only: while the
+                    // linkPreview capability is off (production today)
+                    // there is no card and no fetch of any kind -- an
+                    // unpublished draft link never leaves the phone,
+                    // to the target or to Greenfield. The visible cost
+                    // is real: the preview card people could see is
+                    // gone until a server unfurl is verified live and
+                    // Andrei chooses that disclosure. No direct-fetch
+                    // fallback is kept for the off state.
+                    if let url = ComposerLinkDetector.previewURL(
+                        in: store.draft.text,
+                        capabilities: store.capabilities,
+                        hasStructuredLink: store.draft.link != nil
+                    ) {
+                        ComposerLinkPreviewCard(url: url, isEnabled: store.capabilities.linkPreview)
                             .transition(.opacity)
                     }
 
@@ -2036,6 +2049,23 @@ private struct ComposerLinkSheetItem: Identifiable {
 // MARK: - Link preview card (LinkPresentation, on device)
 
 enum ComposerLinkDetector {
+    /// The gate, in one place: no capability or a structured link
+    /// already on the draft means no preview URL at all, so the card
+    /// is never built and nothing is fetched. Hidden/spoiler content
+    /// is redacted inside `firstURL` before detection, as before.
+    static func previewURL(in text: String, capabilities: CreationCapabilities, hasStructuredLink: Bool) -> URL? {
+        guard capabilities.linkPreview, !hasStructuredLink else { return nil }
+        return firstURL(in: text)
+    }
+
+    /// Defence in depth for the fetch itself, and the test seam: a
+    /// disabled preview does not call the fetcher even if a card was
+    /// somehow built. The card's only fetch goes through here.
+    static func loadPreview<Value>(enabled: Bool, fetch: () async throws -> Value) async throws -> Value? {
+        guard enabled else { return nil }
+        return try await fetch()
+    }
+
     static func firstURL(in text: String) -> URL? {
         let text = ModulaRichText.redactingHiddenContent(in: text)
         guard text.contains("."), let detector = ModulaLinkDetector.shared else { return nil }
@@ -2048,12 +2078,17 @@ enum ComposerLinkDetector {
 
 struct ComposerLinkPreviewCard: View {
     let url: URL
+    /// The capability, carried in: off renders nothing and fetches
+    /// nothing, whatever the call site did.
+    let isEnabled: Bool
     @State private var metadata: LPLinkMetadata?
     @State private var failed = false
 
     var body: some View {
         Group {
-            if let metadata {
+            if !isEnabled {
+                EmptyView()
+            } else if let metadata {
                 ComposerLinkView(metadata: metadata)
                     .frame(maxWidth: .infinity)
                     .frame(height: 96)
@@ -2071,12 +2106,15 @@ struct ComposerLinkPreviewCard: View {
         .task(id: url) {
             metadata = nil
             failed = false
+            guard isEnabled else { return }
             try? await Task.sleep(for: .milliseconds(450))   // debounce while typing
             guard !Task.isCancelled else { return }
-            let provider = LPMetadataProvider()
-            provider.timeout = 8
             do {
-                let result = try await provider.startFetchingMetadata(for: url)
+                let result = try await ComposerLinkDetector.loadPreview(enabled: isEnabled) {
+                    let provider = LPMetadataProvider()
+                    provider.timeout = 8
+                    return try await provider.startFetchingMetadata(for: url)
+                }
                 guard !Task.isCancelled else { return }
                 metadata = result
             } catch {
