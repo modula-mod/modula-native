@@ -331,6 +331,11 @@ struct ModulaMediaViewer: View {
             // Paging is off in text-selection mode by design, not by
             // gesture arbitration: Done (or Close) is the way out.
             .scrollDisabled(zoomedPageID != nil || liveTextActivePageID != nil)
+            // While the light table covers the viewer, the covered pages
+            // are out of the accessibility tree and take no touches:
+            // VoiceOver meets the comparison only, never hidden photos.
+            .accessibilityHidden(showsLightTable)
+            .allowsHitTesting(!showsLightTable)
 
             if controlsVisible, liveTextActivePageID == nil, let currentItem {
                 ModulaMediaViewerControls(
@@ -352,6 +357,8 @@ struct ModulaMediaViewer: View {
                 )
                 .opacity(1 - min(pullProgress * 3, 1))
                 .transition(.opacity)
+                .accessibilityHidden(showsLightTable)
+                .allowsHitTesting(!showsLightTable)
             }
 
             if showsLightTable {
@@ -411,9 +418,15 @@ struct ModulaMediaViewer: View {
                 .padding(.top, ModulaSpacing.xs)
                 Spacer()
             }
+            .accessibilityHidden(showsLightTable)
+            .allowsHitTesting(!showsLightTable)
         }
         .accessibilityAction(.escape) {
-            if liveTextActivePageID != nil {
+            if showsLightTable {
+                // Escape closes the comparison first, back to the viewer
+                // it covered; a second escape dismisses the viewer.
+                showsLightTable = false
+            } else if liveTextActivePageID != nil {
                 liveTextActivePageID = nil
                 controlsVisible = true
             } else {

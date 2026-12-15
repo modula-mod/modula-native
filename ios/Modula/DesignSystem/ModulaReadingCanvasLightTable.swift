@@ -143,7 +143,7 @@ enum ModulaSnapGuides {
         }
         // One guide per axis+position, stable order.
         var seen = Set<String>(); var out: [ModulaAlignment] = []
-        for item in found.sorted(by: { ($0.axis.rawValue, $0.position) < ($1.axis.rawValue, $1.position) }) {
+        for item in found.sorted(by: { ($0.axis.rawValue, $0.position, $0.edge) < ($1.axis.rawValue, $1.position, $1.edge) }) {
             let key = "\(item.axis.rawValue)|\(item.position)"
             if seen.insert(key).inserted { out.append(item) }
         }
@@ -153,7 +153,12 @@ enum ModulaSnapGuides {
     /// One tick per newly entered set: staying aligned, or sliding along
     /// the same guide, never re-ticks; leaving and returning does.
     static func shouldTick(previous: Set<ModulaAlignment>, current: Set<ModulaAlignment>) -> Bool {
-        !current.isEmpty && !current.isSubset(of: previous)
+        // Guide identity is axis+position only: the same guide meeting a
+        // differently labelled edge is still the same guide, never a
+        // second tick.
+        let identity = { (guide: ModulaAlignment) in "\(guide.axis.rawValue)|\(guide.position)" }
+        let currentIDs = Set(current.map(identity))
+        return !currentIDs.isEmpty && !currentIDs.isSubset(of: Set(previous.map(identity)))
     }
 }
 
@@ -319,6 +324,15 @@ enum ModulaLightTableMath {
         return CGSize(width: min(max(pan.width, -x), x), height: min(max(pan.height, -y), y))
     }
 
+    /// One button step (a quarter pane) for the pan controls, clamped
+    /// through the same clampPan as the drag, so buttons and gesture can
+    /// never reach different crops. At 1x this is always zero.
+    static func steppedPan(_ pan: CGSize, x: CGFloat, y: CGFloat, zoom: CGFloat, pane: CGSize) -> CGSize {
+        clampPan(CGSize(width: pan.width + x * pane.width / 4,
+                        height: pan.height + y * pane.height / 4),
+                 zoom: zoom, pane: pane)
+    }
+
     static func aspectsDiffer(_ a: CGSize?, _ b: CGSize?) -> Bool {
         guard let a, let b, a.height > 0, b.height > 0 else { return false }
         return abs(a.width / a.height - b.width / b.height) > 0.02
@@ -339,7 +353,11 @@ struct ModulaLightTableView: View {
     /// never a delete: the gallery itself owns any removal, with review.
     @State private var keeperID: String?
     @State private var pixelSizes: [String: CGSize] = [:]
+    /// Last laid-out pane size, so the pan/zoom buttons below the
+    /// GeometryReader clamp against the real pane.
+    @State private var currentPane: CGSize = .zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     init(items: [ModulaMediaViewerItem], startIndex: Int, onClose: @escaping () -> Void) {
         self.items = items
@@ -371,6 +389,15 @@ struct ModulaLightTableView: View {
                         }
                         .gesture(magnify(pane: pane))
                         .simultaneousGesture(drag(pane: pane))
+                        .onChange(of: pane, initial: true) { _, newPane in
+                            currentPane = newPane
+                            // The pane shrinks coming back from blink to
+                            // side by side (and on rotation): a pan that
+                            // was legal full-size is re-clamped, never
+                            // left showing past the edge.
+                            pan = ModulaLightTableMath.clampPan(pan, zoom: zoom, pane: newPane)
+                            settledPan = pan
+                        }
                     }
                     differences(first, second)
                     controls(first, second)
@@ -420,7 +447,8 @@ struct ModulaLightTableView: View {
                     HapticEngine.shared.play(.selection)
                 }
                 .font(.caption.weight(.semibold))
-                .frame(minHeight: ModulaLayout.minimumTouch)
+                .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
+                .contentShape(Rectangle())
                 .accessibilityHint("Marks this photo only. Nothing is deleted here.")
             }
         }
@@ -463,7 +491,7 @@ struct ModulaLightTableView: View {
             } else {
                 Text("Sizes appear once both photos have loaded.")
             }
-            if keeperID != nil {
+            if let keeperID, keeperID == first.id || keeperID == second.id {
                 Text("Keeper is a mark in this comparison only. Deleting anything happens elsewhere, with its own review.")
             }
         }
@@ -472,36 +500,79 @@ struct ModulaLightTableView: View {
         .accessibilityElement(children: .combine)
     }
 
+    // Rows, never one crowded line: each button carries its own 44pt
+    // minimum target, and the text buttons stack at accessibility
+    // Dynamic Type instead of overflowing.
     private func controls(_ first: ModulaMediaViewerItem, _ second: ModulaMediaViewerItem) -> some View {
-        HStack(spacing: ModulaSpacing.sm) {
-            Button { move(-1) } label: { Image(systemName: "chevron.left") }
-                .disabled(index == 0).accessibilityLabel("Previous pair")
-            Button { move(1) } label: { Image(systemName: "chevron.right") }
-                .disabled(index >= items.count - 2).accessibilityLabel("Next pair")
-            Spacer()
-            // Gesture alternatives: every gesture has a button.
-            Button { setZoom(zoom / 1.5) } label: { Image(systemName: "minus.magnifyingglass") }
-                .disabled(zoom <= 1).accessibilityLabel("Zoom both out")
-            Button { setZoom(zoom * 1.5) } label: { Image(systemName: "plus.magnifyingglass") }
-                .disabled(zoom >= 5).accessibilityLabel("Zoom both in")
-            Button { reset() } label: { Image(systemName: "arrow.counterclockwise") }
-                .accessibilityLabel("Reset zoom and pan")
-            Spacer()
-            Button(blinking ? (blinkShowsSecond ? "Show first" : "Show second") : "Blink") {
-                if blinking { blinkShowsSecond.toggle() } else { blinking = true; blinkShowsSecond = false }
-                HapticEngine.shared.play(.selection)
+        VStack(spacing: ModulaSpacing.sm) {
+            HStack(spacing: ModulaSpacing.sm) {
+                controlButton("chevron.left", label: "Previous pair", disabled: index == 0) { move(-1) }
+                controlButton("chevron.right", label: "Next pair", disabled: index >= items.count - 2) { move(1) }
+                Spacer(minLength: 0)
+                // Gesture alternatives: every gesture has a button.
+                controlButton("minus.magnifyingglass", label: "Zoom both out", disabled: zoom <= 1) { setZoom(zoom / 1.5) }
+                controlButton("plus.magnifyingglass", label: "Zoom both in", disabled: zoom >= 5) { setZoom(zoom * 1.5) }
+                controlButton("arrow.counterclockwise", label: "Reset zoom and pan") { reset() }
             }
-            .font(.subheadline.weight(.semibold))
-            if blinking {
-                Button("Side by side") { blinking = false }.font(.subheadline.weight(.semibold))
+            if zoom > 1 {
+                // The drag alternative: once zoomed, VoiceOver and switch
+                // users move the shared crop a quarter pane at a time,
+                // clamped exactly as the drag is.
+                HStack(spacing: ModulaSpacing.sm) {
+                    controlButton("arrow.left", label: "Pan both photos left") { stepPan(x: -1, y: 0) }
+                    controlButton("arrow.up", label: "Pan both photos up") { stepPan(x: 0, y: -1) }
+                    controlButton("arrow.down", label: "Pan both photos down") { stepPan(x: 0, y: 1) }
+                    controlButton("arrow.right", label: "Pan both photos right") { stepPan(x: 1, y: 0) }
+                }
+                .frame(maxWidth: .infinity)
+            }
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(spacing: ModulaSpacing.sm) { blinkButtons }
+            } else {
+                HStack(spacing: ModulaSpacing.sm) { Spacer(minLength: 0); blinkButtons }
             }
         }
         .foregroundStyle(.white)
-        .frame(minHeight: ModulaLayout.minimumTouch)
+    }
+
+    private func controlButton(_ systemName: String, label: String, disabled: Bool = false,
+                               action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
+                .contentShape(Rectangle())
+        }
+        .disabled(disabled)
+        .accessibilityLabel(label)
+    }
+
+    @ViewBuilder private var blinkButtons: some View {
+        Button {
+            if blinking { blinkShowsSecond.toggle() } else { blinking = true; blinkShowsSecond = false }
+            HapticEngine.shared.play(.selection)
+        } label: {
+            Text(blinking ? (blinkShowsSecond ? "Show first" : "Show second") : "Blink")
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, ModulaSpacing.md)
+                .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
+                .contentShape(Rectangle())
+        }
+        if blinking {
+            Button { blinking = false } label: {
+                Text("Side by side")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, ModulaSpacing.md)
+                    .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
+                    .contentShape(Rectangle())
+            }
+        }
     }
 
     private func move(_ delta: Int) {
         index = ModulaLightTableMath.pair(count: items.count, index: index + delta)?.0 ?? index
+        // The keeper belongs to its pair: walking to a pair that does not
+        // contain it clears the mark instead of noting a photo not shown.
+        if let keeperID, let pair, keeperID != pair.0.id, keeperID != pair.1.id { self.keeperID = nil }
         reset()
         HapticEngine.shared.play(.selection)
     }
@@ -510,7 +581,18 @@ struct ModulaLightTableView: View {
         let next = ModulaLightTableMath.clampZoom(value)
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
             zoom = next; settledZoom = next
-            if next == 1 { pan = .zero; settledPan = .zero }
+            // Zero at 1x, and a zoom-out cannot leave the pan past the
+            // smaller zoomed edge either.
+            pan = ModulaLightTableMath.clampPan(pan, zoom: next, pane: currentPane)
+            settledPan = pan
+        }
+    }
+
+    private func stepPan(x: CGFloat, y: CGFloat) {
+        guard zoom > 1, currentPane.width > 0 else { return }
+        let next = ModulaLightTableMath.steppedPan(pan, x: x, y: y, zoom: zoom, pane: currentPane)
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+            pan = next; settledPan = next
         }
     }
 

@@ -25,6 +25,9 @@ final class ReadingCanvasLightTableTests: XCTestCase {
         XCTAssertTrue(ModulaSnapGuides.shouldTick(previous: [], current: set))
         XCTAssertFalse(ModulaSnapGuides.shouldTick(previous: set, current: set))
         XCTAssertFalse(ModulaSnapGuides.shouldTick(previous: set, current: []))
+        // Same guides, differently labelled edges: still no second tick.
+        let relabelled = Set(guides.map { ModulaAlignment(axis: $0.axis, position: $0.position, edge: "other") })
+        XCTAssertFalse(ModulaSnapGuides.shouldTick(previous: set, current: relabelled))
         XCTAssertEqual(ModulaSnapGuides.feedback(for: .directTouch), .lightImpact)
         XCTAssertEqual(ModulaSnapGuides.feedback(for: .unknown), .visibleOnly)
         XCTAssertEqual(ModulaSnapGuides.feedback(for: .pencilOrTrackpad), .canvasAlignmentNeedsUIKitCanvas)
@@ -74,5 +77,11 @@ final class ReadingCanvasLightTableTests: XCTestCase {
         XCTAssertEqual(ModulaLightTableMath.clampPan(CGSize(width: 500, height: 0), zoom: 2, pane: CGSize(width: 200, height: 200)).width, 100)
         XCTAssertTrue(ModulaLightTableMath.aspectsDiffer(CGSize(width: 100, height: 100), CGSize(width: 160, height: 90)))
         XCTAssertFalse(ModulaLightTableMath.aspectsDiffer(nil, CGSize(width: 1, height: 1)))
+        // Pan buttons: quarter-pane steps, same clamp as the drag.
+        let pane = CGSize(width: 200, height: 200)
+        XCTAssertEqual(ModulaLightTableMath.steppedPan(.zero, x: 1, y: 0, zoom: 2, pane: pane).width, 50)
+        XCTAssertEqual(ModulaLightTableMath.steppedPan(.zero, x: 0, y: -1, zoom: 2, pane: pane).height, -50)
+        XCTAssertEqual(ModulaLightTableMath.steppedPan(CGSize(width: 100, height: 0), x: 1, y: 0, zoom: 2, pane: pane).width, 100)
+        XCTAssertEqual(ModulaLightTableMath.steppedPan(.zero, x: 1, y: 1, zoom: 1, pane: pane), .zero)
     }
 }
