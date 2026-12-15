@@ -978,3 +978,41 @@ final class ExpandableTabBarTests: XCTestCase {
         XCTAssertEqual(TabBarShrinkScrub.bubbleOffsetX(visualIndex: 2, cellWidth: 60, count: 5), 0)
     }
 }
+
+/// Hide-on-scroll for the Home feed (Andrei, 2026-12-15): sustained
+/// direction only, hysteresis both ways, never stranded.
+final class FeedChromeHidePolicyTests: XCTestCase {
+    private func run(_ offsets: [CGFloat], keepVisible: Bool = false) -> FeedChromeHidePolicy.State {
+        offsets.reduce(FeedChromeHidePolicy.State()) {
+            FeedChromeHidePolicy.next($0, offset: $1, keepVisible: keepVisible)
+        }
+    }
+
+    func testRestoredDeepFeedStartsVisible() {
+        XCTAssertFalse(run([1_200]).hidden, "The first sample only seeds")
+    }
+
+    func testHidesOnlyAfterSustainedDownwardTravel() {
+        XCTAssertFalse(run([0, 60, 120]).hidden, "Not yet past the minimum offset")
+        XCTAssertTrue(run([0, 60, 120, 180]).hidden)
+        XCTAssertFalse(run([500, 540]).hidden, "40 pt is not 64 pt of travel")
+        XCTAssertFalse(run([500, 550, 520, 560]).hidden,
+                       "Reversing resets the travel, so jitter never hides the bar")
+    }
+
+    func testReturnsOnScrollUpOrAtTheTop() {
+        let hidden = run([0, 100, 200])
+        XCTAssertTrue(hidden.hidden)
+        var state = hidden
+        state = FeedChromeHidePolicy.next(state, offset: 180, keepVisible: false)
+        XCTAssertTrue(state.hidden, "20 pt back up is inside the hysteresis")
+        state = FeedChromeHidePolicy.next(state, offset: 160, keepVisible: false)
+        XCTAssertFalse(state.hidden, "36 pt back up returns the bar")
+        XCTAssertFalse(FeedChromeHidePolicy.next(hidden, offset: 10, keepVisible: false).hidden,
+                       "The top always shows the bar")
+    }
+
+    func testVoiceOverKeepsItVisible() {
+        XCTAssertFalse(run([0, 200, 600, 1_200], keepVisible: true).hidden)
+    }
+}

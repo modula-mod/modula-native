@@ -26,6 +26,8 @@ struct HomeView: View {
     /// logo and opens the feed picker.
     @State private var homeTabsAway = false
     @State private var homeTabsHeight: CGFloat = 48
+    /// The liquid header expanded into the feed picker, in place.
+    @State private var feedPickerOpen = false
     /// Scroll offset, per feed (iOS 18 `ScrollPosition`): switching
     /// back to a feed restores where you left it; a new feed opens at the top.
     @State private var scrollPosition = ScrollPosition()
@@ -233,6 +235,8 @@ struct HomeView: View {
                 homeScrollContent(state, visibleSections: visibleSections)
             }
             .scrollPosition($scrollPosition)
+            .scrollDisabled(feedPickerOpen)
+            .accessibilityHidden(feedPickerOpen)
             .modulaSoftScrollEdge()
             // Home draws the shared theme-matched progressive blur
             // itself; the system top edge would blur the same content
@@ -278,6 +282,13 @@ struct HomeView: View {
                     homeTabsAway = away
                 }
             }
+            .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                // Quantised to 4 pt; the store publishes only when the
+                // bar actually flips, so this costs the scroll nothing.
+                ((geometry.contentOffset.y + geometry.contentInsets.top) / 4).rounded() * 4
+            } action: { _, offset in
+                FeedChromeScrollState.shared.update(offset: offset)
+            }
             .onScrollPhaseChange { _, phase in
                 if phase == .interacting { HomeMascotCompanion.noteActivity() }
                 ModulaScrollActivity.shared.set(phase.isScrolling)
@@ -301,6 +312,7 @@ struct HomeView: View {
                     .frame(maxHeight: .infinity, alignment: .bottom)
             }
         }
+        .overlay { homeFeedPickerHeader }
         .sheet(isPresented: $editingHome) {
             Group {
                 // A visual editor with a preview, presets, a gallery
@@ -311,6 +323,11 @@ struct HomeView: View {
             }
             .modulaSheetStyle()
         }
+        .onDisappear {
+            feedPickerOpen = false
+            FeedChromeScrollState.shared.show()
+        }
+        .onChange(of: showsBoard) { _, _ in FeedChromeScrollState.shared.show() }
         .onReceive(NotificationCenter.default.publisher(for: .modulaHomeShowBoard)) { _ in
             showsBoard = true
         }
@@ -370,6 +387,7 @@ struct HomeView: View {
             // feed's offset if it was visited this session, else open at
             // the top. VoiceOver announces the new feed by title.
             showsBoard = false
+            FeedChromeScrollState.shared.show()
             app.home.saveScrollOffset(scrollPosition.point?.y ?? 0, for: old)
             scrollPosition.scrollTo(point: CGPoint(x: 0, y: app.home.scrollOffset(for: new) ?? 0))
             if UIAccessibility.isVoiceOverRunning {
@@ -430,46 +448,18 @@ struct HomeView: View {
     }
 
     /// The current feed name in the slim top bar, next to the logo,
-    /// once the tabs have scrolled away (Andrei, 2026-12-15 19:32).
-    /// A real 44 pt button opening a native Menu: UIKit guarantees
-    /// the picker scrolls inside itself, stays anchored and on
-    /// screen, and closes on outside tap or selection -- the clipped
-    /// custom popover defect cannot recur here. Real tabs only, the
-    /// current one checked, with Filters and Customise reachable on
-    /// social feeds. The Menu is in the toolbar, never inside a
-    /// shader or filtered layer.
+    /// once the tabs have scrolled away (Andrei, 2026-12-15 19:32),
+    /// and -- his 19:37 idea -- the header itself is the picker:
+    /// tapping the name liquid-expands the header in place
+    /// (`homeFeedPickerHeader`), the real feeds inside it, and
+    /// picking one melts it back. No native Menu, no sheet, no
+    /// floating dropdown, and nothing in a shader or filtered
+    /// layer: a plain SwiftUI button in the toolbar, a pure Path
+    /// background below it.
     private var homeFeedPicker: some View {
-        Menu {
-            ForEach(tabSegments) { segment in
-                Button {
-                    selectHomeSegment(segment)
-                } label: {
-                    if segment.id == (showsBoard ? boardTab.id : feedID) {
-                        Label(segment.title, systemImage: "checkmark")
-                    } else {
-                        Label(segment.title, systemImage: segment.symbol)
-                    }
-                }
-            }
-            if !isServerFeed, !showsBoard {
-                Section("Filters") {
-                    Picker("Feed filter", selection: Binding(get: { feedFilter }, set: { filter in
-                        withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) { feedFilter = filter }
-                        HapticEngine.shared.play(.selection)
-                    })) {
-                        ForEach(HomeFeedFilter.allCases) { filter in
-                            Label(filter.title, systemImage: filter.symbol).tag(filter)
-                        }
-                    }
-                    .pickerStyle(.inline)
-                }
-            }
-            Section {
-                Button("Customise Home", systemImage: "slider.horizontal.3") { editingHome = true }
-                Button("Add or pin feeds", systemImage: "plus") {
-                    PresentationCoordinator.present(.homeFeeds, in: app.navigation)
-                }
-            }
+        Button {
+            feedPickerOpen.toggle()
+            HapticEngine.shared.play(.selection)
         } label: {
             HStack(spacing: 3) {
                 Text(showsBoard ? boardTab.title : currentSegment.title)
@@ -478,6 +468,7 @@ struct HomeView: View {
                     .truncationMode(.tail)
                 Image(systemName: "chevron.down")
                     .font(.caption2.weight(.bold))
+                    .rotationEffect(.degrees(feedPickerOpen && !reduceMotion ? 180 : 0))
             }
             .foregroundStyle(palette.primary)
             .padding(.horizontal, 10)
@@ -487,9 +478,145 @@ struct HomeView: View {
             .frame(maxWidth: 150, minHeight: ModulaLayout.minimumTouch)
             .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: feedPickerOpen)
         .accessibilityLabel("Feed, \(showsBoard ? boardTab.title : currentSegment.title)")
+        .accessibilityValue(feedPickerOpen ? "Expanded" : "Collapsed")
         .accessibilityHint("Choose a feed")
         .accessibilityIdentifier("home.feed.picker")
+    }
+
+    private var feedPickerEffectsOff: Bool {
+        ModulaEffectsIntensity.stored(effectsIntensityRaw) == .off
+    }
+
+    /// The liquid header expanded in place, attached to the slim top
+    /// bar with no gap: the bar's own surface grows down, its bottom
+    /// edge drooping at the centre while it travels and settling to
+    /// a shallow melt (the #817 Path, adapted; original modula
+    /// adaptation of the melting-header idea, no copied art). The
+    /// background is the shared theme-matched progressive blur
+    /// settling into the live surface, so Standard, Dim and OLED
+    /// each get their own tone and Reduce Transparency or Effects
+    /// Off goes opaque at identical geometry. Rows scroll inside
+    /// the header itself when the list is long; the feed behind is
+    /// scroll-disabled and covered by the close catcher, so it can
+    /// neither scroll nor take a tap while the picker is open.
+    /// Reduce Motion and Effects Off drop the deformation and the
+    /// travel: the same header, simply present or not.
+    private var homeFeedPickerHeader: some View {
+        GeometryReader { proxy in
+            let rows = tabSegments.count + 2 + (isServerFeed ? 0 : HomeFeedFilter.allCases.count)
+            let estimated = CGFloat(rows) * 50 + 88
+            let cap = proxy.size.height * (dynamicTypeSize.isAccessibilitySize ? 0.82 : 0.66)
+            let target = min(estimated, cap, 560)
+            let deform = !reduceMotion && !feedPickerEffectsOff
+            let shape = LiquidHeaderExpansionShape(
+                bulge: deform ? (feedPickerOpen ? 10 : 24) : 0,
+                cornerRadius: 28)
+            VStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(tabSegments) { segment in
+                            feedPickerRow(title: segment.title, symbol: segment.symbol,
+                                          selected: segment.id == (showsBoard ? boardTab.id : feedID)) {
+                                feedPickerOpen = false
+                                selectHomeSegment(segment)
+                            }
+                        }
+                        if !isServerFeed, !showsBoard {
+                            feedPickerSection("Filters")
+                            ForEach(HomeFeedFilter.allCases) { filter in
+                                feedPickerRow(title: filter.title, symbol: filter.symbol,
+                                              selected: feedFilter == filter) {
+                                    withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) { feedFilter = filter }
+                                    HapticEngine.shared.play(.selection)
+                                    feedPickerOpen = false
+                                }
+                            }
+                        }
+                        feedPickerSection("Home")
+                        feedPickerRow(title: "Customise Home", symbol: "slider.horizontal.3", selected: false) {
+                            feedPickerOpen = false
+                            editingHome = true
+                        }
+                        feedPickerRow(title: "Add or pin feeds", symbol: "plus", selected: false) {
+                            feedPickerOpen = false
+                            PresentationCoordinator.present(.homeFeeds, in: app.navigation)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                    .padding(.bottom, 22)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: feedPickerOpen ? target : 0)
+                .frame(maxWidth: .infinity)
+                .background {
+                    ZStack {
+                        ModulaEdgeBlur(edge: .top, base: .surface, extendsIntoSafeArea: false,
+                                       solid: 0.92,
+                                       reduceTransparency: feedPickerEffectsOff ? true : nil)
+                            .clipShape(shape)
+                        shape.stroke(palette.separator, lineWidth: 1)
+                    }
+                }
+                .opacity(feedPickerOpen ? 1 : 0)
+                .accessibilityHidden(!feedPickerOpen)
+                Color.black.opacity(feedPickerOpen ? 0.16 : 0)
+                    .contentShape(Rectangle())
+                    .onTapGesture { feedPickerOpen = false }
+                    .accessibilityLabel("Close feed picker")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { feedPickerOpen = false }
+                    .accessibilityHidden(!feedPickerOpen)
+            }
+            .animation(reduceMotion || feedPickerEffectsOff ? nil : .spring(duration: 0.42, bounce: 0.14),
+                       value: feedPickerOpen)
+        }
+        .allowsHitTesting(feedPickerOpen)
+    }
+
+    private func feedPickerSection(_ title: String) -> some View {
+        Text(title)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(palette.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 4)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func feedPickerRow(title: String, symbol: String, selected: Bool,
+                               action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.body.weight(.semibold))
+                    .frame(width: 28)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .font(.body.weight(selected ? .semibold : .regular))
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.body.weight(.bold))
+                        .foregroundStyle(palette.accent)
+                        .accessibilityHidden(true)
+                }
+            }
+            .foregroundStyle(palette.primary)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .background(selected ? palette.elevated : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     /// The scrollable page (sections in Edit Home order, Edit Home button,
