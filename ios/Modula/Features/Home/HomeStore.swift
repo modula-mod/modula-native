@@ -39,6 +39,22 @@ final class HomeStore {
     /// dropped instead of overwriting the refreshed list (pull-to-refresh while the
     /// next page is still loading used to resurrect the stale feed).
     private var generations: [HomeMode: Int] = [:]
+    /// Bumped when a refresh settles -- success, failure, or cached
+    /// fallback alike -- never when one starts. The view keys its
+    /// starved-paging task on this (review 6342239816): a failed
+    /// refresh with content bumps the generation, so the starved
+    /// budget key changes and the manual "Load more" disappears, yet
+    /// lastRefresh (success only) does not move, so keying on that
+    /// left the feed stalled with no automatic paging and no manual
+    /// action. The generation alone cannot be the key either: it
+    /// changes at refresh start, so the loop would run while
+    /// refreshing, fail the loaded guard, and exit before the
+    /// failure lands. Observed, so the task identity changes.
+    private(set) var refreshCompletionEpochs: [HomeMode: Int] = [:]
+
+    func refreshCompletionEpoch(for mode: HomeMode) -> Int {
+        refreshCompletionEpochs[mode, default: 0]
+    }
     /// Automatic starved-paging attempts spent, keyed by mode +
     /// generation + the view's filter key. Kept in the store, not the
     /// view, so a view rebuild cannot reset the bound into a retry loop.
@@ -184,6 +200,15 @@ final class HomeStore {
         }
         generations[mode, default: 0] += 1
         let generation = generations[mode, default: 0]
+        // Every exit settles, with the state already published above
+        // the return: a success, a failure that keeps the content, a
+        // cached fallback, a failure with nothing. A superseded
+        // refresh bumps it too, harmlessly: the refresh that took
+        // the list has already published loading or refreshing, so
+        // that rerun spends no budget, and the winning refresh bumps
+        // the epoch again when it lands -- the last word always gets
+        // a re-evaluation.
+        defer { refreshCompletionEpochs[mode, default: 0] += 1 }
         var state = self.state(for: mode)
         if !feedPaintSignposted {
             feedPaintSignposted = true
@@ -426,7 +451,11 @@ final class HomeStore {
                     starvedPagingAttempts[key] = Self.maxAutomaticStarvedPages
                     return
                 case .stale:
-                    // A refresh took the list; its new task owns paging.
+                    // A refresh took the list. Whether this page lands
+                    // before or after that refresh settles, the
+                    // refresh-completion epoch gives the view a new
+                    // task that owns paging -- a failed refresh too
+                    // (review 6342239816).
                     return
                 }
             }

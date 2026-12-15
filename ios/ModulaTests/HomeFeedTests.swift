@@ -574,6 +574,7 @@ private actor FakeHomeRepository: HomeRepository {
     private var outcomes: [Outcome]
     private(set) var pageCalls = 0
     private var blocked = false
+    private var refreshFails = false
     private var gate: CheckedContinuation<Void, Never>?
 
     init(first: HomePage, outcomes: [Outcome]) {
@@ -582,6 +583,7 @@ private actor FakeHomeRepository: HomeRepository {
     }
 
     func setFirst(_ page: HomePage) { first = page }
+    func failRefreshes() { refreshFails = true }
     func blockPages() { blocked = true }
     func releasePages() {
         blocked = false
@@ -589,7 +591,10 @@ private actor FakeHomeRepository: HomeRepository {
         gate = nil
     }
 
-    func refresh(mode: HomeMode) async throws -> HomePage { first }
+    func refresh(mode: HomeMode) async throws -> HomePage {
+        if refreshFails { throw APIError.invalidResponse }
+        return first
+    }
 
     func page(mode: HomeMode, cursor: String?) async throws -> HomePage {
         pageCalls += 1
@@ -877,6 +882,62 @@ final class HomeStarvedPagingTests: XCTestCase {
         XCTAssertEqual(store.state(for: .forYou).items.map(\.id), ids("fresh", 0..<5))
         // The new generation has its own budget.
         XCTAssertFalse(store.starvedPagingExhausted(.forYou, filterKey: "f"))
+    }
+
+    /// Review 6342239816: a failed pull-to-refresh of a starved feed
+    /// with content. The refresh bumps the generation before the
+    /// request, so the exhausted budget's key changes and the manual
+    /// "Load more" disappears, while lastRefresh (success only) does
+    /// not move -- the old task id never reran the loop, the row
+    /// trigger is off below the threshold, and the feed stalled with
+    /// no escape. The refresh-completion epoch must move on the
+    /// failure, which is what reruns the view's task, and that
+    /// re-evaluation must page within the new generation's bound and
+    /// then hand the manual action back.
+    func testFailedRefreshOfExhaustedStarvedFeedReEvaluatesWithinBound() async {
+        let repository = FakeHomeRepository(
+            first: page(ids("p", 0..<30), cursor: "c1"),
+            outcomes: (1...7).map { .page(page(ids("p", $0 * 30..<($0 + 1) * 30), cursor: "c\($0 + 1)")) }
+        )
+        let store = await store(repository)
+        await store.loadMoreIfStarved(.forYou, filterKey: "f", visibleCount: visible(store))
+        var calls = await repository.pageCalls
+        XCTAssertEqual(calls, HomeStore.maxAutomaticStarvedPages)
+        XCTAssertTrue(store.starvedPagingExhausted(.forYou, filterKey: "f"),
+                      "the manual Load more is showing")
+        let epochBefore = store.refreshCompletionEpoch(for: .forYou)
+        let lastRefreshBefore = store.state(for: .forYou).lastRefresh
+        XCTAssertNotNil(lastRefreshBefore)
+
+        await repository.failRefreshes()
+        await store.refresh(.forYou, signedIn: true)
+
+        // The failure kept the content and cursor, cleared the page
+        // error the Retry needs, and moved the budget to a new
+        // generation, so the manual action is gone -- and lastRefresh
+        // never moved, which is why it could not be the task key.
+        let state = store.state(for: .forYou)
+        XCTAssertEqual(state.loadState, .loaded)
+        XCTAssertEqual(state.items.count, 120)
+        XCTAssertEqual(state.nextCursor, "c4")
+        XCTAssertNil(state.loadMoreError)
+        XCTAssertEqual(state.lastRefresh, lastRefreshBefore)
+        XCTAssertFalse(store.starvedPagingExhausted(.forYou, filterKey: "f"))
+        XCTAssertEqual(store.refreshCompletionEpoch(for: .forYou), epochBefore + 1,
+                       "a settled refresh bumps the epoch whether it succeeded or failed")
+
+        // The rerun that epoch change triggers in the view: exactly
+        // the new generation's bound, no more, then exhausted again
+        // so the manual action returns -- and that tap still fetches.
+        await store.loadMoreIfStarved(.forYou, filterKey: "f", visibleCount: visible(store))
+        calls = await repository.pageCalls
+        XCTAssertEqual(calls, 2 * HomeStore.maxAutomaticStarvedPages)
+        XCTAssertTrue(store.starvedPagingExhausted(.forYou, filterKey: "f"))
+        XCTAssertEqual(store.state(for: .forYou).nextCursor, "c7")
+        await store.loadMore(.forYou)
+        calls = await repository.pageCalls
+        XCTAssertEqual(calls, 2 * HomeStore.maxAutomaticStarvedPages + 1,
+                       "the person's own Load more fetches one page")
     }
 
     func testTriggerDistanceIsEarlierThanTheOldThree() {

@@ -75,14 +75,21 @@ struct HomeView: View {
     /// Identity for the starved-paging task. Deliberately free of the
     /// cursor and the items: an id that changed when a page landed
     /// would cancel the very task fetching the next one. It changes
-    /// when the feed, the filter state, first load, or a successful
-    /// refresh changes -- each a moment the visible rows may starve.
-    /// A row or manual page already in flight needs no id change: the
-    /// store loop waits for that page and recounts when it ends.
+    /// when the feed, the filter state, or first load changes, and
+    /// when a refresh settles -- each a moment the visible rows may
+    /// starve. The refresh term is the store's completion epoch, not
+    /// lastRefresh (review 6342239816): a failed refresh with
+    /// content moves the starved budget to a new generation, hiding
+    /// the manual action, while lastRefresh stays put, so the old id
+    /// never reran the loop and the feed stalled. The epoch bumps on
+    /// success and failure alike, and only once the settled state is
+    /// published, so the rerun sees a loaded feed. A row or manual
+    /// page already in flight needs no id change: the store loop
+    /// waits for that page and recounts when it ends.
     private var starvedPagingTaskID: String {
         let state = app.home.state(for: mode)
         let ready = state.loadState != .idle && state.loadState != .loading
-        return "\(feedID)|\(starvedFilterKey)|\(ready)|\(state.lastRefresh?.timeIntervalSince1970 ?? 0)"
+        return "\(feedID)|\(starvedFilterKey)|\(ready)|\(app.home.refreshCompletionEpoch(for: mode))"
     }
 
     /// The manual page after automatic starved paging stops: one page
