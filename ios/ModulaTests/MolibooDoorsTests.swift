@@ -323,6 +323,150 @@ final class MolibooDoorsTests: XCTestCase {
         XCTAssertEqual(prompted("Porto CMake"), ["The Porto build uses CMake presets"])
     }
 
+    // MARK: Settings failures -- binding first, exact rows or none
+
+    func testSettingsStaleBindingReadsNoCacheAndRetainsNothing() {
+        let displayed: [MolibooDoorDomain: MolibooDoorState] =
+            [.goals: .open, .care: .askFirst, .personalMemory: .never]
+        // Generic errors are the point: the client epoch-checks
+        // success, not these, so each can land after a switch
+        // without ever becoming accountChanged. Route-not-found and
+        // cancellation go through the same catch and the same check.
+        let errors: [Error] = [
+            URLError(.notConnectedToInternet), URLError(.timedOut),
+            APIError.rejected(500, "SERVER_UNAVAILABLE"),
+            APIError.rejected(401, "UNAUTHENTICATED"),
+            APIError.invalidResponse, APIError.routeNotFound,
+            CancellationError(),
+        ]
+        for error in errors {
+            var cacheReads = 0
+            let outcome = MolibooDoorsSettingsFailurePolicy.outcome(
+                error: error, bindingIsCurrent: false, displayed: displayed,
+                cached: { cacheReads += 1; return displayed })
+            XCTAssertEqual(outcome, .accountChanged, "\(error)")
+            XCTAssertEqual(cacheReads, 0, "stale binding read the cache: \(error)")
+        }
+    }
+
+    func testSettingsRetainsRowsOnlyOnExactCompleteCacheEquality() {
+        let displayed: [MolibooDoorDomain: MolibooDoorState] =
+            [.goals: .open, .care: .askFirst, .personalMemory: .never]
+        func outcome(
+            _ error: Error = URLError(.notConnectedToInternet),
+            displayed: [MolibooDoorDomain: MolibooDoorState]? = nil,
+            cached: [MolibooDoorDomain: MolibooDoorState]
+        ) -> MolibooDoorsSettingsFailureOutcome {
+            MolibooDoorsSettingsFailurePolicy.outcome(
+                error: error, bindingIsCurrent: true,
+                displayed: displayed, cached: { cached })
+        }
+        // Exact equality, complete for complete: the one retain.
+        XCTAssertEqual(outcome(displayed: displayed, cached: displayed),
+                       .retainDisplayedRows)
+        XCTAssertEqual(
+            outcome(APIError.rejected(500, "SERVER_UNAVAILABLE"),
+                    displayed: displayed, cached: displayed),
+            .retainDisplayedRows)
+        // A complete cache another refresh changed proves nothing
+        // about these rows, however complete it is.
+        var changed = displayed
+        changed[.care] = .never
+        XCTAssertEqual(outcome(displayed: displayed, cached: changed),
+                       .failed(hasFreshConfirmedDoors: true))
+        // Partial, empty, and incomplete-displayed all fail plainly.
+        XCTAssertEqual(
+            outcome(displayed: displayed,
+                    cached: [.goals: .open, .care: .askFirst]),
+            .failed(hasFreshConfirmedDoors: true))
+        XCTAssertEqual(outcome(displayed: displayed, cached: [:]),
+                       .failed(hasFreshConfirmedDoors: false))
+        XCTAssertEqual(
+            outcome(displayed: [.goals: .open], cached: [.goals: .open]),
+            .failed(hasFreshConfirmedDoors: true))
+        // A load has no rows, so a fresh cache is copy, never rows.
+        XCTAssertEqual(outcome(cached: displayed),
+                       .failed(hasFreshConfirmedDoors: true))
+        // Cancellation: a load just stops; a save proves its rows
+        // like any other failure before keeping them.
+        XCTAssertEqual(outcome(CancellationError(), cached: displayed), .cancelled)
+        XCTAssertEqual(
+            outcome(CancellationError(), displayed: displayed, cached: displayed),
+            .retainDisplayedRows)
+        XCTAssertEqual(
+            outcome(CancellationError(), displayed: displayed, cached: changed),
+            .failed(hasFreshConfirmedDoors: true))
+        // Route-not-found under a current binding is unavailable,
+        // and an account-changed error never retains.
+        XCTAssertEqual(
+            outcome(APIError.routeNotFound, displayed: displayed, cached: displayed),
+            .unavailable)
+        XCTAssertEqual(
+            outcome(APIError.accountChanged, displayed: displayed, cached: displayed),
+            .accountChanged)
+    }
+
+    func testLongCommonWordsAreNeverASubjectEnglishOrRomanian() {
+        // Every word here is long enough to pass a bare length rule
+        // alone (or as the single thing asked), in either language.
+        // A memory merely containing one -- pinned included -- is
+        // not a memory the person raised.
+        let common = [
+            "because", "before", "between", "through", "against",
+            "during", "people", "little", "although", "however",
+            "therefore", "meanwhile", "otherwise", "whenever",
+            "whatever", "someone", "everyone", "another", "different",
+            "important", "probably", "together", "morning", "evening",
+            "afternoon", "weekend", "wednesday", "september",
+            "something", "everything", "sometimes", "usually",
+            "without", "within", "around", "behind", "outside",
+            "instead", "already", "actually", "several", "certain",
+            "deoarece", "fiindcă", "înainte", "între", "împotriva",
+            "timpul", "oameni", "puțin", "totuși", "întotdeauna",
+            "fiecare", "dumneavoastră", "dimineața", "săptămână",
+            "miercuri", "septembrie", "altceva", "cineva", "nimeni",
+            "oricând", "oriunde", "împreună", "niciodată", "probabil",
+            "lucruri", "persoane", "trebuie", "început", "terminat",
+            "thinking", "remembered", "conversation", "somehow",
+            "amintesc", "întrebare", "conversație",
+        ]
+        let retriever = NodusMemoryRetriever()
+        for word in common {
+            var snapshot = NodusMemorySnapshot()
+            snapshot.items = [item("Porto \(word) CMake", pinned: true)]
+            for query in ["\(word)?", "\(word) rained", "\(word) \(word) rained"] {
+                XCTAssertTrue(
+                    retriever.retrieve(
+                        query: query, snapshot: snapshot, conversationID: nil,
+                        door: .promptedOnly).isEmpty,
+                    "common word surfaced a memory: \(query)")
+            }
+        }
+        // Two long common words together are still no subject, and
+        // the review's own case stays closed.
+        var snapshot = NodusMemorySnapshot()
+        snapshot.items = [
+            item("Stayed home because people were visiting", pinned: true),
+            item("Am rămas acasă deoarece oamenii veneau"),
+        ]
+        for query in ["because it rained", "because people", "people during",
+                      "deoarece a plouat", "deoarece oamenii"] {
+            XCTAssertTrue(
+                retriever.retrieve(
+                    query: query, snapshot: snapshot, conversationID: nil,
+                    door: .promptedOnly).isEmpty,
+                "common words surfaced a memory: \(query)")
+        }
+        // A real subject in either language still opens ask-first,
+        // common words around it notwithstanding.
+        snapshot.items = [item("Bunica locuiește la Brașov de întotdeauna")]
+        XCTAssertEqual(
+            retriever.retrieve(
+                query: "ceva despre Brașov?", snapshot: snapshot,
+                conversationID: nil, door: .promptedOnly).map(\.item.text),
+            ["Bunica locuiește la Brașov de întotdeauna"])
+    }
+
     func testStoreGatesPersonalMemoryButNotASpecialistCasebook() async throws {
         let files = PrivateFileStore(domain: .nodusMemory)
         let filename = "doors-tests-\(UUID().uuidString).json"

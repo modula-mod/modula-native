@@ -268,6 +268,62 @@ enum MolibooDoorsFailureCopy {
     }
 }
 
+/// What a Settings failure may do to the rows on screen.
+///
+/// The API layer re-checks its binding before every cache mutation,
+/// but a generic error -- connectivity, an ordinary rejection -- can
+/// still land after an account switch without ever becoming
+/// `accountChanged`: the client epoch-checks success and its own
+/// auth paths, not every send error. So Settings captures its binding
+/// before load and save, passes it as `expectedBinding`, and
+/// re-checks it in the catch before anything else. A stale binding
+/// reads no cache at all (`cached` is not even called) and shows no
+/// rows: the cache by then is the next account's, and the rows were
+/// the departing one's.
+///
+/// A complete cache is not proof of the displayed rows either --
+/// another refresh may have confirmed different states meanwhile.
+/// Rows are retained only when the fresh cache equals them exactly,
+/// complete list for complete list; anything else is a plain failure
+/// whose copy follows whether a fresh confirmation is in force.
+enum MolibooDoorsSettingsFailureOutcome: Equatable, Sendable {
+    case accountChanged
+    case cancelled
+    case unavailable
+    case retainDisplayedRows
+    case failed(hasFreshConfirmedDoors: Bool)
+}
+
+enum MolibooDoorsSettingsFailurePolicy {
+    static func outcome(
+        error: Error,
+        bindingIsCurrent: Bool,
+        displayed: [MolibooDoorDomain: MolibooDoorState]?,
+        cached: () -> [MolibooDoorDomain: MolibooDoorState]
+    ) -> MolibooDoorsSettingsFailureOutcome {
+        // Before the error is even classified, and before the cache
+        // is read: a late error under a departed account decides
+        // nothing about this account's screen.
+        guard bindingIsCurrent else { return .accountChanged }
+        if let api = error as? APIError, case .routeNotFound = api {
+            return .unavailable
+        }
+        let failure = MolibooDoorsFailure.classify(error)
+        if failure == .accountChanged { return .accountChanged }
+        // A cancelled load has no rows to protect and its view is
+        // usually gone; a cancelled save must prove its rows like
+        // any other failure before keeping them.
+        if failure == .cancelled, displayed == nil { return .cancelled }
+        let fresh = cached()
+        if let displayed,
+           displayed.count == MolibooDoorDomain.allCases.count,
+           fresh == displayed {
+            return .retainDisplayedRows
+        }
+        return .failed(hasFreshConfirmedDoors: !fresh.isEmpty)
+    }
+}
+
 // MARK: - Wire validation
 
 /// One evaluated answer: access for every requested domain (denied
@@ -603,23 +659,24 @@ struct MolibooDoorsSettingsSection: View {
     private func load() async {
         phase = .loading
         saveFailed = false
+        // One account for the whole flow: captured before the
+        // request, passed to the API, re-checked on success and in
+        // the catch. No binding, no doors -- and no cache read on
+        // behalf of an account that is not signed in.
+        guard let binding = await app.client.currentAccountBinding() else {
+            phase = .failed(MolibooDoorsFailureCopy.accountChanged)
+            return
+        }
         do {
-            phase = .loaded(try await MolibooDoorsAPI(client: app.client).doors())
-        } catch APIError.routeNotFound {
-            phase = .unavailable
-        } catch {
-            // The copy follows the cache, never the other way round:
-            // a fresh cached confirmation still governs retrieval,
-            // so a failed load may not claim the doors stay closed.
-            switch MolibooDoorsFailure.classify(error) {
-            case .cancelled:
-                return
-            case .accountChanged:
+            let states = try await MolibooDoorsAPI(client: app.client)
+                .doors(expectedBinding: binding)
+            guard await app.client.isCurrent(binding) else {
                 phase = .failed(MolibooDoorsFailureCopy.accountChanged)
-            case .connectivity, .authentication, .other:
-                phase = .failed(MolibooDoorsFailureCopy.failure(
-                    hasFreshConfirmedDoors: !MolibooDoorsCache.states().isEmpty))
+                return
             }
+            phase = .loaded(states)
+        } catch {
+            await applyFailure(error, binding: binding, displayed: nil)
         }
     }
 
@@ -627,30 +684,56 @@ struct MolibooDoorsSettingsSection: View {
         saving = domain
         saveFailed = false
         defer { saving = nil }
+        guard let binding = await app.client.currentAccountBinding() else {
+            // These rows belonged to an account that is gone.
+            phase = .failed(MolibooDoorsFailureCopy.accountChanged)
+            return
+        }
+        guard case .loaded(let displayed) = phase else { return }
         do {
-            // The rows become exactly what the server answered with.
-            phase = .loaded(try await MolibooDoorsAPI(client: app.client).set(domain, to: state))
-        } catch APIError.routeNotFound {
-            phase = .unavailable
-        } catch {
-            switch MolibooDoorsFailure.classify(error) {
-            case .cancelled:
-                break
-            case .accountChanged:
-                // These rows were the departing account's; they go.
+            // The rows become exactly what the server answered with,
+            // and only while the account that asked is still here.
+            let states = try await MolibooDoorsAPI(client: app.client)
+                .set(domain, to: state, expectedBinding: binding)
+            guard await app.client.isCurrent(binding) else {
                 phase = .failed(MolibooDoorsFailureCopy.accountChanged)
-            case .connectivity, .authentication, .other:
-                // The old rows may stay only while a complete fresh
-                // confirmation still backs them. An untrusted answer
-                // cleared the cache, and an expired one governs
-                // nothing -- showing either would be a lie.
-                if MolibooDoorsCache.states().count == MolibooDoorDomain.allCases.count {
-                    saveFailed = true
-                } else {
-                    phase = .failed(MolibooDoorsFailureCopy.failure(
-                        hasFreshConfirmedDoors: !MolibooDoorsCache.states().isEmpty))
-                }
+                return
             }
+            phase = .loaded(states)
+        } catch {
+            await applyFailure(error, binding: binding, displayed: displayed)
+        }
+    }
+
+    /// The one catch path, route-not-found included: the binding is
+    /// re-checked first, the cache is read only under a current
+    /// binding, and displayed rows survive only on exact equality
+    /// with the fresh complete cache (`MolibooDoorsSettingsFailurePolicy`).
+    private func applyFailure(
+        _ error: Error,
+        binding: GreenfieldClient.AccountBinding,
+        displayed: [MolibooDoorDomain: MolibooDoorState]?
+    ) async {
+        let outcome = MolibooDoorsSettingsFailurePolicy.outcome(
+            error: error,
+            bindingIsCurrent: await app.client.isCurrent(binding),
+            displayed: displayed,
+            cached: { MolibooDoorsCache.states() })
+        switch outcome {
+        case .accountChanged:
+            phase = .failed(MolibooDoorsFailureCopy.accountChanged)
+        case .cancelled:
+            break
+        case .unavailable:
+            phase = .unavailable
+        case .retainDisplayedRows:
+            if let displayed {
+                phase = .loaded(displayed)
+                saveFailed = true
+            }
+        case .failed(let hasFreshConfirmedDoors):
+            phase = .failed(MolibooDoorsFailureCopy.failure(
+                hasFreshConfirmedDoors: hasFreshConfirmedDoors))
         }
     }
 }
