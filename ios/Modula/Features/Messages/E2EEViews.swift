@@ -271,7 +271,7 @@ struct E2EEEncryptionInfoView: View {
                 }
             }
 
-            if SafetyNumberGate.canShowHere(encryptionOn: encryptionEnabled) {
+            if SafetyNumberGate.canShowHere(encryptionOn: effectiveEnabled) {
             Section("Safety number") {
                 if let qr = Self.qrImage(from: safetyDigits) {
                     HStack {
@@ -377,7 +377,7 @@ struct E2EEEncryptionInfoView: View {
         try? await service.enrol()
         let state = try? await service.ensureSession(conversationID: conversationID, remoteActorID: remoteActorID)
         if let state { trustState = state }
-        if SafetyNumberGate.canShowHere(encryptionOn: encryptionEnabled),
+        if SafetyNumberGate.canShowHere(encryptionOn: effectiveEnabled),
            let record = E2EETrustStore.record(for: remoteActorID) {
             let mine = E2EEKeyStore.loadOrGenerate()
             safetyDigits = E2EESafetyNumber.digits(localIdentity: mine.agreementPublicKey, remoteIdentity: record.identityKey)

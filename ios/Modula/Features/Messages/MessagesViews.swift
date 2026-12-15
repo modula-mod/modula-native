@@ -2704,115 +2704,7 @@ struct ConversationView: View {
         default:
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        olderHeader(items: items, proxy: proxy)
-                        let replyCounts = MessageReplyGrouping.counts(in: items)
-                        let lastOwnID = items.last(where: \.isOwn)?.id
-                        let calls = callSlots
-                        // Speed: one Set for search highlighting instead of a linear scan per bubble.
-                        let matchIDs: Set<MessageID> = searching ? Set(searchMatches.map(\.id)) : []
-                        // Speed: grouping + separators come from a memoised one-pass layout (see MessageThreadLayout).
-                        ForEach(MessageThreadLayout.cached(items, for: conversationID).rows) { row in
-                            let index = row.index
-                            let message = row.message
-                            let position = row.position
-                            ForEach(calls.before[message.id] ?? []) { record in callRow(record) }
-                            if let label = row.separator {
-                                MessageTimeSeparator(label: label)
-                                    .padding(.top, index == 0 ? 0 : 12)
-                                    .padding(.bottom, 8)
-                            }
-                            if message.id == firstUnreadID {
-                                MessageUnreadSeparator()
-                                    .padding(.top, 14)
-                                    .padding(.bottom, 6)
-                            }
-                            let replyCount = replyCounts[message.id] ?? 0
-                            let isSelected = selectedMessageIDs.contains(message.id)
-                            // Speed: a bubble whose inputs didn't change skips its body when the thread
-                            // re-renders (typing dots, a new message, a draft save). Closures read live state.
-                            ModulaEquatableRow(key: BubbleRowKey(message: message, position: position, showsStatus: message.id == lastOwnID,
-                                                                 selecting: selectingMessages, isSelected: isSelected, replyCount: replyCount)) {
-                            MessageBubble(
-                                message: message,
-                                position: position,
-                                showsStatus: message.id == lastOwnID,
-                                selecting: selectingMessages,
-                                isSelected: isSelected,
-                                onToggleSelect: {
-                                    if selectedMessageIDs.contains(message.id) { selectedMessageIDs.remove(message.id) }
-                                    else { selectedMessageIDs.insert(message.id) }
-                                },
-                                replyCount: replyCount,
-                                onOpenReplies: { replyStackFor = message.id },
-                                onFocus: { request in
-                                    presentFocus(request)
-                                }
-                            ) { action in
-                                handle(action, message: message)
-                            }
-                            }
-                            .equatable()
-                            // Links in this bubble: the browser shows who shared it.
-                            .modifier(ModulaChatLinkSenderModifier(sender: message.isOwn ? "you" : message.sender.displayName))
-                            .environment(\.modulaChatLinkContext, ModulaChatLinkContext(
-                                senderName: message.isOwn ? "you" : message.sender.displayName,
-                                chatTitle: conversation?.title
-                            ))
-                            // The held bubble is lifted into the overlay; leave its slot empty meanwhile.
-                            .opacity(focusRequest?.id == message.id ? 0 : 1)
-                            .background {
-                                if searching, matchIDs.contains(message.id) {
-                                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                        .fill(Color.primary.opacity(MessageSearchHighlight.rowFillOpacity(isCurrent: message.id == currentSearchID)))
-                                        .padding(-4)
-                                        .allowsHitTesting(false)
-                                }
-                            }
-                            // Roadmap #09: the original of a tapped reply quote glows briefly.
-                            .background {
-                                if highlightedID == message.id {
-                                    RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                        .fill(Color.primary.opacity(0.18))
-                                        .padding(-6)
-                                        .transition(.opacity)
-                                }
-                            }
-                            // …and gives a small nudge so the eye lands on it (still under Reduce Motion).
-                            .scaleEffect(highlightedID == message.id && !reduceMotion ? 1.03 : 1,
-                                         anchor: message.isOwn ? .trailing : .leading)
-                            // Tight spacing inside a run of messages, roomier between senders.
-                            .padding(.top, index == 0 ? 0 : (position.startsGroup ? 8 : 2))
-                            .id(message.id)
-                            .accessibilityRotorEntry(id: message.id, in: rotorNamespace)
-                            // New bubbles pop up from their side with a spring; plain fade under Reduce Motion.
-                            .transition(reduceMotion
-                                ? .opacity
-                                : .asymmetric(
-                                    insertion: .scale(scale: 0.82, anchor: message.isOwn ? .bottomTrailing : .bottomLeading)
-                                        .combined(with: .offset(y: 14))
-                                        .combined(with: .opacity),
-                                    removal: .opacity.combined(with: .scale(scale: 0.9))))
-                        }
-                        ForEach(calls.trailing) { record in callRow(record) }
-                        ForEach(app.messaging.systemNotes[conversationID] ?? []) { note in
-                            MessagingSystemNoteRow(note: note)
-                                .padding(.top, 10)
-                                .id(note.id)
-                        }
-                        if let people = app.messaging.typingPeople[conversationID], !people.isEmpty {
-                            MessagesTypingBubble(people: people)
-                                .padding(.top, 10)
-                                .id("messages.typing")
-                                .transition(.opacity)
-                        }
-                    }
-                    // 16 pt side margins (bubbles keep their own max width, so nothing clips).
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    // Send/receive spring: only when the newest message changes (older pages don't animate).
-                    .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.78), value: items.last?.id)
-                    .scrollTargetLayout()
+                    threadRows(items: items, proxy: proxy)
                 }
                 // Only pin to the newest message while the reader is already there.
                 // Leaving this on while scrolling history yanks the thread when content size changes.
@@ -2995,6 +2887,120 @@ struct ConversationView: View {
     /// Roadmap #21: a one-time, dismissible card that names the hidden chat gestures and their
     /// visible alternative (touch and hold / VoiceOver actions), with a link to Gesture settings.
     @ViewBuilder
+    // Extracted: the full thread expression exceeds the compiler
+    // type-check budget (exact-head compile, #801).
+    private func threadRows(items: [Message], proxy: ScrollViewProxy) -> some View {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        olderHeader(items: items, proxy: proxy)
+                        let replyCounts = MessageReplyGrouping.counts(in: items)
+                        let lastOwnID = items.last(where: \.isOwn)?.id
+                        let calls = callSlots
+                        // Speed: one Set for search highlighting instead of a linear scan per bubble.
+                        let matchIDs: Set<MessageID> = searching ? Set(searchMatches.map(\.id)) : []
+                        // Speed: grouping + separators come from a memoised one-pass layout (see MessageThreadLayout).
+                        ForEach(MessageThreadLayout.cached(items, for: conversationID).rows) { row in
+                            let index = row.index
+                            let message = row.message
+                            let position = row.position
+                            ForEach(calls.before[message.id] ?? []) { record in callRow(record) }
+                            if let label = row.separator {
+                                MessageTimeSeparator(label: label)
+                                    .padding(.top, index == 0 ? 0 : 12)
+                                    .padding(.bottom, 8)
+                            }
+                            if message.id == firstUnreadID {
+                                MessageUnreadSeparator()
+                                    .padding(.top, 14)
+                                    .padding(.bottom, 6)
+                            }
+                            let replyCount = replyCounts[message.id] ?? 0
+                            let isSelected = selectedMessageIDs.contains(message.id)
+                            // Speed: a bubble whose inputs didn't change skips its body when the thread
+                            // re-renders (typing dots, a new message, a draft save). Closures read live state.
+                            ModulaEquatableRow(key: BubbleRowKey(message: message, position: position, showsStatus: message.id == lastOwnID,
+                                                                 selecting: selectingMessages, isSelected: isSelected, replyCount: replyCount)) {
+                            MessageBubble(
+                                message: message,
+                                position: position,
+                                showsStatus: message.id == lastOwnID,
+                                selecting: selectingMessages,
+                                isSelected: isSelected,
+                                onToggleSelect: {
+                                    if selectedMessageIDs.contains(message.id) { selectedMessageIDs.remove(message.id) }
+                                    else { selectedMessageIDs.insert(message.id) }
+                                },
+                                replyCount: replyCount,
+                                onOpenReplies: { replyStackFor = message.id },
+                                onFocus: { request in
+                                    presentFocus(request)
+                                }
+                            ) { action in
+                                handle(action, message: message)
+                            }
+                            }
+                            .equatable()
+                            // Links in this bubble: the browser shows who shared it.
+                            .modifier(ModulaChatLinkSenderModifier(sender: message.isOwn ? "you" : message.sender.displayName))
+                            .environment(\.modulaChatLinkContext, ModulaChatLinkContext(
+                                senderName: message.isOwn ? "you" : message.sender.displayName,
+                                chatTitle: conversation?.title
+                            ))
+                            // The held bubble is lifted into the overlay; leave its slot empty meanwhile.
+                            .opacity(focusRequest?.id == message.id ? 0 : 1)
+                            .background {
+                                if searching, matchIDs.contains(message.id) {
+                                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                        .fill(Color.primary.opacity(MessageSearchHighlight.rowFillOpacity(isCurrent: message.id == currentSearchID)))
+                                        .padding(-4)
+                                        .allowsHitTesting(false)
+                                }
+                            }
+                            // Roadmap #09: the original of a tapped reply quote glows briefly.
+                            .background {
+                                if highlightedID == message.id {
+                                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                        .fill(Color.primary.opacity(0.18))
+                                        .padding(-6)
+                                        .transition(.opacity)
+                                }
+                            }
+                            // …and gives a small nudge so the eye lands on it (still under Reduce Motion).
+                            .scaleEffect(highlightedID == message.id && !reduceMotion ? 1.03 : 1,
+                                         anchor: message.isOwn ? .trailing : .leading)
+                            // Tight spacing inside a run of messages, roomier between senders.
+                            .padding(.top, index == 0 ? 0 : (position.startsGroup ? 8 : 2))
+                            .id(message.id)
+                            .accessibilityRotorEntry(id: message.id, in: rotorNamespace)
+                            // New bubbles pop up from their side with a spring; plain fade under Reduce Motion.
+                            .transition(reduceMotion
+                                ? .opacity
+                                : .asymmetric(
+                                    insertion: .scale(scale: 0.82, anchor: message.isOwn ? .bottomTrailing : .bottomLeading)
+                                        .combined(with: .offset(y: 14))
+                                        .combined(with: .opacity),
+                                    removal: .opacity.combined(with: .scale(scale: 0.9))))
+                        }
+                        ForEach(calls.trailing) { record in callRow(record) }
+                        ForEach(app.messaging.systemNotes[conversationID] ?? []) { note in
+                            MessagingSystemNoteRow(note: note)
+                                .padding(.top, 10)
+                                .id(note.id)
+                        }
+                        if let people = app.messaging.typingPeople[conversationID], !people.isEmpty {
+                            MessagesTypingBubble(people: people)
+                                .padding(.top, 10)
+                                .id("messages.typing")
+                                .transition(.opacity)
+                        }
+                    }
+                    // 16 pt side margins (bubbles keep their own max width, so nothing clips).
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    // Send/receive spring: only when the newest message changes (older pages don't animate).
+                    .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.78), value: items.last?.id)
+                    .scrollTargetLayout()
+    }
+
     private var gestureTip: some View {
         if !gestureTipDismissed, !app.messaging.messages(for: conversationID).isEmpty {
             HStack(alignment: .top, spacing: 10) {

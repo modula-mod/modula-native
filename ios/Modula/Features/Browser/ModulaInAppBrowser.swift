@@ -2884,27 +2884,31 @@ final class ModulaReaderSpeaker: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
-        Task { @MainActor in self.spokenBlock = self.blockByUtterance[ObjectIdentifier(utterance)]; self.spokenRange = nil }
+        let id = ObjectIdentifier(utterance)
+        Task { @MainActor in self.spokenBlock = self.blockByUtterance[id]; self.spokenRange = nil }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
                                        willSpeakRangeOfSpeechString characterRange: NSRange,
                                        utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
         Task { @MainActor in
-            self.spokenBlock = self.blockByUtterance[ObjectIdentifier(utterance)]
+            self.spokenBlock = self.blockByUtterance[id]
             self.spokenRange = characterRange
         }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        let stillSpeaking = synthesizer.isSpeaking
         Task { @MainActor in
-            if !synthesizer.isSpeaking { self.speaking = false; self.spokenBlock = nil; self.spokenRange = nil }
+            if !stillSpeaking { self.speaking = false; self.spokenBlock = nil; self.spokenRange = nil }
         }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        let stillSpeaking = synthesizer.isSpeaking
         Task { @MainActor in
-            if !synthesizer.isSpeaking { self.speaking = false; self.spokenBlock = nil; self.spokenRange = nil }
+            if !stillSpeaking { self.speaking = false; self.spokenBlock = nil; self.spokenRange = nil }
         }
     }
 }
