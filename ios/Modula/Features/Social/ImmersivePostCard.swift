@@ -1752,9 +1752,14 @@ struct ImmersivePostCard: View {
                     .accessibilityAction(named: "Open Article") { articleReader = post }
             } else if hasText {
                 // Text first, on the canvas, at reading size -- never a caption
-                // over the media. Spoilers, links, collapse and translation
-                // are PostBody's own, unchanged.
-                PostBody(post: post)
+                // over the media. Spoilers, links and collapse are
+                // PostBody's own. Translation is one control per card,
+                // exactly as in detail: the inline row until the menu's
+                // block below is asked for, then the block alone. Under
+                // a swipe both read the one hoisted record, so mounting
+                // both would draw a finished translation -- or its
+                // failure -- twice.
+                PostBody(post: post, includesInlineTranslation: !showsTranslation)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onOpenPost)

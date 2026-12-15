@@ -354,6 +354,24 @@ final class Find180TranslationPolicyTests: XCTestCase {
         XCTAssertEqual(PostTranslationPolicy.providerLabel(sourceName: "French"), "Translated from French on your iPhone by Apple Translation")
     }
 
+    func testCancelledTranslationRecordsNoFailure() {
+        // A swipe mid-translation drops the session; the throw that
+        // follows is cancellation, not a failure to leave on the card.
+        XCTAssertNil(PostTranslationPolicy.recordedFailure(
+            for: CancellationError(), needsDownload: false, taskCancelled: false))
+        XCTAssertNil(PostTranslationPolicy.recordedFailure(
+            for: CancellationError(), needsDownload: true, taskCancelled: false))
+        // However the framework spells the throw, a cancelled task
+        // records nothing either.
+        XCTAssertNil(PostTranslationPolicy.recordedFailure(
+            for: URLError(.unknown), needsDownload: false, taskCancelled: true))
+        // Real failures still record, and still distinctly.
+        XCTAssertEqual(PostTranslationPolicy.recordedFailure(
+            for: URLError(.unknown), needsDownload: false, taskCancelled: false), .failed)
+        XCTAssertEqual(PostTranslationPolicy.recordedFailure(
+            for: URLError(.unknown), needsDownload: true, taskCancelled: false), .downloadDidNotFinish)
+    }
+
     func testTargetPickerIsSupportedListPlusKeptChoice() {
         XCTAssertEqual(TranslateSettingsHost.targets(supported: ["en-GB", "fr", "fr"], current: "system"), ["en-GB", "fr"])
         XCTAssertEqual(TranslateSettingsHost.targets(supported: ["en-GB", "fr"], current: "fr"), ["en-GB", "fr"])

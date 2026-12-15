@@ -55,8 +55,11 @@ private struct PostTranslationContent: View {
     /// stands there, so a shown translation does not collapse when
     /// the liquid metal remounts the card (see
     /// `PostCardSwipeState`). The inline control and the menu's
-    /// block read the one record, which is also why they can no
-    /// longer disagree about whether this post is translated.
+    /// block are never mounted together -- one control per card --
+    /// and where the record is hoisted, whichever stands reads it,
+    /// so asking the menu after the inline row finished shows that
+    /// translation instead of asking Apple again. With no swipe
+    /// the record is local, as before, and the block starts fresh.
     @Environment(\.modulaPostCardSwipeState) private var swipeState
     @Environment(AppEnvironment.self) private var app
 
@@ -138,7 +141,15 @@ private struct PostTranslationContent: View {
                     // A supported-but-not-installed pair that then fails is the
                     // language download not finishing (declined or interrupted);
                     // say that, not the same line as every other failure.
-                    update { $0.failure = needsDownload ? .downloadDidNotFinish : .failed }
+                    // Cancellation records nothing: a swipe remounting the
+                    // card mid-translation drops the session, and that is
+                    // not Apple failing -- the button simply stands again,
+                    // with auto-start still spent.
+                    if let failure = PostTranslationPolicy.recordedFailure(
+                        for: error, needsDownload: needsDownload,
+                        taskCancelled: Task.isCancelled) {
+                        update { $0.failure = failure }
+                    }
                 }
             }
         }
@@ -250,6 +261,16 @@ enum PostTranslationPolicy {
 
     static func stateKey(text: String, target: String) -> String {
         "\(target)\u{1F}\(text)"
+    }
+
+    /// What a thrown translation records, or nil for cancellation.
+    /// The session is dropped when its view goes -- a swipe mounting
+    /// the warp remounts the card -- and the throw that follows,
+    /// however the framework spells it, must not leave a failure
+    /// line on a post nobody failed to translate.
+    static func recordedFailure(for error: Error, needsDownload: Bool, taskCancelled: Bool) -> Failure? {
+        guard !taskCancelled, !(error is CancellationError) else { return nil }
+        return needsDownload ? .downloadDidNotFinish : .failed
     }
 
     static func providerLabel(sourceName: String?) -> String {
