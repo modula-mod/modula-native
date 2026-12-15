@@ -1107,6 +1107,15 @@ final class MessagingStore {
         e2eeQueuedTexts.filter { $0.conversationID == id }
     }
 
+    /// Whether a no-device explanation in this chat may point at the
+    /// explicit switch to standard: only a direct chat treated as
+    /// encrypted right now, on a server that has the mode switch,
+    /// really offers that control (thread menu and Encryption).
+    func e2eeStandardRecoveryAvailable(_ id: ConversationID) -> Bool {
+        capabilities.e2eeModeSwitch && isTreatedAsEncrypted(id)
+            && conversation(id: id)?.kind == .direct
+    }
+
     /// The one non-self actor from what is already known, for views.
     /// Nil until the account's actor ids are known — a view shows no
     /// one-to-one encryption actions rather than guessing.
@@ -1259,7 +1268,8 @@ final class MessagingStore {
             if isCurrentAccountGeneration(generation),
                var kept = e2eeQueuedTexts.first(where: { $0.id == entryID }) {
                 kept.lastFailure = E2EEFailure.message(
-                    for: error, recipientName: kept.remoteName, queued: true
+                    for: error, recipientName: kept.remoteName, queued: true,
+                    standardRecoveryAvailable: e2eeStandardRecoveryAvailable(kept.conversationID)
                 )
                 persistE2EEQueue(e2eeQueuedTexts.map { $0.id == kept.id ? kept : $0 })
             }
@@ -1322,7 +1332,8 @@ final class MessagingStore {
             guard isCurrentAccountGeneration(generation) else { return false }
             markFailed(localID: entry.localMessageID, in: id)
             setActionError(
-                E2EEFailure.message(for: error, recipientName: entry.remoteName, queued: true),
+                E2EEFailure.message(for: error, recipientName: entry.remoteName, queued: true,
+                                    standardRecoveryAvailable: e2eeStandardRecoveryAvailable(id)),
                 conversationID: id
             )
             HapticEngine.shared.play(.failure)
@@ -2371,7 +2382,8 @@ final class MessagingStore {
             if isTreatedAsEncrypted(id) || error is E2EECryptoError {
                 if queuedEntry != nil { injectE2EEQueuedTexts(into: id) }
                 setActionError(
-                    E2EEFailure.message(for: error, recipientName: remoteName, queued: queuedEntry != nil),
+                    E2EEFailure.message(for: error, recipientName: remoteName, queued: queuedEntry != nil,
+                                        standardRecoveryAvailable: e2eeStandardRecoveryAvailable(id)),
                     conversationID: id
                 )
             } else {
@@ -2539,7 +2551,8 @@ final class MessagingStore {
                 // not exactly one other person. Queued words stay in
                 // the Keychain; nothing was sent in plaintext.
                 setActionError(
-                    E2EEFailure.message(for: error, recipientName: remoteName, queued: queuedEntry != nil),
+                    E2EEFailure.message(for: error, recipientName: remoteName, queued: queuedEntry != nil,
+                                        standardRecoveryAvailable: e2eeStandardRecoveryAvailable(id)),
                     conversationID: id
                 )
             } else {
@@ -4547,7 +4560,8 @@ extension MessagingStore {
                 actionError = "Upload cancelled. Tap Retry to send it again."
             } else if error is E2EECryptoError {
                 setActionError(
-                    E2EEFailure.message(for: error, recipientName: cachedE2EERemote(for: id)?.displayName, queued: false),
+                    E2EEFailure.message(for: error, recipientName: cachedE2EERemote(for: id)?.displayName, queued: false,
+                                        standardRecoveryAvailable: e2eeStandardRecoveryAvailable(id)),
                     conversationID: id
                 )
             } else if case APIError.rejected(403, _) = error {
@@ -4999,7 +5013,8 @@ extension MessagingStore {
             sendingIDs.remove(localID)
             if error is E2EECryptoError || isTreatedAsEncrypted(id) {
                 setActionError(
-                    E2EEFailure.message(for: error, recipientName: cachedE2EERemote(for: id)?.displayName, queued: false),
+                    E2EEFailure.message(for: error, recipientName: cachedE2EERemote(for: id)?.displayName, queued: false,
+                                        standardRecoveryAvailable: e2eeStandardRecoveryAvailable(id)),
                     conversationID: id
                 )
             } else {
