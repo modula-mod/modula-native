@@ -284,7 +284,9 @@ struct RelationshipListView: View {
     @State private var pendingUndo: RelationshipListResponse.Item?
 
     var body: some View {
-        SettingsScrollCanvas {
+        // Empty, signed out or failed centres; the skeleton and any
+        // real rows stay at the top (find 634).
+        SettingsScrollCanvas(centresShortContent: loaded && items.isEmpty) {
             if !loaded {
                 ModulaSkeletonCards(cards: 3, height: 60)
                     .frame(maxWidth: .infinity, minHeight: 220, alignment: .top)
@@ -452,7 +454,9 @@ struct DeleteAccountView: View {
     @State private var idempotencyKey = "delete-\(UUID().uuidString.lowercased())"
 
     var body: some View {
-        SettingsScrollCanvas {
+        // Signed out or a failed status check centres; the deletion
+        // form, its keyboard and the scheduled state never do.
+        SettingsScrollCanvas(centresShortContent: !app.auth.isSignedIn || loadFailed) {
             if !app.auth.isSignedIn {
                 ModulaEmptyState(title: "Sign in required", message: "Sign in to manage your account.", symbol: "person.crop.circle.badge.questionmark", fillsHeight: false)
                     .frame(maxWidth: .infinity, minHeight: 240)

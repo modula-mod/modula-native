@@ -1119,4 +1119,35 @@ final class ProductHubMoreTests: XCTestCase {
         XCTAssertEqual(ProductHubSections.sorted(items, by: .publisher).map(\.id), ["b", "a"])
         XCTAssertEqual(ProductHubSearch.rank(items, query: "2.0.2").map(\.id), ["a"])
     }
+
+    // Find 773: the Apps catalogue never calls a failure empty.
+    func testAppsCatalogueFailureIsNeverEmpty() {
+        XCTAssertEqual(
+            MiniAppCataloguePresentation.resolve(isLoading: false, hasLoaded: false, loadError: "down", isEmpty: true),
+            .failed("down"))
+        XCTAssertEqual(
+            MiniAppCataloguePresentation.resolve(isLoading: false, hasLoaded: true, loadError: "down", isEmpty: true),
+            .failed("down"))
+    }
+
+    func testAppsCatalogueEmptyOnlyAfterARealAnswer() {
+        XCTAssertEqual(
+            MiniAppCataloguePresentation.resolve(isLoading: false, hasLoaded: true, loadError: nil, isEmpty: true),
+            .empty)
+        XCTAssertEqual(
+            MiniAppCataloguePresentation.resolve(isLoading: false, hasLoaded: false, loadError: nil, isEmpty: true),
+            .loading)
+        XCTAssertEqual(
+            MiniAppCataloguePresentation.resolve(isLoading: true, hasLoaded: true, loadError: nil, isEmpty: true),
+            .loading)
+    }
+
+    func testAppsCatalogueContentSurvivesAFailedRefresh() {
+        XCTAssertEqual(
+            MiniAppCataloguePresentation.resolve(isLoading: false, hasLoaded: true, loadError: "down", isEmpty: false),
+            .content)
+        XCTAssertEqual(
+            MiniAppCataloguePresentation.resolve(isLoading: true, hasLoaded: false, loadError: nil, isEmpty: false),
+            .content)
+    }
 }
