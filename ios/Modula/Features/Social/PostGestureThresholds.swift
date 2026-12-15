@@ -101,18 +101,24 @@ final class PostCardSwipeState {
     var showsTranslationByPost: [String: Bool] = [:]
     var bodyExpandedByPost: [String: Bool] = [:]
     var spoilerRevealedByPost: [String: Bool] = [:]
-    var translation: Translation?
-    /// The card's copy of the shown note, optimistic rating included.
-    var communityNote: CommunityNote?
-    var communityNoteRatingInFlight = false
+    /// By exact text-and-target key, not one record for the box: a
+    /// structural row handed another post must not overwrite the
+    /// first post's finished translation.
+    var translationsByKey: [String: Translation] = [:]
+    /// Copies of shown notes by note id, optimistic ratings
+    /// included, and the notes whose rating request is still out.
+    /// Keyed for the same reason: one note's in-flight rating must
+    /// neither disable another note on a reused row nor let its
+    /// completion replace that note's copy.
+    var communityNotesByID: [String: CommunityNote] = [:]
+    var communityNoteRatingsInFlight: Set<String> = []
     /// Per attachment, never one count for the card: a slide-only
     /// card can hold several pictures, and retrying one must not
     /// reload the others.
     var photoRetryIDs: [String: Int] = [:]
 
     func translation(for key: String) -> Translation {
-        if let translation, translation.key == key { return translation }
-        return Translation(key: key)
+        translationsByKey[key] ?? Translation(key: key)
     }
 
     func photoRetryID(for attachmentID: String) -> Int {

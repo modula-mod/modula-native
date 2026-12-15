@@ -36,11 +36,11 @@ struct CommunityNoteCard: View {
         get {
             // Only this note's copy: a different note arriving on
             // the post is drawn as sent, never as the old rating.
-            if let held = swipeState?.communityNote, held.id == localNote.id { return held }
+            if let held = swipeState?.communityNotesByID[localNote.id] { return held }
             return localNote
         }
         nonmutating set {
-            if let swipeState { swipeState.communityNote = newValue }
+            if let swipeState { swipeState.communityNotesByID[newValue.id] = newValue }
             else { localNote = newValue }
             // The local copy stays the identity the held copy is
             // judged against, so a fresh note from the post is
@@ -50,10 +50,15 @@ struct CommunityNoteCard: View {
     }
 
     private var ratingInFlight: Bool {
-        get { swipeState?.communityNoteRatingInFlight ?? localRatingInFlight }
+        get {
+            if let swipeState { return swipeState.communityNoteRatingsInFlight.contains(localNote.id) }
+            return localRatingInFlight
+        }
         nonmutating set {
-            if let swipeState { swipeState.communityNoteRatingInFlight = newValue }
-            else { localRatingInFlight = newValue }
+            if let swipeState {
+                if newValue { swipeState.communityNoteRatingsInFlight.insert(localNote.id) }
+                else { swipeState.communityNoteRatingsInFlight.remove(localNote.id) }
+            } else { localRatingInFlight = newValue }
         }
     }
 
@@ -81,7 +86,7 @@ struct CommunityNoteCard: View {
         }
         .padding(ModulaSpacing.sm)
         .modulaPostInnerSurface(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
-        .onChange(of: post.communityNote) { _, fresh in if let fresh, !ratingInFlight { note = fresh } }
+        .onChange(of: post.communityNote) { _, fresh in if let fresh, fresh.id != localNote.id || !ratingInFlight { note = fresh } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("post.community-note.\(post.id)")
     }
@@ -186,14 +191,21 @@ struct CommunityNoteCard: View {
         HapticEngine.shared.play(.selection)
         Task {
             let fresh = await app.postActions.rateCommunityNote(post, note: before, rating: rating)
-            withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) {
-                if let fresh { note = fresh } else { note = before }
+            let result = fresh ?? before
+            // Keyed write first, and only touch the drawn note if
+            // this row still shows it: a structural row handed
+            // another post mid-request must not be pulled back to
+            // the old note by this completion.
+            swipeState?.communityNotesByID[result.id] = result
+            if localNote.id == before.id {
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) { note = result }
             }
             if fresh == nil {
                 HapticEngine.shared.play(.failure)
                 ModulaToastCenter.shared.show("Couldn't record your rating", symbol: "exclamationmark.triangle")
             }
-            ratingInFlight = false
+            if let swipeState { swipeState.communityNoteRatingsInFlight.remove(before.id) }
+            else if localNote.id == before.id { localRatingInFlight = false }
         }
     }
 }

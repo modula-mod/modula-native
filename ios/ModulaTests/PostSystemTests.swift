@@ -1502,20 +1502,20 @@ final class PostGestureArbitrationTests: XCTestCase {
         XCTAssertFalse(state.bodyExpanded(for: "post-1"))
         XCTAssertFalse(state.showsTranslation(for: "post-1"))
         XCTAssertFalse(state.spoilerRevealed(for: "post-1"))
-        XCTAssertNil(state.communityNote)
-        XCTAssertFalse(state.communityNoteRatingInFlight)
+        XCTAssertNil(state.communityNotesByID["note-1"])
+        XCTAssertTrue(state.communityNoteRatingsInFlight.isEmpty)
         XCTAssertEqual(state.photoRetryID(for: "photo-1"), 0)
 
         state.bodyExpandedByPost["post-1"] = true
         state.showsTranslationByPost["post-1"] = true
         state.spoilerRevealedByPost["post-1"] = true
-        state.translation = PostCardSwipeState.Translation(
-            key: PostTranslationPolicy.stateKey(text: "Bonjour le monde", target: "system"),
-            translated: "Hello world", sourceName: "French")
-        state.communityNote = CommunityNote(
+        let bonjourKey = PostTranslationPolicy.stateKey(text: "Bonjour le monde", target: "system")
+        state.translationsByKey[bonjourKey] = PostCardSwipeState.Translation(
+            key: bonjourKey, translated: "Hello world", sourceName: "French")
+        state.communityNotesByID["note-1"] = CommunityNote(
             id: "note-1", text: "Context", status: .helpful,
             helpfulCount: 3, viewerRating: .helpful)
-        state.communityNoteRatingInFlight = true
+        state.communityNoteRatingsInFlight.insert("note-1")
         state.photoRetryIDs["photo-1"] = 2
 
         // The same box both arms of the conditional are handed.
@@ -1527,9 +1527,12 @@ final class PostGestureArbitrationTests: XCTestCase {
         XCTAssertFalse(state.bodyExpanded(for: "post-2"))
         XCTAssertFalse(state.showsTranslation(for: "post-2"))
         XCTAssertFalse(state.spoilerRevealed(for: "post-2"))
-        XCTAssertEqual(state.communityNote?.viewerRating, .helpful)
-        XCTAssertTrue(state.communityNoteRatingInFlight,
+        XCTAssertEqual(state.communityNotesByID["note-1"]?.viewerRating, .helpful)
+        XCTAssertNil(state.communityNotesByID["note-2"], "a reused row inherits no other note")
+        XCTAssertTrue(state.communityNoteRatingsInFlight.contains("note-1"),
                       "a rating still out is not tappable again after a remount")
+        XCTAssertFalse(state.communityNoteRatingsInFlight.contains("note-2"),
+                       "one note in flight never disables another on a reused row")
         XCTAssertEqual(state.photoRetryID(for: "photo-1"), 2)
         XCTAssertEqual(state.photoRetryID(for: "photo-2"), 0,
                        "retrying one picture never reloads another")
@@ -1548,7 +1551,7 @@ final class PostGestureArbitrationTests: XCTestCase {
         }
         // A failure is durable too, so a remount cannot quietly ask
         // Apple for the declined download again.
-        state.translation = PostCardSwipeState.Translation(
+        state.translationsByKey[key] = PostCardSwipeState.Translation(
             key: key, failure: .downloadDidNotFinish, requested: true)
         XCTAssertEqual(state.translation(for: key).failure, .downloadDidNotFinish)
         XCTAssertTrue(state.translation(for: key).requested,

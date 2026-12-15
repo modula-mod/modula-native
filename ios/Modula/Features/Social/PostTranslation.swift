@@ -67,7 +67,7 @@ private struct PostTranslationContent: View {
             return PostCardSwipeState.Translation(key: stateKey)
         }
         nonmutating set {
-            if let swipeState { swipeState.translation = newValue }
+            if let swipeState { swipeState.translationsByKey[newValue.key] = newValue }
             else { localRecord = newValue }
         }
     }
