@@ -234,10 +234,44 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 segmentsRow(scrolling: true)
             }
+            // The rail hygiene every horizontal rail needs: without it
+            // the tab shell's bottom scroll content margin (the whole
+            // accessory strip plus tab capsule) leaked into this row,
+            // inflating it by that height -- tabs at the top, a large
+            // empty gap, and Home's Filters and + alone at the bottom
+            // of the row (2026-12-15 video).
+            .modulaHorizontalRail()
+            .onScrollGeometryChange(for: ModulaRailFade.self) { geo in
+                let start = -geo.contentInsets.leading
+                let end = geo.contentSize.width + geo.contentInsets.trailing - geo.containerSize.width
+                return ModulaRailFade(leading: geo.contentOffset.x > start + 1,
+                                      trailing: end > start + 1 && geo.contentOffset.x < end - 1)
+            } action: { _, value in
+                if value != fade { fade = value }
+            }
+            // Edge affordance only where tabs are actually hidden, so a
+            // selection scrolled off-screen is never a silent mystery.
+            // Not hit-testable: the finger scrolling the tabs wins.
+            .overlay(alignment: .leading) { textTabEdgeChevron("chevron.left", shown: fade.leading) }
+            .overlay(alignment: .trailing) { textTabEdgeChevron("chevron.right", shown: fade.trailing) }
             .onAppear { proxy.scrollTo(selection, anchor: .center) }
             .onChange(of: selection) { _, value in
                 withAnimation(reduceMotion || !animatesSelection ? nil : .snappy(duration: 0.3)) { proxy.scrollTo(value, anchor: .center) }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func textTabEdgeChevron(_ symbol: String, shown: Bool) -> some View {
+        if shown {
+            Image(systemName: symbol)
+                .font(.caption2.weight(.bold))
+                .foregroundStyle(palette.secondary)
+                .frame(width: 18, height: 18)
+                .background(palette.elevated, in: Circle())
+                .overlay(Circle().strokeBorder(palette.separator, lineWidth: 1))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 

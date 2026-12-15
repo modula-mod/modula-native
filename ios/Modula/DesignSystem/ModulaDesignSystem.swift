@@ -1004,23 +1004,23 @@ struct ModulaAvatar: View {
     static func initials(from name: String) -> String {
         let words = name.split(whereSeparator: { $0 == " " || $0 == "@" || $0 == "." }).prefix(2)
         let letters = words.compactMap(\.first).map { String($0).uppercased() }.joined()
-        return letters.isEmpty ? "?" : letters
+        return letters.isEmpty ? "M" : letters
     }
 
     /// Round 22 polish: while the photo loads the monogram breathes softly instead of a spinner
     /// (a spinner in a 22pt avatar read as an error). Still under Reduce Motion.
     private var loadingView: some View {
+        // Stable initials, no breathing opacity: a known person never
+        // flashes through a placeholder state on the way to their
+        // photo, and the memory cache seeds re-appearing avatars
+        // with the photo itself.
         initialsView
-            .phaseAnimator(ModulaEffectGate.reduceMotion(reduceMotion) ? [1.0] : [1.0, 0.55]) { view, value in
-                view.opacity(value)
-            } animation: { _ in .easeInOut(duration: 0.9) }
             .accessibilityLabel("Loading profile avatar")
     }
 
     private var failureView: some View {
-        Circle()
-            .fill(Color.secondary.opacity(0.12))
-            .overlay(Image(systemName: "person.crop.circle.badge.exclamationmark").foregroundStyle(.secondary))
+        // The person's initials, not a generic person icon.
+        initialsView
             .accessibilityLabel("Profile avatar could not be loaded")
     }
 }

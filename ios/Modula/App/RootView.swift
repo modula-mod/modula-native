@@ -768,7 +768,7 @@ extension AppPresentation {
         // (`.installedModules` is the step-2 panel: a greedy ScrollView, so
         // `.content()` would fall back to half with no large option — `.form`
         // is the honest sizing for a launcher whose content runs 200–2000 pt.)
-        case .homeFeeds, .homeFeedTools, .homeSummary, .discoverFilter,
+        case .homeSummary, .discoverFilter,
              .activitySummary, .activityFilter,
              .installedModules, .commandCenter, .collectionPicker, .createPicker,
              .communityNoteComposer: .form
@@ -776,6 +776,11 @@ extension AppPresentation {
         // Exhaustive on purpose (no `default:`): a future case must get an
         // explicit sizing instead of silently falling back to `.full`.
         case .composer, .appearancePicker, .intelligenceChat, .intelligenceMissions: .full
+        // Feeds outgrew the half detent: the grid plus display options
+        // plus following rows left "Hide module posts" cut in half at
+        // the bottom edge on open (2026-12-15 video). Full, still a
+        // task sheet, content scrolling inside it.
+        case .homeFeeds, .homeFeedTools: .full
         }
     }
 }
