@@ -173,7 +173,7 @@ enum WebGamePackageServe {
 enum WebGameHostBridge {
     /// Every capability Bridge v1 knows. A server row naming anything else
     /// has that name stripped at decode, never forwarded to the page.
-    static let knownCapabilities: Set<String> = ["lifecycle", "score", "achievements", "player.profile"]
+    static let knownCapabilities: Set<String> = ["lifecycle", "score", "achievements", "player.profile", GubicBridgeMessage.storageCapability]
 
     /// The hello payload. Capabilities default to lifecycle-only with no
     /// player; the host passes the server-granted set (plus the account
@@ -187,6 +187,16 @@ enum WebGameHostBridge {
             "capabilities": capabilities.sorted(),
             "player": capabilities.contains("player.profile") ? (playerHandle.map { ["handle": $0] } ?? NSNull()) : NSNull(),
         ]
+    }
+
+    /// Namespaced local saves are a host baseline for a verified, installed
+    /// game, not a server grant: the entries never leave the device, name no
+    /// account, and are bounded and keyed by the install itself, so an
+    /// offline game saves exactly like an online one and a game with no
+    /// catalogue row is not silently save-less. Server capabilities
+    /// (score, achievements, player.profile) still come only from the server.
+    static func withLocalStorage(_ capabilities: Set<String>) -> Set<String> {
+        capabilities.union([GubicBridgeMessage.storageCapability])
     }
 
     /// Both pause event names, so Bridge v1 games (gubic:) and older content
@@ -333,7 +343,9 @@ struct WebGameHost: View {
                         // path. Load the entry URL through the same fail-closed
                         // path used on first open.
                         guard let webView,
-                              let entryURL = (webView.navigationDelegate as? WebGameSurface.Coordinator)?.handler?.entryURL else { return }
+                              let coordinator = webView.navigationDelegate as? WebGameSurface.Coordinator,
+                              let entryURL = coordinator.handler?.entryURL else { return }
+                        coordinator.prepareReload(webView)
                         processFailed = false
                         documentReady = false
                         WebGameSurface.loadGame(entryURL, in: webView) { success in
@@ -383,6 +395,7 @@ struct WebGameHost: View {
             endSession()
             webView?.stopLoading()
             webView?.setAllMediaPlaybackSuspended(true, completionHandler: nil)
+            (webView?.navigationDelegate as? WebGameSurface.Coordinator)?.storage?.flush()
             (webView?.navigationDelegate as? WebGameSurface.Coordinator)?.handler?.closeSession()
             webView?.configuration.userContentController.removeAllScriptMessageHandlers()
             webView?.loadHTMLString("", baseURL: nil)
@@ -411,17 +424,17 @@ struct WebGameHost: View {
                 // No catalogue row we can read: play the verified package
                 // lifecycle-only and start no session against a game the
                 // server did not confirm.
-                capabilities = ["lifecycle"]
-                sessionNote = "Playing offline · progress isn’t saved"
+                capabilities = WebGameHostBridge.withLocalStorage(["lifecycle"])
+                sessionNote = "Playing offline · session not recorded"
                 return
             }
             catalogueConfirmed = true
-            capabilities = game.bridgeCapabilities
+            capabilities = WebGameHostBridge.withLocalStorage(game.bridgeCapabilities)
             achievements = (try? await store.achievements(for: gameID)) ?? []
             await beginSession()
         } catch {
-            capabilities = ["lifecycle"]
-            sessionNote = "Playing offline · progress isn't saved"
+            capabilities = WebGameHostBridge.withLocalStorage(["lifecycle"])
+            sessionNote = "Playing offline · session not recorded"
         }
     }
 
@@ -435,6 +448,8 @@ struct WebGameHost: View {
             HapticEngine.shared.play(.selection)
             gameOverScore = value
         case .achievement(let key): unlock(key)
+        case .storageSet, .storageRemove, .storageClear, .storageMigrate:
+            break // Applied by the surface coordinator, which owns the namespace.
         }
     }
 
@@ -463,7 +478,7 @@ struct WebGameHost: View {
 
     private func beginSession() async {
         guard catalogueConfirmed else {
-            sessionNote = "Playing offline · progress isn’t saved"
+            sessionNote = "Playing offline · session not recorded"
             return
         }
         guard sessionId == nil else { return }
@@ -496,7 +511,9 @@ struct WebGameHost: View {
         score = 0
         sessionNote = nil
         guard let webView,
-              let entryURL = (webView.navigationDelegate as? WebGameSurface.Coordinator)?.handler?.entryURL else { return }
+              let coordinator = webView.navigationDelegate as? WebGameSurface.Coordinator,
+              let entryURL = coordinator.handler?.entryURL else { return }
+        coordinator.prepareReload(webView)
         WebGameSurface.loadGame(entryURL, in: webView) { success in
             if !success { processFailed = true }
         }
@@ -525,7 +542,11 @@ private struct WebGameSurface: UIViewRepresentable {
         let configuration: WKWebViewConfiguration
         do {
             let handler = try VerifiedGameSchemeHandler(entry: entry)
-            configuration = Self.configuration(handler: handler, reduceMotion: reduceMotion, capabilities: capabilities, handle: handle)
+            // Only a reverified package gets a namespace, and it is the
+            // install's own directory: account and game, never slot or digest.
+            let storage = GubicGameStorage(moduleDirectory: handler.moduleDirectory)
+            context.coordinator.storage = storage
+            configuration = Self.configuration(handler: handler, reduceMotion: reduceMotion, capabilities: capabilities, handle: handle, storage: storage)
             context.coordinator.handler = handler
             gameURL = handler.entryURL
             // The message handler is registered on the same configuration so
@@ -562,18 +583,39 @@ private struct WebGameSurface: UIViewRepresentable {
 
     func updateUIView(_ view: WKWebView, context: Context) { context.coordinator.parent = self }
 
-    static func configuration(handler: VerifiedGameSchemeHandler, reduceMotion: Bool, capabilities: Set<String>, handle: String?) -> WKWebViewConfiguration {
+    static func configuration(handler: VerifiedGameSchemeHandler, reduceMotion: Bool, capabilities: Set<String>, handle: String?,
+                              storage: GubicGameStorage? = nil) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
+        // Still non-persistent: cookies, cache and WebKit's own storage die
+        // with the session. Saves survive only as the bounded namespaced
+        // entries native seeds and persists over the bridge.
         configuration.websiteDataStore = .nonPersistent()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.allowsInlineMediaPlayback = true
-        // Bridge v1: frozen window.gubic in the main frame only, exactly as the
-        // GUBIC player injects it. The hello carries the server-granted
-        // capabilities (and the account handle when player.profile is granted),
-        // so the game is never told it has a capability the server did not grant.
-        configuration.userContentController.addUserScript(
-            WKUserScript(source: GubicBridgeMessage.bootstrapScript(hello: WebGameHostBridge.hello(reduceMotion: reduceMotion, capabilities: capabilities, playerHandle: handle)),
+        addUserScripts(to: configuration.userContentController, reduceMotion: reduceMotion,
+                       capabilities: capabilities, handle: handle, storage: storage)
+        configuration.setURLSchemeHandler(handler, forURLScheme: VerifiedGameSchemeHandler.scheme)
+        return configuration
+    }
+
+    /// The document-start scripts, rebuilt before every reload so the seeded
+    /// save is the current one: a WKUserScript is a fixed string, and
+    /// reloading with the first snapshot would hand the game its old save
+    /// and let it overwrite the new one.
+    static func addUserScripts(to controller: WKUserContentController, reduceMotion: Bool,
+                               capabilities: Set<String>, handle: String?, storage: GubicGameStorage?) {
+        // Bridge v1: frozen window.gubic in the main frame only. Server
+        // capabilities in the hello are only what the server granted, plus
+        // the host-local storage baseline when this install has a usable
+        // namespace; an unusable save file offers no shim and says so by
+        // omission rather than starting over the top of it.
+        let usable = storage?.isUsable == true ? storage : nil
+        let capabilities = usable == nil ? capabilities.subtracting([GubicBridgeMessage.storageCapability]) : capabilities
+        controller.addUserScript(
+            WKUserScript(source: GubicBridgeMessage.bootstrapScript(
+                            hello: WebGameHostBridge.hello(reduceMotion: reduceMotion, capabilities: capabilities, playerHandle: handle),
+                            storage: usable?.snapshot, migrateLegacyStorage: usable?.canMigrateLegacy ?? false),
                          injectionTime: .atDocumentStart, forMainFrameOnly: true))
         // WebKit can leave denied device requests unresolved on custom schemes.
         // Resolve them as denied in every game frame; the native delegates below
@@ -605,10 +647,8 @@ private struct WebGameSurface: UIViewRepresentable {
           block(globalThis.DeviceOrientationEvent, 'requestPermission', denied);
         })();
         """#
-        configuration.userContentController.addUserScript(
+        controller.addUserScript(
             WKUserScript(source: denyDeviceAPIs, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        configuration.setURLSchemeHandler(handler, forURLScheme: VerifiedGameSchemeHandler.scheme)
-        return configuration
     }
 
     /// Blocks every load that is not on the game's own custom scheme, beneath
@@ -656,6 +696,7 @@ private struct WebGameSurface: UIViewRepresentable {
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
         coordinator.progressObservation = nil
         view.stopLoading()
+        coordinator.storage?.flush()
         coordinator.handler?.closeSession()
         view.configuration.userContentController.removeAllScriptMessageHandlers()
         view.navigationDelegate = nil
@@ -667,12 +708,24 @@ private struct WebGameSurface: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         var parent: WebGameSurface
         var handler: VerifiedGameSchemeHandler?
+        var storage: GubicGameStorage?
         var progressObservation: NSKeyValueObservation?
         private var limiter = GubicBridgeRateLimiter()
         var onNavigationComplete: ((Error?) -> Void)?
         /// The main-frame document committed (the WebContent process is up and parsing it).
         var onNavigationCommitted: (() -> Void)?
         init(_ parent: WebGameSurface) { self.parent = parent }
+
+        /// Flush the save and re-seed the document-start scripts from it
+        /// before the entry document is loaded again (Play again, Reopen).
+        func prepareReload(_ view: WKWebView) {
+            storage?.flush()
+            let controller = view.configuration.userContentController
+            controller.removeAllUserScripts()
+            WebGameSurface.addUserScripts(to: controller, reduceMotion: parent.reduceMotion,
+                                          capabilities: parent.capabilities, handle: parent.handle,
+                                          storage: storage)
+        }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             // Bridge v1 messages arrive only from the entry document in the main
@@ -683,11 +736,22 @@ private struct WebGameSurface: UIViewRepresentable {
                   message.frameInfo.securityOrigin.protocol == VerifiedGameSchemeHandler.scheme,
                   message.frameInfo.securityOrigin.host == handler?.origin,
                   let parsed = GubicBridgeMessage.parse(message.body, capabilities: parent.capabilities) else { return }
+            switch parsed {
+            case .storageSet, .storageRemove, .storageClear, .storageMigrate:
+                // Saves are not rate-limited like scores: dropping the last
+                // write would lose progress. The quota bounds the file and
+                // native coalesces the disk writes instead.
+                storage?.apply(parsed)
+                return
+            case .ready, .score, .achievement, .gameOver:
+                break
+            }
             let type: String = switch parsed {
             case .ready: "ready"
             case .score: "score"
             case .achievement: "achievement"
             case .gameOver: "gameOver"
+            case .storageSet, .storageRemove, .storageClear, .storageMigrate: "storage"
             }
             guard limiter.allow(type) else { return }
             parent.onMessage(parsed)
@@ -799,6 +863,9 @@ private final class VerifiedGameSchemeHandler: NSObject, WKURLSchemeHandler {
     static let contentSecurityPolicy = WebGamePackageServe.headerContentSecurityPolicy
     static let resourceContentSecurityPolicy = WebGamePackageServe.headerContentSecurityPolicy
     let digest: String
+    /// The per-account, per-module install directory, above every slot.
+    /// Saves live here so updates and rollbacks keep them.
+    let moduleDirectory: URL
     let origin: String
     let entryURL: URL
     private let files: [String: Data]
@@ -816,6 +883,7 @@ private final class VerifiedGameSchemeHandler: NSObject, WKURLSchemeHandler {
         let slot = directory.deletingLastPathComponent().deletingLastPathComponent()
         let module = slot.deletingLastPathComponent()
         let account = module.deletingLastPathComponent()
+        moduleDirectory = module
         // An identical immutable archive may be owned by two different games.
         // Keep their browser origins distinct even when storage deduplicates it.
         let originIdentity = "\(account.lastPathComponent)/\(module.lastPathComponent)/\(digest)"
