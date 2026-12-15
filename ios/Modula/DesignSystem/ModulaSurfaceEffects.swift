@@ -175,6 +175,31 @@ enum ModulaScrollEdgeFadeMetrics {
         return budget.animated ? .softFade : .plain
     }
 
+    /// Which logical edge a fade band sits on.
+    enum Edge: Equatable {
+        case leading, trailing
+    }
+
+    /// The gradient's points for one band: opaque at the edge
+    /// itself, clear at the band's inner side.
+    ///
+    /// Layout direction has to be answered here, because only half
+    /// of this flips on its own (review 6354604566). An overlay's
+    /// leading alignment moves to the physical right in
+    /// right-to-left, but `UnitPoint.leading` and `.trailing` are
+    /// fixed unit coordinates -- x 0 and x 1 -- and a
+    /// `LinearGradient` does not flip for layout direction. Left
+    /// unanswered, the right-to-left band was opaque on its inner
+    /// side and clear at the edge: a hard inner stripe instead of a
+    /// fade, on both edges.
+    static func gradientPoints(edge: Edge,
+                               layoutDirection: LayoutDirection) -> (start: UnitPoint, end: UnitPoint) {
+        // Is this logical edge the physical left?
+        let physicalLeft = (edge == .leading) == (layoutDirection == .leftToRight)
+        return physicalLeft ? (start: .leading, end: .trailing)
+                            : (start: .trailing, end: .leading)
+    }
+
     /// Which edges still hide content, from the scroll geometry alone.
     /// An edge with nothing beyond it is never faded, so the first
     /// card at rest is drawn exactly as it was.
@@ -194,6 +219,7 @@ private struct ModulaScrollEdgeFadeModifier: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.colorSchemeContrast) private var systemContrast
     @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
+    @Environment(\.layoutDirection) private var layoutDirection
     @AppStorage(ModulaEffectsIntensity.storageKey) private var intensityRaw = ModulaEffectsIntensity.fallback.rawValue
     @ModulaLivePalette private var palette
     @State private var hidden = ModulaRailFade()
@@ -221,23 +247,27 @@ private struct ModulaScrollEdgeFadeModifier: ViewModifier {
             } action: { _, value in
                 if value != hidden { hidden = value }
             }
-            // Overlays only, in leading and trailing so right-to-left
-            // needs no special case. No shader, mask or filter ever
+            // Overlays only. The alignment is logical and flips in
+            // right-to-left; the gradient inside it does not, so its
+            // points are chosen for the layout direction as well
+            // (see `gradientPoints`). No shader, mask or filter ever
             // wraps the scroll view itself.
             .overlay(alignment: .leading) {
-                edgeFade(treatment, hidden: hidden.leading, from: .leading, to: .trailing)
+                edgeFade(treatment, hidden: hidden.leading, edge: .leading)
             }
             .overlay(alignment: .trailing) {
-                edgeFade(treatment, hidden: hidden.trailing, from: .trailing, to: .leading)
+                edgeFade(treatment, hidden: hidden.trailing, edge: .trailing)
             }
     }
 
     @ViewBuilder
     private func edgeFade(_ treatment: ModulaScrollEdgeFadeMetrics.Treatment,
-                          hidden: Bool, from: UnitPoint, to: UnitPoint) -> some View {
+                          hidden: Bool, edge: ModulaScrollEdgeFadeMetrics.Edge) -> some View {
         if hidden, let width = treatment.width {
+            let points = ModulaScrollEdgeFadeMetrics.gradientPoints(
+                edge: edge, layoutDirection: layoutDirection)
             LinearGradient(colors: [palette.canvas, palette.canvas.opacity(0)],
-                           startPoint: from, endPoint: to)
+                           startPoint: points.start, endPoint: points.end)
                 .frame(width: width)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)

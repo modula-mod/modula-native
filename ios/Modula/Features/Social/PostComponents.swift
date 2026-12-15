@@ -423,7 +423,28 @@ struct PostBody: View {
     /// False once the menu's explicit translation block is on screen,
     /// so one post never carries two translation controls.
     var includesInlineTranslation = true
-    @State private var expanded = false
+    @State private var localExpanded = false
+    @State private var localSpoilerRevealed = false
+    /// Hoisted above the swipe's conditional where a swipe modifier
+    /// stands there: the warp mounting remounts the card, and an
+    /// expanded post must not collapse under the finger, nor a
+    /// revealed spoiler close (see `PostCardSwipeState`).
+    @Environment(\.modulaPostCardSwipeState) private var swipeState
+    private var expanded: Bool {
+        get { swipeState?.bodyExpanded ?? localExpanded }
+        nonmutating set {
+            if let swipeState { swipeState.bodyExpanded = newValue }
+            else { localExpanded = newValue }
+        }
+    }
+    private var spoilerRevealed: Binding<Bool> {
+        Binding(
+            get: { swipeState?.spoilerRevealed ?? localSpoilerRevealed },
+            set: {
+                if let swipeState { swipeState.spoilerRevealed = $0 }
+                else { localSpoilerRevealed = $0 }
+            })
+    }
     @Environment(\.modulaLinkSource) private var linkSource
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -492,7 +513,7 @@ struct PostBody: View {
                     HStack(spacing: ModulaSpacing.xs) {
                         Button(expanded ? "Show less" : "Show more") {
                             withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
-                                expanded.toggle()
+                                expanded = !expanded
                             }
                         }
                         .font(.caption.weight(.semibold))
@@ -515,7 +536,7 @@ struct PostBody: View {
                 // somebody asks, with Reveal and Hide as one tap control.
                 let hidden = PostSpoilerSegments.segments(in: text)
                 if !hidden.isEmpty {
-                    ModulaPeelRevealCard(title: "Hidden content") {
+                    ModulaPeelRevealCard(title: "Hidden content", revealed: spoilerRevealed) {
                         VStack(alignment: .leading, spacing: 6) {
                             ForEach(Array(hidden.enumerated()), id: \.offset) { _, segment in
                                 Text(ModulaRichText.attributed(segment, revealSpoilers: true))

@@ -23,6 +23,106 @@ extension EnvironmentValues {
     @Entry var modulaPostSwipeRasterising: Bool = false
 }
 
+/// The durable state of one swipe-enabled post card, owned above the
+/// card by `PostSwipeActions` instead of inside it.
+///
+/// Why this exists (review 6354604566, #814). The liquid-metal layer
+/// effect must be structurally absent at rest -- a mounted but
+/// disabled one drew Apple's yellow placeholder over the native
+/// Menu on Andrei's phone -- so the swipe modifier mounts it only
+/// for the finger and its spring. SwiftUI gives no identity-
+/// preserving way to do that: `visualEffect` returns one concrete
+/// `VisualEffect` type, so an identity effect at rest and a
+/// `layerEffect` while swiping cannot be two answers from one
+/// closure, and the one toggle Apple does offer,
+/// `layerEffect(isEnabled:)`, is exactly the resting shape the
+/// phone disproved. Mounting the effect is therefore a conditional
+/// around the card, the two arms are distinct structural
+/// identities, and every `@State` inside the card is torn down and
+/// rebuilt twice per swipe.
+///
+/// So nothing a reader chose lives inside the card any more. This
+/// box sits in the modifier's own `@State`, whose identity never
+/// flips, and reaches the card through the environment in both
+/// arms: an expanded long post stays expanded at the same height
+/// mid-finger, a shown translation stays shown, a revealed spoiler
+/// stays revealed, a community-note rating (optimistic copy and
+/// in-flight flag together) survives, and a photo retry is not
+/// forgotten. It is `@Observable` and read directly by the views
+/// that draw it, so a change invalidates those views themselves --
+/// a `Binding` into the modifier's state would re-run the modifier
+/// and then be skipped by Home's equatable feed row, whose key
+/// rightly knows nothing about a reader expanding a post.
+///
+/// What is deliberately not here, because it cannot be standing
+/// when a horizontal finger wins or is gone within the spring:
+/// pinch (springs back to 1 on release), heart and reaction bursts,
+/// the reaction picker (the swipe never mounts under it), the media
+/// viewer and emoji grid (presented covers), frame boxes (re-read
+/// from geometry on return), the peel drag itself, and a
+/// translation session still in flight -- its `TranslationSession`
+/// configuration belongs to the view Apple hands the session to, so
+/// a swipe mid-translation drops that one request and the button is
+/// simply offered again. A finished or failed translation is
+/// durable and is here. A failed photo likewise re-runs its load on
+/// remount at its fixed frame; the retry count is what is kept.
+///
+/// A card with no swipe modifier above it (the opened post, the
+/// standard card) finds no box and keeps the same state locally, so
+/// nothing outside a swipe changes.
+@MainActor @Observable
+final class PostCardSwipeState {
+    /// One translation, keyed by the exact text and target it was
+    /// made for (`PostTranslationPolicy.stateKey`): a post edited
+    /// in place, or a target changed in Settings, reads as no
+    /// translation rather than keeping the old words.
+    struct Translation: Equatable {
+        var key: String
+        var translated: String?
+        var sourceName: String?
+        var failure: PostTranslationPolicy.Failure?
+        var showsOriginal = false
+        var checking = false
+    }
+
+    /// The menu's explicit translation block is on screen.
+    var showsTranslation = false
+    /// `PostBody` Show more.
+    var bodyExpanded = false
+    /// The spoiler peel card, revealed.
+    var spoilerRevealed = false
+    var translation: Translation?
+    /// The card's copy of the shown note, optimistic rating included.
+    var communityNote: CommunityNote?
+    var communityNoteRatingInFlight = false
+    /// Per attachment, never one count for the card: a slide-only
+    /// card can hold several pictures, and retrying one must not
+    /// reload the others.
+    var photoRetryIDs: [String: Int] = [:]
+
+    func translation(for key: String) -> Translation {
+        if let translation, translation.key == key { return translation }
+        return Translation(key: key)
+    }
+
+    func photoRetryID(for attachmentID: String) -> Int {
+        photoRetryIDs[attachmentID] ?? 0
+    }
+}
+
+private struct PostCardSwipeStateKey: EnvironmentKey {
+    static let defaultValue: PostCardSwipeState? = nil
+}
+
+extension EnvironmentValues {
+    /// The hoisted state of the swipe-enabled card below, or nil
+    /// where no swipe modifier stands above the card.
+    var modulaPostCardSwipeState: PostCardSwipeState? {
+        get { self[PostCardSwipeStateKey.self] }
+        set { self[PostCardSwipeStateKey.self] = newValue }
+    }
+}
+
 extension View {
     /// Marks this subtree as presenting a reaction/emoji picker (or its long-press menu).
     func postReactionPickerPresented(_ presented: Bool) -> some View {

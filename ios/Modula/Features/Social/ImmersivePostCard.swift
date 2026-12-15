@@ -368,7 +368,18 @@ struct ImmersivePostCard: View {
     @State private var pinchScale: CGFloat = 1
     @State private var pinchBase: CGFloat = 1
     @State private var saveBounce = 0
-    @State private var showsTranslation = false
+    @State private var localShowsTranslation = false
+    /// Hoisted above the swipe's conditional where a swipe modifier
+    /// stands there, so a finger cannot collapse the translation
+    /// block by remounting the card (see `PostCardSwipeState`).
+    @Environment(\.modulaPostCardSwipeState) private var swipeState
+    private var showsTranslation: Bool {
+        get { swipeState?.showsTranslation ?? localShowsTranslation }
+        nonmutating set {
+            if let swipeState { swipeState.showsTranslation = newValue }
+            else { localShowsTranslation = newValue }
+        }
+    }
     /// Finger position (card space) while the reaction picker is open — drives dock magnification.
     /// Round 62: a reference box, not @State: the finger moving no longer re-renders the card.
     @State private var fingerBox = ModulaFrameBox()

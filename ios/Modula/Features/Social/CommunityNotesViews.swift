@@ -14,14 +14,47 @@ import SwiftUI
 /// Renders nothing when the post carries no shown note.
 struct CommunityNoteCard: View {
     let post: SocialPost
-    @State private var note: CommunityNote
-    @State private var ratingInFlight = false
+    @State private var localNote: CommunityNote
+    @State private var localRatingInFlight = false
+    /// Hoisted above the swipe's conditional where a swipe modifier
+    /// stands there, the optimistic copy and the in-flight flag
+    /// together: the liquid metal remounts the card, and a rating
+    /// must neither revert under the finger nor become tappable
+    /// again while its request is still out. The request's own
+    /// completion writes the same box, so it lands on the remounted
+    /// card (see `PostCardSwipeState`).
+    @Environment(\.modulaPostCardSwipeState) private var swipeState
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(post: SocialPost, note: CommunityNote) {
         self.post = post
-        self._note = State(initialValue: note)
+        self._localNote = State(initialValue: note)
+    }
+
+    private var note: CommunityNote {
+        get {
+            // Only this note's copy: a different note arriving on
+            // the post is drawn as sent, never as the old rating.
+            if let held = swipeState?.communityNote, held.id == localNote.id { return held }
+            return localNote
+        }
+        nonmutating set {
+            if let swipeState { swipeState.communityNote = newValue }
+            else { localNote = newValue }
+            // The local copy stays the identity the held copy is
+            // judged against, so a fresh note from the post is
+            // recognised as this card's note from then on.
+            if localNote.id != newValue.id { localNote = newValue }
+        }
+    }
+
+    private var ratingInFlight: Bool {
+        get { swipeState?.communityNoteRatingInFlight ?? localRatingInFlight }
+        nonmutating set {
+            if let swipeState { swipeState.communityNoteRatingInFlight = newValue }
+            else { localRatingInFlight = newValue }
+        }
     }
 
     private var canRate: Bool { app.postActions.capabilities.communityNotesRate && app.auth.isSignedIn }

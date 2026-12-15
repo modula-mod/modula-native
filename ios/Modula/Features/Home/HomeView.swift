@@ -1744,6 +1744,12 @@ struct PostSwipeActions: ViewModifier {
     /// Which settle is current, so a spring a new finger interrupted
     /// cannot unmount the new finger's warp when its completion lands.
     @State private var settleGeneration = 0
+    /// Everything durable the card below can be asked to remember,
+    /// owned here because this modifier's identity never flips and
+    /// the card's does, twice per swipe (see `PostCardSwipeState`).
+    /// One box per row, for the row's whole life: the same lifetime
+    /// the card's own `@State` had before the warp existed.
+    @State private var cardState = PostCardSwipeState()
     private var threshold: CGFloat { PostGestureThresholds.swipeCommitDistance }
     /// The recognizer stays live while a reaction picker is up: disabling
     /// it then meant the takeover close below could never fire, so a
@@ -1789,13 +1795,29 @@ struct PostSwipeActions: ViewModifier {
                 // text, audio, document and PDF at rest; the two-media
                 // post swipe never touches kept its normal ellipsis).
                 // A disabled layer effect is therefore not a resting
-                // state this card may use. The branch is inside this
-                // modifier, over its content placeholder, and it flips
-                // once when a horizontal finger wins and once when the
-                // spring lands -- never per frame. Cards whose state
-                // a remount could hurt (video, PDF, audio, polls, link
-                // cards) are exactly the ones the policy keeps out of
-                // the warp branch altogether.
+                // state this card may use, and SwiftUI offers no
+                // identity-preserving alternative: `visualEffect`
+                // returns one concrete effect type, so an identity
+                // effect at rest and a layer effect under the finger
+                // cannot be two answers from one closure, and
+                // `isEnabled` is the toggle the phone disproved.
+                // The branch is inside this modifier, over its
+                // content placeholder, and it flips once when a
+                // horizontal finger wins and once when the spring
+                // lands -- never per frame. Its two arms are distinct
+                // structural identities, so the card is rebuilt on
+                // each flip (review 6354604566): that is why nothing
+                // durable lives in the card. Expanded text, the
+                // translation block and its record, the spoiler, the
+                // community-note rating and the photo retry are in
+                // `cardState` above the branch and reach both arms
+                // through the environment, so an expanded or
+                // translated post keeps its height mid-finger; the
+                // cards a remount could still hurt (video, PDF,
+                // audio, polls, link cards) are the ones the policy
+                // keeps out of the warp branch altogether. What a
+                // rebuild can still drop is transient by
+                // construction, and `PostCardSwipeState` names it.
                 Group {
                     if warpMounted {
                         content
@@ -1820,7 +1842,18 @@ struct PostSwipeActions: ViewModifier {
                             .frame(width: 0, height: 0)
                             .accessibilityHidden(true)
                     }
-                    .offset(x: renderedOffset)
+                    // On the card, before it travels. `offset` is
+                    // render-only and moves no layout, so an overlay
+                    // applied after it stayed on the resting slot
+                    // while the card slid out from under it -- the
+                    // colour gathered across the slot and the cue
+                    // area, not on the edge of the travelling video,
+                    // PDF or audio card (review 6354604566). The
+                    // Reduce Motion tint lives in the same overlay
+                    // and travels with it, such as it is: that card
+                    // is not offset at all. The Save / Share cues
+                    // stay in the background after the offset, on
+                    // the slot the card is leaving.
                     .overlay {
                         if reduceMotion, !reactionPickerPresented, abs(offset) > 8 {
                             (offset > 0 ? Color.orange : accent).opacity(0.16 * min(abs(offset) / threshold, 1))
@@ -1838,6 +1871,7 @@ struct PostSwipeActions: ViewModifier {
                                 .allowsHitTesting(false)
                         }
                     }
+                    .offset(x: renderedOffset)
                     .background {
                         HStack {
                             if !reactionPickerPresented, offset > 0 {
@@ -1861,6 +1895,10 @@ struct PostSwipeActions: ViewModifier {
                 content
             }
         }
+        // Outside every conditional in this modifier, so the warp
+        // branch, the plain branch and swipe switched off all hand
+        // the card the one box.
+        .environment(\.modulaPostCardSwipeState, cardState)
         .onPreferenceChange(PostReactionPickerPresentedKey.self) { presented in
             reactionPickerPresented = presented
             if presented {
@@ -2076,6 +2114,13 @@ private struct PostSwipeAnchor: UIViewRepresentable {
 ///   note, and the action row. The context menu is an interaction,
 ///   not a drawn view, and the tap tracker and swipe anchor are
 ///   recognizers and a zero-size background outside the filter.
+///   Safe to draw is not the whole audit, because mounting the
+///   effect remounts the card: every durable choice on these cards
+///   -- expanded text, the translation block and its finished
+///   record, a revealed spoiler, a community-note rating, a photo
+///   retry -- is hoisted into `PostCardSwipeState` above the
+///   conditional, and what remains inside is transient or re-read
+///   from geometry and the image cache on return.
 /// - Never rasterised: video (`ModulaPlayerLayerView`, an
 ///   `AVPlayerLayer` representable, with a Menu and Pickers over
 ///   it), PDF (a horizontal scroll of rendered pages with a
@@ -2138,8 +2183,13 @@ enum PostSwipeWarpPolicy {
             mediaKinds: attachments.map(\.kind),
             singleMediaReady: attachments.first?.resolvedRemoteState == .ready,
             hasStructuredLink: post.link != nil,
-            // The rich card PostBody draws for a free-text link, under
-            // exactly the conditions it draws it.
+            // The rich card PostBody draws for a free-text link, read
+            // a little wider than PostBody reads it: this scans the
+            // raw text, PostBody redacts hidden content first, so a
+            // link that lives only inside a spoiler slides instead
+            // of bending. Conservative on purpose -- the policy may
+            // refuse a card the card would have drawn plainly, never
+            // clear one carrying a link card.
             hasWebLinkCard: post.link == nil && post.media.isEmpty
                 && post.text.flatMap { ModulaLinkDetector.firstWebURL(in: $0) } != nil,
             hasModule: post.module != nil,

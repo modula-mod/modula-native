@@ -1478,6 +1478,74 @@ final class PostGestureArbitrationTests: XCTestCase {
         }
         XCTAssertEqual(PostSwipeWarpPolicy.treatment(
             for: post(text: "Read https://example.com/story")), .slideOnly)
+        // Wider than PostBody on purpose, and only in the safe
+        // direction: the policy scans the raw text, PostBody redacts
+        // hidden content first, so a link inside a spoiler -- which
+        // draws no link card -- still slides rather than bends.
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(
+            for: post(text: "The ending is ||https://example.com/ending|| honestly")), .slideOnly)
+    }
+
+    /// Review 6354604566: mounting the liquid metal is a
+    /// conditional around the card, so the card is rebuilt twice per
+    /// swipe and anything durable inside it would collapse under
+    /// the finger. The durable choices therefore live in the one
+    /// box the modifier owns above the branch. A unit test cannot
+    /// mount the branch -- identity is a view-tree fact, and the
+    /// phone check is still owed -- but it can hold the box to what
+    /// the card reads back from it: every choice kept, a translation
+    /// never read back for different words, and one photo's retry
+    /// never another's.
+    @MainActor
+    func testHoistedCardStateKeepsEveryDurableChoice() {
+        let state = PostCardSwipeState()
+        XCTAssertFalse(state.bodyExpanded)
+        XCTAssertFalse(state.showsTranslation)
+        XCTAssertFalse(state.spoilerRevealed)
+        XCTAssertNil(state.communityNote)
+        XCTAssertFalse(state.communityNoteRatingInFlight)
+        XCTAssertEqual(state.photoRetryID(for: "photo-1"), 0)
+
+        state.bodyExpanded = true
+        state.showsTranslation = true
+        state.spoilerRevealed = true
+        state.translation = PostCardSwipeState.Translation(
+            key: PostTranslationPolicy.stateKey(text: "Bonjour le monde", target: "system"),
+            translated: "Hello world", sourceName: "French")
+        state.communityNote = CommunityNote(
+            id: "note-1", text: "Context", status: .helpful,
+            helpfulCount: 3, viewerRating: .helpful)
+        state.communityNoteRatingInFlight = true
+        state.photoRetryIDs["photo-1"] = 2
+
+        // The same box both arms of the conditional are handed.
+        XCTAssertTrue(state.bodyExpanded, "an expanded post keeps its height")
+        XCTAssertTrue(state.showsTranslation)
+        XCTAssertTrue(state.spoilerRevealed)
+        XCTAssertEqual(state.communityNote?.viewerRating, .helpful)
+        XCTAssertTrue(state.communityNoteRatingInFlight,
+                      "a rating still out is not tappable again after a remount")
+        XCTAssertEqual(state.photoRetryID(for: "photo-1"), 2)
+        XCTAssertEqual(state.photoRetryID(for: "photo-2"), 0,
+                       "retrying one picture never reloads another")
+
+        let key = PostTranslationPolicy.stateKey(text: "Bonjour le monde", target: "system")
+        XCTAssertEqual(state.translation(for: key).translated, "Hello world")
+        XCTAssertEqual(state.translation(for: key).sourceName, "French")
+        XCTAssertFalse(state.translation(for: key).showsOriginal)
+        // Edited in place, or a new target language: no translation,
+        // never the old words under the new text.
+        for other in [PostTranslationPolicy.stateKey(text: "Bonsoir le monde", target: "system"),
+                      PostTranslationPolicy.stateKey(text: "Bonjour le monde", target: "ro")] {
+            XCTAssertNil(state.translation(for: other).translated)
+            XCTAssertNil(state.translation(for: other).failure)
+            XCTAssertEqual(state.translation(for: other).key, other)
+        }
+        // A failure is durable too, so a remount cannot quietly ask
+        // Apple for the declined download again.
+        state.translation = PostCardSwipeState.Translation(
+            key: key, failure: .downloadDidNotFinish)
+        XCTAssertEqual(state.translation(for: key).failure, .downloadDidNotFinish)
     }
 
     func testClosedPanelShieldNeverOutlivesThePanel() {

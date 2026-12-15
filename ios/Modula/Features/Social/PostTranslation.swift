@@ -28,28 +28,60 @@ struct PostTranslationControl: View {
         // A post edited in place, or a target changed in Settings, remounts
         // the control instead of keeping a translation of the old text (or
         // into the old language) and never re-offering Translate.
-        PostTranslationContent(text: text, autoStart: autoStart, explicitRequest: explicitRequest)
-            .id(PostTranslationPolicy.stateKey(text: text, target: target))
+        let key = PostTranslationPolicy.stateKey(text: text, target: target)
+        PostTranslationContent(text: text, stateKey: key, autoStart: autoStart,
+                               explicitRequest: explicitRequest)
+            .id(key)
     }
 }
 
 private struct PostTranslationContent: View {
     let text: String
+    /// The exact text and target this control is for, so hoisted
+    /// state can never be read back for different words.
+    let stateKey: String
     var autoStart = false
     var explicitRequest = false
+    /// Local on purpose: the configuration belongs to the view
+    /// Apple hands the session to, and hoisting it would make a
+    /// remount re-run a finished -- or declined -- translation.
+    /// A swipe mid-translation therefore drops that one request
+    /// and offers the button again; everything finished is in
+    /// `record` below.
     @State private var configuration: TranslationSession.Configuration?
-    @State private var translated: String?
-    @State private var translatedSourceName: String?
-    @State private var failure: PostTranslationPolicy.Failure?
     @State private var needsDownload = false
-    @State private var checking = false
-    @State private var showsOriginal = false
+    @State private var localRecord: PostCardSwipeState.Translation?
+    /// Hoisted above the swipe's conditional where a swipe modifier
+    /// stands there, so a shown translation does not collapse when
+    /// the liquid metal remounts the card (see
+    /// `PostCardSwipeState`). The inline control and the menu's
+    /// block read the one record, which is also why they can no
+    /// longer disagree about whether this post is translated.
+    @Environment(\.modulaPostCardSwipeState) private var swipeState
     @Environment(AppEnvironment.self) private var app
+
+    private var record: PostCardSwipeState.Translation {
+        get {
+            if let swipeState { return swipeState.translation(for: stateKey) }
+            if let localRecord, localRecord.key == stateKey { return localRecord }
+            return PostCardSwipeState.Translation(key: stateKey)
+        }
+        nonmutating set {
+            if let swipeState { swipeState.translation = newValue }
+            else { localRecord = newValue }
+        }
+    }
+
+    private func update(_ change: (inout PostCardSwipeState.Translation) -> Void) {
+        var next = record
+        change(&next)
+        record = next
+    }
 
     var body: some View {
         if let decision = PostTranslationPolicy.decision(for: text, explicitRequest: explicitRequest) {
             VStack(alignment: .leading, spacing: 6) {
-                if let translated, !showsOriginal {
+                if let translated = record.translated, !record.showsOriginal {
                     Text(translated)
                         .font(.body)
                         .foregroundStyle(.primary)
@@ -57,13 +89,13 @@ private struct PostTranslationContent: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(app.appearance.liveAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
                         .transition(.opacity)
-                    Text(PostTranslationPolicy.providerLabel(sourceName: translatedSourceName ?? decision.languageName))
+                    Text(PostTranslationPolicy.providerLabel(sourceName: record.sourceName ?? decision.languageName))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
                 Button {
-                    if translated != nil {
-                        showsOriginal.toggle()
+                    if record.translated != nil {
+                        update { $0.showsOriginal.toggle() }
                     } else {
                         Task { await start(decision) }
                     }
@@ -73,14 +105,17 @@ private struct PostTranslationContent: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.primary)
-                .disabled(checking)
+                .disabled(record.checking)
                 .accessibilityHint("Translates this post on your iPhone")
-                if let failure {
+                if let failure = record.failure {
                     Text(failure.message).font(.caption2).foregroundStyle(.secondary)
                 }
             }
             .onAppear {
-                guard autoStart, configuration == nil, translated == nil else { return }
+                // A failure is an answer, not an invitation to ask
+                // Apple again because a swipe remounted this view.
+                guard autoStart, configuration == nil, record.translated == nil,
+                      record.failure == nil else { return }
                 Task { await start(decision) }
             }
             .translationTask(configuration) { session in
@@ -89,17 +124,20 @@ private struct PostTranslationContent: View {
                 nonisolated(unsafe) let session = session
                 do {
                     let response = try await session.translate(text)
-                    translated = response.targetText
-                    translatedSourceName = response.sourceLanguage.languageCode.flatMap {
+                    let sourceName = response.sourceLanguage.languageCode.flatMap {
                         Locale.current.localizedString(forLanguageCode: $0.identifier)
                     }
-                    showsOriginal = false
-                    failure = nil
+                    update {
+                        $0.translated = response.targetText
+                        $0.sourceName = sourceName
+                        $0.showsOriginal = false
+                        $0.failure = nil
+                    }
                 } catch {
                     // A supported-but-not-installed pair that then fails is the
                     // language download not finishing (declined or interrupted);
                     // say that, not the same line as every other failure.
-                    failure = needsDownload ? .downloadDidNotFinish : .failed
+                    update { $0.failure = needsDownload ? .downloadDidNotFinish : .failed }
                 }
             }
         }
@@ -109,14 +147,13 @@ private struct PostTranslationContent: View {
     /// pair is named as such instead of failing as a generic error. With no
     /// confident source there is nothing to check: the session identifies it.
     private func start(_ decision: PostTranslationPolicy.Decision) async {
-        guard !checking else { return }
-        checking = true
-        defer { checking = false }
-        failure = nil
+        guard !record.checking else { return }
+        update { $0.checking = true; $0.failure = nil }
+        defer { update { $0.checking = false } }
         if let source = decision.source {
             switch await PostTranslationPolicy.availability(from: source, to: decision.effectiveTarget) {
             case .unsupported:
-                failure = .unsupported
+                update { $0.failure = .unsupported }
                 return
             case .supported:
                 needsDownload = true
@@ -135,7 +172,7 @@ private struct PostTranslationContent: View {
     }
 
     private func buttonTitle(_ decision: PostTranslationPolicy.Decision) -> String {
-        if translated != nil { return showsOriginal ? "Show translation" : "Show original" }
+        if record.translated != nil { return record.showsOriginal ? "Show translation" : "Show original" }
         if ModulaPreferences.translationHints, let name = decision.languageName {
             return "Translate from \(name)"
         }

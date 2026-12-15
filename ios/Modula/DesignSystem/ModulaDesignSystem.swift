@@ -53,6 +53,11 @@ enum ModulaLayout {
 /// Results are cached (bounded), because rails and registries ask
 /// for the same names on every render.
 enum ModulaSystemSymbol {
+    /// Longer than any symbol this iOS ships, short enough that a
+    /// server or a package cannot hand the cache an essay for a key
+    /// (review 6354604566). A name past it is not a symbol name, so
+    /// it is refused before it is looked up or remembered.
+    static let maximumNameLength = 128
     private static let cache = OSAllocatedUnfairLock(initialState: [String: Bool]())
 
     /// The trimmed name when this iOS can draw it, nil otherwise.
@@ -60,7 +65,8 @@ enum ModulaSystemSymbol {
     /// chosen from local state.
     static func existing(_ candidate: String?) -> String? {
         guard let name = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !name.isEmpty, isDrawable(name) else { return nil }
+              !name.isEmpty, name.count <= maximumNameLength,
+              isDrawable(name) else { return nil }
         return name
     }
 

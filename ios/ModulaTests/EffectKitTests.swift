@@ -347,12 +347,48 @@ final class Finds377And381Tests: XCTestCase {
         XCTAssertEqual(hidden(0, content: 200), ModulaRailFade(), "a rail that fits is never faded")
     }
 
+    /// Review 6354604566: the overlay alignment flips in
+    /// right-to-left, a LinearGradient's unit points do not. Opaque
+    /// must start at the physical edge the band sits on, in both
+    /// directions, or the band is a hard inner stripe.
+    func testScrollEdgeFadeGradientStartsAtThePhysicalEdge() {
+        func points(_ edge: ModulaScrollEdgeFadeMetrics.Edge,
+                    _ direction: LayoutDirection) -> (start: UnitPoint, end: UnitPoint) {
+            ModulaScrollEdgeFadeMetrics.gradientPoints(edge: edge, layoutDirection: direction)
+        }
+        // Left to right: leading is the physical left (x 0).
+        XCTAssertEqual(points(.leading, .leftToRight).start, .leading)
+        XCTAssertEqual(points(.leading, .leftToRight).end, .trailing)
+        XCTAssertEqual(points(.trailing, .leftToRight).start, .trailing)
+        XCTAssertEqual(points(.trailing, .leftToRight).end, .leading)
+        // Right to left: leading is the physical right (x 1), so the
+        // opaque end moves with it, and trailing mirrors.
+        XCTAssertEqual(points(.leading, .rightToLeft).start, .trailing)
+        XCTAssertEqual(points(.leading, .rightToLeft).end, .leading)
+        XCTAssertEqual(points(.trailing, .rightToLeft).start, .leading)
+        XCTAssertEqual(points(.trailing, .rightToLeft).end, .trailing)
+        // The two bands are never the same gradient.
+        for direction in [LayoutDirection.leftToRight, .rightToLeft] {
+            XCTAssertNotEqual(points(.leading, direction).start,
+                              points(.trailing, direction).start)
+        }
+    }
+
     func testSystemSymbolValidationNeverLeavesABlankSlot() {
         XCTAssertEqual(ModulaSystemSymbol.existing("photo"), "photo")
         XCTAssertEqual(ModulaSystemSymbol.existing("  photo  "), "photo", "server whitespace is not a different symbol")
         XCTAssertNil(ModulaSystemSymbol.existing(nil))
         XCTAssertNil(ModulaSystemSymbol.existing(""))
         XCTAssertNil(ModulaSystemSymbol.existing("modula.no.such.symbol.814"))
+        // A candidate past the cap is refused before it can become a
+        // cache key, however it is padded, and the fallback stands.
+        let essay = String(repeating: "a", count: ModulaSystemSymbol.maximumNameLength + 1)
+        XCTAssertNil(ModulaSystemSymbol.existing(essay))
+        XCTAssertNil(ModulaSystemSymbol.existing("  " + essay + "  "))
+        XCTAssertEqual(ModulaSystemSymbol.validated(essay, fallback: "rectangle.stack"),
+                       "rectangle.stack")
+        XCTAssertGreaterThanOrEqual(ModulaSystemSymbol.maximumNameLength, 64,
+                                    "the cap stays clear of real symbol names")
         XCTAssertEqual(ModulaSystemSymbol.validated("photo", fallback: "rectangle.stack"), "photo",
                        "a drawable declared symbol is kept")
         XCTAssertEqual(ModulaSystemSymbol.validated("modula.no.such.symbol.814", fallback: "rectangle.stack"),
