@@ -11,6 +11,7 @@ struct YourAlgorithmSheet: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var restMessage: String?
 
     var body: some View {
         ModulaGlassSheetScaffold(
@@ -43,6 +44,29 @@ struct YourAlgorithmSheet: View {
                         topicRow(topic)
                     }
                 }
+            }
+            // Find 401: rest every suggested topic for 24 hours, or one
+            // from its row. For You and Explore only; Following untouched,
+            // and the Quiet list in Feeds wakes any of them.
+            if !topics.isEmpty {
+                Button("Rest all shown for 24 hours") {
+                    let tags = topics.map(\.hashtagTag)
+                    let repository = QuietRegistryRepository(client: app.client)
+                    Task {
+                        do {
+                            try await repository.restAll(tags: tags)
+                            restMessage = "Resting for 24 hours in For You and Explore. Wake any of them in Feeds, Quiet list."
+                        } catch { restMessage = "Those topics could not rest. Nothing was changed." }
+                    }
+                    HapticEngine.shared.play(.selection)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .accessibilityIdentifier("discover.algorithm.rest-all")
+            }
+            if let restMessage {
+                Text(restMessage).font(.caption).foregroundStyle(.secondary)
+                    .padding(.horizontal, ModulaSpacing.md)
+                    .accessibilityIdentifier("discover.algorithm.rest-message")
             }
             if !app.discover.topicPreferences.isEmpty {
                 Button("Reset all") {
@@ -93,6 +117,17 @@ struct YourAlgorithmSheet: View {
                     Task { await app.discover.setTopicPreference(.hidden, for: key) }
                 } label: {
                     Label(TopicPreference.hidden.title, systemImage: current == .hidden ? "checkmark" : "eye.slash")
+                }
+                Button {
+                    let repository = QuietRegistryRepository(client: app.client)
+                    Task {
+                        do {
+                            try await repository.rest(tag: key)
+                            restMessage = "\(HashtagTag.display(key)) is resting for 24 hours in For You and Explore."
+                        } catch { restMessage = "That topic could not rest. Nothing was changed." }
+                    }
+                } label: {
+                    Label("Rest for 24 hours", systemImage: "moon.zzz")
                 }
             } label: {
                 HStack(spacing: 4) {

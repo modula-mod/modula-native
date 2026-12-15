@@ -616,6 +616,7 @@
 		43CD85093AC4F2B057492721 /* MiniAppViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = BED8F156904EBB456CB665A0 /* MiniAppViews.swift */; };
 		EFF334B5FE5F1D48E419A06D /* FeedsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8AFE5752D06D53F526D75A8 /* FeedsStore.swift */; };
 		3743CF7FDDF2E02AE40C3614 /* FeedsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31C10C1790002279D7D437A3 /* FeedsScreen.swift */; };
+		B401DA75E0EF38F74C031869 /* QuietRegistry.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40108FEC2ADD6A534F4A0EC /* QuietRegistry.swift */; };
 		738767E0866D6EF68B33DD6C /* StarterPackViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D00D55C3B5A8DC389E999C97 /* StarterPackViews.swift */; };
 		5C1D06484069D087272FB774 /* StarterPackStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73FA5C188929E420BF0C92B0 /* StarterPackStore.swift */; };
 		D13E1DBD24B3980AE84622DA /* StarterPackRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00D77F0028517EF34E4CC87A /* StarterPackRepository.swift */; };
@@ -630,6 +631,7 @@
 		E20100000000000000000009 /* SearchScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10100000000000000000009 /* SearchScreen.swift */; };
 		ABE01A33FFC56C72880E08C9 /* SearchResultGroups.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6B37441ABE01A33FFC56C72 /* SearchResultGroups.swift */; };
 		E2010000000000000000000A /* DiscoverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1010000000000000000000A /* DiscoverTests.swift */; };
+		B4014B64AC17C060B9E280FF /* QuietRegistryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40170A13AA52A6719A528BE /* QuietRegistryTests.swift */; };
 		96165E80D0B8B14AC169E06B /* FeedsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84F9C588C6426638EC06E1C7 /* FeedsTests.swift */; };
 		C8094A1BC8EFB7A23595ED5D /* StarterPackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C352287D9604A85DA290D06B /* StarterPackTests.swift */; };
 		0D9C63FB02FC4F6FBEDA54EB /* ChannelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F9853B8A57C4817BF20B014 /* ChannelsTests.swift */; };
@@ -1560,6 +1562,7 @@
 		12D24C1CCB5D4D2CFEC4CBC1 /* FeedsRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedsRepository.swift; path = Features/Feeds/FeedsRepository.swift; sourceTree = "<group>"; };
 		B8AFE5752D06D53F526D75A8 /* FeedsStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedsStore.swift; path = Features/Feeds/FeedsStore.swift; sourceTree = "<group>"; };
 		31C10C1790002279D7D437A3 /* FeedsScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FeedsScreen.swift; path = Features/Feeds/FeedsScreen.swift; sourceTree = "<group>"; };
+		A40108FEC2ADD6A534F4A0EC /* QuietRegistry.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = QuietRegistry.swift; path = Features/Feeds/QuietRegistry.swift; sourceTree = "<group>"; };
 		D00D55C3B5A8DC389E999C97 /* StarterPackViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StarterPackViews.swift; path = Features/StarterPacks/StarterPackViews.swift; sourceTree = "<group>"; };
 		73FA5C188929E420BF0C92B0 /* StarterPackStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StarterPackStore.swift; path = Features/StarterPacks/StarterPackStore.swift; sourceTree = "<group>"; };
 		00D77F0028517EF34E4CC87A /* StarterPackRepository.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = StarterPackRepository.swift; path = Features/StarterPacks/StarterPackRepository.swift; sourceTree = "<group>"; };
@@ -1583,6 +1586,7 @@
 		E10100000000000000000009 /* SearchScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SearchScreen.swift; path = Features/Search/SearchScreen.swift; sourceTree = "<group>"; };
 		B6B37441ABE01A33FFC56C72 /* SearchResultGroups.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SearchResultGroups.swift; path = Features/Search/SearchResultGroups.swift; sourceTree = "<group>"; };
 		E1010000000000000000000A /* DiscoverTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DiscoverTests.swift; sourceTree = "<group>"; };
+		A40170A13AA52A6719A528BE /* QuietRegistryTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = QuietRegistryTests.swift; sourceTree = "<group>"; };
 		84F9C588C6426638EC06E1C7 /* FeedsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FeedsTests.swift; sourceTree = "<group>"; };
 		C352287D9604A85DA290D06B /* StarterPackTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = StarterPackTests.swift; sourceTree = "<group>"; };
 		3F9853B8A57C4817BF20B014 /* ChannelsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChannelsTests.swift; sourceTree = "<group>"; };
@@ -2184,6 +2188,7 @@
 				61D2937B9B9CC1B7AFB8EA18 /* ActivityAuthTests.swift */,
 				2C93B691F063193F45B27F87 /* Round27Tests.swift */,
 				E1010000000000000000000A /* DiscoverTests.swift */,
+				A40170A13AA52A6719A528BE /* QuietRegistryTests.swift */,
 				84F9C588C6426638EC06E1C7 /* FeedsTests.swift */,
 				C352287D9604A85DA290D06B /* StarterPackTests.swift */,
 				3F9853B8A57C4817BF20B014 /* ChannelsTests.swift */,
@@ -2928,6 +2933,7 @@
 				12D24C1CCB5D4D2CFEC4CBC1 /* FeedsRepository.swift */,
 				B8AFE5752D06D53F526D75A8 /* FeedsStore.swift */,
 				31C10C1790002279D7D437A3 /* FeedsScreen.swift */,
+				A40108FEC2ADD6A534F4A0EC /* QuietRegistry.swift */,
 				D00D55C3B5A8DC389E999C97 /* StarterPackViews.swift */,
 				73FA5C188929E420BF0C92B0 /* StarterPackStore.swift */,
 				00D77F0028517EF34E4CC87A /* StarterPackRepository.swift */,
@@ -3520,6 +3526,7 @@
 				FF6331D9D3CC375EF0B825BF /* ActivityAuthTests.swift in Sources */,
 				F063193F45B27F8759AEDB07 /* Round27Tests.swift in Sources */,
 				E2010000000000000000000A /* DiscoverTests.swift in Sources */,
+				B4014B64AC17C060B9E280FF /* QuietRegistryTests.swift in Sources */,
 				96165E80D0B8B14AC169E06B /* FeedsTests.swift in Sources */,
 				C8094A1BC8EFB7A23595ED5D /* StarterPackTests.swift in Sources */,
 				0D9C63FB02FC4F6FBEDA54EB /* ChannelsTests.swift in Sources */,
@@ -4166,6 +4173,7 @@
 				43CD85093AC4F2B057492721 /* MiniAppViews.swift in Sources */,
 				EFF334B5FE5F1D48E419A06D /* FeedsStore.swift in Sources */,
 				3743CF7FDDF2E02AE40C3614 /* FeedsScreen.swift in Sources */,
+				B401DA75E0EF38F74C031869 /* QuietRegistry.swift in Sources */,
 				738767E0866D6EF68B33DD6C /* StarterPackViews.swift in Sources */,
 				5C1D06484069D087272FB774 /* StarterPackStore.swift in Sources */,
 				D13E1DBD24B3980AE84622DA /* StarterPackRepository.swift in Sources */,

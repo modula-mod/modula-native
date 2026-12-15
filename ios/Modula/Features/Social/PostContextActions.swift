@@ -685,6 +685,16 @@ private struct PostMenuOverlay: View {
                         ForEach(PostMuteCandidates.tags(in: request.post.text, muted: app.home.mutedWords), id: \.self) { tag in
                             row("mute-word:\(tag)", "Mute \(tag)", "text.badge.minus")
                         }
+                        // Find 401: rest the exact hashtag for 24 hours,
+                        // For You and Explore only. The tag on the post is
+                        // the whole reason; nothing is inferred.
+                        ForEach(PostMuteCandidates.tags(in: request.post.text, muted: []), id: \.self) { tag in
+                            row("rest-topic:\(tag)", "Rest \(tag) for 24 hours", "moon.zzz")
+                        }
+                        // Find 407: reposts only, never the identity.
+                        if let handle, !app.actingActor.isActingAsNonPrimary {
+                            row("quiet-reposts", "Quiet reposts from @\(handle)", "arrow.2.squarepath")
+                        }
                         if caps.likesList || caps.reactionsList || caps.reactionsSummary { row("interactions", "View Post Interactions", "chart.bar") }
                         if handle != nil { row("block-author", "Block", "nosign", destructive: true) }
                         if request.ownership.menuRows(capabilities: caps).report {
@@ -1024,7 +1034,7 @@ enum PostMenuExecutor {
         // too, so a stale or hand-built request can never report a
         // managed post or open an editor that will refuse it.
         let strangerOnly = id == "report" || id == "spam" || id.hasPrefix("report:")
-            || id == "follow-author" || id == "mute-author"
+            || id == "follow-author" || id == "mute-author" || id == "quiet-reposts"
             || id == "block-author" || id == "block-confirmed"
         if strangerOnly, request.ownership != .other { return }
         if (id == "edit-post" || id == "delete" || id == "delete-confirmed"),
@@ -1077,6 +1087,38 @@ enum PostMenuExecutor {
             app.home.setMutedWords(app.home.mutedWords + [word])
             HapticEngine.shared.play(.success)
             app.navigation.flash("Muted \(word). Undo in Settings › Muted Words", symbol: "text.badge.minus")
+        case let value where value.hasPrefix("rest-topic:"):
+            // Find 401. Server-owned and reversible: Undo wakes it, and the
+            // Quiet list in Feeds reviews it. Following is never touched.
+            let tag = String(value.dropFirst("rest-topic:".count))
+            let repository = QuietRegistryRepository(client: app.client)
+            Task {
+                do {
+                    try await repository.rest(tag: tag)
+                    HapticEngine.shared.play(.success)
+                    app.navigation.flash("\(tag) is resting for 24 hours in For You and Explore", symbol: "moon.zzz", actionTitle: "Undo") {
+                        Task { try? await repository.wake(tag: tag.hasPrefix("#") ? String(tag.dropFirst()) : tag) }
+                    }
+                } catch {
+                    app.navigation.flash("That topic could not rest. Nothing was changed.", symbol: "moon.zzz")
+                }
+            }
+        case "quiet-reposts":
+            // Find 407. Reposts never enter a Modula feed; this stops new
+            // repost notifications from this identity. Posts and quotes stay.
+            guard let author = post.author, !app.actingActor.isActingAsNonPrimary else { return }
+            let repository = QuietRegistryRepository(client: app.client)
+            Task {
+                do {
+                    try await repository.quietReposts(identityID: author.id)
+                    HapticEngine.shared.play(.success)
+                    app.navigation.flash("Repost notifications from @\(author.handle) are quiet. Their posts stay.", symbol: "arrow.2.squarepath", actionTitle: "Undo") {
+                        Task { try? await repository.unquietReposts(identityID: author.id) }
+                    }
+                } catch {
+                    app.navigation.flash("Those reposts could not be quieted. Nothing was changed.", symbol: "arrow.2.squarepath")
+                }
+            }
         case "interactions":
             let caps = app.postActions.capabilities
             if caps.reactionsList || caps.reactionsSummary {
