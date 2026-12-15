@@ -311,15 +311,21 @@ final class MolibooDoorsTests: XCTestCase {
         XCTAssertTrue(prompted("the").isEmpty)
         XCTAssertTrue(prompted("what do you remember about the").isEmpty)
         XCTAssertTrue(prompted("always use the").isEmpty)
-        // One short content word inside a wider question is not
-        // being asked about that memory.
+        // One common content word is not being asked about that
+        // memory, however long it is and whether it stands alone or
+        // inside a wider question, and two subject terms that only
+        // co-occur are not a subject either.
         XCTAssertTrue(prompted("the build and the weather").isEmpty)
-        // The single thing actually asked about, two meaningful
-        // terms, and one distinctive term all count -- and the
-        // pinned entry surfaces only through the same match.
+        XCTAssertTrue(prompted("sister?").isEmpty)
+        XCTAssertTrue(prompted("sister weather").isEmpty)
+        XCTAssertTrue(prompted("doctor weather sister").isEmpty)
+        // A proper place as the memory wrote it, and a shared
+        // subject phrase, do count -- and the pinned entry surfaces
+        // only through the same match.
         XCTAssertEqual(prompted("Porto?"), ["The Porto build uses CMake presets"])
+        XCTAssertEqual(prompted("porto?"), ["The Porto build uses CMake presets"])
         XCTAssertEqual(prompted("metric units please"), ["Always use the metric units"])
-        XCTAssertEqual(prompted("sister weather"), ["My sister is a doctor"])
+        XCTAssertEqual(prompted("sister doctor"), ["My sister is a doctor"])
         XCTAssertEqual(prompted("Porto CMake"), ["The Porto build uses CMake presets"])
     }
 
@@ -465,6 +471,148 @@ final class MolibooDoorsTests: XCTestCase {
                 query: "ceva despre Brașov?", snapshot: snapshot,
                 conversationID: nil, door: .promptedOnly).map(\.item.text),
             ["Bunica locuiește la Brașov de întotdeauna"])
+    }
+
+    func testAskFirstCommonVerbsAndAdverbsNeverQualifyAloneOrInPairs() {
+        // The review's named words first, then common inflections
+        // chosen from outside the implementation: the regular verbs,
+        // gerunds, -ly adverbs and evaluatives below appear in no
+        // list in the retriever, so only the suffix rules and the
+        // evidence thresholds can keep them closed. Every memory is
+        // pinned, and the queries put each word alone, in a wider
+        // query, and next to a real subject term on each side --
+        // where counting it would make a phrase.
+        let common = [
+            "cannot", "thought", "wanted", "needed", "supposed",
+            "changed", "worked", "suddenly", "easily", "hardly",
+            "nearly", "quickly", "slowly", "similarly", "surely",
+            "decided", "finished", "arrived", "believed", "expected",
+            "managed", "noticed", "wondered", "realised", "followed",
+            "returned", "listened", "waited", "hoped", "wished",
+            "planned", "stopped", "running", "sleeping", "driving",
+            "cooking", "waiting", "watching", "reading", "writing",
+            "apparently", "immediately", "carefully", "quietly",
+            "naturally", "hopefully", "seriously", "typically",
+            "unfortunately", "gently", "roughly", "bought", "caught",
+            "taught", "slept", "spent", "wrote", "spoke", "chose",
+            "drove", "built", "stood", "told", "sent", "sold", "held",
+            "abroad", "overnight", "upstairs", "downstairs",
+            "backwards", "forwards", "biggest", "fastest",
+            "comfortable", "expensive", "nervous", "helpful", "endless",
+        ]
+        let retriever = NodusMemoryRetriever()
+        func prompted(_ query: String, _ snapshot: NodusMemorySnapshot) -> [String] {
+            retriever.retrieve(
+                query: query, snapshot: snapshot, conversationID: nil,
+                door: .promptedOnly).map(\.item.text)
+        }
+        for word in common {
+            var snapshot = NodusMemorySnapshot()
+            snapshot.items = [item("A quiet \(word) garden", pinned: true)]
+            for query in ["\(word)?", "\(word) pizza", "pizza \(word) weather",
+                          "quiet \(word)", "\(word) garden"] {
+                XCTAssertTrue(
+                    prompted(query, snapshot).isEmpty,
+                    "common word surfaced a memory: \(query)")
+            }
+        }
+        // Pairs, written as an exact shared phrase and put next to a
+        // real subject term, so counting either word would reach a
+        // phrase or three terms.
+        let pairs = [
+            ("cannot", "thought"), ("wanted", "needed"),
+            ("supposed", "changed"), ("suddenly", "worked"),
+            ("easily", "quickly"), ("hardly", "nearly"),
+            ("slowly", "surely"), ("similarly", "decided"),
+            ("finished", "arrived"), ("believed", "expected"),
+            ("running", "sleeping"), ("driving", "cooking"),
+            ("apparently", "immediately"), ("carefully", "quietly"),
+            ("bought", "slept"), ("caught", "taught"),
+            ("wrote", "spoke"), ("chose", "drove"),
+            ("abroad", "overnight"), ("upstairs", "downstairs"),
+            ("biggest", "fastest"), ("comfortable", "expensive"),
+            ("managed", "noticed"), ("realised", "wondered"),
+            ("naturally", "hopefully"), ("waiting", "watching"),
+        ]
+        for (first, second) in pairs {
+            var snapshot = NodusMemorySnapshot()
+            snapshot.items = [item("A quiet \(first) \(second) garden", pinned: true)]
+            for query in ["\(first) \(second)", "\(first) \(second) pizza",
+                          "quiet \(first) \(second)", "\(first) \(second) garden"] {
+                XCTAssertTrue(
+                    prompted(query, snapshot).isEmpty,
+                    "common pair surfaced a memory: \(query)")
+            }
+        }
+        // The review's own cases, and a pile of common words at once:
+        // a memory merely containing one of them stays closed, and
+        // the one real word beside them is still only one word.
+        var snapshot = NodusMemorySnapshot()
+        snapshot.items = [
+            item("I cannot sleep after coffee", pinned: true),
+            item("I thought the garden was quiet"),
+            item("I wanted a bicycle"),
+        ]
+        for query in ["cannot sleep", "thought about pizza", "wanted pizza",
+                      "wanted bicycle", "cannot thought wanted",
+                      "suddenly changed quickly", "cannot sleep thought",
+                      "walks talks"] {
+            XCTAssertTrue(
+                prompted(query, snapshot).isEmpty,
+                "common words surfaced a memory: \(query)")
+        }
+        snapshot.items = [item("She walks talks daily", pinned: true)]
+        XCTAssertTrue(prompted("walks talks", snapshot).isEmpty)
+        // Capitalising or shouting a common word makes no subject.
+        snapshot.items = [item("The garden Suddenly Changed CANNOT", pinned: true)]
+        XCTAssertTrue(prompted("suddenly changed", snapshot).isEmpty)
+        XCTAssertTrue(prompted("garden suddenly", snapshot).isEmpty)
+        XCTAssertTrue(prompted("cannot?", snapshot).isEmpty)
+    }
+
+    func testAskFirstOpensOnlyOnProperPhraseOrThreeSubjectTerms() {
+        var snapshot = NodusMemorySnapshot()
+        snapshot.items = [
+            item("The Porto build uses CMake presets"),
+            item("The modula701 branch is ready", pinned: true),
+            item("The greenhouse keeps tomato seedlings warm"),
+            item("Grădina bunicii are roșii"),
+            item("My sister is a doctor"),
+        ]
+        let retriever = NodusMemoryRetriever()
+        func prompted(_ query: String) -> [String] {
+            retriever.retrieve(
+                query: query, snapshot: snapshot, conversationID: nil,
+                door: .promptedOnly).map(\.item.text)
+        }
+        // Proper and identifier terms as the memory wrote them, a
+        // shared subject phrase in either language, and three
+        // subject terms raised in a different order with other
+        // subjects between them.
+        XCTAssertEqual(prompted("cmake?"), ["The Porto build uses CMake presets"])
+        XCTAssertEqual(prompted("modula701?"), ["The modula701 branch is ready"])
+        XCTAssertEqual(prompted("sister doctor appointment"), ["My sister is a doctor"])
+        XCTAssertEqual(
+            prompted("ceva despre grădina bunicii"), ["Grădina bunicii are roșii"])
+        XCTAssertEqual(
+            prompted("seedlings weather tomato recipes greenhouse"),
+            ["The greenhouse keeps tomato seedlings warm"])
+        // The accepted losses: a lone common word, a place written
+        // lower-case, and a capital that only starts a sentence.
+        XCTAssertTrue(prompted("pizza?").isEmpty)
+        XCTAssertTrue(prompted("greenhouse?").isEmpty)
+        snapshot.items = [item("the porto build", pinned: true)]
+        XCTAssertTrue(prompted("porto?").isEmpty)
+        XCTAssertEqual(prompted("porto build"), ["the porto build"])
+        snapshot.items = [item("Porto is quiet", pinned: true)]
+        XCTAssertTrue(prompted("Porto?").isEmpty)
+        // The allowed door is not narrowed by any of this.
+        snapshot.items = [item("My sister is a doctor")]
+        XCTAssertEqual(
+            retriever.retrieve(
+                query: "sister", snapshot: snapshot, conversationID: nil,
+                door: .allowed).map(\.item.text),
+            ["My sister is a doctor"])
     }
 
     func testStoreGatesPersonalMemoryButNotASpecialistCasebook() async throws {

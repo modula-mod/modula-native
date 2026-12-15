@@ -32,22 +32,23 @@ struct NodusMemoryRetriever: Sendable {
             .sorted { $0.updatedAt > $1.updatedAt }
             .map { NodusMemoryMatch(item: $0, relevance: 1) }
         guard !queryTerms.isEmpty else { return Array(pinned.prefix(topK)) }
-        let promptedQuery = door == .promptedOnly ? Self.meaningful(queryTerms) : []
-        // Ask first with nothing meaningful asked ("the", "what do
-        // you remember?") surfaces nothing at all.
+        let promptedQuery = door == .promptedOnly
+            ? Self.subjectSequence(Self.tokens(query)) : []
+        // Ask first with no subject asked about ("the", "what do you
+        // remember?", "suddenly wanted") surfaces nothing at all.
         if door == .promptedOnly, promptedQuery.isEmpty { return [] }
         let matched = eligible.filter { door == .promptedOnly || !$0.isPinned }.compactMap { item -> NodusMemoryMatch? in
-            let memoryTerms = terms(item.text)
             let overlap: Set<String>
             if door == .promptedOnly {
                 // Pinned items are in this pool on exactly the same
                 // terms as everything else: pinning never bypasses
                 // the door, earns no boost, and a shared common word
                 // is not being asked about a memory.
-                let meaningful = promptedQuery.intersection(Self.meaningful(memoryTerms))
-                guard Self.isMeaningfulOverlap(meaningful, query: promptedQuery) else { return nil }
-                overlap = meaningful
+                guard let subjectOverlap = Self.promptedMatch(
+                    querySubjects: promptedQuery, memory: item.text) else { return nil }
+                overlap = subjectOverlap
             } else {
+                let memoryTerms = terms(item.text)
                 overlap = Set(queryTerms).intersection(memoryTerms)
                 guard !overlap.isEmpty else { return nil }
             }
@@ -63,28 +64,188 @@ struct NodusMemoryRetriever: Sendable {
         return Array((pinned + matched).prefix(topK))
     }
 
-    /// Prompted-only matching, tightened to what was actually asked
-    /// about. Stopwords (English and Romanian function and generic
-    /// words, long ones included -- "because", "between", "people",
-    /// "deoarece", "intotdeauna" are no more a subject than "the"
-    /// is, however many characters they carry -- both
-    /// diacritic-folded by `terms`) and one-or-two-letter scraps are
-    /// never meaningful. An overlap then counts only when it is at
-    /// least two meaningful terms, one distinctive term of six or
-    /// more characters, or the single meaningful thing the person
-    /// asked about (four or more characters: "Porto?" is a question
-    /// about Porto; "the build and the weather" is not a question
-    /// about a build memory).
-    static func meaningful(_ terms: [String]) -> Set<String> {
-        Set(terms.filter { $0.count >= 3 && !stopwords.contains($0) })
+    /// Prompted-only matching, fail closed by structure rather than
+    /// by hoping a word list is complete. Length is no evidence at
+    /// all: "cannot", "thought", "suddenly" and "similarly" are
+    /// long and still raise no subject, so there is deliberately no
+    /// distinctive-length rule and no lone-common-word rule, however
+    /// the query is phrased. A Personal memory surfaces only on one
+    /// of three kinds of evidence that the person raised its subject:
+    ///
+    /// 1. a proper or identifier term, as the memory itself wrote it
+    ///    -- capitalised away from a sentence start ("in Porto",
+    ///    "la Brasov"), carrying an internal capital ("CMake",
+    ///    "iPhone", "NASA"), or mixing letters and digits
+    ///    ("modula701"). Sentence-initial capitals prove nothing,
+    ///    and a stopword or inflected verb or adverb is not made a
+    ///    subject by being capitalised or shouted.
+    /// 2. a shared subject phrase: two subject terms next to each
+    ///    other, in the same order, in both the query and the memory
+    ///    once non-subjects are removed ("metric units", "sister
+    ///    doctor"). Two subject terms that merely co-occur, in
+    ///    either text, are not enough.
+    /// 3. three or more distinct subject terms in common, for a
+    ///    subject raised in different words or a different order.
+    ///
+    /// Subject terms exclude the English and Romanian stopwords
+    /// below, the finite closed class (auxiliaries, irregular verb
+    /// forms, adverbs that do not end in -ly), and the productive
+    /// inflections that make verbs, adverbs and evaluative
+    /// adjectives -- -ly, -ed, -ing, -est, -able/-ible, -ous, -ful,
+    /// -less, -ive -- so a common verb or adverb contributes no
+    /// evidence alone, in a pair, or towards the three. The lists
+    /// only remove evidence; the thresholds above are what keep an
+    /// unlisted common word from opening the door by itself or with
+    /// one scattered companion.
+    ///
+    /// Privacy beats recall, and the losses are real: a lone
+    /// common-looking word ("pizza?", "sister?") no longer surfaces
+    /// anything, a place written lower-case or only at a sentence
+    /// start needs a phrase or three terms, and nouns that wear a
+    /// verb or adverb ending ("family", "building", "seedling")
+    /// count for nothing here. The allowed door and Specialist
+    /// casebooks are untouched by all of this.
+    private struct Token {
+        let original: String
+        let folded: String
+        let sentenceInitial: Bool
     }
 
-    static func isMeaningfulOverlap(_ overlap: Set<String>, query: Set<String>) -> Bool {
-        if overlap.count >= 2 { return true }
-        guard let only = overlap.first, overlap.count == 1 else { return false }
-        if only.count >= 6 { return true }
-        return query.count == 1 && only.count >= 4
+    private static func tokens(_ value: String) -> [Token] {
+        var result: [Token] = []
+        var current = ""
+        var currentIsInitial = true
+        var nextIsInitial = true
+        func flush() {
+            if current.count > 1 {
+                result.append(Token(
+                    original: current,
+                    folded: current.folding(
+                        options: [.caseInsensitive, .diacriticInsensitive],
+                        locale: .current),
+                    sentenceInitial: currentIsInitial))
+            }
+            current = ""
+        }
+        for character in value {
+            if character.isLetter || character.isNumber {
+                if current.isEmpty {
+                    currentIsInitial = nextIsInitial
+                    nextIsInitial = false
+                }
+                current.append(character)
+            } else {
+                flush()
+                if character == "." || character == "!" || character == "?"
+                    || character == "\n" {
+                    nextIsInitial = true
+                }
+            }
+        }
+        flush()
+        return result
     }
+
+    private static func isIdentifier(_ term: String) -> Bool {
+        term.contains { $0.isLetter } && term.contains { $0.isNumber }
+    }
+
+    private static func isSubject(_ term: String) -> Bool {
+        if isIdentifier(term) { return true }
+        guard term.count >= 3, !stopwords.contains(term),
+              !closedClass.contains(term) else { return false }
+        // Productive non-subject endings, with a floor each so short
+        // nouns survive ("forest", "table", "king", "olive").
+        let endings: [(suffix: String, minimum: Int)] = [
+            ("ly", 5), ("ed", 5), ("ing", 6), ("est", 7), ("able", 7),
+            ("ible", 7), ("ous", 6), ("ful", 7), ("less", 7), ("ive", 8),
+        ]
+        return !endings.contains { term.count >= $0.minimum && term.hasSuffix($0.suffix) }
+    }
+
+    private static func subjectSequence(_ tokens: [Token]) -> [String] {
+        tokens.map(\.folded).filter { isSubject($0) }
+    }
+
+    private static func isProperOrIdentifier(_ token: Token) -> Bool {
+        guard isSubject(token.folded) else { return false }
+        if isIdentifier(token.folded) { return true }
+        let characters = Array(token.original)
+        guard let first = characters.first else { return false }
+        if characters.dropFirst().contains(where: { $0.isUppercase }) { return true }
+        return !token.sentenceInitial && first.isUppercase
+    }
+
+    /// Adjacent subject pairs, in order. Both terms must carry some
+    /// weight, and a pair of -s forms ("walks talks", "plants
+    /// tomatoes") is as likely two third-person verbs as a subject,
+    /// so it needs the three-term rule instead.
+    private static func subjectPhrases(_ sequence: [String]) -> Set<String> {
+        var phrases: Set<String> = []
+        guard sequence.count >= 2 else { return phrases }
+        for index in 0..<(sequence.count - 1) {
+            let first = sequence[index]
+            let second = sequence[index + 1]
+            guard first != second, first.count >= 4, second.count >= 4,
+                  !(first.hasSuffix("s") && second.hasSuffix("s")) else { continue }
+            phrases.insert(first + "\u{1}" + second)
+        }
+        return phrases
+    }
+
+    private static func promptedMatch(
+        querySubjects: [String], memory: String
+    ) -> Set<String>? {
+        let memoryTokens = tokens(memory)
+        let memorySubjects = subjectSequence(memoryTokens)
+        let overlap = Set(querySubjects).intersection(memorySubjects)
+        guard !overlap.isEmpty else { return nil }
+        let proper = Set(memoryTokens.filter { isProperOrIdentifier($0) }.map(\.folded))
+        if !overlap.isDisjoint(with: proper) { return overlap }
+        if overlap.count >= 3 { return overlap }
+        guard !subjectPhrases(querySubjects)
+            .isDisjoint(with: subjectPhrases(memorySubjects)) else { return nil }
+        return overlap
+    }
+
+    /// The finite closed class the suffix rules cannot see:
+    /// auxiliaries and contraction spellings, irregular past and
+    /// participle forms, and adverbs with no -ly to give them away.
+    /// Open vocabulary is not listed here and does not need to be --
+    /// the evidence thresholds above carry that weight.
+    private static let closedClass: Set<String> = [
+        "cannot", "ought", "gonna", "wanna", "gotta", "dunno", "cant",
+        "wont", "dont", "isnt", "arent", "wasnt", "werent", "hasnt",
+        "havent", "hadnt", "wouldnt", "couldnt", "shouldnt", "mustnt",
+        "didnt", "doesnt", "aint", "youre", "theyre", "weve", "theyve",
+        "youll", "theyll", "youd", "theyd", "thats", "whats", "heres",
+        "theres", "yeah", "yep", "nope",
+        "arose", "arisen", "awoke", "awoken", "ate", "bore", "borne",
+        "beaten", "became", "began", "begun", "bitten", "blew", "blown",
+        "broke", "broken", "brought", "built", "bought", "came",
+        "caught", "chose", "chosen", "crept", "dealt", "did", "done",
+        "drew", "drawn", "dreamt", "drank", "drunk", "drove", "driven",
+        "eaten", "fell", "fallen", "felt", "fought", "fled", "flew",
+        "flown", "forbade", "forbidden", "forgave", "forgiven", "found",
+        "froze", "frozen", "gave", "given", "gone", "gotten", "grew",
+        "grown", "heard", "held", "hidden", "kept", "knelt", "knew",
+        "known", "laid", "leapt", "learnt", "left", "lent", "lain",
+        "lost", "made", "meant", "misled", "mistook", "mistaken",
+        "overcame", "rang", "ridden", "risen", "rung", "said", "sang",
+        "sank", "saw", "seen", "sent", "shaken", "shone", "shook",
+        "shown", "slept", "slid", "sold", "sought", "spat", "spent",
+        "spoke", "spoken", "spun", "stood", "stole", "stolen", "stuck",
+        "struck", "sung", "sunk", "swam", "swept", "swore", "sworn",
+        "swum", "swung", "taken", "taught", "thought", "threw",
+        "thrown", "told", "took", "tore", "torn", "understood", "went",
+        "wept", "withdrew", "withdrawn", "woke", "woken", "wore",
+        "worn", "wrote", "written",
+        "abroad", "afterward", "afterwards", "backward", "backwards",
+        "downstairs", "forth", "forward", "forwards", "henceforth",
+        "indoors", "onward", "onwards", "outdoors", "overnight",
+        "thereby", "thrice", "twice", "upstairs", "whereby", "wherein",
+        "bineinteles", "fireste", "oarecum", "totodata",
+    ]
 
     private static let stopwords: Set<String> = [
         // English function words, including the long ones a bare
