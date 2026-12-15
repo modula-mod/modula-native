@@ -420,7 +420,8 @@ final class AppEnvironment {
             knowledge: nodusKnowledgeStore,
             memory: nodusMemoryStore,
             intelligence: intelligence,
-            searchProvider: provider
+            searchProvider: provider,
+            doorsClient: client
         )
     }
 

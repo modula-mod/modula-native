@@ -639,7 +639,7 @@ struct MolibooWorldView: View {
             // The composer exists before any network read, so its
             // safe-area inset is in the first layout and the home
             // never jumps when the chat model arrives.
-            if chat == nil { chat = MolibooChatModel(backend: MolibooIntelligenceChatBackend(service: app.intelligence, memory: app.nodusMemoryStore)) }
+            if chat == nil { chat = MolibooChatModel(backend: MolibooIntelligenceChatBackend(service: app.intelligence, memory: app.nodusMemoryStore, doorsClient: app.client)) }
             if genesisStore == nil, let accountID = app.auth.account?.accountId {
                 let created = MolibooGenesisStore(client: app.client, accountID: accountID)
                 genesisStore = created

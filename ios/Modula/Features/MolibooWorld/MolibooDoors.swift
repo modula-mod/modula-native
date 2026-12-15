@@ -87,95 +87,184 @@ enum MolibooDoorPurpose: String, Sendable {
 /// path and for a greeting whose evaluation cannot reach the server.
 ///
 /// Absent is closed. So is anything this build does not recognise: an
-/// unknown domain, an unknown state, or a stored value that is not a
-/// plain string dictionary all read as no confirmed state at all.
-/// Only a validated server response writes here, and the central
-/// account purge (`AccountScopedDefaultsPurge`) removes the key on
-/// every sign-out and account switch, so one account's doors can
-/// never govern -- or open -- the next account's companion.
+/// unknown domain, an unknown state, a value without a readable
+/// confirmation time, or a stored value that is not a plain string
+/// dictionary all read as no confirmed state at all. So is STALE:
+/// every state carries the time the server confirmed it, and a
+/// confirmation older than `confirmationTTL` (or dated in the future)
+/// reads as closed, so a door closed elsewhere can never stay
+/// stale-open on this device indefinitely. Retrieval refreshes a
+/// stale personal-memory door from the server before it reads memory
+/// (`refreshPersonalMemoryIfStale`); if that refresh cannot confirm
+/// a state, the door stays closed. Only a validated server response
+/// writes here, and the central account purge
+/// (`AccountScopedDefaultsPurge`) removes the single key -- states and
+/// their confirmation times together -- on every sign-out and account
+/// switch, so one account's doors can never govern -- or open -- the
+/// next account's companion.
 enum MolibooDoorsCache {
     static let defaultsKey = "moliboo.doors.states.v1"
+    /// How long a server confirmation may govern this device without
+    /// being re-asked. Short enough that a door closed elsewhere
+    /// closes here within minutes even offline; retrieval re-asks
+    /// before use, so an online device never waits this long.
+    static let confirmationTTL: TimeInterval = 15 * 60
 
-    static func states(defaults: UserDefaults = .standard) -> [MolibooDoorDomain: MolibooDoorState] {
+    private struct Entry {
+        var state: MolibooDoorState
+        var confirmedAt: Date
+    }
+
+    /// Fresh entries only: a stale, future-dated or unreadable entry
+    /// is not an entry, so no caller can forget the expiry.
+    private static func entries(
+        defaults: UserDefaults, now: Date
+    ) -> [MolibooDoorDomain: Entry] {
         // A value that is not exactly [String: String] is unknown, and
         // unknown is closed -- not partially salvaged.
         guard let raw = defaults.dictionary(forKey: defaultsKey) as? [String: String] else { return [:] }
-        var states: [MolibooDoorDomain: MolibooDoorState] = [:]
-        for (domain, state) in raw {
-            guard let domain = MolibooDoorDomain(rawValue: domain),
-                  let state = MolibooDoorState(rawValue: state) else { continue }
-            states[domain] = state
+        var entries: [MolibooDoorDomain: Entry] = [:]
+        for (domain, value) in raw {
+            // "state|confirmedAtEpoch" -- a bare state with no
+            // confirmation time (including anything an older build
+            // wrote) confirms nothing.
+            let parts = value.split(separator: "|", omittingEmptySubsequences: false)
+            guard parts.count == 2,
+                  let domain = MolibooDoorDomain(rawValue: domain),
+                  let state = MolibooDoorState(rawValue: String(parts[0])),
+                  let epoch = TimeInterval(String(parts[1])), epoch.isFinite
+            else { continue }
+            let confirmedAt = Date(timeIntervalSince1970: epoch)
+            let age = now.timeIntervalSince(confirmedAt)
+            guard age >= 0, age <= confirmationTTL else { continue }
+            entries[domain] = Entry(state: state, confirmedAt: confirmedAt)
         }
-        return states
+        return entries
     }
 
-    /// The confirmed state, or nil when the server has never confirmed
-    /// one. Callers must not substitute a default: nil is closed.
+    static func states(
+        defaults: UserDefaults = .standard, now: Date = Date()
+    ) -> [MolibooDoorDomain: MolibooDoorState] {
+        entries(defaults: defaults, now: now).mapValues(\.state)
+    }
+
+    /// The freshly confirmed state, or nil when the server has not
+    /// confirmed one within the TTL. Callers must not substitute a
+    /// default: nil is closed.
     static func state(
-        _ domain: MolibooDoorDomain, defaults: UserDefaults = .standard
+        _ domain: MolibooDoorDomain, defaults: UserDefaults = .standard,
+        now: Date = Date()
     ) -> MolibooDoorState? {
-        states(defaults: defaults)[domain]
+        states(defaults: defaults, now: now)[domain]
     }
 
     static func access(
         _ domain: MolibooDoorDomain, purpose: MolibooDoorPurpose,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard, now: Date = Date()
     ) -> MolibooDoorAccess {
-        guard let state = state(domain, defaults: defaults) else { return .denied }
+        guard let state = state(domain, defaults: defaults, now: now) else { return .denied }
         return purpose.access(for: state)
     }
 
     static func retrievalAccess(
-        _ domain: MolibooDoorDomain, defaults: UserDefaults = .standard
+        _ domain: MolibooDoorDomain, defaults: UserDefaults = .standard,
+        now: Date = Date()
     ) -> MolibooDoorAccess {
-        access(domain, purpose: .retrieval, defaults: defaults)
+        access(domain, purpose: .retrieval, defaults: defaults, now: now)
     }
 
     static func proactiveAccess(
-        _ domain: MolibooDoorDomain, defaults: UserDefaults = .standard
+        _ domain: MolibooDoorDomain, defaults: UserDefaults = .standard,
+        now: Date = Date()
     ) -> MolibooDoorAccess {
-        access(domain, purpose: .proactive, defaults: defaults)
+        access(domain, purpose: .proactive, defaults: defaults, now: now)
     }
 
     /// A complete, validated server answer replaces the cache whole:
     /// a domain the server no longer confirms does not linger open.
     static func replaceAll(
-        _ states: [MolibooDoorDomain: MolibooDoorState], defaults: UserDefaults = .standard
+        _ states: [MolibooDoorDomain: MolibooDoorState],
+        defaults: UserDefaults = .standard, now: Date = Date()
     ) {
-        save(states, defaults: defaults)
+        save(states.mapValues { Entry(state: $0, confirmedAt: now) }, defaults: defaults)
     }
 
     /// A partial evaluation updates the domains it honestly answered
     /// and evicts the ones it did not (missing, conflicting or
     /// inconsistent), so an untrusted answer closes a door rather
-    /// than leaving a stale open state in charge.
+    /// than leaving a stale open state in charge. Untouched domains
+    /// keep their own confirmation time -- an answer about goals
+    /// never extends personal memory's TTL -- and stale ones are
+    /// dropped rather than re-stamped.
     static func apply(
         _ updates: [MolibooDoorDomain: MolibooDoorState],
         evicting untrusted: Set<MolibooDoorDomain>,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard, now: Date = Date()
     ) {
-        var states = states(defaults: defaults)
-        for domain in untrusted { states[domain] = nil }
+        var current = entries(defaults: defaults, now: now)
+        for domain in untrusted { current[domain] = nil }
         for (domain, state) in updates where !untrusted.contains(domain) {
-            states[domain] = state
+            current[domain] = Entry(state: state, confirmedAt: now)
         }
-        save(states, defaults: defaults)
+        save(current, defaults: defaults)
     }
 
     static func purgeForAccountChange(defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: defaultsKey)
     }
 
-    private static func save(
-        _ states: [MolibooDoorDomain: MolibooDoorState], defaults: UserDefaults
-    ) {
-        guard !states.isEmpty else {
+    private static func save(_ entries: [MolibooDoorDomain: Entry], defaults: UserDefaults) {
+        guard !entries.isEmpty else {
             defaults.removeObject(forKey: defaultsKey)
             return
         }
         var raw: [String: String] = [:]
-        for (domain, state) in states { raw[domain.rawValue] = state.rawValue }
+        for (domain, entry) in entries {
+            raw[domain.rawValue] =
+                "\(entry.state.rawValue)|\(entry.confirmedAt.timeIntervalSince1970)"
+        }
         defaults.set(raw, forKey: defaultsKey)
+    }
+}
+
+/// What a doors failure was, for the two decisions that depend on it:
+/// only an ordinary connectivity failure may fall back to a fresh
+/// cached confirmation, and an account change or an authentication
+/// failure aborts the consumer outright. A rejection, a missing route
+/// or an unreadable answer is the server (or its absence) speaking --
+/// never a reason to reopen a cached door.
+enum MolibooDoorsFailure: Equatable, Sendable {
+    case connectivity, accountChanged, authentication, cancelled, other
+
+    static func classify(_ error: Error) -> MolibooDoorsFailure {
+        if error is CancellationError || (error as? URLError)?.code == .cancelled {
+            return .cancelled
+        }
+        if GreenfieldClient.isConnectivityFailure(error) { return .connectivity }
+        guard let api = error as? APIError else { return .other }
+        switch api {
+        case .accountChanged: return .accountChanged
+        case .unauthenticated, .stepUpRequired: return .authentication
+        case .rejected(let status, _), .reasonRejected(let status, _, _),
+             .dependencyRejected(let status, _, _):
+            return status == 401 || status == 403 ? .authentication : .other
+        default: return .other
+        }
+    }
+}
+
+/// Failure copy that cannot contradict the cache: "stay closed" is
+/// said only when no fresh confirmation is in force. While one is,
+/// Settings says plainly that the last confirmed doors still govern
+/// until they expire -- without inventing rows for them.
+enum MolibooDoorsFailureCopy {
+    static let accountChanged =
+        "The account changed, so no doors are shown. Retry to load this account's doors."
+
+    static func failure(hasFreshConfirmedDoors: Bool) -> String {
+        hasFreshConfirmedDoors
+            ? "Doors could not be reached. The last doors the server confirmed remain in force until that confirmation expires; any door without a recent confirmation stays closed."
+            : "Doors could not be reached, and no recent server confirmation is in force, so they stay closed."
     }
 }
 
@@ -274,22 +363,30 @@ struct MolibooDoorsAPI: Sendable {
     /// `invalidResponse` for an answer that is not the complete list;
     /// both clear the cache first, so neither a missing route nor a
     /// malformed answer leaves a stale door open. A plain network
-    /// failure keeps the last confirmed states: offline is not the
-    /// server changing its mind.
-    func doors() async throws -> [MolibooDoorDomain: MolibooDoorState] {
-        let binding = try await requireBinding()
+    /// failure keeps the last confirmed states until their TTL
+    /// expires: offline is not the server changing its mind, but it
+    /// is not a fresh confirmation either.
+    func doors(
+        expectedBinding: GreenfieldClient.AccountBinding? = nil
+    ) async throws -> [MolibooDoorDomain: MolibooDoorState] {
+        let binding = try await requireBinding(expectedBinding)
         let value: JSONValue
         do {
             value = try await client.authenticatedJSON(
                 "GET", path: "/v1/me/moliboo/doors",
                 coalesceGET: false, expectedAccount: binding)
         } catch APIError.routeNotFound {
+            // The client epoch-checks success, not this error: a
+            // request started under the departing account must not
+            // clear the new account's cache when it lands late.
+            try await requireCurrent(binding)
             MolibooDoorsCache.purgeForAccountChange()
             throw APIError.routeNotFound
         }
         guard let rows = value["doors"]?.array,
               let states = MolibooDoorsWire.completeStates(rows: rows)
         else {
+            try await requireCurrent(binding)
             MolibooDoorsCache.purgeForAccountChange()
             throw APIError.invalidResponse
         }
@@ -303,9 +400,10 @@ struct MolibooDoorsAPI: Sendable {
     /// and an answer confirming something else is not trusted.
     @discardableResult
     func set(
-        _ domain: MolibooDoorDomain, to state: MolibooDoorState
+        _ domain: MolibooDoorDomain, to state: MolibooDoorState,
+        expectedBinding: GreenfieldClient.AccountBinding? = nil
     ) async throws -> [MolibooDoorDomain: MolibooDoorState] {
-        let binding = try await requireBinding()
+        let binding = try await requireBinding(expectedBinding)
         let value: JSONValue
         do {
             value = try await client.authenticatedJSON(
@@ -313,6 +411,10 @@ struct MolibooDoorsAPI: Sendable {
                 body: .object(["state": .string(state.rawValue)]),
                 expectedAccount: binding)
         } catch APIError.routeNotFound {
+            // The client epoch-checks success, not this error: a
+            // request started under the departing account must not
+            // clear the new account's cache when it lands late.
+            try await requireCurrent(binding)
             MolibooDoorsCache.purgeForAccountChange()
             throw APIError.routeNotFound
         }
@@ -320,6 +422,7 @@ struct MolibooDoorsAPI: Sendable {
               let states = MolibooDoorsWire.completeStates(rows: rows),
               states[domain] == state
         else {
+            try await requireCurrent(binding)
             MolibooDoorsCache.purgeForAccountChange()
             throw APIError.invalidResponse
         }
@@ -333,12 +436,13 @@ struct MolibooDoorsAPI: Sendable {
     /// inconsistent, with that domain's cached state evicted. A
     /// missing route or an unreadable envelope closes the requested
     /// domains before throwing, so a caller's cache fallback cannot
-    /// reopen them; a plain network failure leaves the last
-    /// confirmed states to fall back to.
+    /// reopen them; a plain network failure leaves a still-fresh
+    /// confirmation to fall back to, and nothing else.
     func evaluate(
-        purpose: MolibooDoorPurpose, domains: [MolibooDoorDomain]
+        purpose: MolibooDoorPurpose, domains: [MolibooDoorDomain],
+        expectedBinding: GreenfieldClient.AccountBinding? = nil
     ) async throws -> [MolibooDoorDomain: MolibooDoorAccess] {
-        let binding = try await requireBinding()
+        let binding = try await requireBinding(expectedBinding)
         let value: JSONValue
         do {
             value = try await client.authenticatedJSON(
@@ -349,12 +453,14 @@ struct MolibooDoorsAPI: Sendable {
                 ]),
                 expectedAccount: binding)
         } catch APIError.routeNotFound {
+            try await requireCurrent(binding)
             MolibooDoorsCache.apply([:], evicting: Set(domains))
             throw APIError.routeNotFound
         }
         guard value["purpose"]?.string == purpose.rawValue,
               let rows = value["decisions"]?.array
         else {
+            try await requireCurrent(binding)
             MolibooDoorsCache.apply([:], evicting: Set(domains))
             throw APIError.invalidResponse
         }
@@ -364,11 +470,36 @@ struct MolibooDoorsAPI: Sendable {
         return evaluation.access
     }
 
+    /// The bounded personal-memory refresh, called before every
+    /// Personal retrieval: a fresh confirmation is left alone, a
+    /// stale or absent one is re-asked of the server (audited, as a
+    /// retrieval evaluation). Every failure -- offline, rejected,
+    /// undeployed, account changed -- leaves the door exactly as the
+    /// cache reads it: closed, because stale and absent are closed
+    /// and `evaluate` re-checks the account binding before any cache
+    /// mutation. There is no fallback here to get wrong.
+    func refreshPersonalMemoryIfStale(now: Date = Date()) async {
+        guard let binding = await client.currentAccountBinding(),
+              MolibooDoorsCache.state(.personalMemory, now: now) == nil
+        else { return }
+        _ = try? await evaluate(
+            purpose: .retrieval, domains: [.personalMemory], expectedBinding: binding)
+    }
+
     /// Doors are one account's policy. Binding every request -- and
-    /// re-checking before the cache write -- means an answer asked
-    /// for under one account can never be cached for the next one
-    /// because it landed after a switch.
-    private func requireBinding() async throws -> GreenfieldClient.AccountBinding {
+    /// re-checking before EVERY cache mutation, purges and evictions
+    /// on error paths included -- means an answer asked for under one
+    /// account can never be cached for the next one, or clear the
+    /// next one's cache, because it landed after a switch. A caller
+    /// that captured its binding earlier (the greeting, before it
+    /// read anything) passes it in, so the whole flow is one account.
+    private func requireBinding(
+        _ expected: GreenfieldClient.AccountBinding?
+    ) async throws -> GreenfieldClient.AccountBinding {
+        if let expected {
+            try await requireCurrent(expected)
+            return expected
+        }
         guard let binding = await client.currentAccountBinding() else {
             throw APIError.unauthenticated
         }
@@ -393,7 +524,7 @@ struct MolibooDoorsSettingsSection: View {
     private enum Phase: Equatable {
         case loading
         case unavailable
-        case failed
+        case failed(String)
         case loaded([MolibooDoorDomain: MolibooDoorState])
     }
 
@@ -426,8 +557,8 @@ struct MolibooDoorsSettingsSection: View {
                 case .unavailable:
                     message(
                         "Doors are not available on this server yet. Until they are, goals, care and personal memory stay closed to your Moliboo.")
-                case .failed:
-                    message("Doors could not be loaded, so they stay closed.")
+                case .failed(let text):
+                    message(text)
                 case .loading:
                     HStack { ProgressView(); Text("Loading doors…").font(.subheadline).foregroundStyle(.secondary) }
                         .frame(minHeight: 52)
@@ -477,7 +608,18 @@ struct MolibooDoorsSettingsSection: View {
         } catch APIError.routeNotFound {
             phase = .unavailable
         } catch {
-            phase = .failed
+            // The copy follows the cache, never the other way round:
+            // a fresh cached confirmation still governs retrieval,
+            // so a failed load may not claim the doors stay closed.
+            switch MolibooDoorsFailure.classify(error) {
+            case .cancelled:
+                return
+            case .accountChanged:
+                phase = .failed(MolibooDoorsFailureCopy.accountChanged)
+            case .connectivity, .authentication, .other:
+                phase = .failed(MolibooDoorsFailureCopy.failure(
+                    hasFreshConfirmedDoors: !MolibooDoorsCache.states().isEmpty))
+            }
         }
     }
 
@@ -490,13 +632,25 @@ struct MolibooDoorsSettingsSection: View {
             phase = .loaded(try await MolibooDoorsAPI(client: app.client).set(domain, to: state))
         } catch APIError.routeNotFound {
             phase = .unavailable
-        } catch APIError.invalidResponse {
-            // The answer could not be trusted and the cache was
-            // cleared with it; showing the old rows would be a lie.
-            phase = .failed
         } catch {
-            // The server did not agree, so the row does not move.
-            saveFailed = true
+            switch MolibooDoorsFailure.classify(error) {
+            case .cancelled:
+                break
+            case .accountChanged:
+                // These rows were the departing account's; they go.
+                phase = .failed(MolibooDoorsFailureCopy.accountChanged)
+            case .connectivity, .authentication, .other:
+                // The old rows may stay only while a complete fresh
+                // confirmation still backs them. An untrusted answer
+                // cleared the cache, and an expired one governs
+                // nothing -- showing either would be a lie.
+                if MolibooDoorsCache.states().count == MolibooDoorDomain.allCases.count {
+                    saveFailed = true
+                } else {
+                    phase = .failed(MolibooDoorsFailureCopy.failure(
+                        hasFreshConfirmedDoors: !MolibooDoorsCache.states().isEmpty))
+                }
+            }
         }
     }
 }

@@ -37,9 +37,15 @@ final class MolibooDoorsTests: XCTestCase {
     }
 
     func testUnknownStoredValuesAreClosed() {
-        // Unknown state, unknown domain: neither confirms anything.
+        // Unknown state, unknown domain, and a bare state with no
+        // confirmation time: none of them confirms anything. Only
+        // the timestamped care entry stands.
+        let now = Date()
         defaults.set(
-            ["goals": "wide_open", "topics": "open", "care": "open"],
+            ["goals": "wide_open|\(now.timeIntervalSince1970)",
+             "topics": "open|\(now.timeIntervalSince1970)",
+             "personal_memory": "open",
+             "care": "open|\(now.timeIntervalSince1970)"],
             forKey: MolibooDoorsCache.defaultsKey)
         XCTAssertEqual(MolibooDoorsCache.retrievalAccess(.goals, defaults: defaults), .denied)
         XCTAssertEqual(MolibooDoorsCache.states(defaults: defaults), [.care: .open])
@@ -94,6 +100,65 @@ final class MolibooDoorsTests: XCTestCase {
         for domain in MolibooDoorDomain.allCases {
             XCTAssertEqual(MolibooDoorsCache.retrievalAccess(domain, defaults: defaults), .denied)
         }
+    }
+
+    func testStaleOrFutureConfirmationIsClosedAndApplyNeverExtendsAnotherDoor() {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let ttl = MolibooDoorsCache.confirmationTTL
+        MolibooDoorsCache.replaceAll(
+            [.goals: .open, .personalMemory: .open], defaults: defaults, now: t0)
+        XCTAssertEqual(
+            MolibooDoorsCache.retrievalAccess(
+                .personalMemory, defaults: defaults, now: t0.addingTimeInterval(ttl)),
+            .allowed)
+        // One second past the TTL the stale-open door is closed, with
+        // no refresh having run; a future-dated one never opened.
+        XCTAssertEqual(
+            MolibooDoorsCache.retrievalAccess(
+                .personalMemory, defaults: defaults, now: t0.addingTimeInterval(ttl + 1)),
+            .denied)
+        XCTAssertEqual(
+            MolibooDoorsCache.retrievalAccess(
+                .personalMemory, defaults: defaults, now: t0.addingTimeInterval(-1)),
+            .denied)
+        // An evaluation about goals re-stamps goals only: personal
+        // memory still expires on its own confirmation time.
+        MolibooDoorsCache.apply(
+            [.goals: .never], evicting: [], defaults: defaults,
+            now: t0.addingTimeInterval(600))
+        let later = t0.addingTimeInterval(ttl + 1)
+        XCTAssertEqual(MolibooDoorsCache.state(.goals, defaults: defaults, now: later), .never)
+        XCTAssertNil(MolibooDoorsCache.state(.personalMemory, defaults: defaults, now: later))
+    }
+
+    func testOnlyOrdinaryConnectivityMayFallBack() {
+        XCTAssertEqual(
+            MolibooDoorsFailure.classify(URLError(.notConnectedToInternet)), .connectivity)
+        XCTAssertEqual(MolibooDoorsFailure.classify(URLError(.timedOut)), .connectivity)
+        XCTAssertEqual(MolibooDoorsFailure.classify(URLError(.cancelled)), .cancelled)
+        XCTAssertEqual(MolibooDoorsFailure.classify(CancellationError()), .cancelled)
+        XCTAssertEqual(MolibooDoorsFailure.classify(APIError.accountChanged), .accountChanged)
+        XCTAssertEqual(MolibooDoorsFailure.classify(APIError.unauthenticated), .authentication)
+        XCTAssertEqual(
+            MolibooDoorsFailure.classify(APIError.rejected(401, "UNAUTHENTICATED")),
+            .authentication)
+        XCTAssertEqual(
+            MolibooDoorsFailure.classify(APIError.rejected(403, "FORBIDDEN")), .authentication)
+        // Rejections, a missing route and an unreadable answer are
+        // never a cache fallback.
+        XCTAssertEqual(
+            MolibooDoorsFailure.classify(APIError.rejected(500, "SERVER_UNAVAILABLE")), .other)
+        XCTAssertEqual(MolibooDoorsFailure.classify(APIError.routeNotFound), .other)
+        XCTAssertEqual(MolibooDoorsFailure.classify(APIError.invalidResponse), .other)
+    }
+
+    func testFailureCopyNeverContradictsAFreshCachedDoor() {
+        let fresh = MolibooDoorsFailureCopy.failure(hasFreshConfirmedDoors: true)
+        XCTAssertTrue(fresh.contains("remain in force"))
+        XCTAssertFalse(fresh.contains("no recent server confirmation"))
+        let closed = MolibooDoorsFailureCopy.failure(hasFreshConfirmedDoors: false)
+        XCTAssertTrue(closed.contains("no recent server confirmation"))
+        XCTAssertTrue(closed.contains("stay closed"))
     }
 
     // MARK: Wire -- the complete list Settings may show
@@ -227,6 +292,35 @@ final class MolibooDoorsTests: XCTestCase {
             query: "unrelated zebras", snapshot: snapshot, conversationID: nil,
             door: .allowed)
         XCTAssertEqual(open.map(\.item.text), ["Always use metric units"])
+    }
+
+    func testPromptedOnlyNeedsMeaningfulOverlapAndPinnedNeverBypasses() {
+        var snapshot = NodusMemorySnapshot()
+        snapshot.items = [
+            item("Always use the metric units", pinned: true),
+            item("The Porto build uses CMake presets"),
+            item("My sister is a doctor"),
+        ]
+        let retriever = NodusMemoryRetriever()
+        func prompted(_ query: String) -> [String] {
+            retriever.retrieve(
+                query: query, snapshot: snapshot, conversationID: nil,
+                door: .promptedOnly).map(\.item.text)
+        }
+        // Common words alone ask about nothing -- pinned included.
+        XCTAssertTrue(prompted("the").isEmpty)
+        XCTAssertTrue(prompted("what do you remember about the").isEmpty)
+        XCTAssertTrue(prompted("always use the").isEmpty)
+        // One short content word inside a wider question is not
+        // being asked about that memory.
+        XCTAssertTrue(prompted("the build and the weather").isEmpty)
+        // The single thing actually asked about, two meaningful
+        // terms, and one distinctive term all count -- and the
+        // pinned entry surfaces only through the same match.
+        XCTAssertEqual(prompted("Porto?"), ["The Porto build uses CMake presets"])
+        XCTAssertEqual(prompted("metric units please"), ["Always use the metric units"])
+        XCTAssertEqual(prompted("sister weather"), ["My sister is a doctor"])
+        XCTAssertEqual(prompted("Porto CMake"), ["The Porto build uses CMake presets"])
     }
 
     func testStoreGatesPersonalMemoryButNotASpecialistCasebook() async throws {

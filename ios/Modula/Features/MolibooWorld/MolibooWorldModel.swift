@@ -486,16 +486,29 @@ struct MolibooIntelligenceChatBackend: MolibooChatBackend {
     /// Memories the Moliboo can recall. Nil when the caller has no store (the
     /// backend still works — it just answers without memory).
     let memory: NodusMemoryStore?
+    /// For the personal-memory door refresh before retrieval. Nil
+    /// means no refresh: a stale or absent confirmation is closed.
+    let doorsClient: GreenfieldClient?
 
-    init(service: any ModulaIntelligenceService, memory: NodusMemoryStore? = nil) {
+    init(
+        service: any ModulaIntelligenceService, memory: NodusMemoryStore? = nil,
+        doorsClient: GreenfieldClient? = nil
+    ) {
         self.service = service
         self.memory = memory
+        self.doorsClient = doorsClient
     }
 
     func reply(to text: String, as character: String) async throws -> (text: String, provider: String) {
         var memoryBlock = ""
         var includedMemoryIDs: [UUID] = []
         if let memory {
+            // Doors: re-ask a stale or absent personal-memory
+            // confirmation before reading memory; any failure leaves
+            // the door closed inside the store's cache gate.
+            if let doorsClient {
+                await MolibooDoorsAPI(client: doorsClient).refreshPersonalMemoryIfStale()
+            }
             // No truncation here: every retrieved line goes into the prompt
             // below, so these are exactly the memories handed to the model.
             let matches = await memory.retrieve(query: text, conversationID: nil, topK: 3, partition: .personal)

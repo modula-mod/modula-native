@@ -11,6 +11,10 @@ actor NodusConversationEngine {
     private let memory: NodusMemoryStore
     private let intelligence: ModulaIntelligence
     private let searchProvider: (any NodusSearchProvider)?
+    /// For the personal-memory door refresh before retrieval. Nil
+    /// (tests, fixtures) means no refresh: the cache alone governs,
+    /// and a stale or absent confirmation is closed.
+    private let doorsClient: GreenfieldClient?
     private let freshness = NodusFreshnessClassifier()
     private let deepCoordinator = NodusDeepReasoningCoordinator()
 
@@ -19,13 +23,15 @@ actor NodusConversationEngine {
         knowledge: NodusKnowledgeStore,
         memory: NodusMemoryStore,
         intelligence: ModulaIntelligence,
-        searchProvider: (any NodusSearchProvider)?
+        searchProvider: (any NodusSearchProvider)?,
+        doorsClient: GreenfieldClient? = nil
     ) {
         self.conversations = conversations
         self.knowledge = knowledge
         self.memory = memory
         self.intelligence = intelligence
         self.searchProvider = searchProvider
+        self.doorsClient = doorsClient
     }
 
     func send(
@@ -98,6 +104,12 @@ actor NodusConversationEngine {
         let memories: [NodusMemoryMatch]
         if conversation.memoryEnabled {
             await progress(.checkingMemory)
+            // Doors: re-ask a stale or absent personal-memory
+            // confirmation before reading memory; any failure leaves
+            // the door closed inside the store's cache gate.
+            if let doorsClient {
+                await MolibooDoorsAPI(client: doorsClient).refreshPersonalMemoryIfStale()
+            }
             memories = await memory.retrieve(query: clean, conversationID: conversation.id, topK: 5)
         } else {
             memories = []
