@@ -2192,7 +2192,7 @@ struct ConversationView: View {
                 if let theme = app.messaging.theme(for: conversationID), !ChatThemePalette.background(theme).isEmpty {
                     ChatThemeBackground(theme: theme)
                 } else {
-                    MessagesWallpaper(conversationID: conversationID)
+                    MessagesWallpaper(conversationID: conversationID, extendsUnderSidebar: true)
                 }
             }
             .environment(\.messagesWallpaperActive, app.messaging.wallpaper(for: conversationID) != .none
@@ -7700,13 +7700,39 @@ struct ChatWallpaperPhoto: View {
 /// The thread background for a chat (or the global default when `conversationID` is nil).
 struct MessagesWallpaper: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.horizontalSizeClass) private var sizeClass
     let conversationID: ConversationID?
+    /// Find 593: true only from an open thread, the detail column of
+    /// Modula's one real NavigationSplitView. Lists, the hub and
+    /// previews have no sidebar to extend under and never ask.
+    var extendsUnderSidebar = false
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
         let store = app.messaging
         let theme = conversationID.map { store.wallpaper(for: $0) } ?? store.defaultWallpaper
-        ZStack {
+        let extends = extendsUnderSidebar && ModulaArtworkExtensionPolicy.splitPhoto(
+            regularWidth: sizeClass == .regular, isPhoto: theme == .photo,
+            reduceTransparency: reduceTransparency)
+        Group {
+            if extends, #available(iOS 26.0, *) {
+                // The real photo stays in the detail column and the
+                // system mirrors and blurs it into the safe area under
+                // the glass sidebar, instead of the sidebar hiding
+                // part of the real picture. No ignoresSafeArea here: the safe
+                // area is exactly what the effect extends into.
+                wallpaper(theme).backgroundExtensionEffect()
+            } else {
+                wallpaper(theme).ignoresSafeArea()
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func wallpaper(_ theme: MessagesWallpaperTheme) -> some View {
+        let store = app.messaging
+        return ZStack {
             if theme != .none {
                 let key = store.wallpaperKey(for: conversationID)
                 let style = store.wallpaperStyle(key: key)
@@ -7717,10 +7743,9 @@ struct MessagesWallpaper: View {
                 ChatWallpaperDarkDim()
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Crossfade when you switch wallpapers (a dissolve, which suits Reduce Motion too).
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: theme)
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
     }
 }
 
