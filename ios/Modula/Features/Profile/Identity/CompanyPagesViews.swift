@@ -48,6 +48,15 @@ struct PageManagementView: View {
     @State private var working = false
     @State private var loaded = false
     @State private var confirmsDelete = false
+    /// Find 453 editor state. One interval a day here; richer hours
+    /// already on the server are preserved untouched on save.
+    @State private var publishesHours = false
+    @State private var hoursTimeZone = TimeZone.current.identifier
+    @State private var dayOpen: [String: Bool] = [:]
+    @State private var dayOpens: [String: Date] = [:]
+    @State private var dayCloses: [String: Date] = [:]
+    @State private var awayMessage = ""
+    @State private var preservedHours: PageOpeningHours?
     @State private var stepUpRetry: IdentityStepUpRetry?
 
     private var store: CompanyPagesStore { app.companyPages }
@@ -143,6 +152,49 @@ struct PageManagementView: View {
                     .padding(.vertical, 8)
                 }
 
+                SettingsGroup(title: "Opening hours", subtitle: "Published in the page's own time zone. Visitors see open now and the next change in their time. The away line is shown while closed; Modula never sends it for you.") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Toggle("Publish opening hours", isOn: $publishesHours)
+                        if publishesHours {
+                            if preservedHours != nil {
+                                Text("This page has split days, date overrides or a midnight close. They are shown on the identity and kept exactly as they are; this editor changes one interval a day, so it will not flatten or rewrite them.")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                                Button("Remove opening hours", role: .destructive) {
+                                    preservedHours = nil
+                                    publishesHours = false
+                                }
+                            } else {
+                                HStack {
+                                    Text(hoursTimeZone).font(.subheadline).foregroundStyle(.secondary)
+                                    Spacer()
+                                    if hoursTimeZone != TimeZone.current.identifier {
+                                        Button("Use this iPhone's zone") { hoursTimeZone = TimeZone.current.identifier }
+                                            .font(.subheadline)
+                                    }
+                                }
+                                ForEach(PageOpeningHours.days, id: \.self) { day in
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Toggle(PageOpeningHours.dayLabel(day), isOn: dayBinding(day))
+                                        if dayOpen[day] == true {
+                                            HStack(spacing: 12) {
+                                                DatePicker("Opens", selection: timeBinding(day, opens: true), displayedComponents: .hourAndMinute)
+                                                    .labelsHidden()
+                                                Text("to").foregroundStyle(.secondary)
+                                                DatePicker("Closes", selection: timeBinding(day, opens: false), displayedComponents: .hourAndMinute)
+                                                    .labelsHidden()
+                                            }
+                                            .accessibilityLabel("\(PageOpeningHours.dayLabel(day)) hours")
+                                        }
+                                    }
+                                }
+                            }
+                            TextField("Away line while closed (optional)", text: $awayMessage, axis: .vertical)
+                                .lineLimit(1...3)
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+
                 if let error = store.actionError {
                     Text(error)
                         .font(.footnote)
@@ -198,8 +250,56 @@ struct PageManagementView: View {
         }
     }
 
+    private func dayBinding(_ day: String) -> Binding<Bool> {
+        Binding(get: { dayOpen[day] ?? false }, set: { dayOpen[day] = $0 })
+    }
+
+    private func timeBinding(_ day: String, opens: Bool) -> Binding<Date> {
+        Binding(
+            get: { (opens ? dayOpens[day] : dayCloses[day]) ?? Self.timeOfDay(opens ? "09:00" : "17:00") },
+            set: { if opens { dayOpens[day] = $0 } else { dayCloses[day] = $0 } })
+    }
+
+    private static func timeOfDay(_ raw: String) -> Date {
+        let parts = raw.split(separator: ":").compactMap { Int($0) }
+        var components = DateComponents()
+        components.hour = min(parts.first ?? 9, 23)
+        components.minute = parts.count > 1 ? parts[1] : 0
+        return Calendar.current.date(from: components) ?? Date()
+    }
+
+    private static func hhmm(_ date: Date) -> String {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+    }
+
+    /// The hours this save publishes, or nil for none. Preserved
+    /// richer hours go back exactly as they arrived.
+    private var hoursToSave: PageOpeningHours? {
+        guard publishesHours else { return nil }
+        if let preservedHours { return preservedHours }
+        var weekly: [String: [PageHoursInterval]] = [:]
+        for day in PageOpeningHours.days {
+            weekly[day] = dayOpen[day] == true
+                ? [PageHoursInterval(
+                    opens: Self.hhmm(dayOpens[day] ?? Self.timeOfDay("09:00")),
+                    closes: Self.hhmm(dayCloses[day] ?? Self.timeOfDay("17:00")))]
+                : []
+        }
+        return PageOpeningHours(timeZone: hoursTimeZone, weekly: weekly, overrides: [])
+    }
+
+    private var hoursAreValid: Bool {
+        guard publishesHours, preservedHours == nil else { return true }
+        return PageOpeningHours.days.allSatisfy { day in
+            dayOpen[day] != true
+                || Self.hhmm(dayCloses[day] ?? Self.timeOfDay("17:00")) > Self.hhmm(dayOpens[day] ?? Self.timeOfDay("09:00"))
+        }
+    }
+
     private var formIsValid: Bool {
-        PageCategory(rawValue: category) != nil
+        hoursAreValid
+            && PageCategory(rawValue: category) != nil
             && links.allSatisfy { link in
                 !link.label.trimmingCharacters(in: .whitespaces).isEmpty
                     && (link.url.hasPrefix("https://") || link.url.hasPrefix("http://"))
@@ -214,6 +314,22 @@ struct PageManagementView: View {
             category = page.category
             about = page.about ?? ""
             links = page.links
+            awayMessage = page.awayMessage ?? ""
+            if let hours = page.hours {
+                publishesHours = true
+                hoursTimeZone = hours.timeZone
+                if hours.isSimple {
+                    for day in PageOpeningHours.days {
+                        if let interval = hours.weekly[day]?.first {
+                            dayOpen[day] = true
+                            dayOpens[day] = Self.timeOfDay(interval.opens)
+                            dayCloses[day] = Self.timeOfDay(interval.closes)
+                        }
+                    }
+                } else {
+                    preservedHours = hours
+                }
+            }
         }
         loaded = true
     }
@@ -231,12 +347,18 @@ struct PageManagementView: View {
         if hasPage {
             ok = await store.updatePage(
                 actorId: identity.actorId, category: category,
-                about: trimmedAbout.isEmpty ? nil : trimmedAbout, links: cleanLinks
+                about: trimmedAbout.isEmpty ? nil : trimmedAbout, links: cleanLinks,
+                hours: hoursToSave,
+                awayMessage: publishesHours && !awayMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? awayMessage.trimmingCharacters(in: .whitespacesAndNewlines) : nil
             )
         } else {
             ok = await store.createPage(
                 actorId: identity.actorId, handle: identity.handle, category: category,
-                about: trimmedAbout.isEmpty ? nil : trimmedAbout, links: cleanLinks
+                about: trimmedAbout.isEmpty ? nil : trimmedAbout, links: cleanLinks,
+                hours: hoursToSave,
+                awayMessage: publishesHours && !awayMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? awayMessage.trimmingCharacters(in: .whitespacesAndNewlines) : nil
             )
         }
         if ok {

@@ -511,44 +511,75 @@ final class CompanyPagesStore {
     }
 
     @discardableResult
-    func createPage(actorId: String, handle: String, category: String, about: String?, links: [PageLinkItem]) async -> Bool {
+    func createPage(actorId: String, handle: String, category: String, about: String?, links: [PageLinkItem],
+                    hours: PageOpeningHours? = nil, awayMessage: String? = nil) async -> Bool {
         do {
-            let page = try await client.createPage(actorId: actorId, category: category, about: about, links: links)
+            let page = try await client.createPage(actorId: actorId, category: category, about: about, links: links, hours: hours, awayMessage: awayMessage)
             if let page {
-                pageBlockLoaded.insert(actorId)
-                pageBlocks[actorId] = page
-                actionError = nil
-                return true
+                return acceptCreatedPage(page, actorId: actorId, hours: hours, awayMessage: awayMessage, alreadyExisted: false)
             }
             // A success response without a page block is not proof of
-            // "no page": re-read the identity before deciding.
-            if await loadPageBlock(actorId: actorId, handle: handle) != nil {
-                actionError = nil
-                return true
+            // "no page": re-read the identity before deciding, and
+            // check the hours on what comes back too.
+            if let loaded = await loadPageBlock(actorId: actorId, handle: handle) {
+                return acceptCreatedPage(loaded, actorId: actorId, hours: hours, awayMessage: awayMessage, alreadyExisted: false)
             }
             actionError = "Unable to create the page."
             return false
         } catch {
             // CONFLICT from create means the identity already has a page
             // (e.g. a duplicate submit whose first request succeeded),
-            // not that it "changed elsewhere". Load the real page and
-            // continue with it.
+            // not that it "changed elsewhere". Load the real page, but
+            // never call it a save of what was entered: on an older
+            // server the first create dropped the hours, and this
+            // retry must keep saying so instead of clearing the error.
             if case APIError.rejected(_, "CONFLICT") = error,
-               await loadPageBlock(actorId: actorId, handle: handle) != nil {
-                actionError = nil
-                return true
+               let loaded = await loadPageBlock(actorId: actorId, handle: handle) {
+                return acceptCreatedPage(loaded, actorId: actorId, hours: hours, awayMessage: awayMessage, alreadyExisted: true)
             }
             actionError = IdentityStore.message(error, fallback: "Unable to create the page.")
             return false
         }
     }
 
+    /// Caches the real page in every outcome (so the editor's next
+    /// save updates it rather than creating again), then says plainly
+    /// whether the entered hours are live.
+    private func acceptCreatedPage(_ page: ProfilePageBlock, actorId: String,
+                                   hours: PageOpeningHours?, awayMessage: String?,
+                                   alreadyExisted: Bool) -> Bool {
+        pageBlockLoaded.insert(actorId)
+        pageBlocks[actorId] = page
+        if alreadyExisted, PageHoursSaveCheck.existingDiffers(hours: hours, awayMessage: awayMessage, saved: page) {
+            actionError = "This identity already has a page, and the opening hours you entered were not saved on it. Save again to update the page."
+            return false
+        }
+        if !alreadyExisted, PageHoursSaveCheck.wasDropped(hours: hours, awayMessage: awayMessage, saved: page) {
+            actionError = "The page was created, but opening hours are not available on the server yet, so they were not saved."
+            return false
+        }
+        actionError = nil
+        return true
+    }
+
     @discardableResult
-    func updatePage(actorId: String, category: String, about: String?, links: [PageLinkItem]) async -> Bool {
+    func updatePage(actorId: String, category: String, about: String?, links: [PageLinkItem],
+                    hours: PageOpeningHours?, awayMessage: String?) async -> Bool {
         do {
-            let page = try await client.updatePage(actorId: actorId, category: category, about: about, links: links)
+            let page = try await client.updatePage(actorId: actorId, category: category, about: about, links: links, hours: hours, awayMessage: awayMessage)
+            guard let page else {
+                actionError = "Unable to save the page: the server did not return it."
+                return false
+            }
+            // The other fields were saved even when an older server
+            // drops the hours, so local state follows the server
+            // before the warning.
             pageBlockLoaded.insert(actorId)
             pageBlocks[actorId] = page
+            if PageHoursSaveCheck.wasDropped(hours: hours, awayMessage: awayMessage, saved: page) {
+                actionError = "The page was saved, but opening hours are not available on the server yet, so they were not saved."
+                return false
+            }
             actionError = nil
             return true
         } catch {

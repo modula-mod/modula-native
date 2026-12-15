@@ -168,6 +168,12 @@ final class MessagingStore {
     /// Device-only hidden chats, revealed after Face ID / device passcode in the current session.
     private var hiddenIDs: Set<ConversationID> = MessagingIDSetStore.load("messages.hidden.v1")
     private(set) var hiddenUnlockedThisSession = false
+    /// Find 455: the notification level each hidden chat had before it
+    /// was locked, so unlocking restores it instead of guessing.
+    private var hiddenPriorLevels: [ConversationID: String] = MessagingLocalStore.dictionary("messages.hiddenPriorLevels.v1")
+    /// Hide/unhide in flight: the optimistic level of an unconfirmed
+    /// change must never let a second tap hide on its word.
+    private var hiddenTransitions: Set<ConversationID> = []
     /// Device-only folder name per conversation (never synced).
     private var folderAssignments: [ConversationID: String] = MessagingLocalStore.dictionary("messages.folders.v1")
     /// Local unmute deadlines for timed mute. The server mute flag is still boolean.
@@ -348,17 +354,28 @@ final class MessagingStore {
         return try? await repository.editHistory(conversation: message.conversationID, message: message.id)
     }
 
-    func setNotificationLevel(_ conversation: ConversationID, level: String) async {
+    /// True only when the server confirmed exactly this level.
+    /// Capabilities not loaded, a chat not in the list, a failed
+    /// request or a different level echoed back are all false, so a
+    /// caller that needs the change (hiding) can refuse without it.
+    @discardableResult
+    func setNotificationLevel(_ conversation: ConversationID, level: String) async -> Bool {
         guard capabilities.features4.notificationLevels.contains(level),
-              let index = conversations.firstIndex(where: { $0.id == conversation }) else { return }
+              let index = conversations.firstIndex(where: { $0.id == conversation }) else { return false }
         let before = conversations[index].notificationLevel
         conversations[index].notificationLevel = level
         do {
             let saved = try await repository.setNotificationLevel(conversation: conversation, level: level)
             if let i = conversations.firstIndex(where: { $0.id == conversation }) { conversations[i].notificationLevel = saved }
+            guard saved == level else {
+                actionError = "Couldn't change notifications."
+                return false
+            }
+            return true
         } catch {
             if let i = conversations.firstIndex(where: { $0.id == conversation }) { conversations[i].notificationLevel = before }
             actionError = "Couldn't change notifications."
+            return false
         }
     }
 
@@ -2264,11 +2281,13 @@ final class MessagingStore {
         archivedIDs = []
         archivedSnapshots = [:]
         hiddenIDs = []
+        hiddenPriorLevels = [:]
         lastReadIDs = [:]
         outgoingColorRaw = [:]
         MessagingIDSetStore.save([], "messages.archived.v1")
         MessagingArchiveSnapshotStore.save([:])
         MessagingIDSetStore.save([], "messages.hidden.v1")
+        MessagingLocalStore.save([:], "messages.hiddenPriorLevels.v1")
         MessagingLocalStore.save([:], "messages.lastRead.v1")
         MessagingLocalStore.save([:], "messages.outgoingColor.v1")
     }
@@ -2441,16 +2460,77 @@ final class MessagingStore {
         MessagingLocalStore.save(folderAssignments, "messages.folders.v1")
     }
 
-    func hide(_ id: ConversationID) {
+    /// Find 455, fail closed: a chat is hidden only once its
+    /// notifications are confirmed unnamed or silent, never widened
+    /// (see LockedChatPolicy). Capabilities not loaded, a chat not
+    /// in the list or a refused level change leave it visible with
+    /// the reason in actionError, because a hidden chat whose pushes
+    /// still name the sender is a claim this screen must not make.
+    /// A chat already silent or generic needs no request: the loaded
+    /// level is the protection.
+    @discardableResult
+    func hide(_ id: ConversationID) async -> Bool {
+        guard !hiddenIDs.contains(id) else { return true }
+        guard hiddenTransitions.insert(id).inserted else { return false }
+        defer { hiddenTransitions.remove(id) }
+        guard let conversation = conversations.first(where: { $0.id == id }) else {
+            actionError = "This chat was not hidden: it is not loaded, so its notifications could not be made private. Refresh and try again."
+            return false
+        }
+        let prior = conversation.notificationLevel ?? "all"
+        guard let target = LockedChatPolicy.levelOnLock(
+            prior: prior, offered: capabilities.features4.notificationLevels) else {
+            actionError = "This chat was not hidden: its notifications cannot be made private right now, so hiding it would still let pushes name the sender."
+            return false
+        }
+        if prior != target {
+            let previousPrior = hiddenPriorLevels[id]
+            hiddenPriorLevels[id] = prior
+            MessagingLocalStore.save(hiddenPriorLevels, "messages.hiddenPriorLevels.v1")
+            guard await setNotificationLevel(id, level: target) else {
+                hiddenPriorLevels[id] = previousPrior
+                MessagingLocalStore.save(hiddenPriorLevels, "messages.hiddenPriorLevels.v1")
+                actionError = "This chat was not hidden: its notifications could not be made private. Try again."
+                return false
+            }
+        }
         hiddenIDs.insert(id)
         MessagingIDSetStore.save(hiddenIDs, "messages.hidden.v1")
+        // Hits already loaded for this chat leave search with it.
+        historyHits.removeAll { $0.conversationID == id }
         HapticEngine.shared.play(.confirmation)
+        return true
     }
 
-    func unhide(_ id: ConversationID) {
+    /// The saved prior level is restored and confirmed BEFORE the
+    /// chat leaves the folder, and erased only then. A failure keeps
+    /// the chat hidden and the prior level kept, so a retry can still
+    /// put notifications back exactly as they were.
+    @discardableResult
+    func unhide(_ id: ConversationID) async -> Bool {
+        guard hiddenIDs.contains(id) else { return true }
+        guard hiddenTransitions.insert(id).inserted else { return false }
+        defer { hiddenTransitions.remove(id) }
+        if let prior = hiddenPriorLevels[id] {
+            guard let conversation = conversations.first(where: { $0.id == id }) else {
+                actionError = "This chat is still hidden: it is not loaded, so its earlier notification setting could not be restored. Refresh and try again."
+                return false
+            }
+            if (conversation.notificationLevel ?? "all") != prior {
+                guard let restore = LockedChatPolicy.levelOnUnlock(
+                    prior: prior, offered: capabilities.features4.notificationLevels),
+                      await setNotificationLevel(id, level: restore) else {
+                    actionError = "This chat is still hidden: its earlier notification setting could not be restored. Try again."
+                    return false
+                }
+            }
+        }
         hiddenIDs.remove(id)
         MessagingIDSetStore.save(hiddenIDs, "messages.hidden.v1")
+        hiddenPriorLevels[id] = nil
+        MessagingLocalStore.save(hiddenPriorLevels, "messages.hiddenPriorLevels.v1")
         HapticEngine.shared.play(.selection)
+        return true
     }
 
     func unlockHiddenFolder() { hiddenUnlockedThisSession = true }
@@ -2511,6 +2591,7 @@ final class MessagingStore {
         archivedIDs = []
         archivedSnapshots = [:]
         hiddenIDs = []
+        hiddenPriorLevels = [:]
         hiddenUnlockedThisSession = false
         folderAssignments = [:]
         muteUntil = [:]
@@ -3086,6 +3167,10 @@ extension MessagingStore {
     /// the records live in the Keychain; called on return to the inbox and
     /// around every batch, never from view rendering.
     func pruneEncryptedHistoryHits() {
+        // Find 455: a hidden chat is out of global search too, locked
+        // or unlocked. Search inside the chat still works once it is
+        // open; the inbox field must never surface its words.
+        historyHits.removeAll { isHidden($0.conversationID) }
         guard !historyHits.isEmpty else { return }
         var treatedByConversation: [ConversationID: Bool] = [:]
         historyHits = Self.searchHitsExcludingEncrypted(historyHits) { id in
@@ -3119,7 +3204,7 @@ extension MessagingStore {
             pruneEncryptedHistoryHits()
             let seen = Set(historyHits.map(\.id))
             let newHits = Self.searchHitsExcludingEncrypted(page.items) { isTreatedAsEncrypted($0) }
-                .filter { !seen.contains($0.id) }
+                .filter { !seen.contains($0.id) && !isHidden($0.conversationID) }
             historyHits.append(contentsOf: newHits)
             historyCursor = page.nextCursor
             historyHasMore = Self.historySearchHasContinuation(
