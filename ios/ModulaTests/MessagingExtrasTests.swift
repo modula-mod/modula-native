@@ -1020,10 +1020,90 @@ final class ChatGifStickerTests: XCTestCase {
 /// into a thread, and page hours decoding. Pure, no network.
 final class LockedChatsAndPageHoursTests: XCTestCase {
     func testLockingAsksForGenericAndFallsBackToSilence() {
-        XCTAssertEqual(LockedChatPolicy.levelOnLock(offered: ["all", "mentions", "generic", "none"]), "generic")
+        let full = ["all", "mentions", "generic", "none"]
+        XCTAssertEqual(LockedChatPolicy.levelOnLock(prior: "all", offered: full), "generic")
         // A server without generic yet: silence, never a named push.
-        XCTAssertEqual(LockedChatPolicy.levelOnLock(offered: ["all", "mentions", "none"]), "none")
-        XCTAssertNil(LockedChatPolicy.levelOnLock(offered: []))
+        XCTAssertEqual(LockedChatPolicy.levelOnLock(prior: "all", offered: ["all", "mentions", "none"]), "none")
+        // Capabilities not loaded, or no unnamed level: no protection
+        // can be put in place, so hiding must refuse.
+        XCTAssertNil(LockedChatPolicy.levelOnLock(prior: "all", offered: []))
+        XCTAssertNil(LockedChatPolicy.levelOnLock(prior: "all", offered: ["all", "mentions"]))
+        XCTAssertNil(LockedChatPolicy.levelOnLock(prior: "something-new", offered: full))
+    }
+
+    func testLockingNeverWidensNotifications() {
+        let full = ["all", "mentions", "generic", "none"]
+        // Silent stays silent, generic stays generic.
+        XCTAssertEqual(LockedChatPolicy.levelOnLock(prior: "none", offered: full), "none")
+        XCTAssertEqual(LockedChatPolicy.levelOnLock(prior: "generic", offered: full), "generic")
+        // Mentions goes silent: generic would notify for every
+        // message instead of mentions alone.
+        XCTAssertEqual(LockedChatPolicy.levelOnLock(prior: "mentions", offered: full), "none")
+        XCTAssertNil(LockedChatPolicy.levelOnLock(prior: "mentions", offered: ["all", "mentions", "generic"]))
+        XCTAssertTrue(LockedChatPolicy.honestLimits.contains("mentions only goes silent"))
+    }
+
+    @MainActor
+    func testHideFailsClosedWithoutConfirmedProtection() async {
+        #if DEBUG
+        let store = MessagingStore(
+            client: GreenfieldClient(baseURL: URL(string: "https://api.modula.digital"))
+        )
+        store.resetInboxOrganisationForTesting()
+        defer { store.resetInboxOrganisationForTesting() }
+        var named = MessagingFixtures.readConversation
+        named.notificationLevel = "all"
+        store.installDebugInbox([named])
+        // Capabilities not loaded: the chat stays visible, with a reason.
+        let hidden = await store.hide(named.id)
+        XCTAssertFalse(hidden)
+        XCTAssertFalse(store.isHidden(named.id))
+        XCTAssertNotNil(store.actionError)
+        // A chat not in the list cannot be protected either.
+        let missing = await store.hide("convo-not-loaded")
+        XCTAssertFalse(missing)
+        XCTAssertFalse(store.isHidden("convo-not-loaded"))
+        // Already silent needs no request and stays silent; unhiding
+        // it has no prior level to lose.
+        var silent = MessagingFixtures.readConversation
+        silent.notificationLevel = "none"
+        store.installDebugInbox([silent])
+        let silentHidden = await store.hide(silent.id)
+        XCTAssertTrue(silentHidden)
+        XCTAssertTrue(store.isHidden(silent.id))
+        let restored = await store.unhide(silent.id)
+        XCTAssertTrue(restored)
+        XCTAssertFalse(store.isHidden(silent.id))
+        #endif
+    }
+
+    func testOlderServerAndConflictNeverClaimHoursSaved() {
+        let hours = PageOpeningHours(
+            timeZone: "Europe/London",
+            weekly: ["mon": [PageHoursInterval(opens: "09:00", closes: "17:00")]],
+            overrides: [])
+        var bare = ProfilePageBlock(category: "company", about: nil, links: [],
+                                    verifiedOrganisation: false, teamCount: 0)
+        // Older server: created without the hours it was sent.
+        XCTAssertTrue(PageHoursSaveCheck.wasDropped(hours: hours, awayMessage: nil, saved: bare))
+        XCTAssertTrue(PageHoursSaveCheck.wasDropped(hours: nil, awayMessage: "Back soon.", saved: bare))
+        XCTAssertFalse(PageHoursSaveCheck.wasDropped(hours: nil, awayMessage: nil, saved: bare))
+        // Create retry hitting CONFLICT: the existing page without
+        // hours, or with different hours, is not a save of these.
+        XCTAssertTrue(PageHoursSaveCheck.existingDiffers(hours: hours, awayMessage: nil, saved: bare))
+        bare.hours = PageOpeningHours(timeZone: "Europe/London", weekly: [:], overrides: [])
+        XCTAssertTrue(PageHoursSaveCheck.existingDiffers(hours: hours, awayMessage: nil, saved: bare))
+        bare.hours = hours
+        XCTAssertFalse(PageHoursSaveCheck.existingDiffers(hours: hours, awayMessage: nil, saved: bare))
+        XCTAssertFalse(PageHoursSaveCheck.wasDropped(hours: hours, awayMessage: nil, saved: bare))
+    }
+
+    func testMidnightCloseIsPreservedNotRewritten() {
+        let hours = PageOpeningHours(
+            timeZone: "Europe/London",
+            weekly: ["fri": [PageHoursInterval(opens: "18:00", closes: "24:00")]],
+            overrides: [])
+        XCTAssertFalse(hours.isSimple)
     }
 
     func testUnlockingRestoresOnlyWhatTheServerStillOffers() {

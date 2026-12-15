@@ -157,7 +157,7 @@ struct PageManagementView: View {
                         Toggle("Publish opening hours", isOn: $publishesHours)
                         if publishesHours {
                             if preservedHours != nil {
-                                Text("This page has split days or date overrides. They are shown on the identity and kept exactly as they are; this editor changes one interval a day, so it will not flatten them.")
+                                Text("This page has split days, date overrides or a midnight close. They are shown on the identity and kept exactly as they are; this editor changes one interval a day, so it will not flatten or rewrite them.")
                                     .font(.subheadline).foregroundStyle(.secondary)
                                 Button("Remove opening hours", role: .destructive) {
                                     preservedHours = nil
@@ -323,9 +323,7 @@ struct PageManagementView: View {
                         if let interval = hours.weekly[day]?.first {
                             dayOpen[day] = true
                             dayOpens[day] = Self.timeOfDay(interval.opens)
-                            // 24:00 has no picker position; 23:59 is the
-                            // closest honest one, and saving writes it.
-                            dayCloses[day] = Self.timeOfDay(interval.closes == "24:00" ? "23:59" : interval.closes)
+                            dayCloses[day] = Self.timeOfDay(interval.closes)
                         }
                     }
                 } else {

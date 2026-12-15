@@ -27,16 +27,32 @@ enum MessagePrivacyAuth {
 
 /// Find 455: what locking a chat does to its notifications, pure so
 /// the combinations are testable. The server is told a notification
-/// level, never that the chat is locked. `generic` notifies without
-/// naming anyone; a server that does not offer it yet gets `none`,
-/// because silence is honest and a named lock-screen push is not.
+/// level, never that the chat is locked. Locking NEVER widens what
+/// arrives: `none` stays silent, `generic` stays generic, `all`
+/// becomes `generic` (or silence on a server without it), and
+/// `mentions` goes silent, because the only unnamed level would
+/// otherwise notify for every message instead of mentions alone.
+/// nil means protection cannot be put in place, and the caller must
+/// refuse to hide rather than claim notifications name nobody.
 /// Unlocking restores the level the chat had before, when the server
 /// still offers it.
 enum LockedChatPolicy {
-    static func levelOnLock(offered: [String]) -> String? {
-        if offered.contains("generic") { return "generic" }
-        if offered.contains("none") { return "none" }
-        return nil
+    static func levelOnLock(prior: String, offered: [String]) -> String? {
+        switch prior {
+        case "none", "generic":
+            // Already silent or already unnamed: no change needed,
+            // and no change may be made.
+            return prior
+        case "all":
+            if offered.contains("generic") { return "generic" }
+            return offered.contains("none") ? "none" : nil
+        case "mentions":
+            return offered.contains("none") ? "none" : nil
+        default:
+            // A level this build does not know: do not guess at its
+            // width, and do not hide on a guess.
+            return nil
+        }
     }
 
     static func levelOnUnlock(prior: String?, offered: [String]) -> String? {
@@ -50,7 +66,7 @@ enum LockedChatPolicy {
         !hidden || unlockedThisSession
     }
 
-    static let honestLimits = "Hidden chats are locked on this iPhone with Face ID or your device passcode, and stay out of the chat list and search. Notifications name nobody. This is not encryption and not a secret from anyone who can unlock this iPhone: calls can still arrive, the other person still has their copy, and there is no Modula code to forget or recover."
+    static let honestLimits = "Hidden chats are locked on this iPhone with Face ID or your device passcode, and stay out of the chat list and search. Notifications name nobody; a chat set to mentions only goes silent while hidden, and a silent chat stays silent. This is not encryption and not a secret from anyone who can unlock this iPhone: calls can still arrive, the other person still has their copy, and there is no Modula code to forget or recover."
 }
 
 /// Identifies a batch of conversations for a sheet presentation.
@@ -187,6 +203,7 @@ struct ArchivedChatsView: View {
 
 struct HiddenChatsView: View {
     @Environment(AppEnvironment.self) private var app
+    @State private var notice: String?
     var onOpen: (Conversation) -> Void
 
     var body: some View {
@@ -204,7 +221,12 @@ struct HiddenChatsView: View {
                     .buttonStyle(.plain)
                     .swipeActions(edge: .trailing) {
                         Button {
-                            app.messaging.unhide(conversation.id)
+                            Task {
+                                if !(await app.messaging.unhide(conversation.id)) {
+                                    notice = app.messaging.actionError ?? "This chat is still hidden."
+                                    app.messaging.clearActionError()
+                                }
+                            }
                         } label: { Label("Unhide", systemImage: "eye") }
                     }
                     .listRowBackground(Color.clear)
@@ -218,6 +240,11 @@ struct HiddenChatsView: View {
         .navigationTitle("Hidden")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("messages.hidden")
+        .alert("Still hidden", isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })) {
+            Button("OK", role: .cancel) { notice = nil }
+        } message: {
+            Text(notice ?? "")
+        }
     }
 }
 

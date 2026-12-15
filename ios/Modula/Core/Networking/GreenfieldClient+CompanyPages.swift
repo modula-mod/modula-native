@@ -123,11 +123,15 @@ struct PageOpeningHours: Equatable, Hashable, Sendable {
          "fri": "Friday", "sat": "Saturday", "sun": "Sunday"][day] ?? day
     }
 
-    /// One interval a day and no overrides: what the editor on this
-    /// iPhone can change without destroying anything. Anything richer
-    /// is shown and preserved, never flattened on save.
+    /// One interval a day, no overrides and no 24:00 (a midnight
+    /// close has no picker position, and rewriting it to 23:59 on
+    /// save would be a silent edit): what the editor on this iPhone
+    /// can change without destroying anything. Anything richer is
+    /// shown and preserved, never flattened on save.
     var isSimple: Bool {
-        overrides.isEmpty && weekly.values.allSatisfy { $0.count <= 1 }
+        overrides.isEmpty
+            && weekly.values.allSatisfy { $0.count <= 1 }
+            && weekly.values.flatMap { $0 }.allSatisfy { $0.opens != "24:00" && $0.closes != "24:00" }
     }
 
     static func from(_ value: JSONValue?) -> PageOpeningHours? {
@@ -153,6 +157,24 @@ struct PageOpeningHours: Equatable, Hashable, Sendable {
                 .object(["date": .string($0.date), "intervals": .array($0.intervals.map(\.json))])
             }),
         ])
+    }
+}
+
+/// What a page save may claim. An older server ignores fields it
+/// does not know, so hours sent and not echoed were not saved; and a
+/// page that already existed (create CONFLICT) saved nothing from
+/// this editor, so different hours there are not the entered ones.
+enum PageHoursSaveCheck {
+    static func wasDropped(hours: PageOpeningHours?, awayMessage: String?, saved: ProfilePageBlock?) -> Bool {
+        if hours != nil, saved?.hours == nil { return true }
+        if let awayMessage, !awayMessage.isEmpty, (saved?.awayMessage ?? "").isEmpty { return true }
+        return false
+    }
+
+    static func existingDiffers(hours: PageOpeningHours?, awayMessage: String?, saved: ProfilePageBlock?) -> Bool {
+        if let hours, saved?.hours != hours { return true }
+        if let awayMessage, !awayMessage.isEmpty, saved?.awayMessage != awayMessage { return true }
+        return false
     }
 }
 
@@ -548,7 +570,7 @@ extension GreenfieldClient {
     /// `hours` nil clears the published hours: the editor loaded the
     /// page first, so nil is a choice, never a missing field.
     func updatePage(actorId: String, category: String, about: String?, links: [PageLinkItem],
-                    hours: PageOpeningHours? = nil, awayMessage: String? = nil) async throws -> ProfilePageBlock? {
+                    hours: PageOpeningHours?, awayMessage: String?) async throws -> ProfilePageBlock? {
         let body: [String: JSONValue] = [
             "category": .string(category),
             "about": about.map(JSONValue.string) ?? .null,

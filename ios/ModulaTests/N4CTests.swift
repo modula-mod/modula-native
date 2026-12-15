@@ -2109,17 +2109,21 @@ final class MessagingDomainTests: XCTestCase {
         )
         #if DEBUG
         store.resetInboxOrganisationForTesting()
-        store.installDebugInbox([MessagingFixtures.unreadConversation, MessagingFixtures.readConversation])
+        // Hiding is fail-closed on notifications now: an already
+        // silent chat is the one that can hide without a server.
+        var silentRead = MessagingFixtures.readConversation
+        silentRead.notificationLevel = "none"
+        store.installDebugInbox([MessagingFixtures.unreadConversation, silentRead])
         let sophia = MessagingFixtures.unreadConversation.id
         let marcus = MessagingFixtures.readConversation.id
         store.archiveLocallyForTesting(sophia)
         XCTAssertFalse(store.visibleConversations.contains(where: { $0.id == sophia }))
         XCTAssertTrue(store.visibleConversations.contains(where: { $0.id == marcus }))
         XCTAssertTrue(store.archivedConversations.contains(where: { $0.id == sophia }))
-        store.hide(marcus)
+        await store.hide(marcus)
         XCTAssertFalse(store.visibleConversations.contains(where: { $0.id == marcus }))
         XCTAssertTrue(store.hiddenConversations.contains(where: { $0.id == marcus }))
-        store.unhide(marcus)
+        await store.unhide(marcus)
         store.setFolder("Work", for: marcus)
         XCTAssertEqual(store.folder(for: marcus), "Work")
         XCTAssertEqual(store.conversations(inFolder: "Work").map(\.id), [marcus])

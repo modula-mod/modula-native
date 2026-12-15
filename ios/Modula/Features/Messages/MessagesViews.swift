@@ -167,7 +167,7 @@ struct ConversationRouteView: View {
                         }
                     }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.modulaPrimary)
             }
             .padding(ModulaLayout.contentInset)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1276,7 +1276,7 @@ struct ConversationListView: View {
             }
             Button(app.messaging.isHidden(conversation.id) ? "Unhide" : "Hide", systemImage: app.messaging.isHidden(conversation.id) ? "eye" : "eye.slash") {
                 if app.messaging.isHidden(conversation.id) {
-                    app.messaging.unhide(conversation.id)
+                    Task { await app.messaging.unhide(conversation.id) }
                 } else {
                     Task { await hideSelected(ids: [conversation.id]) }
                 }
@@ -1388,7 +1388,7 @@ struct ConversationListView: View {
         Button("Chat Settings") { infoSheetID = conversation.id }
         Button("Move to Folder…") { folderSheetIDs = [conversation.id] }
         Button(app.messaging.isHidden(conversation.id) ? "Unhide" : "Hide") {
-            if app.messaging.isHidden(conversation.id) { app.messaging.unhide(conversation.id) }
+            if app.messaging.isHidden(conversation.id) { Task { await app.messaging.unhide(conversation.id) } }
             else { Task { await hideSelected(ids: [conversation.id]) } }
         }
         Button("Select") {
@@ -1694,9 +1694,19 @@ struct ConversationListView: View {
         }
         let ok = await MessagePrivacyAuth.confirm(reason: "Hide these chats")
         guard ok else { return }
-        for id in targets { app.messaging.hide(id) }
-        selectedIDs = []
-        selecting = false
+        // Hiding can refuse (notifications not confirmed private):
+        // say so, and keep the refused chats selected for a retry.
+        var refused = false
+        for id in targets {
+            if await app.messaging.hide(id) { selectedIDs.remove(id) } else { refused = true }
+        }
+        if refused {
+            hideNotice = app.messaging.actionError ?? "Some chats were not hidden."
+            app.messaging.clearActionError()
+        } else {
+            selectedIDs = []
+            selecting = false
+        }
     }
 
     private func openHidden() async {

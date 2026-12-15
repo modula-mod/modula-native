@@ -838,17 +838,18 @@ struct PageHoursSurface: View {
                 HStack(spacing: 8) {
                     Image(systemName: "clock")
                         .foregroundStyle(palette.accent)
-                    Text(page.openNow == true ? "Open now" : "Closed")
+                    // No derived claim from the server, no invented state.
+                    Text(page.openNow == true ? "Open now" : page.openNow == false ? "Closed" : "Opening hours")
                         .font(.subheadline.weight(.semibold))
                     if page.openNow == true, let closes = instant(page.closesAt) {
                         Text("Closes \(closes.formatted(date: .omitted, time: .shortened)) your time")
                             .font(.subheadline).foregroundStyle(.secondary)
-                    } else if page.openNow != true, let opens = instant(page.opensAt) {
+                    } else if page.openNow == false, let opens = instant(page.opensAt) {
                         Text("Opens \(opens.formatted(.dateTime.weekday(.abbreviated).hour().minute())) your time")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
-                if page.openNow != true, let away = page.awayMessage, !away.isEmpty {
+                if page.openNow == false, let away = page.awayMessage, !away.isEmpty {
                     Text(away).font(.subheadline).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
