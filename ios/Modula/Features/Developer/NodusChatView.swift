@@ -359,8 +359,7 @@ struct NodusChatView: View {
                         onTalk: {
                             dictation.startListening(current: { model.input },
                                                      apply: { model.input = $0 })
-                        },
-                        onStop: { dictation.finish() })
+                        })
                 }
             }
             .modulaSheetStyle()

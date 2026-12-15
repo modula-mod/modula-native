@@ -54,10 +54,14 @@ struct LiveWaitingRoomState: Equatable, Sendable {
     let canRetry: Bool
 
     /// `roomFailed` is the room engine reporting a lost or refused
-    /// connection after the join path itself finished, so it outranks a
-    /// stale `joined` rather than leaving a calm room over a dead socket.
+    /// connection, so it outranks a stale `joined` rather than leaving
+    /// a calm room over a dead socket. It outranks nothing else: on a
+    /// retry the engine stays failed until the new connection starts,
+    /// and that old failure must not relabel the fresh token request
+    /// (or its own access failure) as a connection failure with
+    /// access already done.
     static func make(phase: LiveJoinPhase, roomFailed: Bool, hostName: String) -> LiveWaitingRoomState {
-        let effective: LiveJoinPhase = roomFailed ? .failedConnection : phase
+        let effective: LiveJoinPhase = roomFailed && phase == .joined ? .failedConnection : phase
         switch effective {
         case .notStarted, .requestingAccess:
             return LiveWaitingRoomState(
@@ -203,8 +207,12 @@ struct LiveViewerView: View {
                     onRetry: { Task { await join() } },
                     onLeave: onClose)
             }
-            LinearGradient(colors: [.black.opacity(0.55), .clear, .clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea().allowsHitTesting(false)
+            // The scrim exists to keep chrome legible over video; over
+            // the waiting room it would only dim its own controls.
+            if engine.remoteVideoTrack != nil {
+                LinearGradient(colors: [.black.opacity(0.55), .clear, .clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom)
+                    .ignoresSafeArea().allowsHitTesting(false)
+            }
 
             VStack(spacing: 0) {
                 // Find 376: each layer hides on its own. A hidden layer
@@ -228,7 +236,15 @@ struct LiveViewerView: View {
                         .background(.red.opacity(0.7), in: Capsule())
                 }
                 Spacer()
-                if theatre.showsSocialPanel {
+                // With no remote video the waiting room owns the screen:
+                // comments, reactions and the chat field are not drawn
+                // over it, so Try again and Leave can never sit obscured
+                // or unreachable beneath them, at any Dynamic Type. Chat
+                // keeps polling underneath and the panel returns with
+                // the video, in whatever state theatre mode left it.
+                if engine.remoteVideoTrack == nil {
+                    EmptyView()
+                } else if theatre.showsSocialPanel {
                     HStack(alignment: .bottom) {
                         commentsList
                         Spacer(minLength: 12)
@@ -834,15 +850,17 @@ struct LiveWaitingRoomView: View {
                         Text(state.detail)
                             .font(.subheadline).foregroundStyle(.white.opacity(0.8))
                             .multilineTextAlignment(.center)
-                        if let waitingSince, !state.canRetry {
-                            TimelineView(.periodic(from: waitingSince, by: 1)) { context in
-                                let seconds = max(0, Int(context.date.timeIntervalSince(waitingSince)))
-                                Text(seconds < 5 ? "Just started" : "Waiting \(seconds) seconds")
-                                    .font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.6))
-                            }
-                        }
                     }
                     .accessibilityElement(children: .combine)
+                    // Outside the combined element: a per-second text
+                    // inside it would keep re-announcing the whole room.
+                    if let waitingSince, !state.canRetry {
+                        TimelineView(.periodic(from: waitingSince, by: 1)) { context in
+                            let seconds = max(0, Int(context.date.timeIntervalSince(waitingSince)))
+                            Text(seconds < 5 ? "Just started" : "Waiting \(seconds) seconds")
+                                .font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.6))
+                        }
+                    }
 
                     HStack(spacing: ModulaSpacing.sm) {
                         ForEach(state.steps) { step in
