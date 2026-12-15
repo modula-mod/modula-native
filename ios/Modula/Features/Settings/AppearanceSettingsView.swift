@@ -1166,14 +1166,14 @@ struct AccentColourDraft: Equatable {
 
     var hue: Double {
         var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
-        UIColor(red: red, green: green, blue: blue, alpha: 1)
+        UIColor(red: CGFloat(red), green: CGFloat(green), blue: CGFloat(blue), alpha: 1)
             .getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
         return Double(hue)
     }
 
     var saturation: Double {
         var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
-        UIColor(red: red, green: green, blue: blue, alpha: 1)
+        UIColor(red: CGFloat(red), green: CGFloat(green), blue: CGFloat(blue), alpha: 1)
             .getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
         return Double(saturation)
     }
@@ -1184,8 +1184,8 @@ struct AccentColourDraft: Equatable {
     /// dragging the field never silently changes how light the colour is.
     mutating func setHue(_ hue: Double, saturation: Double) {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        UIColor(hue: Self.clamp(hue), saturation: Self.clamp(saturation),
-                brightness: max(brightness, 0.2), alpha: 1)
+        UIColor(hue: CGFloat(Self.clamp(hue)), saturation: CGFloat(Self.clamp(saturation)),
+                brightness: CGFloat(max(brightness, 0.2)), alpha: 1)
             .getRed(&r, green: &g, blue: &b, alpha: &a)
         red = Double(r); green = Double(g); blue = Double(b)
     }
@@ -1345,14 +1345,14 @@ struct AccentColourPickerView: View {
                     .background(Circle().fill(draft.color))
                     .frame(width: 28, height: 28)
                     .shadow(radius: 3)
-                    .position(x: draft.hue * size.width,
-                              y: (1 - draft.saturation) * size.height)
+                    .position(x: CGFloat(draft.hue) * size.width,
+                              y: CGFloat(1 - draft.saturation) * size.height)
                     .allowsHitTesting(false)
             }
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                draft.setHue(value.location.x / max(size.width, 1),
-                             saturation: 1 - value.location.y / max(size.height, 1))
+                draft.setHue(Double(value.location.x / max(size.width, 1)),
+                             saturation: 1 - Double(value.location.y / max(size.height, 1)))
                 refusal = nil
             })
         }
