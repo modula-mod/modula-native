@@ -940,6 +940,7 @@ struct InMailThreadView: View {
                 enabled: app.inMail.capabilities.reply,
                 sending: app.inMail.isReplying(to: threadID),
                 showsAttachmentButton: false,
+                modulaKeyboardSurface: true,
                 onSend: {
                     Task {
                         let before = threadMessages.count
@@ -1746,6 +1747,7 @@ struct InMailPreferencesView: View {
 
 struct InMailComposer: View {
     @Environment(AppEnvironment.self) private var app
+    @AppStorage(ModulaPreferences.Key.modulaKeyboard) private var modulaKeyboard = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
@@ -1822,10 +1824,18 @@ struct InMailComposer: View {
                         .accessibilityIdentifier("inmail.compose.subject")
                 }
                 field(title: "Message") {
-                    TextField("Message", text: $mail.draft.body, axis: .vertical)
-                        .lineLimit(6...16)
-                        .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 160 : 140, alignment: .topLeading)
-                        .accessibilityIdentifier("inmail.compose.body")
+                    if modulaKeyboard {
+                        ModulaKeyboardEditor(
+                            prompt: "Message", text: $mail.draft.body,
+                            identity: ModulaRecordingIdentity.key(accountId: app.auth.account?.accountId, actingActorId: app.actingActor.actingActorId))
+                            .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 160 : 140, alignment: .topLeading)
+                            .accessibilityIdentifier("inmail.compose.body")
+                    } else {
+                        TextField("Message", text: $mail.draft.body, axis: .vertical)
+                            .lineLimit(6...16)
+                            .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 160 : 140, alignment: .topLeading)
+                            .accessibilityIdentifier("inmail.compose.body")
+                    }
                 }
                 if let error = mail.sendError {
                     Text(error)

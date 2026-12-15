@@ -778,6 +778,9 @@ struct GeneralBehaviourSettingsPage: View {
     @AppStorage("gestures.postSwipeActions") private var postSwipeActions = true
     @AppStorage("settings.keyboard.periodShortcut") private var autocorrect = true
     @AppStorage("settings.keyboard.capsLock") private var autoCaps = true
+    @AppStorage(ModulaPreferences.Key.modulaKeyboard) private var modulaKeyboard = false
+    @AppStorage(ModulaPreferences.Key.keyboardLanguage) private var keyboardLanguage = "en"
+    @State private var learnedCleared = false
     @AppStorage("settings.finder.includeModules") private var includeModules = true
     @AppStorage("settings.finder.peopleFirst") private var peopleFirst = false
     @AppStorage("settings.sharing.includeHandle") private var includeHandle = true
@@ -907,6 +910,35 @@ struct GeneralBehaviourSettingsPage: View {
                 SettingsTileToggle(title: "Autocorrect in composers", symbol: "keyboard", isOn: $autocorrect).settingsAnchor("settings.keyboard.periodShortcut")
                 SettingsDivider()
                 SettingsTileToggle(title: "Auto-capitalise sentences", symbol: "textformat", isOn: $autoCaps).settingsAnchor("settings.keyboard.capsLock")
+                SettingsDivider()
+                SettingsTileToggle(title: "modula keyboard", symbol: "keyboard.fill", isOn: $modulaKeyboard)
+                    .settingsAnchor("settings.keyboard.modulaKeyboard")
+                    .accessibilityIdentifier("settings.keyboard.modulaKeyboard")
+                Text("Our keyboard inside chats, posts, comments and In-Mail, in English and Română with long-press ă â î ș ț. The Apple keyboard is always one tap away inside it, and password, payment, email and handle fields never use it. Suggestions come from the system spell checker and words learned only on this device — not Apple's autocorrect, and no swipe typing or dictation in the keyboard itself. Nothing you type is logged or sent anywhere.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if modulaKeyboard {
+                    SettingsDivider()
+                    HStack(spacing: 12) {
+                        SettingsIconTile(symbol: "globe")
+                        Text("Keyboard language")
+                        Spacer()
+                        Picker("Keyboard language", selection: $keyboardLanguage) {
+                            ForEach(ModulaKeyboardLanguage.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                    }
+                    .frame(minHeight: 52)
+                    .accessibilityIdentifier("settings.keyboard.language")
+                    SettingsDivider()
+                    Button(learnedCleared ? "Learned words cleared" : "Clear learned words", role: .destructive) {
+                        ModulaKeyboardLearnedWords().clear(
+                            identity: ModulaRecordingIdentity.key(accountId: app.auth.account?.accountId, actingActorId: app.actingActor.actingActorId))
+                        learnedCleared = true
+                    }
+                    .frame(minHeight: 52)
+                    .accessibilityIdentifier("settings.keyboard.clearLearned")
+                }
             }
             shortcutList
             SettingsGroup(title: "Search", anchor: "behaviour.search") {

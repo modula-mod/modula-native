@@ -2613,6 +2613,7 @@ struct PostCommentsView: View {
                         onComposingChange?(composerActive)
                     },
                     editorController: editor,
+                    modulaKeyboardSurface: true,
                     onSend: {
                         // I01: no success island, haptic or wording until the
                         // server acknowledged this exact send. The composer
