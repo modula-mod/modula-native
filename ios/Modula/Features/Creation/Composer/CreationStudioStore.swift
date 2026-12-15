@@ -446,6 +446,16 @@ final class CreationStudioStore {
         HapticEngine.shared.play(.selection)
     }
 
+    /// Find 402: deliberately not remembered as a default. A reply
+    /// limit is a per-post choice; silently carrying "No one" into the
+    /// next post would close replies the person never closed. The
+    /// draft itself persists it, so reopening this draft keeps it.
+    func setReplyPermission(_ permission: ReplyPermissionSelection) {
+        draft.replyPermission = permission
+        persist()
+        HapticEngine.shared.play(.selection)
+    }
+
     /// Uploads above this size wait for Wi‑Fi when the user prefers it.
     nonisolated static let largeUploadThreshold: Int64 = 25 * 1_024 * 1_024
 

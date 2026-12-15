@@ -176,6 +176,7 @@ struct CreationStudioView: View {
         .sheet(isPresented: $showsLens) {
             ComposerLensSheet(
                 audience: store.draft.audience,
+                replyPermission: store.draft.effectiveReplyPermission,
                 identityName: lensIdentityName,
                 identityKind: lensIdentityKind,
                 hasMedia: !store.draft.media.isEmpty,
@@ -1095,6 +1096,25 @@ struct CreationStudioView: View {
     private func threadRow(_ store: CreationStudioStore) -> some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             identityButton(store)
+            // Find 402: who can see it and who can reply, as two
+            // visible pills before the words. The audience used to sit
+            // at the far end of the tool bar, where it read as a tool;
+            // together here they are the post's terms. One scrolling
+            // row, so large Dynamic Type never squeezes either pill.
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: ModulaSpacing.xs) {
+                    AudiencePicker(selection: Binding(
+                        get: { store.draft.audience },
+                        set: { store.setAudience($0) }
+                    ))
+                    ReplyPermissionPicker(selection: Binding(
+                        get: { store.draft.effectiveReplyPermission },
+                        set: { store.setReplyPermission($0) }
+                    ))
+                }
+                .frame(minHeight: 44)
+            }
+            .accessibilityIdentifier("compose.audienceAndReplies")
             writingCanvas(store)
             if let actingName = app.actingActor.actingIdentityName {
                 ActingAsPill(name: actingName)
@@ -1651,12 +1671,6 @@ struct CreationStudioView: View {
                 if let limit = caps.characterLimit, limit > 0 {
                     CharacterRing(count: store.draft.text.count, limit: limit, accent: accent)
                 }
-                AudiencePicker(selection: Binding(
-                    get: { store.draft.audience },
-                    set: { store.setAudience($0) }
-                ))
-                .controlSize(.small)
-                .accessibilitySortPriority(90)
             }
             .padding(.horizontal, ModulaSpacing.xs)
             .padding(.vertical, 6)
