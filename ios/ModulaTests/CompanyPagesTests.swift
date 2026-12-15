@@ -828,6 +828,23 @@ final class NoWrongNameTapTests: XCTestCase {
         XCTAssertNil(store.emoji(for: "p1"))
     }
 
+    /// Review 6342599441: view closures posted the mascot hearts
+    /// or pop burst before the controller guard could pause, and a
+    /// test cannot see a closure. The celebration is centralised
+    /// instead, and this pins the one gate every like, reaction,
+    /// repost and follow closure now goes through.
+    func testPausedEngagementCelebratesNothing() {
+        for event in [ModulaMascotEvent.like, .repost, .follow] {
+            XCTAssertFalse(ActingActorStore.celebrate(event, isPaused: true),
+                           "A paused \(event) must not burst")
+        }
+        XCTAssertTrue(ActingActorStore.celebrate(.like, isPaused: false),
+                      "As the primary the celebration still proceeds")
+        let store = ActingActorStore(client: GreenfieldClient(baseURL: nil))
+        XCTAssertTrue(store.celebrateEngagement(.repost),
+                      "A primary store is not paused")
+    }
+
     /// The comment and Discover store paths the first tests missed: a
     /// pause is no error and no busy state, where the same write as the
     /// primary is attempted and fails on an unconfigured client.

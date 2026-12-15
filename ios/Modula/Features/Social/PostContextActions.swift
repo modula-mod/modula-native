@@ -1041,8 +1041,9 @@ enum PostMenuExecutor {
             let current = app.posts.resolved(post)
             let active = current.viewerReaction ?? (current.liked ? .like : nil)
             let next: SocialReaction? = active == reaction ? nil : reaction
-            if next != nil {
-                ModulaMascotEvent.post(.like)
+            // A paused menu reaction gets the explanation, never
+            // the mascot hearts or the like haptic texture.
+            if next != nil, app.actingActor.celebrateEngagement(.like) {
                 ModulaHapticTexture.play(.like)
             }
             Task {

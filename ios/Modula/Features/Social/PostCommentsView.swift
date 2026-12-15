@@ -2148,7 +2148,8 @@ struct PostCommentsView: View {
                     }
                 }
                 if !comment.media.isEmpty {
-                    CommentMediaContent(media: comment.media, postID: postID) { option in
+                    CommentMediaContent(media: comment.media, postID: postID,
+                                        votePaused: app.actingActor.isActingAsNonPrimary) { option in
                         Task { await store.vote(comment, option: option) }
                     }
                 }

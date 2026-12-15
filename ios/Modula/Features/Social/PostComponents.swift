@@ -1021,7 +1021,7 @@ struct SharedFeedPostCard: View {
                 HapticEngine.shared.play(.navigation)
             },
             onLike: {
-                if !resolved.liked { ModulaMascotEvent.post(.like) }
+                if !resolved.liked { app.actingActor.celebrateEngagement(.like) }
                 Task {
                     app.postActions.ingest(resolved)
                     await app.postActions.toggleLike(resolved)
@@ -1030,7 +1030,7 @@ struct SharedFeedPostCard: View {
             },
             onComment: { open(resolved, .comments) },
             onRepost: {
-                ModulaMascotEvent.post(.repost)
+                app.actingActor.celebrateEngagement(.repost)
                 Task {
                     app.postActions.ingest(resolved)
                     await app.postActions.toggleRepost(resolved)

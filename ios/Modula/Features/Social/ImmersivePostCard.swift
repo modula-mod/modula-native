@@ -395,7 +395,7 @@ struct ImmersivePostCard: View {
             Group {
                 // Shared-sheet step 5.
                 ModulaSheet(sizing: .form) {
-                    ReactionGridSheet { emoji in
+                    ReactionGridSheet(paused: app.actingActor.isActingAsNonPrimary) { emoji in
                         showsReactionGrid = false
                         apply(.custom(emoji))
                     }
@@ -2067,6 +2067,9 @@ struct ImmersivePostContextPanel: View {
 
 /// "+" grid: every emoji maps onto one of the server's 8 reaction types. Searchable by name.
 struct ReactionGridSheet: View {
+    /// While a non-primary identity is acting the pick will pause in
+    /// the card, so the grid must not confirm it by haptic first.
+    var paused = false
     var onPick: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -2093,7 +2096,7 @@ struct ReactionGridSheet: View {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 10) {
                             ForEach(results, id: \.0) { item in
                                 Button {
-                                    HapticEngine.shared.play(.reactionSelect)
+                                    if !paused { HapticEngine.shared.play(.reactionSelect) }
                                     onPick(item.0)
                                 } label: {
                                     Text(item.0)

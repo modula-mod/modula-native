@@ -506,12 +506,12 @@ struct PostDetailView: View {
             onOpenPost: {},
             onOpenAuthor: { openAuthor(post) },
             onLike: {
-                if !post.liked { ModulaMascotEvent.post(.like) }
+                if !post.liked { app.actingActor.celebrateEngagement(.like) }
                 Task { await app.postActions.toggleLike(post); app.home.syncVisibleEngagement() }
             },
             onComment: { focusComposer() },
             onRepost: {
-                ModulaMascotEvent.post(.repost)
+                app.actingActor.celebrateEngagement(.repost)
                 Task { await app.postActions.toggleRepost(post); app.home.syncVisibleEngagement() }
             },
             onSave: {

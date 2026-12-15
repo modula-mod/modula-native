@@ -93,6 +93,27 @@ final class ActingActorStore {
 
     func dismissEngagementPause() { engagementPause = nil }
 
+    /// The one mascot celebration path for primary-only engagement
+    /// (like, reaction, repost, follow). View closures used to post
+    /// the hearts or pop burst themselves before the controller guard
+    /// could pause the write, so an on-screen mascot celebrated a
+    /// like that was never sent, beside the alert saying so. Every
+    /// such closure now goes through here; save, share, refresh and
+    /// the supported acting writes (posting, commenting) keep their
+    /// own events, because those are not paused. Returns whether
+    /// the celebration proceeded, so a caller can gate its matching
+    /// confirmation haptic on the same answer.
+    @discardableResult
+    func celebrateEngagement(_ event: ModulaMascotEvent) -> Bool {
+        Self.celebrate(event, isPaused: isActingAsNonPrimary)
+    }
+
+    static func celebrate(_ event: ModulaMascotEvent, isPaused: Bool) -> Bool {
+        guard !isPaused else { return false }
+        ModulaMascotEvent.post(event)
+        return true
+    }
+
     /// The identity panel's target for the person themselves: the
     /// acting identity while acting (any kind), the primary otherwise,
     /// and the honest unavailable target if an acting context somehow

@@ -1026,14 +1026,14 @@ struct HomeView: View {
                             onOpenPost: { openPost(resolved) },
                             onOpenAuthor: { openAuthor(resolved) },
                             onLike: {
-                                if !resolved.liked { ModulaMascotEvent.post(.like) }
+                                if !resolved.liked { app.actingActor.celebrateEngagement(.like) }
                                 Task { await app.home.toggleLike(resolved, mode: mode) }
                             },
                             onComment: {
                                 openComments(resolved)
                             },
                             onRepost: {
-                                ModulaMascotEvent.post(.repost)
+                                app.actingActor.celebrateEngagement(.repost)
                                 Task { await app.home.toggleRepost(resolved, mode: mode) }
                             },
                             onSave: {

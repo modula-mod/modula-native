@@ -2878,7 +2878,7 @@ struct ProfileView: View {
                 handleHint: person.handle,
                 signedIn: app.auth.isSignedIn
             )
-            if !app.actingActor.isActingAsNonPrimary { ModulaMascotEvent.post(.follow) }
+            app.actingActor.celebrateEngagement(.follow)
         }
     }
 
@@ -2895,9 +2895,8 @@ struct ProfileView: View {
                 handleHint: profile.handle,
                 signedIn: app.auth.isSignedIn
             )
-            if !app.actingActor.isActingAsNonPrimary {
+            if app.actingActor.celebrateEngagement(.follow) {
                 HapticEngine.shared.play(.followComplete)
-                ModulaMascotEvent.post(.follow)
             }
         }
     }

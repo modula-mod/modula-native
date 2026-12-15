@@ -9,6 +9,7 @@ struct CommentMediaContent: View {
     let media: [SocialCommentMedia]
     /// A comment inherits its post's audience, so its files carry it.
     let postID: SocialPostID
+    var votePaused = false
     var onVote: ((Int?) -> Void)? = nil
 
     var body: some View {
@@ -21,7 +22,7 @@ struct CommentMediaContent: View {
                     ModulaStickerView(emoji: item.emoji ?? "⭐️", size: 110)
                         .accessibilityLabel("\(item.label ?? "Sticker") sticker")
                 case .poll:
-                    if let poll = item.poll { CommentPollView(poll: poll, onVote: onVote) }
+                    if let poll = item.poll { CommentPollView(poll: poll, votePaused: votePaused, onVote: onVote) }
                 case .voice:
                     CommentVoicePlayer(url: item.url, durationMs: item.durationMs ?? 0, waveform: item.waveform)
                 case .file:
@@ -42,6 +43,9 @@ struct CommentMediaContent: View {
 
 struct CommentPollView: View {
     let poll: CommentPoll
+    /// While a non-primary identity is acting the vote will pause,
+    /// so no selection haptic may confirm a vote never sent.
+    var votePaused = false
     var onVote: ((Int?) -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -56,7 +60,7 @@ struct CommentPollView: View {
                 Button {
                     guard !poll.closed else { return }
                     onVote?(poll.viewerVote == index ? nil : index)
-                    HapticEngine.shared.play(.selection)
+                    if !votePaused { HapticEngine.shared.play(.selection) }
                 } label: {
                     HStack {
                         if poll.viewerVote == index { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.primary) }
