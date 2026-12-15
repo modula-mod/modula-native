@@ -1202,6 +1202,85 @@ final class PostGestureArbitrationTests: XCTestCase {
         XCTAssertTrue(feed.panGestureRecognizer.isEnabled)
     }
 
+    @MainActor
+    func testSwipeLockIsRestoredOnTeardownWithoutACancelledFinger() {
+        // Review of #805: the recognizer is only installed while
+        // armed and its representable has no dismantle hook, so a
+        // card removed or a branch flipped mid-swipe may get no
+        // cancelled finger and no `isEnabled` flip -- and the
+        // display link retained the lock, which retained the
+        // link, pinning the feed forever. Teardown must unlock:
+        // the anchor's dismantle in the UI, and these two
+        // deinitializers behind it.
+        let feed = UIScrollView(frame: CGRect(x: 0, y: 0, width: 393, height: 800))
+        feed.contentSize = CGSize(width: 393, height: 6000)
+        feed.contentOffset = CGPoint(x: 0, y: 900)
+
+        // The gesture coordinator goes away while the card's lock
+        // is still alive and holding the feed.
+        let lock = PostSwipeScrollLock()
+        lock.lock([feed])
+        do {
+            let coordinator = PostSwipePan.Coordinator(scrollLock: lock)
+            XCTAssertFalse(feed.isScrollEnabled)
+            XCTAssertFalse(feed.panGestureRecognizer.isEnabled)
+            withExtendedLifetime(coordinator) {}
+        }
+        XCTAssertFalse(lock.isLocked)
+        XCTAssertTrue(feed.isScrollEnabled)
+        XCTAssertTrue(feed.panGestureRecognizer.isEnabled)
+
+        // And the lock itself can die while locked: the display
+        // link's target is weak, so there is no cycle to keep it
+        // pinning the feed, and its deinitializer unlocks.
+        weak var weakLock: PostSwipeScrollLock?
+        do {
+            let dying = PostSwipeScrollLock()
+            weakLock = dying
+            dying.lock([feed])
+            XCTAssertFalse(feed.isScrollEnabled)
+            XCTAssertFalse(feed.panGestureRecognizer.isEnabled)
+            withExtendedLifetime(dying) {}
+        }
+        XCTAssertNil(weakLock)
+        XCTAssertTrue(feed.isScrollEnabled)
+        XCTAssertTrue(feed.panGestureRecognizer.isEnabled)
+    }
+
+    @MainActor
+    func testOffMainTeardownUnlocksButNeverALaterSwipe() async {
+        // A deinitializer can run wherever the last reference was
+        // released. Off the main thread the teardown must hop to
+        // the main actor, not give up -- and the hop must name
+        // the engagement it was asked to end, or it would unlock
+        // whatever swipe took the lock while it was on its way.
+        let feed = UIScrollView(frame: CGRect(x: 0, y: 0, width: 393, height: 800))
+        feed.contentSize = CGSize(width: 393, height: 6000)
+        feed.contentOffset = CGPoint(x: 0, y: 900)
+        let lock = PostSwipeScrollLock()
+        lock.lock([feed])
+        DispatchQueue.global().sync { lock.unlockFromTeardown() }
+        for _ in 0..<100 where lock.isLocked {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(lock.isLocked)
+        XCTAssertTrue(feed.isScrollEnabled)
+        XCTAssertTrue(feed.panGestureRecognizer.isEnabled)
+
+        // Stale teardown: scheduled for one engagement, then that
+        // engagement ends and a later swipe locks again before
+        // the main actor can run it. The later swipe keeps the feed.
+        lock.lock([feed])
+        DispatchQueue.global().sync { lock.unlockFromTeardown() }
+        lock.unlock()
+        lock.lock([feed])
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(lock.isLocked)
+        XCTAssertFalse(feed.isScrollEnabled)
+        XCTAssertFalse(feed.panGestureRecognizer.isEnabled)
+        lock.unlock()
+    }
+
     /// A window, a horizontal pager around a vertical feed, a
     /// card in the feed with its anchor, a gallery inside the
     /// card and plain card content beside it. Modula's shell has

@@ -176,22 +176,48 @@ final class PostSwipeScrollLock: NSObject {
         let offset: CGPoint
     }
 
+    /// `CADisplayLink` retains its target, so the target must
+    /// not be the lock itself: lock -> link -> lock kept a
+    /// removed card's lock alive, pinning the feed forever if
+    /// no cancelled finger ever arrived. The link retains this
+    /// proxy; the proxy only weakly knows the lock, so the lock
+    /// can deinitialise -- and unlock -- while still locked.
+    @MainActor
+    private final class DisplayLinkTarget: NSObject {
+        private weak var lock: PostSwipeScrollLock?
+        init(_ lock: PostSwipeScrollLock) { self.lock = lock }
+        @objc func tick() { lock?.reassert() }
+    }
+
+    /// Which engagement of this lock is current. Every lock and
+    /// every unlock advances it, and it is readable off the main
+    /// actor, so a teardown that has to hop to the main actor can
+    /// name the engagement it was asked to end -- and do nothing
+    /// if a later swipe has since taken the lock.
+    private nonisolated final class Engagement: @unchecked Sendable {
+        private let mutex = NSLock()
+        private var generation = 0
+        var current: Int { mutex.withLock { generation } }
+        func advance() { mutex.withLock { generation += 1 } }
+    }
+
+    private let engagement = Engagement()
     private var held: [Held] = []
     private var displayLink: CADisplayLink?
     var isLocked: Bool { !held.isEmpty }
 
     func lock(_ scrollViews: [UIScrollView]) {
         guard held.isEmpty, !scrollViews.isEmpty else { return }
+        engagement.advance()
         held = scrollViews.map {
             Held(scroll: $0, wasScrollEnabled: $0.isScrollEnabled, offset: $0.contentOffset)
         }
         reassert()
-        let link = CADisplayLink(target: self, selector: #selector(tick))
+        let link = CADisplayLink(target: DisplayLinkTarget(self),
+                                 selector: #selector(DisplayLinkTarget.tick))
         link.add(to: .main, forMode: .common)
         displayLink = link
     }
-
-    @objc private func tick() { reassert() }
 
     /// One frame of the hold. Internal so tests can simulate
     /// SwiftUI re-enabling the feed mid-swipe without a finger.
@@ -207,6 +233,7 @@ final class PostSwipeScrollLock: NSObject {
     }
 
     func unlock() {
+        engagement.advance()
         displayLink?.invalidate()
         displayLink = nil
         for entry in held {
@@ -220,6 +247,43 @@ final class PostSwipeScrollLock: NSObject {
             scroll.panGestureRecognizer.isEnabled = true
         }
         held = []
+    }
+
+    private func unlock(ifGeneration generation: Int) {
+        guard engagement.current == generation else { return }
+        unlock()
+    }
+
+    /// Unlock from an owner's deinitializer, which is
+    /// nonisolated even for a main-actor class and can run
+    /// wherever the last reference happened to be released.
+    /// The deterministic UI teardown is the anchor's
+    /// `dismantleUIView` on the main actor, but that alone is
+    /// not the guarantee: on the main thread this unlocks at
+    /// once, and off it -- where UIKit must not be touched --
+    /// it hops to the main actor instead of giving up, carrying
+    /// the generation it was asked to end so the hop can never
+    /// unlock a later swipe that took the lock in between.
+    /// The task retains the lock, so it cannot die locked while
+    /// its teardown is still on its way.
+    nonisolated func unlockFromTeardown() {
+        let generation = engagement.current
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { unlock(ifGeneration: generation) }
+        } else {
+            Task { await self.unlock(ifGeneration: generation) }
+        }
+    }
+
+    deinit {
+        // Last fallback only: the owners above have already
+        // unlocked, or scheduled a teardown that retains this
+        // lock until it runs, so nothing is held by the time
+        // this can run off the main thread. A deinitializer
+        // must not resurrect itself into a task, so off the
+        // main thread there is nothing safe left to do here.
+        guard Thread.isMainThread else { return }
+        MainActor.assumeIsolated { unlock() }
     }
 }
 

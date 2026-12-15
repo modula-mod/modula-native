@@ -223,7 +223,9 @@ static inline float lockFbm(float2 p) {
     float2 safeSize = max(size, float2(1.0));
     float across = clamp(position.x / safeSize.x, 0.0, 1.0);
     // Edges stay put, the middle leads: the stretch that reads as elastic.
-    float belly = pow(sin(across * 3.14159265), 0.8);
+    // Clamped at zero: across reaches 1.0 and sin(float pi) is
+    // slightly negative, and pow of a negative base is NaN.
+    float belly = pow(max(sin(across * 3.14159265), 0.0), 0.8);
     float fingerY = clamp(safeSize.y * 0.5 + touchY, 0.0, safeSize.y);
     float fromFinger = position.y - fingerY;
     float sigma = max(safeSize.y * 0.38, 90.0);

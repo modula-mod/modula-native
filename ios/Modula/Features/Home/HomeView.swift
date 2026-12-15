@@ -1802,8 +1802,11 @@ struct PostSwipeActions: ViewModifier {
                         .padding(.horizontal, 22)
                         .allowsHitTesting(false)
                     }
-                    // Keep the recognizer installed; flip `isEnabled` so an in-flight pan cancels
-                    // the moment the reaction picker preference becomes true.
+                    // Installed only in this branch, so `isEnabled`
+                    // never flips false on a live recognizer: if this
+                    // branch or the card goes away mid-swipe, the
+                    // anchor's dismantle and the coordinator's deinit
+                    // hand the feed back (see `PostSwipePan`).
                     .gesture(PostSwipePan(isEnabled: swipeArmed, anchorBox: anchorBox, onChange: changed, onEnd: ended))
             } else {
                 content
@@ -1903,6 +1906,15 @@ struct PostSwipeActions: ViewModifier {
 @MainActor
 final class PostSwipeAnchorBox {
     weak var view: UIView?
+    /// The one scroll lock for this card, shared so the anchor
+    /// can unlock it on dismantle -- the teardown hook
+    /// `UIGestureRecognizerRepresentable` does not offer.
+    let scrollLock = PostSwipeScrollLock()
+
+    /// The card's state going away is a teardown too, wherever
+    /// the last reference is released: `unlockFromTeardown`
+    /// hops to the main actor if it has to, generation-checked.
+    deinit { scrollLock.unlockFromTeardown() }
 }
 
 /// Zero-size, non-interactive, and really inside the card -- the
@@ -1913,6 +1925,8 @@ final class PostSwipeAnchorBox {
 private struct PostSwipeAnchor: UIViewRepresentable {
     var box: PostSwipeAnchorBox
 
+    func makeCoordinator() -> Coordinator { Coordinator(box: box) }
+
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         view.isUserInteractionEnabled = false
@@ -1922,6 +1936,24 @@ private struct PostSwipeAnchor: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UIView, context: Context) { box.view = view }
+
+    /// The deterministic teardown for a swipe that never gets a
+    /// terminal finger: this anchor lives in the same branch of
+    /// the same card as the recognizer, so the card being
+    /// removed or swipe being switched off mid-swipe dismantles
+    /// it, and the feed is handed back here, on the main actor.
+    /// `unlock()` is idempotent, so a cancelled finger or a
+    /// deinitializer arriving as well changes nothing.
+    static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
+        coordinator.box.scrollLock.unlock()
+        if coordinator.box.view === view { coordinator.box.view = nil }
+    }
+
+    @MainActor
+    final class Coordinator {
+        let box: PostSwipeAnchorBox
+        init(box: PostSwipeAnchorBox) { self.box = box }
+    }
 }
 
 /// Pure caps for the liquid metal, so the warp's limits are
@@ -2008,8 +2040,16 @@ private struct PostSwipeLiquidMetal: ViewModifier, @MainActor Animatable {
 ///   pans themselves are cancelled, not just `isScrollEnabled`,
 ///   which the already-recognised feed pan and SwiftUI's own
 ///   `.scrollDisabled` between them undid on Andrei's phone),
-///   restoring them on every terminal path --
-///   end, cancel, failure and the recognizer being disabled -- so
+///   restoring them on every terminal path -- end, cancel and
+///   failure, and teardown without any of those. The SDK's
+///   `UIGestureRecognizerRepresentable` has no dismantle hook
+///   and this recognizer is only installed while armed, so a
+///   card removed or a branch flipped mid-swipe never sees
+///   `isEnabled` go false and may never be cancelled: the
+///   anchor's `dismantleUIView` (same branch, same card)
+///   unlocks deterministically, and the coordinator's and the
+///   lock's deinitializers unlock again idempotently -- the
+///   display link's target is weak, so they can run -- so
 ///   scrolling can never latch off.
 ///
 /// Which scroll views those are is decided at the touch's start,
@@ -2025,7 +2065,9 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
     var onChange: (CGPoint, CGFloat) -> Void
     var onEnd: (CGPoint, CGPoint) -> Void
 
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        Coordinator(scrollLock: anchorBox.scrollLock)
+    }
 
     func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
         let recognizer = UILongPressGestureRecognizer()
@@ -2073,9 +2115,12 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
         private var lastLocation: CGPoint?
         private var lastTime: TimeInterval = 0
         private var velocity: CGPoint = .zero
-        /// The scroll views this finger is holding still, from the
-        /// moment horizontal won until this finger ends.
-        private let scrollLock = PostSwipeScrollLock()
+        /// The card's one scroll lock, shared with the anchor so
+        /// its dismantle can hand the feed back too: the scroll
+        /// views this finger is holding still, from the moment
+        /// horizontal won until this finger -- or this card --
+        /// ends.
+        private let scrollLock: PostSwipeScrollLock
         /// What discovery found at the touch's start, before the
         /// card or the feed had moved: the list to hold if this
         /// finger turns out horizontal.
@@ -2086,6 +2131,15 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
         /// this needs no card geometry of its own; no anchor, no
         /// offset, and the metal bends around the middle.
         private(set) var touchYFromCenter: CGFloat = 0
+
+        init(scrollLock: PostSwipeScrollLock) { self.scrollLock = scrollLock }
+
+        /// No dismantle hook exists for a gesture representable,
+        /// so release is this coordinator's teardown: if SwiftUI
+        /// drops it mid-swipe without a cancelled finger, the
+        /// feed is still handed back. Idempotent with the
+        /// anchor's dismantle, whichever runs first.
+        deinit { scrollLock.unlockFromTeardown() }
 
         func begin(at location: CGPoint, anchor: UIView?, recognizerView: UIView?) {
             unlockScroll()
