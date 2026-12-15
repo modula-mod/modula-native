@@ -79,6 +79,116 @@ enum SpacesPanelLayout {
     }
 }
 
+/// Find 411: the floating bar shrinks on scroll and never hides, and a
+/// long-press-drag scrubs the tabs under the finger. Pure rules, so the
+/// floors and the gesture arbitration are tested without a phone.
+///
+/// Honest scope of the shrink: the app has exactly one page-level scroll
+/// signal today, ModulaScrollActivity, and only Home's feed feeds it.
+/// So the bar shrinks while that feed scrolls and nowhere else -- no
+/// per-screen guessing, and a signal left raised by a tab switch can
+/// never shrink another tab's chrome (the bar also lowers it on every
+/// route change). RootView reserves the RESTING height as scroll
+/// content margin whatever this does, so shrinking the floating glass
+/// moves no content and jumps no scroll position; it only gives the
+/// feed eight points of air back, labels and badges still on.
+/// Reduce Transparency needs no branch here: the capsule, the identity
+/// circle and the scrub name bubble all draw through modulaGlass, whose
+/// opaque answer already covers it at identical geometry.
+enum TabBarShrinkScrub {
+    /// Eight points: plainly smaller, nowhere near a different bar.
+    static let shrinkAmount: CGFloat = 8
+    /// Shorter than Home's learned 0.45 s tools door, which is also why
+    /// a scrub may not START on Home while that door exists (below).
+    static let longPressDuration: Double = 0.35
+
+    /// Shrinks only at rest, only over the scrolling Home feed, and
+    /// never under Reduce Motion, VoiceOver or accessibility text
+    /// sizes -- chrome that moves under a person reading it, or text
+    /// that asked to be large, is not calm, it is hostile. A scrub in
+    /// progress (the feed can still be decelerating) restores full
+    /// height under the finger.
+    static func isShrunk(isScrolling: Bool, isHome: Bool, state: ExpandableBarState,
+                         reduceMotion: Bool, voiceOver: Bool,
+                         accessibilitySize: Bool, scrubbing: Bool) -> Bool {
+        isScrolling && isHome && state == .resting && !reduceMotion
+            && !voiceOver && !accessibilitySize && !scrubbing
+    }
+
+    /// The floor is a full touch target plus air: 52 pt at default
+    /// text, never hidden, never below 44 pt whatever the metrics do.
+    static func shrunkHeight(resting: CGFloat) -> CGFloat {
+        max(ModulaLayout.minimumTouch + 8, resting - shrinkAmount)
+    }
+
+    /// Gesture arbitration, decided once at touch-down. A scrub starts
+    /// only at rest (an open panel keeps plain taps), and never on Home
+    /// while the accessory bar shows: Home's long-press is the learned
+    /// tools door and keeps its touch whole. A scrub started anywhere
+    /// else may still land on Home.
+    static func canBeginScrub(start: AppTab, showsAccessory: Bool,
+                              state: ExpandableBarState) -> Bool {
+        state == .resting && !(start == .home && showsAccessory)
+    }
+
+    /// The tab under the finger, clamped to the ends so sliding past
+    /// the capsule keeps the end tab rather than losing the scrub.
+    /// Local X grows left to right in both layout directions, so
+    /// right-to-left mirrors the logical order the HStack drew.
+    static func index(atX x: CGFloat, cellWidth: CGFloat, count: Int,
+                      rightToLeft: Bool) -> Int? {
+        guard count > 0, cellWidth > 0 else { return nil }
+        let visual = min(max(Int(x / cellWidth), 0), count - 1)
+        return rightToLeft ? count - 1 - visual : visual
+    }
+
+    static func visualIndex(logical: Int, count: Int, rightToLeft: Bool) -> Int {
+        rightToLeft ? max(count - 1 - logical, 0) : logical
+    }
+
+    /// The tab under the finger grows, its neighbours a little, the
+    /// rest not at all. Reduce Motion grows nothing: the pill, the
+    /// full-primary label and the name bubble still say where the
+    /// finger is, because position is not animation.
+    static func magnification(distance: Int?, reduceMotion: Bool) -> CGFloat {
+        guard !reduceMotion, let distance else { return 1 }
+        switch abs(distance) {
+        case 0: return 1.16
+        case 1: return 1.06
+        default: return 1
+        }
+    }
+
+    /// A clear upward drag belongs to the capsule's Modules lift, even
+    /// one that began as a long-press: the scrub stands down whole
+    /// rather than selecting a tab under a rising panel.
+    static func yieldsToModulesLift(translation: CGSize) -> Bool {
+        translation.height < -28 && abs(translation.height) > abs(translation.width)
+    }
+
+    /// Sliding well off the bar cancels the landing (and sliding back
+    /// resumes it), the usual scrub escape.
+    static func isInScrubBand(y: CGFloat, height: CGFloat) -> Bool {
+        y >= -44 && y <= height + 44
+    }
+
+    /// Releasing on the tab already showing does nothing: a scrub is
+    /// an accelerator for going somewhere, never a surprise stack pop
+    /// or scroll-to-top. Accessories keeps its tap meaning, the Dock.
+    static func activates(scrubbed: AppTab, selected: AppTab) -> Bool {
+        scrubbed == .accessories || scrubbed != selected
+    }
+
+    /// The name bubble centres on its tab, held inside the strip so an
+    /// end tab's name never runs off the capsule.
+    static func bubbleOffsetX(visualIndex: Int, cellWidth: CGFloat, count: Int) -> CGFloat {
+        let width = cellWidth * CGFloat(max(count, 1))
+        let centre = (CGFloat(visualIndex) + 0.5) * cellWidth - width / 2
+        let limit = max(width / 2 - 40, 0)
+        return min(max(centre, -limit), limit)
+    }
+}
+
 @MainActor @Observable
 final class ExpandableTabBarStore {
     private(set) var state: ExpandableBarState = .resting
@@ -913,6 +1023,8 @@ struct ExpandableTabBar: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.legibilityWeight) private var legibilityWeight
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.layoutDirection) private var layoutDirection
     /// The existing management surface, reached from the Spaces panel's
     /// footer — create, rename, export and the rest stay there, once.
     @State private var showsSpacesManagement = false
@@ -937,6 +1049,17 @@ struct ExpandableTabBar: View {
     /// window expired mid-hold: holding past about 1.05 s collapsed the
     /// panel the long-press had just opened.
     @State private var homeReleaseSuppressed = false
+    /// Find 411 scrub: the tab under the finger, whether this touch
+    /// has been arbitrated yet, and whether it lost (Home's door, an
+    /// open panel, the Modules lift). The release latch eats the
+    /// starting button's own touch-up; its generation lets a short
+    /// timer clear a latch no button ever consumed, so the next real
+    /// tap is never eaten.
+    @State private var scrubbedTab: AppTab?
+    @State private var scrubTouchDecided = false
+    @State private var scrubTouchCancelled = false
+    @State private var scrubReleaseSuppressed = false
+    @State private var scrubSuppressionGeneration = 0
 
     private var navigation: NavigationCoordinator { app.navigation }
     private var expanded: Bool { store.state == .panel || store.state == .menu }
@@ -948,7 +1071,21 @@ struct ExpandableTabBar: View {
     private var effectiveFocus: ModulaFocusKind {
         ModulaFocus.dotKind(reachability: reachability, quietActive: quietActive)
     }
-    private var barHeight: CGFloat { ShellTabBarMetrics.barHeight(for: dynamicTypeSize) }
+    private var restingBarHeight: CGFloat { ShellTabBarMetrics.barHeight(for: dynamicTypeSize) }
+    /// Find 411: smaller while the Home feed scrolls, never gone
+    /// (TabBarShrinkScrub). Reading the shared observable here is what
+    /// re-renders the bar -- and only the bar -- as the feed starts
+    /// and stops.
+    private var chromeShrunk: Bool {
+        TabBarShrinkScrub.isShrunk(
+            isScrolling: ModulaScrollActivity.shared.isScrolling,
+            isHome: isHome, state: store.state, reduceMotion: reduceMotion,
+            voiceOver: voiceOver, accessibilitySize: dynamicTypeSize.isAccessibilitySize,
+            scrubbing: scrubbedTab != nil)
+    }
+    private var barHeight: CGFloat {
+        chromeShrunk ? TabBarShrinkScrub.shrunkHeight(resting: restingBarHeight) : restingBarHeight
+    }
     /// The spaces glyph exists only when it can actually switch. A
     /// single-space account used to carry a disabled, inert grid in the
     /// scarcest row in the app; the space itself still lives in the
@@ -1083,6 +1220,10 @@ struct ExpandableTabBar: View {
                    value: store.state)
         .animation(ModulaMotion.animation(.selection, personality: app.appearance.motion, reduceMotion: reduceMotion),
                    value: navigation.selectedTab)
+        .animation(ModulaMotion.animation(.morph, personality: app.appearance.motion, reduceMotion: reduceMotion),
+                   value: chromeShrunk)
+        .animation(ModulaMotion.animation(.selection, personality: app.appearance.motion, reduceMotion: reduceMotion),
+                   value: scrubbedTab)
         .onChange(of: navigation.spatial.isDockOpen) { _, isOpen in
             // The Dock is a spatial surface: any expansion is cancelled the
             // moment it starts opening (DESIGN §3 — cancelled, not animated out).
@@ -1094,6 +1235,10 @@ struct ExpandableTabBar: View {
         .onChange(of: route) { _, _ in
             // Order is the default: a new route rests on its first context.
             store.accessoryContext = nil
+            // A scroll signal raised on the old tab must not shrink
+            // this one, and no scrub survives navigation (find 411).
+            ModulaScrollActivity.shared.set(false)
+            scrubbedTab = nil
         }
         .onChange(of: app.appearance.accessoryBar) { _, _ in
             store.accessoryContext = nil
@@ -1212,7 +1357,7 @@ struct ExpandableTabBar: View {
             )
             HStack(spacing: ShellTabBarMetrics.capsuleGap) {
                 tabCapsule(layout)
-                identityButton(diameter: layout.identityDiameter)
+                identityButton(diameter: min(layout.identityDiameter, barHeight))
             }
             // Centred as one group: a short bar floats in the middle with
             // the identity still one gap from the capsule, rather than
@@ -1447,6 +1592,117 @@ struct ExpandableTabBar: View {
                 tabButton(tab, cellWidth: cellWidth, badgeCounts: badgeCounts)
             }
         }
+        .overlay(alignment: .top) { scrubBubble(cellWidth: cellWidth) }
+        .simultaneousGesture(tabScrubGesture(cellWidth: cellWidth))
+    }
+
+    /// The scrubbed tab's name, above the finger that is covering the
+    /// tab itself. Never clear glass -- a word over the live feed --
+    /// and opaque under Reduce Transparency through the shared kit.
+    /// Hidden from accessibility: the tabs themselves are the
+    /// VoiceOver route, unchanged.
+    @ViewBuilder
+    private func scrubBubble(cellWidth: CGFloat) -> some View {
+        if let scrubbedTab, let logical = navigation.visibleTabs.firstIndex(of: scrubbedTab) {
+            Text(scrubbedTab.title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .modulaGlass(in: Capsule(), interactive: false, neverClear: true)
+                .offset(x: TabBarShrinkScrub.bubbleOffsetX(
+                            visualIndex: TabBarShrinkScrub.visualIndex(
+                                logical: logical, count: navigation.visibleTabs.count,
+                                rightToLeft: layoutDirection == .rightToLeft),
+                            cellWidth: cellWidth, count: navigation.visibleTabs.count),
+                        y: -38)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// Long-press, then drag (find 411): an accelerator over the plain
+    /// tab buttons, never a replacement -- tap and VoiceOver reach
+    /// every tab exactly as before, and a quick touch never meets this
+    /// gesture at all because the long-press has not recognised.
+    /// Simultaneous, so the buttons and the capsule's Modules lift
+    /// keep their own arbitration; TabBarShrinkScrub decides once, at
+    /// recognition, whether this touch is a scrub at all, and a clear
+    /// upward drag hands the touch to the lift whole.
+    private func tabScrubGesture(cellWidth: CGFloat) -> some Gesture {
+        LongPressGesture(minimumDuration: TabBarShrinkScrub.longPressDuration,
+                         maximumDistance: 10)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
+            .onChanged { value in
+                guard case .second(true, let drag?) = value else { return }
+                let tabs = navigation.visibleTabs
+                if !scrubTouchDecided {
+                    scrubTouchDecided = true
+                    guard let start = TabBarShrinkScrub.index(
+                              atX: drag.startLocation.x, cellWidth: cellWidth,
+                              count: tabs.count,
+                              rightToLeft: layoutDirection == .rightToLeft),
+                          TabBarShrinkScrub.canBeginScrub(start: tabs[start],
+                                                          showsAccessory: showsAccessory,
+                                                          state: store.state)
+                    else {
+                        scrubTouchCancelled = true
+                        return
+                    }
+                    scrubReleaseSuppressed = true
+                    scrubSuppressionGeneration += 1
+                }
+                guard !scrubTouchCancelled else { return }
+                if TabBarShrinkScrub.yieldsToModulesLift(translation: drag.translation) {
+                    scrubTouchCancelled = true
+                    scrubbedTab = nil
+                    return
+                }
+                guard TabBarShrinkScrub.isInScrubBand(y: drag.location.y, height: barHeight),
+                      let index = TabBarShrinkScrub.index(
+                          atX: drag.location.x, cellWidth: cellWidth, count: tabs.count,
+                          rightToLeft: layoutDirection == .rightToLeft)
+                else {
+                    scrubbedTab = nil
+                    return
+                }
+                if scrubbedTab != tabs[index] {
+                    scrubbedTab = tabs[index]
+                    // The Focus scrub's crossing haptic, same meaning.
+                    barHaptic(.selection)
+                }
+            }
+            .onEnded { _ in
+                let target = scrubTouchCancelled ? nil : scrubbedTab
+                scrubbedTab = nil
+                scrubTouchDecided = false
+                scrubTouchCancelled = false
+                if let target,
+                   TabBarShrinkScrub.activates(scrubbed: target,
+                                               selected: navigation.selectedTab) {
+                    if target == .accessories {
+                        store.collapse()
+                        barHaptic(.selection)
+                        openDock()
+                    } else {
+                        select(target, custom: TabBarCustomization.shared, fromScrub: true)
+                    }
+                }
+                if scrubReleaseSuppressed {
+                    // The starting button's touch-up, if it fires at
+                    // all, lands with this release. A latch still set
+                    // a beat later belongs to a button the finger had
+                    // already left, and must not eat the next real tap.
+                    let generation = scrubSuppressionGeneration
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(180))
+                        if scrubSuppressionGeneration == generation {
+                            scrubReleaseSuppressed = false
+                        }
+                    }
+                }
+            }
     }
 
     @ViewBuilder
@@ -1459,6 +1715,11 @@ struct ExpandableTabBar: View {
             // every other cell; it simply never receives the pill, and
             // VoiceOver hears a button that opens the Dock, not a tab.
             Button {
+                // A scrub that began here owns this release (find 411).
+                if scrubReleaseSuppressed {
+                    scrubReleaseSuppressed = false
+                    return
+                }
                 store.collapse()
                 barHaptic(.selection)
                 openDock()
@@ -1527,6 +1788,14 @@ struct ExpandableTabBar: View {
         // stays on one baseline, and VoiceOver names complete.
         let showsLabel = !dynamicTypeSize.isAccessibilitySize || selected || cellWidth >= 64
         let boldText = legibilityWeight == .bold
+        // Find 411: where this cell stands to the scrubbing finger.
+        let scrubbed = scrubbedTab == tab
+        let scrubDistance: Int? = {
+            guard let scrubbedTab,
+                  let finger = navigation.visibleTabs.firstIndex(of: scrubbedTab),
+                  let mine = navigation.visibleTabs.firstIndex(of: tab) else { return nil }
+            return finger - mine
+        }()
         // The user's labels choice, honoured live at last: off centres the
         // icon in the same cell at the same height — targets never shrink
         // because a label left, and VoiceOver names stay complete.
@@ -1537,7 +1806,8 @@ struct ExpandableTabBar: View {
                     // treatment; the label stays primary/unselected, so the
                     // word's contrast is never the tint's to spend.
                     .foregroundStyle(custom.tint(for: tab).color
-                        ?? (selected ? app.appearance.liveAccent : unselectedColor))
+                        ?? (selected ? app.appearance.liveAccent
+                                     : scrubbed ? Color.primary : unselectedColor))
                     .frame(width: ShellTabBarMetrics.iconBox, height: ShellTabBarMetrics.iconBox)
                 // Anchored to the icon; a badge never moves the icon or label.
                 ModulaTabBarBadge(kind: badge, selected: selected)
@@ -1550,7 +1820,7 @@ struct ExpandableTabBar: View {
                         .font(.system(size: labelSize,
                                       weight: selected ? (boldText ? .bold : .semibold)
                                                        : (boldText ? .semibold : .medium)))
-                        .foregroundStyle(selected ? Color.primary : unselectedColor)
+                        .foregroundStyle(selected || scrubbed ? Color.primary : unselectedColor)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                 } else {
@@ -1563,13 +1833,28 @@ struct ExpandableTabBar: View {
         // Labels have no descenders in most tab names: one point above
         // mathematical centre is optical centre.
         .offset(y: -1)
+        // Magnification is drawn, never laid out: the cell, its target
+        // and its neighbours keep their exact frames (find 411).
+        .scaleEffect(TabBarShrinkScrub.magnification(distance: scrubDistance,
+                                                     reduceMotion: reduceMotion))
         .frame(width: cellWidth, height: barHeight)
         .background {
-            // The shared thumb from the segmented-control home, inset to
-            // a pill inside the cell (52 pt tall at default type).
-            ModulaShellTabSelectionBackground(isSelected: selected, namespace: selectionThumb)
-                .padding(.horizontal, 2)
-                .padding(.vertical, 4)
+            ZStack {
+                // The shared thumb from the segmented-control home, inset to
+                // a pill inside the cell (52 pt tall at default type).
+                ModulaShellTabSelectionBackground(isSelected: selected, namespace: selectionThumb)
+                if scrubbed {
+                    // The finger's pill: a rim as well as a wash, so it
+                    // reads over bright media and beside the selected
+                    // pill, and never by colour alone.
+                    Capsule(style: .continuous)
+                        .fill(Color.primary.opacity(contrast == .increased ? 0.14 : 0.08))
+                        .overlay(Capsule(style: .continuous)
+                            .stroke(Color.primary.opacity(0.4), lineWidth: 1))
+                }
+            }
+            .padding(.horizontal, 2)
+            .padding(.vertical, 4)
         }
         .contentShape(Rectangle())
     }
@@ -1598,11 +1883,18 @@ struct ExpandableTabBar: View {
     /// The user's tab-haptics choice is honoured here (v2): one selection
     /// haptic when a tap actually navigates or reselects, nothing when
     /// the chosen reselect is "nothing".
-    private func select(_ tab: AppTab, custom: TabBarCustomization) {
+    private func select(_ tab: AppTab, custom: TabBarCustomization, fromScrub: Bool = false) {
         // The release after a Home long-press is the accessories door closing
         // its own gesture, not a tap: it must not reselect or pop Home.
         if tab == .home, homeReleaseSuppressed {
             homeReleaseSuppressed = false
+            return
+        }
+        // The release after a scrub is the scrub closing its own
+        // gesture, not a tap on the tab it began on (find 411). The
+        // scrub's own landing comes through with fromScrub set.
+        if !fromScrub, scrubReleaseSuppressed {
+            scrubReleaseSuppressed = false
             return
         }
         store.collapse()
