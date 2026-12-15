@@ -3048,12 +3048,21 @@ struct InstalledModulesPanel: View {
     /// "Opened today" / "Opened yesterday" / "Opened 2 days ago", from the
     /// timestamp recorded when the module was launched. Nil for modules
     /// opened before timestamps landed - no hint rather than a guess.
-    private func recentOpenedLabel(for id: String) -> String? {
-        guard let date = ProductHubRecents.lastOpened(id) else { return nil }
+    /// Find 494 static evidence: this label is built inside the
+    /// recents ForEach, so a formatter per row per body pass was the
+    /// exact WWDC25 session 306 example. Fixed locale and style, so
+    /// one cached formatter is behaviour-identical. No millisecond
+    /// claim: the physical-iPhone runbook measures it.
+    @MainActor private static let recentOpenedFormatter: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .full
         formatter.locale = Locale(identifier: "en-GB")
-        let relative = formatter.localizedString(for: date, relativeTo: Date())
+        return formatter
+    }()
+
+    private func recentOpenedLabel(for id: String) -> String? {
+        guard let date = ProductHubRecents.lastOpened(id) else { return nil }
+        let relative = Self.recentOpenedFormatter.localizedString(for: date, relativeTo: Date())
         return "Opened " + relative.prefix(1).uppercased() + relative.dropFirst()
     }
 
