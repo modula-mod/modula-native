@@ -114,9 +114,26 @@ struct CreationStudioView: View {
         return "text"
     }
 
-    @ViewBuilder
-    private func studio(_ store: CreationStudioStore) -> some View {
-        VStack(spacing: 0) {
+    // Type-erased boundaries, here and in every large piece below
+    // (header, composer, thread row, identity, dock, media stage,
+    // writing canvas). This is load-bearing, not style. As opaque
+    // `some View` helpers the whole studio was one nested generic
+    // type -- its mangled name ran to 8,327 characters in the
+    // 2026-12-15 device binary -- and an unoptimised build reserves
+    // a stack slot for every intermediate value of that type, so
+    // each of the twenty-odd sheet and dialog modifiers here held
+    // another copy of the entire composer. Evaluating `body` on
+    // the phone overflowed the 1 MB main-thread stack inside
+    // Swift runtime metadata decoding (EXC_BAD_ACCESS, stack
+    // guard, 18:54 and twice at 18:58 on 2026-12-15, in
+    // `threadRow` and in the composer's scroll content) before a
+    // single composer pixel could appear. Erasing each piece keeps
+    // every parent type small and flat; the views, state and
+    // identity inside each piece are unchanged. Do not "tidy"
+    // these back to `some View`, and erase any new large piece the
+    // same way.
+    private func studioBase(_ store: CreationStudioStore) -> AnyView {
+        AnyView(VStack(spacing: 0) {
             header(store)
             if store.kindUnavailable {
                 unavailable(store)
@@ -255,6 +272,13 @@ struct CreationStudioView: View {
         } message: {
             Text(redactionRefusal ?? "")
         }
+        )
+    }
+
+    // Second half of the sheet chain, applied to the erased base so
+    // no single generic type carries every presentation (see above).
+    private func studio(_ store: CreationStudioStore) -> AnyView {
+        AnyView(studioBase(store)
         .sheet(isPresented: $showMoreOptions, onDismiss: {
             // Present the importer only after the sheet has gone:
             // dismiss-then-present in one tap is a SwiftUI race.
@@ -416,11 +440,12 @@ struct CreationStudioView: View {
             if case .success(let urls) = result { Task { await store.attachFiles(urls) } }
             if case .failure = result { store.publishError = "Couldn't open those files. Your draft is safe." }
         }
+        )
     }
 
-    private func header(_ store: CreationStudioStore) -> some View {
+    private func header(_ store: CreationStudioStore) -> AnyView {
         let accent = app.appearance.liveAccent
-        return HStack(spacing: ModulaSpacing.sm) {
+        return AnyView(HStack(spacing: ModulaSpacing.sm) {
             Button {
                 if store.draft.isPublishing {
                     publishTask?.cancel()
@@ -494,11 +519,13 @@ struct CreationStudioView: View {
         .padding(.horizontal, ModulaSpacing.md)
         .padding(.top, 6)
         .padding(.bottom, 10)
+        )
     }
 
-    private func composer(_ store: CreationStudioStore) -> some View {
-        let accent = app.appearance.liveAccent
-        return VStack(spacing: 0) {
+    // The writing scroll, erased separately: this closure is where
+    // the 18:58:14 crash overflowed (see `studio`).
+    private func composerScroll(_ store: CreationStudioStore, accent: Color) -> AnyView {
+        AnyView(
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     threadRow(store)
@@ -667,6 +694,13 @@ struct CreationStudioView: View {
                     }
                 }
             })
+        )
+    }
+
+    private func composer(_ store: CreationStudioStore) -> AnyView {
+        let accent = app.appearance.liveAccent
+        return AnyView(VStack(spacing: 0) {
+            composerScroll(store, accent: accent)
 
             if false, ModulaPreferences.explainLimitedLibrary, mediaStage == .library {
                 HStack(alignment: .top, spacing: 6) {
@@ -857,11 +891,13 @@ struct CreationStudioView: View {
             showsFullCamera = false
             Task { await store.attachImages(items) }
         }
+        )
     }
 
-    @ViewBuilder
-    private func mediaAttachStage(_ store: CreationStudioStore, accent: Color) -> some View {
+    // Erased like the rest of the studio: see `studio`.
+    private func mediaAttachStage(_ store: CreationStudioStore, accent: Color) -> AnyView {
         let modes: [ModulaInlineCamera.Mode] = store.capabilities.videoPost ? [.photo, .video] : [.photo]
+        return AnyView(Group {
         if let notice = store.mediaCapacityNotice {
             // A full draft says so where the picker would be, instead
             // of offering a pick (or a camera) whose every item the
@@ -941,6 +977,7 @@ struct CreationStudioView: View {
                 onOpenCamera: { presentCameraUnanimated(store) }
             )
         }
+        })
     }
 
     /// Every studio insert goes through the caret command (I12): panel
@@ -962,8 +999,8 @@ struct CreationStudioView: View {
     /// past the type-checker's time limit. Kept as a helper so `body` stays
     /// checkable; `surface` is last, matching the panel's memberwise-init
     /// declaration order.
-    private func composerMediaPanel(_ store: CreationStudioStore) -> some View {
-        ModulaComposerMediaPanel(
+    private func composerMediaPanel(_ store: CreationStudioStore) -> AnyView {
+        AnyView(ModulaComposerMediaPanel(
             client: app.client,
             onEmoji: { insertText($0, store) },
             onGif: { gif in
@@ -987,6 +1024,7 @@ struct CreationStudioView: View {
             }
         )
         .accessibilityIdentifier("compose.media-panel")
+        )
     }
 
     private func insertText(_ value: String, _ store: CreationStudioStore) {
@@ -1101,8 +1139,8 @@ struct CreationStudioView: View {
     /// "Acting as ..." label — nothing is ever posted under an identity
     /// the composer isn't showing. Pressing the identity picture (or
     /// the name) opens the identity dropdown.
-    private func threadRow(_ store: CreationStudioStore) -> some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+    private func threadRow(_ store: CreationStudioStore) -> AnyView {
+        AnyView(VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             identityButton(store)
             // Find 402: who can see it and who can reply, as two
             // visible pills before the words. The audience used to sit
@@ -1174,10 +1212,11 @@ struct CreationStudioView: View {
         } message: { choice in
             Text("Your words, media and everything else in this draft stay exactly as they are. Only who it is posted as changes, to \(choice.name).")
         }
+        )
     }
 
-    private func identityButton(_ store: CreationStudioStore) -> some View {
-        Button {
+    private func identityButton(_ store: CreationStudioStore) -> AnyView {
+        AnyView(Button {
             showsIdentityDropdown = true
             Task {
                 await app.identities.loadIfNeeded()
@@ -1229,6 +1268,7 @@ struct CreationStudioView: View {
             identityDropdown(store)
                 .presentationCompactAdaptation(.popover)
         }
+        )
     }
 
     /// Real identities only, from the same two sources as the shell
@@ -1273,8 +1313,8 @@ struct CreationStudioView: View {
         }
     }
 
-    private func identityDropdown(_ store: CreationStudioStore) -> some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
+    private func identityDropdown(_ store: CreationStudioStore) -> AnyView {
+        AnyView(VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
             Text("Post as")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
@@ -1340,6 +1380,7 @@ struct CreationStudioView: View {
         .frame(minWidth: 280, maxWidth: 380)
         .frame(maxHeight: 540)
         .accessibilityIdentifier("compose.identity.dropdown")
+        )
     }
 
     private func chooseIdentity(_ choice: ComposerIdentityChoice, _ store: CreationStudioStore) {
@@ -1466,8 +1507,8 @@ struct CreationStudioView: View {
         return ids
     }
 
-    @ViewBuilder
-    private func dockTool(_ toolID: String, _ store: CreationStudioStore, accent: Color) -> some View {
+    // Erased like the rest of the studio: see `studio`.
+    private func dockTool(_ toolID: String, _ store: CreationStudioStore, accent: Color) -> AnyView {
         let caps = store.capabilities
         // A draft that can take nothing more dims the tools that only
         // attach and carries the reason as their hint; a tap still
@@ -1477,6 +1518,7 @@ struct CreationStudioView: View {
         // recording is never dimmed, whatever the draft did meanwhile.
         let notice = store.mediaCapacityNotice
         let voiceNotice = recorder.isRecording ? nil : notice
+        return AnyView(Group {
         switch toolID {
         case "photo":
             barIcon("photo.on.rectangle.angled", "Photo", id: "compose.tool.photo", active: mediaStage == .library, accent: accent) { toggleStage(.library) }
@@ -1551,6 +1593,7 @@ struct CreationStudioView: View {
                 }
             }
         }
+        })
     }
 
     private func privacyFindings(_ store: CreationStudioStore) -> [ComposerPrivacyPreflight.Finding] {
@@ -1623,10 +1666,10 @@ struct CreationStudioView: View {
     }
 
     /// Compact Liquid Glass bar pinned above the keyboard.
-    private func accessoryBar(_ store: CreationStudioStore) -> some View {
+    private func accessoryBar(_ store: CreationStudioStore) -> AnyView {
         let accent = app.appearance.liveAccent
         let caps = store.capabilities
-        return ModulaGlassGroup(spacing: 6) {
+        return AnyView(ModulaGlassGroup(spacing: 6) {
             HStack(spacing: ModulaSpacing.xxs) {
                 if mascotShown {
                     // Moliboo's own reserved slot — it lives here and never covers a control.
@@ -1696,6 +1739,7 @@ struct CreationStudioView: View {
         .padding(.bottom, 6)
         .padding(.top, ModulaSpacing.xxs)
         .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: mediaStage)
+        )
     }
 
     private var stageMotion: Animation {
@@ -1749,10 +1793,10 @@ struct CreationStudioView: View {
         .accessibilityIdentifier(id)
     }
 
-    private func writingCanvas(_ store: CreationStudioStore) -> some View {
+    private func writingCanvas(_ store: CreationStudioStore) -> AnyView {
         let accent = app.appearance.liveAccent
         _ = accent
-        return ModulaRichTextEditor(
+        return AnyView(ModulaRichTextEditor(
             text: Binding(
                 get: { store.draft.text },
                 set: { store.handlePaste($0) }
@@ -1799,16 +1843,18 @@ struct CreationStudioView: View {
                 }
             }
         }
+        )
     }
 
-    private func unavailable(_ store: CreationStudioStore) -> some View {
-        ModulaEmptyState(
+    private func unavailable(_ store: CreationStudioStore) -> AnyView {
+        AnyView(ModulaEmptyState(
             title: store.draft.kind.title,
             message: store.unavailableCopy,
             symbol: "slash.circle"
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityIdentifier("compose.unavailable")
+        )
     }
 
     private func placeholder(_ store: CreationStudioStore) -> String {
