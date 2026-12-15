@@ -565,3 +565,226 @@ final class FramelessFeedPostPolicyTests: XCTestCase {
         XCTAssertLessThan(FramelessFeedPostPolicy.videoProgressInset, 66)
     }
 }
+
+// MARK: - Filter-proof starved paging (council session 2, Home only)
+
+private actor FakeHomeRepository: HomeRepository {
+    enum Outcome { case page(HomePage), failure }
+    private var first: HomePage
+    private var outcomes: [Outcome]
+    private(set) var pageCalls = 0
+    private var blocked = false
+    private var gate: CheckedContinuation<Void, Never>?
+
+    init(first: HomePage, outcomes: [Outcome]) {
+        self.first = first
+        self.outcomes = outcomes
+    }
+
+    func setFirst(_ page: HomePage) { first = page }
+    func blockPages() { blocked = true }
+    func releasePages() {
+        blocked = false
+        gate?.resume()
+        gate = nil
+    }
+
+    func refresh(mode: HomeMode) async throws -> HomePage { first }
+
+    func page(mode: HomeMode, cursor: String?) async throws -> HomePage {
+        pageCalls += 1
+        if blocked {
+            await withCheckedContinuation { gate = $0 }
+        }
+        guard !outcomes.isEmpty else {
+            return HomePage(items: [], nextCursor: nil, hasMore: false, rankingVersion: nil)
+        }
+        switch outcomes.removeFirst() {
+        case .page(let page): return page
+        case .failure: throw APIError.invalidResponse
+        }
+    }
+
+    func like(postID: SocialPostID) async throws {}
+    func unlike(postID: SocialPostID) async throws {}
+    func save(postID: SocialPostID) async throws {}
+    func unsave(postID: SocialPostID) async throws {}
+    func repost(postID: SocialPostID) async throws {}
+    func unrepost(postID: SocialPostID) async throws {}
+    func post(id: SocialPostID) async throws -> SocialPost { throw APIError.invalidResponse }
+}
+
+@MainActor
+final class HomeStarvedPagingTests: XCTestCase {
+    private func post(_ id: String) -> SocialPost {
+        SocialPost(
+            id: id, author: SocialAuthor(id: "a", handle: "a", displayName: "Ada", avatarURL: nil),
+            createdAt: Date(), editedAt: nil, feed: "forYou", text: id, kind: .text,
+            visibility: .public, audience: nil, media: [], link: nil, module: nil, glowColour: nil,
+            engagement: PostEngagement(
+                liked: false, saved: false, reposted: false, viewerReaction: nil,
+                likeCount: 0, replyCount: 0, repostCount: 0, quoteCount: 0, reactionCount: 0
+            )
+        )
+    }
+
+    private func page(_ ids: [String], cursor: String?) -> HomePage {
+        HomePage(items: ids.map(post), nextCursor: cursor, hasMore: cursor != nil, rankingVersion: nil)
+    }
+
+    private func ids(_ prefix: String, _ range: Range<Int>) -> [String] { range.map { "\(prefix)\($0)" } }
+
+    private func store(_ repository: FakeHomeRepository) async -> HomeStore {
+        let posts = PostStateStore()
+        let actions = PostActionController(
+            client: GreenfieldClient(baseURL: URL(string: "https://example.invalid")),
+            state: posts
+        )
+        let store = HomeStore(repository: repository, posts: posts, postActions: actions)
+        await store.refresh(.forYou, signedIn: true)
+        return store
+    }
+
+    /// The view's recount in miniature: only "match" rows are visible.
+    private func visible(_ store: HomeStore) -> @MainActor () -> Int {
+        { store.state(for: .forYou).items.filter { $0.id.hasPrefix("match") }.count }
+    }
+
+    func testStarvedFeedLooksFurtherUntilRowsAreVisible() async {
+        let repository = FakeHomeRepository(
+            first: page(ids("p", 0..<30), cursor: "c1"),
+            outcomes: [
+                .page(page(ids("p", 30..<60), cursor: "c2")),
+                .page(page(ids("match", 0..<3), cursor: "c3")),
+                .page(page(ids("p", 60..<90), cursor: "c4"))
+            ]
+        )
+        let store = await store(repository)
+        await store.loadMoreIfStarved(.forYou, filterKey: "f", visibleCount: visible(store))
+        let calls = await repository.pageCalls
+        XCTAssertEqual(calls, 2, "stops as soon as the threshold is visible")
+        XCTAssertFalse(store.starvedPagingExhausted(.forYou, filterKey: "f"))
+    }
+
+    func testBoundStopsAutomaticPagingAndManualStillFetchesOne() async {
+        let repository = FakeHomeRepository(
+            first: page(ids("p", 0..<30), cursor: "c1"),
+            outcomes: (1...6).map { .page(page(ids("p", $0 * 30..<($0 + 1) * 30), cursor: "c\($0 + 1)")) }
+        )
+        let store = await store(repository)
+        await store.loadMoreIfStarved(.forYou, filterKey: "f", visibleCount: visible(store))
+        var calls = await repository.pageCalls
+        XCTAssertEqual(calls, HomeStore.maxAutomaticStarvedPages)
+        XCTAssertTrue(store.starvedPagingExhausted(.forYou, filterKey: "f"))
+        // An exhausted filter state is never refetched automatically,
+        // however often the view rebuilds.
+        await store.loadMoreIfStarved(.forYou, filterKey: "f", visibleCount: visible(store))
+        calls = await repository.pageCalls
+        XCTAssertEqual(calls, HomeStore.maxAutomaticStarvedPages)
+        // The person's own Load more is one page per tap.
+        await store.loadMore(.forYou)
+        calls = await repository.pageCalls
+        XCTAssertEqual(calls, HomeStore.maxAutomaticStarvedPages + 1)
+        // A different filter state earns its own budget.
+        XCTAssertFalse(store.starvedPagingExhausted(.forYou, filterKey: "other"))
+    }
+
+    func testFullPageNeverFetches() async {
+        let repository = FakeHomeRepository(
+            first: page(ids("match", 0..<30), cursor: "c1"),
+            outcomes: [.page(page(ids("p", 0..<30), cursor: "c2"))]
+        )
+        let store = await store(repository)
+        await store.loadMoreIfStarved(.forYou, filterKey: "f", visibleCount: visible(store))
+        let calls = await repository.pageCalls
+        XCTAssertEqual(calls, 0)
+    }
+
+    func testFailureEndsTheAutomaticBudgetAtOnce() async {
+        let repository = FakeHomeRepository(
+            first: page(ids("p", 0..<30), cursor: "c1"),
+            outcomes: [.failure, .page(page(ids("p", 30..<60), cursor: "c2"))]
+        )
+        let store = await store(repository)
+        await store.loadMoreIfStarved(.forYou, filterKey: "f", visibleCount: visible(store))
+        await store.loadMoreIfStarved(.forYou, filterKey: "f", visibleCount: visible(store))
+        let calls = await repository.pageCalls
+        XCTAssertEqual(calls, 1, "a failed attempt is not retried by a rebuild")
+        XCTAssertTrue(store.starvedPagingExhausted(.forYou, filterKey: "f"))
+        XCTAssertNotNil(store.state(for: .forYou).loadMoreError)
+    }
+
+    func testNonAdvancingCursorStops() async {
+        let repository = FakeHomeRepository(
+            first: page(ids("p", 0..<30), cursor: "c1"),
+            outcomes: [.page(page(ids("p", 30..<60), cursor: "c1")),
+                       .page(page(ids("p", 60..<90), cursor: "c1"))]
+        )
+        let store = await store(repository)
+        await store.loadMoreIfStarved(.forYou, filterKey: "f", visibleCount: visible(store))
+        let calls = await repository.pageCalls
+        XCTAssertEqual(calls, 1)
+        XCTAssertTrue(store.starvedPagingExhausted(.forYou, filterKey: "f"))
+    }
+
+    func testRetentionCapHoldsUnderAStarvedFilter() async {
+        // 140 retained + a starved page of 30: the cap trims the head,
+        // the tail (and its server cursor) stays, and the recount that
+        // decides whether to continue runs after the trim.
+        let repository = FakeHomeRepository(
+            first: page(ids("p", 0..<140), cursor: "c1"),
+            outcomes: [.page(page(ids("p", 140..<170), cursor: nil))]
+        )
+        let store = await store(repository)
+        await store.loadMoreIfStarved(.forYou, filterKey: "f", visibleCount: visible(store))
+        let items = store.state(for: .forYou).items
+        XCTAssertEqual(items.count, HomeStore.maxRetainedItemsPerMode)
+        XCTAssertEqual(items.first?.id, "p20")
+        XCTAssertEqual(items.last?.id, "p169")
+    }
+
+    func testInFlightPageDedupesRowAndStarvedTriggers() async {
+        let repository = FakeHomeRepository(
+            first: page(ids("p", 0..<30), cursor: "c1"),
+            outcomes: [.page(page(ids("match", 0..<3), cursor: "c2"))]
+        )
+        let store = await store(repository)
+        await repository.blockPages()
+        let task = Task { await store.loadMoreIfStarved(.forYou, filterKey: "f", visibleCount: visible(store)) }
+        while await repository.pageCalls == 0 { await Task.yield() }
+        // The 8-from-end row and a second starved call find
+        // `.loadingMore` already published and start nothing.
+        let started = await store.loadMore(.forYou)
+        XCTAssertFalse(started)
+        await store.loadMoreIfStarved(.forYou, filterKey: "f", visibleCount: visible(store))
+        var calls = await repository.pageCalls
+        XCTAssertEqual(calls, 1)
+        await repository.releasePages()
+        await task.value
+        calls = await repository.pageCalls
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testRefreshMidFetchDropsTheStaleStarvedPage() async {
+        let repository = FakeHomeRepository(
+            first: page(ids("p", 0..<30), cursor: "c1"),
+            outcomes: [.page(page(ids("stale", 0..<30), cursor: "c2"))]
+        )
+        let store = await store(repository)
+        await repository.blockPages()
+        let task = Task { await store.loadMoreIfStarved(.forYou, filterKey: "f", visibleCount: visible(store)) }
+        while await repository.pageCalls == 0 { await Task.yield() }
+        await repository.setFirst(page(ids("fresh", 0..<5), cursor: "n1"))
+        await store.refresh(.forYou, signedIn: true)
+        await repository.releasePages()
+        await task.value
+        XCTAssertEqual(store.state(for: .forYou).items.map(\.id), ids("fresh", 0..<5))
+        // The new generation has its own budget.
+        XCTAssertFalse(store.starvedPagingExhausted(.forYou, filterKey: "f"))
+    }
+
+    func testTriggerDistanceIsEarlierThanTheOldThree() {
+        XCTAssertEqual(HomeStore.pagingTriggerDistance, 8)
+        XCTAssertGreaterThan(HomeStore.pagingTriggerDistance, HomeStore.starvedVisibleThreshold)
+    }
+}

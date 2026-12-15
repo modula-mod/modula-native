@@ -3,7 +3,7 @@ import Observation
 
 @MainActor @Observable
 final class HomeStore {
-    private let repository: GreenfieldHomeRepository
+    private let repository: any HomeRepository
     private let posts: PostStateStore
     private let postActions: PostActionController
     private(set) var modes: [HomeMode: HomeModeState] = [
@@ -39,11 +39,22 @@ final class HomeStore {
     /// dropped instead of overwriting the refreshed list (pull-to-refresh while the
     /// next page is still loading used to resurrect the stale feed).
     private var generations: [HomeMode: Int] = [:]
+    /// Automatic starved-paging attempts spent, keyed by mode +
+    /// generation + the view's filter key. Kept in the store, not the
+    /// view, so a view rebuild cannot reset the bound into a retry loop.
+    /// Observed: the honest "Load more" appears when a budget ends.
+    private(set) var starvedPagingAttempts: [String: Int] = [:]
     private(set) var displayOptions: [String: HomeFeedDisplayOptions] = [:]
     private let displayOptionsKey = "modula.native.home.feed-display.v1"
 
-    init(client: GreenfieldClient, posts: PostStateStore, postActions: PostActionController) {
-        self.repository = GreenfieldHomeRepository(client: client)
+    convenience init(client: GreenfieldClient, posts: PostStateStore, postActions: PostActionController) {
+        self.init(repository: GreenfieldHomeRepository(client: client), posts: posts, postActions: postActions)
+    }
+
+    /// The repository seam the paging tests use; production always
+    /// passes `GreenfieldHomeRepository` through the client init above.
+    init(repository: any HomeRepository, posts: PostStateStore, postActions: PostActionController) {
+        self.repository = repository
         self.posts = posts
         self.postActions = postActions
         if let data = UserDefaults.standard.data(forKey: displayOptionsKey),
@@ -260,10 +271,18 @@ final class HomeStore {
         }
     }
 
-    func loadMore(_ mode: HomeMode) async {
+    /// Fetches one next page. Returns true only when a page landed and
+    /// the cursor advanced (or ended): a call that could not start
+    /// (not `.loaded` -- which is also the in-flight dedupe, since the
+    /// first caller publishes `.loadingMore` synchronously on the main
+    /// actor), a page dropped by a newer refresh, a failure, and a
+    /// non-advancing cursor all return false, so automatic callers stop
+    /// instead of looping.
+    @discardableResult
+    func loadMore(_ mode: HomeMode) async -> Bool {
         var state = self.state(for: mode)
-        guard state.hasMore || state.nextCursor != nil else { return }
-        guard let cursor = state.nextCursor, state.loadState == .loaded else { return }
+        guard state.hasMore || state.nextCursor != nil else { return false }
+        guard let cursor = state.nextCursor, state.loadState == .loaded else { return false }
         state.loadState = .loadingMore
         state.loadMoreError = nil
         modes[mode] = state
@@ -271,7 +290,7 @@ final class HomeStore {
         do {
             let page = try await repository.page(mode: mode, cursor: cursor)
             // A refresh started meanwhile owns the list now; drop this stale page.
-            guard generation == generations[mode, default: 0] else { return }
+            guard generation == generations[mode, default: 0] else { return false }
             state = self.state(for: mode)
             postActions.ingest(page.items)
             let existing = Set(state.items.map(\.id))
@@ -289,12 +308,70 @@ final class HomeStore {
             if let ranking = page.rankingVersion { state.rankingVersion = ranking }
             state.loadState = .loaded
             modes[mode] = state
+            return page.nextCursor != cursor
         } catch {
-            guard generation == generations[mode, default: 0] else { return }
+            guard generation == generations[mode, default: 0] else { return false }
             state = self.state(for: mode)
             state.loadState = .loaded
             state.loadMoreError = (error as? APIError)?.userFacingMessage ?? "Could not load more."
             modes[mode] = state
+            return false
+        }
+    }
+
+    // MARK: Filter-proof paging (council session 2, Home only)
+
+    /// Below this many visible rows the feed is starved: the row
+    /// trigger may not exist at all (a filter emptied the loaded
+    /// pages), so the store looks further on its own.
+    static let starvedVisibleThreshold = 3
+    /// Automatic starved pages per mode + generation + filter state.
+    /// Three pages is up to ~90 extra posts for a filter that may match
+    /// none -- a stated data and server cost, kept small while the
+    /// batched feed hydration is undeployed. A failure or a
+    /// non-advancing cursor ends the budget at once; after it, only
+    /// the person's own "Load more" fetches, one page per tap.
+    static let maxAutomaticStarvedPages = 3
+    /// Rows from the end where normal paging starts. Pages are 30;
+    /// 3-from-end started the request after a fast scroll had already
+    /// reached the skeleton. The trade: stopping at row 22 of 30 can
+    /// cost one page not read. One constant to tune on phone evidence.
+    static let pagingTriggerDistance = 8
+
+    private func starvedKey(_ mode: HomeMode, filterKey: String) -> String {
+        "\(mode.rawValue)|\(generations[mode, default: 0])|\(filterKey)"
+    }
+
+    /// Whether automatic starved paging has spent its budget for this
+    /// filter state, so the view can offer the manual action instead.
+    func starvedPagingExhausted(_ mode: HomeMode, filterKey: String) -> Bool {
+        (starvedPagingAttempts[starvedKey(mode, filterKey: filterKey)] ?? 0) >= Self.maxAutomaticStarvedPages
+    }
+
+    /// Fetches further pages while fewer than `starvedVisibleThreshold`
+    /// rows are actually visible. The chip filter lives in the view, so
+    /// the view supplies the recount; no filter logic is duplicated
+    /// here. The recount runs after each page lands -- including the
+    /// retention trim, which can remove the head of a long starved
+    /// feed -- so the loop never assumes a page helped. Bounded by
+    /// `maxAutomaticStarvedPages` attempts, failed and non-advancing
+    /// ones included, and never refetched for an exhausted state.
+    func loadMoreIfStarved(_ mode: HomeMode, filterKey: String, visibleCount: @MainActor () -> Int) async {
+        let key = starvedKey(mode, filterKey: filterKey)
+        while visibleCount() < Self.starvedVisibleThreshold {
+            let state = self.state(for: mode)
+            guard state.loadState == .loaded, state.nextCursor != nil else { return }
+            let spent = starvedPagingAttempts[key] ?? 0
+            guard spent < Self.maxAutomaticStarvedPages else { return }
+            starvedPagingAttempts[key] = spent + 1
+            guard await loadMore(mode) else {
+                // Failure, non-advancing cursor, or a refresh took the
+                // list: automatic paging for this state is over. A
+                // view rebuild must not retry it (a 429 least of all);
+                // the manual action stays available.
+                starvedPagingAttempts[key] = Self.maxAutomaticStarvedPages
+                return
+            }
         }
     }
 
@@ -353,6 +430,7 @@ final class HomeStore {
         visibleMemo.removeAll()
         followingIDsMemo = nil
         scrollOffsets.removeAll()
+        starvedPagingAttempts.removeAll()
         actionError = nil
         isOfflineHint = false
     }
