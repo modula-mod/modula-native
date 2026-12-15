@@ -600,7 +600,7 @@ struct AppearanceSettingsView: View {
                 .background(store.writingSurface.background(scheme: scheme) ?? Color.primary.opacity(0.04),
                             in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .accessibilityIdentifier("appearance.writing.example")
-            Text("Changes the long-post and article editor only. iOS does not let Modula restyle the system keyboard, so no keyboard skin or key sounds are promised.")
+            Text("Changes the long-post and article editor only. iOS does not let modula restyle the system keyboard; the optional modula keyboard in Typing settings is our own keyboard inside the app, not a skin on Apple\u2019s.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
         .padding(16)

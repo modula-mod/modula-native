@@ -2417,6 +2417,8 @@ enum DeviceSettingsBackup {
         Field(key: K.gesturesSwipeReply, title: "Swipe to Reply", kind: .bool),
         Field(key: K.keyboardCapsLock, title: "Auto‑Capitalise", kind: .bool),
         Field(key: K.keyboardPeriodShortcut, title: "Autocorrect", kind: .bool),
+        Field(key: K.modulaKeyboard, title: "modula Keyboard", kind: .bool),
+        Field(key: K.keyboardLanguage, title: "Keyboard Language", kind: .choice(["en", "ro"])),
         Field(key: K.languageTranslationHints, title: "Translation Hints", kind: .bool),
         Field(key: K.translateShowButton, title: "Show Translate Button", kind: .bool),
         Field(key: K.translateAutoDetect, title: "Detect Language", kind: .bool),

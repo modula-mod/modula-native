@@ -5075,6 +5075,7 @@ struct MessageComposer: View {
                 onSchedule: onSchedule,
                 onRecordingChange: { recording = $0 },
                 editorController: editor,
+                modulaKeyboardSurface: true,
                 onSend: onSend
             )
             if showStickers {

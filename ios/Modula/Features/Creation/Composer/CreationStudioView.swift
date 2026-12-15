@@ -1762,7 +1762,9 @@ struct CreationStudioView: View {
             spellCheck: ModulaPreferences.composerAutocorrect,
             autocapitalize: ModulaPreferences.composerAutoCapitalise,
             maxLines: 40,
-            onSelectionChange: { store.refreshSuggestions(for: store.draft.text) }
+            onSelectionChange: { store.refreshSuggestions(for: store.draft.text) },
+            keyboardIdentity: ModulaRecordingIdentity.key(accountId: app.auth.account?.accountId, actingActorId: app.actingActor.actingActorId),
+            keyboardEligible: true
         )
         .frame(minHeight: 110, alignment: .topLeading)
         .overlay(alignment: .topLeading) {

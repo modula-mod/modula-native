@@ -1008,6 +1008,12 @@ struct ModulaRichTextEditor: UIViewRepresentable {
     /// The caret moved while editing: suggestion queries are read at the
     /// caret, so moving it into or out of a token matters as much as typing.
     var onSelectionChange: (() -> Void)? = nil
+    /// Identity whose local learned words the optional modula keyboard
+    /// may use. Nil still allows the keyboard; nothing is learned.
+    var keyboardIdentity: String? = nil
+    /// Eligible editors only. Secure, password, payment, email and
+    /// handle fields are never this editor, and a host can still refuse.
+    var keyboardEligible = false
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -1036,6 +1042,14 @@ struct ModulaRichTextEditor: UIViewRepresentable {
         tv.spellCheckingType = spellCheck ? .default : .no
         tv.autocapitalizationType = autocapitalize ? .sentences : .none
         tv.returnKeyType = returnSends ? .send : .default
+        context.coordinator.keyboardHost.update(
+            tv,
+            enabled: keyboardEligible && ModulaPreferences.modulaKeyboard,
+            configuration: ModulaKeyboardConfiguration(
+                identity: keyboardIdentity,
+                returnSends: returnSends,
+                autoCapitalise: autocapitalize,
+                onReturn: onReturn))
         tv.returnSends = returnSends
         // Smart quotes/dashes would break HTML attributes like title="…".
         tv.smartQuotesType = richText ? .no : .default
@@ -1080,6 +1094,7 @@ struct ModulaRichTextEditor: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: ModulaRichTextEditor
+        let keyboardHost = ModulaKeyboardHost()
         init(_ parent: ModulaRichTextEditor) { self.parent = parent }
 
         func push(_ value: String) {

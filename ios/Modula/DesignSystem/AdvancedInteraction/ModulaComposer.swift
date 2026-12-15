@@ -352,6 +352,11 @@ struct ModulaComposer: View {
     /// through the caret instead of appending to the draft (I12). Nil
     /// keeps the composer's own.
     var editorController: ModulaRichEditorController? = nil
+    /// Surface opt-in for the optional modula keyboard (chat, comments,
+    /// In-Mail reply). Intelligence chat and settings catalogues do not
+    /// opt in. Stable per surface, never the toggle itself, so flipping
+    /// the setting never swaps the field under the caret.
+    var modulaKeyboardSurface = false
     var onSend: () -> Void
 
     @FocusState private var plainFocused: Bool
@@ -363,7 +368,7 @@ struct ModulaComposer: View {
     /// when Return sends: only its delegate can see Return as an event and
     /// tell it apart from a paste or an IME commit (I03). Every other plain
     /// composer keeps the SwiftUI TextField it always had.
-    private var usesEditorField: Bool { showsFormatting || returnSends }
+    private var usesEditorField: Bool { showsFormatting || returnSends || modulaKeyboardSurface }
     /// Focus of whichever field is showing.
     private var focused: Bool {
         get { usesEditorField ? richFocused : plainFocused }
@@ -840,7 +845,9 @@ struct ModulaComposer: View {
                     returnSends: returnSends,
                     richText: showsFormatting,
                     onReturn: send,
-                    onSelectionChange: { scheduleQueries(text) }
+                    onSelectionChange: { scheduleQueries(text) },
+                    keyboardIdentity: ModulaRecordingIdentity.key(accountId: app.auth.account?.accountId, actingActorId: app.actingActor.actingActorId),
+                    keyboardEligible: modulaKeyboardSurface
                 )
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
