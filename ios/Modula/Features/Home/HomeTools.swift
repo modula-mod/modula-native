@@ -2972,6 +2972,8 @@ struct BoardView: View {
     @State private var dragOrigin: CGPoint = .zero
     @State private var dragTranslation: CGSize = .zero
     @State private var lastSwap = Date.distantPast
+    /// Find 479: guides for the drag in flight, empty at rest.
+    @State private var snapGuides: [ModulaAlignment] = []
 
     /// How far a label chip hangs below its tile, so the last row keeps
     /// room for it. Labels take no grid room of their own.
@@ -3278,6 +3280,12 @@ struct BoardView: View {
                                 .transition(.scale(scale: 0.5).combined(with: .opacity))
                         }
                     }
+                    if dragID != nil, !snapGuides.isEmpty {
+                        ModulaSnapGuideOverlay(alignments: snapGuides,
+                                               bounds: CGSize(width: max(0, geo.size.width - inset * 2),
+                                                              height: grid.contentHeight(rows: shownRows)))
+                            .zIndex(9)
+                    }
                 }
                 .padding(.horizontal, inset)
                 .padding(.top, topClearance + 14)
@@ -3339,6 +3347,22 @@ struct BoardView: View {
                     HapticEngine.shared.play(.selection)
                 }
                 dragTranslation = value.translation
+                // Find 479: visible guide first; one light tick per newly
+                // entered alignment, direct touch on a phone only. An iPad
+                // SwiftUI drag does not say finger or Pencil, so it stays
+                // visible-only rather than guessing. Device matrix owed.
+                let dragged = CGRect(origin: CGPoint(x: dragOrigin.x + value.translation.width,
+                                                     y: dragOrigin.y + value.translation.height),
+                                     size: frame.size)
+                let guides = ModulaSnapGuides.alignments(
+                    dragged: dragged,
+                    others: frames.filter { $0.key != id }.map(\.value))
+                let input: ModulaSnapInput = UIDevice.current.userInterfaceIdiom == .phone ? .directTouch : .unknown
+                if ModulaSnapGuides.shouldTick(previous: Set(snapGuides), current: Set(guides)),
+                   ModulaSnapGuides.feedback(for: input) == .lightImpact {
+                    HapticEngine.shared.play(.lightImpact)
+                }
+                snapGuides = guides
                 let center = CGPoint(x: dragOrigin.x + value.translation.width + frame.width / 2,
                                      y: dragOrigin.y + value.translation.height + frame.height / 2)
                 guard Date().timeIntervalSince(lastSwap) > 0.22,
@@ -3352,6 +3376,7 @@ struct BoardView: View {
                 withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.8)) {
                     dragID = nil
                     dragTranslation = .zero
+                    snapGuides = []
                 }
             }
     }

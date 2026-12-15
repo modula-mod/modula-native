@@ -516,6 +516,7 @@
 		EE42BFC40C8F63E8648D72B7 /* FinanceBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110D0D6E3C38AD5EE2F1DA9B /* FinanceBridgeTests.swift */; };
 		F196000000000000000000B1 /* ProfileBadgeClaimTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F196000000000000000000A1 /* ProfileBadgeClaimTests.swift */; };
 		D98B000000000000000000B1 /* AppearanceExperienceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D98B000000000000000000A1 /* AppearanceExperienceTests.swift */; };
+		A47000000000000000000004 /* ReadingCanvasLightTableTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A47000000000000000000003 /* ReadingCanvasLightTableTests.swift */; };
 		E92DCA7D7C7C48749481EAA3 /* BrowserSharedPoolTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DA95E779AA94AC99555FE8E /* BrowserSharedPoolTests.swift */; };
 		8127A38D953A4E03AFC90C56 /* BrowserPreloadTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E13E6E7FF474A0781D324B9 /* BrowserPreloadTests.swift */; };
 		8349B770E47F4A2BB4389B2F /* BrowserGlassMorphTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F9F983D8C7B427CB0CF5A23 /* BrowserGlassMorphTests.swift */; };
@@ -671,6 +672,7 @@
 		PU5H00000000000000000013 /* PushNotificationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = PU5H00000000000000000003 /* PushNotificationTests.swift */; };
 		E4010000000000000000000A /* ModulaContextMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3010000000000000000000A /* ModulaContextMenu.swift */; };
 		E4010000000000000000000B /* ModulaMediaViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3010000000000000000000B /* ModulaMediaViewer.swift */; };
+		A47000000000000000000002 /* ModulaReadingCanvasLightTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = A47000000000000000000001 /* ModulaReadingCanvasLightTable.swift */; };
 		E40100000000000000000010 /* PostGestureThresholds.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000010 /* PostGestureThresholds.swift */; };
 		E40100000000000000000011 /* PostBackendCapabilities.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000011 /* PostBackendCapabilities.swift */; };
 		E40100000000000000000091 /* InFeedAssistantAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = E30100000000000000000091 /* InFeedAssistantAPI.swift */; };
@@ -1596,6 +1598,7 @@
 		110D0D6E3C38AD5EE2F1DA9B /* FinanceBridgeTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FinanceBridgeTests.swift; sourceTree = "<group>"; };
 		F196000000000000000000A1 /* ProfileBadgeClaimTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProfileBadgeClaimTests.swift; sourceTree = "<group>"; };
 		D98B000000000000000000A1 /* AppearanceExperienceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppearanceExperienceTests.swift; sourceTree = "<group>"; };
+		A47000000000000000000003 /* ReadingCanvasLightTableTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReadingCanvasLightTableTests.swift; sourceTree = "<group>"; };
 		6DA95E779AA94AC99555FE8E /* BrowserSharedPoolTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserSharedPoolTests.swift; sourceTree = "<group>"; };
 		7E13E6E7FF474A0781D324B9 /* BrowserPreloadTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserPreloadTests.swift; sourceTree = "<group>"; };
 		0F9F983D8C7B427CB0CF5A23 /* BrowserGlassMorphTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = BrowserGlassMorphTests.swift; sourceTree = "<group>"; };
@@ -1637,6 +1640,7 @@
 		PU5H00000000000000000003 /* PushNotificationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PushNotificationTests.swift; sourceTree = "<group>"; };
 		E3010000000000000000000A /* ModulaContextMenu.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaContextMenu.swift; path = DesignSystem/ModulaContextMenu.swift; sourceTree = "<group>"; };
 		E3010000000000000000000B /* ModulaMediaViewer.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaMediaViewer.swift; path = DesignSystem/ModulaMediaViewer.swift; sourceTree = "<group>"; };
+		A47000000000000000000001 /* ModulaReadingCanvasLightTable.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaReadingCanvasLightTable.swift; path = DesignSystem/ModulaReadingCanvasLightTable.swift; sourceTree = "<group>"; };
 		F80100000000000000000001 /* ModulaIndicators.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaIndicators.swift; path = DesignSystem/AdvancedInteraction/ModulaIndicators.swift; sourceTree = "<group>"; };
 		F80100000000000000000002 /* ModulaReactionBar.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaReactionBar.swift; path = DesignSystem/AdvancedInteraction/ModulaReactionBar.swift; sourceTree = "<group>"; };
 		F80100000000000000000003 /* ModulaSelection.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaSelection.swift; path = DesignSystem/AdvancedInteraction/ModulaSelection.swift; sourceTree = "<group>"; };
@@ -2160,6 +2164,7 @@
 				110D0D6E3C38AD5EE2F1DA9B /* FinanceBridgeTests.swift */,
 				F196000000000000000000A1 /* ProfileBadgeClaimTests.swift */,
 				D98B000000000000000000A1 /* AppearanceExperienceTests.swift */,
+				A47000000000000000000003 /* ReadingCanvasLightTableTests.swift */,
 				6DA95E779AA94AC99555FE8E /* BrowserSharedPoolTests.swift */,
 				7E13E6E7FF474A0781D324B9 /* BrowserPreloadTests.swift */,
 				0F9F983D8C7B427CB0CF5A23 /* BrowserGlassMorphTests.swift */,
@@ -2880,6 +2885,7 @@
 				D4010000000000000000001C /* ModulaPullEffects.metal */,
 				E3010000000000000000000A /* ModulaContextMenu.swift */,
 				E3010000000000000000000B /* ModulaMediaViewer.swift */,
+				A47000000000000000000001 /* ModulaReadingCanvasLightTable.swift */,
 				F80100000000000000000001 /* ModulaIndicators.swift */,
 				F80100000000000000000002 /* ModulaReactionBar.swift */,
 				F80100000000000000000003 /* ModulaSelection.swift */,
@@ -3496,6 +3502,7 @@
 				EE42BFC40C8F63E8648D72B7 /* FinanceBridgeTests.swift in Sources */,
 				F196000000000000000000B1 /* ProfileBadgeClaimTests.swift in Sources */,
 				D98B000000000000000000B1 /* AppearanceExperienceTests.swift in Sources */,
+				A47000000000000000000004 /* ReadingCanvasLightTableTests.swift in Sources */,
 				E92DCA7D7C7C48749481EAA3 /* BrowserSharedPoolTests.swift in Sources */,
 				8127A38D953A4E03AFC90C56 /* BrowserPreloadTests.swift in Sources */,
 				8349B770E47F4A2BB4389B2F /* BrowserGlassMorphTests.swift in Sources */,
@@ -4023,6 +4030,7 @@
 				F10100000000000000000009 /* ProfileMediaViews.swift in Sources */,
 				E4010000000000000000000A /* ModulaContextMenu.swift in Sources */,
 				E4010000000000000000000B /* ModulaMediaViewer.swift in Sources */,
+				A47000000000000000000002 /* ModulaReadingCanvasLightTable.swift in Sources */,
 				F80200000000000000000001 /* ModulaIndicators.swift in Sources */,
 				F80200000000000000000002 /* ModulaReactionBar.swift in Sources */,
 				F80200000000000000000003 /* ModulaSelection.swift in Sources */,

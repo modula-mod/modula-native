@@ -261,6 +261,11 @@ struct ModulaMediaViewer: View {
     /// ordinary viewer gestures never compete with it on any photo.
     @State private var liveTextAvailablePageID: String?
     @State private var liveTextActivePageID: String?
+    /// Find 483: light table over this gallery's photos.
+    @State private var showsLightTable = false
+    private var photoItems: [ModulaMediaViewerItem] {
+        items.filter { if case .remote = $0.source { return true }; if case .asset = $0.source { return true }; return false }
+    }
 
     init(
         items: [ModulaMediaViewerItem],
@@ -349,6 +354,14 @@ struct ModulaMediaViewer: View {
                 .transition(.opacity)
             }
 
+            if showsLightTable {
+                ModulaLightTableView(items: photoItems,
+                                     startIndex: photoItems.firstIndex(where: { $0.id == selection }) ?? 0) {
+                    showsLightTable = false
+                }
+                .zIndex(20)
+            }
+
             // The safe exit, in the top layer of the ZStack: above the
             // paging TabView, above every page and above the VisionKit
             // view, and never hidden with the controls or faded by a pull.
@@ -357,8 +370,25 @@ struct ModulaMediaViewer: View {
             // tree; in text-selection mode Done sits beside it.
             VStack {
                 HStack(spacing: ModulaSpacing.sm) {
-                    ModulaCloseButton(title: "Close media", size: ModulaLayout.minimumTouch, action: dismiss)
+                    if !showsLightTable {
+                        ModulaCloseButton(title: "Close media", size: ModulaLayout.minimumTouch, action: dismiss)
+                    }
                     Spacer()
+                    if controlsVisible, !showsLightTable, photoItems.count >= 2, liveTextActivePageID == nil {
+                        Button {
+                            HapticEngine.shared.play(.selection)
+                            showsLightTable = true
+                        } label: {
+                            Label("Compare", systemImage: "rectangle.split.2x1")
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                                .padding(.horizontal, ModulaSpacing.md)
+                                .frame(minHeight: ModulaLayout.minimumTouch)
+                                .modulaGlass(in: Capsule(), interactive: true)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Two photos side by side with one zoom and pan. Nothing is deleted there.")
+                        .accessibilityIdentifier("media.viewer.compare")
+                    }
                     if liveTextActivePageID != nil {
                         Button {
                             HapticEngine.shared.play(.selectionChanged)
