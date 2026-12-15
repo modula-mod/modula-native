@@ -29,7 +29,7 @@ final class PushNotificationTests: XCTestCase {
         // Find 468: no cool-down after which asking resumes, however
         // long ago the refusal was. Only the person returning to
         // Settings themselves reopens it.
-        for age in [300.0, 8 * 86_400, 365 * 86_400] {
+        for age in [300.0, 8.0 * 86_400, 365.0 * 86_400] {
             let declined = PushPrePromptPolicy(
                 launches: 99, dismissals: 1,
                 lastDismissedAt: Date().addingTimeInterval(-age))
