@@ -878,3 +878,35 @@ final class AccentColourDraftTests: XCTestCase {
         XCTAssertEqual(tappedBottom.saturation, 1, accuracy: 0.01)
     }
 }
+
+@MainActor
+final class SwipeTintContrastTests: XCTestCase {
+    private func source(_ relative: String) throws -> String {
+        try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent(relative))
+    }
+
+    // MARK: - Swipe-action contrast (2026-12-15)
+
+    func testEverySwipeTintKeepsTheWhiteLabelAtFourAndAHalfOrBetter() {
+        // The root .tint(.primary) made an untinted Saved swipe white under
+        // its white label in dark mode. Swipe backgrounds are fixed colours
+        // now, so the same ratio holds in both schemes.
+        for tint in ModulaSwipeTint.allCases {
+            let rgb = SettingsHeroContrast.RGB(
+                red: Double((tint.rawValue >> 16) & 255) / 255,
+                green: Double((tint.rawValue >> 8) & 255) / 255,
+                blue: Double(tint.rawValue & 255) / 255)
+            XCTAssertGreaterThanOrEqual(rgb.contrast(with: .white), 4.5,
+                                        "swipe tint \(tint) under a white label")
+        }
+    }
+
+    func testSavedSwipeCarriesItsOwnRedTintAndIcon() throws {
+        let saved = try source("Modula/Features/Saved/SavedView.swift")
+        XCTAssertTrue(saved.contains(
+            "Button(\"Unsave\", systemImage: \"bookmark.slash\", role: .destructive, action: onUnsave)\n            .tint(ModulaSwipeTint.red.color)"),
+            "the swipe Unsave must not fall back to the root .primary tint")
+    }
+}

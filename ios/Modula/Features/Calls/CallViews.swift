@@ -1547,6 +1547,7 @@ struct CallsRecentsList: View {
                             .listRowBackground(Color.clear)
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                 Button("Delete", systemImage: "trash", role: .destructive) { hide(group) }
+                                .tint(ModulaSwipeTint.red.color)
                             }
                             .swipeActions(edge: .leading) {
                                 // Round 12: missed / unanswered calls get Call Back first.
@@ -1554,9 +1555,10 @@ struct CallsRecentsList: View {
                                     Button("Call Back", systemImage: group.latest.mediaKind == .video ? "video.fill" : "phone.fill") {
                                         CallsActions.call(group.latest.conversationID, kind: group.latest.mediaKind, app: app)
                                     }
+                                    .tint(ModulaSwipeTint.green.color)
                                 }
                                 Button("Note", systemImage: "note.text") { editNote(group.latest) }
-                                    .tint(.gray)
+                                    .tint(ModulaSwipeTint.neutral.color)
                             }
                             .contextMenu {
                                 Button("Call Details", systemImage: "info.circle") { callDetail = group }
@@ -1951,8 +1953,6 @@ struct CallsContactsList: View {
     @State private var detail: CallsContact?
     @State private var importing = false
 
-    private static let green = Color(red: 0.2, green: 0.78, blue: 0.35)
-
     private func matches(_ c: CallsContact, _ needle: String) -> Bool {
         guard !needle.isEmpty else { return true }
         let handleNeedle = needle.hasPrefix("@") ? String(needle.dropFirst()) : needle
@@ -2109,13 +2109,13 @@ struct CallsContactsList: View {
             .listRowBackground(Color.clear)
             .swipeActions(edge: .leading, allowsFullSwipe: true) {
                 Button { CallsActions.call(contact, kind: CallsPersonalStore.shared.preferredKind(contact.id), app: app) } label: { Label("Call", systemImage: "phone.fill") }
-                    .tint(Self.green)
+                    .tint(ModulaSwipeTint.green.color)
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 Button { CallsActions.message(contact, app: app) } label: { Label("Message", systemImage: "message.fill") }
-                    .tint(Color(white: 0.45))
+                    .tint(ModulaSwipeTint.neutral.color)
                 Button { CallsActions.call(contact, kind: .video, app: app) } label: { Label("Video", systemImage: "video.fill") }
-                    .tint(Color(white: 0.25))
+                    .tint(ModulaSwipeTint.neutralDark.color)
             }
     }
 }

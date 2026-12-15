@@ -39,6 +39,33 @@ enum ModulaBrandPalette {
     static let lavender = GeneratedDesignContract.Palette.lavender
     static let lavenderDeep = GeneratedDesignContract.Palette.lavenderDeep
 }
+/// Swipe-action backgrounds (2026-12-15, Saved showed a blank white swipe
+/// in dark mode). A list swipe paints its background from the button tint
+/// and draws the label in white, and the app root sets .tint(.primary) --
+/// white in dark mode, black in light -- so a swipe button with no tint of
+/// its own, or tinted .primary, is white under a white label. The
+/// destructive role alone did not save it, and .accentColor is no refuge
+/// either: the AccentColor asset (#369CAA) is 3.23:1 under white. Every
+/// swipe button therefore carries one of these fixed colours, each at
+/// least 4.5:1 under a white label in both schemes (pinned by
+/// AppearanceExperienceTests); the bright system yellow, green, orange
+/// and grey they replace were all under that line.
+enum ModulaSwipeTint: UInt, CaseIterable {
+    case red = 0xD92D20
+    case blue = 0x175CD3
+    case indigo = 0x3538CD
+    case green = 0x067647
+    case orange = 0xB54708
+    case amber = 0xA15C07
+    case neutral = 0x475467
+    case neutralDark = 0x344054
+
+    var color: Color {
+        Color(red: Double((rawValue >> 16) & 255) / 255,
+              green: Double((rawValue >> 8) & 255) / 255,
+              blue: Double(rawValue & 255) / 255)
+    }
+}
 /// Premium screen metrics from the design contract.
 typealias ModulaPremiumMetrics = GeneratedDesignContract.Premium
 enum ModulaMotion {

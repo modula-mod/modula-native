@@ -286,7 +286,8 @@ struct MediaDownloadsView: View {
                             .accessibilityLabel("Actions for \(item.title)")
                         }
                         .swipeActions {
-                            Button("Delete", role: .destructive) { Task { await delete(item) } }
+                            Button("Delete", systemImage: "trash", role: .destructive) { Task { await delete(item) } }
+                            .tint(ModulaSwipeTint.red.color)
                         }
                     }
                 }
