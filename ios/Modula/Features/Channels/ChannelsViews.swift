@@ -1467,6 +1467,57 @@ struct ChannelPostRow: View {
 
 // MARK: - Poll
 
+/// The results-and-state half of a poll footer, pure so the copy can be
+/// pinned in tests. Production keeps after-vote tallies hidden from a
+/// non-voter even after the poll closes or is cancelled, so an ended poll
+/// must never say results come after voting — voting is no longer
+/// possible. There is no owner exception in the server DTO either: an
+/// owner who ends an after-vote poll without voting gets the same hidden
+/// tallies, so this deliberately takes no owner flag. The vote count is
+/// read only when the server showed the tallies; hidden is never zero.
+enum ChannelPollFooterPresentation {
+    static func parts(
+        resultsVisible: Bool,
+        totalVotes: Int,
+        visibility: ChannelPollResultsVisibility?,
+        viewerHasVoted: Bool,
+        isClosed: Bool,
+        isCancelled: Bool,
+        closesLabel: String?
+    ) -> [String] {
+        let ended = isClosed || isCancelled
+        var parts: [String] = []
+        if resultsVisible {
+            parts.append(channelCountLabel(totalVotes, "vote", "votes"))
+        } else if ended {
+            if visibility == .afterVote && !viewerHasVoted {
+                parts.append("Results are shown only to people who voted")
+            } else {
+                // Any other hidden ended state (a stale after-close
+                // payload, an unknown rule) promises nothing either.
+                parts.append("Results are not available to you")
+            }
+        } else {
+            switch visibility {
+            case .afterVote where !viewerHasVoted:
+                parts.append("Results after you vote")
+            case .afterClose:
+                parts.append("Results when it closes")
+            case .afterVote, .always, nil:
+                parts.append("Results are hidden for now")
+            }
+        }
+        if isCancelled {
+            parts.append("Ended by the owner")
+        } else if ended {
+            parts.append(resultsVisible ? "Final results" : "Closed")
+        } else if let closesLabel {
+            parts.append(closesLabel)
+        }
+        return parts
+    }
+}
+
 struct ChannelPollView: View {
     @Environment(AppEnvironment.self) private var app
     @ModulaLivePalette private var palette
@@ -1511,23 +1562,15 @@ struct ChannelPollView: View {
     }
 
     private var pollFooter: String {
-        var parts: [String] = []
-        if post.pollResultsVisible {
-            parts.append(channelCountLabel(poll.totalVotes, "vote", "votes"))
-        } else {
-            switch post.pollResultsVisibility {
-            case .afterVote: parts.append("Results after you vote")
-            case .afterClose: parts.append("Results when it closes")
-            case .always, nil: parts.append("Results are hidden for now")
-            }
-        }
-        if isCancelled {
-            parts.append("Ended by the owner")
-        } else if isClosed {
-            parts.append(post.pollResultsVisible ? "Final results" : "Closed")
-        } else if let closesAt = poll.closesAt {
-            parts.append("Closes \(ModulaTimeFormat.absolute(closesAt))")
-        }
+        var parts = ChannelPollFooterPresentation.parts(
+            resultsVisible: post.pollResultsVisible,
+            totalVotes: poll.totalVotes,
+            visibility: post.pollResultsVisibility,
+            viewerHasVoted: poll.hasVoted,
+            isClosed: isClosed,
+            isCancelled: isCancelled,
+            closesLabel: poll.closesAt.map { "Closes \(ModulaTimeFormat.absolute($0))" }
+        )
         if !isClosed && !post.pollAllowsVoteChanges {
             parts.append(voteLocked ? "Your vote is locked" : "One vote, no changes")
         }

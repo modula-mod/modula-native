@@ -372,6 +372,88 @@ final class ChannelsTests: XCTestCase {
         XCTAssertTrue(draft.allowsVoteChanges)
     }
 
+    func testPollFooterNeverPromisesHiddenResultsAfterVotingEnds() {
+        func parts(
+            visible: Bool = false,
+            totalVotes: Int = 0,
+            visibility: ChannelPollResultsVisibility? = .afterVote,
+            voted: Bool = false,
+            closed: Bool = false,
+            cancelled: Bool = false,
+            closesLabel: String? = nil
+        ) -> [String] {
+            ChannelPollFooterPresentation.parts(
+                resultsVisible: visible,
+                totalVotes: totalVotes,
+                visibility: visibility,
+                viewerHasVoted: voted,
+                isClosed: closed,
+                isCancelled: cancelled,
+                closesLabel: closesLabel
+            )
+        }
+
+        // Production keeps after-vote tallies null for a non-voter after
+        // the poll ends, and the shared decoder reads that null as zero
+        // votes locally. The footer states who can see the results
+        // instead of promising a vote that can no longer happen, and
+        // never renders the hidden tallies as zero. The cancelled case
+        // is also the owner who ended the poll without voting: the
+        // server sends them the same hidden tallies, with no exception.
+        let closedHidden = parts(closed: true)
+        XCTAssertEqual(closedHidden, ["Results are shown only to people who voted", "Closed"])
+        let cancelledHidden = parts(closed: true, cancelled: true)
+        XCTAssertEqual(
+            cancelledHidden,
+            ["Results are shown only to people who voted", "Ended by the owner"]
+        )
+        for ended in [closedHidden, cancelledHidden] {
+            let footer = ended.joined(separator: " · ")
+            XCTAssertFalse(footer.contains("after you vote"), footer)
+            XCTAssertFalse(footer.contains("0"), footer)
+        }
+        // No other hidden ended state promises a route to the results.
+        XCTAssertEqual(
+            parts(visibility: .afterClose, closed: true),
+            ["Results are not available to you", "Closed"]
+        )
+        XCTAssertEqual(
+            parts(visibility: nil, closed: true, cancelled: true),
+            ["Results are not available to you", "Ended by the owner"]
+        )
+        XCTAssertEqual(
+            parts(voted: true, closed: true),
+            ["Results are not available to you", "Closed"]
+        )
+
+        // While voting is still possible the rule itself is the truth.
+        XCTAssertEqual(
+            parts(closesLabel: "Closes Friday"),
+            ["Results after you vote", "Closes Friday"]
+        )
+        XCTAssertEqual(
+            parts(visibility: .afterClose, closesLabel: "Closes Friday"),
+            ["Results when it closes", "Closes Friday"]
+        )
+        XCTAssertEqual(parts(visibility: .always), ["Results are hidden for now"])
+
+        // Visible tallies are the server's count, open or ended — a
+        // real zero included, because the server actually showed it.
+        XCTAssertEqual(
+            parts(visible: true, totalVotes: 4, voted: true, closesLabel: "Closes Friday"),
+            ["4 votes", "Closes Friday"]
+        )
+        XCTAssertEqual(
+            parts(visible: true, totalVotes: 1, voted: true, closed: true),
+            ["1 vote", "Final results"]
+        )
+        XCTAssertEqual(
+            parts(visible: true, totalVotes: 4, voted: true, closed: true, cancelled: true),
+            ["4 votes", "Ended by the owner"]
+        )
+        XCTAssertEqual(parts(visible: true, totalVotes: 0, visibility: .always), ["0 votes"])
+    }
+
     // MARK: - Store, against a fake repository
 
     @MainActor
