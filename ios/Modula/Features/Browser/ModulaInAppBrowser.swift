@@ -1048,7 +1048,7 @@ struct ModulaInAppBrowserView: View {
                 Color(uiColor: .systemBackground)
                 content()
                 if let reader {
-                    ModulaReaderView(article: reader, scale: page.zoom, bottomInset: fullSize.height - top, domain: page.domain,
+                    ModulaReaderView(article: reader, scale: page.zoom, bottomInset: fullSize.height - top, domain: page.domain, pageURL: page.url,
                                      tweaks: ModulaBrowserExtensions.shared.readerTweaks(for: page.url)) { self.reader = nil }
                         .modifier(ModulaKeepAwake(key: ModulaKeepAwake.readerKey))
                         .transition(.opacity)
@@ -1732,6 +1732,8 @@ private struct ModulaReaderView: View {
     let scale: CGFloat
     let bottomInset: CGFloat
     var domain: String = ""
+    /// Find 470: only to key the exact return point (hashed, retention-gated).
+    var pageURL: URL? = nil
     /// Reader tweaks from an active browser extension (font, hide images); user settings otherwise.
     var tweaks: BrowserExtensionManifest.ReaderTweaks? = nil
     var onClose: () -> Void
@@ -1740,6 +1742,12 @@ private struct ModulaReaderView: View {
     @AppStorage("browser.reader.theme") private var themeRaw = ReaderTheme.auto.rawValue
     @AppStorage("browser.reader.font") private var fontRaw = ReaderFont.serif.rawValue
     @AppStorage("browser.reader.size") private var sizeStep = 0.0
+    @AppStorage(ModulaReadingViewStore.spacingKey) private var lineSpacing = 0.42
+    @AppStorage("browser.reader.speechRate") private var speechRate = 1.0
+    @State private var namedViews = ModulaReadingViewStore.load()
+    @State private var namingView = false
+    @State private var viewName = ""
+    @State private var readerScroll = ScrollPosition()
     @AppStorage(ModulaBrowserRetention.defaultsKey) private var keepBrowsingData = false
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1759,6 +1767,26 @@ private struct ModulaReaderView: View {
             }
         }
         return parts.joined(separator: "\n\n")
+    }
+
+    /// Find 470: title (-1) then each text block, so the spoken word can be
+    /// highlighted where it actually is. On-device speech only.
+    private var speechSegments: [(block: Int, text: String)] {
+        var segments: [(Int, String)] = [(-1, article.title)]
+        for (index, block) in article.blocks.enumerated() {
+            switch block {
+            case .heading(let t), .paragraph(let t), .quote(let t), .listItem(let t):
+                if !t.isEmpty { segments.append((index, t)) }
+            case .image: break
+            }
+        }
+        return segments
+    }
+
+    private func readerText(_ text: String, block: Int) -> Text {
+        Text(speaker.spokenBlock == block
+             ? ModulaSpokenHighlight.attributed(text, range: speaker.spokenRange)
+             : AttributedString(text))
     }
 
     enum ReaderTheme: String, CaseIterable, Identifiable {
@@ -1808,8 +1836,8 @@ private struct ModulaReaderView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: size * 0.85) {
                 header
-                ForEach(Array(article.blocks.enumerated()), id: \.offset) { _, block in
-                    blockView(block)
+                ForEach(Array(article.blocks.enumerated()), id: \.offset) { index, block in
+                    blockView(block, index: index)
                 }
                 Text("End of article")
                     .font(.footnote)
@@ -1836,8 +1864,34 @@ private struct ModulaReaderView: View {
         .foregroundStyle(.primary)
         .tint(.primary)
         .environment(\.colorScheme, theme.scheme ?? systemScheme)
-        .onDisappear { speaker.stop() }
-        .onAppear { autoReader = ModulaReaderAutoDomains.contains(domain) }
+        .scrollPosition($readerScroll)
+        .onDisappear {
+            speaker.stop()
+            // Exact return: the point itself, not a fraction or a block.
+            if let pageURL, let y = readerScroll.point?.y {
+                ModulaReaderExactPosition.save(Double(y), for: pageURL)
+            }
+        }
+        .onAppear {
+            autoReader = ModulaReaderAutoDomains.contains(domain)
+            if let pageURL, let y = ModulaReaderExactPosition.offset(for: pageURL), y > 0 {
+                readerScroll.scrollTo(point: CGPoint(x: 0, y: y))
+            }
+        }
+        .alert("Save reading view", isPresented: $namingView) {
+            TextField("Name", text: $viewName)
+            Button("Save") {
+                if let name = ModulaReadingViewStore.cleanedName(viewName) {
+                    ModulaReadingViewStore.save(.init(name: name, theme: themeRaw, font: fontRaw,
+                                                       sizeStep: sizeStep, lineSpacing: lineSpacing))
+                    namedViews = ModulaReadingViewStore.load()
+                }
+                viewName = ""
+            }
+            Button("Cancel", role: .cancel) { viewName = "" }
+        } message: {
+            Text("Theme, font, size and line spacing, under your name for it. Saving over a name replaces that view. It names no site.")
+        }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: themeRaw)
         .accessibilityIdentifier("browser.reader")
     }
@@ -1850,7 +1904,7 @@ private struct ModulaReaderView: View {
                     .tracking(0.8)
                     .foregroundStyle(.secondary)
             }
-            Text(article.title)
+            readerText(article.title, block: -1)
                 .font(.system(size: size * 1.55, weight: .bold, design: design))
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1869,30 +1923,30 @@ private struct ModulaReaderView: View {
     }
 
     @ViewBuilder
-    private func blockView(_ block: ModulaReaderArticle.Block) -> some View {
+    private func blockView(_ block: ModulaReaderArticle.Block, index: Int) -> some View {
         switch block {
         case .heading(let text):
-            Text(text)
+            readerText(text, block: index)
                 .font(.system(size: size * 1.2, weight: .semibold, design: design))
                 .padding(.top, size * 0.5)
                 .accessibilityAddTraits(.isHeader)
         case .paragraph(let text):
-            Text(text)
+            readerText(text, block: index)
                 .font(.system(size: size, design: design))
-                .lineSpacing(size * 0.42)
+                .lineSpacing(size * CGFloat(lineSpacing))
                 .foregroundStyle(Color.primary.opacity(0.9))
         case .quote(let text):
-            Text(text)
+            readerText(text, block: index)
                 .font(.system(size: size * 1.05, design: design))
                 .italic()
-                .lineSpacing(size * 0.35)
+                .lineSpacing(size * CGFloat(lineSpacing))
                 .foregroundStyle(.secondary)
                 .padding(.leading, 14)
                 .overlay(alignment: .leading) { Capsule().fill(Color.primary.opacity(0.25)).frame(width: 3) }
         case .listItem(let text):
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text("•").foregroundStyle(.secondary)
-                Text(text).lineSpacing(size * 0.35)
+                readerText(text, block: index).lineSpacing(size * CGFloat(lineSpacing))
             }
             .font(.system(size: size, design: design))
         case .image(let url):
@@ -1931,6 +1985,29 @@ private struct ModulaReaderView: View {
                     Picker("Theme", selection: $themeRaw) {
                         ForEach(ReaderTheme.allCases) { Text($0.title).tag($0.rawValue) }
                     }
+                    Picker("Line spacing", selection: $lineSpacing) {
+                        Text("Tight").tag(0.25); Text("Standard").tag(0.42); Text("Relaxed").tag(0.65)
+                    }
+                    Section("Saved reading views") {
+                        ForEach(namedViews) { view in
+                            Button {
+                                themeRaw = view.theme; fontRaw = view.font
+                                sizeStep = view.sizeStep; lineSpacing = view.lineSpacing
+                                HapticEngine.shared.play(.selection)
+                            } label: { Label(view.name, systemImage: "book") }
+                        }
+                        Button { namingView = true } label: { Label("Save current view…", systemImage: "bookmark") }
+                        if !namedViews.isEmpty {
+                            Menu("Delete a saved view") {
+                                ForEach(namedViews) { view in
+                                    Button(view.name, role: .destructive) {
+                                        ModulaReadingViewStore.delete(name: view.name)
+                                        namedViews = ModulaReadingViewStore.load()
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if !domain.isEmpty {
                         if keepBrowsingData {
                             Toggle(isOn: Binding(get: { autoReader }, set: { on in
@@ -1947,8 +2024,15 @@ private struct ModulaReaderView: View {
                         }
                     }
                     Section {
-                        Button { speaker.toggle(plainText) } label: {
-                            Label(speaker.speaking ? "Stop listening" : "Listen", systemImage: speaker.speaking ? "stop.fill" : "headphones")
+                        Button { speaker.toggle(segments: speechSegments, rate: speechRate) } label: {
+                            Label(speaker.speaking ? "Stop listening" : "Listen on this device", systemImage: speaker.speaking ? "stop.fill" : "headphones")
+                        }
+                        if speaker.speaking {
+                            Button { speaker.skip(-1) } label: { Label("Previous passage", systemImage: "backward.end") }
+                            Button { speaker.skip(1) } label: { Label("Next passage", systemImage: "forward.end") }
+                        }
+                        Picker("Listening speed", selection: $speechRate) {
+                            Text("0.75×").tag(0.75); Text("1×").tag(1.0); Text("1.25×").tag(1.25); Text("1.5×").tag(1.5)
                         }
                         Button {
                             UIPasteboard.general.string = plainText
@@ -2339,7 +2423,7 @@ enum ModulaBrowserRetention {
     static let defaultsKey = "settings.links.keepBrowsingData"
     /// Reader appearance only. Sites set to always use Reader are
     /// retained browsing data and live under their own key.
-    static let readerSettingsKeys = ["browser.reader.theme", "browser.reader.font", "browser.reader.size"]
+    static let readerSettingsKeys = ["browser.reader.theme", "browser.reader.font", "browser.reader.size", ModulaReadingViewStore.spacingKey, ModulaReadingViewStore.key, "browser.reader.speechRate"]
 
     static func isEnabled(_ defaults: UserDefaults = .standard) -> Bool {
         defaults.bool(forKey: defaultsKey)
@@ -2492,6 +2576,7 @@ enum ModulaBrowserWarmup {
         // or hand its page over afterwards.
         ModulaBrowserPreload.discard()
         ModulaBrowserHistory.clear() // history and reading positions
+        ModulaReaderExactPosition.clearAll()
         ModulaBrowserSiteZoom.clear()
         ModulaReaderAutoDomains.clear()
         ModulaBrowserExtensions.shared.clearSiteDecisions()
@@ -2744,45 +2829,85 @@ enum ModulaKnownApps {
 }
 
 
-/// Reader "Listen": on-device speech for the extracted article text.
+/// Reader "Listen": on-device speech only, block by block so the spoken
+/// word is highlighted in place (find 470). The text never leaves the
+/// device; there is no server speech path to fall back to.
 @MainActor @Observable
 final class ModulaReaderSpeaker: NSObject, AVSpeechSynthesizerDelegate {
     private(set) var speaking = false
+    private(set) var spokenBlock: Int?
+    private(set) var spokenRange: NSRange?
     @ObservationIgnored private let synthesizer = AVSpeechSynthesizer()
+    @ObservationIgnored private var segments: [(block: Int, text: String)] = []
+    @ObservationIgnored private var blockByUtterance: [ObjectIdentifier: Int] = [:]
+    @ObservationIgnored private var rate = 1.0
 
-    override init() {
-        super.init()
-        synthesizer.delegate = self
-    }
+    override init() { super.init(); synthesizer.delegate = self }
 
-    func toggle(_ text: String) {
-        if synthesizer.isSpeaking {
-            stop()
-            return
-        }
-        let utterance = AVSpeechUtterance(string: text)
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate
-        utterance.prefersAssistiveTechnologySettings = true
-        synthesizer.speak(utterance)
-        speaking = true
+    func toggle(segments: [(block: Int, text: String)], rate: Double) {
+        if synthesizer.isSpeaking { stop(); return }
+        self.segments = segments; self.rate = rate
+        start(fromBlock: segments.first?.block ?? -1)
         HapticEngine.shared.play(.selection)
     }
 
-    func stop() {
-        guard synthesizer.isSpeaking || speaking else { return }
+    private func start(fromBlock block: Int) {
         synthesizer.stopSpeaking(at: .immediate)
-        speaking = false
+        blockByUtterance = [:]
+        let remaining = segments.drop(while: { $0.block < block })
+        guard !remaining.isEmpty else { speaking = false; spokenBlock = nil; return }
+        for segment in remaining {
+            let utterance = AVSpeechUtterance(string: segment.text)
+            utterance.rate = min(AVSpeechUtteranceMaximumSpeechRate,
+                                 max(AVSpeechUtteranceMinimumSpeechRate,
+                                     AVSpeechUtteranceDefaultSpeechRate * Float(rate)))
+            utterance.prefersAssistiveTechnologySettings = true
+            blockByUtterance[ObjectIdentifier(utterance)] = segment.block
+            synthesizer.speak(utterance)
+        }
+        speaking = true
+    }
+
+    /// Scrub by passage: restart the queue at the neighbouring block.
+    func skip(_ delta: Int) {
+        let current = spokenBlock ?? segments.first?.block ?? -1
+        let blocks = segments.map(\.block)
+        guard let at = blocks.firstIndex(of: current) else { return }
+        let next = min(max(0, at + delta), blocks.count - 1)
+        spokenRange = nil
+        start(fromBlock: blocks[next])
+    }
+
+    func stop() {
+        if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
+        speaking = false; spokenBlock = nil; spokenRange = nil
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
+        Task { @MainActor in self.spokenBlock = self.blockByUtterance[ObjectIdentifier(utterance)]; self.spokenRange = nil }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
+                                       willSpeakRangeOfSpeechString characterRange: NSRange,
+                                       utterance: AVSpeechUtterance) {
+        Task { @MainActor in
+            self.spokenBlock = self.blockByUtterance[ObjectIdentifier(utterance)]
+            self.spokenRange = characterRange
+        }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        Task { @MainActor in self.speaking = false }
+        Task { @MainActor in
+            if !synthesizer.isSpeaking { self.speaking = false; self.spokenBlock = nil; self.spokenRange = nil }
+        }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        Task { @MainActor in self.speaking = false }
+        Task { @MainActor in
+            if !synthesizer.isSpeaking { self.speaking = false; self.spokenBlock = nil; self.spokenRange = nil }
+        }
     }
 }
-
 
 /// Page address as a QR code (generated on device), e.g. to open it on another phone.
 private struct ModulaBrowserQRSheet: View {

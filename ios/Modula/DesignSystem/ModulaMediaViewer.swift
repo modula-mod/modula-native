@@ -261,6 +261,11 @@ struct ModulaMediaViewer: View {
     /// ordinary viewer gestures never compete with it on any photo.
     @State private var liveTextAvailablePageID: String?
     @State private var liveTextActivePageID: String?
+    /// Find 483: light table over this gallery's photos.
+    @State private var showsLightTable = false
+    private var photoItems: [ModulaMediaViewerItem] {
+        items.filter { if case .remote = $0.source { return true }; if case .asset = $0.source { return true }; return false }
+    }
 
     init(
         items: [ModulaMediaViewerItem],
@@ -326,6 +331,11 @@ struct ModulaMediaViewer: View {
             // Paging is off in text-selection mode by design, not by
             // gesture arbitration: Done (or Close) is the way out.
             .scrollDisabled(zoomedPageID != nil || liveTextActivePageID != nil)
+            // While the light table covers the viewer, the covered pages
+            // are out of the accessibility tree and take no touches:
+            // VoiceOver meets the comparison only, never hidden photos.
+            .accessibilityHidden(showsLightTable)
+            .allowsHitTesting(!showsLightTable)
 
             if controlsVisible, liveTextActivePageID == nil, let currentItem {
                 ModulaMediaViewerControls(
@@ -347,6 +357,16 @@ struct ModulaMediaViewer: View {
                 )
                 .opacity(1 - min(pullProgress * 3, 1))
                 .transition(.opacity)
+                .accessibilityHidden(showsLightTable)
+                .allowsHitTesting(!showsLightTable)
+            }
+
+            if showsLightTable {
+                ModulaLightTableView(items: photoItems,
+                                     startIndex: photoItems.firstIndex(where: { $0.id == selection }) ?? 0) {
+                    showsLightTable = false
+                }
+                .zIndex(20)
             }
 
             // The safe exit, in the top layer of the ZStack: above the
@@ -357,8 +377,25 @@ struct ModulaMediaViewer: View {
             // tree; in text-selection mode Done sits beside it.
             VStack {
                 HStack(spacing: ModulaSpacing.sm) {
-                    ModulaCloseButton(title: "Close media", size: ModulaLayout.minimumTouch, action: dismiss)
+                    if !showsLightTable {
+                        ModulaCloseButton(title: "Close media", size: ModulaLayout.minimumTouch, action: dismiss)
+                    }
                     Spacer()
+                    if controlsVisible, !showsLightTable, photoItems.count >= 2, liveTextActivePageID == nil {
+                        Button {
+                            HapticEngine.shared.play(.selection)
+                            showsLightTable = true
+                        } label: {
+                            Label("Compare", systemImage: "rectangle.split.2x1")
+                                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                                .padding(.horizontal, ModulaSpacing.md)
+                                .frame(minHeight: ModulaLayout.minimumTouch)
+                                .modulaGlass(in: Capsule(), interactive: true)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Two photos side by side with one zoom and pan. Nothing is deleted there.")
+                        .accessibilityIdentifier("media.viewer.compare")
+                    }
                     if liveTextActivePageID != nil {
                         Button {
                             HapticEngine.shared.play(.selectionChanged)
@@ -381,9 +418,15 @@ struct ModulaMediaViewer: View {
                 .padding(.top, ModulaSpacing.xs)
                 Spacer()
             }
+            .accessibilityHidden(showsLightTable)
+            .allowsHitTesting(!showsLightTable)
         }
         .accessibilityAction(.escape) {
-            if liveTextActivePageID != nil {
+            if showsLightTable {
+                // Escape closes the comparison first, back to the viewer
+                // it covered; a second escape dismisses the viewer.
+                showsLightTable = false
+            } else if liveTextActivePageID != nil {
                 liveTextActivePageID = nil
                 controlsVisible = true
             } else {
