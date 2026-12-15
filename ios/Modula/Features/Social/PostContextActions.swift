@@ -278,6 +278,9 @@ struct PostOptionsMenuContent: View {
             Button("Send in message", systemImage: "paperplane") { onSelect("send-message") }
             if let text = post.text, !text.isEmpty {
                 Button("Copy text", systemImage: "doc.on.doc") { onSelect("copy-text") }
+                // Find 607: partial copy without a second long press
+                // on the card. The sheet re-checks the audience.
+                Button("Select text", systemImage: "selection.pin.in.out") { onSelect("select-text") }
             }
             if PostFirstLink.find(in: post.text) != nil {
                 Button("Open link", systemImage: "safari") { onSelect("open-link") }
@@ -661,7 +664,10 @@ private struct PostMenuOverlay: View {
                     // enable, or the Genesis entry. Genuinely
                     // unavailable states render no row.
                     if InFeedAssistantCenter.shared.showsEntryPoint { row("ask-moliboo", InFeedAssistantCenter.shared.entryPointLabel, "sparkles") }
-                    if let text = request.post.text, !text.isEmpty { row("copy-text", "Copy text", "doc.on.doc") }
+                    if let text = request.post.text, !text.isEmpty {
+                        row("copy-text", "Copy text", "doc.on.doc")
+                        row("select-text", "Select text", "selection.pin.in.out")
+                    }
                     if PostFirstLink.find(in: request.post.text) != nil { row("open-link", "Open link", "safari") }
                     if request.isOwn {
                         let rows = request.ownership.menuRows(capabilities: caps)
@@ -1067,11 +1073,19 @@ enum PostMenuExecutor {
             // Content export takes the same checked gate as a link, and
             // copies the server copy, not a stale local one.
             PostSharing.ifPublic(post, app: app) { server in
-                guard let text = server.text, !text.isEmpty else { return }
-                UIPasteboard.general.string = text
+                // Find 607: the body as it reads, alone. The raw
+                // source carried markup markers and the hidden words
+                // of an unrevealed spoiler; neither is copied now.
+                guard let body = ModulaSelectableBody.post(server.text) else { return }
+                UIPasteboard.general.string = body
                 HapticEngine.shared.play(.success)
                 app.navigation.flash("Text copied", symbol: "doc.on.doc")
             }
+        case "select-text":
+            // Only the id travels. The sheet re-reads and re-checks
+            // the post itself, so no cached or restricted words are
+            // ever handed to a selectable region.
+            app.navigation.presented = .postTextSelection(postID: post.id)
         case "send-message":
             // The shared sheet is the real send path (people, In-Mail,
             // copy) and it checks the audience first; no link is copied
@@ -1492,5 +1506,74 @@ enum PostMuteCandidates {
             if out.count == 2 { break }
         }
         return out
+    }
+}
+
+// MARK: - Find 607: select part of a post
+
+/// Partial copy for a post, behind exactly the gate Copy text takes.
+/// The sheet is handed an id and nothing else: it re-reads the server
+/// copy, and only an established public post reaches the one
+/// selectable region. A followers-only, private, unknown or
+/// unreachable post gets the plain reason and no words at all, so
+/// this door can never become the way round the audience check.
+struct PostTextSelectionSheet: View {
+    let postID: String
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedBody: String?
+    @State private var refusal: String?
+
+    var body: some View {
+        Group {
+            if let selectedBody {
+                ModulaSelectableTextSheet(text: selectedBody)
+            } else {
+                NavigationStack {
+                    Group {
+                        if let refusal {
+                            ContentUnavailableView(
+                                "Text not available to copy",
+                                systemImage: "lock",
+                                description: Text(refusal))
+                        } else {
+                            ProgressView("Checking who can see this post")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .navigationTitle("Select text")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") { dismiss() }
+                        }
+                    }
+                }
+            }
+        }
+        .task(id: postID) {
+            let (server, access) = await PostSharing.checked(postID: postID, app: app)
+            guard !Task.isCancelled else { return }
+            if access.allowsLink, let text = ModulaSelectableBody.post(server?.text) {
+                selectedBody = text
+            } else {
+                refusal = Self.refusal(access: access, visibility: server?.visibility)
+            }
+        }
+        .accessibilityIdentifier("post.text.selection")
+    }
+
+    /// Plain words for this door. The shared gate's own reasons talk
+    /// about links and QR codes, which is not what was asked for here.
+    static func refusal(access: ShareAccess, visibility: PostVisibility?) -> String {
+        if access.allowsLink { return "This post has no text to select." }
+        switch visibility {
+        case .followers:
+            return "This post is for followers only, so its text cannot be copied out of Modula."
+        case .private:
+            return "This post is private, so its text cannot be copied out of Modula."
+        case .public, .unknown, nil:
+            return "Modula could not check who can see this post, so no text was made selectable."
+        }
     }
 }

@@ -678,6 +678,7 @@ struct PresentationView: View {
         case .universalShare(let payload): ModulaShareSheet(payload: payload)
         case .collectionPicker(let postID): CollectionPicker(postID: postID)
         case .communityNoteComposer(let postID): CommunityNoteComposerView(postID: postID)
+        case .postTextSelection(let postID): PostTextSelectionSheet(postID: postID)
         case .draftRestore: DraftRestorePrompt(
             onContinue: {
                 // Resume the restorable draft for real: CreationStudioStore.start()
@@ -768,7 +769,7 @@ extension AppPresentation {
         case .homeFeeds, .homeFeedTools, .homeSummary, .discoverFilter,
              .activitySummary, .activityFilter,
              .installedModules, .commandCenter, .collectionPicker, .createPicker,
-             .communityNoteComposer: .form
+             .communityNoteComposer, .postTextSelection: .form
         // Destinations: full editors, chat, and long settings pages.
         // Exhaustive on purpose (no `default:`): a future case must get an
         // explicit sizing instead of silently falling back to `.full`.

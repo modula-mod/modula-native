@@ -1308,9 +1308,12 @@ struct ConversationListView: View {
                     HapticEngine.shared.play(.confirmation)
                 }
             }
-            if let body = conversation.lastMessage?.body, !body.isEmpty {
+            if let raw = conversation.lastMessage?.body,
+               !ModulaSelectableBody.message(raw).isEmpty {
                 Button("Last Message", systemImage: "text.bubble") {
-                    UIPasteboard.general.string = body
+                    // Find 607: the body alone, never its quote block
+                    // or a raw sticker token.
+                    UIPasteboard.general.string = ModulaSelectableBody.message(raw)
                     HapticEngine.shared.play(.confirmation)
                 }
             }
@@ -3428,7 +3431,9 @@ struct ConversationView: View {
                 showTranslate = true
             }
         case "copy":
-            UIPasteboard.general.string = MessagePreviewText.humanText(message.body.text)
+            // Find 607: Copy and Select text hand over the same
+            // body-only words; the quote block is not the sender's.
+            UIPasteboard.general.string = ModulaSelectableBody.message(message.body.text)
             HapticEngine.shared.play(.confirmation)
         case "retry":
             Task { await app.messaging.retry(message: message, viewer: viewer) }
@@ -3484,7 +3489,7 @@ struct ConversationView: View {
             MessagingExtras.shared.togglePin(message)
             HapticEngine.shared.play(.confirmation)
         case "selectText":
-            selectingText = IdentifiedMessageText(text: MessagePreviewText.humanText(MessageQuoteText.split(message.body.text).body))
+            selectingText = IdentifiedMessageText(text: ModulaSelectableBody.message(message.body.text))
         case "shareMessage":
             sharingText = IdentifiedMessageText(text: MessagePreviewText.humanText(MessageQuoteText.split(message.body.text).body))
         case let id where id.hasPrefix("remind:"):
@@ -6213,7 +6218,7 @@ struct DirectMessageView: View {
                     ForEach(pending) { message in
                         MessageBubble(message: message, showsStatus: true) { action in
                             if action.id == "retry" { retry(message) }
-                            if action.id == "copy" { UIPasteboard.general.string = MessagePreviewText.humanText(message.body.text) }
+                            if action.id == "copy" { UIPasteboard.general.string = ModulaSelectableBody.message(message.body.text) }
                         }
                         .onTapGesture { if message.delivery == .failed { retry(message) } }
                         .accessibilityHint(message.delivery == .failed ? "Not sent. Double tap to retry." : "")

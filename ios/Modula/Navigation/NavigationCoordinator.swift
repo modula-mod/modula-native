@@ -427,6 +427,7 @@ enum AppPresentation: Identifiable, Hashable {
     case universalShare(SharePayload)
     case collectionPicker(postID: String)
     case communityNoteComposer(postID: String)
+    case postTextSelection(postID: String)
     case draftRestore
     var id: String { String(describing: self) }
 }

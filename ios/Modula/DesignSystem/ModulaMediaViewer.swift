@@ -311,6 +311,7 @@ struct ModulaMediaViewer: View {
                         onDismiss: dismiss,
                         onToggleControls: { controlsVisible.toggle() },
                         onPullChanged: { pullProgress = $0 },
+                        showsZoomControls: controlsVisible,
                         isLiveTextActive: liveTextActivePageID == item.id,
                         onLiveTextAvailabilityChanged: { available in
                             if available {
@@ -475,6 +476,100 @@ struct ModulaMediaViewer: View {
     }
 }
 
+// MARK: - Find 608: the second pinch must not jump
+
+/// One anchored zoom transform for the viewer and the light table.
+///
+/// Content is drawn with `scaleEffect` about the centre and then an
+/// offset, so a content point `p` lands at
+/// `centre + scale * (p - centre) + offset`. A pinch is always
+/// worked out from the transform COMMITTED before the gesture began,
+/// never from the live one: the scale is clamped first, and only
+/// then is the translation solved so the content point that was
+/// under the fingers at pinch start is still under them. That order
+/// is the whole invariant. Clamping after solving the translation,
+/// or scaling about the centre and keeping the old offset (what the
+/// viewer did), moves the photo under the fingers -- and on a second
+/// pinch, where the offset is no longer zero, it visibly jumps.
+///
+/// The offset is then kept inside the zoomed edges, so at an edge
+/// the clamp can still win over the anchor: nothing pans off into
+/// black. Pinch is direct manipulation and is never animated;
+/// buttons and double tap go through this same maths and honour
+/// Reduce Motion at the call site. Rotation, inertia and a pan
+/// travelling with the pinch centroid are deliberately not claimed.
+enum ModulaAnchoredZoom {
+    struct Transform: Equatable, Sendable {
+        var scale: CGFloat
+        var offset: CGSize
+        static let identity = Transform(scale: 1, offset: .zero)
+    }
+
+    static func clampedScale(_ scale: CGFloat, minimum: CGFloat, maximum: CGFloat) -> CGFloat {
+        guard scale.isFinite else { return minimum }
+        return min(max(scale, minimum), maximum)
+    }
+
+    /// Inside the zoomed edges; at 1x there is nowhere to be.
+    static func clampedOffset(_ offset: CGSize, scale: CGFloat, size: CGSize) -> CGSize {
+        guard size.width > 0, size.height > 0 else { return offset }
+        guard scale > 1 else { return .zero }
+        let x = size.width * (scale - 1) / 2
+        let y = size.height * (scale - 1) / 2
+        return CGSize(width: min(max(offset.width, -x), x),
+                      height: min(max(offset.height, -y), y))
+    }
+
+    static func screenPoint(content: CGPoint, transform: Transform, size: CGSize) -> CGPoint {
+        let centre = CGPoint(x: size.width / 2, y: size.height / 2)
+        return CGPoint(
+            x: centre.x + transform.scale * (content.x - centre.x) + transform.offset.width,
+            y: centre.y + transform.scale * (content.y - centre.y) + transform.offset.height)
+    }
+
+    static func contentPoint(screen: CGPoint, transform: Transform, size: CGSize) -> CGPoint {
+        let centre = CGPoint(x: size.width / 2, y: size.height / 2)
+        let scale = transform.scale == 0 ? 1 : transform.scale
+        return CGPoint(
+            x: centre.x + (screen.x - centre.x - transform.offset.width) / scale,
+            y: centre.y + (screen.y - centre.y - transform.offset.height) / scale)
+    }
+
+    /// The transform for one pinch event. `base` is the committed
+    /// pre-gesture transform, `anchor` the pinch start in the
+    /// untransformed page or pane, `magnification` the gesture's own
+    /// value. A magnification of 1 returns the base unchanged, which
+    /// is what "the second pinch does not jump" means in code.
+    static func pinch(base: Transform, magnification: CGFloat, anchor: CGPoint,
+                      size: CGSize, minimum: CGFloat = 1, maximum: CGFloat) -> Transform {
+        // Clamp before translation, always.
+        let scale = clampedScale(base.scale * magnification, minimum: minimum, maximum: maximum)
+        guard size.width > 0, size.height > 0 else {
+            return Transform(scale: scale, offset: base.offset)
+        }
+        let centre = CGPoint(x: size.width / 2, y: size.height / 2)
+        let content = contentPoint(screen: anchor, transform: base, size: size)
+        let offset = CGSize(
+            width: anchor.x - (centre.x + scale * (content.x - centre.x)),
+            height: anchor.y - (centre.y + scale * (content.y - centre.y)))
+        return Transform(scale: scale,
+                         offset: clampedOffset(offset, scale: scale, size: size))
+    }
+
+    /// A button or double tap to an absolute scale, through the same
+    /// maths: buttons anchor at the centre, so the middle of the
+    /// photo stays the middle, and no control can reach a crop the
+    /// gesture could not.
+    static func zoom(base: Transform, to target: CGFloat, anchor: CGPoint? = nil,
+                     size: CGSize, minimum: CGFloat = 1, maximum: CGFloat) -> Transform {
+        let target = clampedScale(target, minimum: minimum, maximum: maximum)
+        guard base.scale > 0 else { return .identity }
+        return pinch(base: base, magnification: target / base.scale,
+                     anchor: anchor ?? CGPoint(x: size.width / 2, y: size.height / 2),
+                     size: size, minimum: minimum, maximum: maximum)
+    }
+}
+
 struct ModulaMediaViewerPage: View {
     let item: ModulaMediaViewerItem
     var isSelected: Bool
@@ -483,6 +578,9 @@ struct ModulaMediaViewerPage: View {
     var onToggleControls: () -> Void
     /// Pull-down-to-close progress (0…1) so the viewer can fade its backdrop with the finger.
     var onPullChanged: (CGFloat) -> Void = { _ in }
+    /// Find 608: zoom buttons travel with the other controls, so a
+    /// tap that hides the chrome hides them too.
+    var showsZoomControls: Bool = true
     /// Find 304A explicit text-selection mode for this page.
     var isLiveTextActive: Bool = false
     var onLiveTextAvailabilityChanged: (Bool) -> Void = { _ in }
@@ -491,6 +589,12 @@ struct ModulaMediaViewerPage: View {
     @State private var scale: CGFloat = 1
     @State private var settledScale: CGFloat = 1
     @State private var settledOffset: CGSize = .zero
+    /// Find 608: the transform committed before the current pinch,
+    /// captured on its first event and dropped when it ends. Every
+    /// event of the gesture is solved from this, never from the live
+    /// scale, so events cannot compound.
+    @State private var pinchBase: ModulaAnchoredZoom.Transform?
+    private static let maximumScale: CGFloat = 4
     @State private var retryID = 0
     @State private var pageSize: CGSize = .zero
     /// Speed: full-screen decode cap — screen width × display scale. The largest
@@ -509,11 +613,25 @@ struct ModulaMediaViewerPage: View {
     }
 
     var body: some View {
-        mediaContent
-            .scaleEffect(scale * (1 - pullProgress * 0.22))
-            .offset(x: settledOffset.width + gestureOffset.width, y: settledOffset.height + gestureOffset.height)
+        // Find 608: the gestures sit on the UNtransformed page, not on
+        // the scaled photo. A pinch start, a double tap and a drag
+        // therefore all report page points, which is the space
+        // ModulaAnchoredZoom solves in; attached to the scaled view
+        // they reported a space that moved with the zoom itself.
+        ZStack {
+            mediaContent
+                .scaleEffect(scale * (1 - pullProgress * 0.22))
+                .offset(x: settledOffset.width + gestureOffset.width, y: settledOffset.height + gestureOffset.height)
+        }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { pageSize = $0 }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                pageSize = size
+                // Explicit resize policy: rotation or a window change
+                // keeps the scale and re-clamps the offset into the
+                // new edges, never a crop past the photo.
+                settledOffset = ModulaAnchoredZoom.clampedOffset(settledOffset, scale: scale, size: size)
+            }
             // In text-selection mode the viewer's own pinch and drag are
             // masked out (.subviews, as video pages already do, so the
             // interaction below keeps its gestures) and its taps do
@@ -527,9 +645,57 @@ struct ModulaMediaViewerPage: View {
             .onChange(of: pullProgress) { _, progress in onPullChanged(progress) }
             .accessibilityLabel(item.accessibilityDescription)
             .accessibilityAddTraits(.isImage)
-            .accessibilityAction(named: "Zoom in") { setZoom(2.2) }
+            .accessibilityAction(named: "Zoom in") { stepZoom(1.5) }
+            .accessibilityAction(named: "Zoom out") { stepZoom(1 / 1.5) }
             .accessibilityAction(named: "Reset zoom") { reset() }
             .accessibilityAction(named: "Dismiss") { onDismiss() }
+            .overlay(alignment: .trailing) {
+                if showsZoomControls, isSelected, !item.isVideo, !isLiveTextActive,
+                   item.source != nil {
+                    zoomControls
+                }
+            }
+    }
+
+    /// Find 608: pinch is never the only way in. Visible buttons, at
+    /// full touch size, through the same anchored maths; Reduce
+    /// Motion lands them still.
+    private var zoomControls: some View {
+        VStack(spacing: 2) {
+            zoomButton("plus.magnifyingglass", label: "Zoom in",
+                       identifier: "media.viewer.zoomIn",
+                       disabled: scale >= Self.maximumScale) { stepZoom(1.5) }
+            zoomButton("minus.magnifyingglass", label: "Zoom out",
+                       identifier: "media.viewer.zoomOut",
+                       disabled: scale <= 1) { stepZoom(1 / 1.5) }
+            if scale > 1.05 {
+                zoomButton("arrow.counterclockwise", label: "Reset zoom",
+                           identifier: "media.viewer.zoomReset",
+                           disabled: false) { reset() }
+            }
+        }
+        .padding(4)
+        .modulaGlass(in: Capsule(), interactive: true)
+        .environment(\.colorScheme, .dark)
+        .padding(.trailing, ModulaSpacing.sm)
+    }
+
+    private func zoomButton(_ systemName: String, label: String, identifier: String,
+                            disabled: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            HapticEngine.shared.play(.selection)
+            action()
+        } label: {
+            Image(systemName: systemName)
+                .foregroundStyle(.white)
+                .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.35 : 1)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
     }
 
     @ViewBuilder private var mediaContent: some View {
@@ -599,18 +765,31 @@ struct ModulaMediaViewerPage: View {
     }
 
     private var magnifyGesture: some Gesture {
-        MagnificationGesture()
+        MagnifyGesture()
             .onChanged { value in
                 // Enhancements-50: pinch is direct manipulation, not motion — it now works with
                 // Reduce Motion on. A tick marks the 4× limit (feedback at the boundary).
-                let raw = settledScale * value
-                let next = min(max(raw, 1), 4)
-                if next == 4, scale < 4 { HapticEngine.shared.play(.dragThreshold) }
-                scale = next
+                // Find 608: anchored at the pinch start, solved from the
+                // committed pre-gesture transform, scale clamped before
+                // the translation. The old centre scale kept the old
+                // offset, so a second pinch jumped.
+                let base = pinchBase
+                    ?? ModulaAnchoredZoom.Transform(scale: settledScale, offset: settledOffset)
+                pinchBase = base
+                let next = ModulaAnchoredZoom.pinch(
+                    base: base, magnification: value.magnification,
+                    anchor: value.startLocation, size: pageSize,
+                    maximum: Self.maximumScale)
+                if next.scale == Self.maximumScale, scale < Self.maximumScale {
+                    HapticEngine.shared.play(.dragThreshold)
+                }
+                scale = next.scale
+                settledOffset = next.offset
                 onZoomChanged(scale > 1.05)
             }
             .onEnded { _ in
                 settledScale = scale
+                pinchBase = nil
                 if scale < 1.05 { reset() }
             }
     }
@@ -618,7 +797,12 @@ struct ModulaMediaViewerPage: View {
     private var panGesture: some Gesture {
         DragGesture(minimumDistance: 10)
             .updating($gestureOffset) { value, state, _ in
-                if scale > 1.05 {
+                // Find 608: while a pinch owns the transform the drag
+                // adds nothing. Two recognisers writing one offset is
+                // how a pinch used to slide as well as scale.
+                if pinchBase != nil {
+                    state = .zero
+                } else if scale > 1.05 {
                     state = value.translation
                 } else if value.translation.height > 0, value.translation.height > abs(value.translation.width) {
                     // Unzoomed: only a downward pull follows the finger (sideways stays the pager's).
@@ -626,6 +810,7 @@ struct ModulaMediaViewerPage: View {
                 }
             }
             .onEnded { value in
+                guard pinchBase == nil else { return }
                 let vertical = abs(value.translation.width) < abs(value.translation.height)
                 let flung = value.predictedEndTranslation.height > 420
                 if scale <= 1.05, vertical, value.translation.height > 0, value.translation.height > 120 || flung {
@@ -650,16 +835,15 @@ struct ModulaMediaViewerPage: View {
         if scale > 1.2 {
             setZoom(1)
         } else {
-            let target: CGFloat = 2.2
-            var offset = CGSize.zero
-            if let location, pageSize.width > 0 {
-                let dx = location.x - pageSize.width / 2, dy = location.y - pageSize.height / 2
-                offset = clampedOffset(CGSize(width: -dx * (target - 1), height: -dy * (target - 1)), scale: target)
-            }
+            // Find 608: the tapped point stays under the finger, by
+            // the same maths as a pinch rather than a second formula.
+            let next = ModulaAnchoredZoom.zoom(
+                base: .init(scale: scale, offset: settledOffset), to: 2.2,
+                anchor: location, size: pageSize, maximum: Self.maximumScale)
             withAnimation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0.1)) {
-                scale = target
-                settledScale = target
-                settledOffset = offset
+                scale = next.scale
+                settledScale = next.scale
+                settledOffset = next.offset
             }
             onZoomChanged(true)
         }
@@ -667,18 +851,26 @@ struct ModulaMediaViewerPage: View {
     }
 
     private func clampedOffset(_ offset: CGSize, scale: CGFloat) -> CGSize {
-        guard pageSize.width > 0 else { return offset }
-        let maxX = pageSize.width * (scale - 1) / 2, maxY = pageSize.height * (scale - 1) / 2
-        return CGSize(width: min(max(offset.width, -maxX), maxX), height: min(max(offset.height, -maxY), maxY))
+        ModulaAnchoredZoom.clampedOffset(offset, scale: scale, size: pageSize)
+    }
+
+    /// One button or accessibility step, anchored at the centre.
+    private func stepZoom(_ factor: CGFloat) {
+        setZoom(scale * factor)
     }
 
     private func setZoom(_ value: CGFloat) {
+        let next = value <= 1
+            ? ModulaAnchoredZoom.Transform.identity
+            : ModulaAnchoredZoom.zoom(
+                base: .init(scale: scale, offset: settledOffset), to: value,
+                size: pageSize, maximum: Self.maximumScale)
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
-            scale = value
-            settledScale = value
-            if value == 1 { settledOffset = .zero }
+            scale = next.scale
+            settledScale = next.scale
+            settledOffset = next.offset
         }
-        onZoomChanged(value > 1.05)
+        onZoomChanged(next.scale > 1.05)
     }
 
     private func reset() { setZoom(1) }
