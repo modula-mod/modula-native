@@ -291,6 +291,7 @@ struct ProfileCover: View {
     // Extracted so the compiler type-checks the cover branches apart from body.
     @ViewBuilder
     private func coverSuccess(_ image: UIImage, width: CGFloat, stretch: CGFloat) -> some View {
+        Group {
         if ModulaArtworkExtensionPolicy.identityCover(
             regularWidth: sizeClass == .regular, width: width,
             isPhone: UIDevice.current.userInterfaceIdiom == .phone,
@@ -327,6 +328,7 @@ struct ProfileCover: View {
                 .modulaMotionTilt(parallax: 8)
                 .frame(width: width, height: coverHeight + stretch)
                 .clipped()
+        }
         }
         // Banner softens as the page scrolls (and a touch while stretching).
         .blur(radius: coverBlur(stretch: stretch), opaque: true)
