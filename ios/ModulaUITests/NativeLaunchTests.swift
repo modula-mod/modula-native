@@ -2550,10 +2550,11 @@ private func launchAndNormalizeToHome() throws -> XCUIApplication {
 
 // MARK: - Motion polish step 2: grid layout morph
 
-/// Motion polish step 2: the grid-size Menu is a custom expanding panel and the
-/// grid/list swap + column changes animate. Pins the panel open/select/close
-/// flow, the outside-tap dismiss, the column reflow (tile width changes) and
-/// the grid ↔ list swap, on a followed profile with real posts.
+/// The identity text tabs (2026-12-15): layout and grid size live as named
+/// rows in the one trailing View menu, not an icon segmented control and a
+/// capsule panel. Pins the menu open/select/close flow, the column reflow
+/// (tile width changes) and the grid ↔ list swap, on a followed profile
+/// with real posts. The row identifiers are the standing ones.
 @MainActor
 final class MotionGridMorphUITests: XCTestCase {
     func testGridSizePanelAndLayoutMorph() throws {
@@ -2611,10 +2612,15 @@ final class MotionGridMorphUITests: XCTestCase {
             let person = app.buttons["profile.person.\(handle)"].firstMatch
             guard person.waitForExistence(timeout: 10) else { continue }
             person.tap()
-            // Force grid mode: a previous run may have left the persisted post
-            // layout on list, in which case no grid tile ever appears.
-            let gridSegment = hittableButton("profile.posts.layout.Grid")
-            if gridSegment.waitForExistence(timeout: 10) { gridSegment.tap() }
+            // Force grid mode through the View menu: a previous run may have
+            // left this identity's persisted post layout on list, in which
+            // case no grid tile ever appears.
+            let view = hittableButton("profile.shelf.view")
+            if view.waitForExistence(timeout: 10) {
+                view.tap()
+                let gridRow = app.buttons["profile.posts.layout.Grid"].firstMatch
+                if gridRow.waitForExistence(timeout: 5) { gridRow.tap() }
+            }
             // The grid is a LazyVGrid below the hero: its cells only exist once
             // scrolled into view, so swipe the sheet up before waiting for tiles.
             swipeSheetUpIfPossible()
@@ -2632,7 +2638,8 @@ final class MotionGridMorphUITests: XCTestCase {
             throw XCTSkip("N1 fixture: no followed profile has grid posts, so the grid morph is unexercised here")
         }
 
-        func gridSizeButton() -> XCUIElement { hittableButton("profile.posts.grid-size") }
+        /// The one View entry; its menu carries the layout and grid-size rows.
+        func gridSizeButton() -> XCUIElement { hittableButton("profile.shelf.view") }
         /// Tile width once the snappy reflow has settled (two equal reads 0.2 s apart).
         func settledTileWidth() -> CGFloat {
             var last: CGFloat = -1
@@ -2646,27 +2653,27 @@ final class MotionGridMorphUITests: XCTestCase {
         }
 
         let gridSize = gridSizeButton()
-        XCTAssertTrue(gridSize.waitForExistence(timeout: 10), "Grid-size button missing on the Posts shelf")
+        XCTAssertTrue(gridSize.waitForExistence(timeout: 10), "View entry missing on the Posts shelf")
         XCTAssertTrue(firstTile().waitForExistence(timeout: 10), "Grid tile missing")
         // The grid size persists in AppStorage across runs: a previous run may
         // have left it on Large, so pin Standard before measuring the baseline.
         gridSize.tap()
         XCTAssertTrue(app.buttons["profile.posts.grid-size.standard"].waitForExistence(timeout: 5),
-                      "Grid-size panel did not open for the Standard pin")
+                      "View menu did not open for the Standard pin")
         app.buttons["profile.posts.grid-size.standard"].tap()
-        XCTAssertEqual(gridSize.value as? String, "Standard", "Grid-size did not pin to Standard")
+        XCTAssertTrue((gridSize.value as? String ?? "").contains("Standard"), "Grid-size did not pin to Standard")
         let standardWidth = settledTileWidth()
         XCTAssertGreaterThan(standardWidth, 0, "Grid tile has no width")
 
         // Panel opens out of the button, lists the three sizes, selects one and closes.
         gridSize.tap()
         let compactRow = app.buttons["profile.posts.grid-size.compact"]
-        XCTAssertTrue(compactRow.waitForExistence(timeout: 5), "Grid-size panel did not open")
+        XCTAssertTrue(compactRow.waitForExistence(timeout: 5), "View menu did not open")
         XCTAssertTrue(app.buttons["profile.posts.grid-size.large"].exists, "Large row missing from panel")
         XCTAssertTrue(app.buttons["profile.posts.grid-size.standard"].exists, "Standard row missing from panel")
         compactRow.tap()
-        XCTAssertFalse(compactRow.waitForExistence(timeout: 2), "Panel did not close after picking Compact")
-        XCTAssertEqual(gridSize.value as? String, "Compact", "Grid-size value did not follow the pick")
+        XCTAssertFalse(compactRow.waitForExistence(timeout: 2), "Menu did not close after picking Compact")
+        XCTAssertTrue((gridSize.value as? String ?? "").contains("Compact"), "View value did not follow the pick")
         // The reflow narrows the tiles (Standard 3-col → Compact 4-col on this width).
         XCTAssertLessThan(settledTileWidth(), standardWidth, "Tiles did not narrow on Compact")
         add(XCTAttachment(screenshot: app.screenshot()))
@@ -2674,23 +2681,24 @@ final class MotionGridMorphUITests: XCTestCase {
         // Large widens them again (2-col).
         gridSizeButton().tap()
         XCTAssertTrue(app.buttons["profile.posts.grid-size.large"].waitForExistence(timeout: 5),
-                      "Panel did not reopen")
+                      "Menu did not reopen")
         app.buttons["profile.posts.grid-size.large"].tap()
-        XCTAssertEqual(gridSize.value as? String, "Large", "Grid-size value did not follow the pick")
+        XCTAssertTrue((gridSizeButton().value as? String ?? "").contains("Large"), "View value did not follow the pick")
         XCTAssertGreaterThan(settledTileWidth(), standardWidth, "Tiles did not widen on Large")
 
-        // Outside-tap dismiss: tapping the (already selected) Posts tab hits the
-        // catcher above it and closes the panel instead of navigating.
+        // Picking a row closes the menu; restore Standard for the swap below.
         gridSizeButton().tap()
         XCTAssertTrue(app.buttons["profile.posts.grid-size.standard"].waitForExistence(timeout: 5),
-                      "Panel did not reopen for the dismiss check")
-        hittableButton("profile.tab.posts").tap()
+                      "Menu did not reopen for the restore")
+        app.buttons["profile.posts.grid-size.standard"].tap()
         XCTAssertFalse(app.buttons["profile.posts.grid-size.standard"].waitForExistence(timeout: 2),
-                       "Panel did not close on outside tap")
+                       "Menu did not close after picking Standard")
 
-        // Grid ↔ list: the list shows post cards, the grid shows tiles, and back.
-        let layoutList = hittableButton("profile.posts.layout.List")
-        XCTAssertTrue(layoutList.waitForExistence(timeout: 5), "List layout segment missing")
+        // Grid ↔ list, through the same View menu: the list shows post
+        // cards, the grid shows tiles, and back.
+        gridSizeButton().tap()
+        let layoutList = app.buttons["profile.posts.layout.List"].firstMatch
+        XCTAssertTrue(layoutList.waitForExistence(timeout: 5), "List layout row missing")
         layoutList.tap()
         // The list is a LazyVStack below the hero: its rows only exist once
         // scrolled into view, same as the grid's LazyVGrid cells.
@@ -2705,23 +2713,24 @@ final class MotionGridMorphUITests: XCTestCase {
         XCTAssertTrue(listRow.waitForExistence(timeout: 10), "List did not show post cards")
         XCTAssertFalse(firstTile().waitForExistence(timeout: 2), "Grid tiles still present in list layout")
         add(XCTAttachment(screenshot: app.screenshot()))
-        hittableButton("profile.posts.layout.Grid").tap()
+        gridSizeButton().tap()
+        XCTAssertTrue(app.buttons["profile.posts.layout.Grid"].firstMatch.waitForExistence(timeout: 5),
+                      "Grid layout row missing")
+        app.buttons["profile.posts.layout.Grid"].firstMatch.tap()
         swipeSheetUpIfPossible()
         XCTAssertTrue(firstTile().waitForExistence(timeout: 10), "Grid did not return after list")
     }
 }
 
-/// Motion polish step 3: the shelf tabs are the shared segmented control in
-/// scrolling mode, and on a narrow phone the layout toggle eats ~100 pt of the
-/// row — so the control measures its own width and goes icon-only under
-/// 388 pt. Pins that all five own-profile tabs stay reachable (hittable and
-/// inside the screen, Saved no longer cut off) on Posts (toggle visible) and
-/// on Media (toggle hidden), and that the toggle stays beside the tabs.
-/// Seven tabs cannot be produced in the fixture (Replies/Likes are
-/// capability-gated); ProfileTests pins their symbols at unit level.
+/// The identity text tabs (2026-12-15): one scrolling row of words with
+/// one trailing View entry and, on the owner's own identity, Edit. The
+/// icon capsule, the layout segmented control and the chip row are gone,
+/// so no layout segment stands in the row and the words scroll in their
+/// own slot instead of shrinking to icons. Order, single selection and
+/// layout scoping are pinned at unit level in IdentityTextTabTests.
 @MainActor
 final class MotionShelfWidthUITests: XCTestCase {
-    func testShelfTabsStayIconOnlyAndReachableOnNarrowPhones() throws {
+    func testShelfTabsAreWordsWithOneViewEntry() throws {
         let app = try launchAndNormalizeToHome()
         // Fresh installs show a first-run celebration over Home;
         // dismiss it so the edge swipe lands on Home.
@@ -2746,58 +2755,36 @@ final class MotionShelfWidthUITests: XCTestCase {
             }
             return q.firstMatch
         }
-        func layoutToggle() -> XCUIElement { hittableButton("profile.posts.layout.Grid") }
-        let tabIDs = ["posts", "media", "reels", "modules", "saved"]
-        /// Every own-profile tab is hittable and its frame sits inside the
-        /// screen — with titles on this width the row scrolls and Saved ends
-        /// up cut off at the right edge; icon-only fits all five.
-        func assertAllTabsFitAndReachable(_ context: String) {
-            let screenWidth = app.frame.width
-            for id in tabIDs {
-                XCTAssertTrue(hittableButton("profile.tab.\(id)").waitForExistence(timeout: 10), "\(id) tab missing (\(context))")
-                // The shelf may still be scrolling into view (sheet entrance,
-                // or the control centring the selection) — wait for a hittable
-                // copy to settle instead of asserting on the first snapshot.
-                var tab = hittableButton("profile.tab.\(id)")
-                let deadline = Date().addingTimeInterval(10)
-                while !tab.isHittable && Date() < deadline {
-                    Thread.sleep(forTimeInterval: 0.5)
-                    tab = hittableButton("profile.tab.\(id)")
-                }
-                XCTAssertTrue(tab.isHittable, "\(id) tab not hittable (\(context)) — row still scrolling")
-                XCTAssertGreaterThanOrEqual(tab.frame.minX, 0, "\(id) tab starts off-screen (\(context))")
-                XCTAssertLessThanOrEqual(tab.frame.maxX, screenWidth + 1, "\(id) tab runs off-screen (\(context))")
-            }
-        }
-        // Posts: the layout toggle sits beside the tabs and eats ~100 pt.
-        // The sheet opens at the top of the profile, so the shelf sits below
-        // the fold until it is scrolled into view; tapping Posts (already
-        // selected) scrolls the row in without changing the selection.
         XCTAssertTrue(hittableButton("profile.tab.posts").waitForExistence(timeout: 10),
                       "Posts tab missing")
         hittableButton("profile.tab.posts").tap()
-        assertAllTabsFitAndReachable("Posts, toggle visible")
-        XCTAssertTrue(layoutToggle().waitForExistence(timeout: 5),
-                      "Layout toggle missing beside the tabs on Posts")
-        XCTAssertGreaterThanOrEqual(layoutToggle().frame.minX,
-                                    hittableButton("profile.tab.saved").frame.maxX - 1,
-                                    "Layout toggle is not beside (after) the tabs")
+        // Words, always: the tab carries its name, and no layout segment
+        // stands beside it until the View menu is opened.
+        XCTAssertFalse(hittableButton("profile.tab.posts").label.isEmpty,
+                       "Posts tab lost its name")
+        XCTAssertTrue(hittableButton("profile.tab.media").waitForExistence(timeout: 10),
+                      "Media tab missing from the text row")
+        XCTAssertFalse(app.buttons["profile.posts.layout.Grid"].firstMatch.exists,
+                       "The layout segmented control is back in the row")
+        XCTAssertTrue(hittableButton("profile.shelf.view").waitForExistence(timeout: 5),
+                      "View entry missing beside the words on Posts")
+        XCTAssertTrue(hittableButton("profile.tabs.edit").waitForExistence(timeout: 5),
+                      "The owner's Edit Tabs entry is missing")
         add(XCTAttachment(screenshot: app.screenshot()))
 
-        // Media: the toggle hides and the control widens, still under 388 pt.
+        // Media keeps its real View options (show, sort, grid size); the
+        // posts layout rows are Posts alone.
         hittableButton("profile.tab.media").tap()
-        XCTAssertFalse(layoutToggle().waitForExistence(timeout: 2),
-                       "Layout toggle still present off Posts")
-        assertAllTabsFitAndReachable("Media, toggle hidden")
-
-        // Back to Posts: the toggle returns beside the tabs.
-        hittableButton("profile.tab.posts").tap()
-        XCTAssertTrue(layoutToggle().waitForExistence(timeout: 5),
-                      "Layout toggle did not return on Posts")
-        assertAllTabsFitAndReachable("Posts again")
+        XCTAssertTrue(hittableButton("profile.shelf.view").waitForExistence(timeout: 5),
+                      "View entry missing on Media")
+        hittableButton("profile.shelf.view").tap()
+        XCTAssertTrue(app.buttons["profile.posts.grid-size.standard"].firstMatch.waitForExistence(timeout: 5),
+                      "Media grid size missing from the View menu")
+        XCTAssertFalse(app.buttons["profile.posts.layout.Grid"].firstMatch.exists,
+                       "Posts layout offered over Media")
+        app.buttons["profile.posts.grid-size.standard"].firstMatch.tap()
     }
 }
-
 
 
 @MainActor

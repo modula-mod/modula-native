@@ -265,6 +265,10 @@ enum AccountScopedDefaultsPurge {
         // handle and visited identity: the keys themselves name the
         // departing account and every identity it browsed.
         "identity.shelf-choice.v1.",
+        // Identity tab layouts, one slot per account handle, visited
+        // identity and tab: the keys name the departing account and
+        // every identity it rearranged.
+        "identity.tab-layout.v1.",
     ]
 
     // MARK: Widget App-Group suite (Lab30WidgetSnapshot.appGroup)
