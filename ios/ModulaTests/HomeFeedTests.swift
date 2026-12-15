@@ -614,6 +614,13 @@ private actor FakeHomeRepository: HomeRepository {
     func post(id: SocialPostID) async throws -> SocialPost { throw APIError.invalidResponse }
 }
 
+/// Set by a starved loop's first recount. The loop then runs
+/// synchronously on the main actor until it suspends, so a test that
+/// sees this set knows the loop has evaluated -- and, behind an
+/// in-flight page, registered its wait -- before releasing the page.
+@MainActor
+private final class StarvedEvaluation { var ran = false }
+
 @MainActor
 final class HomeStarvedPagingTests: XCTestCase {
     private func post(_ id: String) -> SocialPost {
@@ -648,6 +655,15 @@ final class HomeStarvedPagingTests: XCTestCase {
     /// The view's recount in miniature: only "match" rows are visible.
     private func visible(_ store: HomeStore) -> @MainActor () -> Int {
         { store.state(for: .forYou).items.filter { $0.id.hasPrefix("match") }.count }
+    }
+
+    private func starvedTask(_ store: HomeStore, _ evaluation: StarvedEvaluation) -> Task<Void, Never> {
+        Task {
+            await store.loadMoreIfStarved(.forYou, filterKey: "f") {
+                evaluation.ran = true
+                return store.state(for: .forYou).items.filter { $0.id.hasPrefix("match") }.count
+            }
+        }
     }
 
     func testStarvedFeedLooksFurtherUntilRowsAreVisible() async {
@@ -752,17 +768,97 @@ final class HomeStarvedPagingTests: XCTestCase {
         await repository.blockPages()
         let task = Task { await store.loadMoreIfStarved(.forYou, filterKey: "f", visibleCount: visible(store)) }
         while await repository.pageCalls == 0 { await Task.yield() }
-        // The 8-from-end row and a second starved call find
-        // `.loadingMore` already published and start nothing.
+        // The 8-from-end row finds `.loadingMore` already published
+        // and starts nothing; a second starved call waits for the
+        // same page instead of starting one of its own.
         let started = await store.loadMore(.forYou)
         XCTAssertFalse(started)
-        await store.loadMoreIfStarved(.forYou, filterKey: "f", visibleCount: visible(store))
+        let evaluation = StarvedEvaluation()
+        let second = starvedTask(store, evaluation)
+        while !evaluation.ran { await Task.yield() }
         var calls = await repository.pageCalls
         XCTAssertEqual(calls, 1)
         await repository.releasePages()
         await task.value
+        await second.value
         calls = await repository.pageCalls
         XCTAssertEqual(calls, 1)
+    }
+
+    /// Review 6342148391, the reverse owner: the row's page is in
+    /// flight first, the filter then starves the feed, and the page
+    /// lands still starved. The starved loop must recount on that
+    /// landing and fetch within its own 3-page budget, not leave the
+    /// feed stalled with the row trigger off and no manual action.
+    func testRowOwnedInFlightPageStillStarvedThenFetchesWithinBudget() async {
+        let repository = FakeHomeRepository(
+            first: page(ids("p", 0..<30), cursor: "c1"),
+            outcomes: [
+                // The row-owned page: advances, still no visible rows.
+                .page(page(ids("p", 30..<60), cursor: "c2")),
+                // The starved budget's three pages, none matching.
+                .page(page(ids("p", 60..<90), cursor: "c3")),
+                .page(page(ids("p", 90..<120), cursor: "c4")),
+                .page(page(ids("p", 120..<150), cursor: "c5")),
+                .page(page(ids("match", 0..<3), cursor: "c6"))
+            ]
+        )
+        let store = await store(repository)
+        await repository.blockPages()
+        let row = Task { await store.loadMore(.forYou) }
+        while await repository.pageCalls == 0 { await Task.yield() }
+        // The filter changes mid-flight: the starved loop evaluates
+        // behind the row's page and spends nothing yet.
+        let evaluation = StarvedEvaluation()
+        let starved = starvedTask(store, evaluation)
+        while !evaluation.ran { await Task.yield() }
+        var calls = await repository.pageCalls
+        XCTAssertEqual(calls, 1)
+        await repository.releasePages()
+        _ = await row.value
+        await starved.value
+        calls = await repository.pageCalls
+        XCTAssertEqual(calls, 1 + HomeStore.maxAutomaticStarvedPages,
+                       "the row page plus exactly the starved budget, no more")
+        XCTAssertTrue(store.starvedPagingExhausted(.forYou, filterKey: "f"))
+        XCTAssertEqual(store.state(for: .forYou).nextCursor, "c5")
+        // The manual action the exhausted budget reveals still works.
+        await store.loadMore(.forYou)
+        calls = await repository.pageCalls
+        XCTAssertEqual(calls, 2 + HomeStore.maxAutomaticStarvedPages)
+    }
+
+    /// The same ordering when the row-owned page fails and display
+    /// filtering leaves nothing visible: no automatic retry of the
+    /// failed page, the budget ends so the empty branch's manual
+    /// "Load more" shows, and that tap fetches one page.
+    func testRowOwnedInFlightFailureKeepsManualAction() async {
+        let repository = FakeHomeRepository(
+            first: page(ids("p", 0..<30), cursor: "c1"),
+            outcomes: [.failure, .page(page(ids("match", 0..<3), cursor: "c2"))]
+        )
+        let store = await store(repository)
+        await repository.blockPages()
+        let row = Task { await store.loadMore(.forYou) }
+        while await repository.pageCalls == 0 { await Task.yield() }
+        let evaluation = StarvedEvaluation()
+        let starved = starvedTask(store, evaluation)
+        while !evaluation.ran { await Task.yield() }
+        await repository.releasePages()
+        _ = await row.value
+        await starved.value
+        var calls = await repository.pageCalls
+        XCTAssertEqual(calls, 1, "a failed in-flight page is not retried automatically")
+        // Exactly the view's starvedLoadMore conditions for the empty
+        // display branch: loaded, a cursor, and an ended budget.
+        let state = store.state(for: .forYou)
+        XCTAssertEqual(state.loadState, .loaded)
+        XCTAssertEqual(state.nextCursor, "c1")
+        XCTAssertNotNil(state.loadMoreError)
+        XCTAssertTrue(store.starvedPagingExhausted(.forYou, filterKey: "f"))
+        await store.loadMore(.forYou)
+        calls = await repository.pageCalls
+        XCTAssertEqual(calls, 2, "the person's own Load more fetches one page")
     }
 
     func testRefreshMidFetchDropsTheStaleStarvedPage() async {

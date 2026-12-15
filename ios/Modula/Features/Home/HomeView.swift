@@ -77,6 +77,8 @@ struct HomeView: View {
     /// would cancel the very task fetching the next one. It changes
     /// when the feed, the filter state, first load, or a successful
     /// refresh changes -- each a moment the visible rows may starve.
+    /// A row or manual page already in flight needs no id change: the
+    /// store loop waits for that page and recounts when it ends.
     private var starvedPagingTaskID: String {
         let state = app.home.state(for: mode)
         let ready = state.loadState != .idle && state.loadState != .loading

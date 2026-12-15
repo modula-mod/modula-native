@@ -44,6 +44,19 @@ final class HomeStore {
     /// view, so a view rebuild cannot reset the bound into a retry loop.
     /// Observed: the honest "Load more" appears when a budget ends.
     private(set) var starvedPagingAttempts: [String: Int] = [:]
+    /// How a page someone else started ended, for a starved loop that
+    /// had to wait for it: only an advanced cursor (or the other task
+    /// being cancelled before it really ran) earns a fresh look.
+    private enum LoadMoreFinish { case advanced, failed, nonAdvancing, cancelled, stale }
+    /// The page currently in flight per mode, and the starved loops
+    /// waiting on that exact page. Keyed by a per-page id, not the
+    /// mode: a refresh can put the feed back to `.loaded` while a stale
+    /// page is still out, so a newer page can start before the stale
+    /// one lands -- and the stale finish must not wake the new page's
+    /// waiters with the wrong outcome.
+    @ObservationIgnored private var nextLoadMoreID = 0
+    @ObservationIgnored private var inFlightLoadMoreIDs: [HomeMode: Int] = [:]
+    @ObservationIgnored private var loadMoreWaiters: [Int: [CheckedContinuation<LoadMoreFinish, Never>]] = [:]
     private(set) var displayOptions: [String: HomeFeedDisplayOptions] = [:]
     private let displayOptionsKey = "modula.native.home.feed-display.v1"
 
@@ -286,11 +299,28 @@ final class HomeStore {
         state.loadState = .loadingMore
         state.loadMoreError = nil
         modes[mode] = state
+        // Registered in the same synchronous step that publishes
+        // `.loadingMore`, so a starved loop that sees the state always
+        // finds the page to wait for. The defer wakes its waiters on
+        // every exit, with the state already published.
+        nextLoadMoreID += 1
+        let loadMoreID = nextLoadMoreID
+        inFlightLoadMoreIDs[mode] = loadMoreID
+        var finish = LoadMoreFinish.failed
+        defer {
+            if inFlightLoadMoreIDs[mode] == loadMoreID { inFlightLoadMoreIDs[mode] = nil }
+            for waiter in loadMoreWaiters.removeValue(forKey: loadMoreID) ?? [] {
+                waiter.resume(returning: finish)
+            }
+        }
         let generation = generations[mode, default: 0]
         do {
             let page = try await repository.page(mode: mode, cursor: cursor)
             // A refresh started meanwhile owns the list now; drop this stale page.
-            guard generation == generations[mode, default: 0] else { return false }
+            guard generation == generations[mode, default: 0] else {
+                finish = .stale
+                return false
+            }
             state = self.state(for: mode)
             postActions.ingest(page.items)
             let existing = Set(state.items.map(\.id))
@@ -308,14 +338,19 @@ final class HomeStore {
             if let ranking = page.rankingVersion { state.rankingVersion = ranking }
             state.loadState = .loaded
             modes[mode] = state
+            finish = page.nextCursor != cursor ? .advanced : .nonAdvancing
             return page.nextCursor != cursor
         } catch {
-            guard generation == generations[mode, default: 0] else { return false }
+            guard generation == generations[mode, default: 0] else {
+                finish = .stale
+                return false
+            }
             state = self.state(for: mode)
             state.loadState = .loaded
             // A filter change cancels the starved task mid-page: that
             // is the person moving on, not a failure to report.
             if Task.isCancelled {
+                finish = .cancelled
                 modes[mode] = state
                 return false
             }
@@ -362,10 +397,39 @@ final class HomeStore {
     /// feed -- so the loop never assumes a page helped. Bounded by
     /// `maxAutomaticStarvedPages` attempts, failed and non-advancing
     /// ones included, and never refetched for an exhausted state.
+    ///
+    /// A page someone else already started -- the 8-from-end row, a
+    /// manual tap -- is waited for, not walked away from (review
+    /// 6342148391): returning on `.loadingMore` left the new filter
+    /// stalled when that page landed still starved, because nothing
+    /// in the view's task id changed on the landing, the row trigger
+    /// is off below the threshold, and the unspent budget hid the
+    /// manual action. Waiting here, rather than keying the view task
+    /// on the raw load state, also means this loop's own fetch can
+    /// never cancel itself. The waited-for page spends none of this
+    /// filter's budget; its failure or non-advancing cursor ends the
+    /// budget without an automatic retry, so the manual action shows.
     func loadMoreIfStarved(_ mode: HomeMode, filterKey: String, visibleCount: @MainActor () -> Int) async {
         let key = starvedKey(mode, filterKey: filterKey)
-        while visibleCount() < Self.starvedVisibleThreshold {
+        while !Task.isCancelled, visibleCount() < Self.starvedVisibleThreshold {
             let state = self.state(for: mode)
+            if state.loadState == .loadingMore {
+                guard let loadMoreID = inFlightLoadMoreIDs[mode] else { return }
+                // The continuation registers synchronously on the main
+                // actor, so the page cannot finish in between. A
+                // cancelled loop is dropped by the while check as soon
+                // as the page it waited for ends.
+                switch await withCheckedContinuation({ loadMoreWaiters[loadMoreID, default: []].append($0) }) {
+                case .advanced, .cancelled:
+                    continue
+                case .failed, .nonAdvancing:
+                    starvedPagingAttempts[key] = Self.maxAutomaticStarvedPages
+                    return
+                case .stale:
+                    // A refresh took the list; its new task owns paging.
+                    return
+                }
+            }
             guard state.loadState == .loaded, state.nextCursor != nil else { return }
             let spent = starvedPagingAttempts[key] ?? 0
             guard spent < Self.maxAutomaticStarvedPages else { return }
