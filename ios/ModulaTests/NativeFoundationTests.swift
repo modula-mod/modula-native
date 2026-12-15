@@ -343,7 +343,7 @@ final class ModuleAuthorizationTests: XCTestCase {
             environment: ModuleEnvironment(colorScheme: "dark", oled: true, reduceMotion: true, textScale: 1.2)
         ))
         let properties = runtime.initialProperties(for: session)
-        XCTAssertEqual(Set(properties.keys), ["surfaceToken", "moduleID", "bridgeVersion", "environment", "userID", "signedIn", "initialPath", "lifecycle", "eventSequence"])
+        XCTAssertEqual(Set(properties.keys), ["surfaceToken", "moduleID", "bridgeVersion", "environment", "userID", "signedIn", "initialPath", "placement", "lifecycle", "eventSequence"])
         XCTAssertTrue(properties["userID"] is NSNull, "userID requires the identity.userID capability")
         XCTAssertNil(properties["sessionID"], "the native session ID never reaches JavaScript")
         let wire = String(data: try JSONSerialization.data(withJSONObject: properties), encoding: .utf8)!.lowercased()
