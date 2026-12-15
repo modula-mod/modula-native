@@ -197,6 +197,7 @@ struct ReelCaptionBlock: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            provenancePill
             if showsCaption, let caption = reel.caption, !caption.isEmpty {
                 Button {
                     withAnimation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .spring(response: 0.32, dampingFraction: 0.86)) { expanded.toggle() }
@@ -278,6 +279,35 @@ struct ReelCaptionBlock: View {
     private func appOpenProfile() {
         app.navigation.push(.profile(reel.creator.routeID, .overview))
         HapticEngine.shared.play(.navigation)
+    }
+
+    /// Finds 427/428: permanent credit for a server-linked reel. Not
+    /// gated on the captions toggle — turning captions off must not
+    /// strip provenance — and absent entirely when the server sends
+    /// none, so a withdrawn source is never pointed at from here.
+    /// The route opens the original reel itself, where its identity
+    /// and context are; no creator name is guessed from an id, and
+    /// the clip window is stated, not promised as a seek.
+    @ViewBuilder private var provenancePill: some View {
+        if let provenance = reel.provenance {
+            Button {
+                app.navigation.push(.reels(.reel(provenance.sourceReelID)))
+                HapticEngine.shared.play(.navigation)
+            } label: {
+                Label(provenance.label, systemImage: provenance.kind.symbol)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
+                    .background(.black.opacity(0.38), in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(provenance.accessibilityLabel)
+            .accessibilityIdentifier("reels.provenance")
+        }
     }
 
     /// Glass sound pill, only for audio the server actually attributed.

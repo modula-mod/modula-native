@@ -141,6 +141,9 @@ struct Reel: Identifiable, Hashable, Sendable {
     /// The server's viewer-true `isFollowing`. Nil means it did not say.
     var creatorIsFollowing: Bool? = nil
     var videoStatus: ReelVideoStatus? = nil
+    /// Server-stated link to an original reel (finds 427/428). Nil when
+    /// the payload says nothing — including after the source is withdrawn.
+    var provenance: ReelProvenance? = nil
 
     /// The selected media alone decides. The canonical post keeps the
     /// payload's unresolved spelling and may hold a different video
@@ -193,7 +196,7 @@ struct Reel: Identifiable, Hashable, Sendable {
             caption: caption, audio: audio, posterColor: posterColor,
             engagement: engagement, createdAt: createdAt, canonicalPost: canonicalPost,
             creatorActorID: creatorActorID, creatorIsFollowing: creatorIsFollowing,
-            videoStatus: videoStatus
+            videoStatus: videoStatus, provenance: provenance
         )
     }
 
@@ -312,7 +315,8 @@ enum ReelPayloadDecoder {
                 engagement: post.engagement, createdAt: post.createdAt, canonicalPost: post,
                 creatorActorID: authorValue?["actorId"]?.string ?? authorValue?["actor_id"]?.string,
                 creatorIsFollowing: authorValue?["isFollowing"]?.bool ?? authorValue?["is_following"]?.bool,
-                videoStatus: video.status.map(ReelVideoStatus.init(parsing:))
+                videoStatus: video.status.map(ReelVideoStatus.init(parsing:)),
+                provenance: ReelProvenance.decode(from: value["remixOf"], ownReelID: post.id)
             )
         }
         let id = value["id"]?.string
@@ -350,7 +354,8 @@ enum ReelPayloadDecoder {
             createdAt: MessagingPayloadDecoder.decodeDate(value["createdAt"]?.string) ?? Date(),
             creatorActorID: authorValue?["actorId"]?.string ?? authorValue?["actor_id"]?.string,
             creatorIsFollowing: authorValue?["isFollowing"]?.bool ?? authorValue?["is_following"]?.bool,
-            videoStatus: (value["media"]?["status"]?.string ?? value["status"]?.string).map(ReelVideoStatus.init(parsing:))
+            videoStatus: (value["media"]?["status"]?.string ?? value["status"]?.string).map(ReelVideoStatus.init(parsing:)),
+            provenance: ReelProvenance.decode(from: value["remixOf"], ownReelID: id)
         )
     }
 }
