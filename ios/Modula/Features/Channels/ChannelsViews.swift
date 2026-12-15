@@ -2307,7 +2307,7 @@ struct ChannelComposerSheet: View {
                 ModulaSegmentedControl(
                     "Closes in",
                     selection: $pollDuration,
-                    options: [TimeInterval(60 * 60), 24 * 60 * 60, 3 * 24 * 60 * 60, 7 * 24 * 60 * 60],
+                    options: [3600, 86400, 259200, 604800] as [TimeInterval],
                     identifier: { "channels.composer.poll.duration.\(Int($0))" }
                 ) { Self.durationTitle($0) }
             }
