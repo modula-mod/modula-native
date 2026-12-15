@@ -380,6 +380,7 @@
 		C0D0B8EADC13C5A78A7341BC /* RNBridgeV1.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F3C2F4D432BA3B5852FDAEF /* RNBridgeV1.swift */; };
 		ADE36311B07A12D9E9D08226 /* RNContributionSurfaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FA1D5E804E36C96ABC3B4EA /* RNContributionSurfaceView.swift */; };
 		4E9005F6DFBF6751CA25FB62 /* RNContributionHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90DFA8FF65510D779518C6B3 /* RNContributionHost.swift */; };
+		B7C41D2E9A3F4051826D5E01 /* RNLocalImportHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C41D2E9A3F4051826D5E02 /* RNLocalImportHarness.swift */; };
 		M90100000000000000000001 /* ProductUIDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = M80100000000000000000001 /* ProductUIDocument.swift */; };
 		M90100000000000000000002 /* ModuleArtifactStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = M80100000000000000000002 /* ModuleArtifactStore.swift */; };
 		BA0200000000000000000001 /* WebGamePackage.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0100000000000000000001 /* WebGamePackage.swift */; };
@@ -1452,6 +1453,7 @@
 		4F3C2F4D432BA3B5852FDAEF /* RNBridgeV1.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RNBridgeV1.swift; path = ModuleRuntime/Bridge/RNBridgeV1.swift; sourceTree = "<group>"; };
 		6FA1D5E804E36C96ABC3B4EA /* RNContributionSurfaceView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RNContributionSurfaceView.swift; path = ModuleRuntime/RNContributionSurfaceView.swift; sourceTree = "<group>"; };
 		90DFA8FF65510D779518C6B3 /* RNContributionHost.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RNContributionHost.swift; path = ModuleRuntime/RNContributionHost.swift; sourceTree = "<group>"; };
+		B7C41D2E9A3F4051826D5E02 /* RNLocalImportHarness.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = RNLocalImportHarness.swift; path = ModuleRuntime/RNLocalImportHarness.swift; sourceTree = "<group>"; };
 		M80100000000000000000001 /* ProductUIDocument.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProductUIDocument.swift; path = ModuleRuntime/ProductUIDocument.swift; sourceTree = "<group>"; };
 		M80100000000000000000002 /* ModuleArtifactStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModuleArtifactStore.swift; path = ModuleRuntime/ModuleArtifactStore.swift; sourceTree = "<group>"; };
 		BA0100000000000000000001 /* WebGamePackage.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = WebGamePackage.swift; path = ModuleRuntime/WebGamePackage.swift; sourceTree = "<group>"; };
@@ -2876,6 +2878,7 @@
 				4F3C2F4D432BA3B5852FDAEF /* RNBridgeV1.swift */,
 				6FA1D5E804E36C96ABC3B4EA /* RNContributionSurfaceView.swift */,
 				90DFA8FF65510D779518C6B3 /* RNContributionHost.swift */,
+				B7C41D2E9A3F4051826D5E02 /* RNLocalImportHarness.swift */,
 				M80100000000000000000001 /* ProductUIDocument.swift */,
 				M80100000000000000000002 /* ModuleArtifactStore.swift */,
 				BA0100000000000000000001 /* WebGamePackage.swift */,
@@ -4142,6 +4145,7 @@
 				C0D0B8EADC13C5A78A7341BC /* RNBridgeV1.swift in Sources */,
 				ADE36311B07A12D9E9D08226 /* RNContributionSurfaceView.swift in Sources */,
 				4E9005F6DFBF6751CA25FB62 /* RNContributionHost.swift in Sources */,
+				B7C41D2E9A3F4051826D5E01 /* RNLocalImportHarness.swift in Sources */,
 				M90100000000000000000001 /* ProductUIDocument.swift in Sources */,
 				M90100000000000000000002 /* ModuleArtifactStore.swift in Sources */,
 				BA0200000000000000000001 /* WebGamePackage.swift in Sources */,

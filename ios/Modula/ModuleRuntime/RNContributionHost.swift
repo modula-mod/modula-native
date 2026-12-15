@@ -277,6 +277,22 @@ enum RNContributionPreparer {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// The prelude-prepared bundle is code, so it leaves with the module
+    /// and with the identity, exactly like the cached release and the
+    /// settings. It is a cache: clearing it costs one re-prepare, never
+    /// data. The root is not account-scoped (paths are digests alone), so
+    /// an account purge clears the whole root rather than guessing which
+    /// digests were that account's.
+    static func removePrepared(moduleID: String, cacheRoot: URL? = nil) {
+        let root = cacheRoot ?? defaultCacheRoot()
+        try? FileManager.default.removeItem(
+            at: root.appendingPathComponent(digest(Data(moduleID.utf8)), isDirectory: true))
+    }
+
+    static func clearPrepared(cacheRoot: URL? = nil) {
+        try? FileManager.default.removeItem(at: cacheRoot ?? defaultCacheRoot())
+    }
+
     private static func defaultCacheRoot() -> URL {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory

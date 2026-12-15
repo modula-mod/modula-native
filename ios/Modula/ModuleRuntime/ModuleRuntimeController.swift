@@ -134,18 +134,49 @@ final class ModuleRuntimeController {
         #else
         let isFinancePreview = false
         #endif
+        #if DEBUG
+        // The Debug local import harness (RNLocalImportHarness): a
+        // `local:` RN release in this account's verified cache has no
+        // catalogue installation and never will, so the installation
+        // gate cannot be the thing that decides it. Everything else
+        // still decides: compatibility, the permission policy, the
+        // circuit breaker, revocation, and inside the preparer the
+        // policy gate, media type, manifest binding, digest, size,
+        // plain-JS and production-bundle rules. No descriptor is read
+        // for it -- a local import has no registry provenance, and a
+        // descriptor sitting in the cache must not invent one. Release
+        // builds have no such lane, and RNContributionPolicy refuses a
+        // `local:` release there regardless.
+        // Never a bundled id, even if the cache was written by hand.
+        let isLocalRNImport = bundled == nil && (cached.map {
+            $0.frontendMediaType == RNContributionPackage.mediaType
+                && $0.releaseId.hasPrefix("local:")
+        } ?? false)
+        #else
+        let isLocalRNImport = false
+        #endif
         let gate = installationGate?(moduleID)
         let descriptor: ModuleInstallDescriptor? = {
-            if isFinancePreview { return nil }
+            if isFinancePreview || isLocalRNImport { return nil }
             if case .runnable(let d)? = gate { return d }
             return cached?.descriptor
         }()
         let policy = ModulePolicy.grant(manifest: manifest, descriptor: descriptor,
                                         supported: Self.supportedCapabilities,
                                         bundledPreview: isFinancePreview)
+        // A separate RN bundle gets the RN bridge vocabulary and the
+        // identity id, nothing else: declarative capabilities, the
+        // media picker, biometrics, secure storage and background work
+        // are other runtimes' grants, and a manifest declaring one must
+        // not carry it into a JS realm because the union in `supported`
+        // happens to contain it.
+        let granted = cached?.frontendMediaType == RNContributionPackage.mediaType
+            ? policy.granted.intersection(
+                ModuleCapabilityBroker.rnBridgeActions.union([ModulePolicy.identityUserID]))
+            : policy.granted
         let session = ModuleSession(manifest: manifest, environment: environment, accountID: accountID,
-                                    initialLocalPath: initialLocalPath, granted: policy.granted, now: now())
-        session.deniedCapabilities = policy.denied
+                                    initialLocalPath: initialLocalPath, granted: granted, now: now())
+        session.deniedCapabilities = Set(manifest.permissions).subtracting(granted).sorted()
         session.cachedRelease = cached
         session.placement = placement
         session.revocationKey = "\(moduleID)@\(cached?.releaseId ?? "bundled")"
@@ -165,10 +196,10 @@ final class ModuleRuntimeController {
         case .moduleOutdated:
             return blocked(session, .updateRequired, "This version of \(manifest.name) is too old for this app. Update it in Product Hub.")
         }
-        if gate == .notInstalled, !isFinancePreview {
+        if gate == .notInstalled, !isFinancePreview, !isLocalRNImport {
             return blocked(session, .notInstalled, "\(manifest.name) isn’t installed on your account. Install it from Product Hub to open it.")
         }
-        if gate == .untrustedRelease {
+        if gate == .untrustedRelease, !isLocalRNImport {
             return blocked(session, .integrityFailed, "\(manifest.name) has no trusted installation plan for this release, so it wasn’t opened.")
         }
         if let descriptor, ModuleReleaseVerifier.verify(moduleID: moduleID, bundledManifest: manifestJSON[moduleID], descriptor: descriptor) != nil {

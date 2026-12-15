@@ -315,11 +315,32 @@ What is now real code in `modula-native`:
   surface mounts a downloadable tab or panel yet, because no registry
   product or descriptor field names one.
 
-No reachable RN ingestion exists yet: nothing in the app downloads,
-imports or lists an RN bundle today, so the host core is exercised only
-by tests and, next, a local production-bundle device proof. The
-`local:` prefix is a cache label, not provenance -- acceptable only
-because the lane is Debug-only and the cache is app-private.
+No downloadable RN ingestion exists: nothing in the app downloads or
+lists an RN bundle, the registry stores no RN release, and no bundle is
+device-proven. The one reachable lane is the Debug-only local import
+harness (`RNLocalImportHarness`, reached from Debug runtime
+diagnostics, absent from release binaries): a developer picks a
+production Metro iOS bundle and an exact-key `modula.rn-local-import`
+descriptor naming its SHA-256, platform `ios`, bridge `0.1.0`, a closed
+subset of the RN bridge permissions (no Finance-scoped action, no
+declarative capability) and its collections. The bundle is bounded,
+digest-exact, plain-JS and production-only through the shared
+validator, at most 8 local modules per account, never a bundled id and
+never over a non-local cached release; it enters the per-account
+verified cache as `local:rn:<sha256>` through the ordinary
+stage/activate gates and opens through the ordinary `prepare`, so
+policy, prelude, realm, quotas, breaker and revocation are unchanged.
+Only the catalogue installation gate is skipped, in Debug, for a
+`local:` RN release, and no descriptor is read for one. Records are the
+real account-checked bridge to the real server, which may refuse a
+module it has never heard of -- there is no local fake database;
+`settings.own` is host-local and namespaced. Uninstall removes the
+cached releases, settings and prepared bundle; an identity switch
+purges every account's module cache, settings and prepared bundles.
+The `local:` prefix is a cache label, not provenance -- acceptable only
+because the lane is Debug-only and the cache is app-private. This is
+the instrument for a device proof, not the proof: nothing has mounted
+on a phone yet.
 `records.query` cursors are digits-only and that format is unproven
 against the server; the shared bridge vectors are schema-checked in
 TypeScript, not executed against a TypeScript validator, because none

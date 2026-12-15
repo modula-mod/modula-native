@@ -439,3 +439,237 @@ final class RNContributionHostTests: XCTestCase {
         XCTAssertFalse(ModulePolicy.registryAllows("function.invoke", granted: ["storage:records"]))
     }
 }
+
+#if DEBUG
+/// The Debug-only local import harness: exact descriptor, digest-exact
+/// production bundle, closed permissions, per-account cache, the ordinary
+/// runtime gates at open, and clean uninstall / identity purge. Nothing
+/// here mounts JS -- that is device proof, still owed.
+@MainActor
+final class RNLocalImportHarnessTests: XCTestCase {
+    private func temporaryRoot() -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("rn-local-import-\(UUID().uuidString)", isDirectory: true)
+    }
+    private func activation() -> ModuleActivationController {
+        ModuleActivationController(store: ModuleArtifactStore(root: temporaryRoot()))
+    }
+    private var bundle: Data {
+        Data("var __BUNDLE_START_TIME__=globalThis.nativePerformanceNow?nativePerformanceNow():Date.now(),__DEV__=false,process=globalThis.process||{};AppRegistry.registerComponent('ModulaContributionRoot', () => Root);".utf8)
+    }
+    private func descriptor(
+        id: String = "digital.modula.string-book", sha256: String? = nil,
+        permissions: [String] = ["diagnostics.ready", "settings.own", "backend.records.list"],
+        collections: [String] = ["racket", "string-job"],
+        mutate: (inout [String: JSONValue]) -> Void = { _ in }
+    ) throws -> Data {
+        var fields: [String: JSONValue] = [
+            "contract": .string("modula.rn-local-import"),
+            "contractVersion": .string("1"),
+            "id": .string(id),
+            "name": .string("String Book"),
+            "version": .string("0.1.0"),
+            "platform": .string("ios"),
+            "bundleSha256": .string(sha256 ?? RNContributionPreparer.digest(bundle)),
+            "bridgeVersion": .string("0.1.0"),
+            "permissions": .array(permissions.map(JSONValue.string)),
+            "collections": .array(collections.map(JSONValue.string)),
+        ]
+        mutate(&fields)
+        return try JSONEncoder().encode(JSONValue.object(fields))
+    }
+    @discardableResult
+    private func importBundle(
+        _ controller: ModuleActivationController, accountID: String = "one",
+        descriptorData: Data? = nil, bundleData: Data? = nil,
+        bundledIDs: Set<String> = ["digital.modula.vault-notes"]
+    ) throws -> ModuleCachedRelease {
+        try RNLocalImportHarness.importBundle(
+            descriptorData: try descriptorData ?? descriptor(),
+            bundleData: bundleData ?? bundle, accountID: accountID,
+            bundledIDs: bundledIDs, activation: controller)
+    }
+
+    func testImportEntersTheVerifiedCacheDigestExact() throws {
+        let controller = activation()
+        let release = try importBundle(controller)
+        XCTAssertEqual(release.releaseId, "local:rn:\(RNContributionPreparer.digest(bundle))")
+        XCTAssertEqual(release.frontendMediaType, RNContributionPackage.mediaType)
+        XCTAssertEqual(release.hostManifest.runtime, "react-native")
+        XCTAssertEqual(release.hostManifest.collections, ["racket", "string-job"])
+        XCTAssertNil(release.descriptor, "a local import has no registry provenance")
+        XCTAssertEqual(try controller.store.frontendData(for: release), bundle)
+        XCTAssertEqual(RNLocalImportHarness.imports(accountID: "one", store: controller.store).map(\.moduleId),
+                       ["digital.modula.string-book"])
+        XCTAssertTrue(RNLocalImportHarness.imports(accountID: "two", store: controller.store).isEmpty,
+                      "another identity sees nothing of it")
+    }
+
+    func testHostileDescriptorsAndBundlesAreRefused() throws {
+        let controller = activation()
+        func refused(_ descriptorData: Data, _ bundleData: Data? = nil,
+                     bundledIDs: Set<String> = ["digital.modula.vault-notes"]) {
+            XCTAssertThrowsError(try importBundle(controller, descriptorData: descriptorData,
+                                                  bundleData: bundleData, bundledIDs: bundledIDs))
+        }
+        // Digest, development bundle, Hermes bytecode.
+        refused(try descriptor(sha256: String(repeating: "0", count: 64)))
+        let development = Data("var __BUNDLE_START_TIME__=globalThis.nativePerformanceNow?nativePerformanceNow():Date.now(),__DEV__=true,process={};".utf8)
+        refused(try descriptor(sha256: RNContributionPreparer.digest(development)), development)
+        let bytecode = Data([0xC6, 0x1F, 0xBC, 0x03, 0xC1, 0x03, 0x19, 0x1F, 0x01])
+        refused(try descriptor(sha256: RNContributionPreparer.digest(bytecode)), bytecode)
+        // Exact keys, platform, bridge, id shape, version.
+        refused(try descriptor { $0["extra"] = .string("x") })
+        refused(try descriptor { $0["platform"] = .string("android") })
+        refused(try descriptor { $0["bridgeVersion"] = .string("0.2.0") })
+        refused(try descriptor(id: "../escape"))
+        refused(try descriptor(id: "Digital.Modula.Book"))
+        refused(try descriptor { $0["version"] = .string("1.0") })
+        refused(try descriptor { $0["name"] = .string(String(repeating: "x", count: 81)) })
+        refused(try descriptor(collections: ["../records"]))
+        // Closed permissions: Finance, declarative, device services, invented.
+        for permission in ["finance.overview", "haptics.confirmation", "ui.richText@1",
+                           "mediaPicker", "biometrics", "secureStorage", "backgroundTask",
+                           "network.fetch"] {
+            XCTAssertThrowsError(
+                try importBundle(controller, descriptorData: try descriptor(permissions: [permission]))
+            ) { XCTAssertEqual($0 as? RNLocalImportError, .permissionNotAllowed(permission)) }
+        }
+        // A bundled id and Finance itself can never be shadowed.
+        XCTAssertThrowsError(try importBundle(
+            controller, descriptorData: try descriptor(id: "digital.modula.vault-notes"))) {
+            XCTAssertEqual($0 as? RNLocalImportError, .bundledModuleID("digital.modula.vault-notes"))
+        }
+        XCTAssertThrowsError(try importBundle(
+            controller, descriptorData: try descriptor(id: FinanceBridge.moduleID)))
+        XCTAssertThrowsError(try RNLocalImportDescriptor.parse(
+            Data(repeating: 0x20, count: RNLocalImportHarness.maximumDescriptorBytes + 1))) {
+            XCTAssertEqual($0 as? RNLocalImportError, .descriptorTooLarge)
+        }
+        XCTAssertTrue(RNLocalImportHarness.imports(accountID: "one", store: controller.store).isEmpty,
+                      "a refusal writes nothing")
+    }
+
+    func testImportNeverOverwritesARegistryReleaseAndIsBounded() throws {
+        let controller = activation()
+        let manifest = ModuleManifest(
+            id: "digital.modula.string-book", name: "String Book", version: "0.1.0",
+            runtime: "react-native", entry: "index", permissions: [],
+            minHostVersion: "0.1.0", minBridgeVersion: "0.1.0", collections: [])
+        _ = try controller.installLocalPackage(
+            accountID: "one", moduleId: manifest.id, version: "0.1.0",
+            releaseId: "registry-release-1", frontend: bundle, hostManifest: manifest,
+            mediaType: RNContributionPackage.mediaType)
+        XCTAssertThrowsError(try importBundle(controller)) {
+            XCTAssertEqual($0 as? RNLocalImportError,
+                           .existingReleaseNotLocal("digital.modula.string-book"))
+        }
+        XCTAssertThrowsError(try RNLocalImportHarness.remove(
+            moduleID: manifest.id, accountID: "one", activation: controller),
+            "the harness never uninstalls a registry release")
+
+        let bounded = activation()
+        for index in 0..<RNLocalImportHarness.maximumImports {
+            try importBundle(bounded, descriptorData: try descriptor(id: "digital.example.book-\(index)"))
+        }
+        XCTAssertThrowsError(try importBundle(
+            bounded, descriptorData: try descriptor(id: "digital.example.one-more"))) {
+            XCTAssertEqual($0 as? RNLocalImportError, .tooManyImports)
+        }
+        // Re-importing one already here is a replacement, not a ninth module.
+        try importBundle(bounded, descriptorData: try descriptor(id: "digital.example.book-0"))
+    }
+
+    func testLocalImportOpensThroughTheOrdinaryGatesWithoutACatalogueInstallation() throws {
+        let controller = activation()
+        try importBundle(controller, descriptorData: try descriptor(
+            permissions: ["diagnostics.ready", "settings.own", "identity.userID"]))
+        let runtime = ModuleRuntimeController(manifests: [])
+        runtime.activation = controller
+        runtime.setAccount("one")
+        runtime.installationGate = { _ in .notInstalled }
+        let environment = ModuleEnvironment(colorScheme: "light", oled: false,
+                                            reduceMotion: false, textScale: 1)
+        let session = try XCTUnwrap(runtime.prepare(
+            moduleID: "digital.modula.string-book", environment: environment, placement: .panel))
+        XCTAssertEqual(session.runtimeKind, .downloadedReactNative)
+        XCTAssertEqual(session.placement, .panel)
+        XCTAssertEqual(session.rnPackage?.distribution, .localDevelopment)
+        XCTAssertEqual(session.grantedCapabilities,
+                       ["diagnostics.ready", "settings.own", "identity.userID"])
+        XCTAssertTrue(session.canMountReactNative)
+        let prepared = try XCTUnwrap(session.rnPackage?.preparedBundleURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: prepared.path))
+        XCTAssertFalse(prepared.lastPathComponent == "main.jsbundle",
+                       "a separate bundle, never compiled into the app bundle")
+
+        // Settings, then uninstall: releases, settings and prepared code go.
+        RNContributionSettingsStore.write(["sort": .string("title")], accountID: "one",
+                                          moduleID: "digital.modula.string-book")
+        runtime.unmount(session)
+        try RNLocalImportHarness.remove(moduleID: "digital.modula.string-book",
+                                        accountID: "one", activation: controller)
+        XCTAssertTrue(RNLocalImportHarness.imports(accountID: "one", store: controller.store).isEmpty)
+        XCTAssertTrue(RNContributionSettingsStore.read(
+            accountID: "one", moduleID: "digital.modula.string-book").isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: prepared.path))
+        XCTAssertNil(runtime.prepare(moduleID: "digital.modula.string-book",
+                                     environment: environment),
+                     "nothing of it can be prepared after uninstall")
+    }
+
+    func testIdentityPurgeLeavesNoLocalImportBehind() throws {
+        let controller = activation()
+        try importBundle(controller)
+        let runtime = ModuleRuntimeController(manifests: [])
+        runtime.activation = controller
+        runtime.setAccount("one")
+        runtime.installationGate = { _ in .notInstalled }
+        let session = try XCTUnwrap(runtime.prepare(
+            moduleID: "digital.modula.string-book",
+            environment: ModuleEnvironment(colorScheme: "light", oled: false,
+                                           reduceMotion: false, textScale: 1)))
+        let prepared = try XCTUnwrap(session.rnPackage?.preparedBundleURL)
+        RNContributionSettingsStore.write(["sort": .string("title")], accountID: "one",
+                                          moduleID: "digital.modula.string-book")
+        // The account-change route: sessions revoked, then every account's
+        // module files purged.
+        runtime.setAccount("two")
+        XCTAssertFalse(session.isValid)
+        try controller.store.purgeAllAccounts()
+        XCTAssertTrue(RNLocalImportHarness.imports(accountID: "one", store: controller.store).isEmpty)
+        XCTAssertTrue(RNLocalImportHarness.imports(accountID: "two", store: controller.store).isEmpty)
+        XCTAssertTrue(RNContributionSettingsStore.read(
+            accountID: "one", moduleID: "digital.modula.string-book").isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: prepared.path),
+                       "prepared code does not survive into the next identity")
+    }
+
+    func testDownloadedRNGrantsNeverCarryAnotherRuntimesCapabilities() throws {
+        // A cached RN manifest written by hand, not through the harness:
+        // the runtime still narrows the grant to the bridge vocabulary.
+        let controller = activation()
+        let manifest = ModuleManifest(
+            id: "digital.example.greedy", name: "Greedy", version: "0.1.0",
+            runtime: "react-native", entry: "index",
+            permissions: ["settings.own", "mediaPicker", "biometrics", "ui.richText@1",
+                          "secureStorage", "finance.overview"],
+            minHostVersion: "0.1.0", minBridgeVersion: "0.1.0", collections: [])
+        _ = try controller.installLocalPackage(
+            accountID: "one", moduleId: manifest.id, version: "0.1.0",
+            releaseId: "local:rn:greedy", frontend: bundle, hostManifest: manifest,
+            mediaType: RNContributionPackage.mediaType)
+        let runtime = ModuleRuntimeController(manifests: [])
+        runtime.activation = controller
+        runtime.setAccount("one")
+        runtime.installationGate = { _ in .notInstalled }
+        let session = try XCTUnwrap(runtime.prepare(
+            moduleID: manifest.id,
+            environment: ModuleEnvironment(colorScheme: "light", oled: false,
+                                           reduceMotion: false, textScale: 1)))
+        XCTAssertEqual(session.grantedCapabilities, ["settings.own"])
+        XCTAssertTrue(Set(["mediaPicker", "biometrics", "secureStorage", "finance.overview"])
+            .isSubset(of: Set(session.deniedCapabilities)))
+    }
+}
+#endif
