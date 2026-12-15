@@ -431,17 +431,17 @@ struct PostBody: View {
     /// revealed spoiler close (see `PostCardSwipeState`).
     @Environment(\.modulaPostCardSwipeState) private var swipeState
     private var expanded: Bool {
-        get { swipeState?.bodyExpanded ?? localExpanded }
+        get { swipeState?.bodyExpanded(for: post.id) ?? localExpanded }
         nonmutating set {
-            if let swipeState { swipeState.bodyExpanded = newValue }
+            if let swipeState { swipeState.bodyExpandedByPost[post.id] = newValue }
             else { localExpanded = newValue }
         }
     }
     private var spoilerRevealed: Binding<Bool> {
         Binding(
-            get: { swipeState?.spoilerRevealed ?? localSpoilerRevealed },
+            get: { swipeState?.spoilerRevealed(for: post.id) ?? localSpoilerRevealed },
             set: {
-                if let swipeState { swipeState.spoilerRevealed = $0 }
+                if let swipeState { swipeState.spoilerRevealedByPost[post.id] = $0 }
                 else { localSpoilerRevealed = $0 }
             })
     }

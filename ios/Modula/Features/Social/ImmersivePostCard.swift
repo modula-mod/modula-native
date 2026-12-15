@@ -374,9 +374,9 @@ struct ImmersivePostCard: View {
     /// block by remounting the card (see `PostCardSwipeState`).
     @Environment(\.modulaPostCardSwipeState) private var swipeState
     private var showsTranslation: Bool {
-        get { swipeState?.showsTranslation ?? localShowsTranslation }
+        get { swipeState?.showsTranslation(for: post.id) ?? localShowsTranslation }
         nonmutating set {
-            if let swipeState { swipeState.showsTranslation = newValue }
+            if let swipeState { swipeState.showsTranslationByPost[post.id] = newValue }
             else { localShowsTranslation = newValue }
         }
     }

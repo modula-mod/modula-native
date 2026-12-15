@@ -49,10 +49,12 @@ extension EnvironmentValues {
 /// stays revealed, a community-note rating (optimistic copy and
 /// in-flight flag together) survives, and a photo retry is not
 /// forgotten. It is `@Observable` and read directly by the views
-/// that draw it, so a change invalidates those views themselves --
-/// a `Binding` into the modifier's state would re-run the modifier
-/// and then be skipped by Home's equatable feed row, whose key
-/// rightly knows nothing about a reader expanding a post.
+/// that draw it, rather than handed down as a `Binding` into the
+/// modifier's state: a change there would re-run the modifier and
+/// then meet Home's equatable feed row, whose key rightly knows
+/// nothing about a reader expanding a post. Whether an observable
+/// read under that row invalidates exactly as expected is a device
+/// check, not something this comment can prove.
 ///
 /// What is deliberately not here, because it cannot be standing
 /// when a horizontal finger wins or is gone within the spring:
@@ -83,14 +85,22 @@ final class PostCardSwipeState {
         var failure: PostTranslationPolicy.Failure?
         var showsOriginal = false
         var checking = false
+        /// A request has been made for this key. The menu block
+        /// auto-starts, and a remount must never be what asks Apple
+        /// again -- mid-translation, after a failure, or at all.
+        /// Only the button asks again.
+        var requested = false
     }
 
-    /// The menu's explicit translation block is on screen.
-    var showsTranslation = false
-    /// `PostBody` Show more.
-    var bodyExpanded = false
-    /// The spoiler peel card, revealed.
-    var spoilerRevealed = false
+    /// Keyed by post, every one: most rows are identified by the
+    /// post, but a pinned or searched card can be handed a
+    /// different post in the same structural place, and one post's
+    /// expanded text or revealed spoiler must never arrive on
+    /// another. The translation is keyed by its words, the note by
+    /// its id and a retry by its attachment, for the same reason.
+    var showsTranslationByPost: [String: Bool] = [:]
+    var bodyExpandedByPost: [String: Bool] = [:]
+    var spoilerRevealedByPost: [String: Bool] = [:]
     var translation: Translation?
     /// The card's copy of the shown note, optimistic rating included.
     var communityNote: CommunityNote?
@@ -108,6 +118,10 @@ final class PostCardSwipeState {
     func photoRetryID(for attachmentID: String) -> Int {
         photoRetryIDs[attachmentID] ?? 0
     }
+
+    func showsTranslation(for postID: String) -> Bool { showsTranslationByPost[postID] ?? false }
+    func bodyExpanded(for postID: String) -> Bool { bodyExpandedByPost[postID] ?? false }
+    func spoilerRevealed(for postID: String) -> Bool { spoilerRevealedByPost[postID] ?? false }
 }
 
 private struct PostCardSwipeStateKey: EnvironmentKey {

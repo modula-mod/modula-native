@@ -112,10 +112,11 @@ private struct PostTranslationContent: View {
                 }
             }
             .onAppear {
-                // A failure is an answer, not an invitation to ask
-                // Apple again because a swipe remounted this view.
-                guard autoStart, configuration == nil, record.translated == nil,
-                      record.failure == nil else { return }
+                // Once, ever, for this text and target. A remount is
+                // not a request: a swipe mid-translation, or after a
+                // failure, must not ask Apple again -- only the
+                // button below does that.
+                guard autoStart, configuration == nil, !record.requested else { return }
                 Task { await start(decision) }
             }
             .translationTask(configuration) { session in
@@ -148,7 +149,7 @@ private struct PostTranslationContent: View {
     /// confident source there is nothing to check: the session identifies it.
     private func start(_ decision: PostTranslationPolicy.Decision) async {
         guard !record.checking else { return }
-        update { $0.checking = true; $0.failure = nil }
+        update { $0.checking = true; $0.failure = nil; $0.requested = true }
         defer { update { $0.checking = false } }
         if let source = decision.source {
             switch await PostTranslationPolicy.availability(from: source, to: decision.effectiveTarget) {

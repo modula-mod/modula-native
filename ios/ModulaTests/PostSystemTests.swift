@@ -1499,16 +1499,16 @@ final class PostGestureArbitrationTests: XCTestCase {
     @MainActor
     func testHoistedCardStateKeepsEveryDurableChoice() {
         let state = PostCardSwipeState()
-        XCTAssertFalse(state.bodyExpanded)
-        XCTAssertFalse(state.showsTranslation)
-        XCTAssertFalse(state.spoilerRevealed)
+        XCTAssertFalse(state.bodyExpanded(for: "post-1"))
+        XCTAssertFalse(state.showsTranslation(for: "post-1"))
+        XCTAssertFalse(state.spoilerRevealed(for: "post-1"))
         XCTAssertNil(state.communityNote)
         XCTAssertFalse(state.communityNoteRatingInFlight)
         XCTAssertEqual(state.photoRetryID(for: "photo-1"), 0)
 
-        state.bodyExpanded = true
-        state.showsTranslation = true
-        state.spoilerRevealed = true
+        state.bodyExpandedByPost["post-1"] = true
+        state.showsTranslationByPost["post-1"] = true
+        state.spoilerRevealedByPost["post-1"] = true
         state.translation = PostCardSwipeState.Translation(
             key: PostTranslationPolicy.stateKey(text: "Bonjour le monde", target: "system"),
             translated: "Hello world", sourceName: "French")
@@ -1519,9 +1519,14 @@ final class PostGestureArbitrationTests: XCTestCase {
         state.photoRetryIDs["photo-1"] = 2
 
         // The same box both arms of the conditional are handed.
-        XCTAssertTrue(state.bodyExpanded, "an expanded post keeps its height")
-        XCTAssertTrue(state.showsTranslation)
-        XCTAssertTrue(state.spoilerRevealed)
+        XCTAssertTrue(state.bodyExpanded(for: "post-1"), "an expanded post keeps its height")
+        XCTAssertTrue(state.showsTranslation(for: "post-1"))
+        XCTAssertTrue(state.spoilerRevealed(for: "post-1"))
+        // A different post handed the same row -- a pinned or
+        // searched card can be -- inherits none of it.
+        XCTAssertFalse(state.bodyExpanded(for: "post-2"))
+        XCTAssertFalse(state.showsTranslation(for: "post-2"))
+        XCTAssertFalse(state.spoilerRevealed(for: "post-2"))
         XCTAssertEqual(state.communityNote?.viewerRating, .helpful)
         XCTAssertTrue(state.communityNoteRatingInFlight,
                       "a rating still out is not tappable again after a remount")
@@ -1544,8 +1549,13 @@ final class PostGestureArbitrationTests: XCTestCase {
         // A failure is durable too, so a remount cannot quietly ask
         // Apple for the declined download again.
         state.translation = PostCardSwipeState.Translation(
-            key: key, failure: .downloadDidNotFinish)
+            key: key, failure: .downloadDidNotFinish, requested: true)
         XCTAssertEqual(state.translation(for: key).failure, .downloadDidNotFinish)
+        XCTAssertTrue(state.translation(for: key).requested,
+                      "auto-start is spent: a remount never asks Apple again")
+        XCTAssertFalse(state.translation(
+            for: PostTranslationPolicy.stateKey(text: "Bonsoir le monde", target: "system")).requested,
+            "different words have made no request")
     }
 
     func testClosedPanelShieldNeverOutlivesThePanel() {
