@@ -14,6 +14,11 @@ struct SavedView: View {
     /// Round 51: only saved posts with photos or videos.
     @AppStorage("saved.mediaOnly") private var mediaOnly = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Liquid header progress, read only by the header: a scroll frame
+    /// never re-renders this list or recomputes its filtered posts.
+    @State private var liquidHeader = LiquidCollapsingHeaderState()
+    @ScaledMetric(relativeTo: .headline) private var liquidTitleHeight: CGFloat = 46
+    @ScaledMetric(relativeTo: .subheadline) private var liquidSummaryHeight: CGFloat = 64
     private var folders: SavedFolderStore { SavedFolderStore.shared }
     /// Reduce Motion: every Saved animation goes through these.
     private var snappy: Animation? { reduceMotion ? nil : .snappy }
@@ -88,6 +93,29 @@ struct SavedView: View {
         }
         .listStyle(.insetGrouped)
         .modulaSoftScrollEdge()
+        // The liquid summary is an overlay over a fixed reserved height
+        // (the Discover header pattern), so the collapse cannot feed back
+        // into the inset. The List, its search, its sort Menu in the
+        // navigation bar, the folder rail and every row action are exactly
+        // what they were; no control lives in the collapsing zone.
+        .contentMargins(.top, showsLiquidHeader
+            ? LiquidCollapsingHeader.reservedHeight(titleHeight: liquidTitleHeight, summaryHeight: liquidSummaryHeight)
+            : 0, for: .scrollContent)
+        .liquidCollapsingHeaderScroll(state: liquidHeader, preferredDistance: liquidPreferredDistance)
+        .overlay(alignment: .top) {
+            if showsLiquidHeader {
+                LiquidCollapsingHeader(
+                    state: liquidHeader,
+                    title: "Your saved posts",
+                    symbol: "bookmark.fill",
+                    summary: Self.liquidSummary(postCount: app.saved.posts.count, hasMore: app.saved.hasMore,
+                                                folderCount: folders.folders.count),
+                    compact: Self.liquidCompact(postCount: app.saved.posts.count, hasMore: app.saved.hasMore),
+                    titleHeight: liquidTitleHeight,
+                    summaryHeight: liquidSummaryHeight
+                )
+            }
+        }
         // Local filter over the loaded saved posts (text and author), no extra requests.
         .searchable(text: $query, prompt: "Search saved posts")
         .toolbar {
@@ -161,6 +189,35 @@ struct SavedView: View {
         } message: {
             Text(renameError ?? "")
         }
+    }
+
+    /// Only a real, loaded saved-posts list gets the summary. Empty,
+    /// loading, failed and the modules/links sections keep their own
+    /// states, and a list too short to scroll keeps the summary expanded
+    /// (the header policy, not a count guessed here).
+    private var showsLiquidHeader: Bool { showsPosts && !app.saved.posts.isEmpty }
+
+    private var liquidPreferredDistance: CGFloat {
+        let reserved = LiquidCollapsingHeader.reservedHeight(
+            titleHeight: liquidTitleHeight, summaryHeight: liquidSummaryHeight)
+        return min(max(reserved - liquidTitleHeight, 96), 160)
+    }
+
+    /// The count is the posts actually loaded: while another page exists
+    /// it says so, never presenting a page as the whole library. It is
+    /// not the folder, media or search filter, and never names one.
+    static func liquidSummary(postCount: Int, hasMore: Bool, folderCount: Int) -> String {
+        let posts = hasMore
+            ? "\(postCount) saved \(postCount == 1 ? "post" : "posts") loaded so far, with more available"
+            : "\(postCount) saved \(postCount == 1 ? "post" : "posts")"
+        let folders = folderCount == 0
+            ? "No folders yet."
+            : "\(folderCount) \(folderCount == 1 ? "folder" : "folders") on this iPhone."
+        return "\(posts). \(folders)"
+    }
+
+    static func liquidCompact(postCount: Int, hasMore: Bool) -> String {
+        hasMore ? "\(postCount) loaded" : "\(postCount) \(postCount == 1 ? "post" : "posts")"
     }
 
     /// Bookmark folders (on this iPhone; the saved-posts API has no folders).

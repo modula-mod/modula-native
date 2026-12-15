@@ -188,6 +188,7 @@
 		CA12140000000000000000A1 /* ComposerDockLens.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA12140000000000000000A2 /* ComposerDockLens.swift */; };
 		C1B5F34784604E6B40CAC97C /* ModulaRichFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0B5F34784604E6B40CAC97C /* ModulaRichFormat.swift */; };
 		CA12150000000000000000A1 /* ModulaKeyboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA12150000000000000000A2 /* ModulaKeyboard.swift */; };
+		LIQ12150000000000000001 /* LiquidCollapsingHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = LIQ12150000000000000002 /* LiquidCollapsingHeader.swift */; };
 		C18FB6CAD6A8BE5AB3489630 /* ModulaMascotHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = C08FB6CAD6A8BE5AB3489630 /* ModulaMascotHost.swift */; };
 		C1F05546B4D00806E53DCE68 /* ModulaMascot.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0F05546B4D00806E53DCE68 /* ModulaMascot.swift */; };
 		C1E6700BB572D50315F0DF090B /* MascotWardrobe.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0E6700BB572D50315F0DF090B /* MascotWardrobe.swift */; };
@@ -1193,6 +1194,7 @@
 		CA12140000000000000000A2 /* ComposerDockLens.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ComposerDockLens.swift; path = DesignSystem/AdvancedInteraction/ComposerDockLens.swift; sourceTree = "<group>"; };
 		C0B5F34784604E6B40CAC97C /* ModulaRichFormat.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaRichFormat.swift; path = DesignSystem/AdvancedInteraction/ModulaRichFormat.swift; sourceTree = "<group>"; };
 		CA12150000000000000000A2 /* ModulaKeyboard.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaKeyboard.swift; path = DesignSystem/AdvancedInteraction/ModulaKeyboard.swift; sourceTree = "<group>"; };
+		LIQ12150000000000000002 /* LiquidCollapsingHeader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LiquidCollapsingHeader.swift; path = DesignSystem/Effects/LiquidCollapsingHeader.swift; sourceTree = "<group>"; };
 		C08FB6CAD6A8BE5AB3489630 /* ModulaMascotHost.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaMascotHost.swift; path = DesignSystem/Mascot/ModulaMascotHost.swift; sourceTree = "<group>"; };
 		C0F05546B4D00806E53DCE68 /* ModulaMascot.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaMascot.swift; path = DesignSystem/Mascot/ModulaMascot.swift; sourceTree = "<group>"; };
 		C0E6700BB572D50315F0DF090B /* MascotWardrobe.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MascotWardrobe.swift; path = DesignSystem/Mascot/MascotWardrobe.swift; sourceTree = "<group>"; };
@@ -2631,6 +2633,7 @@
 				C0MODULAPHOTOGRID00001 /* ModulaPhotoGrid.swift */,
 				C0B5F34784604E6B40CAC97C /* ModulaRichFormat.swift */,
 				CA12150000000000000000A2 /* ModulaKeyboard.swift */,
+				LIQ12150000000000000002 /* LiquidCollapsingHeader.swift */,
 				C08FB6CAD6A8BE5AB3489630 /* ModulaMascotHost.swift */,
 				C0F05546B4D00806E53DCE68 /* ModulaMascot.swift */,
 				C0E6700BB572D50315F0DF090B /* MascotWardrobe.swift */,
@@ -3895,6 +3898,7 @@
 				C1MODULAPHOTOGRID00001 /* ModulaPhotoGrid.swift in Sources */,
 				C1B5F34784604E6B40CAC97C /* ModulaRichFormat.swift in Sources */,
 				CA12150000000000000000A1 /* ModulaKeyboard.swift in Sources */,
+				LIQ12150000000000000001 /* LiquidCollapsingHeader.swift in Sources */,
 				C18FB6CAD6A8BE5AB3489630 /* ModulaMascotHost.swift in Sources */,
 				C1F05546B4D00806E53DCE68 /* ModulaMascot.swift in Sources */,
 				C1E6700BB572D50315F0DF090B /* MascotWardrobe.swift in Sources */,
