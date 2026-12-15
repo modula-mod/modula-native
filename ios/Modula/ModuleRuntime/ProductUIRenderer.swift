@@ -42,7 +42,13 @@ struct ProductUIHostView: View {
         _runtime = State(initialValue: runtime)
     }
 
+    // Split into chained helpers: one modifier chain this long exceeds
+    // the compiler type-check budget (exact-head compile, #801).
     var body: some View {
+        withWritesAndShare(withMediaAndPreview(withLoadAndAttachDialogs(hostContent)))
+    }
+
+    private var hostContent: some View {
         let palette = ModulaPalette.resolve(app.appearance, scheme: scheme)
         Group {
             if runtime.viewState == "capabilityUnavailable" {
@@ -107,6 +113,10 @@ struct ProductUIHostView: View {
         // views, or the shell's hiding is defeated from inside. The Studio's
         // embedded preview opts out via `hidesTabBar: false`.
         .toolbar((hidesTabBar || runtime.currentView?["kind"]?.string == "form") ? .hidden : .visible, for: .tabBar)
+    }
+
+    private func withLoadAndAttachDialogs<V: View>(_ content: V) -> some View {
+        content
         .task(id: runtime.route) {
             #if DEBUG
             runtime.online = app.auth.account != nil && !ModulaAppNetworkIsolation.isActive
@@ -182,6 +192,10 @@ struct ProductUIHostView: View {
         } message: {
             Text("The new file is uploaded. Replacing swaps this record's current one for it; keeping leaves the record unchanged.")
         }
+    }
+
+    private func withMediaAndPreview<V: View>(_ content: V) -> some View {
+        content
         .photosPicker(
             isPresented: $showsPhotosPicker, selection: $photoSelection,
             matching: runtime.pendingMediaAttachment?.attach?.accept == .video ? .videos : .images
@@ -232,6 +246,10 @@ struct ProductUIHostView: View {
         } message: {
             Text("Save the record before leaving to keep your changes.")
         }
+    }
+
+    private func withWritesAndShare<V: View>(_ content: V) -> some View {
+        content
         .onChange(of: runtime.serverMutation?.id) { _, mutationId in
             guard mutationId != nil, let mutation = runtime.serverMutation else { return }
             Task { await performRecordWrite(mutation) }
@@ -278,6 +296,7 @@ struct ProductUIHostView: View {
         }
         .accessibilityIdentifier("module.host.product-ui")
     }
+
 
     /// The picker offers only what the governed declaration accepts; a
     /// legacy attach keeps its old breadth.
