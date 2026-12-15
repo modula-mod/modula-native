@@ -59,9 +59,9 @@ struct ProfileView: View {
     /// shelf landing is measured against the rect `scrollTo`
     /// actually aligns in, not the window.
     @State private var shelfViewport = ProfileShelfViewport()
-    /// The shelf bar's measured height (the custom-tab row makes
-    /// the owner's bar taller than the nominal 54).
-    @State private var shelfBarHeight: CGFloat = 54
+    /// The text row's measured height: 48 points, taller at
+    /// accessibility text sizes.
+    @State private var shelfBarHeight: CGFloat = 48
     @State private var showsTabEditor = false
     /// Custom profile tab selected in the shelf (DESIGN §10.4); nil means a
     /// built-in shelf is showing.
@@ -86,7 +86,11 @@ struct ProfileView: View {
     @Namespace private var shelfNamespace
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    @AppStorage("profile.postLayout") private var postLayoutRaw = ProfilePostLayout.grid.rawValue
+    /// This viewer's posts layout for this identity's Posts tab,
+    /// loaded with the shelf choice once the real handle is known.
+    @State private var postLayoutChoice: ProfilePostLayout = .grid
+    /// The standing device-wide media tile size the grids read.
+    @AppStorage(ModulaGridSize.storageKey) private var gridSizeRaw = ModulaGridSize.standard.rawValue
     #if DEBUG
     /// DEBUG-only: `--debug-autoscroll` scrolls the page for screen recordings.
     @State private var debugScrollPosition = ScrollPosition(edge: .top)
@@ -228,12 +232,16 @@ struct ProfileView: View {
             }
             landOnRoutedShelfIfNeeded()
         }
-        .task(id: profile?.handle) {
-            guard let handle = profile?.handle, shelfChoiceHandle != handle else { return }
-            shelfChoiceHandle = handle
+        .task(id: "\(accountHandle ?? "")|\(profile?.handle ?? "")") {
+            guard let handle = profile?.handle else { return }
+            let key = "\(accountHandle ?? "")|\(handle)"
+            guard shelfChoiceHandle != key else { return }
+            shelfChoiceHandle = key
             var choice = IdentityShelfChoiceStore.load(account: accountHandle, handle: handle)
             choice.apply(section: section)
             shelfChoice = choice
+            postLayoutChoice = IdentityTabLayoutStore.load(
+                account: accountHandle, handle: handle, tab: .posts)
         }
         .task(id: profile?.avatarURL) {
             if isOwnProfile, let profile {
@@ -405,7 +413,11 @@ struct ProfileView: View {
             }
             .modulaSheetStyle()
         }
-        .sheet(isPresented: $showsTabEditor) {
+        // The editor writes the server tab set; closing it re-reads
+        // the real identity, so a created, renamed, hidden or
+        // reordered tab stands in the row at once instead of the
+        // stale DTO this screen opened with.
+        .sheet(isPresented: $showsTabEditor, onDismiss: { Task { await refreshCurrent() } }) {
             ProfileTabsEditorView()
         }
         .sheet(isPresented: $showsFrames) {
@@ -724,9 +736,9 @@ struct ProfileView: View {
     /// only the strip below. Reduce Transparency is opaque in both.
     private var headerBlur: some View {
         let header = ProfileFullBleedMetrics.windowSafeAreaTop + 44
-        // The measured bar, not the nominal 54: the owner's
-        // custom-tab row rides under the shelves, and the blur must
-        // hold through all of it.
+        // The measured row, not a nominal height: accessibility
+        // text sizes grow it, and the backdrop must hold through
+        // all of it.
         let protectedHeight = header + (shelfPinned ? shelfBarHeight : 0)
         let totalHeight = header + (shelfPinned ? shelfBarHeight + 30
                                                 : ModulaEdgeBlur.restingFade)
@@ -823,8 +835,14 @@ struct ProfileView: View {
 
     private var postLayout: Binding<ProfilePostLayout> {
         Binding(
-            get: { ProfilePostLayout(rawValue: postLayoutRaw) ?? .grid },
-            set: { postLayoutRaw = $0.rawValue }
+            get: { postLayoutChoice },
+            set: { layout in
+                postLayoutChoice = layout
+                if let handle = profile?.handle {
+                    IdentityTabLayoutStore.save(
+                        layout, account: accountHandle, handle: handle, tab: .posts)
+                }
+            }
         )
     }
 
@@ -1578,37 +1596,64 @@ struct ProfileView: View {
         HapticEngine.shared.play(.selection)
     }
 
-    /// Views and sort for the two shelves that have them, plus the
-    /// address of the view on show. No other shelf grows a chevron
-    /// it cannot honour.
+    /// The real options of the shelf on show, in one named View
+    /// menu: what to show and the named sort for the two shelves
+    /// that have them, the posts layout on Posts alone, the grid
+    /// size wherever a grid is really under the row (Posts in grid,
+    /// Media, Reels -- the size those grids already read), and the
+    /// address of the view. A shelf with nothing to honour gets no
+    /// View entry at all.
     private func shelfMenu(_ tab: ProfileShelfTab, profile: ModulaProfile) -> IdentityShelfMenu? {
-        let views: [IdentityPostView]
-        let current: IdentityPostView
-        switch tab {
-        case .posts: views = [.all, .text]; current = shelfChoice.posts
-        case .media: views = [.media, .photos, .videos]; current = shelfChoice.media
-        default: return nil
-        }
-        return IdentityShelfMenu(sections: [
-            .init(id: "show", title: "Show", options: views.map { view in
+        var sections: [IdentityShelfMenu.Section] = []
+        var currentView: IdentityPostView?
+        if tab == .posts || tab == .media {
+            let views: [IdentityPostView] = tab == .posts ? [.all, .text] : [.media, .photos, .videos]
+            let current = tab == .posts ? shelfChoice.posts : shelfChoice.media
+            currentView = current
+            sections.append(.init(id: "show", title: "Show", options: views.map { view in
                 .init(id: view.rawValue, title: view.menuTitle, symbol: view.symbol,
                       selected: view == current) {
                     chooseShelf({ choice in
                         if tab == .posts { choice.posts = view } else { choice.media = view }
                     }, profile: profile)
                 }
-            }),
-            .init(id: "sort", title: "Sort by", options: IdentityPostSort.allCases.map { sort in
+            }))
+            sections.append(.init(id: "sort", title: "Sort by", options: IdentityPostSort.allCases.map { sort in
                 .init(id: sort.rawValue, title: sort.title, symbol: sort.symbol,
                       selected: sort == shelfChoice.sort) {
                     chooseShelf({ $0.sort = sort }, profile: profile)
                 }
-            }),
-            .init(id: "link", title: nil, options: [
+            }))
+        }
+        if tab == .posts {
+            sections.append(.init(id: "layout", title: "Layout", options: ProfilePostLayout.allCases.map { layout in
+                .init(id: "layout-\(layout.rawValue)", title: layout.title, symbol: layout.symbol,
+                      selected: layout == postLayoutChoice,
+                      identifier: "profile.posts.layout.\(layout.title)") {
+                    postLayout.wrappedValue = layout
+                    HapticEngine.shared.play(.selection)
+                }
+            }))
+        }
+        if tab == .media || tab == .reels || (tab == .posts && postLayoutChoice == .grid) {
+            // The standing device-wide tile size every media grid
+            // reads; only the layout above is per identity.
+            sections.append(.init(id: "grid-size", title: "Grid size", options: ModulaGridSize.allCases.map { size in
+                .init(id: "grid-size-\(size.rawValue)", title: size.title,
+                      symbol: "square.grid.3x3.square",
+                      selected: size.rawValue == gridSizeRaw,
+                      identifier: "profile.posts.grid-size.\(size.rawValue)") {
+                    gridSizeRaw = size.rawValue
+                    HapticEngine.shared.play(.selection)
+                }
+            }))
+        }
+        if let currentView {
+            sections.append(.init(id: "link", title: nil, options: [
                 .init(id: "copy-link", title: "Copy link to this view", symbol: "link",
                       selected: false) {
                     UIPasteboard.general.string = ModulaShareLink
-                        .link("profile", profile.routeID, current.section.rawValue).absoluteString
+                        .link("profile", profile.routeID, currentView.section.rawValue).absoluteString
                     withAnimation { copiedBanner = true }
                     HapticEngine.shared.play(.confirmation)
                     Task {
@@ -1616,48 +1661,116 @@ struct ProfileView: View {
                         await MainActor.run { withAnimation { copiedBanner = false } }
                     }
                 },
-            ]),
-        ])
+            ]))
+        }
+        return sections.isEmpty ? nil : IdentityShelfMenu(sections: sections)
+    }
+
+    /// What the View entry says is on show, in words.
+    private func shelfViewValue(_ tab: ProfileShelfTab) -> String {
+        let size = (ModulaGridSize(rawValue: gridSizeRaw) ?? .standard).title
+        switch tab {
+        case .posts:
+            return postLayoutChoice == .grid
+                ? "\(shelfChoice.posts.tabTitle), Grid, \(size)"
+                : "\(shelfChoice.posts.tabTitle), \(postLayoutChoice.title)"
+        case .media: return "\(shelfChoice.media.tabTitle), Grid, \(size)"
+        case .reels: return "Reels, Grid, \(size)"
+        default: return tab.title
+        }
     }
 
     private func shelfBar(_ profile: ModulaProfile, floating: Bool = false,
                           pinnedBehaviour: Bool = true, inset: Bool = true) -> some View {
         let tabs = shelfTabs
+        let customs = customTabs(profile)
         let selected = selectedShelf(profile)
+        let selection = IdentityTextTabs.selected(
+            shelf: selected, shelves: tabs,
+            customID: selectedCustomTab?.id, customs: customs)
+        // The shelf whose options the View entry may offer: none
+        // while a custom tab is on show, so Posts options never
+        // stand over somebody else's content. The owner's hidden
+        // built-in, opened transiently, keeps its real options.
+        let contentShelf: ProfileShelfTab? = {
+            switch selection {
+            case .custom: return nil
+            case .shelf, nil: return selected
+            }
+        }()
         let stickTop = ProfileFullBleedMetrics.windowSafeAreaTop + 44
         let reduce = ModulaEffectGate.reduceMotion(systemReduceMotion)
-        return HStack(spacing: 10) {
-            // Icons, the selected shelf expanded to the name of the
-            // view under it, its dropdown anchored to the tab
-            // (finds 399 and 400). The shelves scroll inside their
-            // own slot; they never slide under the layout toggle.
+        return HStack(spacing: 8) {
+            // One row of words: the shelves, then the identity's
+            // real custom tabs from the server DTO, exactly one
+            // selected. The words scroll inside their own slot;
+            // they never slide under View or Edit.
             IdentityShelfTabBar(
-                tabs: tabs,
-                selected: selected,
-                title: { shelfTitle($0) },
-                menu: { shelfMenu($0, profile: profile) },
-                onSelect: { tab in
-                    selectedCustomTab = nil
-                    transientShelf = nil
-                    shelfChosenByUser = true
-                    withAnimation(reduce ? nil : .spring(response: 0.34, dampingFraction: 0.82)) { shelf = tab }
+                entries: IdentityTextTabs.entries(
+                    shelves: tabs, shelfTitle: { shelfTitle($0) }, customs: customs),
+                selected: selection,
+                accent: heroTint,
+                onSelect: { choice in
+                    switch choice {
+                    case .shelf(let tab):
+                        selectedCustomTab = nil
+                        transientShelf = nil
+                        shelfChosenByUser = true
+                        withAnimation(reduce ? nil : .spring(response: 0.34, dampingFraction: 0.82)) { shelf = tab }
+                    case .custom(let id):
+                        guard let tab = customs.first(where: { $0.id == id }) else { return }
+                        selectedCustomTab = tab
+                    }
                     HapticEngine.shared.play(.selection)
                 })
                 .spatialGesturePriority()
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            if selected == .posts {
-                ProfilePostLayoutToggle(layout: postLayout, tint: heroTint)
-                    .padding(2)
-                    .modulaGlass(in: Capsule(), interactive: false)
+            if let contentShelf, let menu = shelfMenu(contentShelf, profile: profile) {
+                IdentityShelfViewButton(menu: menu, value: shelfViewValue(contentShelf))
                     .fixedSize()
-                    .transition(.opacity)
+            }
+
+            // The primary, as themselves, alone: visitor preview is
+            // what others see, so the editor door closes with it,
+            // and a managed identity never borrows the primary's
+            // tab writes.
+            if isShelfOwner {
+                Button {
+                    showsTabEditor = true
+                } label: {
+                    Text("Edit")
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: ModulaLayout.minimumTouch, minHeight: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Edit Tabs")
+                .accessibilityHint("Add, reorder, hide or rename tabs")
+                .accessibilityIdentifier("profile.tabs.edit")
+                .fixedSize()
             }
         }
         .padding(.horizontal, inset ? ModulaLayout.contentInset : 0)
         .padding(.leading, inset ? leadingInteractionInset : 0)
         .padding(.trailing, inset ? trailingInteractionInset : 0)
-        .padding(.vertical, 8)
+        // The one hairline under the words, behind the selected
+        // underline so the accent stands whole. The bar itself
+        // paints no capsule, glass or blur: in the scroll it rests
+        // on the page, and pinned the header backdrop already holds
+        // at full strength through its whole measured height
+        // (opaque under Reduce Transparency), so the floating copy
+        // stays legible over the posts in both schemes and on the
+        // identity panel's frost.
+        .background(alignment: .bottom) {
+            Rectangle()
+                .fill(Color.primary.opacity(0.12))
+                .frame(height: 0.5)
+                .accessibilityHidden(true)
+        }
         // The in-scroll bar only reports whether it has reached the pin line; once pinned, a
         // copy is drawn outside the ScrollView (above a real blur strip) and this one hides.
         // A material inside the scroll content could not blur the posts scrolling under it.
@@ -1675,58 +1788,9 @@ struct ProfileView: View {
         .zIndex(1)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("profile.tabs")
-        // Custom tabs (DESIGN §10.4): a chip row under the shelves, rendered
-        // from the server DTO. Visitors get exactly what the server sent.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            let customs = customTabs(profile)
-            if !customs.isEmpty || isOwnProfile {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(customs) { tab in
-                            Button {
-                                selectedCustomTab = tab
-                                HapticEngine.shared.play(.selection)
-                            } label: {
-                                Label(tab.title, systemImage: ModulaSystemSymbol.validated(tab.icon, fallback: "rectangle.stack"))
-                                    .font(.caption.weight(.semibold))
-                                    .labelStyle(.titleAndIcon)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(selectedCustomTab?.id == tab.id ? Color.primary : Color.primary.opacity(0.08), in: Capsule())
-                                    .foregroundStyle(selectedCustomTab?.id == tab.id ? Color(uiColor: .systemBackground) : Color.primary)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("profile.tab.custom.\(tab.id)")
-                            if tab.kind == "link" {
-                                Image(systemName: "arrow.up.forward")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(.secondary)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        if isOwnProfile {
-                            Button {
-                                showsTabEditor = true
-                            } label: {
-                                Label("Edit Tabs", systemImage: "slider.horizontal.3")
-                                    .font(.caption.weight(.semibold))
-                                    .labelStyle(.titleAndIcon)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(Color.primary.opacity(0.08), in: Capsule())
-                                    .foregroundStyle(.primary)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("profile.tabs.edit")
-                        }
-                    }
-                    .padding(.horizontal, ModulaLayout.contentInset)
-                    .padding(.vertical, 4)
-                }
-            }
-        }
-        // After the inset, so the custom-tab row is in the number
-        // the blur and the landing read.
+        // The measured row -- 48 points, taller at accessibility
+        // text sizes -- is the number the header backdrop and the
+        // shelf landing read.
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
             if height > 0, abs(height - shelfBarHeight) > 0.5 { shelfBarHeight = height }
         }
@@ -1734,7 +1798,10 @@ struct ProfileView: View {
 
     @ViewBuilder
     private func shelfContent(_ profile: ModulaProfile) -> some View {
-        if let custom = selectedCustomTab, customTabs(profile).contains(where: { $0.id == custom.id }) {
+        // The fresh DTO, not the copy tapped earlier: an editor
+        // rename or retarget is what renders after the re-read.
+        if let id = selectedCustomTab?.id,
+           let custom = customTabs(profile).first(where: { $0.id == id }) {
             return AnyView(ProfileCustomTabContent(tab: custom).id(custom.id))
         }
         let selected = selectedShelf(profile)
@@ -3411,7 +3478,7 @@ struct ProfileShelfViewport: Equatable {
 /// bar and the floating copy then coincide exactly, as the pin swap
 /// was built to do, and the first row stands the bar's whole
 /// measured height plus the content padding below that line -- fully
-/// under the floating shelf, whatever the custom-tab row made it.
+/// under the floating shelf, whatever the text sizes made it.
 /// On an organisation, team or page there is no pinned copy, so the
 /// bar itself stands below the navigation header instead of under
 /// it. No top scroll content margin is set for this: the cover still
