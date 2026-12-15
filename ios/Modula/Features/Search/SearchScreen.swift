@@ -438,7 +438,10 @@ private struct SearchScreenContent: View {
     /// Moliboos are an on-device catalogue (no search endpoint), so they are matched locally by
     /// name and personality. Premium kinds are listed but stay locked behind Premium.
     private var molibooMatches: [ModulaMascotKind] {
-        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        // The same term the sentence names and the server is asked for:
+        // a leading "@" / "#" is syntax, not part of a Moliboo's name.
+        let q = SearchQuerySyntax.term(query)
+            .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let all = ModulaMascotKind.allCases
         guard !q.isEmpty else { return chromeScope == .moliboos ? all.filter { !$0.isPremium } : [] }
         return all.filter { $0.name.lowercased().contains(q) || $0.personality.lowercased().contains(q) }
@@ -674,7 +677,7 @@ private struct SearchScreenContent: View {
             .font(.footnote.weight(.semibold))
             .lineLimit(1)
             .padding(.horizontal, 12)
-            .frame(minHeight: 36)
+            .frame(minHeight: SearchFilterSentence.pillMinHeight)
             .background(Color.primary.opacity(isOn ? 0.16 : 0.07), in: Capsule())
             .foregroundStyle(.primary)
             .contentShape(Capsule())

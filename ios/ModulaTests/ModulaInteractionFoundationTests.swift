@@ -466,6 +466,24 @@ final class X440442444Tests: XCTestCase {
             "Topics matching “design”.")
     }
 
+    func testPrefixedQueryTermIsWhatEveryMatcherRuns() {
+        // The sentence, the server term and the local Moliboo matcher
+        // all read SearchQuerySyntax.term, so a prefixed Moliboos
+        // search is described as the search that really ran.
+        XCTAssertEqual(SearchQuerySyntax.term("@pip"), "pip")
+        XCTAssertEqual(SearchQuerySyntax.term("#sleepy"), "sleepy")
+        XCTAssertEqual(
+            SearchFilterSentence.sentence(query: "@pip", scopeID: "moliboos", scopeTitle: "Moliboos",
+                                          includesModules: true, peopleFirst: false),
+            "Moliboos matching “pip”.")
+    }
+
+    func testFilterPillsMeetTheTouchMinimum() {
+        XCTAssertGreaterThanOrEqual(SearchFilterSentence.pillMinHeight, 44)
+        XCTAssertEqual(SearchFilterSentence.pillMinHeight,
+                       GeneratedDesignContract.Layout.minimumTouchTarget)
+    }
+
     func testCollapseHysteresis() {
         XCTAssertFalse(SearchFilterSentence.collapsed(current: false, offset: 0))
         XCTAssertFalse(SearchFilterSentence.collapsed(current: false, offset: 64))
@@ -537,6 +555,43 @@ final class X440442444Tests: XCTestCase {
             CGSize(width: -999, height: 999),
             content: CGSize(width: 200, height: 100), viewport: viewport),
             CGSize(width: 100, height: 150))
+    }
+
+    func testCanvasOffsetReclampsWhenMediaShrinks() {
+        let viewport = CGSize(width: 400, height: 400)
+        // Dragged to the far corner of a full canvas, then a refresh
+        // leaves far fewer media posts: the reclamp Explore runs on a
+        // shown-content change brings the packing back into view
+        // instead of leaving a blank canvas until Reset.
+        let full = CircleMediaCanvasLayout.contentSize(count: CircleMediaCanvasLayout.cap)
+        let far = CircleMediaCanvasLayout.clampedOffset(
+            CGSize(width: -9999, height: -9999), content: full, viewport: viewport)
+        let shrunk = CircleMediaCanvasLayout.contentSize(count: 4)
+        let reclamped = CircleMediaCanvasLayout.clampedOffset(far, content: shrunk, viewport: viewport)
+        XCTAssertEqual(reclamped,
+                       CircleMediaCanvasLayout.centredOffset(content: shrunk, viewport: viewport))
+        XCTAssertTrue(CircleMediaCanvasLayout.centres(count: 4).allSatisfy {
+            $0.x + reclamped.width >= 0 && $0.x + reclamped.width <= viewport.width
+                && $0.y + reclamped.height >= 0 && $0.y + reclamped.height <= viewport.height
+        })
+        // Shrinking to a still-larger-than-viewport packing stops at
+        // that packing's own edges, never past them.
+        let medium = CGSize(width: 600, height: 500)
+        XCTAssertEqual(CircleMediaCanvasLayout.clampedOffset(far, content: medium, viewport: viewport),
+                       CGSize(width: -200, height: -100))
+    }
+
+    func testCanvasCentredOffsetIsClamped() {
+        // Smaller than the viewport: truly centred (the still preview).
+        XCTAssertEqual(CircleMediaCanvasLayout.centredOffset(
+            content: CGSize(width: 200, height: 100), viewport: CGSize(width: 400, height: 400)),
+            CGSize(width: 100, height: 150))
+        // Larger: centred on the packing, inside the drag range.
+        let content = CGSize(width: 800, height: 600)
+        let viewport = CGSize(width: 400, height: 400)
+        let centred = CircleMediaCanvasLayout.centredOffset(content: content, viewport: viewport)
+        XCTAssertEqual(centred, CGSize(width: -200, height: -100))
+        XCTAssertEqual(CircleMediaCanvasLayout.clampedOffset(centred, content: content, viewport: viewport), centred)
     }
 
     func testCirclesLayoutKeepsGridAndList() {

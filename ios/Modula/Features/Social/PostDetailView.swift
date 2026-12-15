@@ -318,6 +318,9 @@ struct PostDetailView: View {
     /// Bumped when a deletion fails, so the hold never stays committed
     /// over a post that is still there.
     @State private var deleteReset = 0
+    /// Set when the deletion succeeded; the page leaves in the sheet's
+    /// onDismiss, so dismiss() is never asked to do both jobs at once.
+    @State private var deletedPost = false
     @State private var giftsLive = false
     @State private var showsGiftSheet = false
     @State private var editText = ""
@@ -379,7 +382,9 @@ struct PostDetailView: View {
         .fullScreenCover(item: $attachmentViewerItem) { item in
             AttachmentViewerRouter(attachment: item, imageGallery: postImageGallery, caption: post?.text.map(ModulaRichText.plainText), shareGate: .post(postID)) { attachmentViewerItem = nil }
         }
-        .sheet(isPresented: $confirmDelete) {
+        .sheet(isPresented: $confirmDelete, onDismiss: {
+            if deletedPost { dismiss() }
+        }) {
             // Find 442: deleting your own post is irreversible and a
             // confirmation dialog's destructive row sits one stray tap
             // away, so this one confirmation earns a sustained hold —
@@ -412,7 +417,9 @@ struct PostDetailView: View {
                                 deleting = true
                                 deleteError = nil
                                 if let post, await app.postActions.deletePost(post) {
-                                    dismiss()
+                                    deleting = false
+                                    deletedPost = true
+                                    confirmDelete = false
                                 } else {
                                     deleting = false
                                     deleteError = app.postActions.lastError ?? "Could not delete post."
@@ -430,6 +437,9 @@ struct PostDetailView: View {
                 }
             }
             .modulaSheetStyle()
+            // Cancel is disabled in flight; a swipe must not do what
+            // the button cannot.
+            .interactiveDismissDisabled(deleting)
         }
         .accessibilityIdentifier("native.post")
         .accessibilityValue(RouteSerializer.serialize(.post(postID, section)))
@@ -858,6 +868,9 @@ struct PostDetailView: View {
         case "edit-post":
             app.navigation.open(.post(postID, .edit))
         case "delete":
+            // A failure belongs to the attempt that made it, never to
+            // the next opening.
+            deleteError = nil
             confirmDelete = true
             HapticEngine.shared.play(.warning)
         case "hide", "not-interested":

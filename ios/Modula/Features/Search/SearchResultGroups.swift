@@ -104,6 +104,9 @@ enum SearchFilterSentence {
     /// is hysteresis: the bar sits outside the scroll view, so its own
     /// height change must never flip it straight back.
     static let expandOffset: CGFloat = 8
+    /// The pills are the advertised VoiceOver/motor route, so they meet
+    /// the full touch minimum, never a compact-chip height.
+    static let pillMinHeight: CGFloat = GeneratedDesignContract.Layout.minimumTouchTarget
 
     /// The active filters as one sentence, or nil when there is no query
     /// to describe (idle Search keeps its clean start). The two All-scope

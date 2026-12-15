@@ -269,6 +269,9 @@ struct ModulaHoldToConfirm: View {
         .accessibilityHint("Or use the \(confirmTitle) button below")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(named: confirmTitle) { if active { commit() } }
+        // Default activation too, explicitly: a VoiceOver double-tap on
+        // the surface itself confirms, not only the named action.
+        .accessibilityAction { if active { commit() } }
         .accessibilityIdentifier("hold-confirm.surface")
     }
 
