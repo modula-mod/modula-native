@@ -222,7 +222,7 @@ struct MolibooComposerSheet: View {
     private var disclosure: some View {
         Label {
             Text(isEncrypted
-                 ? "This chat is end-to-end encrypted. Nothing from it — no messages, no draft — is sent anywhere. Only the words you type below would go to Modula search, and that search is not end-to-end encrypted. Modula is asked not to save them in your search history; a server not yet updated may still save them, and this sheet will say so if that happens."
+                 ? "Encryption is turned on for this chat. Nothing from it — no messages, no draft — is sent anywhere. Only the words you type below would go to Modula search, and that search is not end-to-end encrypted. Modula is asked not to save them in your search history; a server not yet updated may still save them, and this sheet will say so if that happens."
                  : "Only the words you type below are sent to Modula search, when you tap Search. This chat, its messages and your draft are not sent. Modula is asked not to save those words in your search history; a server not yet updated may still save them, and this sheet will say so if that happens.")
                 .font(.footnote)
         } icon: {
