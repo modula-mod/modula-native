@@ -1874,8 +1874,12 @@ struct PostSwipeActions: ViewModifier {
 ///   finger, so the feed scrolls exactly as if the card were plain;
 /// - horizontal, away from both shell edges, not starting inside a
 ///   real horizontal gallery (PDF pages, media carousels): it drives
-///   the card and holds the enclosing scroll view still for the rest
-///   of that one finger, re-enabling it on every terminal path --
+///   the card and holds every enclosing scroll view still for the
+///   rest of that one finger (`PostSwipeScrollLock`: the scroll
+///   pans themselves are cancelled, not just `isScrollEnabled`,
+///   which the already-recognised feed pan and SwiftUI's own
+///   `.scrollDisabled` between them undid on Andrei's phone),
+///   restoring them on every terminal path --
 ///   end, cancel, failure and the recognizer being disabled -- so
 ///   scrolling can never latch off.
 struct PostSwipePan: UIGestureRecognizerRepresentable {
@@ -1929,9 +1933,11 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
         private var lastLocation: CGPoint?
         private var lastTime: TimeInterval = 0
         private var velocity: CGPoint = .zero
-        /// The scroll view this finger is holding still, only ever one
-        /// that was enabled when the swipe won its axis.
-        private weak var lockedScroll: UIScrollView?
+        /// The scroll views this finger is holding still, from the
+        /// moment horizontal won until this finger ends.
+        private let scrollLock = PostSwipeScrollLock()
+
+        deinit { scrollLock.unlock() }
 
         func begin(at location: CGPoint, in view: UIView?) {
             unlockScroll()
@@ -1960,9 +1966,10 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
             let translation = CGSize(width: location.x - start.x, height: location.y - start.y)
             axis = PostGestureArbitration.axis(translation: translation, current: axis)
             guard axis == .horizontal else { return nil }
-            if lockedScroll == nil, let scroll = Self.enclosingScrollView(of: view), scroll.isScrollEnabled {
-                scroll.isScrollEnabled = false
-                lockedScroll = scroll
+            if !scrollLock.isLocked {
+                scrollLock.lock(Self.enclosingScrollViews(of: view))
+            } else {
+                scrollLock.reassert()
             }
             return CGPoint(x: translation.width, y: translation.height)
         }
@@ -1979,21 +1986,23 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
             return (CGPoint(x: location.x - start.x, y: location.y - start.y), velocity)
         }
 
-        func unlockScroll() {
-            lockedScroll?.isScrollEnabled = true
-            lockedScroll = nil
-        }
+        func unlockScroll() { scrollLock.unlock() }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
-        private static func enclosingScrollView(of view: UIView?) -> UIScrollView? {
+        /// The vertical list and anything paging around it. A
+        /// gallery inside the card is a descendant, never an
+        /// ancestor, and fingers starting in one were rejected
+        /// in `begin`, so carousels and PDF pages keep theirs.
+        private static func enclosingScrollViews(of view: UIView?) -> [UIScrollView] {
+            var scrolls: [UIScrollView] = []
             var node = view?.superview
             while let current = node {
-                if let scroll = current as? UIScrollView { return scroll }
+                if let scroll = current as? UIScrollView { scrolls.append(scroll) }
                 node = current.superview
             }
-            return nil
+            return scrolls
         }
 
         /// PDF pages and media carousels own the horizontal fingers

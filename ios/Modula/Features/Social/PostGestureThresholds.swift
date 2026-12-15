@@ -144,6 +144,73 @@ enum PostGestureArbitration {
     }
 }
 
+/// Holds every scroll view around a post still for the one finger
+/// whose axis decision was horizontal.
+///
+/// Setting `isScrollEnabled = false` alone did not do this on
+/// Andrei's phone (2026-12-15, cc4e9219): the feed's pan had
+/// already recognised alongside the swipe tracker, and SwiftUI
+/// owns that flag through `.scrollDisabled(pickerPresented)`, so
+/// a re-render while the card slides can write it straight back.
+/// The lock therefore cancels and disables each ancestor's own
+/// pan recognizer, remembers the exact state and offset it found,
+/// and reasserts them every frame until the finger ends -- which
+/// also stops a cancelled scroll decelerating or bouncing away
+/// underneath the card. Ancestors, not just the nearest scroll
+/// view, so a feed pager around the vertical list cannot move
+/// either. Nothing here runs until horizontal has won, so a
+/// vertical or diagonal finger scrolls exactly as before.
+final class PostSwipeScrollLock: NSObject {
+    private struct Held {
+        weak var scroll: UIScrollView?
+        let wasScrollEnabled: Bool
+        let wasPanEnabled: Bool
+        let offset: CGPoint
+    }
+
+    private var held: [Held] = []
+    private var displayLink: CADisplayLink?
+    var isLocked: Bool { !held.isEmpty }
+
+    func lock(_ scrollViews: [UIScrollView]) {
+        guard held.isEmpty, !scrollViews.isEmpty else { return }
+        held = scrollViews.map {
+            Held(scroll: $0, wasScrollEnabled: $0.isScrollEnabled,
+                 wasPanEnabled: $0.panGestureRecognizer.isEnabled, offset: $0.contentOffset)
+        }
+        reassert()
+        let link = CADisplayLink(target: self, selector: #selector(tick))
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    @objc private func tick() { reassert() }
+
+    /// One frame of the hold. Internal so tests can simulate
+    /// SwiftUI re-enabling the feed mid-swipe without a finger.
+    func reassert() {
+        for entry in held {
+            guard let scroll = entry.scroll else { continue }
+            // Disabling a recognizer that is already tracking
+            // cancels it; that cancellation is the point.
+            if scroll.panGestureRecognizer.isEnabled { scroll.panGestureRecognizer.isEnabled = false }
+            if scroll.isScrollEnabled { scroll.isScrollEnabled = false }
+            if scroll.contentOffset != entry.offset { scroll.contentOffset = entry.offset }
+        }
+    }
+
+    func unlock() {
+        displayLink?.invalidate()
+        displayLink = nil
+        for entry in held {
+            guard let scroll = entry.scroll else { continue }
+            scroll.isScrollEnabled = entry.wasScrollEnabled
+            scroll.panGestureRecognizer.isEnabled = entry.wasPanEnabled
+        }
+        held = []
+    }
+}
+
 /// A tracking drag that can never starve a scroll view: a zero-duration
 /// UIKit long-press with unlimited movement, recognizing simultaneously
 /// with every other recognizer and cancelling no touches. This replaces

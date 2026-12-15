@@ -1132,6 +1132,61 @@ final class PostGestureArbitrationTests: XCTestCase {
         XCTAssertFalse(PostGestureArbitration.commits(translationX: 0, velocityX: 0, threshold: 92))
     }
 
+    /// Andrei, 2026-12-15 (cc4e9219): Save/Share revealed and
+    /// the feed still scrolled under the same finger. The old
+    /// hold only flipped `isScrollEnabled`, which neither
+    /// cancels a pan that already recognised nor survives
+    /// SwiftUI rewriting `.scrollDisabled(false)` mid-swipe.
+    @MainActor
+    func testSwipeLockCancelsScrollPansAndSurvivesSwiftUIReenabling() {
+        let feed = UIScrollView(frame: CGRect(x: 0, y: 0, width: 393, height: 800))
+        feed.contentSize = CGSize(width: 393, height: 6000)
+        feed.contentOffset = CGPoint(x: 0, y: 900)
+        let pager = UIScrollView(frame: feed.frame)
+        pager.contentSize = CGSize(width: 1179, height: 800)
+        pager.contentOffset = CGPoint(x: 393, y: 0)
+        let lock = PostSwipeScrollLock()
+        lock.lock([feed, pager])
+        XCTAssertTrue(lock.isLocked)
+        XCTAssertFalse(feed.panGestureRecognizer.isEnabled)
+        XCTAssertFalse(pager.panGestureRecognizer.isEnabled)
+        XCTAssertFalse(feed.isScrollEnabled)
+
+        // SwiftUI re-renders the sliding card and writes its own
+        // scroll state back; a cancelled scroll tries to drift.
+        feed.isScrollEnabled = true
+        feed.panGestureRecognizer.isEnabled = true
+        feed.contentOffset = CGPoint(x: 0, y: 1250)
+        pager.contentOffset = CGPoint(x: 500, y: 0)
+        lock.reassert()
+        XCTAssertFalse(feed.isScrollEnabled)
+        XCTAssertFalse(feed.panGestureRecognizer.isEnabled)
+        XCTAssertEqual(feed.contentOffset, CGPoint(x: 0, y: 900))
+        XCTAssertEqual(pager.contentOffset, CGPoint(x: 393, y: 0))
+
+        lock.unlock()
+        XCTAssertFalse(lock.isLocked)
+        XCTAssertTrue(feed.isScrollEnabled)
+        XCTAssertTrue(feed.panGestureRecognizer.isEnabled)
+        XCTAssertTrue(pager.panGestureRecognizer.isEnabled)
+    }
+
+    @MainActor
+    func testSwipeLockRestoresTheStateItFoundNotAlwaysEnabled() {
+        // A list something else had already disabled (reaction
+        // picker) must not be switched on by a swipe ending.
+        let feed = UIScrollView(frame: CGRect(x: 0, y: 0, width: 393, height: 800))
+        feed.contentSize = CGSize(width: 393, height: 6000)
+        feed.isScrollEnabled = false
+        let lock = PostSwipeScrollLock()
+        lock.lock([feed])
+        lock.lock([feed]) // a second finger's worth of track calls changes nothing
+        lock.unlock()
+        XCTAssertFalse(feed.isScrollEnabled)
+        XCTAssertTrue(feed.panGestureRecognizer.isEnabled)
+        lock.unlock() // terminal paths can overlap; never a trap
+    }
+
     func testClosedPanelShieldNeverOutlivesThePanel() {
         XCTAssertTrue(PostGestureArbitration.panelShouldHide(isOpen: false, isSummonTracking: false))
         XCTAssertFalse(PostGestureArbitration.panelShouldHide(isOpen: true, isSummonTracking: false))
