@@ -608,8 +608,8 @@ final class ModulaKeyboardView: UIInputView {
             // Hold to keep deleting, faster after the first pause.
             deleteTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in
                 Task { @MainActor in
-                    guard let self, deleteTouched else { return }
-                    deleteTimer = Timer.scheduledTimer(withTimeInterval: 0.07, repeats: true) { [weak self] _ in
+                    guard let self, self.deleteTouched else { return }
+                    self.deleteTimer = Timer.scheduledTimer(withTimeInterval: 0.07, repeats: true) { [weak self] _ in
                         Task { @MainActor in self?.deleteBackward() }
                     }
                 }
