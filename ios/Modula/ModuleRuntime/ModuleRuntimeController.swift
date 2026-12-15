@@ -231,6 +231,12 @@ final class ModuleRuntimeController {
                 return blocked(session, .integrityFailed,
                                "\(manifest.name) didn’t pass its bundle integrity check, so it wasn’t opened.")
             }
+        } else if cached != nil {
+            // A cached release of an unknown media type is refused, never
+            // guessed from bytes and never a fallback to the bundled
+            // runtime under the cached manifest.
+            return blocked(session, .unavailable,
+                           "\(manifest.name) uses a format this app doesn’t support.")
         }
         ModulaLog.runtime.debug("Preparing module surface")
         sessions[session.id] = session
