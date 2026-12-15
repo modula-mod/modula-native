@@ -399,7 +399,9 @@ enum CreationValidation: Equatable, Sendable {
         case .empty: "Write something to publish."
         case .kindUnavailable(let kind): "\(kind.title) publishing isn’t available yet."
         case .unsupportedMedia: "This media type can’t be published yet."
-        case .tooManyFiles(let limit): "You can attach up to \(limit) items."
+        case .tooManyFiles(let limit):
+            limit > 0 ? "You can attach up to \(limit) \(limit == 1 ? "item" : "items")."
+                      : "Attachments aren’t available for this draft."
         case .invalidURL: "Enter a valid link."
         case .pollTooFewOptions: "Polls need at least two options."
         case .pollMissingQuestion: "Add a poll question."
@@ -463,10 +465,12 @@ enum CreationValidator {
             if draft.media.contains(where: { $0.kind == .image }) && !capabilities.photoPost && draft.kind != .story {
                 return .unsupportedMedia
             }
-            if draft.media.count > 1 && !capabilities.carouselPost {
-                return .tooManyFiles(limit: 1)
-            }
-            if let limit = capabilities.maxMediaCount, draft.media.count > limit {
+            // The same shared capacity the store enforces at attach
+            // time (carousel off = 1, stated count, or uncapped), so
+            // a draft the store filled can never be refused here for
+            // a different number. A restored draft over the limit is
+            // still refused whole, never trimmed.
+            if let limit = capabilities.mediaLimit, draft.media.count > limit {
                 return .tooManyFiles(limit: limit)
             }
         }
