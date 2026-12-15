@@ -113,11 +113,17 @@ enum ProductUIGovernedMedia {
     }
 
     /// The bounded query extension a `record.query` / `record.detail`
-    /// binding may declare. Present only when the binding uses a new key, a
-    /// route-parameter filter, or (inside a governed-media artifact) any
-    /// declared filters — a legacy binding's client-side filters keep their
+    /// binding may declare. Present only on the server validator's exact
+    /// trigger — `mediaRoles`, `sort`, `direction`, `continueWatching`, or
+    /// a route-parameter filter. `limit` and plain `filters` predate the
+    /// contract (the stored Vault and Tasks frontends carry both, and a
+    /// `record.revisions` limit besides), so neither ever triggers it by
+    /// itself: a limit is honoured only inside an otherwise governed
+    /// extension, and a legacy binding's client-side filters keep their
     /// old behaviour exactly, because its fields were never promised to be
-    /// server-filterable.
+    /// server-filterable. The stored fixtures carry no query `sort` or
+    /// `direction` at all (only the host's `sortParam`), which is what
+    /// makes those two safe triggers.
     struct QueryExtension: Equatable, Sendable {
         var mediaRoles: [String] = []
         var sort: String?
@@ -133,9 +139,14 @@ enum ProductUIGovernedMedia {
         case valid(QueryExtension)
     }
 
+    /// The server validator's `MEDIA_QUERY_KEYS`, exactly. `limit` is
+    /// deliberately not here.
     static let queryExtensionKeys: Set<String> = [
-        "mediaRoles", "sort", "direction", "limit", "continueWatching",
+        "mediaRoles", "sort", "direction", "continueWatching",
     ]
+
+    /// The closed record-state vocabulary a governed binding may name.
+    static let recordStates: Set<String> = ["active", "deleted"]
 
     // MARK: - Shape rules
 
@@ -244,10 +255,13 @@ enum ProductUIGovernedMedia {
 
     /// A binding's query extension, strictly. `record.detail` may ask for
     /// media roles and nothing else new; any other source may ask for none
-    /// of it. Unknown legacy query keys are left alone — the query object
-    /// predates this contract and was never closed.
+    /// of it. A governed binding also names a real record type and, when
+    /// it names a state, one word of the closed vocabulary — a package
+    /// must not shape host paths. Unknown legacy query keys are left
+    /// alone — the query object predates this contract and was never
+    /// closed.
     static func queryExtension(
-        of binding: JSONValue, governedArtifact: Bool, routeParamNames: Set<String>? = nil
+        of binding: JSONValue, routeParamNames: Set<String>? = nil
     ) -> QueryParse {
         let source = binding["source"]?.string ?? ""
         guard case .object(let query)? = binding["query"] else {
@@ -259,14 +273,22 @@ enum ProductUIGovernedMedia {
             guard case .object(let filters)? = filtersValue else { return false }
             return filters.values.contains { $0["routeParam"] != nil }
         }()
-        // The server validator's exact trigger, plus a declared limit:
-        // filters alone stay the legacy client-side rules, governed
-        // artifact or not.
-        _ = governedArtifact
+        // The server validator's exact trigger: a limit, plain filters or
+        // a record state alone stay the legacy rules, in a governed
+        // artifact or not, on any source — a stored `record.revisions`
+        // limit is not this contract's to refuse.
         let present = !newKeys.isEmpty || hasRouteParamFilter
         guard present else { return .none }
-        guard ["record.query", "record.detail"].contains(source) else { return .invalid }
+        guard ["record.query", "record.detail"].contains(source),
+              let recordType = binding["recordType"]?.string,
+              ProductUIDocument.isValidRecordType(recordType),
+              query["recordState"] == nil
+                || query["recordState"]?.string.map { recordStates.contains($0) } == true
+        else { return .invalid }
         if source == "record.detail" {
+            // The detail endpoint joins media roles and nothing else, so
+            // filters it would silently ignore are refused here rather
+            // than accepted and dropped.
             guard newKeys.isSubset(of: ["mediaRoles"]), filtersValue == nil else { return .invalid }
         }
         var parsed = QueryExtension()
@@ -360,6 +382,188 @@ enum ProductUIGovernedMedia {
         return items
     }
 
+    // MARK: - Per-binding loads and host-built paths
+
+    /// One record list the host loads for a view, and the cache key its
+    /// answer lives under. A governed binding is its own load, always:
+    /// two shelves of one type and state — continue watching beside all
+    /// stories, chapters by episode beside chapters by date — have
+    /// different filters, ordering and media roles, so one answer can
+    /// never stand in for the other. Legacy bindings keep the shared
+    /// `type|state` load they always had, and a referenced field type
+    /// keeps its own unfiltered shared load for the picker.
+    struct RecordQueryLoad: Equatable, Sendable {
+        let key: String
+        let type: String
+        let state: String
+        /// The binding that declared this load, or nil for a referenced
+        /// field type no binding queries.
+        let binding: JSONValue?
+    }
+
+    /// A governed binding's cache identity: type first, so the host's
+    /// type-wide invalidation after an attach still reaches it, then the
+    /// view, binding and route, length-prefixed so no id or route can
+    /// spell another binding's key. The route is part of it because a
+    /// route-parameter filter makes one view a different list per story.
+    static func cacheKey(type: String, viewId: String, bindingId: String, route: String) -> String {
+        let parts = [viewId, bindingId, route].map { "\($0.utf16.count):\($0)" }
+        return "\(type)|governed|" + parts.joined(separator: "|")
+    }
+
+    /// The cache key of a binding that declares a valid query extension,
+    /// or nil for a legacy binding, which keeps its shared key.
+    static func governedCacheKey(binding: JSONValue, viewId: String, route: String) -> String? {
+        guard let id = binding["id"]?.string,
+              let type = binding["recordType"]?.string,
+              case .valid = queryExtension(of: binding) else { return nil }
+        return cacheKey(type: type, viewId: viewId, bindingId: id, route: route)
+    }
+
+    static func queryLoads(
+        bindings: [JSONValue], referencedTypes: [String], viewId: String, route: String
+    ) -> [RecordQueryLoad] {
+        var loads: [RecordQueryLoad] = []
+        var keys: Set<String> = []
+        func append(_ load: RecordQueryLoad) {
+            guard keys.insert(load.key).inserted else { return }
+            loads.append(load)
+        }
+        for binding in bindings where binding["source"]?.string == "record.query" {
+            guard let type = binding["recordType"]?.string,
+                  ProductUIDocument.isValidRecordType(type) else { continue }
+            let state = binding["query"]?["recordState"]?.string ?? "active"
+            append(RecordQueryLoad(
+                key: governedCacheKey(binding: binding, viewId: viewId, route: route)
+                    ?? "\(type)|\(state)",
+                type: type, state: state, binding: binding
+            ))
+        }
+        for type in referencedTypes where ProductUIDocument.isValidRecordType(type) {
+            append(RecordQueryLoad(key: "\(type)|active", type: type, state: "active", binding: nil))
+        }
+        return loads
+    }
+
+    /// The record a governed node may draw. A row record counts only
+    /// when the template that produced it is the node's own binding —
+    /// never another shelf's row, and never a fall-back to a selected
+    /// record the node did not name.
+    static func resolvedRecord(
+        binding: String, row: ProductUIRecord?, rowBinding: String?,
+        selected: ProductUIRecord?
+    ) -> ProductUIRecord? {
+        if let row { return rowBinding == binding ? row : nil }
+        return selected
+    }
+
+    static func pathComponent(_ value: String) -> String? {
+        guard !value.isEmpty else { return nil }
+        return value.addingPercentEncoding(
+            withAllowedCharacters: CharacterSet.urlPathAllowed
+                .subtracting(CharacterSet(charactersIn: "/?#"))
+        )
+    }
+
+    static func queryComponent(_ value: String) -> String? {
+        value.addingPercentEncoding(
+            withAllowedCharacters: CharacterSet.urlQueryAllowed
+                .subtracting(CharacterSet(charactersIn: "&+=?#"))
+        )
+    }
+
+    /// One binding's list path, built by the host alone. The record type
+    /// is a validated name, every path and query component is
+    /// percent-encoded — a legacy state or membership field can no more
+    /// inject a parameter than a governed one can — and a limit counts
+    /// only inside a governed extension, so a stored legacy 20 never
+    /// shrinks a load the host used to make at 100. Nil when a governed
+    /// route-parameter filter cannot be filled from the open route, or
+    /// the binding's extension is not the contract: nothing loads,
+    /// never a wider query.
+    static func recordListPath(
+        moduleId: String, type: String, state: String, binding: JSONValue?,
+        routeParams: [String: String], search: String, sortPicker: String,
+        cursor: String? = nil
+    ) -> String? {
+        guard let module = GreenfieldClient.modulePath(moduleId),
+              ProductUIDocument.isValidRecordType(type),
+              let moduleComponent = pathComponent(module),
+              let typeComponent = pathComponent(type) else { return nil }
+        var declared: QueryExtension?
+        if let binding {
+            switch queryExtension(of: binding) {
+            case .none: break
+            case .invalid: return nil
+            case .valid(let parsed): declared = parsed
+            }
+        }
+        var parameters: [(String, String)] = [
+            ("limit", String(declared?.limit ?? 100)),
+            ("recordState", state),
+        ]
+        if declared?.continueWatching != true {
+            // A declared sort is the package's ordering (episodes in
+            // episode order) and outranks the host sort picker; continue
+            // watching is newest progress first, the server's to make.
+            parameters.append(("sort", declared?.sort
+                ?? (binding?["query"]?["sortParam"]?.string != nil ? sortPicker : "updatedAt")))
+            parameters.append(("direction", declared?.direction ?? "desc"))
+        }
+        if let declared {
+            guard let items = queryItems(declared, routeParams: routeParams) else { return nil }
+            parameters += items
+        }
+        if let field = binding?["query"]?["membership"]?["field"]?.string,
+           let param = binding?["query"]?["membership"]?["param"]?.string,
+           let recordID = routeParams[param] {
+            guard let data = try? JSONEncoder().encode(JSONValue.string(recordID)),
+                  let json = String(data: data, encoding: .utf8) else { return nil }
+            parameters.append(("contains.\(field)", json))
+        }
+        if binding?["query"]?["filterParam"]?.string == "folderId",
+           let recordID = routeParams["folderId"] {
+            parameters.append(("folder", recordID))
+        }
+        if !search.isEmpty { parameters.append(("q", search)) }
+        if let cursor { parameters.append(("cursor", cursor)) }
+        var encoded: [String] = []
+        for (name, value) in parameters {
+            guard let name = queryComponent(name), let value = queryComponent(value)
+            else { return nil }
+            encoded.append("\(name)=\(value)")
+        }
+        return "/v1/modules/\(moduleComponent)/records/\(typeComponent)?"
+            + encoded.joined(separator: "&")
+    }
+
+    /// One record's detail path: a validated type, an encoded id, and
+    /// only the media roles a governed binding declared.
+    static func detailPath(
+        moduleId: String, type: String, recordId: String, mediaRoles: [String] = []
+    ) -> String? {
+        guard let module = GreenfieldClient.modulePath(moduleId),
+              ProductUIDocument.isValidRecordType(type),
+              mediaRoles.count <= 4, mediaRoles.allSatisfy(isRole),
+              let moduleComponent = pathComponent(module),
+              let typeComponent = pathComponent(type),
+              let recordComponent = pathComponent(recordId) else { return nil }
+        let path = "/v1/modules/\(moduleComponent)/records/\(typeComponent)/\(recordComponent)"
+        guard !mediaRoles.isEmpty else { return path }
+        guard let roles = queryComponent(mediaRoles.joined(separator: ",")) else { return nil }
+        return "\(path)?mediaRoles=\(roles)"
+    }
+
+    /// The viewer's own progress row for one governed binding. Every
+    /// component is validated or encoded; the package named none of it.
+    static func progressPath(
+        moduleId: String, type: String, recordId: String, bindingId: String
+    ) -> String? {
+        guard let detail = detailPath(moduleId: moduleId, type: type, recordId: recordId),
+              let bindingComponent = pathComponent(bindingId) else { return nil }
+        return "\(detail)/media/\(bindingComponent)/progress"
+    }
+
     // MARK: - Whole-frontend validation
 
     /// Every governed-media rule that needs the view or the artifact around
@@ -380,20 +584,25 @@ enum ProductUIGovernedMedia {
             var duplicated: Set<String> = []
             var extensions: [String: QueryExtension] = [:]
             for binding in bindings {
-                guard let id = binding["id"]?.string else { continue }
+                let extensionParse = queryExtension(
+                    of: binding, routeParamNames: routeParamNames
+                )
+                if case .invalid = extensionParse { return false }
+                guard let id = binding["id"]?.string else {
+                    // A governed load is cached by its binding; one with
+                    // no id has no identity to cache under.
+                    if case .valid = extensionParse { return false }
+                    continue
+                }
                 if byId[id] != nil { duplicated.insert(id) }
                 byId[id] = binding
-                switch queryExtension(
-                    of: binding, governedArtifact: governedArtifact,
-                    routeParamNames: routeParamNames
-                ) {
-                case .none: break
-                case .invalid: return false
-                case .valid(let parsed): extensions[id] = parsed
-                }
+                if case .valid(let parsed) = extensionParse { extensions[id] = parsed }
             }
+            // A duplicated id is ambiguous, so no governed load may hide
+            // behind one, node or not.
+            guard duplicated.intersection(extensions.keys).isEmpty else { return false }
             var playbackCount = 0
-            func walk(_ node: JSONValue, inTemplate: Bool) -> Bool {
+            func walk(_ node: JSONValue, inTemplate: Bool, templateBinding: String?) -> Bool {
                 let type = node["type"]?.string ?? ""
                 if node["recordMedia"] != nil {
                     guard let parsed = ProductUIGovernedMedia.node(from: node),
@@ -408,6 +617,10 @@ enum ProductUIGovernedMedia {
                           let covered = extensions[parsed.binding]?.mediaRoles,
                           parsed.roles.allSatisfy(covered.contains)
                     else { return false }
+                    // In a per-record template the row is the template
+                    // binding's record, so a governed node there names
+                    // that binding or nothing honest.
+                    guard !inTemplate || templateBinding == parsed.binding else { return false }
                     if case .playback = parsed {
                         playbackCount += 1
                         // One player per view in v1, and never a per-record
@@ -432,18 +645,23 @@ enum ProductUIGovernedMedia {
                         return false
                     }
                 }
-                let childTemplate = inTemplate || ["recordList", "list"].contains(type)
+                let isTemplate = ["recordList", "list"].contains(type)
                 for child in node["children"]?.array ?? [] {
-                    guard walk(child, inTemplate: childTemplate) else { return false }
+                    guard walk(
+                        child, inTemplate: inTemplate || isTemplate,
+                        templateBinding: isTemplate ? node["binding"]?.string : templateBinding
+                    ) else { return false }
                 }
                 if let fallback = node["fallback"] {
-                    guard walk(fallback, inTemplate: inTemplate) else { return false }
+                    guard walk(fallback, inTemplate: inTemplate, templateBinding: templateBinding)
+                    else { return false }
                 }
                 return true
             }
-            if let root = view["root"], !walk(root, inTemplate: false) { return false }
+            if let root = view["root"], !walk(root, inTemplate: false, templateBinding: nil) { return false }
             if case .object(let states)? = view["states"] {
-                for state in states.values where !walk(state, inTemplate: false) { return false }
+                for state in states.values
+                where !walk(state, inTemplate: false, templateBinding: nil) { return false }
             }
         }
         return true

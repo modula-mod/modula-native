@@ -45,11 +45,12 @@ final class ModulaVideoPlaybackController {
     private var attachGeneration = 0
     private(set) var lastURL: URL?
     /// A source that is not a URL (governed record media: an authenticated
-    /// resource loader keyed by asset id). The key is the identity, and the
-    /// rebuild makes a fresh item from the same source for a retry or the
-    /// mini dock — the bytes still load through the source, so handing the
-    /// video over never turns it into a bare URL. Nil for URL playback.
-    @ObservationIgnored private(set) var itemSourceKey: String?
+    /// resource loader keyed by asset id). The identity is the asset bound
+    /// to the account and epoch that could read it, and the rebuild makes
+    /// a fresh item from the same source for a retry or the mini dock —
+    /// the bytes still load through the source, so handing the video over
+    /// never turns it into a bare URL. Nil for URL playback.
+    @ObservationIgnored private(set) var itemPlaybackIdentity: AuthenticatedMediaPlaybackIdentity?
     @ObservationIgnored private(set) var itemRebuild: (@MainActor () -> AVPlayerItem)?
 
     init() {
@@ -89,19 +90,24 @@ final class ModulaVideoPlaybackController {
     /// Everything after the item (stalls, failure, seek, speed, captions,
     /// PiP, the dock) is the shared controller, unchanged.
     func attach(
-        item: AVPlayerItem, sourceKey: String,
+        item: AVPlayerItem, identity: AuthenticatedMediaPlaybackIdentity,
         rebuild: @escaping @MainActor () -> AVPlayerItem,
         durationHint: TimeInterval? = nil
     ) {
-        if itemSourceKey == sourceKey, player != nil {
+        // The exact identity, account and epoch included: the same asset
+        // under another session never early-returns onto this item.
+        if itemPlaybackIdentity == identity, player != nil {
             if duration == 0, let durationHint, durationHint > 0 { duration = durationHint }
             return
         }
         ModulaSignpost.event("VideoAttach", "authenticated")
         attach(item: item, isFileURL: false, durationHint: durationHint, resumeURL: nil)
-        itemSourceKey = sourceKey
+        itemPlaybackIdentity = identity
         itemRebuild = rebuild
         lastURL = nil
+        // PiP can outlive this controller, so the player itself carries
+        // the identity an account change closes it by.
+        if let player { ModulaPiP.shared.bind(player, to: identity) }
     }
 
     private func attach(
@@ -265,9 +271,9 @@ final class ModulaVideoPlaybackController {
         let known = durationHint ?? (duration > 0 ? duration : nil)
         // A source-backed item retries through its own source; its
         // custom-scheme URL alone could load nothing.
-        if freshURL == nil, let key = itemSourceKey, let rebuild = itemRebuild {
+        if freshURL == nil, let identity = itemPlaybackIdentity, let rebuild = itemRebuild {
             release()
-            attach(item: rebuild(), sourceKey: key, rebuild: rebuild, durationHint: known)
+            attach(item: rebuild(), identity: identity, rebuild: rebuild, durationHint: known)
             play()
             return
         }
@@ -457,10 +463,10 @@ final class ModulaVideoPlaybackController {
     func release() {
         // URL-keyed local positions are for URL playback only; a governed
         // asset's custom-scheme identity is never written there.
-        if resumesPosition, itemSourceKey == nil, let url = currentURL {
+        if resumesPosition, itemPlaybackIdentity == nil, let url = currentURL {
             ModulaPlaybackPositions.record(currentSeconds, duration: duration, for: url)
         }
-        itemSourceKey = nil
+        itemPlaybackIdentity = nil
         itemRebuild = nil
         attachGeneration += 1
         if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
@@ -473,8 +479,12 @@ final class ModulaVideoPlaybackController {
         // ModulaPiP recycles it once PiP stops.
         if let player {
             if ModulaPiP.shared.isActive(player) {
+                // The governed identity stays registered with PiP, so an
+                // account change can still close what this controller no
+                // longer holds.
                 ModulaPiP.shared.recycleWhenStopped(player)
             } else {
+                ModulaPiP.shared.unbind(player)
                 ModulaPlayerPool.shared.recycle(player)
             }
         }
@@ -950,6 +960,16 @@ final class ModulaPiP: NSObject {
 
     private(set) var activePlayer: AVPlayer?
     @ObservationIgnored private var controllers: [ObjectIdentifier: AVPictureInPictureController] = [:]
+    /// Governed players and who they belong to, weakly: a player can
+    /// outlive its controller in PiP, and an account change must still
+    /// be able to stop it and drop its buffered frames.
+    @ObservationIgnored private var playbackIdentities:
+        [ObjectIdentifier: (identity: AuthenticatedMediaPlaybackIdentity, box: WeakPlayer)] = [:]
+
+    private final class WeakPlayer {
+        weak var player: AVPlayer?
+        init(_ player: AVPlayer) { self.player = player }
+    }
     @ObservationIgnored private var retainedView: UIView?
     @ObservationIgnored private var recycleOnStop: AVPlayer?
     @ObservationIgnored private var backgroundToken: NSObjectProtocol?
@@ -988,6 +1008,35 @@ final class ModulaPiP: NSObject {
         let key = ObjectIdentifier(player)
         if let pip, controllers[key] !== pip { return }
         controllers[key] = nil
+    }
+
+    func bind(_ player: AVPlayer, to identity: AuthenticatedMediaPlaybackIdentity) {
+        playbackIdentities[ObjectIdentifier(player)] = (identity, WeakPlayer(player))
+    }
+
+    func unbind(_ player: AVPlayer) {
+        playbackIdentities[ObjectIdentifier(player)] = nil
+    }
+
+    /// Every governed player whose account and epoch are no longer
+    /// current stops here — PiP closed, item dropped, buffered frames
+    /// gone — rather than playing a private video into the next
+    /// account. The shared account-change reset calls this with no
+    /// current binding, because a departing account has none; URL
+    /// playback carries no identity and is untouched.
+    func resetForAccountChange(current: GreenfieldClient.AccountBinding? = nil) {
+        let stale = playbackIdentities.filter {
+            AuthenticatedMediaPlaybackIdentity.shouldClose($0.value.identity, current: current)
+        }
+        for (key, entry) in stale {
+            controllers[key]?.stopPictureInPicture()
+            entry.box.player?.pause()
+            entry.box.player?.replaceCurrentItem(with: nil)
+            if let activePlayer, ObjectIdentifier(activePlayer) == key {
+                self.activePlayer = nil
+            }
+            playbackIdentities[key] = nil
+        }
     }
 
     func start(_ player: AVPlayer?) {
@@ -1041,6 +1090,9 @@ final class ModulaPiP: NSObject {
         }
         retainedView = nil
         if let recycle = recycleOnStop, recycle === player {
+            // No controller holds it now, so its governed identity goes
+            // with the item — a recycled player is nobody's.
+            unbind(recycle)
             ModulaPlayerPool.shared.recycle(recycle)
         }
         recycleOnStop = nil
@@ -1105,8 +1157,8 @@ final class ModulaVideoDock {
         // A source-backed video (governed record media) docks through its
         // own authenticated source; the item's URL stays an identity only
         // and is never loaded bare.
-        if let key = source.itemSourceKey, let rebuild = source.itemRebuild {
-            controller.attach(item: rebuild(), sourceKey: key, rebuild: rebuild)
+        if let identity = source.itemPlaybackIdentity, let rebuild = source.itemRebuild {
+            controller.attach(item: rebuild(), identity: identity, rebuild: rebuild)
         } else {
             controller.attach(url: url)
         }
@@ -1123,6 +1175,16 @@ final class ModulaVideoDock {
         item = nil
         expanded = false
         ModulaSignpost.event("DockClose")
+    }
+
+    /// A docked governed video — its title and frames included — belongs
+    /// to the account and epoch that docked it. When they are no longer
+    /// current the dock closes; a URL video is not this contract's.
+    func resetForAccountChange(current: GreenfieldClient.AccountBinding? = nil) {
+        guard AuthenticatedMediaPlaybackIdentity.shouldClose(
+            controller.itemPlaybackIdentity, current: current
+        ) else { return }
+        close()
     }
 }
 

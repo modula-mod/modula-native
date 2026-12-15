@@ -260,9 +260,8 @@ final class ProductUIGovernedMediaTests: XCTestCase {
           "mediaRoles":["poster","video"],"sort":"episode","direction":"asc","limit":50,
           "filters":{"story":{"routeParam":"storyId"},"state":"published"}}}
         """#)
-        guard case .valid(let parsed) = ProductUIGovernedMedia.queryExtension(
-            of: binding, governedArtifact: true
-        ) else { return XCTFail("extension refused") }
+        guard case .valid(let parsed) = ProductUIGovernedMedia.queryExtension(of: binding)
+        else { return XCTFail("extension refused") }
         XCTAssertEqual(parsed.sort, "episode")
         XCTAssertEqual(parsed.direction, "asc")
         XCTAssertEqual(parsed.limit, 50)
@@ -279,34 +278,51 @@ final class ProductUIGovernedMediaTests: XCTestCase {
     }
 
     func testQueryExtensionBounds() throws {
-        func parse(_ text: String, governed: Bool = true) throws -> ProductUIGovernedMedia.QueryParse {
-            ProductUIGovernedMedia.queryExtension(of: try json(text), governedArtifact: governed)
+        func parse(_ text: String) throws -> ProductUIGovernedMedia.QueryParse {
+            ProductUIGovernedMedia.queryExtension(of: try json(text))
         }
         let invalid = [
-            #"{"id":"a","source":"record.query","query":{"mediaRoles":["a","b","c","d","e"]}}"#,
-            #"{"id":"a","source":"record.query","query":{"mediaRoles":["poster","poster"]}}"#,
-            #"{"id":"a","source":"record.query","query":{"limit":101}}"#,
-            #"{"id":"a","source":"record.query","query":{"limit":1.5}}"#,
-            #"{"id":"a","source":"record.query","query":{"direction":"sideways"}}"#,
-            #"{"id":"a","source":"record.query","query":{"sort":"episode.number"}}"#,
-            #"{"id":"a","source":"record.query","query":{"continueWatching":"yes"}}"#,
-            #"{"id":"a","source":"record.query","query":{"continueWatching":true}}"#,
-            #"{"id":"a","source":"record.query","query":{"continueWatching":true,"mediaRoles":["video"],"sort":"episode"}}"#,
-            #"{"id":"a","source":"record.detail","query":{"sort":"episode"}}"#,
-            #"{"id":"a","source":"record.media","query":{"mediaRoles":["poster"]}}"#,
-            #"{"id":"a","source":"record.query","query":{"mediaRoles":["poster"],"filters":{"story":{"routeParam":"id","fallback":"all"}}}}"#,
-            #"{"id":"a","source":"record.query","query":{"mediaRoles":["poster"],"filters":{"a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7}}}"#,
+            #"{"id":"a","source":"record.query","recordType":"story","query":{"mediaRoles":["a","b","c","d","e"]}}"#,
+            #"{"id":"a","source":"record.query","recordType":"story","query":{"mediaRoles":["poster","poster"]}}"#,
+            #"{"id":"a","source":"record.query","recordType":"story","query":{"mediaRoles":["poster"],"limit":101}}"#,
+            #"{"id":"a","source":"record.query","recordType":"story","query":{"mediaRoles":["poster"],"limit":1.5}}"#,
+            #"{"id":"a","source":"record.query","query":{"mediaRoles":["poster"]}}"#,
+            #"{"id":"a","source":"record.query","recordType":"../story","query":{"mediaRoles":["poster"]}}"#,
+            #"{"id":"a","source":"record.query","recordType":"Story","query":{"mediaRoles":["poster"]}}"#,
+            #"{"id":"a","source":"record.query","recordType":"story","query":{"mediaRoles":["poster"],"recordState":"active&limit=1"}}"#,
+            #"{"id":"a","source":"record.query","recordType":"story","query":{"mediaRoles":["poster"],"recordState":"archived"}}"#,
+            #"{"id":"a","source":"record.detail","recordType":"story/../note","query":{"mediaRoles":["poster"]}}"#,
+            #"{"id":"a","source":"record.detail","recordType":"story","query":{"mediaRoles":["poster"],"filters":{"state":"published"}}}"#,
+            #"{"id":"a","source":"record.query","recordType":"story","query":{"direction":"sideways"}}"#,
+            #"{"id":"a","source":"record.query","recordType":"story","query":{"sort":"episode.number"}}"#,
+            #"{"id":"a","source":"record.query","recordType":"story","query":{"continueWatching":"yes"}}"#,
+            #"{"id":"a","source":"record.query","recordType":"story","query":{"continueWatching":true}}"#,
+            #"{"id":"a","source":"record.query","recordType":"story","query":{"continueWatching":true,"mediaRoles":["video"],"sort":"episode"}}"#,
+            #"{"id":"a","source":"record.detail","recordType":"story","query":{"sort":"episode"}}"#,
+            #"{"id":"a","source":"record.media","recordType":"story","query":{"mediaRoles":["poster"]}}"#,
+            #"{"id":"a","source":"record.query","recordType":"story","query":{"mediaRoles":["poster"],"filters":{"story":{"routeParam":"id","fallback":"all"}}}}"#,
+            #"{"id":"a","source":"record.query","recordType":"story","query":{"mediaRoles":["poster"],"filters":{"a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7}}}"#,
         ]
         for text in invalid { XCTAssertEqual(try parse(text), .invalid, text) }
-        // Legacy client-side filters are not an extension outside a
-        // governed artifact, and a plain binding stays plain.
-        XCTAssertEqual(
-            try parse(#"{"id":"a","source":"record.query","query":{"filters":{"pinned":true}}}"#, governed: false),
-            .none
-        )
+        // A limit, plain filters and a state are not an extension, in
+        // any artifact and on any source, and a plain binding stays
+        // plain. Sort and direction are triggers: no stored frontend
+        // carries either in a query.
+        for text in [
+            #"{"id":"a","source":"record.query","recordType":"note","query":{"filters":{"archived":false,"pinned":true},"limit":20,"recordState":"active","sortParam":"sort"}}"#,
+            #"{"id":"a","source":"record.revisions","recordType":"note","query":{"limit":100}}"#,
+            #"{"id":"a","source":"record.query","recordType":"task","query":{"limit":50,"recordState":"deleted"}}"#,
+            #"{"id":"a","source":"record.detail","recordType":"note","query":{"limit":1}}"#,
+        ] { XCTAssertEqual(try parse(text), .none, text) }
+        for text in [
+            #"{"id":"a","source":"record.query","recordType":"chapter","query":{"sort":"episode"}}"#,
+            #"{"id":"a","source":"record.query","recordType":"chapter","query":{"direction":"asc"}}"#,
+        ] {
+            guard case .valid = try parse(text) else { return XCTFail(text) }
+        }
         XCTAssertEqual(try parse(#"{"id":"a","source":"record.query"}"#), .none)
         guard case .valid(let watching) = try parse(
-            #"{"id":"a","source":"record.query","query":{"continueWatching":true,"mediaRoles":["poster","video"]}}"#
+            #"{"id":"a","source":"record.query","recordType":"story","query":{"continueWatching":true,"mediaRoles":["poster","video"]}}"#
         ) else { return XCTFail("continue watching refused") }
         XCTAssertTrue(watching.continueWatching)
     }
@@ -316,13 +332,279 @@ final class ProductUIGovernedMediaTests: XCTestCase {
             id: "1", revision: 1, data: ["state": .string("draft")], deleted: false
         )
         let governed = try json(
-            #"{"id":"a","source":"record.query","query":{"mediaRoles":["poster"],"filters":{"state":"published"}}}"#
+            #"{"id":"a","source":"record.query","recordType":"story","query":{"mediaRoles":["poster"],"filters":{"state":"published"}}}"#
         )
         XCTAssertEqual(
-            ProductUIRecords.visibleRecords([record], binding: governed, governedArtifact: true).count, 1
+            ProductUIRecords.visibleRecords([record], binding: governed).count, 1
         )
-        let legacy = try json(#"{"id":"a","source":"record.query","query":{"filters":{"state":"published"}}}"#)
+        let legacy = try json(#"{"id":"a","source":"record.query","recordType":"story","query":{"limit":20,"filters":{"state":"published"}}}"#)
         XCTAssertEqual(ProductUIRecords.visibleRecords([record], binding: legacy).count, 0)
+    }
+
+    /// The real stored frontends, not a paraphrase: Vault's revisions
+    /// limit, its limit-plus-client-filters shelves and Tasks' 50 all
+    /// parse, and not one binding in any of them is a governed query —
+    /// which is also the sort/direction re-check, since a query carrying
+    /// either would be one.
+    func testStoredVaultAndTasksFrontendsParseWithNoGovernedQuery() throws {
+        let fixtures = [
+            ("digital.modula.vault-notes-2.1.0-rc.6.frontend.json", "digital.modula.vault-notes", "2.1.0-rc.6"),
+            ("digital.modula.vault-notes-2.0.0-rc.2.frontend.json", "digital.modula.vault-notes", "2.0.0-rc.2"),
+            ("digital.modula.tasks-0.1.0-beta.1.frontend.json", "digital.modula.tasks", "0.1.0-beta.1"),
+            ("digital.modula.basic-0.1.0.frontend.json", "digital.modula.basic", "0.1.0"),
+        ]
+        for (name, product, version) in fixtures {
+            let url = URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent()
+                .appendingPathComponent("Fixtures")
+                .appendingPathComponent(name)
+            let parsed = try ProductUIDocument.parse(
+                data: try Data(contentsOf: url), productId: product, version: version
+            )
+            XCTAssertFalse(parsed.declaresGovernedMedia, name)
+            for view in parsed.views {
+                for binding in view["bindings"]?.array ?? [] {
+                    XCTAssertEqual(
+                        ProductUIGovernedMedia.queryExtension(of: binding), .none,
+                        "\(name) \(view["id"]?.string ?? "") \(binding["id"]?.string ?? "")"
+                    )
+                }
+            }
+        }
+    }
+
+    func testHostBuiltPathsEncodeAndHonourOnlyGovernedLimits() throws {
+        let legacy = try json(
+            #"{"id":"notes","source":"record.query","recordType":"note","query":{"filters":{"archived":false,"pinned":true},"limit":20,"recordState":"active","sortParam":"sort"}}"#
+        )
+        // The stored 20 never shrinks the load, and the client-side
+        // filters never reach the server.
+        XCTAssertEqual(
+            ProductUIGovernedMedia.recordListPath(
+                moduleId: "digital.modula.vault-notes", type: "note", state: "active",
+                binding: legacy, routeParams: [:], search: "", sortPicker: "updatedAt"
+            ),
+            "/v1/modules/digital.modula.vault-notes/records/note?limit=100&recordState=active&sort=updatedAt&direction=desc"
+        )
+        let governed = try json(
+            #"{"id":"stories","source":"record.query","recordType":"story","query":{"mediaRoles":["poster"],"limit":20,"sort":"episode","direction":"asc","filters":{"state":"published"}}}"#
+        )
+        XCTAssertEqual(
+            ProductUIGovernedMedia.recordListPath(
+                moduleId: productId, type: "story", state: "active",
+                binding: governed, routeParams: [:], search: "", sortPicker: "updatedAt"
+            ),
+            "/v1/modules/\(productId)/records/story?limit=20&recordState=active&sort=episode&direction=asc&mediaRoles=poster&filter.state=%22published%22"
+        )
+        // A package-shaped state is one encoded value, never a parameter.
+        XCTAssertEqual(
+            ProductUIGovernedMedia.recordListPath(
+                moduleId: productId, type: "story", state: "active&limit=1",
+                binding: nil, routeParams: [:], search: "", sortPicker: "updatedAt"
+            ),
+            "/v1/modules/\(productId)/records/story?limit=100&recordState=active%26limit%3D1&sort=updatedAt&direction=desc"
+        )
+        XCTAssertEqual(
+            ProductUIGovernedMedia.detailPath(
+                moduleId: productId, type: "chapter", recordId: "a/b?c#d",
+                mediaRoles: ["poster", "video"]
+            ),
+            "/v1/modules/\(productId)/records/chapter/a%2Fb%3Fc%23d?mediaRoles=poster,video"
+        )
+        XCTAssertEqual(
+            ProductUIGovernedMedia.progressPath(
+                moduleId: productId, type: "chapter", recordId: "c1", bindingId: "b/1"
+            ),
+            "/v1/modules/\(productId)/records/chapter/c1/media/b%2F1/progress"
+        )
+        for type in ["../chapter", "Chapter", "chapter/note", ""] {
+            XCTAssertNil(ProductUIGovernedMedia.detailPath(
+                moduleId: productId, type: type, recordId: "c1"
+            ), type)
+            XCTAssertNil(ProductUIGovernedMedia.recordListPath(
+                moduleId: productId, type: type, state: "active", binding: nil,
+                routeParams: [:], search: "", sortPicker: "updatedAt"
+            ), type)
+        }
+    }
+
+    private func makeRuntime(_ document: ProductUIDocument, path: String) -> ProductUIRuntime {
+        ProductUIRuntime(
+            document: document,
+            session: ModuleSession(
+                manifest: ModuleManifest(
+                    id: productId, name: productId, version: "1.0.0", runtime: "declarative",
+                    entry: "product-ui", permissions: [], minHostVersion: ">=1.0.0",
+                    minBridgeVersion: "0.1.0", collections: ["story", "chapter"]
+                ),
+                environment: ModuleEnvironment(
+                    colorScheme: "light", oled: false, reduceMotion: false, textScale: 1
+                )
+            ),
+            initialPath: path
+        )
+    }
+
+    /// Continue watching beside all stories: one type, one state, two
+    /// loads, two caches, two answers — and the shared list is neither.
+    func testGovernedShelvesLoadAndCachePerBinding() throws {
+        let view: [String: Any] = [
+            "id": "home", "kind": "collection",
+            "bindings": [
+                ["id": "watching", "source": "record.query", "recordType": "story",
+                 "query": ["continueWatching": true, "mediaRoles": ["poster", "video"]]],
+                ["id": "stories", "source": "record.query", "recordType": "story",
+                 "query": ["mediaRoles": ["poster"], "filters": ["state": "published"]]],
+            ],
+            "root": ["type": "section", "children": [
+                ["type": "recordList", "binding": "watching",
+                 "children": [posterNode(["binding": "watching"])]],
+                ["type": "recordList", "binding": "stories", "children": [posterNode()]],
+            ]],
+        ]
+        let runtime = makeRuntime(try document(views: [view]), path: "/")
+        let bindings = try XCTUnwrap(runtime.currentView?["bindings"]?.array)
+        let keys = try bindings.map { try XCTUnwrap(runtime.governedCacheKey(for: $0)) }
+        XCTAssertEqual(Set(keys).count, 2)
+        XCTAssertNotEqual(
+            ProductUIGovernedMedia.governedCacheKey(
+                binding: bindings[0], viewId: "home", route: "/other"
+            ),
+            keys[0]
+        )
+        // A legacy binding and a referenced picker type keep their shared
+        // loads beside the governed ones.
+        let legacy = try json(
+            #"{"id":"plain","source":"record.query","recordType":"story","query":{"limit":20}}"#
+        )
+        let loads = ProductUIGovernedMedia.queryLoads(
+            bindings: bindings + [legacy], referencedTypes: ["story", "folder"],
+            viewId: "home", route: "/"
+        )
+        XCTAssertEqual(loads.map(\.key), keys + ["story|active", "folder|active"])
+        XCTAssertEqual(loads.map { $0.binding?["id"]?.string }, ["watching", "stories", "plain", nil])
+        let paths = loads.prefix(2).map {
+            ProductUIGovernedMedia.recordListPath(
+                moduleId: productId, type: $0.type, state: $0.state, binding: $0.binding,
+                routeParams: [:], search: "", sortPicker: "updatedAt"
+            )
+        }
+        XCTAssertTrue(paths[0]?.contains("continueWatching=true") == true)
+        XCTAssertFalse(paths[0]?.contains("sort=") == true)
+        XCTAssertTrue(paths[1]?.contains("filter.state=") == true)
+
+        runtime.serverRecords[keys[0]] = [
+            ProductUIRecord(id: "w", revision: 1, data: ["title": .string("Watching")], deleted: false)
+        ]
+        runtime.serverRecords[keys[1]] = [
+            ProductUIRecord(id: "s", revision: 1, data: ["title": .string("Story")], deleted: false)
+        ]
+        runtime.serverRecords["story|active"] = [
+            ProductUIRecord(id: "wrong", revision: 1, data: [:], deleted: false)
+        ]
+        runtime.refresh()
+        XCTAssertEqual(runtime.records["watching"]?.map(\.id), ["w"])
+        XCTAssertEqual(runtime.records["stories"]?.map(\.id), ["s"])
+    }
+
+    func testGovernedDetailKeepsItsOwnAnswer() throws {
+        var view = chapterView()
+        view["bindings"] = [
+            ["id": "chapter", "source": "record.detail", "recordType": "chapter",
+             "recordIdParam": "chapterId", "query": ["mediaRoles": ["poster", "video"]]],
+            ["id": "chapters", "source": "record.query", "recordType": "chapter",
+             "query": ["mediaRoles": ["poster"], "sort": "episode", "direction": "asc"]],
+        ]
+        let runtime = makeRuntime(try document(views: [homeView(), view]), path: "/chapter/c1")
+        let bindings = try XCTUnwrap(runtime.currentView?["bindings"]?.array)
+        let keys = try bindings.map { try XCTUnwrap(runtime.governedCacheKey(for: $0)) }
+        XCTAssertEqual(Set(keys).count, 2)
+        runtime.serverRecords[keys[0]] = [
+            ProductUIRecord(id: "c1", revision: 1, data: ["title": .string("Detail")], deleted: false)
+        ]
+        runtime.serverRecords[keys[1]] = [
+            ProductUIRecord(id: "c2", revision: 1, data: ["title": .string("Shelf")], deleted: false)
+        ]
+        runtime.serverRecords["chapter|active"] = [
+            ProductUIRecord(id: "c1", revision: 1, data: ["title": .string("Wrong")], deleted: false)
+        ]
+        runtime.refresh()
+        XCTAssertEqual(runtime.selected["chapter"]?.value("title"), "Detail")
+        XCTAssertEqual(runtime.records["chapters"]?.map(\.id), ["c2"])
+    }
+
+    func testTemplateBindingMustBeTheNodesOwn() {
+        var view = homeView(children: [posterNode(["binding": "watching"])])
+        view["bindings"] = [
+            ["id": "stories", "source": "record.query", "recordType": "story",
+             "query": ["mediaRoles": ["poster"]]],
+            ["id": "watching", "source": "record.query", "recordType": "story",
+             "query": ["mediaRoles": ["poster"]]],
+        ]
+        assertRefused { try document(views: [view]) }
+        // A duplicated governed id is ambiguous even with no node on it.
+        var duplicated = homeView()
+        duplicated["bindings"] = [
+            ["id": "stories", "source": "record.query", "recordType": "story",
+             "query": ["mediaRoles": ["poster"]]],
+            ["id": "stories", "source": "record.query", "recordType": "story",
+             "query": ["mediaRoles": ["cover"]]],
+        ]
+        assertRefused { try document(views: [duplicated]) }
+
+        let row = ProductUIRecord(id: "r", revision: 1, data: [:], deleted: false)
+        let selected = ProductUIRecord(id: "s", revision: 1, data: [:], deleted: false)
+        XCTAssertEqual(
+            ProductUIGovernedMedia.resolvedRecord(
+                binding: "stories", row: row, rowBinding: "stories", selected: selected
+            )?.id,
+            "r"
+        )
+        XCTAssertNil(ProductUIGovernedMedia.resolvedRecord(
+            binding: "stories", row: row, rowBinding: "watching", selected: selected
+        ))
+        XCTAssertNil(ProductUIGovernedMedia.resolvedRecord(
+            binding: "stories", row: row, rowBinding: nil, selected: selected
+        ))
+        XCTAssertEqual(
+            ProductUIGovernedMedia.resolvedRecord(
+                binding: "stories", row: nil, rowBinding: nil, selected: selected
+            )?.id,
+            "s"
+        )
+    }
+
+    /// The dock/PiP/source identity decision: the exact account and epoch
+    /// survive, everything else closes, and URL playback is not governed.
+    func testPlaybackIdentityIsBoundToAccountEpoch() {
+        let mine = GreenfieldClient.AccountBinding(accountID: "acct-a", epoch: 3)
+        let identity = AuthenticatedMediaPlaybackIdentity(assetId: assetId, account: mine)
+        XCTAssertNotEqual(
+            identity.sourceKey,
+            AuthenticatedMediaPlaybackIdentity(
+                assetId: assetId,
+                account: GreenfieldClient.AccountBinding(accountID: "acct-a", epoch: 4)
+            ).sourceKey
+        )
+        XCTAssertNotEqual(
+            identity.sourceKey,
+            AuthenticatedMediaPlaybackIdentity(
+                assetId: assetId,
+                account: GreenfieldClient.AccountBinding(accountID: "acct-b", epoch: 3)
+            ).sourceKey
+        )
+        XCTAssertTrue(identity.survives(mine))
+        XCTAssertFalse(AuthenticatedMediaPlaybackIdentity.shouldClose(identity, current: mine))
+        XCTAssertTrue(AuthenticatedMediaPlaybackIdentity.shouldClose(identity, current: nil))
+        XCTAssertTrue(AuthenticatedMediaPlaybackIdentity.shouldClose(
+            identity,
+            current: GreenfieldClient.AccountBinding(accountID: "acct-a", epoch: 4)
+        ))
+        XCTAssertTrue(AuthenticatedMediaPlaybackIdentity.shouldClose(
+            identity,
+            current: GreenfieldClient.AccountBinding(accountID: "acct-b", epoch: 3)
+        ))
+        XCTAssertFalse(AuthenticatedMediaPlaybackIdentity.shouldClose(nil, current: nil))
     }
 
     // MARK: - DTO and role resolution

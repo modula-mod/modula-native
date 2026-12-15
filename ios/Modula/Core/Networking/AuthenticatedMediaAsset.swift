@@ -15,6 +15,42 @@ final class RedirectRefusingDelegate: NSObject, URLSessionTaskDelegate, @uncheck
     }
 }
 
+/// Who one governed video belongs to: the asset the server supplied and
+/// the account-and-epoch binding that could read it. The bytes already
+/// fail on an account switch, but a player also holds a title and
+/// buffered frames, so the source, the mini dock and Picture in Picture
+/// all carry this identity and close when it stops being current. The
+/// same asset under another account — or the same account signed out
+/// and back in — is a different source, never an early return onto the
+/// previous session's item.
+struct AuthenticatedMediaPlaybackIdentity: Equatable, Sendable {
+    let assetId: String
+    let account: GreenfieldClient.AccountBinding
+
+    /// The controller's key for this source: account, epoch and asset,
+    /// length-prefixed so no account id can spell another's key. Never
+    /// a URL.
+    var sourceKey: String {
+        "governed-attachment|\(account.accountID.utf16.count):\(account.accountID)"
+            + "|\(account.epoch)|\(assetId)"
+    }
+
+    func survives(_ current: GreenfieldClient.AccountBinding?) -> Bool {
+        current == account
+    }
+
+    /// The teardown decision, pure: governed playback closes unless the
+    /// exact account and epoch it was bound to are still current. URL
+    /// playback carries no identity and is not this contract's to close.
+    static func shouldClose(
+        _ identity: AuthenticatedMediaPlaybackIdentity?,
+        current: GreenfieldClient.AccountBinding?
+    ) -> Bool {
+        guard let identity else { return false }
+        return !identity.survives(current)
+    }
+}
+
 /// The authenticated asset source for governed record media (media v1).
 ///
 /// AVFoundation is handed a custom-scheme URL that names only the asset id
@@ -68,8 +104,11 @@ final class AuthenticatedMediaAssetSource: NSObject, AVAssetResourceLoaderDelega
         super.init()
     }
 
-    /// The controller's identity for this source: the asset, never a URL.
-    var sourceKey: String { "governed-attachment:\(assetId)" }
+    /// The controller's identity for this source: the asset bound to the
+    /// account and epoch that could read it, never a URL.
+    var identity: AuthenticatedMediaPlaybackIdentity {
+        AuthenticatedMediaPlaybackIdentity(assetId: assetId, account: binding)
+    }
 
     /// A fresh player item whose asset loads only through this delegate.
     /// The delegate is retained by the asset itself, so the item stays

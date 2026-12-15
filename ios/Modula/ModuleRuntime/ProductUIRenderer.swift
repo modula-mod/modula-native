@@ -416,10 +416,13 @@ struct ProductUIHostView: View {
     }
 
     private func mediaPath(for request: ProductUIMediaAttachmentRequest) -> String {
-        let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))
-        let encoded = request.recordId.addingPercentEncoding(withAllowedCharacters: allowed)
-            ?? request.recordId
-        return "/v1/modules/\(session.manifest.id)/records/\(request.recordType)/\(encoded)/media"
+        // The type was validated when the request was made; the detail
+        // builder re-checks it and encodes every component. An empty
+        // path can only fail the request, never shape another one.
+        guard let detail = ProductUIGovernedMedia.detailPath(
+            moduleId: session.manifest.id, type: request.recordType, recordId: request.recordId
+        ) else { return "" }
+        return "\(detail)/media"
     }
 
     /// One bind. A governed `cardinality: "one"` attach sends
@@ -501,8 +504,14 @@ struct ProductUIHostView: View {
     }
 
     private func detachMedia(_ request: ProductUIMediaDetachmentRequest) async {
-        guard let accountID = app.auth.account?.accountId else { return }
-        let path = "/v1/modules/\(session.manifest.id)/records/\(request.recordType)/\(request.recordId)/media/\(request.bindingId)"
+        guard let accountID = app.auth.account?.accountId,
+              let detail = ProductUIGovernedMedia.detailPath(
+                  moduleId: session.manifest.id, type: request.recordType,
+                  recordId: request.recordId
+              ),
+              let binding = ProductUIGovernedMedia.pathComponent(request.bindingId)
+        else { return }
+        let path = "\(detail)/media/\(binding)"
         do {
             let _: JSONValue = try await app.client.moduleRequest(
                 method: "DELETE", path: path, body: nil, expectedAccountID: accountID
@@ -727,58 +736,59 @@ struct ProductUIHostView: View {
         let requestedQuery = runtime.query
         let requestedSort = runtime.sort
         let bindings = runtime.currentView?["bindings"]?.array ?? []
-        var pairs: [(String, String)] = []
-        for binding in bindings {
-            let source = binding["source"]?.string ?? ""
-            guard source == "record.query",
-                  let type = binding["recordType"]?.string,
-                  type.range(of: "^[a-z][a-z0-9-]{0,63}$", options: .regularExpression) != nil else { continue }
-            let state = binding["query"]?["recordState"]?.string ?? "active"
-            if !pairs.contains(where: { $0.0 == type && $0.1 == state }) { pairs.append((type, state)) }
-        }
-        for type in ProductUILayout.referencedRecordTypes(in: runtime.currentView)
-        where type.range(of: "^[a-z][a-z0-9-]{0,63}$", options: .regularExpression) != nil
-            && !pairs.contains(where: { $0.0 == type && $0.1 == "active" }) {
-            pairs.append((type, "active"))
-        }
+        // A governed binding is its own load under its own key; legacy
+        // bindings and referenced field types keep the shared loads they
+        // always had. No binding ever renders another's answer.
+        let loads = ProductUIGovernedMedia.queryLoads(
+            bindings: bindings,
+            referencedTypes: ProductUILayout.referencedRecordTypes(in: runtime.currentView),
+            viewId: runtime.currentView?["id"]?.string ?? "", route: requestedRoute
+        )
         var loaded: [String: [ProductUIRecord]] = [:]
         var firstError: Error?
         var detailError: Error?
         var nextCursors: [String: String] = [:]
-        for (type, state) in pairs {
-            guard let path = recordQueryPath(type: type, state: state, bindings: bindings) else {
+        for load in loads {
+            guard let path = recordQueryPath(load) else {
                 // A declared route-parameter filter the open route cannot
                 // fill loads nothing, never a wider query.
-                loaded["\(type)|\(state)"] = []
+                loaded[load.key] = []
                 continue
             }
             do {
                 let value: JSONValue = try await app.client.moduleRequest(
                     method: "GET", path: path, body: nil, expectedAccountID: accountID
                 )
-                loaded["\(type)|\(state)"] = ProductUIRuntime.records(from: value)
-                if let cursor = value["nextCursor"]?.string { nextCursors["\(type)|\(state)"] = cursor }
+                loaded[load.key] = ProductUIRuntime.records(from: value)
+                if let cursor = value["nextCursor"]?.string { nextCursors[load.key] = cursor }
             } catch {
                 if firstError == nil { firstError = error }
             }
         }
         for binding in bindings where binding["source"]?.string == "record.detail" {
             guard let type = binding["recordType"]?.string,
+                  ProductUIDocument.isValidRecordType(type),
                   let recordId = runtime.routeParams[binding["recordIdParam"]?.string ?? "id"],
-                  !recordId.isEmpty,
-                  let encoded = recordId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))) else { continue }
-            var path = "/v1/modules/\(moduleID)/records/\(type)/\(encoded)"
-            if case .valid(let parsed) = ProductUIGovernedMedia.queryExtension(
-                of: binding, governedArtifact: runtime.document.declaresGovernedMedia
-            ), !parsed.mediaRoles.isEmpty {
-                path += "?mediaRoles=\(parsed.mediaRoles.joined(separator: ","))"
+                  !recordId.isEmpty else { continue }
+            var mediaRoles: [String] = []
+            if case .valid(let parsed) = ProductUIGovernedMedia.queryExtension(of: binding) {
+                mediaRoles = parsed.mediaRoles
             }
+            guard let path = ProductUIGovernedMedia.detailPath(
+                moduleId: moduleID, type: type, recordId: recordId, mediaRoles: mediaRoles
+            ) else { continue }
+            let governedKey = runtime.governedCacheKey(for: binding)
             do {
                 let value: JSONValue = try await app.client.moduleRequest(
                     method: "GET", path: path,
                     body: nil, expectedAccountID: accountID
                 )
-                if let record = ProductUIRuntime.records(from: value).first {
+                let record = ProductUIRuntime.records(from: value).first
+                if let governedKey {
+                    // Its own answer: a same-type shelf keeps its own
+                    // records, and the detail keeps its media join.
+                    loaded[governedKey] = record.map { [$0] } ?? []
+                } else if let record {
                     var items = loaded["\(type)|active"] ?? []
                     items.removeAll { $0.id == record.id }
                     items.insert(record, at: 0)
@@ -839,92 +849,55 @@ struct ProductUIHostView: View {
             runtime.lastError = (detailError as? APIError)?.userFacingMessage ?? "Couldn’t open this record."
             return
         }
-        if let firstError, loaded.isEmpty, !pairs.isEmpty {
+        if let firstError, loaded.isEmpty, !loads.isEmpty {
             runtime.viewState = (firstError as? APIError)?.code == "FORBIDDEN" ? "permissionDenied" : runtime.online ? "error" : "offline"
             runtime.lastError = (firstError as? APIError)?.userFacingMessage ?? "Couldn’t load this collection. Try again."
             return
         }
         for (key, items) in loaded { runtime.serverRecords[key] = items }
-        for (type, state) in pairs {
-            let key = "\(type)|\(state)"
-            runtime.nextPageCursors[key] = nextCursors[key]
+        for load in loads {
+            runtime.nextPageCursors[load.key] = nextCursors[load.key]
         }
         runtime.recordSource = nil
         runtime.refresh()
     }
 
-    /// Nil only when a governed query extension names a route parameter
-    /// the open route does not carry. The extension itself was validated
-    /// whole at parse; the server re-checks every field against the
-    /// collection definition, joins the media roles in one query, and owns
-    /// typed numeric ordering and reference scoping — this host no longer
-    /// re-filters or re-orders what it declared.
-    private func recordQueryPath(type: String, state: String, bindings: [JSONValue], cursor: String? = nil) -> String? {
-        let binding = bindings.first {
-            $0["source"]?.string == "record.query" && $0["recordType"]?.string == type
-                && ($0["query"]?["recordState"]?.string ?? "active") == state
-        }
-        var declared: ProductUIGovernedMedia.QueryExtension?
-        if let binding, case .valid(let parsed) = ProductUIGovernedMedia.queryExtension(
-            of: binding, governedArtifact: runtime.document.declaresGovernedMedia
-        ) { declared = parsed }
-        let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&+=?#"))
-        var path = "/v1/modules/\(session.manifest.id)/records/\(type)?limit=\(declared?.limit ?? 100)&recordState=\(state)"
-        if let declared, declared.continueWatching, declared.sort == nil {
-            // Newest progress first is the server's ordering to make.
-        } else {
-            // A declared sort is the package's ordering (episodes in
-            // episode order) and outranks the host sort picker.
-            let sort = declared?.sort
-                ?? (binding?["query"]?["sortParam"]?.string != nil ? runtime.sort : "updatedAt")
-            path += "&sort=\(sort)&direction=\(declared?.direction ?? "desc")"
-        }
-        if let declared {
-            guard let items = ProductUIGovernedMedia.queryItems(declared, routeParams: runtime.routeParams)
-            else { return nil }
-            for (name, value) in items {
-                guard let encoded = value.addingPercentEncoding(withAllowedCharacters: allowed)
-                else { return nil }
-                path += "&\(name)=\(encoded)"
-            }
-        }
-        if let field = binding?["query"]?["membership"]?["field"]?.string,
-           let param = binding?["query"]?["membership"]?["param"]?.string,
-           let recordID = runtime.routeParams[param],
-           let encoded = "\"\(recordID)\"".addingPercentEncoding(withAllowedCharacters: allowed) {
-            path += "&contains.\(field)=\(encoded)"
-        }
-        if binding?["query"]?["filterParam"]?.string == "folderId",
-           let recordID = runtime.routeParams["folderId"],
-           let encoded = recordID.addingPercentEncoding(withAllowedCharacters: allowed) {
-            path += "&folder=\(encoded)"
-        }
-        if !runtime.query.isEmpty,
-           let encoded = runtime.query.addingPercentEncoding(withAllowedCharacters: allowed) {
-            path += "&q=\(encoded)"
-        }
-        if let cursor, let encoded = cursor.addingPercentEncoding(withAllowedCharacters: allowed) {
-            path += "&cursor=\(encoded)"
-        }
-        return path
+    /// This load's own path, from its own binding — never the first
+    /// binding of a type. Nil only when a governed query extension names
+    /// a route parameter the open route does not carry. The extension
+    /// itself was validated whole at parse; the server re-checks every
+    /// field against the collection definition, joins the media roles in
+    /// one query, and owns typed numeric ordering and reference scoping —
+    /// this host no longer re-filters or re-orders what it declared.
+    private func recordQueryPath(
+        _ load: ProductUIGovernedMedia.RecordQueryLoad, cursor: String? = nil
+    ) -> String? {
+        ProductUIGovernedMedia.recordListPath(
+            moduleId: session.manifest.id, type: load.type, state: load.state,
+            binding: load.binding, routeParams: runtime.routeParams,
+            search: runtime.query, sortPicker: runtime.sort, cursor: cursor
+        )
     }
 
     private func loadNextPage(_ key: String) async {
+        // The key names one load of the open view — a governed binding's
+        // own, or a shared legacy one — so a next page can never be
+        // another shelf's query with this shelf's cursor.
         guard !runtime.loadingNextPage,
               let cursor = runtime.nextPageCursors[key],
               let accountID = app.auth.account?.accountId,
-              let separator = key.lastIndex(of: "|") else { return }
-        let type = String(key[..<separator])
-        let state = String(key[key.index(after: separator)...])
+              let load = ProductUIGovernedMedia.queryLoads(
+                  bindings: runtime.currentView?["bindings"]?.array ?? [],
+                  referencedTypes: ProductUILayout.referencedRecordTypes(in: runtime.currentView),
+                  viewId: runtime.currentView?["id"]?.string ?? "", route: runtime.route
+              ).first(where: { $0.key == key }) else { return }
         let route = runtime.route
         let query = runtime.query
         let sort = runtime.sort
         runtime.loadingNextPage = true
         defer { runtime.loadingNextPage = false }
         do {
-            guard let path = recordQueryPath(type: type, state: state,
-                                       bindings: runtime.currentView?["bindings"]?.array ?? [], cursor: cursor)
-            else { return }
+            guard let path = recordQueryPath(load, cursor: cursor) else { return }
             let value: JSONValue = try await app.client.moduleRequest(
                 method: "GET", path: path, body: nil, expectedAccountID: accountID
             )
@@ -1072,6 +1045,9 @@ struct ProductUINode: View {
     var provenance: ProductUIProvenance
     /// The record this row is drawing. Nil for screen-level nodes.
     var record: ProductUIRecord? = nil
+    /// The binding whose template produced that row, so a governed node
+    /// can tell its own shelf's record from another's.
+    var recordBinding: String? = nil
     /// Buttons inside a scrolling toolbar stay compact so the form keeps the screen width.
     var compact = false
     @State private var showsConfirmation = false
@@ -1158,9 +1134,9 @@ struct ProductUINode: View {
                 // the honest unavailable state, never a URL.
                 switch ProductUIGovernedMedia.node(from: node) {
                 case .image(let governed):
-                    ProductUIGovernedImageView(node: governed, runtime: runtime, record: record)
+                    ProductUIGovernedImageView(node: governed, runtime: runtime, record: record, recordBinding: recordBinding)
                 case .playback(let governed):
-                    ProductUIGovernedPlaybackView(node: governed, runtime: runtime, record: record)
+                    ProductUIGovernedPlaybackView(node: governed, runtime: runtime, record: record, recordBinding: recordBinding)
                 case nil:
                     ProductUIGovernedUnavailable(aspect: .landscape, label: "Media unavailable")
                 }
@@ -1291,13 +1267,13 @@ struct ProductUINode: View {
 
     @ViewBuilder private var children: some View {
         ForEach(Array((node["children"]?.array ?? []).enumerated()), id: \.offset) { _, child in
-            ProductUINode(node: child, runtime: runtime, provenance: provenance, record: record, compact: compact)
+            ProductUINode(node: child, runtime: runtime, provenance: provenance, record: record, recordBinding: recordBinding, compact: compact)
         }
     }
 
     @ViewBuilder private var scrollingChildren: some View {
         ForEach(Array((node["children"]?.array ?? []).enumerated()), id: \.offset) { _, child in
-            ProductUINode(node: child, runtime: runtime, provenance: provenance, record: record, compact: true)
+            ProductUINode(node: child, runtime: runtime, provenance: provenance, record: record, recordBinding: recordBinding, compact: true)
         }
     }
 
@@ -1537,7 +1513,7 @@ struct ProductUINode: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                     if let template = node["children"]?.array?.first {
-                        ProductUINode(node: template, runtime: runtime, provenance: provenance, record: item, compact: true)
+                        ProductUINode(node: template, runtime: runtime, provenance: provenance, record: item, recordBinding: bindingID, compact: true)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 11)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1633,7 +1609,7 @@ struct ProductUINode: View {
                binding["source"]?.string == "record.query",
                let type = binding["recordType"]?.string {
                 let state = binding["query"]?["recordState"]?.string ?? "active"
-                let key = "\(type)|\(state)"
+                let key = runtime.governedCacheKey(for: binding) ?? "\(type)|\(state)"
                 if runtime.nextPageCursors[key] != nil {
                     Button("Load more") { runtime.requestedNextPage = key }
                         .disabled(runtime.loadingNextPage)
@@ -1671,7 +1647,7 @@ struct ProductUINode: View {
             }
             VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
                 if let template = node["children"]?.array?.first {
-                    ProductUINode(node: template, runtime: runtime, provenance: provenance, record: item, compact: true)
+                    ProductUINode(node: template, runtime: runtime, provenance: provenance, record: item, recordBinding: node["binding"]?.string, compact: true)
                 } else {
                     Text(item.value("title").isEmpty ? "Untitled" : item.value("title"))
                         .font(.body.weight(.semibold))

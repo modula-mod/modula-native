@@ -87,7 +87,10 @@ final class ProductUIRuntime {
     var pendingMutations: [ProductUIMutation] = []
     /// The account-backed write the host should send. Nil while idle.
     var serverMutation: ProductUIMutation?
-    /// Records fetched for this account, keyed by `type|recordState`.
+    /// Records fetched for this account. Legacy lists keep their shared
+    /// `type|recordState` key; a governed binding has its own
+    /// `ProductUIGovernedMedia.cacheKey`, so two shelves of one type can
+    /// never render each other's records.
     var serverRecords: [String: [ProductUIRecord]] = [:]
     var nextPageCursors: [String: String] = [:]
     var requestedNextPage: String?
@@ -279,10 +282,18 @@ final class ProductUIRuntime {
                 case "record.revisions": hasCached = serverRecords["\(type)|revisions|\(recordID)"] != nil
                 case "record.revision": hasCached = serverRecords["\(type)|revision|\(recordID)|\(revision)"] != nil
                 case "record.media": hasCached = serverRecords["\(type)|media|\(recordID)"] != nil
-                default: hasCached = recordSource != nil
-                    || serverRecords["\(type)|\(state)"] != nil
-                    || serverRecords["\(type)|active"] != nil
-                    || serverRecords["\(type)|deleted"] != nil
+                default:
+                    if recordSource != nil {
+                        hasCached = true
+                    } else if let key = governedCacheKey(for: binding) {
+                        // Its own answer or none: a shared list of the
+                        // same type is not this binding's records.
+                        hasCached = serverRecords[key] != nil
+                    } else {
+                        hasCached = serverRecords["\(type)|\(state)"] != nil
+                            || serverRecords["\(type)|active"] != nil
+                            || serverRecords["\(type)|deleted"] != nil
+                    }
                 }
                 if !hasCached {
                     waitingForRecords = true
@@ -292,15 +303,22 @@ final class ProductUIRuntime {
             if source == "record.query" {
                 let type = binding["recordType"]?.string ?? fallbackRecordType ?? id
                 let state = binding["query"]?["recordState"]?.string ?? "active"
-                let items = ProductUIRecords.visibleRecords(loadRecords(type: type, state: state, query: query), binding: binding, routeParams: routeParams, governedArtifact: document.declaresGovernedMedia)
+                let items = ProductUIRecords.visibleRecords(loadRecords(binding: binding, type: type, state: state, query: query), binding: binding, routeParams: routeParams)
                 records[id] = items
                 if items.isEmpty { emptyRecordBindings += 1 }
             } else if source == "record.detail" {
                 let type = binding["recordType"]?.string ?? ""
                 let param = binding["recordIdParam"]?.string ?? "id"
                 let recordId = routeParams[param] ?? ""
-                let item = loadRecords(type: type, state: "active", query: "").first(where: { $0.id == recordId })
-                    ?? loadRecords(type: type, state: "deleted", query: "").first(where: { $0.id == recordId })
+                let item: ProductUIRecord?
+                if recordSource == nil, let key = governedCacheKey(for: binding) {
+                    // The detail load's own answer, media join and all —
+                    // never a same-type list's copy of the record.
+                    item = serverRecords[key]?.first(where: { $0.id == recordId })
+                } else {
+                    item = loadRecords(type: type, state: "active", query: "").first(where: { $0.id == recordId })
+                        ?? loadRecords(type: type, state: "deleted", query: "").first(where: { $0.id == recordId })
+                }
                 if let item {
                     selected[id] = item
                     records[id] = [item]
@@ -965,8 +983,24 @@ final class ProductUIRuntime {
         return ""
     }
 
+    /// A governed binding's own cache key in the open view and route, or
+    /// nil for a legacy binding on its shared key.
+    func governedCacheKey(for binding: JSONValue) -> String? {
+        ProductUIGovernedMedia.governedCacheKey(
+            binding: binding, viewId: currentView?["id"]?.string ?? "", route: route
+        )
+    }
+
     private func loadRecords(type: String, state: String = "active", query: String) -> [ProductUIRecord] {
         if let recordSource { return recordSource(type, query) }
+        return serverRecords["\(type)|\(state)"] ?? []
+    }
+
+    private func loadRecords(
+        binding: JSONValue, type: String, state: String, query: String
+    ) -> [ProductUIRecord] {
+        if let recordSource { return recordSource(type, query) }
+        if let key = governedCacheKey(for: binding) { return serverRecords[key] ?? [] }
         return serverRecords["\(type)|\(state)"] ?? []
     }
 
@@ -1198,7 +1232,7 @@ enum ProductUIRecords {
         }
     }
 
-    static func visibleRecords(_ items: [ProductUIRecord], binding: JSONValue, routeParams: [String: String] = [:], governedArtifact: Bool = false) -> [ProductUIRecord] {
+    static func visibleRecords(_ items: [ProductUIRecord], binding: JSONValue, routeParams: [String: String] = [:]) -> [ProductUIRecord] {
         let query = binding["query"]
         if let param = query?["filterParam"]?.string, ["references", "relatedTo"].contains(param) {
             return []
@@ -1209,9 +1243,7 @@ enum ProductUIRecords {
         // text would only disagree. A legacy binding keeps its client-side
         // filters exactly.
         let serverFiltered: Bool = {
-            if case .valid = ProductUIGovernedMedia.queryExtension(
-                of: binding, governedArtifact: governedArtifact
-            ) { return true }
+            if case .valid = ProductUIGovernedMedia.queryExtension(of: binding) { return true }
             return false
         }()
         let filters: [String: JSONValue]

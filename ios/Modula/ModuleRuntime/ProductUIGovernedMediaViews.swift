@@ -13,29 +13,36 @@ import UIKit
 /// state, with the poster when there is one. Never a placeholder video,
 /// never another asset.
 
-/// The record a governed node draws: the row record in a template, the
-/// selected record in detail. A screen-level node over a query binding
-/// resolves to nothing rather than to whichever record came first.
+/// The record a governed node draws: its own binding's row record in a
+/// template, the selected record in detail. Another shelf's row is
+/// nothing, and a screen-level node over a query binding resolves to
+/// nothing rather than to whichever record came first.
 @MainActor
 func productUIGovernedRecord(
-    binding: String, record: ProductUIRecord?, runtime: ProductUIRuntime
+    binding: String, record: ProductUIRecord?, recordBinding: String?,
+    runtime: ProductUIRuntime
 ) -> ProductUIRecord? {
-    record ?? runtime.selected[binding]
+    ProductUIGovernedMedia.resolvedRecord(
+        binding: binding, row: record, rowBinding: recordBinding,
+        selected: runtime.selected[binding]
+    )
 }
 
 @MainActor
 func productUIGovernedRecordType(binding: String, runtime: ProductUIRuntime) -> String? {
-    runtime.currentView?["bindings"]?.array?
+    let type = runtime.currentView?["bindings"]?.array?
         .first { $0["id"]?.string == binding }?["recordType"]?.string
+    return type.flatMap { ProductUIDocument.isValidRecordType($0) ? $0 : nil }
 }
 
 struct ProductUIGovernedImageView: View {
     let node: ProductUIGovernedMedia.ImageNode
     let runtime: ProductUIRuntime
     var record: ProductUIRecord?
+    var recordBinding: String?
 
     var body: some View {
-        if let record = productUIGovernedRecord(binding: node.binding, record: record, runtime: runtime),
+        if let record = productUIGovernedRecord(binding: node.binding, record: record, recordBinding: recordBinding, runtime: runtime),
            let media = ProductUIGovernedMedia.resolve(role: node.role, kind: "image", in: record.media) {
             ProductUIAuthenticatedImage(
                 media: media, variant: node.variant, aspect: node.aspect,
@@ -166,10 +173,11 @@ struct ProductUIGovernedPlaybackView: View {
     let node: ProductUIGovernedMedia.PlaybackNode
     let runtime: ProductUIRuntime
     var record: ProductUIRecord?
+    var recordBinding: String?
     @State private var showsFullscreen = false
 
     var body: some View {
-        if let record = productUIGovernedRecord(binding: node.binding, record: record, runtime: runtime),
+        if let record = productUIGovernedRecord(binding: node.binding, record: record, recordBinding: recordBinding, runtime: runtime),
            let recordType = productUIGovernedRecordType(binding: node.binding, runtime: runtime) {
             let video = ProductUIGovernedMedia.resolve(role: node.role, kind: "video", in: record.media)
             let poster = ProductUIGovernedMedia.resolve(role: node.posterRole, kind: "image", in: record.media)
@@ -457,7 +465,7 @@ struct ProductUIGovernedPlayerSurface: View {
             contentTypeHint: video.contentType, sizeHint: video.size
         )
         controller.attach(
-            item: source.makeItem(), sourceKey: source.sourceKey,
+            item: source.makeItem(), identity: source.identity,
             rebuild: { source.makeItem() }, durationHint: video.durationSeconds
         )
         attached = true
@@ -501,11 +509,10 @@ struct ProductUIGovernedPlayerSurface: View {
             )
         case .account:
             let client = app.client
-            let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))
-            guard let encoded = recordId.addingPercentEncoding(withAllowedCharacters: allowed)
-            else { return }
-            let path = "/v1/modules/\(moduleId)/records/\(recordType)/\(encoded)"
-                + "/media/\(video.bindingId)/progress"
+            guard let path = ProductUIGovernedMedia.progressPath(
+                moduleId: moduleId, type: recordType, recordId: recordId,
+                bindingId: video.bindingId
+            ) else { return }
             Task {
                 _ = try? await client.moduleRequest(
                     method: "PUT", path: path,

@@ -654,6 +654,12 @@ final class AppEnvironment {
         // account. Drop current, queue, timer and paused state, and bump
         // the generation so work already sleeping cannot land either.
         ModulaToastCenter.shared.resetForAccountChange()
+        // Governed record media: the byte stream already fails on the
+        // account switch, but PiP and the process-wide mini dock hold a
+        // title and buffered frames. PiP first, so a docked player
+        // showing there is stopped and emptied before the dock closes.
+        ModulaPiP.shared.resetForAccountChange()
+        ModulaVideoDock.shared.resetForAccountChange()
         home.resetForAccountChange()
         activity.resetForAccountChange()
         discover.resetForAccountChange()
