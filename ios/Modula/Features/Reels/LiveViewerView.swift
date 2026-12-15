@@ -51,6 +51,8 @@ struct LiveViewerView: View {
     @State private var showReport = false
     @State private var reportSent = false
     @State private var followBusy = false
+    @State private var modTarget: LiveChatMessage?
+    @State private var noticeMessage: String?
     @State private var chatAtBottom = true
     @State private var newCommentIDs: Set<String> = []
     @State private var pendingOwnScrollID: String?
@@ -107,6 +109,18 @@ struct LiveViewerView: View {
         } message: {
             Text("Thanks — moderation will review this live.")
         }
+        .sheet(item: $modTarget) { message in
+            // The same real delete/mute/ban sheet the host uses; only
+            // shown when the server-reported context says moderator
+            // (or host), and the server re-checks every call. No
+            // appointing: that route is host-only.
+            LiveModerationSheet(
+                message: message, hostActorId: currentStream.host.actorId,
+                onDelete: { await deleteMessage(message) },
+                onMute: { await muteViewer(message) },
+                onBan: { await banViewer(message) }
+            )
+        }
         .statusBarHidden(currentStream.isLive)
         .accessibilityIdentifier("live.viewer")
     }
@@ -147,6 +161,13 @@ struct LiveViewerView: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .background(.red.opacity(0.7), in: Capsule())
+                }
+                if let noticeMessage {
+                    Text(noticeMessage)
+                        .font(.caption)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(.black.opacity(0.7), in: Capsule())
                 }
                 Spacer()
                 if theatre.showsSocialPanel {
@@ -288,6 +309,16 @@ struct LiveViewerView: View {
                             Text(comment.authorHandle.isEmpty ? "viewer" : comment.authorHandle)
                                 .font(.caption.weight(.bold)).foregroundStyle(.white.opacity(0.8))
                             Text(comment.body).font(.subheadline).foregroundStyle(.white)
+                            if LiveSafetyPolicy.canModerate(currentStream) {
+                                Button { modTarget = comment } label: {
+                                    Image(systemName: "ellipsis.circle")
+                                        .foregroundStyle(.white)
+                                        .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Moderate comment from \(comment.authorHandle.isEmpty ? "viewer" : comment.authorHandle)")
+                            }
                         }
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .background(.black.opacity(0.28), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
@@ -359,15 +390,37 @@ struct LiveViewerView: View {
     }
 
     private var inputBar: some View {
-        LiveChatInputBar(
-            state: $chat,
-            enabled: currentStream.chatMode != .off,
-            showsCommentsOff: currentStream.chatMode == .off,
-            inputIdentifier: "live.viewer.comment.input",
-            sendIdentifier: "live.viewer.comment.send",
-            onSend: sendComment,
-            onSendAgain: sendCommentAgain
-        )
+        VStack(spacing: ModulaSpacing.xs) {
+            if let chatNotice {
+                Text(chatNotice)
+                    .font(.caption.weight(.semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(.black.opacity(0.55), in: Capsule())
+                    .accessibilityIdentifier("live.viewer.chatMode.banner")
+            }
+            LiveChatInputBar(
+                state: $chat,
+                // Server sendChat: host/moderators are exempt from
+                // "off"; a mute or ban stops everyone.
+                enabled: LiveSafetyPolicy.canComment(currentStream),
+                showsCommentsOff: currentStream.chatMode == .off
+                    && !LiveSafetyPolicy.canComment(currentStream)
+                    && !currentStream.isMuted && !currentStream.isBanned,
+                inputIdentifier: "live.viewer.comment.input",
+                sendIdentifier: "live.viewer.comment.send",
+                onSend: sendComment,
+                onSendAgain: sendCommentAgain
+            )
+        }
+    }
+
+    private var chatNotice: String? {
+        if currentStream.isBanned { return "You can't comment in this live." }
+        if currentStream.isMuted { return "You are muted in this live." }
+        if currentStream.chatMode == .off, LiveSafetyPolicy.canComment(currentStream) {
+            return "Comments paused for viewers — you can still post as a moderator."
+        }
+        return nil
     }
 
     // MARK: - Ended
@@ -418,6 +471,14 @@ struct LiveViewerView: View {
     // MARK: - Actions
 
     private func join() async {
+        // The list DTO carries no viewer context, so refresh the one
+        // stream first: a moderator gets their role (and posting
+        // during a pause) at join, not 15 seconds in. Best-effort --
+        // the state poll adopts the same response if this fails.
+        if let fresh = try? await repository.stream(id: currentStream.id) {
+            currentStream = LiveSafetyPolicy.adopted(fresh: fresh, current: currentStream)
+            guard currentStream.isLive else { return }
+        }
         do {
             let token = try await repository.token(id: currentStream.id, role: "subscriber")
             try await engine.connect(url: token.url, token: token.token, publish: false)
@@ -549,6 +610,43 @@ struct LiveViewerView: View {
         } catch {
             isFollowing = following
             errorMessage = (error as? LiveError)?.userFacingMessage ?? "Couldn't update the follow."
+        }
+    }
+
+    // Moderation (moderator only; the sheet confirms first and shows
+    // the returned error, so a refusal never dismisses as success).
+    // Delete/mute/ban are the real server routes; there is no local
+    // shadow state -- a deleted comment leaves the list only on the
+    // server's acknowledgement, and the chat poll reconciles anyway.
+
+    private func deleteMessage(_ message: LiveChatMessage) async -> String? {
+        do {
+            try await repository.deleteChatMessage(id: currentStream.id, messageId: message.id)
+            comments.removeAll { $0.id == message.id }
+            noticeMessage = "Comment deleted."
+            return nil
+        } catch {
+            return (error as? LiveError)?.nonChatUserFacingMessage() ?? "Couldn't delete that comment."
+        }
+    }
+
+    private func muteViewer(_ message: LiveChatMessage) async -> String? {
+        do {
+            try await repository.muteViewer(id: currentStream.id, actorId: message.actorId)
+            noticeMessage = "Muted for 10 minutes."
+            return nil
+        } catch {
+            return (error as? LiveError)?.nonChatUserFacingMessage() ?? "Couldn't mute that viewer."
+        }
+    }
+
+    private func banViewer(_ message: LiveChatMessage) async -> String? {
+        do {
+            try await repository.banViewer(id: currentStream.id, actorId: message.actorId)
+            noticeMessage = "Banned from this live."
+            return nil
+        } catch {
+            return (error as? LiveError)?.nonChatUserFacingMessage() ?? "Couldn't ban that viewer."
         }
     }
 

@@ -394,6 +394,7 @@ private struct LiveBroadcasterRoomView: View {
     @State private var confirmEnd = false
     @State private var modTarget: LiveChatMessage?
     @State private var modError: String?
+    @State private var modNotice: String?
     @State private var elapsed: TimeInterval = 0
     @State private var endedRemotely = false
     @State private var chatAtBottom = true
@@ -423,6 +424,13 @@ private struct LiveBroadcasterRoomView: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .background(.red.opacity(0.7), in: Capsule())
+                }
+                if let modNotice {
+                    Text(modNotice)
+                        .font(.caption)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(.black.opacity(0.7), in: Capsule())
                 }
                 Spacer()
                 HStack(alignment: .bottom) {
@@ -722,61 +730,117 @@ private struct LiveBroadcasterRoomView: View {
                 let page = try await repository.viewers(id: stream.id)
                 viewerCount = page.count
                 peakViewers = max(peakViewers, page.count)
-                // The server ends over-long streams (4h cap); pick that up.
-                if try await repository.stream(id: stream.id).status == .ended {
+            } catch {
+                // Viewer count is approximate and best-effort; its
+                // failure must not block safety reconciliation below.
+            }
+            do {
+                // Adopt the whole confirmed stream, not only "ended":
+                // a PATCH whose answer was lost (it may have landed)
+                // self-heals here within about 15 seconds instead of
+                // showing a paused banner over open comments, or the
+                // mirror. A stale-stamped response is refused by
+                // confirm and the next poll settles it. The server
+                // also ends over-long streams (4h cap).
+                control.confirm(try await repository.stream(id: stream.id))
+                if stream.status == .ended {
                     endedRemotely = true
                     return
                 }
             } catch {
-                // Viewer count is approximate and best-effort.
+                // State polling is best-effort; the next poll retries.
             }
             try? await Task.sleep(for: .seconds(15))
         }
     }
 
-    private func deleteMessage(_ message: LiveChatMessage) async {
+    // Each returns the error to show in the sheet, nil on the
+    // server's acknowledgement, so a refusal never dismisses as
+    // success and a success is actually confirmed on screen.
+
+    private func deleteMessage(_ message: LiveChatMessage) async -> String? {
         do {
             try await repository.deleteChatMessage(id: stream.id, messageId: message.id)
             comments.removeAll { $0.id == message.id }
+            modNotice = "Comment deleted."
+            return nil
         } catch {
-            modError = (error as? LiveError)?.userFacingMessage ?? "Couldn't delete that comment."
+            return (error as? LiveError)?.nonChatUserFacingMessage() ?? "Couldn't delete that comment."
         }
     }
 
-    private func muteViewer(_ message: LiveChatMessage) async {
+    private func muteViewer(_ message: LiveChatMessage) async -> String? {
         do {
             try await repository.muteViewer(id: stream.id, actorId: message.actorId)
+            modNotice = "Muted for 10 minutes."
+            return nil
         } catch {
-            modError = (error as? LiveError)?.userFacingMessage ?? "Couldn't mute that viewer."
+            return (error as? LiveError)?.nonChatUserFacingMessage() ?? "Couldn't mute that viewer."
         }
     }
 
-    private func appointModerator(_ message: LiveChatMessage) async {
+    private func appointModerator(_ message: LiveChatMessage) async -> String? {
         do {
             _ = try await repository.addModerator(id: stream.id, actorId: message.actorId)
-            modError = nil
+            modNotice = "Moderator added. They can post during a pause and delete, mute or ban."
+            return nil
         } catch {
-            modError = (error as? LiveError)?.userFacingMessage ?? "Couldn't make that viewer a moderator."
+            return (error as? LiveError)?.nonChatUserFacingMessage() ?? "Couldn't make that viewer a moderator."
         }
     }
 
-    private func banViewer(_ message: LiveChatMessage) async {
+    private func banViewer(_ message: LiveChatMessage) async -> String? {
         do {
             try await repository.banViewer(id: stream.id, actorId: message.actorId)
+            modNotice = "Banned from this live."
+            return nil
         } catch {
-            modError = (error as? LiveError)?.userFacingMessage ?? "Couldn't ban that viewer."
+            return (error as? LiveError)?.nonChatUserFacingMessage() ?? "Couldn't ban that viewer."
         }
     }
 }
 
-private struct LiveModerationSheet: View {
+/// Delete/mute/ban for the host and for appointed moderators (the
+/// server routes are host-or-moderator and re-check every call);
+/// appointing is host-only, so the viewer passes no appoint action.
+/// Every action is confirmed first, a failure stays in the sheet as
+/// an error, and only the server's acknowledgement dismisses it.
+struct LiveModerationSheet: View {
     let message: LiveChatMessage
     let hostActorId: String
-    var onDelete: () async -> Void
-    var onMute: () async -> Void
-    var onBan: () async -> Void
-    var onAppointModerator: () async -> Void
+    var onDelete: () async -> String?
+    var onMute: () async -> String?
+    var onBan: () async -> String?
+    var onAppointModerator: (() async -> String?)? = nil
     @Environment(\.dismiss) private var dismiss
+    @State private var pending: Action?
+    @State private var busy = false
+    @State private var errorMessage: String?
+
+    private enum Action: String, Identifiable {
+        case delete, mute, ban, appoint
+        var id: String { rawValue }
+        var confirmTitle: String {
+            switch self {
+            case .delete: "Delete comment"
+            case .mute: "Mute for 10 minutes"
+            case .ban: "Ban from this live"
+            case .appoint: "Make moderator"
+            }
+        }
+        var isDestructive: Bool { self == .delete || self == .ban }
+    }
+
+    private var author: String { message.authorHandle.isEmpty ? "this viewer" : message.authorHandle }
+
+    private func question(for action: Action) -> String {
+        switch action {
+        case .delete: "Delete this comment?"
+        case .mute: "Mute \(author) for 10 minutes?"
+        case .ban: "Ban \(author) from this live?"
+        case .appoint: "Make \(author) a moderator?"
+        }
+    }
 
     var body: some View {
         // Audit 13: a scrollable list whose comment text has no length
@@ -787,29 +851,31 @@ private struct LiveModerationSheet: View {
         ModulaSheet(sizing: .form, contentScrolls: true) {
             NavigationStack {
                 List {
+                    if let errorMessage {
+                        Section { Text(errorMessage).foregroundStyle(.red) }
+                    }
                     Section {
                         Text(message.body)
                         Text(message.authorHandle.isEmpty ? "viewer" : message.authorHandle)
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Section {
-                        Button("Delete comment", role: .destructive) {
-                            Task { await onDelete(); dismiss() }
-                        }
+                        Button("Delete comment", role: .destructive) { pending = .delete }
+                            .accessibilityIdentifier("live.moderate.delete")
                         // The server rejects the host as a mute/ban
-                        // target; deleting your own comment stays.
+                        // target; deleting the host's comment stays.
                         if message.actorId != hostActorId {
-                            Button("Mute for 10 minutes") {
-                                Task { await onMute(); dismiss() }
-                            }
-                            Button("Ban from this live", role: .destructive) {
-                                Task { await onBan(); dismiss() }
-                            }
-                            Button("Make moderator") {
-                                Task { await onAppointModerator(); dismiss() }
+                            Button("Mute for 10 minutes") { pending = .mute }
+                                .accessibilityIdentifier("live.moderate.mute")
+                            Button("Ban from this live", role: .destructive) { pending = .ban }
+                                .accessibilityIdentifier("live.moderate.ban")
+                            if onAppointModerator != nil {
+                                Button("Make moderator") { pending = .appoint }
+                                    .accessibilityIdentifier("live.moderate.appoint")
                             }
                         }
                     }
+                    .disabled(busy)
                 }
                 .navigationTitle("Moderate")
                 .navigationBarTitleDisplayMode(.inline)
@@ -821,6 +887,39 @@ private struct LiveModerationSheet: View {
             }
         }
         .modulaSheetStyle()
+        .confirmationDialog(pending.map(question(for:)) ?? "Moderate",
+                            isPresented: Binding(get: { pending != nil },
+                                                 set: { if !$0 { pending = nil } }),
+                            titleVisibility: .visible) {
+            if let pending {
+                Button(pending.confirmTitle, role: pending.isDestructive ? .destructive : nil) {
+                    let action = pending
+                    self.pending = nil
+                    Task { await perform(action) }
+                }
+            }
+            Button("Cancel", role: .cancel) { pending = nil }
+        }
+    }
+
+    private func perform(_ action: Action) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        let failure: String?
+        switch action {
+        case .delete: failure = await onDelete()
+        case .mute: failure = await onMute()
+        case .ban: failure = await onBan()
+        case .appoint:
+            if let onAppointModerator {
+                failure = await onAppointModerator()
+            } else {
+                failure = "Only the host can make moderators."
+            }
+        }
+        errorMessage = failure
+        if failure == nil { dismiss() }
     }
 }
 
@@ -833,8 +932,9 @@ private struct LiveModerationSheet: View {
 /// changes (live_streams.audience is public-only), a pinned agenda,
 /// recording or replay (no egress; recording_url is never set), and
 /// analytics beyond the approximate heartbeat count already on screen.
-/// Every change is adopted from the server response; a failed call
-/// leaves the confirmed state on screen and says so.
+/// Every change is adopted from the server response; a known
+/// refusal keeps the confirmed state, an unknown outcome is
+/// refetched at once and the host poll keeps reconciling it.
 private struct LiveSafetySheet: View {
     @Binding var control: LiveControlState
     let repository: LiveRepository
@@ -950,8 +1050,7 @@ private struct LiveSafetySheet: View {
             control.confirm(try await repository.updateStream(id: control.stream.id, chatMode: mode))
             errorMessage = nil
         } catch {
-            errorMessage = (error as? LiveError)?.userFacingMessage
-                ?? "Couldn't change comments. They are still \(control.stream.chatMode.title.lowercased())."
+            await reconcile(after: error, what: "comments")
         }
     }
 
@@ -964,8 +1063,29 @@ private struct LiveSafetySheet: View {
             draftTitle = control.stream.title
             errorMessage = nil
         } catch {
-            errorMessage = (error as? LiveError)?.userFacingMessage
-                ?? "Couldn't save the title. Viewers still see the old one."
+            // The draft stays as typed: if the change did not land it
+            // can be saved again, and if it did, Save disables itself
+            // against the reconciled title.
+            await reconcile(after: error, what: "the title")
+        }
+    }
+
+    /// A known refusal keeps the confirmed state and says why. An
+    /// unknown outcome (lost answer, 5xx, transport) may have landed,
+    /// so it is never reported as the old state: refetch at once and
+    /// adopt the server's stream, and if even that fails the host
+    /// poll adopts it within about 15 seconds.
+    private func reconcile(after error: Error, what: String) async {
+        let failure = (error as? LiveError) ?? .underlying(.invalidResponse)
+        guard failure.outcomeUnknown else {
+            errorMessage = failure.nonChatUserFacingMessage()
+            return
+        }
+        if let fresh = try? await repository.stream(id: control.stream.id),
+           control.confirm(fresh) {
+            errorMessage = "Couldn't confirm the change to \(what) directly. This is the live as the server has it now."
+        } else {
+            errorMessage = "Couldn't confirm the change to \(what). It may have taken effect; this refreshes within about 15 seconds."
         }
     }
 
@@ -974,7 +1094,7 @@ private struct LiveSafetySheet: View {
             moderators = try await repository.moderators(id: control.stream.id)
         } catch {
             moderatorsFailed = true
-            errorMessage = (error as? LiveError)?.userFacingMessage ?? "Couldn't load moderators."
+            errorMessage = (error as? LiveError)?.nonChatUserFacingMessage(change: false) ?? "Couldn't load moderators."
         }
     }
 
@@ -986,7 +1106,7 @@ private struct LiveSafetySheet: View {
             moderators = try await repository.removeModerator(id: control.stream.id, actorId: moderator.actorId)
             errorMessage = nil
         } catch {
-            errorMessage = (error as? LiveError)?.userFacingMessage ?? "Couldn't remove that moderator."
+            errorMessage = (error as? LiveError)?.nonChatUserFacingMessage() ?? "Couldn't remove that moderator."
         }
     }
 }
