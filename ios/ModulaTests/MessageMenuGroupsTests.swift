@@ -111,6 +111,74 @@ final class MessageMenuGroupsTests: XCTestCase {
         XCTAssertLessThanOrEqual(menuBottom, 800 - 30 - 8 + 0.5)
     }
 
+    // MARK: Find 413 tray info honesty
+
+    private func trayMessage(id: String = "m1", own: Bool = true,
+                             delivery: MessageDeliveryState = .sent) -> Message {
+        Message(id: id, conversationID: "convo-sophia",
+                sender: own ? MessagingFixtures.me : MessagingFixtures.sophia,
+                body: .text("Hello"), sentAt: MessagingFixtures.now,
+                delivery: delivery, isOwn: own, localDraft: nil)
+    }
+
+    private func row(_ id: String, _ message: Message, treated: Bool = false,
+                     available: Bool = true, shown: Bool = true) -> MessageTrayInfo.Row? {
+        MessageTrayInfo.rows(message: message, treatedAsEncrypted: treated,
+                             receiptsAvailable: available, receiptsShown: shown)
+            .first { $0.id == id }
+    }
+
+    func testTrayInfoOnlyEnvelopeIdProvesEncryption() {
+        XCTAssertEqual(row("encryption", trayMessage(id: "e2ee-abc"), treated: true)?.value,
+                       "Encrypted envelope. Modula relayed ciphertext, not readable text.")
+        XCTAssertEqual(row("encryption", trayMessage(), treated: true)?.value,
+                       "Not encrypted. This arrived as a plain message in an encrypted chat.")
+        XCTAssertEqual(row("encryption", trayMessage())?.value, "Not end-to-end encrypted.")
+        XCTAssertEqual(row("encryption", trayMessage(id: "local-1", delivery: .failed), treated: true)?.value,
+                       "Not sent yet, so nothing has travelled anywhere.")
+    }
+
+    func testTrayInfoReceiptsNeverLeakReadWhenOffOrUnavailable() {
+        let read = trayMessage(delivery: .read)
+        XCTAssertEqual(row("delivery", read)?.value, "Read")
+        XCTAssertEqual(row("delivery", read, shown: false)?.value,
+                       "Delivered. Read receipts are not shown.")
+        XCTAssertEqual(row("delivery", read, available: false)?.value, "Delivered")
+        // No who, no when: seen-by pressure stays out of the tray.
+        XCTAssertFalse((row("delivery", read)?.value ?? "").contains("Sophia"))
+    }
+
+    func testTrayInfoOtherMessageHasNoDeliveryRowAndNamesSender() {
+        let other = trayMessage(own: false, delivery: .read)
+        XCTAssertNil(row("delivery", other))
+        XCTAssertEqual(row("sender", other)?.value, "Sophia Chen (@sophia.chen)")
+        XCTAssertEqual(row("sender", trayMessage())?.value, "You")
+    }
+
+    func testTrayInfoFailedAndUnknownDelivery() {
+        XCTAssertEqual(row("delivery", trayMessage(id: "local-1", delivery: .failed))?.value, "Not sent")
+        XCTAssertNil(row("delivery", trayMessage(delivery: .unknown)))
+    }
+
+    func testGroupedMenuHeightWithInfoRow() {
+        // Existing 309 for three groups plus More, plus one divider and
+        // the 46 pt Info row.
+        XCTAssertEqual(MessageFocusLayout.groupedMenuHeight(groupCount: 3, hasMore: true, hasInfo: true),
+                       356, accuracy: 0.001)
+        XCTAssertEqual(MessageFocusLayout.groupedMenuHeight(groupCount: 0, hasMore: false, hasInfo: true),
+                       54, accuracy: 0.001)
+    }
+
+    func testInfoPanelClampsOnScreen() {
+        let screen = CGRect(x: 0, y: 0, width: 400, height: 800)
+        let result = MessageFocusLayout.resolve(
+            bubble: CGRect(x: 0, y: 700, width: 220, height: 60),
+            menuHeight: MessageFocusLayout.infoPanelHeight, hasBar: true,
+            container: screen, safeTop: 50, safeBottom: 30)
+        XCTAssertLessThanOrEqual(700 + result.shift + result.bubbleHeight + MessageFocusLayout.gap
+                                 + MessageFocusLayout.infoPanelHeight, 800 - 30 - 8 + 0.5)
+    }
+
     // MARK: Fixtures (mirrors Round9Tests.duplicateMenu)
 
     private func duplicateMenu(delivery: MessageDeliveryState) -> [ModulaContextAction] {
