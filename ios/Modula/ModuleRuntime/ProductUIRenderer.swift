@@ -48,7 +48,7 @@ struct ProductUIHostView: View {
         withWritesAndShare(withMediaAndPreview(withLoadAndAttachDialogs(hostContent)))
     }
 
-    private var hostContent: some View {
+    @ViewBuilder private var hostContent: some View {
         let palette = ModulaPalette.resolve(app.appearance, scheme: scheme)
         Group {
             if runtime.viewState == "capabilityUnavailable" {
