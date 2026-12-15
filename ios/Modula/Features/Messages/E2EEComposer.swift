@@ -2,25 +2,161 @@ import Foundation
 
 /// P14 composer swap — the enablement signal and the send-routing seam.
 ///
-/// Where "E2EE is on for a conversation" lives after the audit R1 fix:
-/// TWO signals, and either one is enough. (1) The server's
-/// per-conversation encryption value, now surfaced in the conversation
-/// DTO (Conversation.encryption) and recorded by MessagingStore into
-/// E2EEServerEncryptionStore whenever a conversation payload is
-/// adopted. (2) The local E2EEEnabledStore Keychain record, written at
-/// the moment the user turns encryption on in the encryption info
-/// screen — after the server enable call has succeeded.
-///
-/// Routing rule (audit R1): a conversation is treated as encrypted if
-/// EITHER the server state or the local enablement record says so.
-/// Plaintext sending is allowed only when both say off. If the server
-/// says e2ee but this device has no local record or session material,
-/// the encrypted path is still taken: E2EEService establishes the
-/// session from server state, or the send fails with honest copy —
-/// it never falls back to plaintext. The records live in the Keychain
-/// alongside the other E2EE stores and are destroyed by the same
-/// account reset funnel (E2EEKeyStore.purgeAll), so they never outlive
-/// the account's keys, sessions or trust records.
+/// Where "E2EE is on for a conversation" lives now that either
+/// participant can switch a direct chat between encrypted and
+/// standard (server #536): the server's per-conversation encryption
+/// value is authoritative whenever a FRESH conversation DTO (or a
+/// switch response, or the latest durable switch event) carries a
+/// recognised one. That answer overwrites both on-device records —
+/// the persisted server record and the local enablement record — so
+/// a chat the other person switched to standard is standard here
+/// too, and a trapped chat really is recoverable. The on-device
+/// records only answer when no recognised server value is in hand
+/// (an omitted field, an older server, offline), and then they fail
+/// closed: either record saying encrypted is enough. A cached or
+/// archived DTO is not a fresh answer and never overwrites them;
+/// MessagingStore adjusts those payloads from the records instead,
+/// so a warm cache written before a switch on this iPhone cannot
+/// undo it. The records live in the Keychain alongside the other
+/// E2EE stores and are destroyed by the same account reset funnel
+/// (E2EEKeyStore.purgeAll), so they never outlive the account's
+/// keys, sessions or trust records.
+
+/// The two modes a direct chat can be in, in the words the chat
+/// shows. The wire values are the server's; "plaintext" is never
+/// shown to a person, who chose "standard".
+enum E2EEChatMode: String, Equatable, Sendable {
+    case encrypted = "e2ee"
+    case standard = "plaintext"
+
+    init?(serverValue: String?) {
+        guard let value = serverValue?.lowercased(), let mode = E2EEChatMode(rawValue: value) else { return nil }
+        self = mode
+    }
+
+    var label: String { self == .encrypted ? "Encrypted" : "Standard" }
+    var symbol: String { self == .encrypted ? "lock.fill" : "lock.open" }
+    var opposite: E2EEChatMode { self == .encrypted ? .standard : .encrypted }
+}
+
+/// One durable switch from GET /v1/conversations/:id/e2ee/events:
+/// who switched the chat, to what, and when. Rendered as the
+/// in-thread system row, so a switch is visible to the other
+/// participant whether they were connected at the time or not.
+struct E2EEEncryptionEvent: Identifiable, Equatable, Sendable {
+    let eventID: String
+    let conversationID: ConversationID
+    let mode: E2EEChatMode
+    let actorID: String
+    let at: Date
+
+    var id: String { eventID }
+
+    /// The system-row words. The actor is named only when this phone
+    /// really knows who the actor id is; an unknown id is never
+    /// dressed up as the other person.
+    func text(ownActorIDs: Set<String>, participants: [ConversationParticipant]) -> String {
+        let who: String
+        if ownActorIDs.contains(actorID) {
+            who = "You"
+        } else if let person = participants.first(where: { $0.id == actorID }),
+                  !person.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            who = person.displayName
+        } else {
+            who = "Someone in this chat"
+        }
+        return "\(who) switched this chat to \(mode.label.lowercased())."
+    }
+}
+
+/// Which mode a chat was in at one moment, from its durable switch
+/// events. Every real switch writes one event and an idempotent
+/// call writes none, so the mode before the first loaded event is
+/// that event's opposite — unless the server's latest-100 bound may
+/// have cut earlier switches off, in which case moments before the
+/// first loaded event are honestly unknown rather than guessed.
+enum E2EEEncryptionTimeline {
+    static let serverEventLimit = 100
+
+    static func mode(at date: Date, events: [E2EEEncryptionEvent]) -> E2EEChatMode? {
+        let ordered = events.sorted { ($0.at, $0.eventID) < ($1.at, $1.eventID) }
+        guard let first = ordered.first else { return nil }
+        if date < first.at {
+            return ordered.count >= serverEventLimit ? nil : first.mode.opposite
+        }
+        return ordered.last(where: { $0.at <= date })?.mode
+    }
+}
+
+/// Where durable switch rows sit among the loaded messages: before
+/// the first message sent after the switch, trailing when the
+/// switch is the newest thing in the chat, and held back while
+/// older history that would place them is still unloaded (the same
+/// placement call history uses).
+enum E2EEEncryptionEventPlacement {
+    struct Slots: Equatable {
+        var before: [String: [E2EEEncryptionEvent]] = [:]
+        var trailing: [E2EEEncryptionEvent] = []
+    }
+
+    static func place(events: [E2EEEncryptionEvent],
+                      messages: [(id: String, sentAt: Date)],
+                      hasOlder: Bool) -> Slots {
+        var slots = Slots()
+        let ordered = events.sorted { ($0.at, $0.eventID) < ($1.at, $1.eventID) }
+        guard let first = messages.first else {
+            slots.trailing = hasOlder ? [] : ordered
+            return slots
+        }
+        var index = 0
+        for event in ordered {
+            if event.at < first.sentAt && hasOlder { continue }
+            while index < messages.count && messages[index].sentAt <= event.at { index += 1 }
+            if index < messages.count {
+                slots.before[messages[index].id, default: []].append(event)
+            } else {
+                slots.trailing.append(event)
+            }
+        }
+        return slots
+    }
+}
+
+/// The exact words around a mode switch, in one pure place so the
+/// thread menu, the encryption info screen and the tests can never
+/// drift apart on what a switch does.
+enum E2EEChatModeSwitchCopy {
+    static let unavailable =
+        "Switching this chat between encrypted and standard isn't available on this server yet."
+    static let encryptedUnavailable =
+        "Encrypted messaging isn't available on this server right now. This chat stays standard."
+    static let switching =
+        "This chat's encryption is changing, so nothing was sent. Try again in a moment."
+
+    /// Switching to standard is explicit and informed, never a bare
+    /// toggle: what new messages become, what old ones stay, who
+    /// sees it, and what happens to encrypted words still queued on
+    /// this iPhone.
+    static func standardConfirmation(remoteName: String?, queuedCount: Int) -> String {
+        let name = (remoteName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let person = name.isEmpty ? "the other person" : name
+        var text = "New messages in this chat will be standard, not end-to-end encrypted, so modula's servers will handle them in readable form. Messages already sent encrypted stay encrypted. \(person) will see a note in the chat that you switched it."
+        if queuedCount > 0 {
+            text += queuedCount == 1
+                ? " The encrypted message still kept on this iPhone will not be sent as standard unless you choose that for it."
+                : " The \(queuedCount) encrypted messages still kept on this iPhone will not be sent as standard unless you choose that for each one."
+        }
+        return text
+    }
+
+    static func queuedChoice(preparedEnvelope: Bool) -> String {
+        var text = "This message was written while the chat was encrypted, and the chat is standard now. It is kept on this iPhone and has not been sent as standard. Keep it queued until the chat is encrypted again, send it as a standard message, or delete it."
+        if preparedEnvelope {
+            text += " Its encrypted attempt may already have reached modula if the reply was lost, so sending it as standard could deliver it twice."
+        }
+        return text
+    }
+}
 enum E2EEEnabledStore {
     private static let namespace = "e2ee.enabled.v1"
 
@@ -35,8 +171,17 @@ enum E2EEEnabledStore {
     }
 
     static func setEnabled(_ enabled: Bool, conversationID: String) {
+        apply([conversationID: enabled])
+    }
+
+    /// One Keychain read and write for a whole adopted page, never
+    /// one per conversation.
+    static func apply(_ values: [String: Bool]) {
+        guard !values.isEmpty else { return }
         var all = enabledConversationIDs()
-        if enabled { all.insert(conversationID) } else { all.remove(conversationID) }
+        for (id, enabled) in values {
+            if enabled { all.insert(id) } else { all.remove(id) }
+        }
         guard let data = try? JSONEncoder().encode(Array(all).sorted()) else { return }
         try? KeychainStore(namespace: namespace).save(data)
     }
@@ -67,21 +212,30 @@ enum E2EEServerEncryptionStore {
         states()[conversationID]
     }
 
-    /// Encryption is sticky on this iPhone. There is no disable route,
-    /// and a cache, pagination or older-server payload that omits the
-    /// field (or still carries a pre-enable value) must never erase a
-    /// known "e2ee" record and reopen the plaintext route. Pure, so
-    /// the no-downgrade rule is unit-tested.
+    /// A recognised fresh server value replaces the record outright,
+    /// standard included: encryption is a per-chat choice now, not a
+    /// one-way door, and a sticky "e2ee" would trap a chat the other
+    /// participant switched back. An omitted or unrecognised value
+    /// changes nothing, so a payload without the field can never
+    /// erase what this phone last heard from the server. Pure, so
+    /// both halves are unit-tested. Callers must only pass fresh
+    /// server answers here; caches are adjusted FROM this record.
     static func merged(existing: String?, incoming: String?) -> String? {
-        if E2EERoutingRule.isE2EE(existing) || E2EERoutingRule.isE2EE(incoming) {
-            return "e2ee"
-        }
-        return incoming
+        E2EEChatMode(serverValue: incoming)?.rawValue ?? existing
     }
 
     static func record(conversationID: String, encryption: String?) {
+        recordAll([conversationID: encryption])
+    }
+
+    /// One Keychain read and write for a whole adopted page.
+    static func recordAll(_ values: [String: String?]) {
+        let recognised = values.filter { E2EEChatMode(serverValue: $0.value) != nil }
+        guard !recognised.isEmpty else { return }
         var all = states()
-        all[conversationID] = merged(existing: all[conversationID], incoming: encryption)
+        for (id, encryption) in recognised {
+            all[id] = merged(existing: all[id], incoming: encryption)
+        }
         guard let data = try? JSONEncoder().encode(all) else { return }
         try? KeychainStore(namespace: namespace).save(data)
     }
@@ -129,35 +283,43 @@ enum E2EEAppliedControlStore {
     }
 }
 
-/// The audit R1 routing rule as one pure decision, so the composer
-/// router, the voice-note path, the receive merge and the tests all
-/// apply exactly the same rule: treated as encrypted when the server
-/// state is "e2ee" OR the local enablement record is on; plaintext is
-/// allowed only when both say off.
+/// The routing rule as one pure decision, so the composer router,
+/// the voice-note path, the receive merge and the tests all apply
+/// exactly the same rule. A recognised server value in hand is
+/// authoritative over the on-device records, in both directions;
+/// only when there is none do the records answer, and then either
+/// one saying encrypted fails closed.
 enum E2EERoutingRule {
     static func isE2EE(_ value: String?) -> Bool {
-        (value ?? "").lowercased() == "e2ee"
+        E2EEChatMode(serverValue: value) == .encrypted
     }
 
+    /// The records-only rule, for callers with no live Conversation
+    /// in hand: the persisted server record and the local record
+    /// fail closed together, because a local record from an enable
+    /// whose refresh never landed can be newer than a persisted
+    /// standard. A fresh standard DTO clears the local record, so
+    /// this cannot re-trap a chat the server has answered for.
     static func isTreatedAsEncrypted(serverEncryption: String?, localEnabled: Bool) -> Bool {
         localEnabled || isE2EE(serverEncryption)
     }
 
-    /// The full rule every live send uses (chat P0, 2026-12-15): the
-    /// live Conversation value, the persisted server record and the
-    /// local enablement record are ORed, never ranked. Ranking them
-    /// was the divergence: the store could see live "e2ee" from a
-    /// cache or pagination path that had not persisted it while the
-    /// composer router, reading only the persisted record, still
-    /// answered plaintext — and a stale live value could hide a
-    /// persisted "e2ee" the other way. Any signal saying encrypted
-    /// wins; plaintext needs every signal off.
+    /// The full rule every live send uses. The live Conversation
+    /// value wins when it is recognised — MessagingStore only lets a
+    /// fresh DTO, a switch response or the latest switch event put a
+    /// value there unadjusted, and adjusts cached payloads from the
+    /// records, so "live" is never a stale cache undoing a switch.
+    /// With no live value, the persisted server record and the local
+    /// enablement record fail closed together: a local record from
+    /// an enable whose refresh never landed must not be read as
+    /// standard just because the persisted record is older.
     static func isTreatedAsEncrypted(
         liveServerEncryption: String?,
         persistedServerEncryption: String?,
         localEnabled: Bool
     ) -> Bool {
-        localEnabled || isE2EE(liveServerEncryption) || isE2EE(persistedServerEncryption)
+        if let mode = E2EEChatMode(serverValue: liveServerEncryption) { return mode == .encrypted }
+        return localEnabled || isE2EE(persistedServerEncryption)
     }
 
     static func plaintextAllowed(serverEncryption: String?, localEnabled: Bool) -> Bool {
@@ -180,7 +342,7 @@ enum E2EEComposerRoute: Equatable, Sendable {
 /// The thinnest seam that makes the composer's routing decision
 /// testable: MessagingStore's send paths call `perform` with their
 /// existing plaintext send as the `plaintext` closure. When encryption
-/// is off for the conversation (both signals off, per E2EERoutingRule)
+/// is off for the conversation (per E2EERoutingRule)
 /// the closure runs exactly as before — same call, same ordering, same
 /// optimistic UI and retry handling in the caller. When it is on, the
 /// send goes through E2EEService (whose sendText honours the section
@@ -306,12 +468,14 @@ enum E2EEParticipantResolver {
 /// ever reaches the copy.
 enum E2EEFailure: Equatable, Sendable {
     case recipientNotEnrolled
+    case senderKeysMissing
     case trustChanged
     case offline
     case server(status: Int, code: String)
     case actingIdentity
     case invalidParticipant
     case routeUnavailable
+    case modeChanged
     case unverifiedKeys
     case accountMismatch
     case secureStorage
@@ -325,6 +489,7 @@ enum E2EEFailure: Equatable, Sendable {
             case .actingIdentityUnsupported: return .actingIdentity
             case .invalidParticipantSet: return .invalidParticipant
             case .encryptedRouteUnavailable: return .routeUnavailable
+            case .chatModeChanged: return .modeChanged
             case .invalidBundle, .invalidV2Handshake: return .unverifiedKeys
             case .enrolmentAccountMismatch: return .accountMismatch
             case .noSession, .decryptionFailed, .tooManySkippedKeys,
@@ -347,7 +512,16 @@ enum E2EEFailure: Equatable, Sendable {
             case .rejected(let status, let code),
                  .dependencyRejected(let status, let code, _),
                  .reasonRejected(let status, let code, _):
-                return .server(status: status, code: sanitisedCode(code))
+                // Server #536's named refusals are waiting states
+                // with a person and a next step, never bare codes.
+                switch code {
+                case "E2EE_RECIPIENT_KEYS_MISSING", "E2EE_DEVICE_KEYS_NOT_FOUND":
+                    return .recipientNotEnrolled
+                case "E2EE_SENDER_KEYS_MISSING":
+                    return .senderKeysMissing
+                default:
+                    return .server(status: status, code: sanitisedCode(code))
+                }
             case .routeNotFound:
                 return .server(status: 404, code: "ROUTE_NOT_FOUND")
             case .secureStorage:
@@ -383,6 +557,8 @@ enum E2EEFailure: Equatable, Sendable {
         switch classify(error) {
         case .recipientNotEnrolled:
             return "Waiting for \(person) to set up encrypted messaging. They need to open modula once on their phone. \(kept)"
+        case .senderKeysMissing:
+            return "This iPhone's encryption keys are not on modula's server yet. Try again to set them up. \(kept)"
         case .trustChanged:
             return "Sending is paused until you accept the new security code. Open the encryption info for this chat to review it. \(kept)"
         case .offline:
@@ -391,6 +567,8 @@ enum E2EEFailure: Equatable, Sendable {
             return "modula's server refused the request (\(status) \(code)). \(kept)"
         case .actingIdentity:
             return "Encrypted messaging is only available as yourself, not while acting as another identity. Switch back to yourself, then retry. \(kept)"
+        case .modeChanged:
+            return "This chat's encryption changed, so the message was not sent in the wrong mode. \(kept)"
         case .invalidParticipant:
             return "This encrypted chat does not have exactly one other person, so modula cannot choose who to encrypt to. \(kept)"
         case .routeUnavailable:

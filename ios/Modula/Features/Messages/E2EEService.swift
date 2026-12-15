@@ -376,7 +376,8 @@ final class E2EEService {
 
     /// An envelope 404 from a live key route means that actor has no
     /// enrolled devices (production, 2026-12-15: eight 404
-    /// NOT_FOUND reads and no envelope ever posted). A missing ROUTE
+    /// NOT_FOUND reads and no envelope ever posted; server #536 now
+    /// names it E2EE_DEVICE_KEYS_NOT_FOUND, same status). A missing ROUTE
     /// is APIError.routeNotFound and stays a server failure, never a
     /// claim about the person. Pure, so the distinction is tested.
     static func mapRecipientFetchError(_ error: Error) -> Error {
@@ -475,8 +476,76 @@ final class E2EEService {
 
     // MARK: - Relay (section 6)
 
-    func enableEncryption(conversationID: String) async throws {
-        _ = try await client.authenticatedJSON("POST", path: "/v1/conversations/\(conversationID)/e2ee/enable", body: .object([:]))
+    /// One switch answer (server #536): the mode the server holds
+    /// now, and whether this call changed it. An idempotent call is
+    /// a success with changed false and no new event.
+    struct ModeSwitch: Equatable, Sendable {
+        let conversationID: String
+        let mode: E2EEChatMode
+        let changed: Bool
+    }
+
+    /// The explicit per-chat switch, and the only calls that ever
+    /// move a chat. Encrypted is key-guarded by the server (409
+    /// E2EE_SENDER_KEYS_MISSING / E2EE_RECIPIENT_KEYS_MISSING, chat
+    /// unchanged); the caller enrols this device and preflights the
+    /// recipient first, so the waiting explanation is the usual
+    /// answer. Standard needs no keys at all, which is what frees a
+    /// trapped chat. Bound to the account that started the POST and
+    /// refused while another identity is acting, exactly like every
+    /// other encrypted action: the server keys these routes to the
+    /// token's primary actor.
+    func switchEncryption(conversationID: String, to mode: E2EEChatMode) async throws -> ModeSwitch {
+        try await requirePrimaryIdentity()
+        guard let binding = await client.currentAccountBinding() else {
+            throw APIError.unauthenticated
+        }
+        let route = mode == .encrypted ? "enable" : "disable"
+        let value = try await client.authenticatedJSON(
+            "POST", path: "/v1/conversations/\(conversationID)/e2ee/\(route)",
+            body: .object([:]), expectedAccount: binding
+        )
+        return try Self.parseModeSwitch(from: value, conversationID: conversationID)
+    }
+
+    static func parseModeSwitch(from value: JSONValue, conversationID: String) throws -> ModeSwitch {
+        // The answer must be about this chat and name a real mode:
+        // anything else is not evidence the chat moved, and the
+        // records must not be rewritten on its word.
+        guard value["conversationId"]?.string == conversationID,
+              let mode = E2EEChatMode(serverValue: value["encryption"]?.string)
+        else { throw APIError.invalidResponse }
+        return ModeSwitch(conversationID: conversationID, mode: mode,
+                          changed: value["changed"]?.bool ?? false)
+    }
+
+    /// The durable switch history, latest 100, oldest first. Rows
+    /// for another conversation, with an unrecognised mode or with
+    /// no real time are dropped rather than rendered as a switch
+    /// this phone cannot place or name.
+    func encryptionEvents(conversationID: String) async throws -> [E2EEEncryptionEvent] {
+        guard let binding = await client.currentAccountBinding() else {
+            throw APIError.unauthenticated
+        }
+        let value = try await client.authenticatedJSON(
+            "GET", path: "/v1/conversations/\(conversationID)/e2ee/events",
+            expectedAccount: binding
+        )
+        return Self.parseEncryptionEvents(from: value, conversationID: conversationID)
+    }
+
+    static func parseEncryptionEvents(from value: JSONValue, conversationID: String) -> [E2EEEncryptionEvent] {
+        (value["items"]?.array ?? []).compactMap { item in
+            guard let eventID = item["eventId"]?.string, !eventID.isEmpty,
+                  item["conversationId"]?.string == conversationID,
+                  let mode = E2EEChatMode(serverValue: item["encryption"]?.string),
+                  let actorID = item["actorId"]?.string, !actorID.isEmpty,
+                  let at = MessagingPayloadDecoder.decodeDate(item["at"]?.string)
+            else { return nil }
+            return E2EEEncryptionEvent(eventID: eventID, conversationID: conversationID,
+                                       mode: mode, actorID: actorID, at: at)
+        }
+        .sorted { ($0.at, $0.eventID) < ($1.at, $1.eventID) }
     }
 
     /// Encrypt and send one message. The first message in a session also

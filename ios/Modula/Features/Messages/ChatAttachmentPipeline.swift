@@ -256,6 +256,10 @@ struct ChatMediaAttempt: Sendable {
     /// The exact encrypted envelope body, once prepared. Retries post
     /// it byte-identical under the same clientEnvelopeId.
     var preparedEnvelope: [String: JSONValue]? = nil
+    /// Written while the chat was encrypted. A retry after a switch
+    /// to standard refuses rather than uploading the files in the
+    /// clear under a bare "Retry".
+    var wasEncrypted = false
 
     var totalBytes: Int { max(1, items.reduce(0) { $0 + $1.byteSize }) }
 }

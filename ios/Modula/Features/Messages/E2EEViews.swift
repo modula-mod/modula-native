@@ -80,11 +80,11 @@ enum ConversationEncryptionTruth {
         if treatedAsEncrypted {
             return State(
                 mode: .encryptionOn,
-                headline: "Encryption is turned on for this chat.",
-                rowValue: "On \u{00B7} in testing",
+                headline: "This chat is encrypted.",
+                rowValue: "Encrypted \u{00B7} in testing",
                 symbol: "lock.fill",
-                detail: "This phone refuses to send plain messages here: a send that cannot be encrypted fails instead of falling back. Messages sent before encryption was turned on were not encrypted, and turning it on cannot change them. \(proofOwed) " + loaded,
-                visibleToModula: "For an encrypted envelope Modula's servers store ciphertext, not readable text \u{2014} but they still see who sent it, to whom, from which device, when, what kind of envelope it is and how large, any disappearing-message setting, delivery and read times when they are recorded, and how many encrypted attachments it carries and their size. Public keys are on the server too; private keys stay on phones. Reporting a message is the one deliberate exception: it shares only the message you choose, after telling you so. Plain messages from before encryption was turned on remain readable on Modula\u{2019}s servers.",
+                detail: "This phone refuses to send plain messages here: a send that cannot be encrypted fails instead of falling back. Messages from standard periods of this chat were not encrypted, and switching cannot change them. Either of you can switch the chat, and every switch is noted in it. \(proofOwed) " + loaded,
+                visibleToModula: "For an encrypted envelope Modula's servers store ciphertext, not readable text \u{2014} but they still see who sent it, to whom, from which device, when, what kind of envelope it is and how large, any disappearing-message setting, delivery and read times when they are recorded, and how many encrypted attachments it carries and their size. Public keys are on the server too; private keys stay on phones. Reporting a message is the one deliberate exception: it shares only the message you choose, after telling you so. Standard messages from other periods of this chat remain readable on Modula\u{2019}s servers.",
                 aiBoundary: aiWording(encryptionOn: true),
                 loadedEnvelopeCount: envelopes, loadedPlainCount: plain)
         }
@@ -92,7 +92,7 @@ enum ConversationEncryptionTruth {
         let kindSentence: String
         switch kind {
         case .direct:
-            kindSentence = "Encryption can be turned on for one-to-one chats. Until then, and for everything already sent, it is not end-to-end encrypted."
+            kindSentence = "This chat is standard. Either of you can switch a one-to-one chat to encrypted when both phones are set up, and every switch is noted in the chat. Messages already sent encrypted stay encrypted; standard messages stay standard."
         case .group:
             kindSentence = "Group chats are not end-to-end encrypted. There is no switch for this yet, and this screen will not pretend otherwise."
         case .request:
@@ -102,11 +102,15 @@ enum ConversationEncryptionTruth {
         }
         return State(
             mode: .notEndToEnd,
-            headline: "This chat is not end-to-end encrypted.",
-            rowValue: "Not end-to-end",
+            headline: kind == .direct
+                ? "This chat is standard, not end-to-end encrypted."
+                : "This chat is not end-to-end encrypted.",
+            rowValue: kind == .direct ? "Standard" : "Not end-to-end",
             symbol: "lock.open",
             detail: kindSentence + " " + loaded,
-            visibleToModula: plainMetadata,
+            visibleToModula: plainMetadata + (envelopes > 0
+                ? " The encrypted envelopes already here stay ciphertext to the server, with their sender, device and times still visible."
+                : ""),
             aiBoundary: aiWording(encryptionOn: false),
             loadedEnvelopeCount: envelopes, loadedPlainCount: plain)
     }
@@ -185,6 +189,128 @@ enum SafetyNumberGate {
     }
 }
 
+/// The explicit confirmation for switching a chat to standard,
+/// shared by the thread menu and the encryption info screen so the
+/// words can never drift: new messages standard, old encrypted
+/// messages still encrypted, the other person sees the note, and
+/// queued encrypted words are not sent by the switch.
+struct ChatStandardSwitchConfirmationModifier: ViewModifier {
+    @Binding var presented: Bool
+    let conversationID: ConversationID
+    var remoteName: String? = nil
+    var onFinished: (String?) -> Void = { _ in }
+    @Environment(AppEnvironment.self) private var app
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(
+            "Switch this chat to standard?",
+            isPresented: $presented, titleVisibility: .visible
+        ) {
+            Button("Switch to standard", role: .destructive) {
+                Task {
+                    onFinished(await app.messaging.switchChatEncryption(conversationID, to: .standard))
+                }
+            }
+            Button("Keep encrypted", role: .cancel) {}
+        } message: {
+            Text(E2EEChatModeSwitchCopy.standardConfirmation(
+                remoteName: remoteName ?? app.messaging.cachedE2EERemote(for: conversationID)?.displayName,
+                queuedCount: app.messaging.queuedEncryptedCount(conversationID)))
+        }
+    }
+}
+
+/// One direct chat's mode and its switch, as the encryption info
+/// screen shows it. No control at all on a server without
+/// e2ee.modeSwitch — a one-way enable there could trap the chat —
+/// and the way back to standard stays offered even when the server
+/// has encrypted messaging itself switched off.
+struct ChatEncryptionSwitchControl: View {
+    let conversationID: ConversationID
+    var remoteName: String = ""
+    var onChanged: () -> Void = {}
+    @Environment(AppEnvironment.self) private var app
+    @State private var confirmStandard = false
+    @State private var switchError: String?
+
+    private var mode: E2EEChatMode { app.messaging.chatMode(conversationID) }
+    private var busy: Bool { app.messaging.encryptionSwitchBusyIDs.contains(conversationID) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(mode.label, systemImage: mode.symbol)
+                .font(.subheadline.weight(.semibold))
+                .accessibilityIdentifier("messages.encryption.mode")
+            if !app.messaging.capabilities.e2eeModeSwitch {
+                Text(E2EEChatModeSwitchCopy.unavailable)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else if mode == .encrypted {
+                Button(busy ? "Switching..." : "Switch to standard") { confirmStandard = true }
+                    .disabled(busy)
+                    .accessibilityIdentifier("messages.encryption.switchStandard")
+            } else if !app.messaging.capabilities.e2eeEnabled {
+                Text(E2EEChatModeSwitchCopy.encryptedUnavailable)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } else {
+                Button(busy ? "Switching..." : "Switch to encrypted") {
+                    Task {
+                        switchError = await app.messaging.switchChatEncryption(conversationID, to: .encrypted)
+                        if switchError == nil { onChanged() }
+                    }
+                }
+                .disabled(busy)
+                .accessibilityIdentifier("messages.encryption.switchEncrypted")
+                Text("Both phones need to be set up first. If the other person has not opened modula yet, the chat stays standard and this screen says so.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            if let switchError {
+                Text(switchError).font(.footnote).foregroundStyle(.red)
+                    .accessibilityIdentifier("messages.encryption.switchError")
+            }
+        }
+        .modifier(ChatStandardSwitchConfirmationModifier(
+            presented: $confirmStandard, conversationID: conversationID,
+            remoteName: remoteName.isEmpty ? nil : remoteName
+        ) { result in
+            switchError = result
+            if result == nil { onChanged() }
+        })
+    }
+}
+
+/// One durable switch in the thread: who switched the chat, to
+/// what, and when. A system row, never a bubble — nobody typed it.
+struct E2EEEncryptionEventRow: View {
+    let event: E2EEEncryptionEvent
+    @Environment(AppEnvironment.self) private var app
+
+    private var text: String {
+        event.text(ownActorIDs: app.messaging.e2eeOwnActorIDs,
+                   participants: app.messaging.conversation(id: event.conversationID)?.participants ?? [])
+    }
+
+    var body: some View {
+        VStack(spacing: 1) {
+            Label(text, systemImage: event.mode.symbol)
+                .font(.caption.weight(.medium))
+                .multilineTextAlignment(.center)
+            Text(event.at.formatted(date: .abbreviated, time: .shortened))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: false)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("messages.encryption.event.\(event.eventID)")
+    }
+}
+
 struct E2EEEncryptionInfoView: View {
     let conversationID: ConversationID
     /// Empty when there is no single other identity (group, request
@@ -192,12 +318,10 @@ struct E2EEEncryptionInfoView: View {
     /// one-to-one safety-number sections do not.
     let initialRemoteActorID: String
     let initialRemoteName: String
-    /// Find 432: the real kind, the store's treated-as-encrypted
-    /// answer (live server state first, then the persisted record,
-    /// then local enablement) and the loaded message ids, so the
-    /// first frame already tells the truth instead of flashing plain.
+    /// Find 432: the real kind and the loaded message ids. The mode
+    /// itself is read live from the store, so a switch by either
+    /// participant is the state this screen shows.
     var kind: ConversationKind = .direct
-    var initiallyTreatedAsEncrypted = false
     var loadedMessageIDs: [String] = []
 
     @Environment(AppEnvironment.self) private var app
@@ -206,9 +330,6 @@ struct E2EEEncryptionInfoView: View {
     @State private var devices: [E2EEService.RemoteDevice] = []
     @State private var statusMessage: String?
     @State private var confirmReset = false
-    @State private var encryptionEnabled: Bool?
-    @State private var enabling = false
-    @State private var enableError: String?
     /// The one non-self actor, resolved on load (chat P0). The
     /// initial value is only the store's cached resolution; this
     /// screen never guesses with participants.first.
@@ -220,12 +341,14 @@ struct E2EEEncryptionInfoView: View {
 
     private var service: E2EEService { E2EEService(client: app.client) }
 
-    private var effectiveEnabled: Bool { encryptionEnabled ?? initiallyTreatedAsEncrypted }
+    /// Live from the store, never a copy taken when the screen
+    /// opened: the other participant's switch, or this screen's
+    /// own, is the state the screen shows.
+    private var effectiveEnabled: Bool { app.messaging.isTreatedAsEncrypted(conversationID) }
     private var truth: ConversationEncryptionTruth.State {
         ConversationEncryptionTruth.state(kind: kind, treatedAsEncrypted: effectiveEnabled,
-                                          loadedMessageIDs: loadedMessageIDs)
+                                          loadedMessageIDs: app.messaging.threads[conversationID]?.map(\.id) ?? loadedMessageIDs)
     }
-    private var canTurnOn: Bool { kind == .direct && !remoteActorID.isEmpty && !effectiveEnabled }
 
     var body: some View {
         List {
@@ -234,13 +357,9 @@ struct E2EEEncryptionInfoView: View {
                 Text(truth.detail)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                if canTurnOn {
-                    Button(enabling ? "Turning on..." : "Turn on end-to-end encryption") {
-                        Task { await enable() }
-                    }
-                    .disabled(enabling)
-                    if let enableError {
-                        Text(enableError).font(.footnote).foregroundStyle(.red)
+                if kind == .direct {
+                    ChatEncryptionSwitchControl(conversationID: conversationID, remoteName: remoteName) {
+                        Task { await load() }
                     }
                 }
             }
@@ -353,6 +472,25 @@ struct E2EEEncryptionInfoView: View {
 
             }
 
+            if let events = app.messaging.encryptionEvents[conversationID], !events.isEmpty {
+                Section("Encryption history") {
+                    ForEach(events) { event in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label(event.text(ownActorIDs: app.messaging.e2eeOwnActorIDs,
+                                             participants: app.messaging.conversation(id: conversationID)?.participants ?? []),
+                                  systemImage: event.mode.symbol)
+                                .font(.footnote)
+                            Text(event.at.formatted(date: .abbreviated, time: .shortened))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Text("Switches made before this history existed are not listed, and none is invented.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             if let statusMessage {
                 Section { Text(statusMessage).font(.footnote).foregroundStyle(.secondary) }
             }
@@ -373,6 +511,8 @@ struct E2EEEncryptionInfoView: View {
     }
 
     private func load() async {
+        await app.messaging.probeCapabilities()
+        await app.messaging.loadEncryptionEvents(conversationID)
         if kind == .direct {
             do {
                 let remote = try await app.messaging.e2eeRemote(for: conversationID)
@@ -382,14 +522,6 @@ struct E2EEEncryptionInfoView: View {
                 statusMessage = E2EEFailure.message(for: error, recipientName: nil, queued: false, sendContext: false)
             }
         }
-        // Audit R1: the info screen must be honest about the mixed
-        // state — a conversation the SERVER has marked e2ee shows as
-        // encrypted here even when this device has no local record
-        // (for example after a reinstall), matching the routing rule.
-        encryptionEnabled = initiallyTreatedAsEncrypted || E2EERoutingRule.isTreatedAsEncrypted(
-            serverEncryption: E2EEServerEncryptionStore.encryption(for: conversationID),
-            localEnabled: E2EEEnabledStore.isEnabled(conversationID: conversationID)
-        )
         guard effectiveEnabled, kind == .direct, !remoteActorID.isEmpty else { return }
         do {
             try await service.ensureEnrolled()
@@ -411,39 +543,6 @@ struct E2EEEncryptionInfoView: View {
             safetyDigits = E2EESafetyNumber.digits(localIdentity: mine.agreementPublicKey, remoteIdentity: record.identityKey)
         }
         devices = await service.devices(for: remoteActorID)
-    }
-
-    /// The enablement point for the composer swap: enrol this
-    /// device, prove the recipient has verifiable keys, flip the
-    /// conversation's server-side encryption flag via the existing
-    /// endpoint, and only then record enablement on this device
-    /// (E2EEEnabledStore). Chat P0: the recipient preflight runs
-    /// BEFORE the flip, so turning encryption on can never trap a
-    /// new chat whose other person has not enrolled yet — the chat
-    /// stays plain and usable, with the reason on screen, until they
-    /// open modula once. A failed enable records nothing.
-    private func enable() async {
-        enabling = true
-        enableError = nil
-        do {
-            let remote = try await app.messaging.e2eeRemote(for: conversationID)
-            resolvedRemoteActorID = remote.id
-            resolvedRemoteName = remote.displayName
-            try await service.preflightRecipient(remoteActorID: remote.id)
-            try await service.enableEncryption(conversationID: conversationID)
-            E2EEEnabledStore.setEnabled(true, conversationID: conversationID)
-            E2EEServerEncryptionStore.record(conversationID: conversationID, encryption: "e2ee")
-            encryptionEnabled = true
-            // Key maintenance lifecycle point (audit R3/R4): a fresh
-            // enablement is the natural moment to top up the one-time
-            // prekey pool and rotate the signed prekey if it is due.
-            await service.performKeyMaintenance()
-            await load()
-        } catch {
-            enableError = "Encryption was not turned on, so this chat still works as it did. "
-                + E2EEFailure.message(for: error, recipientName: remoteName, queued: false, sendContext: false)
-        }
-        enabling = false
     }
 
     static func qrImage(from string: String) -> UIImage? {
@@ -471,7 +570,10 @@ struct E2EEScreenshotDetectionModifier: ViewModifier {
     /// device — plaintext chats get no alerts (section 9: alerting there
     /// would be theatre).
     private var hasSession: Bool {
-        E2EESessionStore.session(conversationID: conversationID, actorID: remoteActorID) != nil
+        // A session outlives a switch to standard; the alert does
+        // not. Envelopes only travel while the chat is encrypted.
+        app.messaging.isTreatedAsEncrypted(conversationID)
+            && E2EESessionStore.session(conversationID: conversationID, actorID: remoteActorID) != nil
     }
 
     func body(content: Content) -> some View {
@@ -502,12 +604,17 @@ extension View {
 /// explicit acceptance the design requires; it is not dismissible in
 /// any other way.
 struct E2EEKeyChangeBannerModifier: ViewModifier {
+    var conversationID: ConversationID? = nil
     let remoteActorID: String
     let remoteName: String
+    @Environment(AppEnvironment.self) private var app
     @State private var accepted = false
 
     private var awaitingAcceptance: Bool {
-        !accepted && E2EETrustStore.keyChangeAwaitingAcceptance(actorID: remoteActorID)
+        // Sending is only paused while the chat is encrypted; a
+        // standard chat does not carry the warning.
+        let encrypted = conversationID.map { app.messaging.isTreatedAsEncrypted($0) } ?? true
+        return encrypted && !accepted && E2EETrustStore.keyChangeAwaitingAcceptance(actorID: remoteActorID)
     }
 
     func body(content: Content) -> some View {

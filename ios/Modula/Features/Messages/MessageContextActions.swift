@@ -393,7 +393,7 @@ enum MessageTrayInfo {
         }
         if treatedAsEncrypted {
             return Row(id: "encryption", title: "Encryption",
-                       value: "Not encrypted. This arrived as a plain message in an encrypted chat.",
+                       value: "Not encrypted. This is a standard message in a chat that is encrypted now.",
                        symbol: "lock.open")
         }
         return Row(id: "encryption", title: "Encryption",

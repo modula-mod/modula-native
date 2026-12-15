@@ -150,6 +150,11 @@ enum E2EECryptoError: Error {
     /// responder rejects outright — no session, no classical
     /// derivation (design section 1.2).
     case invalidV2Handshake
+    /// The chat is not in the mode this message was written for, or
+    /// its mode is being switched right now. A message written
+    /// encrypted is never sent as standard on a retry's word, and a
+    /// standard send never races a flip to encrypted.
+    case chatModeChanged
 }
 
 /// Double Ratchet session state (section 5.6). Codable so the session store
