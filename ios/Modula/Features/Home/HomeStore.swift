@@ -55,6 +55,30 @@ final class HomeStore {
     func refreshCompletionEpoch(for mode: HomeMode) -> Int {
         refreshCompletionEpochs[mode, default: 0]
     }
+    /// Bumped only when `syncVisibleEngagement` actually drops items
+    /// from a mode -- a local Hide, Not interested, report, block or
+    /// delete taking rows out of the loaded list. The view keys its
+    /// starved-paging task on this too (review 6342323197): locally
+    /// hidden posts decide which loaded posts are visible just as
+    /// much as the chip, display options and muted words do, but
+    /// they are in none of those, so hiding one of exactly three
+    /// visible rows left two rows, a cursor, an unspent budget, the
+    /// row trigger off below the threshold and no manual action --
+    /// the stall this paging exists to remove. A count of removals,
+    /// never the items or the cursor: a page landing (including its
+    /// retention trim) bumps nothing here, so the starved loop's own
+    /// fetch can never cancel itself, and an engagement-only sync
+    /// does not rerun it either. Per mode, so a removal in one feed
+    /// does not re-evaluate another. Observed, so the task identity
+    /// changes; the store ledger, the in-flight waiter and the
+    /// cancellation refund keep the rerun bounded and deduped if a
+    /// page is already out, and an already-exhausted budget simply
+    /// leaves the manual action showing.
+    private(set) var localRemovalEpochs: [HomeMode: Int] = [:]
+
+    func localRemovalEpoch(for mode: HomeMode) -> Int {
+        localRemovalEpochs[mode, default: 0]
+    }
     /// Automatic starved-paging attempts spent, keyed by mode +
     /// generation + the view's filter key. Kept in the store, not the
     /// view, so a view rebuild cannot reset the bound into a retry loop.
@@ -553,8 +577,16 @@ final class HomeStore {
             // bumped the shared revision three times and threw away every
             // memoised timeline for one like elsewhere in the app.
             guard items != state.items else { continue }
+            // `visibleItems` only filters and re-resolves, so a
+            // shorter list is exactly a local removal; the same
+            // count is engagement catching up.
+            let removed = items.count < state.items.count
             state.items = items
             modes[mode] = state
+            // After the state, so the starved-paging rerun this
+            // triggers recounts the list the person is now looking
+            // at, loaded state and cursor preserved.
+            if removed { localRemovalEpochs[mode, default: 0] += 1 }
         }
     }
 

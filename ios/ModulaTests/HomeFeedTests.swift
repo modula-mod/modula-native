@@ -647,6 +647,12 @@ final class HomeStarvedPagingTests: XCTestCase {
     private func ids(_ prefix: String, _ range: Range<Int>) -> [String] { range.map { "\(prefix)\($0)" } }
 
     private func store(_ repository: FakeHomeRepository) async -> HomeStore {
+        await storeWithPosts(repository).store
+    }
+
+    /// The same store with its shared post store, so a test can hide
+    /// a row the way Hide / Not interested does.
+    private func storeWithPosts(_ repository: FakeHomeRepository) async -> (store: HomeStore, posts: PostStateStore) {
         let posts = PostStateStore()
         let actions = PostActionController(
             client: GreenfieldClient(baseURL: URL(string: "https://example.invalid")),
@@ -654,7 +660,7 @@ final class HomeStarvedPagingTests: XCTestCase {
         )
         let store = HomeStore(repository: repository, posts: posts, postActions: actions)
         await store.refresh(.forYou, signedIn: true)
-        return store
+        return (store, posts)
     }
 
     /// The view's recount in miniature: only "match" rows are visible.
@@ -938,6 +944,77 @@ final class HomeStarvedPagingTests: XCTestCase {
         calls = await repository.pageCalls
         XCTAssertEqual(calls, 2 * HomeStore.maxAutomaticStarvedPages + 1,
                        "the person's own Load more fetches one page")
+    }
+
+    /// Review 6342323197: hiding a post starves the feed. Exactly
+    /// three rows are visible, so the starved loop evaluates, sees
+    /// the threshold met and exits with the budget unspent; Hide on
+    /// one visible row then drops it from the mode state, loaded
+    /// state and cursor preserved. Nothing in the old task id (feed,
+    /// filter key, ready, refresh-completion epoch) moved, the row
+    /// trigger is off below the threshold and the unspent budget hid
+    /// the manual action, so the feed sat at two rows with a cursor
+    /// until a filter change or a refresh. The per-mode removal
+    /// epoch must move on that drop -- which is what reruns the
+    /// view's task -- and the re-evaluation must page within the
+    /// bound and then hand the manual action back.
+    func testHidingARowBelowTheThresholdReEvaluatesWithinBound() async {
+        let repository = FakeHomeRepository(
+            first: page(ids("match", 0..<3) + ids("p", 0..<27), cursor: "c1"),
+            outcomes: [
+                .page(page(ids("p", 30..<60), cursor: "c2")),
+                .page(page(ids("p", 60..<90), cursor: "c3")),
+                .page(page(ids("p", 90..<120), cursor: "c4")),
+                .page(page(ids("match", 3..<4), cursor: "c5"))
+            ]
+        )
+        let (store, posts) = await storeWithPosts(repository)
+        // At the threshold: the loop evaluates and spends nothing.
+        await store.loadMoreIfStarved(.forYou, filterKey: "f", visibleCount: visible(store))
+        var calls = await repository.pageCalls
+        XCTAssertEqual(calls, 0)
+        XCTAssertFalse(store.starvedPagingExhausted(.forYou, filterKey: "f"),
+                       "an unspent budget, so no manual Load more is showing")
+
+        // An engagement-only sync is not a removal and must not
+        // rerun paging.
+        let epochBefore = store.localRemovalEpoch(for: .forYou)
+        posts.applyEngagement(postID: "match0") { $0.likeCount = 1 }
+        store.syncVisibleEngagement()
+        XCTAssertEqual(store.localRemovalEpoch(for: .forYou), epochBefore,
+                       "a like catching up is not a local removal")
+
+        // Hide, exactly as the view does it: hide locally, then sync.
+        posts.hideLocally("match0")
+        store.syncVisibleEngagement()
+
+        let state = store.state(for: .forYou)
+        XCTAssertEqual(state.loadState, .loaded)
+        XCTAssertEqual(state.nextCursor, "c1")
+        XCTAssertNil(state.loadMoreError)
+        XCTAssertEqual(visible(store)(), 2, "below the threshold, with a cursor")
+        XCTAssertFalse(store.starvedPagingExhausted(.forYou, filterKey: "f"))
+        XCTAssertEqual(store.localRemovalEpoch(for: .forYou), epochBefore + 1,
+                       "an actual drop bumps the epoch the task id carries")
+        XCTAssertEqual(store.localRemovalEpoch(for: .following), 0,
+                       "per mode: a removal here does not re-evaluate another feed")
+
+        // The rerun that epoch change triggers in the view: exactly
+        // the bound, no more, then exhausted so the manual action
+        // shows -- and that tap still fetches. The pages themselves
+        // bump no epoch, so a landing can never cancel the loop.
+        await store.loadMoreIfStarved(.forYou, filterKey: "f", visibleCount: visible(store))
+        calls = await repository.pageCalls
+        XCTAssertEqual(calls, HomeStore.maxAutomaticStarvedPages)
+        XCTAssertTrue(store.starvedPagingExhausted(.forYou, filterKey: "f"))
+        XCTAssertEqual(store.state(for: .forYou).nextCursor, "c4")
+        XCTAssertEqual(store.localRemovalEpoch(for: .forYou), epochBefore + 1,
+                       "a page landing is not a local removal")
+        await store.loadMore(.forYou)
+        calls = await repository.pageCalls
+        XCTAssertEqual(calls, HomeStore.maxAutomaticStarvedPages + 1,
+                       "the person's own Load more fetches one page")
+        XCTAssertEqual(visible(store)(), 3)
     }
 
     func testTriggerDistanceIsEarlierThanTheOldThree() {

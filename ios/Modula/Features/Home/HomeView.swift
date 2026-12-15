@@ -61,11 +61,15 @@ struct HomeView: View {
     private var mode: HomeMode { HomeMode(rawValue: feedID) ?? .forYou }
     private var isServerFeed: Bool { HomeMode(rawValue: feedID) == nil }
 
-    /// Everything that decides which loaded posts are visible on a
-    /// social feed, as one in-memory key: the chip filter, the feed's
-    /// display options and the muted words. Starved paging budgets
-    /// per this state, so changing any of them earns a fresh look and
-    /// an exhausted state is never refetched automatically.
+    /// The filter state that decides which loaded posts are visible
+    /// on a social feed, as one in-memory key: the chip filter, the
+    /// feed's display options and the muted words. Starved paging
+    /// budgets per this state, so changing any of them earns a fresh
+    /// look and an exhausted state is never refetched automatically.
+    /// Locally hidden posts are a further visibility input, but not
+    /// a filter state with a budget of their own: a removal re-runs
+    /// the task through the store's removal epoch (see
+    /// `starvedPagingTaskID`) and spends this state's budget.
     private var starvedFilterKey: String {
         let options = app.home.displayOptions(for: mode)
         return [feedFilter.rawValue, options.mediaOnly ? "media" : "", options.hideModules ? "no-modules" : ""]
@@ -75,21 +79,32 @@ struct HomeView: View {
     /// Identity for the starved-paging task. Deliberately free of the
     /// cursor and the items: an id that changed when a page landed
     /// would cancel the very task fetching the next one. It changes
-    /// when the feed, the filter state, or first load changes, and
-    /// when a refresh settles -- each a moment the visible rows may
-    /// starve. The refresh term is the store's completion epoch, not
+    /// when the feed, the filter state, or first load changes, when
+    /// a refresh settles, and when a local removal drops rows --
+    /// each a moment the visible rows may starve. The refresh term
+    /// is the store's completion epoch, not
     /// lastRefresh (review 6342239816): a failed refresh with
     /// content moves the starved budget to a new generation, hiding
     /// the manual action, while lastRefresh stays put, so the old id
     /// never reran the loop and the feed stalled. The epoch bumps on
     /// success and failure alike, and only once the settled state is
-    /// published, so the rerun sees a loaded feed. A row or manual
-    /// page already in flight needs no id change: the store loop
-    /// waits for that page and recounts when it ends.
+    /// published, so the rerun sees a loaded feed. It also changes
+    /// when a local removal drops rows from this mode (review
+    /// 6342323197): hiding one of exactly three visible rows used
+    /// to change nothing in this id, so the loop never reran, the
+    /// row trigger stayed off below the threshold and the unspent
+    /// budget hid the manual action. The removal epoch is bumped
+    /// only by an actual drop in `syncVisibleEngagement`, never by
+    /// a page landing, so it cannot cancel the loop's own fetch the
+    /// way the raw items or cursor would; a removal mid-page cancels
+    /// into a rerun that waits for that page (or recounts after its
+    /// cancellation refund), still inside the same budget. A row or
+    /// manual page already in flight needs no id change of its own:
+    /// the store loop waits for that page and recounts when it ends.
     private var starvedPagingTaskID: String {
         let state = app.home.state(for: mode)
         let ready = state.loadState != .idle && state.loadState != .loading
-        return "\(feedID)|\(starvedFilterKey)|\(ready)|\(app.home.refreshCompletionEpoch(for: mode))"
+        return "\(feedID)|\(starvedFilterKey)|\(ready)|\(app.home.refreshCompletionEpoch(for: mode))|\(app.home.localRemovalEpoch(for: mode))"
     }
 
     /// The manual page after automatic starved paging stops: one page
