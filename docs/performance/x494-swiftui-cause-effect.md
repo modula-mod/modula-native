@@ -17,20 +17,40 @@ this adds the SwiftUI cause-and-effect layer on top, not a second system.
   device id, refuses a template xctrace does not list, and never builds or
   installs: the app must already be installed by the normal combined loop.
 - One interaction per trace. Launch hierarchy noise is its own trace.
+- Mode comes from the label (review 6343195820). `home` is the cold launch
+  and the script records it with xctrace --launch of the installed app by
+  bundle id (digital.modula.app.native, MODULA_BUNDLE_ID to override):
+  swipe Modula away first, phone unlocked, do not tap the icon. Every other
+  label attaches, so Modula must already be running in the foreground,
+  stopped just before the interaction. --attach can never record a cold
+  launch, which is why the first version of this harness was blocked.
+- UNPROVEN ON A MAC, stated plainly: no Mac run has happened, so the default
+  template name "SwiftUI", the exact shape of "xctrace list templates" and
+  the --launch bundle-id form are unverified. The script trims each listed
+  line before an exact match and, on a miss or a list failure, records
+  nothing and prints xctrace's own output; pass the exact template name as
+  argument 3 and write what this Mac actually listed here, in the first
+  session, before trusting a trace. `ios/scripts/profile-swiftui.test.sh`
+  (fake xcrun, runs anywhere) proves only the launch/attach branching,
+  trimming, loud template failure and simulator refusal.
 - A fix is called done only with before/after counts from the same script:
   long view-body updates, representable updates, other updates, and the
   invalidated bodies the gesture or state change caused. No counts, no claim.
 
-## Scripts (five traces, in this order)
+## Scripts (six traces, in this order)
 
-1. Home: cold launch to first feed row, then a 10 second scroll and one
-   tab switch away and back.
-2. Chats: open the longest chat, scroll to top and back, type one sentence
-   (composer invalidation), open and close chat info.
-3. Product Hub: open, scroll the catalogue, open one module page, back.
-4. Board: open, one jiggle-mode drag, one wallpaper change.
-5. Moliboo: open World, idle 10 seconds (animation invalidation), one tap
-   interaction.
+1. Home (`home`, launch): cold launch to first feed row, touch nothing
+   else. Launch only; scrolling is the next trace, not this one.
+2. Home scroll (`home-scroll`, attach, app already on Home): a 10 second
+   scroll and one tab switch away and back.
+3. Chats (`chats`, attach): open the longest chat, scroll to top and back,
+   type one sentence (composer invalidation), open and close chat info.
+4. Product Hub (`product-hub`, attach): open, scroll the catalogue, open
+   one module page, back.
+5. Board (`board`, attach): open, one jiggle-mode drag, one wallpaper
+   change.
+6. Moliboo (`moliboo`, attach): open World, idle 10 seconds (animation
+   invalidation), one tap interaction.
 
 For each: note the state or gesture the Instruments SwiftUI track blames,
 the bodies it invalidated, and whether a row read a whole array or built a
@@ -53,7 +73,8 @@ the expected fix shapes; anything else needs its trace attached.
 
 | Surface | SHA | Device/iOS | Long bodies | Representable | Other | Blamed cause |
 |---|---|---|---|---|---|---|
-| Home | - | - | - | - | - | not measured |
+| Home (cold launch) | - | - | - | - | - | not measured |
+| Home scroll | - | - | - | - | - | not measured |
 | Chats | - | - | - | - | - | not measured |
 | Product Hub | - | - | - | - | - | not measured |
 | Board | - | - | - | - | - | not measured |
