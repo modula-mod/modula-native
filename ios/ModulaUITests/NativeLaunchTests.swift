@@ -2075,7 +2075,7 @@ final class N3CHomeUITests: XCTestCase {
         XCTAssertTrue(home.waitForExistence(timeout: 10))
         // AppGate mounts the shell only after sign-in; default landing is Following.
         XCTAssertEqual(home.value as? String, "/home/following")
-        XCTAssertTrue(app.descendants(matching: .any)["home.hero"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["home.feed.switcher"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any)["home.sign-in"].firstMatch.exists)
 
         // Home lands on the quick-tabs page (0); the tools live on page 1.

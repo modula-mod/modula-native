@@ -1,6 +1,36 @@
 import SwiftUI
 import UIKit
 
+/// Pure sizing/threshold maths for Home's feed picker and tabs-away
+/// pill (2026-12-15 liquid QA), so the panel fits its real rows and
+/// the pill never shares a band with visible tabs. Unit-tested.
+enum HomeFeedPickerSizing {
+    /// Header row inside the panel.
+    static let headerHeight: CGFloat = 48
+    /// One section heading, padding included.
+    static let sectionHeight: CGFloat = 36
+
+    static func panelHeight(feedRows: Int, filterRows: Int, rowHeight: CGFloat,
+                            availableHeight: CGFloat, accessibilitySize: Bool) -> CGFloat {
+        // The header names Feeds; Home always, the filter section
+        // only with its rows. Home carries Customise Home and Add or pin feeds.
+        let sections = filterRows > 0 ? 2 : 1
+        let rows = feedRows + filterRows + 2
+        let estimated = headerHeight + CGFloat(rows) * rowHeight
+            + CGFloat(sections) * sectionHeight + 16
+        let cap = availableHeight * (accessibilitySize ? 0.82 : 0.66)
+        return max(0, min(estimated, cap, 560))
+    }
+
+    /// The pill appears only once the tabs row is fully scrolled away
+    /// and leaves as soon as any of it returns: a 8 pt hysteresis
+    /// below the row, never the old 28 pt band where pill and tabs
+    /// were visible together.
+    static func tabsAway(offset: CGFloat, tabsHeight: CGFloat, wasAway: Bool) -> Bool {
+        wasAway ? offset > tabsHeight : offset > tabsHeight + 8
+    }
+}
+
 struct HomeView: View {
     /// The feed Home is showing, by server feed id (`following`,
     /// `for-you`, `modules`, `video`, …). The segments ARE the feeds, so
@@ -28,6 +58,10 @@ struct HomeView: View {
     @State private var homeTabsHeight: CGFloat = 48
     /// The liquid header expanded into the feed picker, in place.
     @State private var feedPickerOpen = false
+    @AccessibilityFocusState private var feedPickerFocused: Bool
+    @AccessibilityFocusState private var feedPillFocused: Bool
+    @ScaledMetric(relativeTo: .body) private var feedPickerRowHeight: CGFloat = 50
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     /// Scroll offset, per feed (iOS 18 `ScrollPosition`): switching
     /// back to a feed restores where you left it; a new feed opens at the top.
     @State private var scrollPosition = ScrollPosition()
@@ -192,10 +226,6 @@ struct HomeView: View {
     /// "Modules"); for server feeds it is the feed's title ("Video", …).
     private var feedTitle: String { currentSegment.title }
 
-    private var feedHeroTitle: String {
-        if isServerFeed { return feedTitle }
-        return mode.heroTitle
-    }
 
     /// Crossfade + a small scale for the bar's content swap; no vertical
     /// movement, so the pill can never slide down while shrinking. Opacity
@@ -237,11 +267,13 @@ struct HomeView: View {
             .scrollPosition($scrollPosition)
             .scrollDisabled(feedPickerOpen)
             .accessibilityHidden(feedPickerOpen)
+            // The system scroll edge owns header legibility (2026-12-15
+            // liquid QA): Home used to hide it and draw a 34 pt custom
+            // edge blur instead, which was too weak to protect the
+            // wordmark over dark media and sat as a second translucent
+            // layer under the toolbar glass. One edge treatment, Apple's,
+            // designed for exactly the glass bar above it.
             .modulaSoftScrollEdge()
-            // Home draws the shared theme-matched progressive blur
-            // itself; the system top edge would blur the same content
-            // a second time underneath it.
-            .modulaCustomScrollEdge(.top)
             // Explicit on Home's own scroll view, not only inherited from
             // the tab stack: the accessory strip (Tools / Modules /
             // Quick, one swipeable bar) plus the tab capsule are reserved
@@ -249,14 +281,6 @@ struct HomeView: View {
             // PDF footer can always rest clear of both bars.
             .contentMargins(.bottom, shellChromeMetrics.reservedBottomHeight, for: .scrollContent)
             .modulaFreezesScrollDuringReactions()
-            // Only the shared progressive blur fade under the slim top
-            // bar: the tabs themselves are in the scroll content and
-            // scroll away normally, taking no space while reading.
-            .overlay(alignment: .top) {
-                ModulaEdgeBlur(edge: .top,
-                               reduceTransparency: ModulaEffectsIntensity.stored(effectsIntensityRaw) == .off ? true : nil)
-                    .frame(height: ModulaEdgeBlur.restingFade)
-            }
             .environment(\.modulaTopChromeBottom, topChromeBottom)
             .onGeometryChange(for: CGFloat.self) { proxy in
                 (proxy.frame(in: .global).minY + proxy.safeAreaInsets.top).rounded()
@@ -276,7 +300,7 @@ struct HomeView: View {
                 // Hysteresis around the row's own height, so the feed
                 // name in the top bar cannot flicker at the boundary.
                 let y = geometry.contentOffset.y + geometry.contentInsets.top
-                return homeTabsAway ? y > homeTabsHeight - 16 : y > homeTabsHeight + 12
+                return HomeFeedPickerSizing.tabsAway(offset: y, tabsHeight: homeTabsHeight, wasAway: homeTabsAway)
             } action: { _, away in
                 withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) {
                     homeTabsAway = away
@@ -327,7 +351,10 @@ struct HomeView: View {
             feedPickerOpen = false
             FeedChromeScrollState.shared.show()
         }
-        .onChange(of: showsBoard) { _, _ in FeedChromeScrollState.shared.show() }
+        .onChange(of: showsBoard) { _, _ in
+            feedPickerOpen = false
+            FeedChromeScrollState.shared.show()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .modulaHomeShowBoard)) { _ in
             showsBoard = true
         }
@@ -387,6 +414,7 @@ struct HomeView: View {
             // feed's offset if it was visited this session, else open at
             // the top. VoiceOver announces the new feed by title.
             showsBoard = false
+            feedPickerOpen = false
             FeedChromeScrollState.shared.show()
             app.home.saveScrollOffset(scrollPosition.point?.y ?? 0, for: old)
             scrollPosition.scrollTo(point: CGPoint(x: 0, y: app.home.scrollOffset(for: new) ?? 0))
@@ -449,13 +477,10 @@ struct HomeView: View {
 
     /// The current feed name in the slim top bar, next to the logo,
     /// once the tabs have scrolled away (Andrei, 2026-12-15 19:32),
-    /// and -- his 19:37 idea -- the header itself is the picker:
-    /// tapping the name liquid-expands the header in place
-    /// (`homeFeedPickerHeader`), the real feeds inside it, and
-    /// picking one melts it back. No native Menu, no sheet, no
-    /// floating dropdown, and nothing in a shader or filtered
-    /// layer: a plain SwiftUI button in the toolbar, a pure Path
-    /// background below it.
+    /// Tapping the name opens the real-glass feed panel under the
+    /// bar (`homeFeedPickerHeader`, Route B -- a toolbar pill cannot
+    /// glass-morph into a body overlay, and this does not claim to).
+    /// No native Menu, no sheet, nothing in a shader or filtered layer.
     private var homeFeedPicker: some View {
         Button {
             feedPickerOpen.toggle()
@@ -473,13 +498,12 @@ struct HomeView: View {
             .foregroundStyle(palette.primary)
             .padding(.horizontal, 10)
             .frame(minHeight: 36)
-            .background(palette.elevated, in: Capsule())
-            .overlay(Capsule().strokeBorder(palette.separator, lineWidth: 1))
+            .modulaGlass(in: Capsule(), interactive: true, neverClear: true)
             .frame(maxWidth: 150, minHeight: ModulaLayout.minimumTouch)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: feedPickerOpen)
+        .accessibilityFocused($feedPillFocused)
         .accessibilityLabel("Feed, \(showsBoard ? boardTab.title : currentSegment.title)")
         .accessibilityValue(feedPickerOpen ? "Expanded" : "Collapsed")
         .accessibilityHint("Choose a feed")
@@ -490,91 +514,163 @@ struct HomeView: View {
         ModulaEffectsIntensity.stored(effectsIntensityRaw) == .off
     }
 
-    /// The liquid header expanded in place, attached to the slim top
-    /// bar with no gap: the bar's own surface grows down, its bottom
-    /// edge drooping at the centre while it travels and settling to
-    /// a shallow melt (the #817 Path, adapted; original modula
-    /// adaptation of the melting-header idea, no copied art). The
-    /// background is the shared theme-matched progressive blur
-    /// settling into the live surface, so Standard, Dim and OLED
-    /// each get their own tone and Reduce Transparency or Effects
-    /// Off goes opaque at identical geometry. Rows scroll inside
-    /// the header itself when the list is long; the feed behind is
-    /// scroll-disabled and covered by the close catcher, so it can
-    /// neither scroll nor take a tap while the picker is open.
-    /// Reduce Motion and Effects Off drop the deformation and the
-    /// travel: the same header, simply present or not.
+    private func closeFeedPicker() {
+        feedPickerOpen = false
+        feedPillFocused = true
+    }
+
+    /// A filter named for what it does to this feed, so it can never
+    /// read as the feed beside it (Modules the feed, Module posts the
+    /// filter; Video the feed, Video posts the filter).
+    private func feedPickerFilterTitle(_ filter: HomeFeedFilter) -> String {
+        switch filter {
+        case .all: "All posts"
+        case .video: "Video posts"
+        case .modules: "Module posts"
+        case .media, .links, .text: filter.title
+        }
+    }
+
+    /// Discover and Week Summary arrived with the same compass; the
+    /// summary is a week, so it carries a calendar here.
+    private func feedPickerSymbol(_ segment: HomeFeedSegment) -> String {
+        segment.id == "week-summary" ? "calendar" : segment.symbol
+    }
+
+    /// The feed picker, rebuilt after Andrei's 2026-12-15 21:06 video
+    /// ("the header liquid expander, not working also / I mean it's
+    /// ugly"). Honest structure, Route B: the pill lives in the system
+    /// toolbar and this panel in the body, so no glassEffectID morph
+    /// between them exists -- this is a real Liquid Glass pill and a
+    /// real Liquid Glass panel anchored under the bar, NOT a true
+    /// melt. The true one-hierarchy morph (custom top chrome) remains
+    /// its own bigger, separately reviewed call.
+    ///
+    /// What died with the old expander: the always-mounted height-0 /
+    /// opacity-0 ScrollView (so it can never reopen where it was left
+    /// scrolled, and no rows ghost through a closing fade), the
+    /// ModulaEdgeBlur surface that faded to transparent under its own
+    /// last row, the drooping Path pretending to be liquid, and the
+    /// unclipped rows escaping top and bottom. The panel mounts only
+    /// while open, its scroll is clipped to the glass shape at every
+    /// frame, it opens at the selected feed, fits its real rows up to
+    /// a cap, and the feed behind stays scroll-disabled under the
+    /// close catcher. Reduce Motion / Effects Off: opacity only.
+    /// Reduce Transparency: the kit's opaque surface, same geometry.
+    @ViewBuilder
     private var homeFeedPickerHeader: some View {
         GeometryReader { proxy in
-            let rows = tabSegments.count + 2 + (isServerFeed ? 0 : HomeFeedFilter.allCases.count)
-            let estimated = CGFloat(rows) * 50 + 88
-            let cap = proxy.size.height * (dynamicTypeSize.isAccessibilitySize ? 0.82 : 0.66)
-            let target = min(estimated, cap, 560)
-            let deform = !reduceMotion && !feedPickerEffectsOff
-            let shape = LiquidHeaderExpansionShape(
-                bulge: deform ? (feedPickerOpen ? 10 : 24) : 0,
-                cornerRadius: 28)
-            VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                if feedPickerOpen {
+                    Color.black.opacity(0.16)
+                        .ignoresSafeArea()
+                        .contentShape(Rectangle())
+                        .onTapGesture { closeFeedPicker() }
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+                    feedPickerPanel(available: proxy.size)
+                        .padding(.top, 8)
+                        .transition(reduceMotion || feedPickerEffectsOff
+                            ? .opacity
+                            : .opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .animation(reduceMotion || feedPickerEffectsOff ? nil : .spring(duration: 0.38, bounce: 0.08),
+                       value: feedPickerOpen)
+        }
+        .allowsHitTesting(feedPickerOpen)
+    }
+
+    private func feedPickerPanel(available: CGSize) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        let showsFilters = !isServerFeed && !showsBoard
+        let selectedID = showsBoard ? boardTab.id : feedID
+        let height = HomeFeedPickerSizing.panelHeight(
+            feedRows: tabSegments.count,
+            filterRows: showsFilters ? HomeFeedFilter.allCases.count : 0,
+            rowHeight: feedPickerRowHeight,
+            availableHeight: available.height,
+            accessibilitySize: dynamicTypeSize.isAccessibilitySize)
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text("Feeds")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                Button {
+                    closeFeedPicker()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityFocused($feedPickerFocused)
+                .accessibilityLabel("Close feed picker")
+                .accessibilityIdentifier("home.feed.picker.close")
+            }
+            .foregroundStyle(palette.primary)
+            .padding(.leading, 20)
+            .padding(.trailing, 6)
+            .frame(height: HomeFeedPickerSizing.headerHeight)
+            ScrollViewReader { scroll in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(tabSegments) { segment in
-                            feedPickerRow(title: segment.title, symbol: segment.symbol,
-                                          selected: segment.id == (showsBoard ? boardTab.id : feedID)) {
-                                feedPickerOpen = false
+                            feedPickerRow(title: segment.title, symbol: feedPickerSymbol(segment),
+                                          selected: segment.id == selectedID) {
+                                closeFeedPicker()
                                 selectHomeSegment(segment)
                             }
+                            .id("home.feed.picker.\(segment.id)")
                         }
-                        if !isServerFeed, !showsBoard {
-                            feedPickerSection("Filters")
+                        if showsFilters {
+                            feedPickerSection("Show in this feed")
                             ForEach(HomeFeedFilter.allCases) { filter in
-                                feedPickerRow(title: filter.title, symbol: filter.symbol,
+                                feedPickerRow(title: feedPickerFilterTitle(filter), symbol: filter.symbol,
                                               selected: feedFilter == filter) {
                                     withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) { feedFilter = filter }
                                     HapticEngine.shared.play(.selection)
-                                    feedPickerOpen = false
+                                    closeFeedPicker()
                                 }
                             }
                         }
                         feedPickerSection("Home")
                         feedPickerRow(title: "Customise Home", symbol: "slider.horizontal.3", selected: false) {
-                            feedPickerOpen = false
+                            closeFeedPicker()
                             editingHome = true
                         }
                         feedPickerRow(title: "Add or pin feeds", symbol: "plus", selected: false) {
-                            feedPickerOpen = false
+                            closeFeedPicker()
                             PresentationCoordinator.present(.homeFeeds, in: app.navigation)
                         }
                     }
                     .padding(.horizontal, 12)
-                    .padding(.top, 8)
-                    .padding(.bottom, 22)
+                    .padding(.bottom, 16)
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .frame(height: feedPickerOpen ? target : 0)
-                .frame(maxWidth: .infinity)
-                .background {
-                    ZStack {
-                        ModulaEdgeBlur(edge: .top, base: .surface, extendsIntoSafeArea: false,
-                                       solid: 0.92,
-                                       reduceTransparency: feedPickerEffectsOff ? true : nil)
-                            .clipShape(shape)
-                        shape.stroke(palette.separator, lineWidth: 1)
-                    }
+                .onAppear {
+                    // Fresh mount every open, so the scroll starts at
+                    // the top; bring the selected feed into view.
+                    scroll.scrollTo("home.feed.picker.\(selectedID)", anchor: .center)
+                    feedPickerFocused = true
                 }
-                .opacity(feedPickerOpen ? 1 : 0)
-                .accessibilityHidden(!feedPickerOpen)
-                Color.black.opacity(feedPickerOpen ? 0.16 : 0)
-                    .contentShape(Rectangle())
-                    .onTapGesture { feedPickerOpen = false }
-                    .accessibilityLabel("Close feed picker")
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { feedPickerOpen = false }
-                    .accessibilityHidden(!feedPickerOpen)
             }
-            .animation(reduceMotion || feedPickerEffectsOff ? nil : .spring(duration: 0.42, bounce: 0.14),
-                       value: feedPickerOpen)
         }
-        .allowsHitTesting(feedPickerOpen)
+        .frame(width: min(380, max(0, available.width - 24)), height: height)
+        .clipShape(shape)
+        .background {
+            Color.clear
+                .modulaGlass(in: shape, interactive: false, neverClear: true)
+        }
+        .focusable()
+        .focusEffectDisabled()
+        .onKeyPress(.escape) { closeFeedPicker(); return .handled }
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { closeFeedPicker() }
+        .accessibilityIdentifier("home.feed.picker.panel")
     }
 
     private func feedPickerSection(_ title: String) -> some View {
@@ -610,7 +706,7 @@ struct HomeView: View {
             .foregroundStyle(palette.primary)
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, minHeight: 48)
-            .background(selected ? palette.elevated : Color.clear,
+            .background(selected ? Color.primary.opacity(0.08) : Color.clear,
                         in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .contentShape(Rectangle())
         }
@@ -659,18 +755,14 @@ struct HomeView: View {
         // The wordmark stays: scrolling no longer swaps it for a folded
         // story tray (Andrei, 2026-12-15 -- logo, actions and the
         // tabs slide away and back).
-        ToolbarItem(placement: .principal) {
-            // The one shell wordmark: Home and the sidebar draw the
-            // traced asset at exactly the same size (Andrei,
-            // 2026-12-15), Dynamic Type included.
-            HStack(spacing: 8) {
-                ModulaShellWordmark(brand: app.appearance.brandWordmark)
-                    .accessibilityAddTraits(.isHeader)
-                if homeTabsAway {
-                    homeFeedPicker
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92, anchor: .leading)))
-                }
-            }
+        // No shared system glass behind the wordmark and pill: the
+        // pill draws its own real glass, and glass on glass is the
+        // double-background look. Gated exactly as Messages gates it.
+        if #available(iOS 26.0, *) {
+            ToolbarItem(placement: .principal) { homePrincipal }
+                .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .principal) { homePrincipal }
         }
         // Search + Activity + Messages share one glass capsule (Create moved to the
         // "What's on your mind?" composer card on the page).
@@ -717,6 +809,20 @@ struct HomeView: View {
             }
         }
     }
+    private var homePrincipal: some View {
+        // The one shell wordmark: Home and the sidebar draw the
+        // traced asset at exactly the same size (Andrei,
+        // 2026-12-15), Dynamic Type included.
+        HStack(spacing: 8) {
+            ModulaShellWordmark(brand: app.appearance.brandWordmark)
+                .accessibilityAddTraits(.isHeader)
+            if homeTabsAway {
+                homeFeedPicker
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92, anchor: .leading)))
+            }
+        }
+    }
+
     private var messagesAccessibilityLabel: String {
         if let count = app.messaging.accountUnreadCount, count > 0 {
             return String(localized: "Messages, \(count) unread")
@@ -733,19 +839,13 @@ struct HomeView: View {
         switch section {
         case .stories:
                             VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-                                if !showsStoryTray { modeCaption }
                                 if showsStoryTray {
                                     let trayGroups = StoryStore.homeTrayGroups(app.stories.trayGroups)
                                     HStack(alignment: .center, spacing: 10) {
-                                        // One header row: Stories + the feed caption ("Following", "Video", …).
+                                        // Stories alone: the tabs (or the top-bar pill) already
+                                        // name the feed, and a third copy here was duplicate chrome.
                                         Text("Stories")
                                             .font(.headline)
-                                        Text(feedTitle)
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(Color.primary.opacity(0.72))
-                                            .lineLimit(1)
-                                            .accessibilityIdentifier("home.hero")
-                                            .accessibilityLabel(feedHeroTitle)
                                         Spacer(minLength: 8)
                                         Button {
                                             app.navigation.push(.reels(.feed))
@@ -1040,8 +1140,9 @@ struct HomeView: View {
         .accessibilityIdentifier(identifier)
     }
 
-    /// Which feed, under the Home header: plain text tabs on
-    /// the canvas (Andrei, 2026-12-15 -- not segmented controls), with
+    /// Which feed, under the Home header: individual Liquid Glass
+    /// tab buttons (Andrei, 2026-12-15 21:06 -- actually glass, still
+    /// not segmented controls: no track, no thumb), with
     /// the feed filter and the Feeds sheet beside them. The binding
     /// reads the current feed id, so the tabs also follow the
     /// edge-loop swipe and the Feeds sheet; tapping a tab selects
@@ -1061,8 +1162,8 @@ struct HomeView: View {
                 options: tabSegments,
                 identifier: { "home.feed.\($0.id)" }
             ) { $0.title }
-            .textTabs()
-            .frame(maxWidth: .infinity)
+            .glassTabs()
+            .frame(maxWidth: .infinity, alignment: .leading)
             // The filter only filters the social timelines (a server
             // feed's items never passed through it), so its button is
             // only here where it does something.
@@ -1078,8 +1179,7 @@ struct HomeView: View {
                         .font(.body.weight(.semibold))
                         .foregroundStyle(palette.primary)
                         .frame(width: 38, height: 38)
-                        .background(palette.elevated, in: Circle())
-                        .overlay(Circle().strokeBorder(palette.separator, lineWidth: 1))
+                        .modulaGlass(in: Circle(), interactive: true, neverClear: true)
                         .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
                         .contentShape(Rectangle())
                 }
@@ -1099,8 +1199,7 @@ struct HomeView: View {
                     .font(.body.weight(.semibold))
                     .foregroundStyle(palette.primary)
                     .frame(width: 38, height: 38)
-                    .background(palette.elevated, in: Circle())
-                    .overlay(Circle().strokeBorder(palette.separator, lineWidth: 1))
+                    .modulaGlass(in: Circle(), interactive: true, neverClear: true)
                     .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
                     .contentShape(Rectangle())
             }
@@ -1110,7 +1209,7 @@ struct HomeView: View {
               .accessibilityIdentifier("home.feed.add")
             }
         }
-        .padding(.leading, ModulaLayout.contentInset + leadingInteractionInset - 12)
+        .padding(.leading, ModulaLayout.contentInset + leadingInteractionInset)
         .padding(.trailing, trailingInteractionInset + 4)
         .frame(maxWidth: .infinity)
         // No opaque slab and no hairline: the top bar's shared
@@ -1139,7 +1238,29 @@ struct HomeView: View {
     /// so nothing the bar could do is lost. An active filter is
     /// never hidden: the button names it and carries an accent dot,
     /// and the collapsed feed pill names it too.
+    /// Filters glass, with the Menu caution: never glassEffect or a
+    /// GlassEffectContainer capture around a UIKit-backed Menu (the
+    /// yellow-placeholder family). On iOS 26, not opaque and not
+    /// Lighter effects, the system glass button style; otherwise the
+    /// shared kit, whose branches there are material/opaque only, at
+    /// the same geometry. The system style on a Menu is a device gate:
+    /// if it is ignored or mis-sized on Andrei's phone, the fallback
+    /// is a plain Button with a custom panel, not an opaque chip.
+    @ViewBuilder
     private var feedFilterMenu: some View {
+        if #available(iOS 26.0, *),
+           !systemReduceTransparency,
+           app.appearance.contrastTransparency != .reduceTransparency,
+           !ModulaGlassSettings.shared.lighter {
+            feedFilterMenuRaw.buttonStyle(.glass)
+                .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
+        } else {
+            feedFilterMenuRaw.modulaGlass(in: Capsule(), interactive: true, neverClear: true)
+                .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
+        }
+    }
+
+    private var feedFilterMenuRaw: some View {
         Menu {
             Picker("Feed filter", selection: Binding(get: { feedFilter }, set: { filter in
                 withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) { feedFilter = filter }
@@ -1199,9 +1320,6 @@ struct HomeView: View {
             .foregroundStyle(feedFilter == .all ? palette.primary : palette.accent)
             .padding(.horizontal, 10)
             .frame(minWidth: 38, minHeight: 38)
-            .background(palette.elevated, in: Capsule())
-            .overlay(Capsule().strokeBorder(palette.separator, lineWidth: 1))
-            .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
             .overlay(alignment: .topTrailing) {
                 if feedFilter != .all {
                     Circle().fill(palette.accent).frame(width: 7, height: 7)
@@ -1215,17 +1333,6 @@ struct HomeView: View {
         .accessibilityValue(feedFilter.title)
         .accessibilityHint("Choose which posts this feed shows")
         .accessibilityIdentifier("home.filter.menu")
-    }
-
-    private var modeCaption: some View {
-        Text(feedTitle)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 4)
-            .padding(.bottom, 2)
-            .accessibilityIdentifier("home.hero")
-            .accessibilityLabel(feedHeroTitle)
     }
 
     private var offlineBanner: some View {
@@ -3091,6 +3198,7 @@ struct HomeGlanceChips: View {
 /// "What's on your mind?" entry: one tap to the composer, or straight to photo / video.
 private struct HomeComposerPrompt: View {
     @Environment(AppEnvironment.self) private var app
+    @ModulaLivePalette private var palette
     @State private var showsArticleEditor = false
 
     var body: some View {
@@ -3131,7 +3239,11 @@ private struct HomeComposerPrompt: View {
         .padding(.leading, 10)
         .padding(.trailing, 6)
         .padding(.vertical, 6)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
+        // Borderless (Andrei, 2026-12-15: "I don't want any border"):
+        // the theme surface alone -- no stroke, no shadow, no glass in
+        // scrolling content. Elevated, not surface, so it still reads
+        // on a pure-black OLED canvas without an edge.
+        .background(palette.elevated, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.composer")
     }

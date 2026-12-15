@@ -458,7 +458,7 @@ struct CreationStudioView: View {
                     .foregroundStyle(store.draft.isPublishing ? Color.red : Color.primary)
                     .padding(.horizontal, 14)
                     .padding(.vertical, ModulaSpacing.xs)
-                    .modulaGlass(in: Capsule(), interactive: true, specular: true)
+                    .modulaGlass(in: Capsule(), interactive: true, neverClear: true)
             }
             .buttonStyle(.plain)
             .fontDesign(.default)
@@ -491,16 +491,13 @@ struct CreationStudioView: View {
                         // Disabled: a solid neutral fill keeps the label readable on any backdrop.
                         if !store.canPublish { Capsule().fill(Color(uiColor: .tertiarySystemFill)) }
                     }
-                    .overlay {
-                        Capsule().strokeBorder(Color.primary.opacity(store.canPublish ? 0 : 0.30), lineWidth: 1)
-                    }
                     .scaleEffect(publishMorph ? 0.92 : 1)
                     .modulaGlass(
                         in: Capsule(),
                         interactive: store.canPublish,
                         tint: store.canPublish ? accent : nil,
                         prominent: store.canPublish,
-                        specular: true
+                        neverClear: true
                     )
                     .shadow(color: accent.opacity(store.canPublish ? 0.35 : 0), radius: 10, y: 3)
                     .modulaGlassID("compose.publish", in: glassMorph)
@@ -1185,16 +1182,16 @@ struct CreationStudioView: View {
         }
         .padding(ModulaSpacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // Borderless (Andrei, 2026-12-15 21:06: "I don't want any
+        // border"): no explicit stroke, no specular rim. Regular
+        // (neverClear) glass carries its own luminosity over the
+        // pure-black OLED canvas; the shared kit still adds a real
+        // border for increased contrast / Show Borders, which is an
+        // accessibility setting doing its job, not a design border.
+        // OLED separation is a phone check, and the lever if it
+        // vanishes is tint in the kit, never a stroke back.
         .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous),
-                     interactive: false, specular: true)
-        // One dark canvas is pure black by design; a quiet edge keeps
-        // the glass card distinct and readable there without
-        // inventing a theme change.
-        .overlay {
-            RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
-                .allowsHitTesting(false)
-        }
+                     interactive: false, neverClear: true)
         .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
         .onTapGesture { editorFocused = true }
         .confirmationDialog(
@@ -1709,14 +1706,9 @@ struct CreationStudioView: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barScrollWidth = $0 }
                 // Keep icons inside the pill: clip to the capsule and feather both edges.
                 .clipShape(Capsule())
-                .mask {
-                    LinearGradient(stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: .black, location: 0.06),
-                        .init(color: .black, location: 0.94),
-                        .init(color: .clear, location: 1)
-                    ], startPoint: .leading, endPoint: .trailing)
-                }
+                // No edge feather: the fade mask was clipping the
+                // mention tool at the trailing edge (2026-12-15 QA).
+                // The capsule clip alone keeps icons inside the pill.
 
                 ComposerReadingChip(text: store.draft.text)
                 if let limit = caps.characterLimit, limit > 0 {
@@ -1725,7 +1717,7 @@ struct CreationStudioView: View {
             }
             .padding(.horizontal, ModulaSpacing.xs)
             .padding(.vertical, 6)
-            .modulaGlass(in: Capsule(), interactive: false, specular: true)
+            .modulaGlass(in: Capsule(), interactive: false, neverClear: true)
             // Emoji suggestions for the word you just typed float above the bar (layout-neutral overlay).
             .overlay(alignment: .topLeading) {
                 ComposerEmojiSuggestions(word: store.emojiSuggestionWord) { emoji in
@@ -1816,6 +1808,9 @@ struct CreationStudioView: View {
                 Text(placeholder(store))
                     .foregroundStyle(.tertiary)
                     .padding(.top, 11)
+                    // The editor has no leading inset, so the caret
+                    // struck through the placeholder's first letter.
+                    .padding(.leading, 3)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }

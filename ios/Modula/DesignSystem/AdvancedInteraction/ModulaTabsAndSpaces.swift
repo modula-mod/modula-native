@@ -146,6 +146,19 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     var isTextTabs = false
     func textTabs() -> Self { var copy = self; copy.isTextTabs = true; return copy }
 
+    /// Individual Liquid Glass tab buttons (Andrei, 2026-12-15 21:06:
+    /// "I want those buttons to be actually Liquid Glass in the home
+    /// tabs"). No segmented track, no travelling thumb and no underline:
+    /// each tab is its own interactive glass capsule through the shared
+    /// kit, 8 pt apart inside one glass group whose spacing stays below
+    /// the layout spacing so nothing blends at rest. Selection is accent
+    /// tint plus bold primary text plus the selected trait, never colour
+    /// alone. The group lives inside the horizontal scroll view when the
+    /// row scrolls, so the scroll view clips the capsules cleanly; there
+    /// are no edge chevrons to cover a label and no fade mask over glass.
+    var isGlassTabs = false
+    func glassTabs() -> Self { var copy = self; copy.isGlassTabs = true; return copy }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ModulaLivePalette private var palette
     /// The underline grows with the titles it sits under, within reason.
@@ -232,7 +245,7 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     private var textScrollingRow: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                segmentsRow(scrolling: true)
+                row(scrolling: true)
             }
             // The rail hygiene every horizontal rail needs: without it
             // the tab shell's bottom scroll content margin (the whole
@@ -252,8 +265,8 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
             // Edge affordance only where tabs are actually hidden, so a
             // selection scrolled off-screen is never a silent mystery.
             // Not hit-testable: the finger scrolling the tabs wins.
-            .overlay(alignment: .leading) { textTabEdgeChevron("chevron.left", shown: fade.leading) }
-            .overlay(alignment: .trailing) { textTabEdgeChevron("chevron.right", shown: fade.trailing) }
+            .overlay(alignment: .leading) { textTabEdgeChevron("chevron.left", shown: fade.leading && !isGlassTabs) }
+            .overlay(alignment: .trailing) { textTabEdgeChevron("chevron.right", shown: fade.trailing && !isGlassTabs) }
             .onAppear { proxy.scrollTo(selection, anchor: .center) }
             .onChange(of: selection) { _, value in
                 withAnimation(reduceMotion || !animatesSelection ? nil : .snappy(duration: 0.3)) { proxy.scrollTo(value, anchor: .center) }
@@ -279,7 +292,7 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     /// with the page margin at rest, soft fades on the sides only where more content is hidden.
     @ViewBuilder
     private var scrollingRow: some View {
-        if isTextTabs {
+        if isTextTabs || isGlassTabs {
             textScrollingRow
         } else {
             capsuleScrollingRow
@@ -330,7 +343,11 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
 
     private func row(scrolling: Bool) -> some View {
         Group {
-            if showsTrack, !isTextTabs {
+            if isGlassTabs {
+                ModulaGlassGroup(spacing: 6) {
+                    segmentsRow(scrolling: scrolling)
+                }
+            } else if showsTrack, !isTextTabs {
                 ModulaSegmentGlassContainer {
                     segmentsRow(scrolling: scrolling)
                         .padding(3)
@@ -372,10 +389,10 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     }
 
     private func segmentsRow(scrolling: Bool) -> some View {
-        HStack(spacing: ModulaSpacing.hairline) {
+        HStack(spacing: isGlassTabs ? 8 : ModulaSpacing.hairline) {
             ForEach(segments) { segment in
                 button(segment, scrolling: scrolling)
-                    .frame(maxWidth: scrolling ? nil : .infinity)
+                    .frame(maxWidth: scrolling || isGlassTabs ? nil : .infinity)
                     .id(segment.id)
             }
         }
@@ -404,11 +421,31 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
 
     @ViewBuilder
     private func segmentLabel(_ segment: Segment, selected: Bool, scrolling: Bool) -> some View {
-        if isTextTabs {
+        if isGlassTabs {
+            glassTabLabel(segment, selected: selected)
+        } else if isTextTabs {
             textTabLabel(segment, selected: selected, scrolling: scrolling)
         } else {
             capsuleLabel(segment, selected: selected, scrolling: scrolling)
         }
+    }
+
+    /// One glass tab button: label sized first, real glass second,
+    /// the 44 pt target outside the glass. Titles never truncate --
+    /// a row that cannot fit them scrolls, clipped to its frame.
+    private func glassTabLabel(_ segment: Segment, selected: Bool) -> some View {
+        HStack(spacing: 6) {
+            Text(segment.title).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            ModulaTabBadge(count: segment.badgeCount, showsNotificationDot: segment.showsNotificationDot, selected: selected)
+        }
+        .font(.subheadline.weight(selected ? .bold : .semibold))
+        .foregroundStyle(!segment.isEnabled ? palette.tertiary : selected ? palette.primary : palette.secondary)
+        .padding(.horizontal, 14)
+        .frame(minHeight: 38)
+        .modulaGlass(in: Capsule(), interactive: true,
+                     tint: selected ? palette.accent : nil, neverClear: true)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 
     /// One text tab: the title alone, bold and primary when selected,
