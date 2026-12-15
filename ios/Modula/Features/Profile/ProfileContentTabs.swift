@@ -877,6 +877,19 @@ struct IdentityPostQuery: Equatable, Hashable, Sendable {
     /// The standing posts page the profile already loads.
     var isStanding: Bool { view == .all && sort == .recent }
 
+    /// Whether a returned page may be shown under this query at
+    /// all. A recent view can be checked post by post on the phone,
+    /// but most-liked is a claim about every post, not the loaded
+    /// subset: an older server ignores the sort, answers the newest
+    /// page, and re-sorting that under Most liked would be a fake.
+    /// So most-liked stands only when the server echoes back the
+    /// exact view and sort it applied (server #503); until that is
+    /// deployed the shelf says it is not available yet.
+    func isConfirmed(by page: ProfilePostPage) -> Bool {
+        sort != .mostLiked
+            || (page.appliedView == view.rawValue && page.appliedSort == sort.rawValue)
+    }
+
     /// Returned posts, checked against the view and put in the named
     /// order. Recent keeps the server order with a pinned post first,
     /// as the shelf always did; most liked is likes, then time, then

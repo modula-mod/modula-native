@@ -305,12 +305,21 @@ struct ProfilePeoplePage: Sendable, Equatable {
     var items: [ModulaProfile]
     var nextCursor: String?
     var hasMore: Bool
+    /// The order the server says it actually applied, when it says
+    /// so at all. An older server ignores the order parameter and
+    /// echoes nothing, and nil must never be read as known-first.
+    var appliedOrder: String? = nil
 }
 
 struct ProfilePostPage: Sendable, Equatable {
     var items: [SocialPost]
     var nextCursor: String?
     var hasMore: Bool
+    /// The view and sort the server says it actually applied, when
+    /// it says so at all. An older server ignores both parameters
+    /// and echoes nothing; nil is unconfirmed, never a match.
+    var appliedView: String? = nil
+    var appliedSort: String? = nil
 }
 
 struct ProfileModulePage: Sendable, Equatable {
@@ -402,6 +411,10 @@ struct ProfileCollectionState<Item: Equatable>: Equatable {
     /// loading concurrently never invalidate each other. The store's account
     /// epoch covers reset-and-recreate, where this counter starts over.
     var requestGeneration = 0
+    /// People lists: the server-echoed order this list was fetched
+    /// under. Headings that name an order may only render when this
+    /// confirms it; nil is the standing list, unheaded.
+    var appliedOrder: String?
 }
 
 /// Audit 7: what Connections may honestly claim about its two source lists.
@@ -529,12 +542,15 @@ enum ProfilePayloadDecoder {
         let items = (value["items"]?.array ?? value.array ?? []).compactMap(profile)
         let next = value["nextCursor"]?.string ?? value["next_cursor"]?.string
         let hasMore = value["hasMore"]?.bool ?? value["has_more"]?.bool ?? (next != nil)
-        return ProfilePeoplePage(items: items, nextCursor: next, hasMore: hasMore)
+        return ProfilePeoplePage(items: items, nextCursor: next, hasMore: hasMore,
+                                 appliedOrder: value["applied"]?["order"]?.string)
     }
 
     static func postPage(from value: JSONValue) -> ProfilePostPage {
         let home = SocialPayloadDecoder.homePage(from: value)
-        return ProfilePostPage(items: home.items, nextCursor: home.nextCursor, hasMore: home.hasMore)
+        return ProfilePostPage(items: home.items, nextCursor: home.nextCursor, hasMore: home.hasMore,
+                               appliedView: value["applied"]?["view"]?.string,
+                               appliedSort: value["applied"]?["sort"]?.string)
     }
 
     private static func link(_ value: JSONValue) -> ProfileLink? {

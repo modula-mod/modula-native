@@ -1818,8 +1818,22 @@ struct ProfileView: View {
         let grid = shelf != .posts || postLayout.wrappedValue == .grid
         return VStack(alignment: .leading, spacing: 12) {
             if items.isEmpty {
-                if case .loading = collection.loadState {
+                if collection.loadState == .idle || collection.loadState == .loading
+                    || collection.loadState == .refreshing {
+                    // Idle is a shelf that has not loaded yet, a
+                    // cancelled load included: skeleton, and the
+                    // load policy retries it, never an empty claim.
                     ProfilePostGridSkeleton()
+                } else if collection.loadState == .unavailable {
+                    // The server never confirmed this order, so no
+                    // subset of recent posts stands in for it.
+                    ModulaEmptyState(
+                        title: "Most liked is not available yet",
+                        message: "This server does not sort posts by likes yet. Recent first is real and ready.",
+                        symbol: "heart"
+                    )
+                    .padding(.vertical, 8)
+                    .accessibilityIdentifier("profile.shelf.unavailable")
                 } else if case .failed = collection.loadState {
                     // A failed first page shows retry, not an empty
                     // claim under a header count that says otherwise.
@@ -2325,9 +2339,14 @@ struct ProfileView: View {
                     // Followers you know first (find 410): the server
                     // orders by your own follow edges and the headings
                     // name exactly that. No badge, count or payment
-                    // moves anyone up this list.
-                    let known = kind == .followers ? collection.items.filter(\.isFollowing) : []
-                    let rest = kind == .followers ? collection.items.filter { !$0.isFollowing } : collection.items
+                    // moves anyone up this list. The headings render
+                    // only when the server echoed that order back:
+                    // an older server answers the standing list, and
+                    // partitioning its loaded pages would claim a
+                    // completeness the headings do not have.
+                    let confirmed = kind == .followers && collection.appliedOrder == "known-first"
+                    let known = confirmed ? collection.items.filter(\.isFollowing) : []
+                    let rest = confirmed ? collection.items.filter { !$0.isFollowing } : collection.items
                     if !known.isEmpty {
                         peopleHeading("People you follow")
                         ForEach(known) { person in peopleRow(person) }

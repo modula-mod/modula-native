@@ -1059,4 +1059,76 @@ final class IdentityShelfViewTests: XCTestCase {
         XCTAssertNil(ProfileEditPayload.make(draft: original, original: original)["coverColour"],
                      "An unchanged colour is never rewritten")
     }
+
+    func testShelfChoicesArePurgedWithTheAccount() {
+        let name = "identity-shelf-purge-tests"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        var choice = IdentityShelfChoice()
+        choice.media = .videos
+        IdentityShelfChoiceStore.save(choice, account: "me", handle: "ada", defaults: defaults)
+        IdentityShelfChoiceStore.save(choice, account: "me", handle: "bo", defaults: defaults)
+        XCTAssertTrue(AccountScopedDefaultsPurge.accountKeyPrefixes.contains {
+            IdentityShelfChoiceStore.key(account: "me", handle: "ada").hasPrefix($0)
+        }, "The purge family must cover the real key, not a copy of it")
+        AccountScopedDefaultsPurge.purge(
+            defaults: defaults, widgetDefaults: nil, diskDirectories: [],
+            temporaryDirectory: FileManager.default.temporaryDirectory
+                .appendingPathComponent(UUID().uuidString),
+            spotlightPurge: {}, dimonWalletPurge: {})
+        XCTAssertEqual(IdentityShelfChoiceStore.load(account: "me", handle: "ada", defaults: defaults),
+                       IdentityShelfChoice(),
+                       "No visited identity or choice outlives the account")
+        XCTAssertEqual(IdentityShelfChoiceStore.load(account: "me", handle: "bo", defaults: defaults),
+                       IdentityShelfChoice())
+    }
+
+    func testMostLikedStandsOnlyOnTheServerEcho() {
+        let liked = IdentityPostQuery(view: .photos, sort: .mostLiked)
+        // An older server: no echo at all, however many posts it sent.
+        let older = ProfilePayloadDecoder.postPage(from: .object([
+            "items": .array([]), "hasMore": .bool(true), "nextCursor": .string("c")]))
+        XCTAssertNil(older.appliedSort)
+        XCTAssertFalse(liked.isConfirmed(by: older),
+                       "A recent subset must never stand under Most liked")
+        let wrong = ProfilePayloadDecoder.postPage(from: .object([
+            "items": .array([]),
+            "applied": .object(["view": .string("all"), "sort": .string("most-liked")])]))
+        XCTAssertFalse(liked.isConfirmed(by: wrong), "The view must match too")
+        let exact = ProfilePayloadDecoder.postPage(from: .object([
+            "items": .array([]),
+            "applied": .object(["view": .string("photos"), "sort": .string("most-liked")])]))
+        XCTAssertTrue(liked.isConfirmed(by: exact))
+        // Recent views are checked post by post on the phone, so an
+        // older server can still answer them honestly.
+        XCTAssertTrue(IdentityPostQuery(view: .photos, sort: .recent).isConfirmed(by: older))
+        // Known-first is the same gate: no echo, no headings.
+        XCTAssertNil(ProfilePayloadDecoder.peoplePage(from: .object([
+            "items": .array([])])).appliedOrder)
+        XCTAssertEqual(ProfilePayloadDecoder.peoplePage(from: .object([
+            "items": .array([]),
+            "applied": .object(["order": .string("known-first")])])).appliedOrder,
+            "known-first")
+    }
+
+    func testACancelledShelfRetriesInsteadOfClaimingEmpty() {
+        XCTAssertTrue(ProfileShelfLoadPolicy.shouldLoad(nil))
+        var collection = ProfileCollectionState<SocialPost>()
+        XCTAssertTrue(ProfileShelfLoadPolicy.shouldLoad(collection),
+                      "Idle is a cancelled load, not an empty shelf")
+        collection.loadState = .failed("Unable to load posts.")
+        XCTAssertTrue(ProfileShelfLoadPolicy.shouldLoad(collection))
+        collection.loadState = .unavailable
+        XCTAssertTrue(ProfileShelfLoadPolicy.shouldLoad(collection),
+                      "A deployed server is picked up on the next opening")
+        collection.loadState = .loaded
+        XCTAssertFalse(ProfileShelfLoadPolicy.shouldLoad(collection),
+                       "A loaded empty is a real empty")
+        collection.loadState = .loading
+        XCTAssertFalse(ProfileShelfLoadPolicy.shouldLoad(collection))
+        collection.items = [post("one")]
+        collection.loadState = .failed("Unable to load posts.")
+        XCTAssertFalse(ProfileShelfLoadPolicy.shouldLoad(collection),
+                       "Rows already on screen are not reloaded away")
+    }
 }

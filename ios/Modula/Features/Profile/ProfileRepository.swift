@@ -106,6 +106,12 @@ actor GreenfieldProfileRepository: ProfileRepository {
         }
         let value = try await client.json("GET", path: path)
         let page = ProfilePayloadDecoder.postPage(from: value)
+        // The capability gate: a most-liked page the server did not
+        // confirm applying is refused whole, never shown as a
+        // re-sorted recent subset and never paged by recency.
+        guard query.isConfirmed(by: page) else {
+            throw ProfileRepositoryError.unavailable
+        }
         let key = cacheKey(identity, handle: handle)
         // Only the standing page is the cached posts page; a view
         // must never be served later as all posts.
@@ -147,7 +153,8 @@ actor GreenfieldProfileRepository: ProfileRepository {
             cache: .followers,
             // People you know first (find 410), by your own follow
             // edges. An older server ignores it and answers its
-            // standing order with its own cursor.
+            // standing order with its own cursor and no echo, and
+            // the headings stay off until the echo confirms it.
             extraQuery: "order=known-first"
         )
     }

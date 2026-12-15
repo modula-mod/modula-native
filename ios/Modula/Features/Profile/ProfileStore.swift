@@ -22,6 +22,23 @@ enum ProfileModulesLoadPolicy {
     }
 }
 
+/// When a shelf collection must be (re)loaded. A cancelled load
+/// leaves an idle collection behind, and a failed or not-yet-
+/// available first page leaves an empty one: existence is not a
+/// load, so all of those retry on the next opening instead of
+/// rendering an empty shelf that never loaded. A loaded empty is
+/// a real empty, and a load already in flight is left alone.
+enum ProfileShelfLoadPolicy {
+    static func shouldLoad(_ collection: ProfileCollectionState<SocialPost>?) -> Bool {
+        guard let collection else { return true }
+        switch collection.loadState {
+        case .idle, .unavailable: return true
+        case .failed: return collection.items.isEmpty
+        case .loading, .refreshing, .loaded, .notFound: return false
+        }
+    }
+}
+
 @MainActor @Observable
 final class ProfileStore {
     private let repository: GreenfieldProfileRepository
@@ -330,7 +347,7 @@ final class ProfileStore {
             return
         }
         let state = sessions[sessionKey(identity, handleHint: handle)] ?? ProfileSessionState()
-        guard state.shelfPosts[query.key] == nil else { return }
+        guard ProfileShelfLoadPolicy.shouldLoad(state.shelfPosts[query.key]) else { return }
         await refreshShelfPosts(identity, handle: handle, query: query)
     }
 
@@ -356,7 +373,18 @@ final class ProfileStore {
         } catch {
             guard epoch == accountEpoch else { return }
             let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
-            if cancelled, !hasContent {
+            if (error as? ProfileRepositoryError) == .unavailable {
+                // The server did not confirm this order (most-liked
+                // before server #503 is deployed). Nothing it sent
+                // may stand under the label, earlier pages included.
+                collection.items = []
+                collection.nextCursor = nil
+                collection.hasMore = false
+                collection.loadState = .unavailable
+                collection.lastError = nil
+            } else if cancelled, !hasContent {
+                // Idle, and the load policy retries idle: a shelf
+                // that never loaded is never an empty claim.
                 collection.loadState = .idle
             } else {
                 collection.loadState = hasContent ? .loaded : .failed("Unable to load posts.")
@@ -395,7 +423,19 @@ final class ProfileStore {
             state.shelfPosts[query.key] = collection
             sessions[key] = state
         } catch {
-            actionError = "Unable to load more posts."
+            if epoch == accountEpoch, (error as? ProfileRepositoryError) == .unavailable {
+                // The pages already here were confirmed when they
+                // landed; an unconfirmed next page is refused and
+                // paging stops rather than continuing by recency.
+                collection.nextCursor = nil
+                collection.hasMore = false
+                state = sessions[key] ?? state
+                state.shelfPosts[query.key] = collection
+                sessions[key] = state
+                actionError = "Most liked is not available on this server yet."
+            } else {
+                actionError = "Unable to load more posts."
+            }
         }
     }
 
@@ -959,6 +999,7 @@ final class ProfileStore {
             else { return }
             var updated = current[keyPath: keyPath]
             updated.items = page.items
+            updated.appliedOrder = page.appliedOrder
             updated.nextCursor = page.nextCursor
             // "More" without a cursor is a malformed page, not a complete
             // list: the rows that arrived stay, but the list reads partial
@@ -1019,6 +1060,17 @@ final class ProfileStore {
             // same cursor with a new page already in flight.
             guard updated.requestGeneration == generation,
                   updated.isLoadingMore, updated.nextCursor == cursor else { return }
+            guard page.appliedOrder == updated.appliedOrder else {
+                // The order changed under the cursor (a deploy, or a
+                // rollback): this page belongs to a different list,
+                // so it is refused rather than appended under
+                // headings it was never ordered by.
+                updated.isLoadingMore = false
+                updated.pageError = "Couldn’t load more people."
+                current[keyPath: keyPath] = updated
+                sessions[key] = current
+                return
+            }
             let seen = Set(updated.items.map(\.id))
             updated.items.append(contentsOf: page.items.filter { !seen.contains($0.id) })
             updated.isLoadingMore = false
