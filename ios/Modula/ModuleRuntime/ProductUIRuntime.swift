@@ -87,6 +87,9 @@ final class ProductUIRuntime {
     var loadingNextPage = false
     var viewState: String = "populated"
     var lastError: String?
+    /// A completed action's literal success message, shown verbatim.
+    /// Output values are never spliced into it.
+    var lastMessage: String?
     var lastAction: String?
     var capabilityResults: [String: String] = [:]
     var online = true
@@ -119,6 +122,13 @@ final class ProductUIRuntime {
     var settingsDefaults: [String: JSONValue] = [:]
     /// The account-backed settings write the host should send. Nil while idle.
     var pendingSettingsPatch: [String: JSONValue]?
+    /// The governed function attempt the host should send. Nil while idle.
+    /// Frozen at the tap — input, mutation id and context together — so a
+    /// transport retry can never become a different attempt.
+    var pendingFunctionInvoke: ProductUIFunctionInvokeRequest?
+    /// True from the tap until the host has the server's answer, which is
+    /// what makes a second tap impossible rather than merely unlikely.
+    var functionInvokeInProgress = false
     /// Route the settings drafts were seeded for, so a fresh visit re-seeds new fields.
     private var seededSettingsRoute: String?
     var recordSource: ((String, String) -> [ProductUIRecord])?
@@ -377,13 +387,20 @@ final class ProductUIRuntime {
     func perform(actionId: String, record: ProductUIRecord? = nil) {
         guard session.isValid else { return }
         lastError = nil
+        lastMessage = nil
         lastAction = actionId
         guard let action = document.action(id: actionId) else {
             lastError = "Unknown action \(actionId)."
             viewState = "error"
             return
         }
-        if let capability = action["capability"]?.string,
+        let family = action["family"]?.string ?? ""
+        // The invoke families carry no host capability in v1 (a legacy
+        // action smuggling one is already disabled), so the capability
+        // gate below must not turn their plain refusal into a whole
+        // capability-unavailable screen.
+        if !["function.invoke", "service.invoke", "extension.invoke", "module.invoke"].contains(family),
+           let capability = action["capability"]?.string,
            !session.grantedCapabilities.contains(capability)
             && !ModuleCapabilityBroker.hostSupports(capability) {
             if document.optionalCapabilities.contains(capability) {
@@ -395,7 +412,6 @@ final class ProductUIRuntime {
             lastError = "This screen needs a newer version of Modula."
             return
         }
-        let family = action["family"]?.string ?? ""
         let target = record ?? boundRecord(action)
         switch family {
         case "route.open":
@@ -484,7 +500,7 @@ final class ProductUIRuntime {
                 recordType: recordType, recordId: owner.id, bindingId: target.id
             )
         case "function.invoke":
-            lastError = "This module function is not available on this host."
+            performFunctionInvoke(actionId: actionId, record: record)
         case "share":
             lastAction = family
             guard let record = target else {
@@ -515,29 +531,78 @@ final class ProductUIRuntime {
                 return
             }
             pendingSettingsPatch = values
-        case "service.invoke", "extension.invoke":
+        case "service.invoke", "extension.invoke", "module.invoke":
+            // Not covered by function.invoke v1, and no host executor runs
+            // them: the button is disabled, and a programmatic call says so
+            // plainly instead of queueing a mutation nothing would ever send.
             lastAction = family
-            if !online {
-                pendingMutations.append(ProductUIMutation(
-                    id: UUID().uuidString, actionId: actionId, family: family, recordType: action["recordType"]?.string ?? "",
-                    recordId: record?.id, expectedRevision: record?.revision, payload: drafts, queuedOffline: true
-                ))
-            }
-        case "module.invoke":
-            lastAction = family
-            lastError = nil
-            pendingMutations.append(ProductUIMutation(
-                id: UUID().uuidString,
-                actionId: actionId,
-                family: family,
-                recordType: action["targetModuleId"]?.string ?? "",
-                recordId: action["targetActionId"]?.string,
-                expectedRevision: nil,
-                payload: drafts,
-                queuedOffline: !online
-            ))
+            lastError = "This kind of module action is not available on this host yet."
         default:
             lastError = "Unsupported action family \(family)."
+        }
+    }
+
+    // MARK: - Governed function.invoke v1
+
+    /// Whether a button for this action may be tapped at all. A
+    /// `function.invoke` action is available only when its nested contract
+    /// parsed exactly and no attempt is already running; the service,
+    /// extension and module invoke families have no host executor and stay
+    /// gated. `capability.invoke` keeps its real broker, canvas and AI
+    /// paths — this contract neither enables nor disables it.
+    func isActionAvailable(_ actionId: String?) -> Bool {
+        guard let actionId, let action = document.action(id: actionId) else { return false }
+        switch action["family"]?.string ?? "" {
+        case "function.invoke":
+            return document.functionInvokes[actionId] != nil && !functionInvokeInProgress
+        case "service.invoke", "extension.invoke", "module.invoke":
+            return false
+        default:
+            return true
+        }
+    }
+
+    /// The one record this screen is a detail of, when it declares exactly
+    /// one detail binding. Several would make `recordId` a guess.
+    private var detailRecord: ProductUIRecord? {
+        let bindings = (currentView?["bindings"]?.array ?? []).filter {
+            $0["source"]?.string == "record.detail"
+        }
+        guard bindings.count == 1, let id = bindings[0]["id"]?.string else { return nil }
+        return selected[id]
+    }
+
+    /// Freezes one governed attempt for the host view to send. The mutation
+    /// id is generated for every attempt, mutating or not — the installed
+    /// release's declaration is the only authority on that, so the frontend
+    /// and the server can never disagree — and it is also the value of an
+    /// `idempotencyKey` binding. Offline, nothing is queued: a function
+    /// call the server never saw must not pretend to be saved work.
+    private func performFunctionInvoke(actionId: String, record: ProductUIRecord?) {
+        guard let invoke = document.functionInvokes[actionId] else {
+            lastError = "This module function is not available on this host."
+            return
+        }
+        guard !functionInvokeInProgress else { return }
+        guard online else {
+            lastError = "Reconnect to run this. Nothing was queued."
+            return
+        }
+        let mutationId = UUID().uuidString
+        let recordId = (record ?? detailRecord)?.id
+        switch ProductUIFunctionInvokeContract.assembleInput(
+            invoke, moduleId: document.productId, drafts: drafts, recordId: recordId,
+            routeParams: routeParams, mutationId: mutationId,
+            localDate: ProductUIFunctionInvokeContract.localDate()
+        ) {
+        case .failure(let failure):
+            lastError = failure.message
+        case .success(let input):
+            functionInvokeInProgress = true
+            pendingFunctionInvoke = ProductUIFunctionInvokeRequest(
+                actionId: actionId, invoke: invoke, mutationId: mutationId, input: input,
+                recordId: recordId, routeParams: routeParams
+            )
         }
     }
 
