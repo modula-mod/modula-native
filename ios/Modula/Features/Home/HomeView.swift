@@ -1926,6 +1926,7 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
         }
     }
 
+    @MainActor
     final class Coordinator: NSObject, UIGestureRecognizerDelegate {
         private var start: CGPoint?
         private var axis: PostGestureArbitration.Axis = .undecided
@@ -1936,8 +1937,6 @@ struct PostSwipePan: UIGestureRecognizerRepresentable {
         /// The scroll views this finger is holding still, from the
         /// moment horizontal won until this finger ends.
         private let scrollLock = PostSwipeScrollLock()
-
-        deinit { scrollLock.unlock() }
 
         func begin(at location: CGPoint, in view: UIView?) {
             unlockScroll()

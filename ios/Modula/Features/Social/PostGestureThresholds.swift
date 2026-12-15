@@ -153,18 +153,26 @@ enum PostGestureArbitration {
 /// owns that flag through `.scrollDisabled(pickerPresented)`, so
 /// a re-render while the card slides can write it straight back.
 /// The lock therefore cancels and disables each ancestor's own
-/// pan recognizer, remembers the exact state and offset it found,
-/// and reasserts them every frame until the finger ends -- which
+/// pan recognizer, remembers the offset it found, and reasserts
+/// the hold every frame until the finger ends -- which
 /// also stops a cancelled scroll decelerating or bouncing away
 /// underneath the card. Ancestors, not just the nearest scroll
 /// view, so a feed pager around the vertical list cannot move
 /// either. Nothing here runs until horizontal has won, so a
 /// vertical or diagonal finger scrolls exactly as before.
+@MainActor
 final class PostSwipeScrollLock: NSObject {
     private struct Held {
         weak var scroll: UIScrollView?
+        /// Only a list this lock switched off is switched back
+        /// on. One already disabled when the finger won belongs
+        /// to somebody else (the reaction picker): its flag is
+        /// never written here, so if that owner re-enables it
+        /// mid-finger -- the swipe takeover closing the picker
+        /// does exactly that -- unlock cannot write a stale
+        /// false back and latch the feed. The cancelled pan and
+        /// pinned offset hold it still either way.
         let wasScrollEnabled: Bool
-        let wasPanEnabled: Bool
         let offset: CGPoint
     }
 
@@ -175,8 +183,7 @@ final class PostSwipeScrollLock: NSObject {
     func lock(_ scrollViews: [UIScrollView]) {
         guard held.isEmpty, !scrollViews.isEmpty else { return }
         held = scrollViews.map {
-            Held(scroll: $0, wasScrollEnabled: $0.isScrollEnabled,
-                 wasPanEnabled: $0.panGestureRecognizer.isEnabled, offset: $0.contentOffset)
+            Held(scroll: $0, wasScrollEnabled: $0.isScrollEnabled, offset: $0.contentOffset)
         }
         reassert()
         let link = CADisplayLink(target: self, selector: #selector(tick))
@@ -194,7 +201,7 @@ final class PostSwipeScrollLock: NSObject {
             // Disabling a recognizer that is already tracking
             // cancels it; that cancellation is the point.
             if scroll.panGestureRecognizer.isEnabled { scroll.panGestureRecognizer.isEnabled = false }
-            if scroll.isScrollEnabled { scroll.isScrollEnabled = false }
+            if entry.wasScrollEnabled, scroll.isScrollEnabled { scroll.isScrollEnabled = false }
             if scroll.contentOffset != entry.offset { scroll.contentOffset = entry.offset }
         }
     }
@@ -204,8 +211,13 @@ final class PostSwipeScrollLock: NSObject {
         displayLink = nil
         for entry in held {
             guard let scroll = entry.scroll else { continue }
-            scroll.isScrollEnabled = entry.wasScrollEnabled
-            scroll.panGestureRecognizer.isEnabled = entry.wasPanEnabled
+            if entry.wasScrollEnabled { scroll.isScrollEnabled = true }
+            // Nothing else in Modula disables a scroll pan, so
+            // this is always ours to hand back -- including when
+            // two card swipes overlapped and the second found it
+            // already cancelled by the first. A swipe still
+            // holding re-cancels it on its next frame.
+            scroll.panGestureRecognizer.isEnabled = true
         }
         held = []
     }

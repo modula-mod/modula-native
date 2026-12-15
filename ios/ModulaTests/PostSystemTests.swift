@@ -1172,19 +1172,34 @@ final class PostGestureArbitrationTests: XCTestCase {
     }
 
     @MainActor
-    func testSwipeLockRestoresTheStateItFoundNotAlwaysEnabled() {
-        // A list something else had already disabled (reaction
-        // picker) must not be switched on by a swipe ending.
+    func testSwipeLockNeverWritesAListSomebodyElseDisabled() {
+        // Picker up: the feed is scroll-disabled when the swipe
+        // wins, then the takeover closes the picker and SwiftUI
+        // re-enables it mid-finger. Unlock must not write the
+        // stale false back -- that latched the feed in review.
         let feed = UIScrollView(frame: CGRect(x: 0, y: 0, width: 393, height: 800))
         feed.contentSize = CGSize(width: 393, height: 6000)
+        feed.contentOffset = CGPoint(x: 0, y: 900)
         feed.isScrollEnabled = false
         let lock = PostSwipeScrollLock()
         lock.lock([feed])
-        lock.lock([feed]) // a second finger's worth of track calls changes nothing
+        lock.lock([feed]) // repeated track calls change nothing
+        feed.isScrollEnabled = true // picker closed under the finger
+        feed.contentOffset = CGPoint(x: 0, y: 1250)
+        lock.reassert()
+        XCTAssertFalse(feed.panGestureRecognizer.isEnabled)
+        XCTAssertEqual(feed.contentOffset, CGPoint(x: 0, y: 900))
+        lock.unlock()
+        XCTAssertTrue(feed.isScrollEnabled)
+        XCTAssertTrue(feed.panGestureRecognizer.isEnabled)
+        lock.unlock() // terminal paths can overlap; never a trap
+
+        // And a list whose owner never re-enabled it stays theirs.
+        feed.isScrollEnabled = false
+        lock.lock([feed])
         lock.unlock()
         XCTAssertFalse(feed.isScrollEnabled)
         XCTAssertTrue(feed.panGestureRecognizer.isEnabled)
-        lock.unlock() // terminal paths can overlap; never a trap
     }
 
     func testClosedPanelShieldNeverOutlivesThePanel() {
