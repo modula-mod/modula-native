@@ -233,7 +233,7 @@ struct ModulaEmbeddedSystemPicker: View {
     private var bottomRow: some View {
         HStack(spacing: 8) {
             if items.isEmpty {
-                Text("Modula only sees what you choose. No library access needed.")
+                Text("modula only sees what you choose. No library access needed.")
                     .font(.footnote).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
@@ -632,7 +632,7 @@ struct ModulaPhotoGrid: View {
             Image(systemName: "photo.on.rectangle.angled").font(.title2).foregroundStyle(accent)
             if onSystemPickerItems != nil {
                 pickerButton
-                Text("Modula only sees what you choose. No library access needed.")
+                Text("modula only sees what you choose. No library access needed.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -753,7 +753,7 @@ struct ModulaPhotoGrid: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(chooseTitle)
-                .accessibilityHint("Shows the system picker in this panel. Modula only sees what you choose")
+                .accessibilityHint("Shows the system picker in this panel. modula only sees what you choose")
                 .accessibilityIdentifier("photogrid.system-picker.toolbar")
             }
             if let onExpand {
@@ -867,7 +867,7 @@ struct ModulaPhotoGrid: View {
                 .foregroundStyle(.secondary)
             if onSystemPickerItems != nil {
                 pickerButton
-                Text("Modula only sees what you choose. No library access needed.")
+                Text("modula only sees what you choose. No library access needed.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)

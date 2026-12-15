@@ -1085,7 +1085,8 @@ enum PostMenuExecutor {
             // Only the id travels. The sheet re-reads and re-checks
             // the post itself, so no cached or restricted words are
             // ever handed to a selectable region.
-            app.navigation.presented = .postTextSelection(postID: post.id)
+            // Through the central sheet queue, never a sheet-item swap.
+            app.navigation.present(.postTextSelection(postID: post.id))
         case "send-message":
             // The shared sheet is the real send path (people, In-Mail,
             // copy) and it checks the audience first; no link is copied
@@ -1583,11 +1584,11 @@ struct PostTextSelectionSheet: View {
         if access.allowsLink { return "This post has no text to select." }
         switch visibility {
         case .followers:
-            return "This post is for followers only, so its text cannot be copied out of Modula."
+            return "This post is for followers only, so its text cannot be copied out of modula."
         case .private:
-            return "This post is private, so its text cannot be copied out of Modula."
+            return "This post is private, so its text cannot be copied out of modula."
         case .public, .unknown, nil:
-            return "Modula could not check who can see this post, so no text was made selectable."
+            return "modula could not check who can see this post, so no text was made selectable."
         }
     }
 }
