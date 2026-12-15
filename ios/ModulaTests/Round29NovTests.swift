@@ -436,4 +436,58 @@ final class Round29NovTests: XCTestCase {
         // The finished call itself is excluded even if it's already in the list.
         XCTAssertTrue(CallCopy.isLongestCall(durationMs: 400_000, with: "s", excluding: "5", in: history + [call("5", sophia, ms: 400_000)]))
     }
+
+    // MARK: Finds 418/421 - disclosures, real controls, data usage
+
+    func testDisclosuresDecodeOnlyWhenServerSaysBoth() {
+        let both: JSONValue = .object(["id": .string("p1"),
+            "disclosures": .object(["aiMade": .bool(true), "paidPartnership": .bool(true)])])
+        let post = SocialPayloadDecoder.post(both)
+        XCTAssertEqual(post?.disclosures?.labels, ["Made with AI", "Paid partnership"])
+        XCTAssertEqual(post?.disclosures?.spoken, "Author declares: Made with AI, Paid partnership")
+        // Absent is not false, and a half-sent object is dropped whole.
+        XCTAssertNil(SocialPayloadDecoder.post(.object(["id": .string("p2")]))?.disclosures)
+        XCTAssertNil(PostDisclosures(json: .object(["aiMade": .bool(true)])))
+        XCTAssertNil(PostDisclosures(json: .object(["aiMade": .string("yes"), "paidPartnership": .bool(false)])))
+        XCTAssertTrue(PostDisclosures(aiMade: false, paidPartnership: false).labels.isEmpty)
+        XCTAssertNil(PostDisclosures(aiMade: false, paidPartnership: false).spoken)
+        // The mapped post carries them, so no skin drops the label.
+        XCTAssertEqual(post.map { ModulaPostMapper.map($0).disclosures?.labels }, ["Made with AI", "Paid partnership"])
+    }
+
+    func testVideoControlsOnlyWhereReal() {
+        XCTAssertTrue(ModulaVideoStreamLogic.isAdaptiveStream(URL(string: "https://api.modula.digital/v/x.m3u8?t=1")))
+        XCTAssertFalse(ModulaVideoStreamLogic.isAdaptiveStream(URL(string: "https://api.modula.digital/v/x.mp4")))
+        XCTAssertFalse(ModulaVideoStreamLogic.isAdaptiveStream(URL(fileURLWithPath: "/tmp/x.m3u8")))
+        XCTAssertFalse(ModulaVideoStreamLogic.isAdaptiveStream(nil))
+        XCTAssertFalse(ModulaVideoStreamLogic.showsCaptionsControl(hasCaptions: nil))
+        XCTAssertFalse(ModulaVideoStreamLogic.showsCaptionsControl(hasCaptions: false))
+        XCTAssertTrue(ModulaVideoStreamLogic.showsCaptionsControl(hasCaptions: true))
+    }
+
+    func testDataUsagePrefsEnforced() {
+        let suite = "x418-421-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let previous = ModulaPreferences.store
+        ModulaPreferences.store = defaults
+        defer { ModulaPreferences.store = previous; defaults.removePersistentDomain(forName: suite) }
+        // Master autoplay off beats every permissive condition.
+        XCTAssertTrue(ModulaPreferences.allowsVideoAutoplay(systemReduceMotion: false, lowPowerMode: false, expensiveNetwork: false))
+        defaults.set(false, forKey: ModulaPreferences.Key.networkAutoplayVideos)
+        XCTAssertFalse(ModulaPreferences.allowsVideoAutoplay(systemReduceMotion: false, lowPowerMode: false, expensiveNetwork: false))
+        // Preload off beats High quality (it used to prefetch anyway).
+        defaults.set("high", forKey: ModulaPreferences.Key.mediaVideoQuality)
+        XCTAssertTrue(ModulaPreferences.prefetchesVideo(expensiveNetwork: false))
+        defaults.set(false, forKey: ModulaPreferences.Key.networkPreloadMedia)
+        XCTAssertFalse(ModulaPreferences.prefetchesVideo(expensiveNetwork: false))
+        XCTAssertEqual(ModulaImagePrefetcher.budget(dataSaver: false, expensive: false, lowPower: false, preload: false), 0)
+        // Downloads: only the metered + Wi-Fi-only pair waits.
+        XCTAssertTrue(ModulaPreferences.downloadAllowed(wifiOnly: false, expensiveNetwork: true))
+        XCTAssertTrue(ModulaPreferences.downloadAllowed(wifiOnly: true, expensiveNetwork: false))
+        XCTAssertFalse(ModulaPreferences.downloadAllowed(wifiOnly: true, expensiveNetwork: true))
+        // Search lands on the new controls.
+        XCTAssertEqual(SettingsAnchorResolver.anchor(for: .battery(.root), registered: nil, query: "downloads wifi"), "settings.network.downloadsWiFiOnly")
+        XCTAssertEqual(SettingsAnchorResolver.anchor(for: .battery(.root), registered: nil, query: "autoplay"), "settings.network.autoplayVideos")
+        XCTAssertEqual(SettingsAnchorResolver.anchor(for: .battery(.root), registered: nil, query: "video quality"), "settings.media.videoQuality")
+    }
 }

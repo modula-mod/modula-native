@@ -146,6 +146,9 @@ struct ModulaPost: Identifiable, Hashable, Sendable {
     let content: [PostContentBlock]
     let context: PostContext
     var engagement: PostEngagement
+    /// Find 418: author declarations travel with the mapped post, so no
+    /// skin of it can render a version with the disclosure removed.
+    var disclosures: PostDisclosures? = nil
 
     var isMediaFirst: Bool { content.first?.isMediaFirst == true }
     var presentationStyle: PostPresentationStyle { ModulaPostLayoutPolicy.resolve(self).style }
@@ -197,7 +200,8 @@ enum ModulaPostMapper {
                 topic: nil,
                 module: post.module
             ),
-            engagement: post.engagement
+            engagement: post.engagement,
+            disclosures: post.disclosures
         )
     }
 

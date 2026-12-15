@@ -50,6 +50,8 @@ enum SettingsChangedDefaults {
         Entry(key: "settings.network.autoplayCellular", title: "Autoplay on Cellular", symbol: "antenna.radiowaves.left.and.right", route: .battery(.root), fallback: .bool(true)),
         Entry(key: K.networkPreferWiFiUploads, title: "Prefer Wi‑Fi for Uploads", symbol: "wifi", route: .network(.root), fallback: .bool(true)),
         Entry(key: K.networkPreloadMedia, title: "Preload Media", symbol: "arrow.down.circle", route: .network(.root), fallback: .bool(true)),
+        Entry(key: K.networkAutoplayVideos, title: "Autoplay Feed Videos", symbol: "play.circle", route: .battery(.root), fallback: .bool(true)),
+        Entry(key: K.networkDownloadsWiFiOnly, title: "Downloads on Wi-Fi Only", symbol: "wifi", route: .battery(.root), fallback: .bool(false)),
         Entry(key: K.mediaVideoQuality, title: "Video Quality", symbol: "film", route: .media(.video), fallback: .string("auto")),
         Entry(key: K.mediaMuteStart, title: "Start Videos Muted", symbol: "speaker.slash.fill", route: .media(.video), fallback: .bool(true)),
         Entry(key: K.mediaHighResUploads, title: "High‑Resolution Uploads", symbol: "photo.badge.arrow.down", route: .media(.images), fallback: .bool(true)),

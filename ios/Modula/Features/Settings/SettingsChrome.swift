@@ -1021,6 +1021,9 @@ struct BatteryNetworkSettingsPage: View {
     @AppStorage("settings.network.preferWiFiUploads") private var preferWiFi = true
     @AppStorage("settings.network.preloadMedia") private var preload = true
     @AppStorage("settings.network.autoplayCellular") private var autoplayCellular = true
+    @AppStorage("settings.network.autoplayVideos") private var autoplayVideos = true
+    @AppStorage("settings.network.downloadsWiFiOnly") private var downloadsWiFiOnly = false
+    @AppStorage("settings.media.videoQuality") private var videoQuality = "auto"
 
     var body: some View {
         SettingsScrollCanvas {
@@ -1039,10 +1042,31 @@ struct BatteryNetworkSettingsPage: View {
             SettingsGroup(title: "Network", subtitle: "Uploads over 25 MB wait for Wi‑Fi on cellular or Low Data Mode.", anchor: "battery.network") {
                 SettingsTileToggle(title: "Prefer Wi‑Fi for large uploads", symbol: "network", isOn: $preferWiFi).settingsAnchor("settings.network.preferWiFiUploads")
                 SettingsDivider()
-                SettingsTileToggle(title: "Preload feed media on Wi‑Fi", symbol: "arrow.down.circle.fill", isOn: $preload).settingsAnchor("settings.network.preloadMedia")
+                SettingsTileToggle(title: "Preload feed media", symbol: "arrow.down.circle.fill", isOn: $preload).settingsAnchor("settings.network.preloadMedia")
                 SettingsDivider()
                 SettingsTileToggle(title: "Autoplay videos on cellular", symbol: "play.rectangle.on.rectangle", isOn: $autoplayCellular)
                     .settingsAnchor("network.autoplayCellular")
+                SettingsDivider()
+                SettingsTileToggle(title: "Autoplay feed videos", subtitle: "Off means nothing starts on its own; tapping still plays. A reel or story you open still plays.", symbol: "play.circle", isOn: $autoplayVideos).settingsAnchor("settings.network.autoplayVideos")
+                SettingsDivider()
+                SettingsTileToggle(title: "Downloads on Wi-Fi only", subtitle: "A download on a metered connection does not start, and says why. Nothing is queued to fetch later on its own. Files already on this device always open.", symbol: "wifi", isOn: $downloadsWiFiOnly).settingsAnchor("settings.network.downloadsWiFiOnly")
+                SettingsDivider()
+                Picker("Video quality", selection: $videoQuality) {
+                    Text("Auto").tag("auto")
+                    Text("Data saver").tag("saver")
+                    Text("High").tag("high")
+                }
+                .frame(minHeight: 52)
+                .settingsAnchor("settings.media.videoQuality")
+            }
+            // Find 421: no invented number. Posts carry one video file and
+            // no rendition sizes, so an hourly estimate would be a guess
+            // dressed as a fact; the real size is shown where it is known.
+            SettingsGroup(title: "About these controls") {
+                Text("These are this device's choices, not an identity's: the network and the battery are the phone's, so they stay when you switch identity and are not sent to the server. No data-use estimate is shown, because posts do not carry rendition sizes and a guess would be wrong. When the server sends a video's real size, it is shown on the video before you tap it. Video quality caps an adaptive stream; a single-file video has no smaller version to choose.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 10)
             }
         }
         .navigationTitle(SettingsBatteryDataSummary.title)
