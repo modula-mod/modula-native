@@ -2,6 +2,139 @@ import CoreImage.CIFilterBuiltins
 import SwiftUI
 import UIKit
 
+/// Find 432: what one conversation may truthfully say about its own
+/// encryption, decided once from real state — the conversation kind,
+/// the audit R1 treated-as-encrypted rule (server state or this
+/// device's enablement record), and the ids of the messages actually
+/// loaded on this phone, where only an `e2ee-` envelope id proves a
+/// message travelled as ciphertext.
+///
+/// The rules this type exists to keep:
+/// - Every conversation gets a state. Before this, only one-to-one
+///   chats had an encryption row at all, and that row said
+///   "End-to-end" with a filled lock even when encryption had never
+///   been turned on. Groups, requests and unknown kinds said nothing.
+/// - Encryption turned on is not encryption proven. The two-phone
+///   round-trip proof (text and an encrypted photo, both ways) is
+///   still owed, so no state here claims a proven guarantee, and the
+///   copy says the proof is outstanding rather than hiding it.
+/// - Mixed history is named, never averaged away: plain messages
+///   loaded in a chat with encryption on stay plain in the wording.
+/// - Metadata and the AI boundary are part of the state, not fine
+///   print elsewhere. The metadata list is the envelope row the
+///   server really stores; the AI wording is scoped to the features
+///   in this chat (the Moliboo composer search, which is never handed
+///   the conversation, and Apple's on-device Translate), because a
+///   wider claim about every server system would not be ours to make
+///   from this screen.
+/// - A non-direct chat carrying an encryption record is a blocked
+///   state, matching E2EEComposerRouter: sending fails closed there,
+///   never falls back to plain, and the screen must not call it
+///   either encrypted or ordinary.
+enum ConversationEncryptionTruth {
+    enum Mode: Equatable, Sendable {
+        /// One-to-one, treated as encrypted. In testing, not proven.
+        case encryptionOn
+        /// Treated as encrypted but not one-to-one: sends fail closed.
+        case blocked
+        /// Plain, whatever the kind.
+        case notEndToEnd
+    }
+
+    struct State: Equatable, Sendable {
+        let mode: Mode
+        let headline: String
+        /// The short value on the Chat info row.
+        let rowValue: String
+        let symbol: String
+        let detail: String
+        let visibleToModula: String
+        let aiBoundary: String
+        let loadedEnvelopeCount: Int
+        let loadedPlainCount: Int
+    }
+
+    /// Outstanding-proof wording, shared so no surface can quietly
+    /// drop it. Remove only when the two-phone proof exists.
+    static let proofOwed =
+        "Modula has not yet finished proving this on two real phones \u{2014} text and an encrypted photo, both ways \u{2014} so this is encryption turned on and in testing, not a proven guarantee yet."
+
+    static func state(kind: ConversationKind, treatedAsEncrypted: Bool,
+                      loadedMessageIDs: [String]) -> State {
+        let envelopes = loadedMessageIDs.filter { $0.hasPrefix("e2ee-") }.count
+        let plain = loadedMessageIDs.filter { !$0.hasPrefix("e2ee-") && !$0.hasPrefix("local-") }.count
+        let loaded = loadedSentence(envelopes: envelopes, plain: plain)
+
+        if treatedAsEncrypted, kind != .direct {
+            return State(
+                mode: .blocked,
+                headline: "Sending here is paused.",
+                rowValue: "Paused",
+                symbol: "exclamationmark.triangle",
+                detail: "This chat carries an encryption record, but encryption only works in one-to-one chats, so this phone refuses to send here rather than send in the clear. Nothing you write here is sent plain to work around it. " + loaded,
+                visibleToModula: plainMetadata + " Any encrypted envelope already here is ciphertext to the server, with its sender, device and times still visible.",
+                aiBoundary: aiWording(encryptionOn: false),
+                loadedEnvelopeCount: envelopes, loadedPlainCount: plain)
+        }
+
+        if treatedAsEncrypted {
+            return State(
+                mode: .encryptionOn,
+                headline: "Encryption is turned on for this chat.",
+                rowValue: "On \u{00B7} in testing",
+                symbol: "lock.fill",
+                detail: "This phone refuses to send plain messages here: a send that cannot be encrypted fails instead of falling back. Messages sent before encryption was turned on were not encrypted, and turning it on cannot change them. \(proofOwed) " + loaded,
+                visibleToModula: "For an encrypted envelope Modula's servers store ciphertext, not readable text \u{2014} but they still see who sent it, to whom, from which device, when, what kind of envelope it is and how large, any disappearing-message setting, delivery and read times when they are recorded, and how many encrypted attachments it carries and their size. Public keys are on the server too; private keys stay on phones. Reporting a message is the one deliberate exception: it shares only the message you choose, after telling you so. Plain messages from before encryption was turned on remain readable on Modula\u{2019}s servers.",
+                aiBoundary: aiWording(encryptionOn: true),
+                loadedEnvelopeCount: envelopes, loadedPlainCount: plain)
+        }
+
+        let kindSentence: String
+        switch kind {
+        case .direct:
+            kindSentence = "Encryption can be turned on for one-to-one chats. Until then, and for everything already sent, it is not end-to-end encrypted."
+        case .group:
+            kindSentence = "Group chats are not end-to-end encrypted. There is no switch for this yet, and this screen will not pretend otherwise."
+        case .request:
+            kindSentence = "This is a message request, and requests are not end-to-end encrypted. Accepting it does not encrypt what was already sent."
+        case .unknown:
+            kindSentence = "This conversation is not end-to-end encrypted."
+        }
+        return State(
+            mode: .notEndToEnd,
+            headline: "This chat is not end-to-end encrypted.",
+            rowValue: "Not end-to-end",
+            symbol: "lock.open",
+            detail: kindSentence + " " + loaded,
+            visibleToModula: plainMetadata,
+            aiBoundary: aiWording(encryptionOn: false),
+            loadedEnvelopeCount: envelopes, loadedPlainCount: plain)
+    }
+
+    private static let plainMetadata =
+        "Modula's servers handle these messages in readable form, together with who sent each one, to whom, when, and its attachments. That is what not end-to-end encrypted means here \u{2014} no smaller list would be honest."
+
+    private static func aiWording(encryptionOn: Bool) -> String {
+        let search = encryptionOn
+            ? "The Moliboo button in this chat is never handed the conversation, its messages or your draft. Only the words you type into its search sheet would leave the phone, only after you agree each time you open it, and that search itself is not end-to-end encrypted."
+            : "The Moliboo button in this chat is never handed the conversation, its messages or your draft; only the words you type into its search sheet are sent to Modula search, when you tap Search."
+        return search + " Translate runs on this phone through Apple's Translation, so nothing is sent to Modula for it. No AI feature in this chat reads the conversation silently."
+    }
+
+    private static func loadedSentence(envelopes: Int, plain: Int) -> String {
+        switch (envelopes, plain) {
+        case (0, 0):
+            return "No sent messages are loaded on this phone to check."
+        case (let e, 0):
+            return "Of the sent messages loaded on this phone, all \(e) travelled as encrypted envelopes."
+        case (0, let p):
+            return "Of the sent messages loaded on this phone, none of the \(p) travelled as an encrypted envelope."
+        case (let e, let p):
+            return "Of the sent messages loaded on this phone, \(e) travelled as encrypted envelopes and \(p) did not \u{2014} the plain ones stay plain."
+        }
+    }
+}
+
 /// P14 E2E DMs — encryption info and verification (design section 5.4).
 ///
 /// Shows the safety number as 60 digits and a QR code, the verified state,
@@ -11,8 +144,18 @@ import UIKit
 /// and never over-promises: it says what E2E does and does not protect.
 struct E2EEEncryptionInfoView: View {
     let conversationID: ConversationID
+    /// Empty when there is no single other identity (group, request
+    /// without a loaded participant): the state still shows, the
+    /// one-to-one safety-number sections do not.
     let remoteActorID: String
     let remoteName: String
+    /// Find 432: the real kind, the store's treated-as-encrypted
+    /// answer (live server state first, then the persisted record,
+    /// then local enablement) and the loaded message ids, so the
+    /// first frame already tells the truth instead of flashing plain.
+    var kind: ConversationKind = .direct
+    var initiallyTreatedAsEncrypted = false
+    var loadedMessageIDs: [String] = []
 
     @Environment(AppEnvironment.self) private var app
     @State private var trustState: E2EETrustState = .unverified
@@ -20,27 +163,27 @@ struct E2EEEncryptionInfoView: View {
     @State private var devices: [E2EEService.RemoteDevice] = []
     @State private var statusMessage: String?
     @State private var confirmReset = false
-    @State private var encryptionEnabled = false
+    @State private var encryptionEnabled: Bool?
     @State private var enabling = false
     @State private var enableError: String?
 
     private var service: E2EEService { E2EEService(client: app.client) }
 
+    private var effectiveEnabled: Bool { encryptionEnabled ?? initiallyTreatedAsEncrypted }
+    private var truth: ConversationEncryptionTruth.State {
+        ConversationEncryptionTruth.state(kind: kind, treatedAsEncrypted: effectiveEnabled,
+                                          loadedMessageIDs: loadedMessageIDs)
+    }
+    private var canTurnOn: Bool { kind == .direct && !remoteActorID.isEmpty && !effectiveEnabled }
+
     var body: some View {
         List {
-            if encryptionEnabled {
-                Section {
-                    Label("Messages in this chat are end-to-end encrypted.", systemImage: "lock.fill")
-                    Text("Only you and \(remoteName) can read them. Modula can't. Screenshots and the other person's phone are still possible.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-            } else {
-                Section {
-                    Label("Messages in this chat are not end-to-end encrypted yet.", systemImage: "lock.open")
-                    Text("Earlier messages in this chat were not encrypted. Turning encryption on protects new messages from this point; it cannot change the ones already sent.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+            Section {
+                Label(truth.headline, systemImage: truth.symbol)
+                Text(truth.detail)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                if canTurnOn {
                     Button(enabling ? "Turning on..." : "Turn on end-to-end encryption") {
                         Task { await enable() }
                     }
@@ -50,8 +193,21 @@ struct E2EEEncryptionInfoView: View {
                     }
                 }
             }
+            .accessibilityIdentifier("messages.encryption.state")
 
-            if encryptionEnabled {
+            Section("What Modula can still see") {
+                Text(truth.visibleToModula)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Moliboo and AI in this chat") {
+                Text(truth.aiBoundary)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            if effectiveEnabled, kind == .direct, !remoteActorID.isEmpty {
 
             if trustState == .changed {
                 Section {
@@ -167,11 +323,11 @@ struct E2EEEncryptionInfoView: View {
         // state — a conversation the SERVER has marked e2ee shows as
         // encrypted here even when this device has no local record
         // (for example after a reinstall), matching the routing rule.
-        encryptionEnabled = E2EERoutingRule.isTreatedAsEncrypted(
+        encryptionEnabled = initiallyTreatedAsEncrypted || E2EERoutingRule.isTreatedAsEncrypted(
             serverEncryption: E2EEServerEncryptionStore.encryption(for: conversationID),
             localEnabled: E2EEEnabledStore.isEnabled(conversationID: conversationID)
         )
-        guard encryptionEnabled else { return }
+        guard effectiveEnabled, kind == .direct, !remoteActorID.isEmpty else { return }
         try? await service.enrol()
         let state = try? await service.ensureSession(conversationID: conversationID, remoteActorID: remoteActorID)
         if let state { trustState = state }

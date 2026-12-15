@@ -2163,7 +2163,7 @@ struct ConversationView: View {
                 // Design section 10.2 preview: exactly what will be
                 // sent, in plain language, before anything leaves the
                 // device. Only the reported message is disclosed.
-                Text("This chat is end-to-end encrypted, so Modula can't read it. Reporting shares the message you selected — \u{201C}\(disclosureReportFor?.body.text ?? "")\u{201D} — with Modula's safety team, exactly as it appears on your phone. Nothing else from this chat is sent.")
+                Text("Encryption is turned on for this chat, so this message travelled as ciphertext. Reporting shares the message you selected — \u{201C}\(disclosureReportFor?.body.text ?? "")\u{201D} — with Modula's safety team, exactly as it appears on your phone. Nothing else from this chat is sent.")
             }
             // Composer floats over the thread so messages scroll under its glass.
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -6312,6 +6312,15 @@ struct ChatInfoSheet: View {
 
     private var conversation: Conversation? { app.messaging.conversation(id: conversationID) }
     private var messages: [Message] { app.messaging.messages(for: conversationID) }
+    /// Find 432: every conversation states its real encryption state.
+    /// The row used to exist only for one-to-one chats and always read
+    /// "End-to-end", turned on or not.
+    private var encryptionTruth: ConversationEncryptionTruth.State {
+        ConversationEncryptionTruth.state(
+            kind: conversation?.kind ?? .unknown,
+            treatedAsEncrypted: app.messaging.isTreatedAsEncrypted(conversationID),
+            loadedMessageIDs: messages.map(\.id))
+    }
     private var starred: [Message] { messages.filter { app.messaging.isStarred($0.id) }.reversed() }
 
     private var matches: [Message] {
@@ -6372,14 +6381,23 @@ struct ChatInfoSheet: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    if conversation?.kind == .direct, let remote = conversation?.participants.first {
-                        infoGroup("Encryption", footer: "End-to-end encryption is available for one-to-one chats. Group chats are not end-to-end encrypted yet.") {
+                    if let conversation {
+                        infoGroup("Encryption", footer: encryptionTruth.headline) {
                             NavigationLink {
-                                E2EEEncryptionInfoView(conversationID: conversationID, remoteActorID: remote.id, remoteName: remote.displayName)
+                                E2EEEncryptionInfoView(
+                                    conversationID: conversationID,
+                                    remoteActorID: conversation.kind == .direct ? (conversation.participants.first?.id ?? "") : "",
+                                    remoteName: conversation.kind == .direct ? (conversation.participants.first?.displayName ?? "") : "",
+                                    kind: conversation.kind,
+                                    initiallyTreatedAsEncrypted: app.messaging.isTreatedAsEncrypted(conversationID),
+                                    loadedMessageIDs: messages.map(\.id))
                             } label: {
-                                infoRow("Encryption and safety number", symbol: "lock.fill", value: "End-to-end")
+                                infoRow(conversation.kind == .direct ? "Encryption and safety number" : "Encryption",
+                                        symbol: encryptionTruth.symbol, value: encryptionTruth.rowValue)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityIdentifier("messages.info.encryption")
+                            .accessibilityLabel("Encryption. \(encryptionTruth.headline)")
                         }
                     }
                     if conversation?.kind == .group, app.messaging.capabilities.groups {
