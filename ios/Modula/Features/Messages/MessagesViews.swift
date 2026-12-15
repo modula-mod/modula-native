@@ -6465,7 +6465,13 @@ struct ChatInfoSheet: View {
                                     initiallyTreatedAsEncrypted: app.messaging.isTreatedAsEncrypted(conversationID),
                                     loadedMessageIDs: messages.map(\.id))
                             } label: {
-                                infoRow(conversation.kind == .direct ? "Encryption and safety number" : "Encryption",
+                                // Find 493: the title reads the safety-number gate,
+                                // so while it is closed this row promises only the
+                                // encryption screen; symbol and value stay the real
+                                // conversation encryption truth from main.
+                                infoRow(SafetyNumberGate.chatInfoRowTitle(
+                                            isDirect: conversation.kind == .direct,
+                                            encryptionOn: app.messaging.isTreatedAsEncrypted(conversationID)),
                                         symbol: encryptionTruth.symbol, value: encryptionTruth.rowValue)
                             }
                             .buttonStyle(.plain)

@@ -142,6 +142,49 @@ enum ConversationEncryptionTruth {
 /// server-side key backup exists, so a lost phone means a new identity
 /// key and unreadable old encrypted history (section 5.5). Copy is en-GB
 /// and never over-promises: it says what E2E does and does not protect.
+/// Find 493 hard gate. A safety number was already user-visible here
+/// (60 digits, QR, "Mark as verified", green Verified) while the
+/// two-phone E2EE round-trip proof is still owed. That is exactly the
+/// harm the find names: a verification ritual on top of an unproven
+/// round trip teaches trust Modula has not earned. So the section is
+/// dormant behind this gate, not deleted and not shipped.
+///
+/// `twoPhoneProofRecorded` may only become true in the change that
+/// records the real proof (text and an encrypted photo, both ways, on
+/// two physical phones) and closes the contract gaps in
+/// docs/design/x493-safety-number-gate.md. No remote flag, no
+/// preference and no debug switch can open it. The key-change pause
+/// and explicit acceptance stay live: they block sending, they do
+/// not claim anybody is verified.
+enum SafetyNumberGate {
+    static let twoPhoneProofRecorded = false
+
+    static func canShow(proofRecorded: Bool, isDirect: Bool, encryptionOn: Bool) -> Bool {
+        proofRecorded && isDirect && encryptionOn
+    }
+
+    /// This view is only built for a direct chat today; the gate still
+    /// takes the fact explicitly so a future group surface cannot
+    /// inherit the section by accident.
+    static func canShowHere(encryptionOn: Bool) -> Bool {
+        canShow(proofRecorded: twoPhoneProofRecorded, isDirect: true, encryptionOn: encryptionOn)
+    }
+
+    /// Review 6343195360: the chat-info row reads the same gate as the
+    /// section it opens, in this PR, so no merge order can promise a
+    /// safety number that is not there. While the gate is closed (or
+    /// encryption is off, or the chat is not direct) the row is simply
+    /// "Encryption"; the long title exists only when the section does.
+    static func chatInfoRowTitle(proofRecorded: Bool, isDirect: Bool, encryptionOn: Bool) -> String {
+        canShow(proofRecorded: proofRecorded, isDirect: isDirect, encryptionOn: encryptionOn)
+            ? "Encryption and safety number" : "Encryption"
+    }
+
+    static func chatInfoRowTitle(isDirect: Bool, encryptionOn: Bool) -> String {
+        chatInfoRowTitle(proofRecorded: twoPhoneProofRecorded, isDirect: isDirect, encryptionOn: encryptionOn)
+    }
+}
+
 struct E2EEEncryptionInfoView: View {
     let conversationID: ConversationID
     /// Empty when there is no single other identity (group, request
@@ -222,12 +265,13 @@ struct E2EEEncryptionInfoView: View {
                             trustState = state
                         }
                     }
-                    Text("Accepting is not verifying. After accepting, compare the safety number below with \(remoteName) and only then mark it as verified.")
+                    Text("Accepting is not verifying, and Modula does not offer security-code verification yet: encryption still has to be proven on two real phones first. Only accept if you expected this change, for example a new phone you know about.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             }
 
+            if SafetyNumberGate.canShowHere(encryptionOn: encryptionEnabled) {
             Section("Safety number") {
                 if let qr = Self.qrImage(from: safetyDigits) {
                     HStack {
@@ -258,6 +302,8 @@ struct E2EEEncryptionInfoView: View {
                 }
             }
 
+            }
+
             Section("Devices") {
                 if devices.isEmpty {
                     Text("No devices found yet.").foregroundStyle(.secondary)
@@ -286,7 +332,7 @@ struct E2EEEncryptionInfoView: View {
 
             Section("If something feels wrong") {
                 Button("Reset this session", role: .destructive) { confirmReset = true }
-                Text("Resetting starts a fresh encryption session with \(remoteName). Use it if a device was lost or the safety number changed unexpectedly.")
+                Text("Resetting starts a fresh encryption session with \(remoteName). Use it if a device was lost or the security code changed unexpectedly.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -331,7 +377,8 @@ struct E2EEEncryptionInfoView: View {
         try? await service.enrol()
         let state = try? await service.ensureSession(conversationID: conversationID, remoteActorID: remoteActorID)
         if let state { trustState = state }
-        if let record = E2EETrustStore.record(for: remoteActorID) {
+        if SafetyNumberGate.canShowHere(encryptionOn: encryptionEnabled),
+           let record = E2EETrustStore.record(for: remoteActorID) {
             let mine = E2EEKeyStore.loadOrGenerate()
             safetyDigits = E2EESafetyNumber.digits(localIdentity: mine.agreementPublicKey, remoteIdentity: record.identityKey)
         }

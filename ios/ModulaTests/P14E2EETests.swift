@@ -961,3 +961,32 @@ final class ConversationEncryptionTruthTests: XCTestCase {
         XCTAssertTrue(state(.direct, true, ["e2ee-1", "local-2"]).detail.contains("all 1 travelled"))
     }
 }
+
+/// Find 493: the safety-number section stays dormant until the
+/// two-phone proof is recorded. Pure decision, no Keychain.
+final class SafetyNumberGateTests: XCTestCase {
+    func testGateIsClosedToday() {
+        XCTAssertFalse(SafetyNumberGate.twoPhoneProofRecorded)
+        XCTAssertFalse(SafetyNumberGate.canShowHere(encryptionOn: true))
+        XCTAssertFalse(SafetyNumberGate.canShowHere(encryptionOn: false))
+    }
+
+    func testProofAloneIsNotEnough() {
+        XCTAssertFalse(SafetyNumberGate.canShow(proofRecorded: true, isDirect: false, encryptionOn: true))
+        XCTAssertFalse(SafetyNumberGate.canShow(proofRecorded: true, isDirect: true, encryptionOn: false))
+        XCTAssertFalse(SafetyNumberGate.canShow(proofRecorded: false, isDirect: true, encryptionOn: true))
+        XCTAssertTrue(SafetyNumberGate.canShow(proofRecorded: true, isDirect: true, encryptionOn: true))
+    }
+
+    /// Review 6343195360: no merge order can show the long row title
+    /// while the section behind it is gated off.
+    func testChatInfoRowTitleReadsTheGate() {
+        XCTAssertEqual(SafetyNumberGate.chatInfoRowTitle(isDirect: true, encryptionOn: true), "Encryption")
+        XCTAssertEqual(SafetyNumberGate.chatInfoRowTitle(isDirect: true, encryptionOn: false), "Encryption")
+        XCTAssertEqual(SafetyNumberGate.chatInfoRowTitle(proofRecorded: false, isDirect: true, encryptionOn: true), "Encryption")
+        XCTAssertEqual(SafetyNumberGate.chatInfoRowTitle(proofRecorded: true, isDirect: true, encryptionOn: false), "Encryption")
+        XCTAssertEqual(SafetyNumberGate.chatInfoRowTitle(proofRecorded: true, isDirect: false, encryptionOn: true), "Encryption")
+        XCTAssertEqual(SafetyNumberGate.chatInfoRowTitle(proofRecorded: true, isDirect: true, encryptionOn: true),
+                       "Encryption and safety number")
+    }
+}
