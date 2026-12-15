@@ -96,6 +96,41 @@ struct CreationCapabilities: Sendable, Equatable {
         mediaLimit.map { max(0, $0 - max(0, existingCount)) }
     }
 
+    /// Why a draft can take nothing more, when it cannot: `nil`
+    /// while a slot is left or the draft is uncapped. One copy for
+    /// the media stage, the dock hints and the refusal banner, so
+    /// they can never disagree -- and it is true over the limit as
+    /// well as at it. A restored draft with 11 items at limit 10 is
+    /// not told to "remove one to add another": removing one only
+    /// brings it within the limit, and the copy says how many a free slot
+    /// really takes.
+    func mediaCapacityNotice(existingCount: Int) -> CreationMediaCapacityNotice? {
+        guard let limit = mediaLimit else { return nil }
+        let existing = max(0, existingCount)
+        guard existing >= limit else { return nil }
+        if limit == 0 {
+            return CreationMediaCapacityNotice(
+                title: "Attachments aren't available.",
+                detail: existing == 0
+                    ? "This draft can't hold attachments."
+                    : "This draft can't hold attachments. Remove its \(existing) \(existing == 1 ? "item" : "items") before posting.")
+        }
+        let held = "up to \(limit) \(limit == 1 ? "item" : "items")"
+        guard existing > limit else {
+            return CreationMediaCapacityNotice(
+                title: "This draft is full.",
+                detail: "It can hold \(held). Remove one to add another.")
+        }
+        // Over the limit, so at least two items and an excess of at
+        // least one: a free slot takes one removal past the limit.
+        let excess = existing - limit
+        return CreationMediaCapacityNotice(
+            title: "This draft is over the limit.",
+            detail: "It has \(existing) items, but it can hold \(held). "
+                + "Remove \(excess) \(excess == 1 ? "item" : "items") to bring it within the limit, "
+                + "or \(excess + 1) items to add another.")
+    }
+
     func canPublish(_ kind: CreationKind) -> Bool {
         switch kind {
         case .post: textPost
@@ -140,6 +175,16 @@ struct CreationCapabilities: Sendable, Equatable {
             .reel: "Post reels from Reels → Create: a public video post, which GET /v1/reels lists once processed."
         ]
     }
+}
+
+/// The full-draft notice as a heading and its detail, so the media
+/// stage can show both and a banner or accessibility hint can say
+/// the same thing in one sentence.
+struct CreationMediaCapacityNotice: Equatable, Sendable {
+    let title: String
+    let detail: String
+
+    var message: String { title + " " + detail }
 }
 
 enum CreationTool: String, CaseIterable, Identifiable, Sendable, Hashable {

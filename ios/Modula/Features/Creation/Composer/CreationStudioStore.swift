@@ -296,14 +296,48 @@ final class CreationStudioStore {
 
     private var hasMediaCapacity: Bool { remainingMediaSlots != 0 }
 
+    /// Why this draft can take nothing more, or `nil` while it can.
+    /// The media stage, the dock and the refusal below all read it.
+    var mediaCapacityNotice: CreationMediaCapacityNotice? {
+        capabilities.mediaCapacityNotice(existingCount: draft.media.count)
+    }
+
     private func newAttachOutcome() -> CreationAttachOutcome {
         CreationAttachOutcome(limit: capabilities.mediaLimit)
     }
 
     /// One message for the whole action, or none when everything was
     /// added. An unrelated earlier error is never cleared by success.
-    func reportAttachOutcome(_ outcome: CreationAttachOutcome) {
+    /// `reporting: false` is for a per-item call inside a larger pick
+    /// that reports its own aggregate: no intermediate per-item
+    /// message is published for the aggregate to replace.
+    func reportAttachOutcome(_ outcome: CreationAttachOutcome, reporting: Bool = true) {
+        guard reporting else { return }
         if let message = outcome.message { publishError = message }
+    }
+
+    /// Preflight for one picked item whose bytes are not on the phone
+    /// yet -- a GIF, a panel pick. A full or zero-limit draft gets
+    /// the same outcome the store would have reported after the
+    /// download, before any network work is paid for; the attach
+    /// itself still rechecks, because another attach can take the
+    /// slot while the download waits. True means refused, do not load.
+    func refuseSingleAttachIfFull() -> Bool {
+        guard !hasMediaCapacity else { return false }
+        var outcome = newAttachOutcome()
+        outcome.skippedForCapacity = 1
+        reportAttachOutcome(outcome)
+        return true
+    }
+
+    /// Preflight before capture, picking or recording starts, when no
+    /// item exists yet to count in an outcome: the refusal is the
+    /// shared capacity notice, true at the limit and over it, instead
+    /// of a doomed camera, picker or voice note. True means refused.
+    func refuseAttachStartIfFull() -> Bool {
+        guard let notice = mediaCapacityNotice else { return false }
+        publishError = notice.message + " Your draft is safe."
+        return true
     }
 
     /// The last gate, with no suspension between the check and the
@@ -323,30 +357,30 @@ final class CreationStudioStore {
     }
 
     @discardableResult
-    func attachCameraImage(_ image: UIImage) async -> CreationAttachOutcome {
+    func attachCameraImage(_ image: UIImage, reportsOutcome: Bool = true) async -> CreationAttachOutcome {
         var outcome = newAttachOutcome()
         guard capabilities.photoPost || capabilities.carouselPost else { return outcome }
         // Capacity before the JPEG encode: a full draft costs no work.
         guard hasMediaCapacity else {
             outcome.skippedForCapacity = 1
-            reportAttachOutcome(outcome)
+            reportAttachOutcome(outcome, reporting: reportsOutcome)
             return outcome
         }
         let quality = ModulaPreferences.highResolutionUploads ? 0.92 : 0.86
         guard let data = image.jpegData(compressionQuality: quality) else {
             outcome.failed = 1
-            reportAttachOutcome(outcome)
+            reportAttachOutcome(outcome, reporting: reportsOutcome)
             return outcome
         }
-        return await attachCapturedPhoto(data, mimeType: "image/jpeg")
+        return await attachCapturedPhoto(data, mimeType: "image/jpeg", reportsOutcome: reportsOutcome)
     }
 
     @discardableResult
-    func attachCameraVideo(_ url: URL) async -> CreationAttachOutcome {
+    func attachCameraVideo(_ url: URL, reportsOutcome: Bool = true) async -> CreationAttachOutcome {
         var outcome = newAttachOutcome()
         guard hasMediaCapacity else {
             outcome.skippedForCapacity = 1
-            reportAttachOutcome(outcome)
+            reportAttachOutcome(outcome, reporting: reportsOutcome)
             return outcome
         }
         preparingMedia = true
@@ -356,7 +390,7 @@ final class CreationStudioStore {
             let mimeType = "video/quicktime"
             guard CreationAttachmentPolicy.accepts(mimeType: mimeType, byteCount: values.fileSize ?? 0) else {
                 outcome.unsupported = 1
-                reportAttachOutcome(outcome)
+                reportAttachOutcome(outcome, reporting: reportsOutcome)
                 return outcome
             }
             let asset = AVURLAsset(url: url)
@@ -380,7 +414,7 @@ final class CreationStudioStore {
         } catch {
             outcome.failed = 1
         }
-        reportAttachOutcome(outcome)
+        reportAttachOutcome(outcome, reporting: reportsOutcome)
         return outcome
     }
 
@@ -509,12 +543,12 @@ final class CreationStudioStore {
 
     /// A photo taken with the composer camera (Settings → Camera decides format/save).
     @discardableResult
-    func attachCapturedPhoto(_ captured: Data, mimeType capturedMimeType: String) async -> CreationAttachOutcome {
+    func attachCapturedPhoto(_ captured: Data, mimeType capturedMimeType: String, reportsOutcome: Bool = true) async -> CreationAttachOutcome {
         var outcome = newAttachOutcome()
         guard capabilities.photoPost || capabilities.carouselPost else { return outcome }
         guard hasMediaCapacity else {
             outcome.skippedForCapacity = 1
-            reportAttachOutcome(outcome)
+            reportAttachOutcome(outcome, reporting: reportsOutcome)
             return outcome
         }
         preparingMedia = true
@@ -532,12 +566,12 @@ final class CreationStudioStore {
             }
         } catch {
             outcome.failed = 1
-            reportAttachOutcome(outcome)
+            reportAttachOutcome(outcome, reporting: reportsOutcome)
             return outcome
         }
         guard CreationAttachmentPolicy.accepts(mimeType: mimeType, byteCount: data.count) else {
             outcome.unsupported = 1
-            reportAttachOutcome(outcome)
+            reportAttachOutcome(outcome, reporting: reportsOutcome)
             return outcome
         }
         let dimensions = Self.imageDimensions(data)
@@ -560,7 +594,7 @@ final class CreationStudioStore {
         } catch {
             outcome.failed = 1
         }
-        reportAttachOutcome(outcome)
+        reportAttachOutcome(outcome, reporting: reportsOutcome)
         persist()
         return outcome
     }

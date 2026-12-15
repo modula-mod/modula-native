@@ -1248,7 +1248,10 @@ final class ComposerIdentityBlockerTests: XCTestCase {
 /// files in a temporary root. `PhotosPickerItem` cannot be built in a
 /// unit test, so the picker-image/video loops themselves are not
 /// exercised here; they share the same capacity check, append gate and
-/// outcome the file, captured-photo and camera-video paths prove.
+/// outcome the file, captured-photo and camera-video paths prove. The
+/// view's own ordering -- GIF and panel downloads, dock capture and
+/// picking, voice recording and its haptic -- is not exercised either;
+/// the store preflights those paths call, and the copy they show, are.
 final class ComposerLinkGateTests: XCTestCase {
 
     // MARK: - Link gate
@@ -1461,6 +1464,120 @@ final class ComposerCapacityTests: XCTestCase {
         let refused = await over.attachCapturedPhoto(Data([0]), mimeType: "image/jpeg")
         XCTAssertEqual(refused.skippedForCapacity, 1)
         XCTAssertEqual(over.draft.media.count, 11)
+    }
+
+    // MARK: - Full-draft copy and preflights (review 6342321245)
+
+    func testCapacityNoticeIsTrueAtAndOverTheLimit() {
+        let caps = CreationCapabilities.production
+        XCTAssertNil(caps.mediaCapacityNotice(existingCount: 9))
+        var uncapped = caps
+        uncapped.maxMediaCount = nil
+        XCTAssertNil(uncapped.mediaCapacityNotice(existingCount: 50),
+                     "an uncapped draft is never full")
+
+        XCTAssertEqual(caps.mediaCapacityNotice(existingCount: 10),
+            CreationMediaCapacityNotice(
+                title: "This draft is full.",
+                detail: "It can hold up to 10 items. Remove one to add another."))
+        // The restored 11-at-10 draft: removing one only brings it
+        // within the limit, so the copy must not promise a slot for it.
+        XCTAssertEqual(caps.mediaCapacityNotice(existingCount: 11),
+            CreationMediaCapacityNotice(
+                title: "This draft is over the limit.",
+                detail: "It has 11 items, but it can hold up to 10 items. "
+                    + "Remove 1 item to bring it within the limit, or 2 items to add another."))
+        XCTAssertEqual(caps.mediaCapacityNotice(existingCount: 14)?.detail,
+            "It has 14 items, but it can hold up to 10 items. "
+            + "Remove 4 items to bring it within the limit, or 5 items to add another.")
+
+        var single = caps
+        single.carouselPost = false
+        XCTAssertEqual(single.mediaCapacityNotice(existingCount: 1)?.detail,
+            "It can hold up to 1 item. Remove one to add another.")
+        XCTAssertEqual(single.mediaCapacityNotice(existingCount: 2)?.detail,
+            "It has 2 items, but it can hold up to 1 item. "
+            + "Remove 1 item to bring it within the limit, or 2 items to add another.")
+
+        var none = caps
+        none.maxMediaCount = 0
+        XCTAssertEqual(none.mediaCapacityNotice(existingCount: 0),
+            CreationMediaCapacityNotice(
+                title: "Attachments aren't available.",
+                detail: "This draft can't hold attachments."))
+        XCTAssertEqual(none.mediaCapacityNotice(existingCount: 1)?.detail,
+            "This draft can't hold attachments. Remove its 1 item before posting.")
+        XCTAssertEqual(none.mediaCapacityNotice(existingCount: 3)?.detail,
+            "This draft can't hold attachments. Remove its 3 items before posting.")
+    }
+
+    @MainActor
+    func testPreflightsRefuseBeforeDownloadCaptureOrRecording() {
+        // What the GIF and panel paths call before any network work:
+        // the same one-item outcome the store would have reported
+        // after the download, said before it.
+        let (full, root) = makeStore(existing: 10)
+        defer { try? FileManager.default.removeItem(at: root) }
+        XCTAssertTrue(full.refuseSingleAttachIfFull())
+        XCTAssertEqual(full.publishError,
+            "1 item wasn't added because this draft can hold up to 10 items. Your draft is safe.")
+        XCTAssertEqual(full.draft.media.count, 10)
+        // What the dock camera, video, file and voice tools call,
+        // when no item exists yet to count.
+        XCTAssertTrue(full.refuseAttachStartIfFull())
+        XCTAssertEqual(full.publishError,
+            "This draft is full. It can hold up to 10 items. Remove one to add another. Your draft is safe.")
+
+        let (over, overRoot) = makeStore(existing: 11)
+        defer { try? FileManager.default.removeItem(at: overRoot) }
+        XCTAssertTrue(over.refuseAttachStartIfFull())
+        XCTAssertEqual(over.publishError,
+            "This draft is over the limit. It has 11 items, but it can hold up to 10 items. "
+            + "Remove 1 item to bring it within the limit, or 2 items to add another. Your draft is safe.")
+        XCTAssertEqual(over.draft.media.count, 11, "refusing never trims the draft")
+
+        var none = CreationCapabilities.production
+        none.maxMediaCount = 0
+        let (zero, zeroRoot) = makeStore(capabilities: none, existing: 0)
+        defer { try? FileManager.default.removeItem(at: zeroRoot) }
+        XCTAssertTrue(zero.refuseSingleAttachIfFull())
+        XCTAssertEqual(zero.publishError,
+            "1 item wasn't added because attachments aren't available for this draft. Your draft is safe.")
+        XCTAssertTrue(zero.refuseAttachStartIfFull())
+
+        // A slot left, and an uncapped draft, refuse nothing and say
+        // nothing -- the preflights never invent an error.
+        let (room, roomRoot) = makeStore(existing: 9)
+        defer { try? FileManager.default.removeItem(at: roomRoot) }
+        XCTAssertFalse(room.refuseSingleAttachIfFull())
+        XCTAssertFalse(room.refuseAttachStartIfFull())
+        XCTAssertNil(room.mediaCapacityNotice)
+        XCTAssertNil(room.publishError)
+
+        var uncapped = CreationCapabilities.production
+        uncapped.maxMediaCount = nil
+        let (open, openRoot) = makeStore(capabilities: uncapped, existing: 12)
+        defer { try? FileManager.default.removeItem(at: openRoot) }
+        XCTAssertFalse(open.refuseSingleAttachIfFull())
+        XCTAssertFalse(open.refuseAttachStartIfFull())
+        XCTAssertNil(open.publishError)
+    }
+
+    @MainActor
+    func testPerItemCallsCanLeaveReportingToTheAggregate() async {
+        // The asset grid's shape: the per-item call publishes no
+        // message of its own, and the one aggregate is what is said.
+        let (store, root) = makeStore(existing: 10)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let refused = await store.attachCameraVideo(
+            root.appendingPathComponent("nope.mov"), reportsOutcome: false)
+        XCTAssertEqual(refused.skippedForCapacity, 1)
+        XCTAssertNil(store.publishError, "no intermediate per-item message")
+        var outcome = CreationAttachOutcome(limit: store.capabilities.mediaLimit)
+        outcome.merge(refused)
+        store.reportAttachOutcome(outcome)
+        XCTAssertEqual(store.publishError,
+            "1 item wasn't added because this draft can hold up to 10 items. Your draft is safe.")
     }
 
     // MARK: - Fixtures

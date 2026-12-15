@@ -249,7 +249,12 @@ struct CreationStudioView: View {
         .sheet(isPresented: $showMoreOptions, onDismiss: {
             // Present the importer only after the sheet has gone:
             // dismiss-then-present in one tap is a SwiftUI race.
-            if pendingFileImporter { pendingFileImporter = false; showFileImporter = true }
+            if pendingFileImporter {
+                pendingFileImporter = false
+                // Files from More gets the dock's preflight: a full
+                // draft is refused here, not after a selection.
+                if !store.refuseAttachStartIfFull() { showFileImporter = true }
+            }
         }) {
             Group {
                 // Shared-sheet step 5.
@@ -720,8 +725,7 @@ struct CreationStudioView: View {
             // recording that stopped by itself is added or discarded by hand,
             // and a refused microphone says so instead of doing nothing.
             ModulaVoiceRecorderStrip(recorder: recorder, useTitle: "Add voice note") { note in
-                HapticEngine.shared.play(.success)
-                Task { await store.attachFiles([note.fileURL]) }
+                attachVoiceNote(note.fileURL, store)
             }
             .padding(.horizontal, 10)
             // P13: while a schedule is set, the chip shows when it goes out. Tapping
@@ -848,18 +852,17 @@ struct CreationStudioView: View {
 
     @ViewBuilder
     private func mediaAttachStage(_ store: CreationStudioStore, accent: Color) -> some View {
-        let limit = store.capabilities.mediaLimit ?? store.draft.media.count
         let modes: [ModulaInlineCamera.Mode] = store.capabilities.videoPost ? [.photo, .video] : [.photo]
-        if store.remainingMediaSlots == 0 {
+        if let notice = store.mediaCapacityNotice {
             // A full draft says so where the picker would be, instead
             // of offering a pick (or a camera) whose every item the
-            // store would have to refuse.
+            // store would have to refuse. The shared notice, so an
+            // over-limit restored draft is told how many removals a
+            // free slot really takes, not "remove one".
             VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-                Text(limit == 0 ? "Attachments aren't available." : "This draft is full.")
+                Text(notice.title)
                     .font(.body.weight(.semibold))
-                Text(limit == 0
-                    ? "This draft can't hold attachments."
-                    : "It can hold up to \(limit) \(limit == 1 ? "item" : "items"). Remove one to add another.")
+                Text(notice.detail)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -899,7 +902,8 @@ struct CreationStudioView: View {
                         // One pick, one outcome: capacity is checked
                         // before an asset is loaded at full size, a
                         // load that gives nothing is counted, and the
-                        // aggregate replaces any per-item message.
+                        // per-item calls publish no message of their
+                        // own for the aggregate to replace.
                         var outcome = CreationAttachOutcome(limit: await store.capabilities.mediaLimit)
                         for (index, asset) in assets.enumerated() {
                             guard await store.remainingMediaSlots != 0 else {
@@ -908,12 +912,12 @@ struct CreationStudioView: View {
                             }
                             if asset.mediaType == .video {
                                 if let url = await photoLibrary.videoFile(asset) {
-                                    outcome.merge(await store.attachCameraVideo(url))
+                                    outcome.merge(await store.attachCameraVideo(url, reportsOutcome: false))
                                 } else {
                                     outcome.failed += 1
                                 }
                             } else if let image = await photoLibrary.fullImage(asset) {
-                                outcome.merge(await store.attachCameraImage(image))
+                                outcome.merge(await store.attachCameraImage(image, reportsOutcome: false))
                             } else {
                                 outcome.failed += 1
                             }
@@ -925,7 +929,7 @@ struct CreationStudioView: View {
                 onVideoBlocked: {
                     app.navigation.flash("Video posts aren’t available yet — pick photos", symbol: "video.slash")
                 },
-                onOpenCamera: { presentCameraUnanimated() }
+                onOpenCamera: { presentCameraUnanimated(store) }
             )
         }
     }
@@ -984,6 +988,10 @@ struct CreationStudioView: View {
 
     /// GIFs come from the same GIPHY-backed panel as comments; posts attach them as image media.
     private func attachGif(_ gif: ModulaGif, _ store: CreationStudioStore) async {
+        // Capacity before the download: a full or zero-limit draft
+        // gets the store's own outcome and pays no network work. The
+        // attach below rechecks, in case the slot goes while waiting.
+        guard !store.refuseSingleAttachIfFull() else { return }
         do {
             let (data, _) = try await URLSession.shared.data(from: gif.url)
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("gif-\(gif.id).gif")
@@ -1010,6 +1018,10 @@ struct CreationStudioView: View {
     private func attachPanelMedia(_ url: URL, _ store: CreationStudioStore) async {
         guard let pickingAccount = await app.client.currentAccountBinding(),
               pickingAccount.accountID == store.draft.accountID else { return }
+        // Account bound first, then capacity, then the download: a
+        // full draft never fetches a module-declared URL the store
+        // would only refuse. The attach below still rechecks.
+        guard !store.refuseSingleAttachIfFull() else { return }
         do {
             let file = try await PanelExtensionMediaDownload.download(url)
             guard await app.client.isCurrent(pickingAccount) else {
@@ -1042,9 +1054,15 @@ struct CreationStudioView: View {
         if recorder.isRecording {
             finishVoiceNote(store)
         } else {
+            // No recording a full draft can only refuse: the shared
+            // notice is said before the microphone opens.
+            guard !store.refuseAttachStartIfFull() else { return }
             editorFocused = false
             mediaPanelActive = false
             Task { @MainActor in
+                // Rechecked where recording really starts: an attach
+                // can land between the tap and this task.
+                guard !store.refuseAttachStartIfFull() else { return }
                 if await recorder.start() { HapticEngine.shared.play(.actionConfirmed) }
             }
         }
@@ -1052,8 +1070,18 @@ struct CreationStudioView: View {
 
     private func finishVoiceNote(_ store: CreationStudioStore) {
         guard let note = recorder.finish() else { return }
-        HapticEngine.shared.play(.success)
-        Task { await store.attachFiles([note.fileURL]) }
+        attachVoiceNote(note.fileURL, store)
+    }
+
+    /// Success is felt only when the note really landed. Recording is
+    /// gated on capacity, but the draft can still fill while a note
+    /// records or waits in review, so the haptic waits for the
+    /// outcome and the store's capacity message stands when it refuses.
+    private func attachVoiceNote(_ url: URL, _ store: CreationStudioStore) {
+        Task {
+            let outcome = await store.attachFiles([url])
+            if outcome.added > 0 { HapticEngine.shared.play(.success) }
+        }
     }
 
     /// The writing studio card: who this will be posted as, then the
@@ -1413,22 +1441,40 @@ struct CreationStudioView: View {
     @ViewBuilder
     private func dockTool(_ toolID: String, _ store: CreationStudioStore, accent: Color) -> some View {
         let caps = store.capabilities
+        // A draft that can take nothing more dims the tools that only
+        // attach and carries the reason as their hint; a tap still
+        // says it in the banner, before any capture or picking. Photo
+        // stays lit because its stage is the notice itself, and the
+        // media panel still has emoji and stickers. Stopping a
+        // recording is never dimmed, whatever the draft did meanwhile.
+        let notice = store.mediaCapacityNotice
+        let voiceNotice = recorder.isRecording ? nil : notice
         switch toolID {
         case "photo":
             barIcon("photo.on.rectangle.angled", "Photo", id: "compose.tool.photo", active: mediaStage == .library, accent: accent) { toggleStage(.library) }
         case "camera":
-            barIcon("camera", "Camera", id: "compose.tool.camera", active: showsFullCamera, accent: accent) {
-                presentCameraUnanimated()
+            barIcon("camera", "Camera", id: "compose.tool.camera", active: showsFullCamera, accent: accent, dimmed: notice != nil, hint: notice?.message) {
+                presentCameraUnanimated(store)
             }
         case "video":
-            PhotosPicker(selection: $videoPickerItems, maxSelectionCount: 1, matching: .videos) {
-                ComposerBarIconLabel(symbol: "video", accent: accent, active: false)
+            if let notice {
+                // No picker at all on a full draft: the same icon,
+                // dimmed, whose tap is the refusal.
+                barIcon("video", "Video", id: "compose.tool.video", accent: accent, dimmed: true, hint: notice.message) {
+                    _ = store.refuseAttachStartIfFull()
+                }
+            } else {
+                PhotosPicker(selection: $videoPickerItems, maxSelectionCount: 1, matching: .videos) {
+                    ComposerBarIconLabel(symbol: "video", accent: accent, active: false)
+                }
+                .simultaneousGesture(TapGesture().onEnded { HapticEngine.shared.play(.selection) })
+                .accessibilityLabel("Video")
+                .accessibilityIdentifier("compose.tool.video")
             }
-            .simultaneousGesture(TapGesture().onEnded { HapticEngine.shared.play(.selection) })
-            .accessibilityLabel("Video")
-            .accessibilityIdentifier("compose.tool.video")
         case "file":
-            barIcon("doc.richtext", "Attach file", id: "compose.tool.file", accent: accent) { showFileImporter = true }
+            barIcon("doc.richtext", "Attach file", id: "compose.tool.file", accent: accent, dimmed: notice != nil, hint: notice?.message) {
+                if !store.refuseAttachStartIfFull() { showFileImporter = true }
+            }
         case "poll":
             barIcon("chart.bar.xaxis", "Poll", id: "compose.tool.poll", active: store.draft.poll != nil, accent: accent) {
                 if store.draft.poll == nil {
@@ -1450,7 +1496,7 @@ struct CreationStudioView: View {
                 if !opening { editorFocused = true }
             }
         case "voice":
-            barIcon(recorder.isRecording ? "stop.fill" : "mic", recorder.isRecording ? "Stop recording" : "Voice note", id: "compose.tool.voice", active: recorder.isRecording, accent: accent) { toggleVoice(store) }
+            barIcon(recorder.isRecording ? "stop.fill" : "mic", recorder.isRecording ? "Stop recording" : "Voice note", id: "compose.tool.voice", active: recorder.isRecording, accent: accent, dimmed: voiceNotice != nil, hint: voiceNotice?.message) { toggleVoice(store) }
         case "mention":
             barIcon("at", "Mention", id: "compose.tool.mention", accent: accent) {
                 if insertAtCaret("@", store, separated: true) { editorFocused = true }
@@ -1666,7 +1712,7 @@ struct CreationStudioView: View {
         return n > 1 ? max(2, min(14, free / CGFloat(n - 1))) : 2
     }
 
-    private func barIcon(_ symbol: String, _ label: String, id: String, active: Bool = false, accent: Color, action: @escaping () -> Void) -> some View {
+    private func barIcon(_ symbol: String, _ label: String, id: String, active: Bool = false, accent: Color, dimmed: Bool = false, hint: String? = nil, action: @escaping () -> Void) -> some View {
         Button {
             HapticEngine.shared.play(.selection)
             action()
@@ -1674,7 +1720,10 @@ struct CreationStudioView: View {
             ComposerBarIconLabel(symbol: symbol, accent: accent, active: active)
         }
         .buttonStyle(ComposerBarButtonStyle())
+        // Dimmed, never disabled: the tap is how the reason is said.
+        .opacity(dimmed ? 0.35 : 1)
         .accessibilityLabel(label)
+        .accessibilityHint(hint ?? "")
         .accessibilityIdentifier(id)
     }
 
@@ -1844,7 +1893,10 @@ struct CreationStudioView: View {
     /// Genuinely unanimated camera handoff: implicit
     /// .animation(value: mediaStage) modifiers would otherwise animate
     /// the collapse under the presenting cover, ghosting both chromes.
-    private func presentCameraUnanimated() {
+    private func presentCameraUnanimated(_ store: CreationStudioStore) {
+        // The one camera funnel, dock and media stage both: a full
+        // draft is refused before capture, never after it.
+        guard !store.refuseAttachStartIfFull() else { return }
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
