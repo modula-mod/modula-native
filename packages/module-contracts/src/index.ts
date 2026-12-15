@@ -170,6 +170,9 @@ export type SettingsOwnParams = {operation: 'get' | 'clear'} | {operation: 'set'
  */
 export const RN_CONTRIBUTION_CONTRACT = {
   mediaType: 'application/vnd.modula.react-native+javascript',
+  // The separately built react-native-web bundle. This host refuses it;
+  // the web host refuses the native type. One type per artifact.
+  webMediaType: 'application/vnd.modula.react-native-web+javascript',
   rootComponent: 'ModulaContributionRoot',
   nativeModule: 'NativeModulaHost',
   fullMetroBundlePerPlatform: true,

@@ -262,6 +262,11 @@ final class RNContributionHostTests: XCTestCase {
             releaseId: "local:1", frontend: bundle, hostManifest: manifest(),
             mediaType: "application/javascript"),
             "a media type is never guessed from bytes")
+        XCTAssertThrowsError(try controller.installLocalPackage(
+            accountID: "one", moduleId: "digital.modula.example", version: "1.0.0",
+            releaseId: "local:1", frontend: bundle, hostManifest: manifest(),
+            mediaType: "application/vnd.modula.react-native-web+javascript"),
+            "the react-native-web bundle is a different artifact; this host refuses its media type")
         let bytecode = Data([0xC6, 0x1F, 0xBC, 0x03, 0xC1, 0x03, 0x19, 0x1F, 0x01])
         XCTAssertThrowsError(try controller.installLocalPackage(
             accountID: "one", moduleId: "digital.modula.example", version: "1.0.0",

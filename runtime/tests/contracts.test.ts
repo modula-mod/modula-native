@@ -43,6 +43,7 @@ test('quota refusals are stable reply codes', () => {
 test('downloaded RN is one full Metro bundle per platform, no host externals', () => {
   assert.deepEqual(RN_CONTRIBUTION_CONTRACT, {
     mediaType: 'application/vnd.modula.react-native+javascript',
+    webMediaType: 'application/vnd.modula.react-native-web+javascript',
     rootComponent: 'ModulaContributionRoot',
     nativeModule: 'NativeModulaHost',
     fullMetroBundlePerPlatform: true,

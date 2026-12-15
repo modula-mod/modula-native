@@ -197,8 +197,11 @@ coupling that separation exists to avoid. The only host surface is the
 registers exactly one root, `ModulaContributionRoot`; a manifest entry
 is never a component name, and the manifest (runtime `react-native`)
 declares identity, permissions and collections because a bundle declares
-none of them. Media type is exactly
-`application/vnd.modula.react-native+javascript`; Hermes bytecode is
+none of them. Native media type is exactly
+`application/vnd.modula.react-native+javascript` (ios/android); the separately built
+react-native-web bundle carries its own,
+`application/vnd.modula.react-native-web+javascript`, which this host refuses, as the web
+host refuses the native type. Hermes bytecode is
 refused. Pins: React 19.2.3, React Native 0.87.1, React Native Web
 0.22.0 (web only; this repo carries no RNW dependency). The 12,000,000
 byte bound is measured, not guessed: the app's own full Metro Debug
