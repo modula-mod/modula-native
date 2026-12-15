@@ -47,7 +47,7 @@ struct ReelTikTokRail: View {
                 // The release after a long-press (strip opened) must not also toggle the like.
                 if suppressLikeTap { suppressLikeTap = false; return }
                 Task { await app.postActions.toggleLike(post) }
-                HapticEngine.shared.play(.lightImpact)
+                if !app.actingActor.isActingAsNonPrimary { HapticEngine.shared.play(.lightImpact) }
             }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { heartFrame = $0 }
             // Quick taps finish long before 0.4 s, so this never delays a normal like.

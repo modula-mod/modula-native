@@ -102,20 +102,36 @@ struct PostEmojiReaction: Identifiable, Hashable, Sendable {
 final class PostEmojiReactionStore {
     static let shared = PostEmojiReactionStore()
     private(set) var emojis: [String: String] = [:]
-    @ObservationIgnored private let key = "post.emojiReactions.v1"
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let key: String
 
-    private init() {
-        emojis = (UserDefaults.standard.dictionary(forKey: key) as? [String: String]) ?? [:]
+    init(defaults: UserDefaults = .standard, key: String = "post.emojiReactions.v1") {
+        self.defaults = defaults
+        self.key = key
+        emojis = (defaults.dictionary(forKey: key) as? [String: String]) ?? [:]
     }
 
     func emoji(for postID: SocialPostID) -> String? { emojis[postID] }
 
-    func set(_ emoji: String?, for postID: SocialPostID) {
+    /// The one write path into this persistent store. A reaction that
+    /// will pause while a non-primary identity is acting commits
+    /// nothing -- no changed or cleared emoji on an already-reacted
+    /// post, no latent emoji waiting to surface when the primary later
+    /// reacts -- and the caller must not burst or confirm it either.
+    /// Returns whether the write proceeded.
+    @discardableResult
+    func commit(_ emoji: String?, for postID: SocialPostID, isPaused: Bool) -> Bool {
+        guard !isPaused else { return false }
+        set(emoji, for: postID)
+        return true
+    }
+
+    private func set(_ emoji: String?, for postID: SocialPostID) {
         emojis[postID] = emoji
         if emojis.count > 600 {
             emojis = Dictionary(uniqueKeysWithValues: emojis.prefix(400).map { ($0.key, $0.value) })
         }
-        UserDefaults.standard.set(emojis, forKey: key)
+        defaults.set(emojis, forKey: key)
     }
 }
 
@@ -874,10 +890,21 @@ struct ImmersivePostCard: View {
     }
 
     private func apply(_ option: PostEmojiReaction, fling: Bool = false) {
+        // Paused while acting: the explanation, never a persistent
+        // emoji, a burst or a confirmation haptic. The controller
+        // guards again, but this view used to write its own store first.
+        guard PostEmojiReactionStore.shared.commit(
+            option.emoji == PostEmojiReaction.heart.emoji ? nil : option.emoji,
+            for: post.id,
+            isPaused: app.actingActor.isActingAsNonPrimary
+        ) else {
+            closePicker()
+            app.actingActor.noteEngagementPaused(.reaction)
+            return
+        }
         HapticEngine.shared.play(fling ? .success : .confirmation)
         let origin = reactionFrames[option.emoji].map { CGPoint(x: $0.midX, y: $0.midY) }
             ?? CGPoint(x: heartFrame.midX, y: heartFrame.midY)
-        PostEmojiReactionStore.shared.set(option.emoji == PostEmojiReaction.heart.emoji ? nil : option.emoji, for: post.id)
         closePicker()
         heartBurst += option.emoji == PostEmojiReaction.heart.emoji && !fling ? 1 : 0
         if !calm {
@@ -1009,7 +1036,8 @@ struct ImmersivePostCard: View {
             coordinateSpace: space,
             onFrame: { id, frame in reactionFrames[id] = frame },
             onPick: { apply(.custom($0.emoji)) },
-            onMore: { openGrid() }
+            onMore: { openGrid() },
+            paused: app.actingActor.isActingAsNonPrimary
         )
         .accessibilityIdentifier("post.reaction.picker")
     }

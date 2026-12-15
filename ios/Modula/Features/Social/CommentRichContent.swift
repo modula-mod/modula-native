@@ -415,6 +415,7 @@ fileprivate final class CommentLocationFetcher: NSObject, CLLocationManagerDeleg
 struct CommentReactionChips: View {
     let reactions: [CommentReactionCount]
     let viewerReaction: String?
+    var reactionPaused = false
     var onToggle: (String) -> Void
 
     var body: some View {
@@ -424,7 +425,7 @@ struct CommentReactionChips: View {
                     let mine = reaction.type == viewerReaction
                     Button {
                         onToggle(reaction.type)
-                        HapticEngine.shared.play(.selection)
+                        if !reactionPaused { HapticEngine.shared.play(.selection) }
                     } label: {
                         HStack(spacing: ModulaSpacing.xxs) {
                             Text(reaction.emoji)
@@ -456,6 +457,7 @@ struct CommentActionOverlay<Actions: View>: View {
     let viewerReaction: String?
     var onReact: (String) -> Void
     var onDismiss: () -> Void
+    var reactionPaused = false
     @ViewBuilder var actions: () -> Actions
     @State private var appeared = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -485,7 +487,8 @@ struct CommentActionOverlay<Actions: View>: View {
                     onPick: { option in
                         onReact(option.id)
                         onDismiss()
-                    }
+                    },
+                    paused: reactionPaused
                 )
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("comment.reaction.strip")

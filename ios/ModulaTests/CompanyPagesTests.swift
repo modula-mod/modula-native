@@ -795,4 +795,70 @@ final class NoWrongNameTapTests: XCTestCase {
         store.resetForAccountChange()
         XCTAssertNil(store.engagementPause)
     }
+
+    /// Review 6342253636, blocking 1: three reaction paths wrote the
+    /// persistent emoji store before the paused server write was ever
+    /// reached. The store now has one gated write path, and every one
+    /// of those views goes through it before any burst or haptic.
+    func testPausedReactionCommitsNoPersistentEmoji() {
+        let suite = "NoWrongNameTapTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = PostEmojiReactionStore(defaults: defaults)
+
+        // The primary reacted earlier; that emoji is what is shown.
+        XCTAssertTrue(store.commit("🔥", for: "p1", isPaused: false))
+        // While acting, neither changing nor clearing it proceeds.
+        XCTAssertFalse(store.commit("😂", for: "p1", isPaused: true))
+        XCTAssertFalse(store.commit(nil, for: "p1", isPaused: true))
+        XCTAssertEqual(store.emoji(for: "p1"), "🔥")
+        // Nor does an unreacted post gain a latent emoji that could
+        // surface when the primary later reacts.
+        XCTAssertFalse(store.commit("🔥", for: "p2", isPaused: true))
+        XCTAssertNil(store.emoji(for: "p2"))
+        // Persistent, not just in memory: a fresh store over the same
+        // defaults sees exactly the primary's state.
+        let reloaded = PostEmojiReactionStore(defaults: defaults)
+        XCTAssertEqual(reloaded.emoji(for: "p1"), "🔥")
+        XCTAssertNil(reloaded.emoji(for: "p2"))
+        // As the primary the same writes still work, clear included.
+        XCTAssertTrue(store.commit("😂", for: "p1", isPaused: false))
+        XCTAssertEqual(store.emoji(for: "p1"), "😂")
+        XCTAssertTrue(store.commit(nil, for: "p1", isPaused: false))
+        XCTAssertNil(store.emoji(for: "p1"))
+    }
+
+    /// The comment and Discover store paths the first tests missed: a
+    /// pause is no error and no busy state, where the same write as the
+    /// primary is attempted and fails on an unconfigured client.
+    func testCommentPollAndDiscoverFollowPauseWhileActing() async {
+        let comment = SocialComment(
+            id: "c1", postID: "p1",
+            author: SocialAuthor(id: "a", handle: "ada", displayName: "Ada", avatarURL: nil),
+            createdAt: Date(), editedAt: nil, text: "Yes?", parentID: nil,
+            replyCount: 0, liked: false, likeCount: 0, isPending: false)
+        let person = DiscoverPerson(
+            id: "a", handle: "ada", displayName: "Ada", kind: nil, bio: nil, avatarURL: nil,
+            followerCount: 0, followingCount: 0, postCount: 0, isFollowing: false,
+            followsViewer: false, isVerified: false, joinedAt: nil)
+
+        let acting = GreenfieldClient(baseURL: nil)
+        await acting.setActingActorId("company-1")
+        let pausedComments = PostCommentsStore(client: acting, postState: PostStateStore(), postID: "p1")
+        await pausedComments.vote(comment, option: 0)
+        XCTAssertNil(pausedComments.composerError, "A paused comment vote is not a failed request")
+        let pausedDiscover = DiscoverStore(client: acting)
+        let followed = await pausedDiscover.follow(person, signedIn: true)
+        XCTAssertFalse(followed)
+        XCTAssertNil(pausedDiscover.actionError, "A paused follow is not a failed request")
+        XCTAssertNil(pausedDiscover.followBusyID)
+
+        let primary = GreenfieldClient(baseURL: nil)
+        let primaryComments = PostCommentsStore(client: primary, postState: PostStateStore(), postID: "p1")
+        await primaryComments.vote(comment, option: 0)
+        XCTAssertNotNil(primaryComments.composerError, "As the primary the vote was attempted")
+        let primaryDiscover = DiscoverStore(client: primary)
+        _ = await primaryDiscover.follow(person, signedIn: true)
+        XCTAssertNotNil(primaryDiscover.actionError, "As the primary the follow was attempted")
+    }
 }
