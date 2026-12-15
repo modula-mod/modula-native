@@ -1384,6 +1384,102 @@ final class PostGestureArbitrationTests: XCTestCase {
         XCTAssertEqual(PostSwipeLiquidMetalMetrics.progress(offset: .nan, threshold: 92), 0)
     }
 
+    /// The yellow placeholder on Andrei's phone (2026-12-15): a
+    /// mounted-but-disabled layer effect still asked the native
+    /// Menu to draw into a filtered layer at rest. Rest therefore
+    /// mounts nothing, whatever the card and whatever the budget.
+    func testLiquidMetalIsAbsentAtRestForEveryCard() {
+        for treatment in [PostSwipeWarpPolicy.Treatment.liquidMetal, .slideOnly] {
+            for effects in [true, false] {
+                XCTAssertFalse(PostSwipeWarpPolicy.isWarpMounted(
+                    phase: .rest, treatment: treatment,
+                    effectsAllowed: effects, pickerPresented: false))
+            }
+        }
+    }
+
+    func testLiquidMetalCoversTheFingerAndTheWholeSpring() {
+        // Dragging and settling both mount, so the metal cannot snap
+        // flat on the first settle frame when the offset state is
+        // already zero; the settle completion is what rests it.
+        for phase in [PostSwipeWarpPolicy.Phase.dragging, .settling] {
+            XCTAssertTrue(PostSwipeWarpPolicy.isWarpMounted(
+                phase: phase, treatment: .liquidMetal,
+                effectsAllowed: true, pickerPresented: false), "\(phase)")
+            // Effects Off, Low Power and Reduce Motion all arrive
+            // here as a budget that does not animate.
+            XCTAssertFalse(PostSwipeWarpPolicy.isWarpMounted(
+                phase: phase, treatment: .liquidMetal,
+                effectsAllowed: false, pickerPresented: false), "\(phase)")
+            XCTAssertFalse(PostSwipeWarpPolicy.isWarpMounted(
+                phase: phase, treatment: .liquidMetal,
+                effectsAllowed: true, pickerPresented: true), "\(phase)")
+            XCTAssertFalse(PostSwipeWarpPolicy.isWarpMounted(
+                phase: phase, treatment: .slideOnly,
+                effectsAllowed: true, pickerPresented: false), "\(phase)")
+        }
+    }
+
+    func testOnlyTextAndOneReadyPhotoMayBend() {
+        typealias Content = PostSwipeWarpPolicy.Content
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(Content()), .liquidMetal)
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(Content(mediaKinds: [.image])),
+                       .liquidMetal)
+        // A processing photo is a ProgressView stage.
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(
+            Content(mediaKinds: [.image], singleMediaReady: false)), .slideOnly)
+        // UIKit-backed or scroll/player surfaces, one by one: the
+        // AVPlayerLayer video, the PDF page scroll, audio, documents
+        // and anything unclassified.
+        for kind in [AttachmentKind.video, .pdf, .audio, .document, .unknown] {
+            XCTAssertEqual(PostSwipeWarpPolicy.treatment(Content(mediaKinds: [kind])),
+                           .slideOnly, "\(kind)")
+        }
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(Content(mediaKinds: [.image, .image])),
+                       .slideOnly)
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(Content(mediaKinds: [.image, .video])),
+                       .slideOnly)
+        // The canonical renderer and live local state stay out too,
+        // even on an otherwise plain text or photo card.
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(Content(hasStructuredLink: true)), .slideOnly)
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(Content(hasWebLinkCard: true)), .slideOnly)
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(Content(mediaKinds: [.image], hasModule: true)),
+                       .slideOnly)
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(Content(hasArticle: true)), .slideOnly)
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(Content(hasPoll: true)), .slideOnly)
+    }
+
+    /// The policy read from a real post, through the card's own
+    /// attachment mapping: MIME decides the kind, a processing
+    /// status is not ready, and a free-text link is the rich card
+    /// PostBody would draw.
+    func testWarpTreatmentFromARealPost() {
+        func post(text: String? = "Hello", media: [SocialPostMedia] = []) -> SocialPost {
+            SocialPost(id: "p", author: nil, createdAt: Date(), editedAt: nil, feed: nil,
+                       text: text, kind: .text, visibility: .public, audience: nil,
+                       media: media, link: nil, module: nil, glowColour: nil,
+                       engagement: PostEngagement(liked: false, saved: false, reposted: false,
+                                                  viewerReaction: nil, likeCount: 0, replyCount: 0,
+                                                  repostCount: 0, quoteCount: 0, reactionCount: 0))
+        }
+        func medium(_ mime: String, status: String? = nil) -> SocialPostMedia {
+            SocialPostMedia(id: mime, url: URL(string: "https://example.invalid/file"),
+                            altText: nil, kind: "", aspectRatio: nil,
+                            mimeType: mime, status: status)
+        }
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(for: post()), .liquidMetal)
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(for: post(media: [medium("image/jpeg")])),
+                       .liquidMetal)
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(
+            for: post(media: [medium("image/jpeg", status: "processing")])), .slideOnly)
+        for mime in ["video/mp4", "application/pdf", "audio/wav", "text/plain"] {
+            XCTAssertEqual(PostSwipeWarpPolicy.treatment(for: post(media: [medium(mime)])),
+                           .slideOnly, mime)
+        }
+        XCTAssertEqual(PostSwipeWarpPolicy.treatment(
+            for: post(text: "Read https://example.com/story")), .slideOnly)
+    }
+
     func testClosedPanelShieldNeverOutlivesThePanel() {
         XCTAssertTrue(PostGestureArbitration.panelShouldHide(isOpen: false, isSummonTracking: false))
         XCTAssertFalse(PostGestureArbitration.panelShouldHide(isOpen: true, isSummonTracking: false))

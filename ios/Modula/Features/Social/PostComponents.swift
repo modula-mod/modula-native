@@ -1079,6 +1079,7 @@ struct SharedFeedPostCard: View {
         )
         .modifier(PostSwipeActions(
             enabled: resolved.media.count <= 1,
+            warpTreatment: PostSwipeWarpPolicy.treatment(for: resolved),
             saved: resolved.saved,
             accent: app.appearance.liveAccent,
             onSave: {

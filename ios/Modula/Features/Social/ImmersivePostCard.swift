@@ -1656,16 +1656,30 @@ struct ImmersivePostCard: View {
         return parts.joined(separator: ", ")
     }
 
-    @ViewBuilder
+    /// The handle is the one thing here that may give way. As a single
+    /// tail-truncated text, a long handle ate the time first -- the
+    /// part a reader scans for -- and crowded the menu. Now the
+    /// handle truncates in its own slot and the time keeps its whole
+    /// width, at every Dynamic Type size; the author stop still
+    /// speaks the full handle and date.
     private var feedHandleAndTime: some View {
         let time = ActivityRelativeTime.string(from: post.createdAt)
-        Text(post.author.map { "@\($0.handle) · \(time)" } ?? time)
-            .font(.system(.caption, design: font))
-            .foregroundStyle(.secondary)
-            .lineLimit(postTypeSize.isAccessibilitySize ? 2 : 1)
-            .truncationMode(.tail)
-            .help(ModulaPostDateText.complete(post.createdAt))
-            .accessibilityHidden(true)
+        return HStack(spacing: 4) {
+            if let author = post.author {
+                Text("@\(author.handle)")
+                    .lineLimit(postTypeSize.isAccessibilitySize ? 2 : 1)
+                    .truncationMode(.tail)
+                Text("· \(time)")
+                    .fixedSize()
+            } else {
+                Text(time)
+                    .fixedSize()
+            }
+        }
+        .font(.system(.caption, design: font))
+        .foregroundStyle(.secondary)
+        .help(ModulaPostDateText.complete(post.createdAt))
+        .accessibilityHidden(true)
     }
 
     /// Plain ellipsis, full-size target. The old glass disc was chrome the
@@ -1678,6 +1692,9 @@ struct ImmersivePostCard: View {
                 .frame(width: PostGestureThresholds.minimumHitTarget, height: PostGestureThresholds.minimumHitTarget)
                 .contentShape(Rectangle())
         }
+        // The full 44 pt target is never the byline's to compress: a
+        // long name and handle truncate before this slot narrows.
+        .fixedSize()
         .accessibilityIdentifier("post.more.\(post.id)")
     }
 

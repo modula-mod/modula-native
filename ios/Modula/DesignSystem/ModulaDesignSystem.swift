@@ -22,8 +22,17 @@ enum ModulaLayout {
     static let hairlineOpacity = GeneratedDesignContract.Elevation.hairlineOpacity
     /// Near-edge gutter for full-width Home/Profile posts (Edge Picker still carves the trailing edge).
     static let postBleedGutter = 4.0
-    /// Home top-chrome wordmark. Fits an inline nav bar without hitting hamburger / + / chat.
-    static let homeWordmarkHeight = 28.0
+    /// The shell wordmark -- Home's top bar and the sidebar header, the
+    /// two places the brand names the shell itself. One token, the
+    /// sidebar's size (Andrei, 2026-12-15: Home the same size as the
+    /// sidebar; Home was a fixed 28, the sidebar 26 scaled), scaled
+    /// with Dynamic Type in `ModulaShellWordmark` and capped so an
+    /// accessibility size cannot crowd the header controls out. Other
+    /// wordmarks are other roles and keep their own sizes: the page
+    /// title's mark above a large title, the folded story tray beside
+    /// its avatars, auth, splash, lock, cards and inline marks.
+    static let shellWordmarkHeight = 26.0
+    static let shellWordmarkMaximumHeight = 34.0
     /// Extra bottom scroll margin so the floating tab accessory never covers the last rows.
     static let accessoryClearance = 56.0
     static let railRestingWidth = 46.0

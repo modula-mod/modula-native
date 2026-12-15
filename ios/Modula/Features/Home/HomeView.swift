@@ -444,14 +444,10 @@ struct HomeView: View {
             }
         } else {
             ToolbarItem(placement: .principal) {
-                Group {
-                    switch app.appearance.brandWordmark {
-                    case .modula:
-                        ModulaWordmark(height: ModulaLayout.homeWordmarkHeight)
-                    case .moliboos:
-                        MoliboosWordmark(height: ModulaLayout.homeWordmarkHeight)
-                    }
-                }
+                // The one shell wordmark: Home and the sidebar draw the
+                // traced asset at exactly the same size (Andrei,
+                // 2026-12-15), Dynamic Type included.
+                ModulaShellWordmark(brand: app.appearance.brandWordmark)
                 .accessibilityAddTraits(.isHeader)
             }
         }
@@ -1144,6 +1140,7 @@ struct HomeView: View {
                     // Swipe left = share, right = save. Nested PDF/media carousels keep paging.
                     .modifier(PostSwipeActions(
                         enabled: resolved.media.count <= 1,
+                        warpTreatment: PostSwipeWarpPolicy.treatment(for: resolved),
                         saved: resolved.saved,
                         accent: app.appearance.liveAccent,
                         onSave: {
@@ -1715,6 +1712,9 @@ extension HomeView {
 ///   time, not per-frame body re-runs.
 struct PostSwipeActions: ViewModifier {
     var enabled: Bool
+    /// What this card may do while it slides. The default is the safe
+    /// one: a caller that has not audited its card never rasterises it.
+    var warpTreatment: PostSwipeWarpPolicy.Treatment = .slideOnly
     var saved: Bool
     var accent: Color
     var onSave: () -> Void
@@ -1736,6 +1736,14 @@ struct PostSwipeActions: ViewModifier {
     /// True once this pan has posted the swipe-takeover close signal; reset on
     /// every terminal path so the next pan can post again.
     @State private var takeoverNotified = false
+    /// Rest, finger, or spring home. The liquid-metal shader is mounted
+    /// only in the last two, and only on a card the policy cleared:
+    /// at rest there is no `visualEffect` in the tree at all, so the
+    /// native Menu is never asked to draw into a filtered layer.
+    @State private var warpPhase: PostSwipeWarpPolicy.Phase = .rest
+    /// Which settle is current, so a spring a new finger interrupted
+    /// cannot unmount the new finger's warp when its completion lands.
+    @State private var settleGeneration = 0
     private var threshold: CGFloat { PostGestureThresholds.swipeCommitDistance }
     /// The recognizer stays live while a reaction picker is up: disabling
     /// it then meant the takeover close below could never fire, so a
@@ -1765,18 +1773,48 @@ struct PostSwipeActions: ViewModifier {
         let warpAllowed = ModulaEffectsBudget.resolve(
             intensity: .stored(intensityRaw), reduceMotion: reduced,
             lowPower: ModulaPowerMonitor.shared.lowPower).animated
+        let warpMounted = PostSwipeWarpPolicy.isWarpMounted(
+            phase: warpPhase, treatment: warpTreatment,
+            effectsAllowed: warpAllowed, pickerPresented: reactionPickerPresented)
+        let swipeProgress = PostSwipeLiquidMetalMetrics.progress(
+            offset: renderedOffset, threshold: threshold)
         Group {
             if enabled && allowed {
-                content
-                    // The card only, before it slides: the Save /
-                    // Share cues live in the background below and
-                    // stay crisp while the post bends.
-                    .modifier(PostSwipeLiquidMetal(
-                        progress: PostSwipeLiquidMetalMetrics.progress(
-                            offset: renderedOffset, threshold: threshold),
-                        touchYFromCenter: touchYFromCenter,
-                        saveTint: .orange, shareTint: accent,
-                        isAllowed: warpAllowed))
+                // Structurally absent at rest, on purpose. #805 kept
+                // the `visualEffect` mounted with the shader disabled
+                // (`isEnabled: abs(progress) > 0.001`) and Andrei's
+                // phone still drew Apple's yellow cannot-draw
+                // placeholder where the UIKit-backed Menu lives, on
+                // every swipe-enabled post (2026-12-15 screenshots:
+                // text, audio, document and PDF at rest; the two-media
+                // post swipe never touches kept its normal ellipsis).
+                // A disabled layer effect is therefore not a resting
+                // state this card may use. The branch is inside this
+                // modifier, over its content placeholder, and it flips
+                // once when a horizontal finger wins and once when the
+                // spring lands -- never per frame. Cards whose state
+                // a remount could hurt (video, PDF, audio, polls, link
+                // cards) are exactly the ones the policy keeps out of
+                // the warp branch altogether.
+                Group {
+                    if warpMounted {
+                        content
+                            // Inside the filtered layer the Menu becomes
+                            // its own label, drawn by SwiftUI: same
+                            // ellipsis, same 44 pt frame, nothing
+                            // UIKit-backed left to placeholder.
+                            .environment(\.modulaPostSwipeRasterising, true)
+                            // The card only, before it slides: the Save /
+                            // Share cues live in the background below and
+                            // stay crisp while the post bends.
+                            .modifier(PostSwipeLiquidMetal(
+                                progress: swipeProgress,
+                                touchYFromCenter: touchYFromCenter,
+                                saveTint: .orange, shareTint: accent))
+                    } else {
+                        content
+                    }
+                }
                     .background {
                         PostSwipeAnchor(box: anchorBox)
                             .frame(width: 0, height: 0)
@@ -1786,6 +1824,17 @@ struct PostSwipeActions: ViewModifier {
                     .overlay {
                         if reduceMotion, !reactionPickerPresented, abs(offset) > 8 {
                             (offset > 0 ? Color.orange : accent).opacity(0.16 * min(abs(offset) / threshold, 1))
+                                .allowsHitTesting(false)
+                        } else if !warpMounted, warpPhase != .rest, warpAllowed,
+                                  !reactionPickerPresented {
+                            // A card that may not be rasterised still
+                            // answers the finger: it slides whole, with
+                            // the action's colour gathering on its
+                            // leading edge. An overlay, never a filter,
+                            // so a playing video or a PDF page is drawn
+                            // by its own view throughout.
+                            PostSwipeEdgeSheen(progress: swipeProgress,
+                                               saveTint: .orange, shareTint: accent)
                                 .allowsHitTesting(false)
                         }
                     }
@@ -1817,10 +1866,28 @@ struct PostSwipeActions: ViewModifier {
             if presented {
                 armed = false
                 offset = 0
+                restWarp()
             } else {
                 takeoverNotified = false
             }
         }
+        .onChange(of: enabled && allowed) { _, armedNow in
+            // Swipe switched off, or the card gained a second medium,
+            // mid-finger or mid-spring: the plain card is the whole
+            // story, with no warp state left to resume later.
+            if !armedNow {
+                armed = false
+                offset = 0
+                restWarp()
+            }
+        }
+    }
+
+    /// Back to rest at once, invalidating any settle completion still
+    /// on its way.
+    private func restWarp() {
+        settleGeneration += 1
+        warpPhase = .rest
     }
 
     private func cue(_ symbol: String, _ title: String, _ tint: Color, _ reveal: CGFloat) -> some View {
@@ -1850,6 +1917,14 @@ struct PostSwipeActions: ViewModifier {
             }
             return
         }
+        // Only a finger the recognizer already decided was horizontal
+        // reaches here, so this is the first moment a warp may mount.
+        // A finger that catches the card mid-spring takes the phase
+        // back and invalidates that spring's completion.
+        if warpPhase != .dragging {
+            settleGeneration += 1
+            warpPhase = .dragging
+        }
         if touchY != touchYFromCenter { touchYFromCenter = touchY }
         let dx = translation.x
         offset = abs(dx) > threshold ? (dx > 0 ? 1 : -1) * (threshold + (abs(dx) - threshold) * 0.3) : dx
@@ -1869,6 +1944,7 @@ struct PostSwipeActions: ViewModifier {
             postSwipeTakeover()
             armed = false
             offset = 0
+            restWarp()
             takeoverNotified = false
             return
         }
@@ -1888,7 +1964,27 @@ struct PostSwipeActions: ViewModifier {
         // interpolating spring so it can carry that velocity; the units
         // conversion is the panel maths' (whole remaining distances per
         // second, clamped), not a second copy of it.
-        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : Self.settleSpring(offset: offset, velocity: velocity.x)) { offset = 0 }
+        // The warp (or the sheen) stays mounted through the settle:
+        // `offset` is set to zero in this one animated change, so a
+        // phase read from the state would unmount it on the first
+        // settle frame and the metal would snap flat while the card
+        // was still travelling. The Animatable progress unbends with
+        // the card, and the completion -- generation-checked, so a
+        // new finger or a picker in between wins -- is what returns
+        // the card to rest, live Menu and all, once the spring has
+        // logically completed and only its long tail is left. A cancelled pan
+        // arrives here as zero translation and settles the same way.
+        warpPhase = .settling
+        settleGeneration += 1
+        let generation = settleGeneration
+        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : Self.settleSpring(offset: offset, velocity: velocity.x),
+                      completionCriteria: .logicallyComplete) {
+            offset = 0
+        } completion: {
+            if settleGeneration == generation, warpPhase == .settling {
+                warpPhase = .rest
+            }
+        }
     }
 
     /// Response 0.38 / damping 0.72 as stiffness and damping, with the
@@ -1956,6 +2052,113 @@ private struct PostSwipeAnchor: UIViewRepresentable {
     }
 }
 
+/// Whether a post card may be rasterised by the liquid-metal layer
+/// effect, and when that effect may exist at all.
+///
+/// Apple is explicit that a view backed by UIKit may not render into
+/// a filtered layer and shows a placeholder instead, and Andrei's
+/// phone proved the resting half of it on 2026-12-15: #805 mounted
+/// the `visualEffect` on every swipe-enabled card with the shader
+/// disabled at zero progress, and the native Menu still drew as a
+/// yellow square with a red prohibition sign at rest, while the
+/// two-media post swipe never touches kept its normal ellipsis. So
+/// the effect is absent at rest -- not disabled, absent -- and while
+/// a finger or its spring is live it covers only a card audited to
+/// be SwiftUI all the way down, with the Menu swapped for its own
+/// SwiftUI label (see `modulaPostSwipeRasterising`).
+///
+/// The audit, from the frameless feed card every swipe call site
+/// renders (`ImmersivePostCard`):
+///
+/// - Safe: byline, badges and affiliation, text and its translation
+///   control, a ready single photo (`PostMediaAspectImage`, a
+///   SwiftUI image or its shimmer), a quote and a shown community
+///   note, and the action row. The context menu is an interaction,
+///   not a drawn view, and the tap tracker and swipe anchor are
+///   recognizers and a zero-size background outside the filter.
+/// - Never rasterised: video (`ModulaPlayerLayerView`, an
+///   `AVPlayerLayer` representable, with a Menu and Pickers over
+///   it), PDF (a horizontal scroll of rendered pages with a
+///   `ProgressView` while the file lands), audio and documents
+///   (players and download states, `ProgressView` included),
+///   structured links and modules (the canonical renderer, whose
+///   metadata chips are a horizontal scroll), a free-text web-link
+///   card, articles and polls (live local state a remount could
+///   drop), media still processing (a `ProgressView` stage), and
+///   any set of more than one medium. Those cards slide whole with
+///   an edge sheen instead -- stated plainly, they do not bend.
+enum PostSwipeWarpPolicy {
+    enum Treatment: Equatable, Sendable {
+        /// Text, or one ready photo: the metal may bend it.
+        case liquidMetal
+        /// Everything else: slide and sheen, no filtered layer.
+        case slideOnly
+    }
+
+    enum Phase: Equatable, Sendable {
+        case rest
+        case dragging
+        case settling
+    }
+
+    /// The card's content, as plain facts so the rule is testable
+    /// without a post, a finger or a GPU.
+    struct Content: Equatable, Sendable {
+        var mediaKinds: [AttachmentKind] = []
+        /// The one medium is ready to draw, not still processing.
+        var singleMediaReady = true
+        var hasStructuredLink = false
+        var hasWebLinkCard = false
+        var hasModule = false
+        var hasArticle = false
+        var hasPoll = false
+    }
+
+    static func treatment(_ content: Content) -> Treatment {
+        guard !content.hasStructuredLink, !content.hasWebLinkCard,
+              !content.hasModule, !content.hasArticle, !content.hasPoll
+        else { return .slideOnly }
+        switch content.mediaKinds {
+        case []:
+            return .liquidMetal
+        case [.image]:
+            return content.singleMediaReady ? .liquidMetal : .slideOnly
+        default:
+            return .slideOnly
+        }
+    }
+
+    /// The same rule from a real post, through the one attachment
+    /// mapping the card itself renders, so a kind can never be read
+    /// two ways. A quote or a shown community note changes nothing:
+    /// both are SwiftUI text and images.
+    static func treatment(for post: SocialPost) -> Treatment {
+        let attachments = post.media.map(ModulaPostMapper.attachment)
+        return treatment(Content(
+            mediaKinds: attachments.map(\.kind),
+            singleMediaReady: attachments.first?.resolvedRemoteState == .ready,
+            hasStructuredLink: post.link != nil,
+            // The rich card PostBody draws for a free-text link, under
+            // exactly the conditions it draws it.
+            hasWebLinkCard: post.link == nil && post.media.isEmpty
+                && post.text.flatMap { ModulaLinkDetector.firstWebURL(in: $0) } != nil,
+            hasModule: post.module != nil,
+            hasArticle: post.article != nil,
+            hasPoll: post.poll != nil))
+    }
+
+    /// The one mount decision. Rest never mounts, whatever the card;
+    /// a finger and its spring mount only a cleared card, only while
+    /// the effects budget allows animation (Effects Off, Low Power
+    /// and Reduce Motion all resolve to not animated), and never
+    /// under a reaction picker.
+    static func isWarpMounted(phase: Phase, treatment: Treatment,
+                              effectsAllowed: Bool, pickerPresented: Bool) -> Bool {
+        phase != .rest && treatment == .liquidMetal
+            && effectsAllowed && !pickerPresented
+    }
+}
+
 /// Pure caps for the liquid metal, so the warp's limits are
 /// testable without a finger or a GPU.
 enum PostSwipeLiquidMetalMetrics {
@@ -1980,27 +2183,24 @@ enum PostSwipeLiquidMetalMetrics {
 /// with the action's colour in the sheen -- orange for Save, the
 /// accent for Share.
 ///
+/// Mounted only while a horizontal finger or its spring is live,
+/// and only on a card `PostSwipeWarpPolicy` cleared, with the Menu
+/// already swapped for its SwiftUI label. There is no `isEnabled`
+/// resting state here: a mounted-but-disabled layer effect is what
+/// drew Apple's yellow placeholder over the Menu on Andrei's phone,
+/// so at rest this modifier is not in the tree at all.
+///
 /// `Animatable` on purpose, like `LockDissolve`: the spring back
 /// sets `offset` to zero in one animated state change, so a shader
 /// argument read straight from that state would snap to flat while
-/// the card was still travelling, and an `isEnabled` read from it
-/// would switch the effect off on the first frame of the settle.
-/// Interpolating the progress here means the metal unbends with
-/// the card and the effect disables itself exactly when the card
-/// arrives. At rest it is disabled outright, so a feed nobody is
-/// swiping captures no card and runs no shader.
-///
-/// The whole card goes through it, media included: there is no
-/// earlier shader over a playing video in Modula to point at, the
-/// effect lives only for the length of one finger and its settle,
-/// and whether a video post bends or blanks is a phone check, not
-/// something a compile can claim.
+/// the card was still travelling. Interpolating the progress here
+/// means the metal unbends with the card; the shader itself is
+/// identity at zero, and the settle completion unmounts it.
 private struct PostSwipeLiquidMetal: ViewModifier, @MainActor Animatable {
     var progress: CGFloat
     var touchYFromCenter: CGFloat
     var saveTint: Color
     var shareTint: Color
-    var isAllowed: Bool
     var animatableData: CGFloat { get { progress } set { progress = newValue } }
 
     func body(content: Content) -> some View {
@@ -2008,7 +2208,6 @@ private struct PostSwipeLiquidMetal: ViewModifier, @MainActor Animatable {
         let touchY = touchYFromCenter
         let saveTint = saveTint
         let shareTint = shareTint
-        let isAllowed = isAllowed
         content.visualEffect { view, proxy in
             view.layerEffect(
                 ShaderLibrary.modulaPostLiquidMetal(
@@ -2017,9 +2216,36 @@ private struct PostSwipeLiquidMetal: ViewModifier, @MainActor Animatable {
                     .float(Float(touchY)),
                     .color(saveTint),
                     .color(shareTint)),
-                maxSampleOffset: PostSwipeLiquidMetalMetrics.maxSampleOffset,
-                isEnabled: isAllowed && abs(progress) > 0.001)
+                maxSampleOffset: PostSwipeLiquidMetalMetrics.maxSampleOffset)
         }
+    }
+}
+
+/// The honest fallback for a card that may not be rasterised: no
+/// bend, no filter, just the action's colour gathering on the edge
+/// the card is being pulled towards, over a card that slides whole
+/// and keeps drawing its own video, PDF pages or player. Animatable
+/// for the same reason the metal is: the spring sets `offset` to
+/// zero at once, and the sheen must fade with the travel, not with
+/// the state change.
+private struct PostSwipeEdgeSheen: View, @MainActor Animatable {
+    var progress: CGFloat
+    var saveTint: Color
+    var shareTint: Color
+    var animatableData: CGFloat { get { progress } set { progress = newValue } }
+
+    var body: some View {
+        let amount = min(abs(progress), 1)
+        let tint = progress > 0 ? saveTint : shareTint
+        LinearGradient(
+            stops: [
+                .init(color: .clear, location: 0.55),
+                .init(color: tint.opacity(0.20 * amount), location: 1)
+            ],
+            startPoint: progress > 0 ? .leading : .trailing,
+            endPoint: progress > 0 ? .trailing : .leading)
+        .opacity(progress == 0 ? 0 : 1)
+        .accessibilityHidden(true)
     }
 }
 

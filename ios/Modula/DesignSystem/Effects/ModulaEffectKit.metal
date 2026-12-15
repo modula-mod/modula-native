@@ -205,7 +205,7 @@ static inline float lockFbm(float2 p) {
 /// points. Displacement is bounded by construction -- at most about 14 pt
 /// sideways and 10 pt vertically, inside the caller's maxSampleOffset -- so
 /// text bends like metal and never turns to soup. Zero progress is identity,
-/// and the caller disables the effect outright at rest.
+/// and the caller mounts the effect only for a finger and its spring.
 [[ stitchable ]] half4 modulaPostLiquidMetal(
     float2 position,
     SwiftUI::Layer layer,

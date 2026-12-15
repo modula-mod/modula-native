@@ -11,6 +11,18 @@ struct PostReactionPickerPresentedKey: PreferenceKey {
     }
 }
 
+extension EnvironmentValues {
+    /// True only inside a post card the swipe's liquid-metal layer
+    /// effect is rasterising right now. A UIKit-backed control in a
+    /// filtered layer draws as Apple's yellow cannot-draw placeholder
+    /// (the native Menu did, on Andrei's phone, 2026-12-15), so the
+    /// post menu reads this and draws its own SwiftUI label for the
+    /// length of the finger and its spring. False everywhere else,
+    /// resting cards included: the effect is absent at rest, so the
+    /// live Menu is the only thing a resting card ever shows.
+    @Entry var modulaPostSwipeRasterising: Bool = false
+}
+
 extension View {
     /// Marks this subtree as presenting a reaction/emoji picker (or its long-press menu).
     func postReactionPickerPresented(_ presented: Bool) -> some View {
