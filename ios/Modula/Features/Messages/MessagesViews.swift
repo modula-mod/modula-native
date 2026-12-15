@@ -2714,6 +2714,10 @@ struct ConversationView: View {
     /// Roadmap #21: a one-time, dismissible card that names the hidden chat gestures and their
     /// visible alternative (touch and hold / VoiceOver actions), with a link to Gesture settings.
     private func withThreadScroll<V: View>(_ content: V, items: [Message], proxy: ScrollViewProxy, threadGeneration: Int) -> some View {
+        withThreadGeometry(withThreadFloatingDay(withThreadScrollBasics(content, items: items, proxy: proxy, threadGeneration: threadGeneration), items: items, proxy: proxy, threadGeneration: threadGeneration), items: items, proxy: proxy, threadGeneration: threadGeneration)
+    }
+
+    private func withThreadScrollBasics<V: View>(_ content: V, items: [Message], proxy: ScrollViewProxy, threadGeneration: Int) -> some View {
         content
                 // Only pin to the newest message while the reader is already there.
                 // Leaving this on while scrolling history yanks the thread when content size changes.
@@ -2726,6 +2730,10 @@ struct ConversationView: View {
                 .modulaSoftScrollEdge()
                 // Hold-to-react: the thread must not scroll under the focused bubble / reaction bar.
                 .scrollDisabled(focusRequest != nil)
+    }
+
+    private func withThreadFloatingDay<V: View>(_ content: V, items: [Message], proxy: ScrollViewProxy, threadGeneration: Int) -> some View {
+        content
                 // Floating day chip (Liquid Glass) while scrolling history: fires only when
                 // the visible set changes, and only writes state when the day label does.
                 .onScrollTargetVisibilityChange(idType: MessageID.self, threshold: 0.3) { ids in
@@ -2768,6 +2776,10 @@ struct ConversationView: View {
                             .accessibilityHidden(true)
                     }
                 }
+    }
+
+    private func withThreadGeometry<V: View>(_ content: V, items: [Message], proxy: ScrollViewProxy, threadGeneration: Int) -> some View {
+        content
                 .onScrollGeometryChange(for: Bool.self) { geo in
                     geo.contentOffset.y + geo.containerSize.height >= geo.contentSize.height + geo.contentInsets.bottom - 80
                 } action: { _, atBottom in
