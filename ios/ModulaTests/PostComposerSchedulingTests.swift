@@ -612,15 +612,15 @@ final class PostComposerSchedulingTests: XCTestCase {
         )
         XCTAssertEqual(
             ScheduledPost.plainFailureReason(forCode: "attempts-exhausted"),
-            "Modula couldn’t publish this after several tries."
+            "modula couldn’t publish this after several tries."
         )
         XCTAssertEqual(
             ScheduledPost.plainFailureReason(forCode: "author-unavailable"),
             "The account that scheduled this wasn’t available when it was due."
         )
         // Unknown and missing codes claim no cause they do not know.
-        XCTAssertEqual(ScheduledPost.plainFailureReason(forCode: "something-new"), "Modula couldn’t publish this post.")
-        XCTAssertEqual(ScheduledPost.plainFailureReason(forCode: nil), "Modula couldn’t publish this post.")
+        XCTAssertEqual(ScheduledPost.plainFailureReason(forCode: "something-new"), "modula couldn’t publish this post.")
+        XCTAssertEqual(ScheduledPost.plainFailureReason(forCode: nil), "modula couldn’t publish this post.")
         for code in ["attachment-unavailable", "attempts-exhausted", "author-unavailable", "something-new"] {
             XCTAssertFalse(ScheduledPost.plainFailureReason(forCode: code).contains(code))
         }
