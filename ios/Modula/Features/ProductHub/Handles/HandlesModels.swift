@@ -159,7 +159,7 @@ struct HandleResult: Equatable, Sendable, Identifiable {
         case .reserved:
             return reasonCode == "recently_released"
                 ? "Recently released — held for a while."
-                : "Held by Modula."
+                : "Held by modula."
         case .blocked:
             // Never which rule or list entry matched.
             return "This handle isn’t allowed."
@@ -279,11 +279,11 @@ enum HandlesFailure: Equatable, Sendable {
         switch self {
         case .notDeployed: "Handles isn’t live on this server yet."
         case .rateLimited: "Too many checks for now. Try again in a bit — nothing was checked."
-        case .signedOut: "Sign in to Modula to check handles."
-        case .offline: "You’re offline, so Modula couldn’t check. No status is shown from memory."
+        case .signedOut: "Sign in to modula to check handles."
+        case .offline: "You’re offline, so modula couldn’t check. No status is shown from memory."
         case .watchlistFull: "Your watchlist is full. Remove a handle to watch another."
         case .cooldown: "You can’t change your handle again yet. Your current handle is unchanged."
-        case .failed: "Modula couldn’t answer that just now. Try again."
+        case .failed: "modula couldn’t answer that just now. Try again."
         }
     }
 
@@ -292,9 +292,9 @@ enum HandlesFailure: Equatable, Sendable {
     var watchlistMessage: String {
         switch self {
         case .rateLimited: "Too many requests for now. Try again in a bit."
-        case .signedOut: "Sign in to Modula to see your watchlist."
-        case .offline: "You’re offline, so Modula couldn’t load your watchlist. No status is shown from memory."
-        case .failed: "Modula couldn’t load your watchlist just now. Try again."
+        case .signedOut: "Sign in to modula to see your watchlist."
+        case .offline: "You’re offline, so modula couldn’t load your watchlist. No status is shown from memory."
+        case .failed: "modula couldn’t load your watchlist just now. Try again."
         case .notDeployed, .watchlistFull, .cooldown: message
         }
     }
