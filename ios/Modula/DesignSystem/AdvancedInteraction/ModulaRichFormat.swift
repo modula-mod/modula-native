@@ -1014,6 +1014,9 @@ struct ModulaRichTextEditor: UIViewRepresentable {
     /// Eligible editors only. Secure, password, payment, email and
     /// handle fields are never this editor, and a host can still refuse.
     var keyboardEligible = false
+    /// The surface's own colour for the keyboard material (a chat theme
+    /// accent); nil leaves the keyboard on the app accent.
+    var keyboardTint: Color? = nil
     /// Find 560: fail closed. A surface opts in by name; chat, In-Mail
     /// and other sensitive composers never do until Writing Tools data
     /// handling is verified on a real device.
@@ -1054,6 +1057,7 @@ struct ModulaRichTextEditor: UIViewRepresentable {
                 identity: keyboardIdentity,
                 returnSends: returnSends,
                 autoCapitalise: autocapitalize,
+                tint: keyboardTint,
                 onReturn: onReturn))
         tv.returnSends = returnSends
         tv.writingToolsBehavior = writingTools.uiKit
