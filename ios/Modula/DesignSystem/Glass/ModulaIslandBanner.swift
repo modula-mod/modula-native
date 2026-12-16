@@ -678,8 +678,18 @@ enum ModulaToastPolicy {
         }
         queue.append(toast)
         if assistiveTechRunning {
-            while queue.filter({ !$0.hasReachableAction }).count > 3,
-                  let oldest = queue.firstIndex(where: { !$0.hasReachableAction }) {
+            // The bound is on plain confirmations alone (review
+            // 6382509642). A held error has no button and a
+            // notification's tap is not a reachable action, so counting
+            // "no action" here evicted a persistent error waiting behind
+            // a held Undo -- without dismissal, without clearing its
+            // store. Held items, notifications and recoveries are never
+            // in the pool.
+            let plain = { (item: ModulaToast) in
+                item.lane == .confirmation && !item.hasReachableAction && !item.held
+            }
+            while queue.filter(plain).count > 3,
+                  let oldest = queue.firstIndex(where: plain) {
                 queue.remove(at: oldest)
             }
         } else if queue.allSatisfy({ $0.lane == .confirmation }) {
@@ -812,6 +822,18 @@ final class ModulaToastCenter {
     /// push carrying the same message show it once, not as a burst of two.
     @ObservationIgnored private var seenNotificationEvents: [String] = []
     private var timer: Task<Void, Never>?
+    /// The item `advance()` removed from the queue and is sleeping
+    /// before presenting, and that sleeping task. Tracked so a held
+    /// error cleared in the gap (its screen left) is cancelled rather
+    /// than presented afterwards (review 6382509642).
+    @ObservationIgnored private var pendingAdvance: ModulaToast?
+    @ObservationIgnored private var advanceTask: Task<Void, Never>?
+    /// Which banner instances currently own each held-error key. Two
+    /// screens can share one key and store (Channels list/detail,
+    /// InMail inbox/thread); the item leaves only when the last owner
+    /// goes, so a disappearing instance can never clear the item
+    /// another just presented, whatever SwiftUI's order.
+    @ObservationIgnored private var heldErrorOwners: [String: Set<UUID>] = [:]
     private(set) var paused = false
     /// Bumped on every account change. Purging current/queue is not quite
     /// enough on its own: a dismiss already sleeping between toasts, or a
@@ -845,6 +867,10 @@ final class ModulaToastCenter {
         generation &+= 1
         timer?.cancel()
         timer = nil
+        advanceTask?.cancel()
+        advanceTask = nil
+        pendingAdvance = nil
+        heldErrorOwners = [:]
         current = nil
         queue = []
         sessions = []
@@ -902,13 +928,17 @@ final class ModulaToastCenter {
     /// A real notification: an incoming message, a foreground push.
     /// Callers compose and vet the copy (preview setting, quiet hours,
     /// lock); the centre only lanes, coalesces and times it.
+    /// Returns whether an item was actually admitted, so a foreground
+    /// push dropped for banners-off or an already-seen event does not
+    /// still play its sound over nothing.
+    @discardableResult
     func notify(title: String, body: String?, symbol: String = "bell.fill",
                 avatarURL: URL? = nil, avatarInitials: String? = nil,
                 dedupeKey: String, eventID: String? = nil,
-                onTap: (@MainActor () -> Void)? = nil) {
-        guard Self.inAppBannersEnabled else { return }
+                onTap: (@MainActor () -> Void)? = nil) -> Bool {
+        guard Self.inAppBannersEnabled else { return false }
         if let eventID {
-            guard !seenNotificationEvents.contains(eventID) else { return }
+            guard !seenNotificationEvents.contains(eventID) else { return false }
             seenNotificationEvents.append(eventID)
             if seenNotificationEvents.count > 64 { seenNotificationEvents.removeFirst(seenNotificationEvents.count - 64) }
         }
@@ -918,6 +948,7 @@ final class ModulaToastCenter {
                           title: title, body: body, avatarURL: avatarURL,
                           avatarInitials: avatarInitials, dedupeKey: dedupeKey,
                           onTap: onTap, lane: .notification, generation: generation))
+        return true
     }
 
     /// A store failure that stays until the person puts it away. The same
@@ -927,8 +958,20 @@ final class ModulaToastCenter {
                        accessibilityID: String? = nil,
                        actionTitle: String? = nil,
                        action: (@MainActor () -> Void)? = nil,
+                       owner: UUID? = nil,
                        onDismiss: (@MainActor () -> Void)? = nil) {
         ModulaToastWindow.installIfNeeded()
+        if let owner { heldErrorOwners[key, default: []].insert(owner) }
+        if var pending = pendingAdvance, pending.dedupeKey == key, pending.lane == .heldError {
+            // Already captured by a sleeping advance: update that item
+            // in place rather than presenting a second copy beside it.
+            pending.message = message
+            pending.onDismiss = onDismiss
+            pending.action = action
+            pending.actionTitle = actionTitle
+            pendingAdvance = pending
+            return
+        }
         if var shown = current, shown.dedupeKey == key, shown.lane == .heldError {
             shown.message = message
             shown.onDismiss = onDismiss
@@ -946,8 +989,25 @@ final class ModulaToastCenter {
 
     /// The owning screen left, or its error resolved: drop the held item
     /// without running its dismissal (the store is not the person's tap).
-    func clearHeldError(key: String) {
+    /// With an owner token the item drops only when the last owner of
+    /// the key goes; a stale token (a previous account's banner) removes
+    /// nothing another owner still holds. An item already captured by a
+    /// sleeping advance is cancelled in the gap, never presented after
+    /// its screen left, and the queue moves on without it.
+    func clearHeldError(key: String, owner: UUID? = nil) {
+        if let owner {
+            heldErrorOwners[key]?.remove(owner)
+            if let remaining = heldErrorOwners[key], !remaining.isEmpty { return }
+        }
+        heldErrorOwners[key] = nil
         queue.removeAll { $0.dedupeKey == key && $0.lane == .heldError }
+        if let pending = pendingAdvance, pending.dedupeKey == key, pending.lane == .heldError {
+            advanceTask?.cancel()
+            advanceTask = nil
+            pendingAdvance = nil
+            if current == nil { advance() }
+            return
+        }
         guard let shown = current, shown.dedupeKey == key, shown.lane == .heldError else { return }
         timer?.cancel()
         current = nil
@@ -968,8 +1028,12 @@ final class ModulaToastCenter {
     }
 
     func updateSession(id: String, title: String? = nil, fraction: Double?? = nil) {
-        sessions = ModulaToastPolicy.updateSession(id: id, title: title,
-                                                   fraction: fraction, in: sessions)
+        // Progress callbacks fire often, including with no session up
+        // or no change; assigning the array anyway invalidates the
+        // toast window for nothing.
+        let updated = ModulaToastPolicy.updateSession(id: id, title: title,
+                                                      fraction: fraction, in: sessions)
+        if updated != sessions { sessions = updated }
     }
 
     func endSession(id: String, token: UUID) {
@@ -1098,14 +1162,22 @@ final class ModulaToastCenter {
         queue = ModulaToastPolicy.pruneStale(queue, now: Date())
         guard !queue.isEmpty else { return }
         let next = queue.removeFirst()
+        pendingAdvance = next
         let armed = generation
-        Task { @MainActor [weak self] in
+        advanceTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(260))
             // An account change during the gap drops `next` outright — it
-            // is not re-queued behind the next account's toasts.
-            guard let self, self.generation == armed, next.generation == armed else { return }
-            guard self.current == nil else { self.queue.insert(next, at: 0); return }
-            self.present(next)
+            // is not re-queued behind the next account's toasts. So does
+            // a held-error clear in the gap: the pending item must still
+            // be this one, and the value presented is the tracked one,
+            // so an in-place update during the sleep is what shows.
+            guard !Task.isCancelled, let self, self.generation == armed,
+                  let pending = self.pendingAdvance, pending.id == next.id,
+                  pending.generation == armed else { return }
+            self.pendingAdvance = nil
+            self.advanceTask = nil
+            guard self.current == nil else { self.queue.insert(pending, at: 0); return }
+            self.present(pending)
         }
     }
 

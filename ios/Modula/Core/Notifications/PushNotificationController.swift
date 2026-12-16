@@ -595,13 +595,15 @@ final class PushNotificationController {
         // destination for a local reminder that named none.
         let route = payload.route
             ?? (payload.category != nil || payload.notificationId != nil ? .activity(.all) : nil)
-        ModulaToastCenter.shared.notify(
+        // The centre's actual admission, not a hope: banners off or an
+        // already-seen event drops the item, and the delegate must not
+        // play the sound over nothing.
+        return ModulaToastCenter.shared.notify(
             title: note.title, body: note.body, symbol: note.symbol,
             dedupeKey: note.dedupeKey, eventID: note.eventID,
             onTap: route.map { destination -> @MainActor () -> Void in
                 { [weak environment] in environment?.openRouted(destination) }
             })
-        return true
     }
 
     private func open(_ payload: PushPayload) {

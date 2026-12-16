@@ -21,6 +21,7 @@ final class CreationStudioStore {
     var preparingMedia = false
     var uploadFraction: Double? {
         didSet {
+            guard oldValue != uploadFraction else { return }
             // The real aggregate, in the island (2026-12-16); a no-op
             // when no publish session is up.
             ModulaToastCenter.shared.updateSession(id: "composer.publish", fraction: .some(uploadFraction))

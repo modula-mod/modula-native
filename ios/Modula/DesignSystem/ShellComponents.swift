@@ -280,6 +280,10 @@ struct ModulaErrorBanner: View {
     let message: String
     var identifier: String
     var onDismiss: () -> Void
+    /// This instance's ownership token: screens sharing one identifier
+    /// and store (Channels list/detail, InMail inbox/thread) each own
+    /// the held item separately, and it leaves only with the last one.
+    @State private var owner = UUID()
 
     var body: some View {
         Color.clear
@@ -287,14 +291,14 @@ struct ModulaErrorBanner: View {
             .accessibilityHidden(true)
             .onAppear { present() }
             .onChange(of: message) { _, _ in present() }
-            .onDisappear { ModulaToastCenter.shared.clearHeldError(key: "error.\(identifier)") }
+            .onDisappear { ModulaToastCenter.shared.clearHeldError(key: "error.\(identifier)", owner: owner) }
     }
 
     private func present() {
         let dismiss = onDismiss
         ModulaToastCenter.shared.showHeldError(
             key: "error.\(identifier)", message: message,
-            accessibilityID: identifier, onDismiss: { dismiss() })
+            accessibilityID: identifier, owner: owner, onDismiss: { dismiss() })
     }
 }
 

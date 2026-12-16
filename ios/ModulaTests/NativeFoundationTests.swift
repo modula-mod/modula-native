@@ -988,6 +988,110 @@ final class ModulaIslandNotificationTests: XCTestCase {
         XCTAssertTrue(ModulaToastPolicy.shouldPreempt(
             current: undo, incoming: note, assistiveTechRunning: false))
     }
+
+    /// Review 6382509642, the exact queue: an assistive-held Undo is
+    /// current (so nothing preempts it), a held store error and two
+    /// notifications wait behind it, then a plain confirmation arrives.
+    /// The assistive cap used to count every item without a reachable
+    /// action and evict the held error; it must bound plain
+    /// confirmations alone, and the error's store clearing must survive
+    /// with it.
+    func testAssistiveCapNeverEvictsHeldErrorOrNotifications() {
+        var cleared = 0
+        let undo = ModulaToast(message: "Hidden", symbol: "eye.slash", tone: .info,
+                               actionTitle: "Undo", action: {})
+        let held = ModulaToast(message: "Could not follow",
+                               symbol: "exclamationmark.triangle", tone: .error,
+                               dedupeKey: "error.home",
+                               onDismiss: { cleared += 1 },
+                               lane: .heldError, held: true)
+        XCTAssertFalse(ModulaToastPolicy.shouldPreempt(
+            current: undo, incoming: held, assistiveTechRunning: true),
+            "the held Undo keeps the island, so the error really queues")
+        var queue: [ModulaToast] = []
+        queue = ModulaToastPolicy.enqueue(held, into: queue, assistiveTechRunning: true)
+        for chat in ["chat.1", "chat.2"] {
+            queue = ModulaToastPolicy.enqueue(
+                ModulaToast(message: "Ada. hi", symbol: "paperplane.fill", tone: .info,
+                            title: "Ada", body: "hi", dedupeKey: chat,
+                            onTap: {}, lane: .notification),
+                into: queue, assistiveTechRunning: true)
+        }
+        queue = ModulaToastPolicy.enqueue(
+            ModulaToast(message: "Saved", symbol: "checkmark.circle", tone: .success),
+            into: queue, assistiveTechRunning: true)
+        XCTAssertEqual(queue.map(\.lane),
+                       [.heldError, .notification, .notification, .confirmation],
+                       "one confirmation evicts nothing")
+        // Even a tail of confirmations bounds only itself.
+        for index in 0..<5 {
+            queue = ModulaToastPolicy.enqueue(
+                ModulaToast(message: "Done \(index)", symbol: "checkmark.circle", tone: .success),
+                into: queue, assistiveTechRunning: true)
+        }
+        XCTAssertEqual(queue.filter { $0.lane == .confirmation }.count, 3)
+        XCTAssertEqual(queue.first?.dedupeKey, "error.home", "the held error is still first")
+        XCTAssertEqual(queue.filter { $0.lane == .notification }.count, 2)
+        queue.first?.onDismiss?()
+        XCTAssertEqual(cleared, 1, "its store clearing was never lost with it")
+    }
+
+    /// Leaving the owning screen inside advance()'s 260 ms gap cancels
+    /// the captured held error instead of presenting it afterwards,
+    /// and the queue moves on to what was behind it.
+    func testClearHeldErrorInAdvanceGapCancelsPendingItem() async throws {
+        let center = ModulaToastCenter()
+        var cleared = 0
+        center.showHeldError(key: "error.home", message: "First")
+        center.showHeldError(key: "error.channels", message: "Leaving") { cleared += 1 }
+        center.notify(title: "Ada", body: "hi", dedupeKey: "chat.1", onTap: {})
+        center.dismiss()
+        // The advance has removed the held error from the queue and is
+        // sleeping; the screen leaves now.
+        center.clearHeldError(key: "error.channels")
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.lane, .notification,
+                       "the cleared error never presented; the notification did")
+        XCTAssertEqual(cleared, 0, "a programmatic clear is not the person's tap")
+    }
+
+    /// Channels list/detail and InMail inbox/thread share one key and
+    /// store: the held item belongs to every live instance and leaves
+    /// only with the last, whatever order SwiftUI appears/disappears in.
+    func testSharedHeldErrorKeySurvivesOneOwnerLeaving() {
+        let center = ModulaToastCenter()
+        let list = UUID()
+        let detail = UUID()
+        var cleared = 0
+        center.showHeldError(key: "error.channels.banner", message: "Nope",
+                             owner: list) { cleared += 1 }
+        center.showHeldError(key: "error.channels.banner", message: "Nope",
+                             owner: detail) { cleared += 1 }
+        center.clearHeldError(key: "error.channels.banner", owner: list)
+        XCTAssertEqual(center.visible?.message, "Nope",
+                       "the disappearing list cannot clear the detail's item")
+        center.clearHeldError(key: "error.channels.banner", owner: UUID())
+        XCTAssertEqual(center.visible?.message, "Nope",
+                       "a stale token removes nothing another owner holds")
+        center.clearHeldError(key: "error.channels.banner", owner: detail)
+        XCTAssertNil(center.visible, "the last owner leaving drops it")
+        XCTAssertEqual(cleared, 0)
+    }
+
+    /// A foreground push the centre drops must report it, so no sound
+    /// plays over nothing.
+    func testNotifyReportsBannersOffAndDuplicateDrops() {
+        let center = ModulaToastCenter()
+        XCTAssertTrue(center.notify(title: "Ada", body: "one", dedupeKey: "chat.1",
+                                    eventID: "m1", onTap: {}))
+        XCTAssertFalse(center.notify(title: "Ada", body: "one", dedupeKey: "chat.1",
+                                     eventID: "m1", onTap: {}),
+                       "already seen: dropped, and says so")
+        UserDefaults.standard.set(false, forKey: ModulaToastCenter.inAppBannersKey)
+        XCTAssertFalse(center.notify(title: "Ada", body: "two", dedupeKey: "chat.2",
+                                     eventID: "m2", onTap: {}),
+                       "banners off: dropped, and says so")
+    }
 }
 
 /// The incoming-message suppression matrix, pure.
@@ -1007,10 +1111,12 @@ final class IncomingMessageNotificationTests: XCTestCase {
                          own: Bool = false, muted: Bool = false, hidden: Bool = false,
                          blocked: Bool = false, pending: Bool = false,
                          mentions: Bool = false, encrypted: Bool = false,
+                         ownKnown: Bool = true,
                          preview: NotificationPreviewSetting = .full)
         -> IncomingMessageNotificationPolicy.Context {
         .init(host: .init(gateReady: gate, isOpenConversation: open, quiet: quiet),
-              isOwn: own, isMuted: muted, isHidden: hidden, isBlockedDirect: blocked,
+              isOwn: own, ownIdentityKnown: ownKnown,
+              isMuted: muted, isHidden: hidden, isBlockedDirect: blocked,
               isPendingRequest: pending, mentionsMe: mentions,
               encrypted: encrypted, preview: preview)
     }
@@ -1054,5 +1160,23 @@ final class IncomingMessageNotificationTests: XCTestCase {
             XCTAssertNil(note?.avatarURL)
             XCTAssertNil(note?.avatarInitials)
         }
+    }
+
+    /// Review 6382509642: an inbox preview has no isOwn, and the
+    /// own-actor set starts (and can stay) empty. Empty is unknown, and
+    /// unknown suppresses the preview outright -- never a full preview,
+    /// and not a generic island either, of a message the person may
+    /// have sent themselves from another device.
+    func testEmptyOwnActorSetSuppressesPreviewPath() {
+        let known = IncomingMessageNotificationPolicy.previewOwnIdentityKnown
+        XCTAssertFalse(known([]))
+        XCTAssertTrue(known(["me"]))
+        XCTAssertNil(compose(context(ownKnown: known([]))))
+        XCTAssertNil(compose(context(ownKnown: known([]), preview: .none)),
+                     "suppressed, not made generic")
+        XCTAssertNotNil(compose(context(ownKnown: known(["me"]))),
+                        "once the set is known the same preview shows")
+        XCTAssertNil(compose(context(), level: "some-future-level"),
+                     "an unknown level fails closed, never as all")
     }
 }

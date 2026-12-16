@@ -5106,17 +5106,27 @@ extension MessagingStore {
         let sender: ConversationParticipant?
         let text: String
         let isOwn: Bool
+        let ownIdentityKnown: Bool
         let mentionsMe: Bool
         if let loaded {
             sender = loaded.sender
             text = loaded.previewText
             isOwn = loaded.isOwn
+            // The loaded message carries the server's own isOwn, so it
+            // never depends on the asynchronous own-actor set.
+            ownIdentityKnown = true
             mentionsMe = loaded.mentions.contains { e2eeOwnActorIDs.contains($0.actorId) }
         } else if let preview = conversation.lastMessage, preview.id == messageID,
                   let person = conversation.participants.first(where: { $0.id == (preview.senderID ?? senderID) }) {
             sender = person
             text = preview.attachmentSummary.map { preview.body.isEmpty ? $0 : "\($0) · \(preview.body)" } ?? preview.body
             isOwn = e2eeOwnActorIDs.contains(person.id)
+            // No reliable synchronous own-actor source exists here (the
+            // set is cache- or enrolment-filled), so an empty set
+            // suppresses the preview path instead of risking a full
+            // preview of the person's own message from another device.
+            ownIdentityKnown = IncomingMessageNotificationPolicy
+                .previewOwnIdentityKnown(ownActorIDs: e2eeOwnActorIDs)
             mentionsMe = false
         } else {
             return
@@ -5129,6 +5139,7 @@ extension MessagingStore {
             isDeleted: loaded?.isDeleted ?? false,
             context: .init(
                 host: islandHostContext(id), isOwn: isOwn,
+                ownIdentityKnown: ownIdentityKnown,
                 isMuted: conversation.isMuted || (muteUntilDate(for: id) ?? .distantPast) > Date(),
                 isHidden: isHidden(id) || ChatLockStore.shared.needsUnlock(id),
                 isBlockedDirect: isBlockedDirect(id),

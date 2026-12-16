@@ -1446,6 +1446,11 @@ enum IncomingMessageNotificationPolicy {
     struct Context: Equatable, Sendable {
         var host: HostContext
         var isOwn: Bool
+        /// False only for an inbox preview whose sender cannot yet be
+        /// checked against the person's own actors. Suppressed outright,
+        /// not made generic: a generic island would still notify the
+        /// person about a message they sent from another device.
+        var ownIdentityKnown: Bool = true
         var isMuted: Bool
         var isHidden: Bool
         var isBlockedDirect: Bool
@@ -1455,17 +1460,30 @@ enum IncomingMessageNotificationPolicy {
         var preview: NotificationPreviewSetting
     }
 
+    /// An inbox preview carries no isOwn, so it is checkable only once
+    /// the own-actor set is known. That set starts empty, fills
+    /// asynchronously, and stays empty when enrolment fails with no
+    /// cache (review 6382509642) -- empty therefore means unknown,
+    /// never "nobody is me". A loaded thread message carries the
+    /// server's own isOwn and does not go through this.
+    static func previewOwnIdentityKnown(ownActorIDs: Set<String>) -> Bool {
+        !ownActorIDs.isEmpty
+    }
+
     static func compose(conversation: Conversation,
                         sender: ConversationParticipant?,
                         text: String,
                         isDeleted: Bool = false,
                         context: Context) -> IncomingMessageNotification? {
         guard context.host.gateReady, !context.host.quiet,
-              !context.host.isOpenConversation,
+              !context.host.isOpenConversation, context.ownIdentityKnown,
               !context.isOwn, !context.isMuted, !context.isHidden,
               !context.isBlockedDirect, !context.isPendingRequest,
               !isDeleted else { return nil }
         let level = conversation.notificationLevel ?? "all"
+        // An unknown future level fails closed rather than falling
+        // through as all: its promise is not ours to guess.
+        guard ["all", "mentions", "generic", "none"].contains(level) else { return nil }
         if level == "none" { return nil }
         if level == "mentions", !context.mentionsMe { return nil }
 
