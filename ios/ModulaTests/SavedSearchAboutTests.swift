@@ -245,3 +245,33 @@ final class FindsBListToolsTests: XCTestCase {
         XCTAssertNil(CollectionsListPresentation.emptyState([all[0]], query: "",
                                                             onlyWithPosts: true))
     }}
+
+/// Batch P: the shared ISO pair and the fixed UTC formatters keep the
+/// exact answers the per-call formatters gave. Written, not run in
+/// this batch (no Mac compile).
+final class BatchPFixedFormatterTests: XCTestCase {
+    func testTransferDayLabelReadsBothISOSShapes() {
+        // Midday UTC is the same local day for the plain and the
+        // fractional spelling in every time zone.
+        let plain = IdentitiesView.dayLabel("2026-12-16T12:00:00Z")
+        XCTAssertNotNil(plain)
+        XCTAssertEqual(IdentitiesView.dayLabel("2026-12-16T12:00:00.500Z"), plain)
+        XCTAssertNil(IdentitiesView.dayLabel(nil))
+        XCTAssertNil(IdentitiesView.dayLabel(""))
+        XCTAssertNil(IdentitiesView.dayLabel("not-a-date"))
+        XCTAssertNil(IdentitiesView.dayLabel("2026-12-16"))
+    }
+
+    func testFixedUTCFormattersAreStableAcrossReads() {
+        // 2026-12-09 12:00 UTC, the care tests' fixed today.
+        let today = Date(timeIntervalSince1970: 1_796_817_600)
+        XCTAssertEqual(MolibooBondingMath.daysSinceLastCare(lastCareDate: "2026-12-08", today: today), 1)
+        XCTAssertEqual(MolibooBondingMath.daysSinceLastCare(lastCareDate: "2026-12-08", today: today), 1)
+        XCTAssertNil(MolibooBondingMath.daysSinceLastCare(lastCareDate: "not-a-date", today: today))
+        for kind in LegalDocument.Kind.allCases {
+            let document = LegalDocument.document(kind)
+            XCTAssertNotNil(document.lastUpdatedDate)
+            XCTAssertEqual(document.lastUpdatedDate, document.lastUpdatedDate)
+        }
+    }
+}
