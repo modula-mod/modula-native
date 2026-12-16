@@ -1761,6 +1761,29 @@ struct ModulaMenu<Content: View>: View { var title: String; @ViewBuilder var con
 /// Lab30MascotEmptyState and the bespoke Messages empty layout into it).
 /// Your Moliboo acts out the context symbol (or a Sprout illustration is shown), with a title, message,
 /// optional footnote pill and up to two actions (primary is the black/white CTA, secondary is plain).
+/// Identity tabs ask for empty states with no card behind them
+/// (Andrei, 2026-12-16: "No outline / background there"). The tab
+/// container sets this once, so every tab empty state sits plainly
+/// on the page while full-screen empty states keep their card.
+private struct ModulaPlainEmptyStateKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var modulaPlainEmptyState: Bool {
+        get { self[ModulaPlainEmptyStateKey.self] }
+        set { self[ModulaPlainEmptyStateKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// Empty states below this point draw no background, outline or
+    /// card: art, words and any real actions only.
+    func modulaPlainEmptyStates() -> some View {
+        environment(\.modulaPlainEmptyState, true)
+    }
+}
+
 struct ModulaEmptyState: View {
     var title: String
     var message: String
@@ -1782,6 +1805,7 @@ struct ModulaEmptyState: View {
     var primaryIdentifier: String? = nil
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.modulaPlainEmptyState) private var plain
     @State private var pokes = 0
     @State private var hops = 0
     @State private var appeared = false
@@ -1848,11 +1872,17 @@ struct ModulaEmptyState: View {
         }
         .padding(.vertical, ModulaSpacing.lg)
         .padding(.horizontal, ModulaSpacing.lg)
-        // Liquid Glass card that hugs the content, centred in whatever space the caller gives.
+        // Liquid Glass card that hugs the content, centred in whatever
+        // space the caller gives -- unless the caller asked for plain,
+        // in which case there is no background or outline at all. The
+        // art, words, footnote pill and action controls are unchanged
+        // either way, so light, dark, OLED and large text keep working.
         .frame(maxWidth: 440)
         .background {
-            let card = RoundedRectangle(cornerRadius: 30, style: .continuous)
-            Color.clear.modulaGlass(in: card, interactive: false, specular: true)
+            if !plain {
+                let card = RoundedRectangle(cornerRadius: 30, style: .continuous)
+                Color.clear.modulaGlass(in: card, interactive: false, specular: true)
+            }
         }
         .padding(.horizontal, 20)
         .frame(maxWidth: .infinity, maxHeight: fillsHeight ? .infinity : nil)
