@@ -2443,6 +2443,24 @@ struct CallsContactCard: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
+            // Recents is only the first account-wide page, minus rows
+            // hidden on this iPhone: scope the count and talk time so
+            // they never read as the whole history with this person.
+            Text("From the recent calls loaded on this iPhone.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            if let recentsError = app.calls.recentsError {
+                HStack(spacing: 10) {
+                    Text(recentsError).font(.footnote).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("Try again") { Task { await app.calls.loadRecents() } }
+                        .font(.footnote.weight(.semibold)).frame(minHeight: 44)
+                        .accessibilityIdentifier("calls.contact.recents.retry")
+                }
+            }
             ForEach(showsAllCalls ? Array(history) : Array(history.prefix(6))) { record in
                 HStack(spacing: 10) {
                     Image(systemName: record.mediaKind == .video ? "video" : (CallCopy.isMissed(record) ? "phone.down" : "phone"))
