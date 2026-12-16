@@ -690,15 +690,14 @@ enum FamilyCentreFormatting {
 
     /// ISO 8601, with or without fractional seconds.
     static func date(from raw: String) -> Date? {
-        let withFraction = ISO8601DateFormatter()
-        withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = withFraction.date(from: raw) { return date }
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        return plain.date(from: raw)
+        // Fractional then plain, the shared cached pair; this allocated
+        // a formatter (two on a plain date) per decoded family row.
+        ModulaISODate.parse(raw)
     }
 
-    /// Short day, en-GB: "12 Nov 2026".
+    /// Short day, en-GB: "12 Nov 2026". Deliberately uncached, like the
+    /// date-of-birth formatter below: no time zone is set, so a cached
+    /// copy could keep the zone the phone was in at first use.
     static func day(_ date: Date?) -> String {
         guard let date else { return "—" }
         let formatter = DateFormatter()

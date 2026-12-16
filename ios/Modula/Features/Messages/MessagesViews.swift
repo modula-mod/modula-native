@@ -7982,7 +7982,9 @@ struct ChatWallpaperPickerSheet: View {
     private func slider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
         HStack(spacing: 12) {
             Text(title).font(.subheadline).frame(width: 44, alignment: .leading)
+                .accessibilityHidden(true)
             Slider(value: value, in: range).tint(.primary)
+                .accessibilityLabel(title)
         }
         .padding(.horizontal, 14)
         .frame(minHeight: 48)

@@ -126,11 +126,13 @@ struct AdvancedSearchFilters: Equatable, Sendable {
         (value?.array ?? []).compactMap(\.string).joined(separator: ", ")
     }
 
-    static var iso: ISO8601DateFormatter {
+    /// Stored, not computed: as a computed var this built a fresh
+    /// formatter on every access. Read-only after configuration.
+    nonisolated(unsafe) static let iso: ISO8601DateFormatter = {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter
-    }
+    }()
 }
 
 /// One named search on the account. Private by construction: the routes

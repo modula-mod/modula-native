@@ -172,6 +172,11 @@ typealias ModulesPage = DiscoverPage<CatalogueProduct>
 /// A topic IS a hashtag in Modula (no separate topic store), so topic preferences
 /// use the same normalised key.
 enum HashtagTag {
+    // Compiled once, as in TrendingTagCounter: hashtags(in:) runs per
+    // Explore post and reel matched against the person's preferences.
+    // Unicode-aware: tags may contain letters beyond ASCII (e.g. #București).
+    nonisolated(unsafe) private static let regex = try? NSRegularExpression(pattern: "#([\\p{L}\\p{N}_]+)")
+
     static func normalized(_ raw: String) -> String {
         raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "#"))
@@ -191,9 +196,7 @@ enum HashtagTag {
         text = ModulaRichText.redactingHiddenContent(in: text)
         var seen = Set<String>()
         var out: [String] = []
-        // Unicode-aware: tags may contain letters beyond ASCII (e.g. #București).
-        let pattern = "#([\\p{L}\\p{N}_]+)"
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        guard let regex else { return [] }
         for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
             guard let range = Range(match.range(at: 1), in: text) else { continue }
             let tag = normalized(String(text[range]))

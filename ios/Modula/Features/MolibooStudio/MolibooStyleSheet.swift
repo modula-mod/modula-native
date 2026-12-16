@@ -101,11 +101,17 @@ struct MolibooStyleSheet: View {
             }
             HStack {
                 Text("Size").font(.caption.weight(.semibold)).frame(width: 56, alignment: .leading)
-                Slider(value: $pose.scale, in: MolibooStagePose.scaleRange).accessibilityIdentifier("studio.pose.scale")
+                    .accessibilityHidden(true)
+                Slider(value: $pose.scale, in: MolibooStagePose.scaleRange)
+                    .accessibilityLabel("Size")
+                    .accessibilityIdentifier("studio.pose.scale")
             }
             HStack {
                 Text("Height").font(.caption.weight(.semibold)).frame(width: 56, alignment: .leading)
-                Slider(value: $pose.lift, in: MolibooStagePose.liftRange).accessibilityIdentifier("studio.pose.lift")
+                    .accessibilityHidden(true)
+                Slider(value: $pose.lift, in: MolibooStagePose.liftRange)
+                    .accessibilityLabel("Height")
+                    .accessibilityIdentifier("studio.pose.lift")
             }
         }
         .onAppear { pose = MolibooStagePose.load(for: controller.descriptor.id) }

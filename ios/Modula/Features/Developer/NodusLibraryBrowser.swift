@@ -549,6 +549,8 @@ struct NodusChatSettingsSheet: View {
                             step: 1
                         )
                         .tint(.primary)
+                        .accessibilityLabel("Reply budget")
+                        .accessibilityValue(model.thinkStep.title)
                         Text("Short, Standard, and Fuller are one draft. Review adds a revision. Deep adds a review and a final pass.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
