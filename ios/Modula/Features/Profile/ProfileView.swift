@@ -245,13 +245,18 @@ struct ProfileView: View {
             landOnRoutedShelfIfNeeded()
         }
         .task(id: "\(accountHandle ?? "")|\(profile?.handle ?? "")") {
-            guard let handle = profile?.handle else { return }
+            guard let profile else { return }
+            let handle = profile.handle
             let key = "\(accountHandle ?? "")|\(handle)"
             guard shelfChoiceHandle != key else { return }
             shelfChoiceHandle = key
             var choice = IdentityShelfChoiceStore.load(account: accountHandle, handle: handle)
             choice.apply(section: section)
-            shelfChoice = reconciled(choice, handle: handle)
+            // Against the routed or initial shelf this opening
+            // actually lands on, never a fixed Posts-then-Media
+            // order the tab out of sight could win.
+            shelfChoice = reconciled(choice, handle: handle,
+                                     active: selectedShelf(profile))
             postLayoutChoice = IdentityTabLayoutStore.load(
                 account: accountHandle, handle: handle, tab: .posts)
         }
@@ -279,12 +284,27 @@ struct ProfileView: View {
             // A submenu edit applies at once: a view or sort just
             // hidden never stays on show under a menu that no
             // longer names it.
-            guard let handle = profile?.handle else { return }
-            let next = reconciled(shelfChoice, handle: handle)
+            guard let profile else { return }
+            let handle = profile.handle
+            let next = reconciled(shelfChoice, handle: handle,
+                                  active: selectedShelf(profile))
             if next != shelfChoice {
                 shelfChoice = next
                 IdentityShelfChoiceStore.save(next, account: accountHandle, handle: handle)
             }
+        }
+        .onChange(of: profile.map { selectedShelf($0) }) { _, active in
+            // The shelf on show can move without a tap -- a routed
+            // transient landing, or a brand page opening on its
+            // media once real media arrives -- so the shared sort
+            // follows it there too, once this identity's stored
+            // choice is the one in hand. A tap already applied
+            // that tab's default, so this never overrules a choice.
+            guard let profile, let active,
+                  shelfChoiceHandle == "\(accountHandle ?? "")|\(profile.handle)"
+            else { return }
+            let next = reconciled(shelfChoice, handle: profile.handle, active: active)
+            if next != shelfChoice { shelfChoice = next }
         }
         .onChange(of: app.auth.account?.accountId) { _, _ in
             Task { await bootstrap() }
@@ -1758,18 +1778,14 @@ struct ProfileView: View {
         return IdentityTabSubmenuStore.load(account: accountHandle, handle: handle, shelf: tab)
     }
 
-    /// A standing choice the submenu still names: a hidden view
-    /// falls back to that tab's default, and the shared sort to
-    /// the default of a tab that hides it.
-    private func reconciled(_ choice: IdentityShelfChoice, handle: String) -> IdentityShelfChoice {
-        var next = choice
-        let posts = submenu(.posts, handle: handle)
-        let media = submenu(.media, handle: handle)
-        if !posts.visibleViews.contains(next.posts) { next.posts = posts.defaultView }
-        if !media.visibleViews.contains(next.media) { next.media = media.defaultView }
-        if !posts.visibleSorts.contains(next.sort) { next.sort = posts.defaultSort }
-        if !media.visibleSorts.contains(next.sort) { next.sort = media.defaultSort }
-        return next
+    /// A standing choice the submenus still name, with the one
+    /// shared sort answering to the shelf on show alone (see
+    /// `IdentityShelfChoice.reconciled`).
+    private func reconciled(_ choice: IdentityShelfChoice, handle: String,
+                            active: ProfileShelfTab) -> IdentityShelfChoice {
+        choice.reconciled(posts: submenu(.posts, handle: handle),
+                          media: submenu(.media, handle: handle),
+                          active: active)
     }
 
     /// Tapping an unselected Posts or Media tab lands on its

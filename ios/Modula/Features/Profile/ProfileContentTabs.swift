@@ -1223,6 +1223,36 @@ struct IdentityTabSubmenuCustomisation: Equatable, Sendable {
     }
 }
 
+extension IdentityShelfChoice {
+    /// This choice as the two submenus still name it. The views
+    /// are independent, so a hidden view on either tab falls back
+    /// to that tab's default. The sort is one shared value, so it
+    /// can only answer to the tab on show: checking Posts and
+    /// then Media let the tab out of sight overwrite the one on
+    /// show, and with opposite hidden sorts (Posts only Most
+    /// liked, Media only Recent first) Posts stood ordered by a
+    /// sort its own dropdown hides, with no sort item selected.
+    /// A shelf that carries no shared sort leaves it alone;
+    /// landing on Posts or Media reconciles it then. Pure, so
+    /// the opposite-hidden case is tested in both directions.
+    func reconciled(posts: IdentityTabSubmenuCustomisation,
+                    media: IdentityTabSubmenuCustomisation,
+                    active: ProfileShelfTab) -> IdentityShelfChoice {
+        var next = self
+        if !posts.visibleViews.contains(next.posts) { next.posts = posts.defaultView }
+        if !media.visibleViews.contains(next.media) { next.media = media.defaultView }
+        switch active {
+        case .posts:
+            if !posts.visibleSorts.contains(next.sort) { next.sort = posts.defaultSort }
+        case .media:
+            if !media.visibleSorts.contains(next.sort) { next.sort = media.defaultSort }
+        default:
+            break
+        }
+        return next
+    }
+}
+
 /// The server tab DTO carries the tab set alone -- id, kind,
 /// built-in key, title, icon, target, position, hidden -- with no
 /// submenu field, and server merging is held, so this choice is

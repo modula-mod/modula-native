@@ -174,9 +174,12 @@ enum ModulaSheetMetrics {
     }
 }
 
-/// THE sheet grabber (Round 22 folded the five hand-drawn `Capsule().frame(width: 36, height: 5)`
-/// copies into it). It stretches once when the sheet lands, a quiet "you can drag me" cue,
-/// and stays still under Reduce Motion.
+/// The grabber for same-hierarchy and custom drawers alone (Round 22 folded the five
+/// hand-drawn `Capsule().frame(width: 36, height: 5)` copies into it). A system sheet
+/// never draws it: the presentation drag indicator is that sheet's one grabber, and
+/// this beside it stood as a second overlapping bar (Andrei, 2026-12-16). It stretches
+/// once when the drawer lands, a quiet "you can drag me" cue, and stays still under
+/// Reduce Motion.
 struct ModulaSheetHandle: View {
     var topPadding: CGFloat = ModulaSpacing.xs
     var bottomPadding: CGFloat = ModulaSpacing.xs
@@ -231,7 +234,7 @@ extension ModulaSheetHeader where Trailing == EmptyView {
 ///
 /// Sizing is content-measured by default (`sizing: .content()`): the sheet is as
 /// tall as its content, clamped to the max detent. Pass a `title` to get the
-/// shared header — `ModulaSheetHandle`, the title row (`ModulaPageTitle` sizing,
+/// shared header — room for the system drag indicator, the title row (`ModulaPageTitle` sizing,
 /// headline sizing for `.card`), one `ModulaCloseButton(style: .inline)`, and the
 /// optional primary action in `.modulaPrimary` styling. Sheets without a title
 /// keep their own header, exactly as before.
@@ -358,7 +361,13 @@ struct ModulaSheet<Content: View>: View {
     @ViewBuilder private var sheetBody: some View {
         if let title {
             VStack(spacing: 0) {
-                ModulaSheetHandle()
+                // The system presentation indicator is the sheet's
+                // only grabber; this only keeps the title clear of
+                // it. A hand-drawn handle here overlapped it as a
+                // second bar (Andrei, 2026-12-16, View sheet).
+                Color.clear
+                    .frame(height: ModulaSheetMetrics.dragIndicatorAllowance)
+                    .accessibilityHidden(true)
                 headerTitleRow(title: title)
                 content()
             }

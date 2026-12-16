@@ -1137,7 +1137,6 @@ struct MascotItemDetailSheet: View {
         }()
         ScrollView {
             VStack(spacing: 14) {
-                ModulaSheetHandle(bottomPadding: 0)
                 ZStack {
                     if let bg = preview.background {
                         MascotSceneView(item: bg, dye: preview.color(for: .background), animated: true)
@@ -1196,6 +1195,8 @@ struct MascotItemDetailSheet: View {
                 actions(owned: owned, fit: fit)
             }
             .padding(.horizontal, 20)
+            // Clear of the system drag indicator, the sheet's only grabber.
+            .padding(.top, ModulaSheetMetrics.dragIndicatorAllowance + ModulaSpacing.xs)
             .padding(.bottom, 20)
         }
         .modulaGlassPresentation()

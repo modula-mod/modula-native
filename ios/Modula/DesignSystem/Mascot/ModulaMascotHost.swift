@@ -1073,7 +1073,6 @@ struct MascotPremiumSheet: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            ModulaSheetHandle(bottomPadding: 0)
             ModulaLiveMascot(kind: kind, size: 84, brain: brain)
                 .frame(height: 170)
                 .onAppear { brain.react(.happy) }
@@ -1108,6 +1107,8 @@ struct MascotPremiumSheet: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 22)
+        // Clear of the system drag indicator, the sheet's only grabber.
+        .padding(.top, ModulaSheetMetrics.dragIndicatorAllowance + ModulaSpacing.xs)
         .modulaGlassPresentation()
     }
 }
