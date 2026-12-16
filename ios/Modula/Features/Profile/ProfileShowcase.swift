@@ -253,3 +253,276 @@ struct ProfileProgressionCard: View {
         .onAppear { withAnimation(calm ? nil : .spring(response: 0.8, dampingFraction: 0.9)) { shown = true } }
     }
 }
+
+// MARK: - Identity widgets (show, hide and reorder)
+
+/// The optional blocks above the identity tabs, in the order the
+/// identity has always shown them. Honest kinds: posting activity,
+/// showcase, featured modules, pinned posts, highlights and links
+/// are content widgets; Creator Studio is a navigation row and Year
+/// in Review is an entry card, but both are user-facing blocks in
+/// the same stretch of page, so the same editor can show, hide and
+/// move them. The identity itself -- chips, counts, actions, the
+/// support row and the setup checklist -- is not a widget and never
+/// moves. Levels and badges have no producer yet, so they are not
+/// offered here: a toggle for something that cannot appear would
+/// be a dummy control.
+enum IdentityWidget: String, CaseIterable, Identifiable, Sendable {
+    case highlights
+    case showcase
+    case creatorStudio = "creator-studio"
+    case yearInReview = "year-in-review"
+    case featuredModules = "featured-modules"
+    case pinnedPosts = "pinned-posts"
+    case postingActivity = "posting-activity"
+    case links
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .highlights: "Highlights"
+        case .showcase: "Showcase"
+        case .creatorStudio: "Creator Studio"
+        case .yearInReview: "Year in Review"
+        case .featuredModules: "Featured modules"
+        case .pinnedPosts: "Pinned posts"
+        case .postingActivity: "Posting activity"
+        case .links: "Links"
+        }
+    }
+
+    /// When the block can actually appear, said plainly, so a switch
+    /// for a block with nothing to show yet never looks broken.
+    var detail: String {
+        switch self {
+        case .highlights: "Shows when you have a story or highlights."
+        case .showcase: "Your favourite Moliboos. Only you see this."
+        case .creatorStudio: "Create, reply, analytics and earnings. Only you see this row."
+        case .yearInReview: "Shows in December, or once a recap exists. Only you see this."
+        case .featuredModules: "Shows when this identity has modules."
+        case .pinnedPosts: "Shows when you have pinned posts."
+        case .postingActivity: "Your last 12 weeks, once there are enough posts."
+        case .links: "Shows when this identity has public links."
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .highlights: "sparkles"
+        case .showcase: "heart"
+        case .creatorStudio: "chart.line.uptrend.xyaxis"
+        case .yearInReview: "calendar"
+        case .featuredModules: "shippingbox"
+        case .pinnedPosts: "pin"
+        case .postingActivity: "square.grid.3x3.fill"
+        case .links: "link"
+        }
+    }
+}
+
+/// One identity's chosen widget order and hidden set. Decoding is
+/// forgiving by construction: unknown or removed ids are dropped,
+/// duplicates keep their first place, and a widget added since the
+/// choice was saved appears shown, just after the nearest block
+/// that precedes it in the standing order.
+struct IdentityWidgetLayout: Equatable, Sendable {
+    private(set) var order: [IdentityWidget]
+    private(set) var hidden: Set<IdentityWidget>
+
+    init() {
+        order = IdentityWidget.allCases
+        hidden = []
+    }
+
+    init(encoded: String?) {
+        let parts = (encoded ?? "").split(separator: "|", omittingEmptySubsequences: false)
+        func widgets(_ index: Int) -> [IdentityWidget] {
+            guard parts.indices.contains(index) else { return [] }
+            var seen: Set<IdentityWidget> = []
+            return parts[index].split(separator: ",").compactMap { raw in
+                guard let widget = IdentityWidget(rawValue: String(raw)),
+                      seen.insert(widget).inserted else { return nil }
+                return widget
+            }
+        }
+        var order = widgets(0)
+        for (index, widget) in IdentityWidget.allCases.enumerated() where !order.contains(widget) {
+            let preceding = IdentityWidget.allCases[..<index].reversed()
+                .first { order.contains($0) }
+            if let preceding, let place = order.firstIndex(of: preceding) {
+                order.insert(widget, at: place + 1)
+            } else {
+                order.insert(widget, at: 0)
+            }
+        }
+        self.order = order
+        hidden = Set(widgets(1))
+    }
+
+    var encoded: String {
+        let hiddenIDs = order.filter { hidden.contains($0) }.map(\.rawValue)
+        return order.map(\.rawValue).joined(separator: ",")
+            + "|" + hiddenIDs.joined(separator: ",")
+    }
+
+    var visible: [IdentityWidget] { order.filter { !hidden.contains($0) } }
+
+    func isVisible(_ widget: IdentityWidget) -> Bool { !hidden.contains(widget) }
+
+    mutating func setVisible(_ widget: IdentityWidget, _ visible: Bool) {
+        if visible { hidden.remove(widget) } else { hidden.insert(widget) }
+    }
+
+    /// One step up or down; the ends stay put rather than wrapping.
+    mutating func move(_ widget: IdentityWidget, by offset: Int) {
+        guard let from = order.firstIndex(of: widget) else { return }
+        let to = from + offset
+        guard order.indices.contains(to) else { return }
+        order.swapAt(from, to)
+    }
+}
+
+/// Greenfield has no identity-widget route (the Board layout route
+/// is the Board's own widgets, a different surface), so the choice
+/// is saved on this device, one slot per account and identity, the
+/// same shape as the identity shelf choices. It survives relaunch,
+/// never leaks to another identity or account, and its prefix is in
+/// the account purge. Other people, and this identity on another
+/// device, still see the standing order -- the editor says so.
+enum IdentityWidgetLayoutStore {
+    /// Bumped on every save so an identity already on screen reads
+    /// the new choice instead of waiting for a relaunch.
+    static let revisionKey = "identity.widgets.revision.v1"
+
+    static func key(account: String?, handle: String) -> String {
+        "identity.widgets.v1.\((account ?? "signed-out").lowercased()).\(handle.lowercased())"
+    }
+
+    static func load(account: String?, handle: String,
+                     defaults: UserDefaults = .standard) -> IdentityWidgetLayout {
+        IdentityWidgetLayout(encoded: defaults.string(forKey: key(account: account, handle: handle)))
+    }
+
+    static func save(_ layout: IdentityWidgetLayout, account: String?, handle: String,
+                     defaults: UserDefaults = .standard) {
+        defaults.set(layout.encoded, forKey: key(account: account, handle: handle))
+        defaults.set(defaults.integer(forKey: revisionKey) + 1, forKey: revisionKey)
+    }
+}
+
+/// Speed: scrolling the identity re-runs its body, so the saved
+/// choice is read and decoded once per account, identity and
+/// revision, never per frame.
+final class IdentityWidgetLayoutMemo {
+    private var key: String?
+    private var cached = IdentityWidgetLayout()
+
+    func layout(account: String?, handle: String, revision: Int) -> IdentityWidgetLayout {
+        let key = "\(IdentityWidgetLayoutStore.key(account: account, handle: handle))|\(revision)"
+        if key == self.key { return cached }
+        cached = IdentityWidgetLayoutStore.load(account: account, handle: handle)
+        self.key = key
+        return cached
+    }
+}
+
+/// Edit Identity's widget editor: every block above the tabs, a real
+/// switch and real move buttons for each. Changes apply straight
+/// away, like the look section, so there is no second save to forget.
+/// No size or style options: the blocks have no such model, and a
+/// control that does nothing would be a fake.
+struct IdentityWidgetEditor: View {
+    let account: String?
+    let handle: String
+    @State private var layout: IdentityWidgetLayout
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    init(account: String?, handle: String) {
+        self.account = account
+        self.handle = handle
+        _layout = State(initialValue: IdentityWidgetLayoutStore.load(account: account, handle: handle))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            ModulaSectionHeader(
+                title: "Identity widgets",
+                subtitle: "Choose what shows above your tabs, and in what order. Changes apply straight away.",
+                style: .compact)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(layout.order.enumerated()), id: \.element.id) { index, widget in
+                    row(widget, index: index)
+                    if index < layout.order.count - 1 { Divider() }
+                }
+            }
+            Label("Saved on this iPhone for now. Other people still see the usual order.",
+                  systemImage: "iphone")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("profile.edit.widgets")
+    }
+
+    @ViewBuilder
+    private func row(_ widget: IdentityWidget, index: Int) -> some View {
+        let words = VStack(alignment: .leading, spacing: 2) {
+            Label(widget.title, systemImage: widget.symbol)
+                .font(.body.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+            Text(widget.detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        let controls = HStack(spacing: 0) {
+            moveButton(widget, by: -1, symbol: "chevron.up",
+                       label: "Move \(widget.title) up", enabled: index > 0)
+            moveButton(widget, by: 1, symbol: "chevron.down",
+                       label: "Move \(widget.title) down",
+                       enabled: index < layout.order.count - 1)
+            Toggle("", isOn: Binding(
+                get: { layout.isVisible(widget) },
+                set: { shown in
+                    layout.setVisible(widget, shown)
+                    save()
+                }))
+                .labelsHidden()
+                .accessibilityLabel("Show \(widget.title)")
+                .accessibilityIdentifier("profile.edit.widgets.\(widget.rawValue)")
+        }
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: ModulaSpacing.xs) { words; controls }
+            } else {
+                HStack(spacing: ModulaSpacing.sm) { words; Spacer(minLength: ModulaSpacing.xs); controls }
+            }
+        }
+        .padding(.vertical, ModulaSpacing.xs)
+        .frame(minHeight: ModulaLayout.minimumTouch)
+    }
+
+    private func moveButton(_ widget: IdentityWidget, by offset: Int, symbol: String,
+                            label: String, enabled: Bool) -> some View {
+        Button {
+            HapticEngine.shared.play(.selection)
+            layout.move(widget, by: offset)
+            save()
+        } label: {
+            Image(systemName: symbol)
+                .font(.body.weight(.semibold))
+                .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.25)
+        .accessibilityLabel(label)
+    }
+
+    private func save() {
+        IdentityWidgetLayoutStore.save(layout, account: account, handle: handle)
+    }
+}

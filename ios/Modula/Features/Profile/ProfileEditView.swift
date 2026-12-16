@@ -71,6 +71,12 @@ struct ProfileEditView: View {
                             linksSection
                         }
                         modulesSection
+                        if let liveProfile {
+                            IdentityWidgetEditor(
+                                account: app.auth.account?.primaryHandle,
+                                handle: liveProfile.handle)
+                                .id(liveProfile.handle)
+                        }
                         accountFooter
                     }
                     .padding(.horizontal, ModulaLayout.contentInset)
