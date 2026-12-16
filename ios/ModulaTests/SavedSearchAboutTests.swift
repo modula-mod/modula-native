@@ -152,7 +152,7 @@ final class SavedSearchAboutTests: XCTestCase {
 
 /// X finds B (689–866 range), native list batch: the pure rules behind
 /// Saved scopes/pick/selection, the Collections filter and the scheduled
-/// countdown/gauge. Screens themselves need the Mac compile and Andrei's
+/// countdown. Screens themselves need the Mac compile and Andrei's
 /// phone; these pin only what must never be guessed.
 final class FindsBListToolsTests: XCTestCase {
     func testSavedScopesAreMutuallyExclusive() {
@@ -210,17 +210,38 @@ final class FindsBListToolsTests: XCTestCase {
                        "Publishes in 3d 2h")
     }
 
-    func testGaugeRefusesFallbackLimitAndPages() {
-        XCTAssertNil(ScheduledPostPresentation.pendingGauge(count: 3, limit: 50,
-                     limitIsServerProvided: false, hasMorePages: false))
-        XCTAssertNil(ScheduledPostPresentation.pendingGauge(count: 3, limit: 50,
-                     limitIsServerProvided: true, hasMorePages: true))
-        let gauge = ScheduledPostPresentation.pendingGauge(count: 3, limit: 50,
-                    limitIsServerProvided: true, hasMorePages: false)
-        XCTAssertEqual(gauge?.words, "3 of 50 pending")
-        let over = ScheduledPostPresentation.pendingGauge(count: 55, limit: 50,
-                   limitIsServerProvided: true, hasMorePages: false)
-        XCTAssertEqual(over?.value, 50)
-        XCTAssertEqual(over?.words, "55 pending, over the limit of 50")
-    }
-}
+    func testCombinedSearchAndFilterEmptyStates() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        func collection(_ id: String, name: String, items: [String],
+                        isDefault: Bool = false) -> ModulaCollection {
+            ModulaCollection(id: id, name: name, storage: .local, itemIDs: items,
+                             createdAt: now, updatedAt: now, isDefault: isDefault)
+        }
+        let all = [collection("saved", name: "Saved posts", items: [], isDefault: true),
+                   collection("trips", name: "Trips", items: []),
+                   collection("ideas", name: "Saved ideas", items: []),
+                   collection("food", name: "Food", items: ["p1"])]
+        func state(_ query: String, _ only: Bool) -> CollectionsListPresentation.EmptyState? {
+            CollectionsListPresentation.emptyState(all, query: query, onlyWithPosts: only)
+        }
+        // Names the filter hid are never "no match" — with the default
+        // matching too ("saved" hits the default) and without it ("trips").
+        XCTAssertEqual(state("trips", true), .matchesHiddenByFilter)
+        XCTAssertEqual(state("saved", true), .matchesHiddenByFilter)
+        XCTAssertEqual(state("zzz", true), .noNameMatch)
+        XCTAssertEqual(state("zzz", false), .noNameMatch)
+        // Filter off, or a visible match, or only the default matching:
+        // nothing to explain.
+        XCTAssertNil(state("trips", false))
+        XCTAssertNil(state("food", true))
+        XCTAssertNil(state("posts", true))
+        XCTAssertNil(state("", true))
+        let emptyOnly = [all[0], all[1]]
+        XCTAssertEqual(CollectionsListPresentation.emptyState(emptyOnly, query: "",
+                                                              onlyWithPosts: true),
+                       .allHiddenByFilter)
+        XCTAssertNil(CollectionsListPresentation.emptyState(emptyOnly, query: "",
+                                                            onlyWithPosts: false))
+        XCTAssertNil(CollectionsListPresentation.emptyState([all[0]], query: "",
+                                                            onlyWithPosts: true))
+    }}

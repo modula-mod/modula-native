@@ -23,7 +23,12 @@ private enum DraftLibraryFilter: String, CaseIterable, Identifiable {
     }
 }
 
-/// Finds 694 and 696, pure so they can be tested without a screen.
+/// Find 694, pure so it can be tested without a screen.
+/// Find 696 (pending gauge) is deliberately NOT here: the app has no
+/// shared, refreshed, explicitly server-sent pending limit (the composer
+/// copy falls back to a hardcoded number when the server omits the field)
+/// and the scheduled store has no successful-load state, so a gauge could
+/// show a fallback limit or a confirmed zero that was never confirmed.
 enum ScheduledPostPresentation {
     /// How long until a pending post is due, at minute granularity — the
     /// granularity the label's declared schedule actually redraws at. A
@@ -45,18 +50,6 @@ enum ScheduledPostPresentation {
         let rest = hours % 24
         return rest == 0 ? "Publishes in \(days) \(days == 1 ? "day" : "days")"
                          : "Publishes in \(days)d \(rest)h"
-    }
-
-    /// Find 696: a gauge only for a bounded measure whose limit the server
-    /// actually sent and whose count is the whole pending list, not a
-    /// page. Over the limit keeps the true count in words.
-    static func pendingGauge(count: Int, limit: Int, limitIsServerProvided: Bool,
-                             hasMorePages: Bool) -> (value: Int, limit: Int, words: String)? {
-        guard limitIsServerProvided, !hasMorePages, limit > 0, count >= 0 else { return nil }
-        let words = count > limit
-            ? "\(count) pending, over the limit of \(limit)"
-            : "\(count) of \(limit) pending"
-        return (min(count, limit), limit, words)
     }
 }
 
@@ -95,26 +88,6 @@ struct DraftsView: View {
                         options: ScheduledPostState.allCases,
                         title: { $0.title }
                     )
-                    if app.scheduledPosts.filter == .pending, !app.scheduledPosts.isLoading,
-                       let gauge = ScheduledPostPresentation.pendingGauge(
-                           count: app.scheduledPosts.items.count,
-                           limit: app.creationCapabilities.schedulePolicy.maxPending,
-                           limitIsServerProvided: app.creationCapabilities.schedulePolicyIsServerProvided,
-                           hasMorePages: app.scheduledPosts.nextCursor != nil) {
-                        // Find 696: the range is the server's own pending
-                        // limit and the words carry it too — no decorative
-                        // ring, and no gauge at all from the fallback limit
-                        // or from one page of a longer list.
-                        Gauge(value: Double(gauge.value), in: 0...Double(gauge.limit)) {
-                            Text("Pending scheduled posts")
-                        } currentValueLabel: {
-                            Text(gauge.words)
-                        }
-                        .gaugeStyle(.linearCapacity)
-                        .accessibilityLabel("Pending scheduled posts")
-                        .accessibilityValue(gauge.words)
-                        .accessibilityIdentifier("drafts.scheduled.gauge")
-                    }
                     if app.scheduledPosts.filter == .failed && !app.scheduledPosts.items.isEmpty {
                         Label(
                             "Needs attention — these posts didn’t publish. Try again, pick a new time, copy the text to a draft, or discard them.",

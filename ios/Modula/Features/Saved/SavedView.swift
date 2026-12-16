@@ -60,7 +60,7 @@ struct SavedView: View {
     /// never a bulk unsave.
     @State private var isSelecting = false
     @State private var selectedIDs: Set<String> = []
-    @State private var pickedPost: SocialPost?""
+    @State private var pickedPost: SocialPost?
     @State private var folder: String?
     @State private var newFolderFor: String?? = nil
     @State private var newFolderName = ""
