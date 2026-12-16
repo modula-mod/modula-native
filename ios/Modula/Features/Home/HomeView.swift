@@ -1692,7 +1692,7 @@ struct HomeView: View {
                 if state.loadState == .loaded, !state.hasMore, state.nextCursor == nil,
                    state.loadMoreError == nil, visiblePosts.count >= 3 {
                     HomeCaughtUpMarker(updated: state.lastRefresh) {
-                        Task { await app.home.refresh(mode, signedIn: app.auth.isSignedIn) }
+                        Task { await ModulaToastCenter.shared.runRefresh { await app.home.refresh(mode, signedIn: app.auth.isSignedIn) } }
                     }
                     .padding(.horizontal, ModulaLayout.contentInset)
                     .padding(.top, 20)

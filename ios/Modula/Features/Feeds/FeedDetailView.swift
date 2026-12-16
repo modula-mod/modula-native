@@ -70,7 +70,7 @@ struct FeedDetailView: View {
             await app.feeds.loadFeedDetailIfNeeded(feedID)
             await app.feeds.loadFeedIfNeeded(feedID)
         }
-        .refreshable {
+        .modulaRefreshable {
             await app.feeds.refreshMyFeeds()
             await app.feeds.refreshFeed(feedID)
         }

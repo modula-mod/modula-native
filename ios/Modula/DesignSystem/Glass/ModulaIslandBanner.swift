@@ -521,8 +521,22 @@ enum ModulaToastTone: Sendable {
     }
 }
 
+/// Which lane an island item travels in (Dynamic Island notifications,
+/// 2026-12-16). One presenter, one visible item: a held error or a real
+/// notification preempts a plain confirmation, an ongoing session
+/// (refresh, publishing, installing) shows only when nothing higher is
+/// up and resumes afterwards, and offline is the quiet persistent floor.
+/// Calls are CallKit's, never an island banner.
+enum ModulaIslandLane: Int, Sendable {
+    case offline = 0
+    case session = 1
+    case confirmation = 2
+    case notification = 3
+    case heldError = 4
+}
+
 struct ModulaToast: Identifiable, Equatable {
-    let id = UUID()
+    var id = UUID()
     var message: String
     var symbol: String
     var tone: ModulaToastTone
@@ -530,6 +544,30 @@ struct ModulaToast: Identifiable, Equatable {
     var action: (@MainActor () -> Void)?
     var count = 1
     var bump = 0
+    /// Rich notification copy. When `title` is set the presenters draw the
+    /// expanded island (avatar or symbol, title, up to two body lines);
+    /// `message` stays the one-line/accessibility summary.
+    var title: String? = nil
+    var body: String? = nil
+    var avatarURL: URL? = nil
+    var avatarInitials: String? = nil
+    /// Stable identity for coalescing bursts (one chat, one store error)
+    /// even when the words change between arrivals.
+    var dedupeKey: String? = nil
+    /// Tap destination, distinct from the button `action`.
+    var onTap: (@MainActor () -> Void)? = nil
+    /// Run only when the person puts the item away (swipe, close, the
+    /// VoiceOver Dismiss action) -- never on a programmatic clear, so a
+    /// store error is cleared exactly once, by its owner.
+    var onDismiss: (@MainActor () -> Void)? = nil
+    var lane: ModulaIslandLane = .confirmation
+    /// No timer at all: leaves on dismissal, its action, or a reset.
+    var held = false
+    var showsProgress = false
+    /// A real fraction only; nil while `showsProgress` is indeterminate.
+    var fraction: Double? = nil
+    var accessibilityID: String? = nil
+    var enqueuedAt = Date()
     /// Account generation this toast was shown under (find 136). A toast
     /// from a previous generation is never presented and its action —
     /// which may capture the previous account's ids — never fires.
@@ -537,7 +575,12 @@ struct ModulaToast: Identifiable, Equatable {
 
     static func == (a: ModulaToast, b: ModulaToast) -> Bool {
         a.id == b.id && a.count == b.count && a.bump == b.bump && a.message == b.message
+            && a.title == b.title && a.body == b.body && a.symbol == b.symbol
+            && a.fraction == b.fraction && a.held == b.held && a.lane == b.lane
+            && a.actionTitle == b.actionTitle && a.avatarURL == b.avatarURL
     }
+
+    var isRich: Bool { title != nil }
 
     /// An action only counts when both presenters can actually render it
     /// as a button. A closure with no (or a blank) title is not a recovery
@@ -576,7 +619,15 @@ enum ModulaToastPolicy {
     static func shouldCoalesce(current: ModulaToast,
                                incoming: ModulaToast,
                                assistiveTechRunning: Bool) -> Bool {
-        guard current.message == incoming.message else { return false }
+        guard current.lane == incoming.lane else { return false }
+        let sameKey = current.dedupeKey != nil && current.dedupeKey == incoming.dedupeKey
+        // Keyed items coalesce by key alone: two chats saying "ok" are
+        // two notifications, and one store's error is never another's.
+        if current.dedupeKey != nil || incoming.dedupeKey != nil {
+            guard sameKey else { return false }
+        } else {
+            guard current.message == incoming.message else { return false }
+        }
         // Either toast carrying a recovery action keeps them separate:
         // coalescing would replace one Undo closure with the other, or
         // bury an action inside a plain confirmation's timer.
@@ -590,21 +641,157 @@ enum ModulaToastPolicy {
                         into queue: [ModulaToast],
                         assistiveTechRunning: Bool) -> [ModulaToast] {
         var queue = queue
+        // A burst under one stable key (three messages in one chat) is
+        // one waiting item with the real count and the latest words.
+        if let key = toast.dedupeKey,
+           let index = queue.firstIndex(where: { $0.dedupeKey == key }) {
+            if toast.lane == .heldError {
+                queue[index].message = toast.message
+                queue[index].onDismiss = toast.onDismiss
+                queue[index].action = toast.action
+                queue[index].actionTitle = toast.actionTitle
+            } else {
+                queue[index].count += 1
+                queue[index].title = toast.title
+                queue[index].body = toast.body
+                queue[index].message = toast.message
+                queue[index].onTap = toast.onTap
+                queue[index].enqueuedAt = toast.enqueuedAt
+            }
+            return queue
+        }
         if assistiveTechRunning && toast.hasReachableAction {
             queue.append(toast)
             return queue
         }
-        guard !queue.contains(where: { $0.message == toast.message }) else { return queue }
+        guard toast.lane != .confirmation
+                || !queue.contains(where: { $0.message == toast.message && $0.lane == .confirmation })
+        else { return queue }
+        if toast.lane.rawValue >= ModulaIslandLane.notification.rawValue {
+            // Ahead of plain confirmations, behind anything its own lane
+            // or higher already waiting, and never ahead of a recovery.
+            let index = queue.firstIndex {
+                $0.lane.rawValue < toast.lane.rawValue && !$0.hasReachableAction
+            } ?? queue.endIndex
+            queue.insert(toast, at: index)
+            return queue
+        }
         queue.append(toast)
         if assistiveTechRunning {
             while queue.filter({ !$0.hasReachableAction }).count > 3,
                   let oldest = queue.firstIndex(where: { !$0.hasReachableAction }) {
                 queue.remove(at: oldest)
             }
-        } else {
+        } else if queue.allSatisfy({ $0.lane == .confirmation }) {
             while queue.count > 3 { queue.removeFirst() }
+        } else {
+            while queue.filter({ $0.lane == .confirmation }).count > 3,
+                  let oldest = queue.firstIndex(where: { $0.lane == .confirmation }) {
+                queue.remove(at: oldest)
+            }
         }
         return queue
+    }
+
+    // MARK: Island lanes (2026-12-16)
+
+    /// The toast-shaped timer rule. Held items are never timed; a
+    /// notification the person can open is not timed under assistive
+    /// tech either (the same promise an Undo already had), and sighted
+    /// it gets long enough to read two lines and decide.
+    static func autoDismissDelay(for toast: ModulaToast,
+                                 voiceOverRunning: Bool,
+                                 switchControlRunning: Bool) -> Double? {
+        if toast.held { return nil }
+        let assistive = voiceOverRunning || switchControlRunning
+        if assistive && (toast.hasReachableAction || toast.onTap != nil) { return nil }
+        if toast.lane == .notification { return 5.0 }
+        return autoDismissDelay(hasReachableAction: toast.hasReachableAction,
+                                voiceOverRunning: voiceOverRunning,
+                                switchControlRunning: switchControlRunning)
+    }
+
+    /// A held error or a real notification takes the island from a plain
+    /// confirmation; the confirmation is re-queued, never dropped. An
+    /// assistive-held recovery action is never preempted.
+    static func shouldPreempt(current: ModulaToast, incoming: ModulaToast,
+                              assistiveTechRunning: Bool) -> Bool {
+        guard incoming.lane.rawValue > current.lane.rawValue else { return false }
+        if assistiveTechRunning && current.hasReachableAction { return false }
+        return true
+    }
+
+    /// Stale low-priority items waiting behind a held error are dropped
+    /// rather than replayed minutes later. Held items and recovery
+    /// actions never expire.
+    static func pruneStale(_ queue: [ModulaToast], now: Date) -> [ModulaToast] {
+        queue.filter { toast in
+            if toast.held || toast.hasReachableAction { return true }
+            let age = now.timeIntervalSince(toast.enqueuedAt)
+            return toast.lane == .notification ? age <= 60 : age <= 15
+        }
+    }
+
+    // MARK: Sessions
+
+    /// Begin (or join) an ongoing session. Joining the same id is the
+    /// rapid-refresh coalesce: one island item, one token, a holder
+    /// count, so the first finisher cannot end the second's refresh.
+    static func beginSession(id: String, title: String, symbol: String,
+                             generation: Int, in sessions: [ModulaIslandSession])
+        -> (sessions: [ModulaIslandSession], token: UUID) {
+        var sessions = sessions.filter { $0.generation == generation }
+        if let index = sessions.firstIndex(where: { $0.id == id }) {
+            sessions[index].holders += 1
+            sessions[index].suppressed = false
+            return (sessions, sessions[index].token)
+        }
+        let session = ModulaIslandSession(id: id, title: title, symbol: symbol,
+                                          generation: generation)
+        sessions.append(session)
+        return (sessions, session.token)
+    }
+
+    /// End one holder. A stale token (an earlier episode of the same id,
+    /// or a previous account) ends nothing.
+    static func endSession(id: String, token: UUID,
+                           in sessions: [ModulaIslandSession]) -> [ModulaIslandSession] {
+        var sessions = sessions
+        guard let index = sessions.firstIndex(where: { $0.id == id && $0.token == token })
+        else { return sessions }
+        sessions[index].holders -= 1
+        if sessions[index].holders <= 0 { sessions.remove(at: index) }
+        return sessions
+    }
+
+    static func updateSession(id: String, title: String?, fraction: Double??,
+                              in sessions: [ModulaIslandSession]) -> [ModulaIslandSession] {
+        var sessions = sessions
+        guard let index = sessions.firstIndex(where: { $0.id == id }) else { return sessions }
+        if let title { sessions[index].title = title }
+        if let fraction { sessions[index].fraction = fraction.map { min(max($0, 0), 1) } }
+        return sessions
+    }
+}
+
+/// One ongoing piece of real work in the island: a refresh, a publish,
+/// an install. `fraction` is set only from a real progress feed.
+struct ModulaIslandSession: Identifiable, Equatable {
+    var id: String
+    var title: String
+    var symbol: String
+    var fraction: Double? = nil
+    var holders = 1
+    var generation: Int
+    var token = UUID()
+    var toastID = UUID()
+    /// Swiped away by the person; the work continues, the island rests.
+    var suppressed = false
+
+    var toast: ModulaToast {
+        ModulaToast(id: toastID, message: title, symbol: symbol, tone: .info,
+                    dedupeKey: "session.\(id)", lane: .session,
+                    showsProgress: true, fraction: fraction, generation: generation)
     }
 }
 
@@ -615,6 +802,15 @@ final class ModulaToastCenter {
 
     private(set) var current: ModulaToast?
     private var queue: [ModulaToast] = []
+    private(set) var sessions: [ModulaIslandSession] = []
+    private(set) var offline = false
+    private var offlineSuppressed = false
+    private var offlineToastID = UUID()
+    @ObservationIgnored private var identityKey: String?
+    @ObservationIgnored private var identityKeyLearned = false
+    /// Recent notification event ids, so the socket and a foreground
+    /// push carrying the same message show it once, not as a burst of two.
+    @ObservationIgnored private var seenNotificationEvents: [String] = []
     private var timer: Task<Void, Never>?
     private(set) var paused = false
     /// Bumped on every account change. Purging current/queue is not quite
@@ -651,26 +847,181 @@ final class ModulaToastCenter {
         timer = nil
         current = nil
         queue = []
+        sessions = []
+        seenNotificationEvents = []
+        offlineSuppressed = false
         paused = false
+    }
+
+    /// An acting-identity switch is a reset too: a notification composed
+    /// under one identity never survives into another. The first key
+    /// learned at launch resets nothing.
+    func setIdentityKey(_ key: String?) {
+        guard identityKeyLearned else {
+            identityKeyLearned = true
+            identityKey = key
+            return
+        }
+        guard identityKey != key else { return }
+        identityKey = key
+        resetForAccountChange()
+    }
+
+    /// What the island shows right now: the timed/held item first, then
+    /// the newest ongoing session, then the offline floor. Observed only
+    /// by the toast window -- never by Home or any list.
+    var visible: ModulaToast? {
+        if let current { return current }
+        if let session = sessions.last(where: { !$0.suppressed && $0.generation == generation }) {
+            return session.toast
+        }
+        guard offline, !offlineSuppressed else { return nil }
+        return ModulaToast(id: offlineToastID,
+                           message: "You're offline. Showing saved content",
+                           symbol: "wifi.slash", tone: .warning,
+                           dedupeKey: "offline", lane: .offline,
+                           generation: generation)
     }
 
     func show(_ message: String, symbol: String, tone: ModulaToastTone? = nil,
               actionTitle: String? = nil, action: (@MainActor () -> Void)? = nil) {
         ModulaToastWindow.installIfNeeded()
         let resolvedTone = tone ?? ModulaToastTone.infer(symbol: symbol)
-        let toast = ModulaToast(message: message, symbol: symbol, tone: resolvedTone, actionTitle: actionTitle, action: action, generation: generation)
+        admit(ModulaToast(message: message, symbol: symbol, tone: resolvedTone,
+                          actionTitle: actionTitle, action: action, generation: generation))
+    }
+
+    /// Device-local switch for the notification lane only (Settings ->
+    /// Notifications -> Push). Errors, refresh and confirmations are the
+    /// app answering the person, so they are never gated by it.
+    static let inAppBannersKey = "settings.notifications.inAppBanners"
+    static var inAppBannersEnabled: Bool {
+        UserDefaults.standard.object(forKey: inAppBannersKey) as? Bool ?? true
+    }
+
+    /// A real notification: an incoming message, a foreground push.
+    /// Callers compose and vet the copy (preview setting, quiet hours,
+    /// lock); the centre only lanes, coalesces and times it.
+    func notify(title: String, body: String?, symbol: String = "bell.fill",
+                avatarURL: URL? = nil, avatarInitials: String? = nil,
+                dedupeKey: String, eventID: String? = nil,
+                onTap: (@MainActor () -> Void)? = nil) {
+        guard Self.inAppBannersEnabled else { return }
+        if let eventID {
+            guard !seenNotificationEvents.contains(eventID) else { return }
+            seenNotificationEvents.append(eventID)
+            if seenNotificationEvents.count > 64 { seenNotificationEvents.removeFirst(seenNotificationEvents.count - 64) }
+        }
+        ModulaToastWindow.installIfNeeded()
+        let summary = body.map { $0.isEmpty ? title : "\(title). \($0)" } ?? title
+        admit(ModulaToast(message: summary, symbol: symbol, tone: .info,
+                          title: title, body: body, avatarURL: avatarURL,
+                          avatarInitials: avatarInitials, dedupeKey: dedupeKey,
+                          onTap: onTap, lane: .notification, generation: generation))
+    }
+
+    /// A store failure that stays until the person puts it away. The same
+    /// key updates in place; `onDismiss` clears the owning store.
+    func showHeldError(key: String, message: String,
+                       symbol: String = "exclamationmark.triangle",
+                       accessibilityID: String? = nil,
+                       actionTitle: String? = nil,
+                       action: (@MainActor () -> Void)? = nil,
+                       onDismiss: (@MainActor () -> Void)? = nil) {
+        ModulaToastWindow.installIfNeeded()
+        if var shown = current, shown.dedupeKey == key, shown.lane == .heldError {
+            shown.message = message
+            shown.onDismiss = onDismiss
+            shown.action = action
+            shown.actionTitle = actionTitle
+            current = shown
+            return
+        }
+        admit(ModulaToast(message: message, symbol: symbol, tone: .error,
+                          actionTitle: actionTitle, action: action,
+                          dedupeKey: key, onDismiss: onDismiss,
+                          lane: .heldError, held: true,
+                          accessibilityID: accessibilityID, generation: generation))
+    }
+
+    /// The owning screen left, or its error resolved: drop the held item
+    /// without running its dismissal (the store is not the person's tap).
+    func clearHeldError(key: String) {
+        queue.removeAll { $0.dedupeKey == key && $0.lane == .heldError }
+        guard let shown = current, shown.dedupeKey == key, shown.lane == .heldError else { return }
+        timer?.cancel()
+        current = nil
+        advance()
+    }
+
+    // MARK: Sessions
+
+    @discardableResult
+    func beginSession(id: String, title: String, symbol: String = "arrow.clockwise") -> UUID {
+        ModulaToastWindow.installIfNeeded()
+        let isNew = !sessions.contains { $0.id == id }
+        let result = ModulaToastPolicy.beginSession(
+            id: id, title: title, symbol: symbol, generation: generation, in: sessions)
+        sessions = result.sessions
+        if isNew { AccessibilityNotification.Announcement(title).post() }
+        return result.token
+    }
+
+    func updateSession(id: String, title: String? = nil, fraction: Double?? = nil) {
+        sessions = ModulaToastPolicy.updateSession(id: id, title: title,
+                                                   fraction: fraction, in: sessions)
+    }
+
+    func endSession(id: String, token: UUID) {
+        sessions = ModulaToastPolicy.endSession(id: id, token: token, in: sessions)
+    }
+
+    /// One real refresh in the island, ending neutrally: the stores
+    /// swallow their own errors, so completion here never claims
+    /// "Updated", a count, or success the caller did not prove. No
+    /// invented minimum delay; a fast refresh melts back quickly.
+    func runRefresh(id: String = "refresh", title: String = "Refreshing",
+                    _ action: () async -> Void) async {
+        let token = beginSession(id: id, title: title)
+        await action()
+        endSession(id: id, token: token)
+    }
+
+    func setOffline(_ value: Bool) {
+        guard offline != value else { return }
+        offline = value
+        offlineSuppressed = false
+        if value { offlineToastID = UUID(); ModulaToastWindow.installIfNeeded() }
+    }
+
+    private func admit(_ toast: ModulaToast) {
         if var shown = current, shown.generation == generation,
            ModulaToastPolicy.shouldCoalesce(current: shown, incoming: toast,
                                             assistiveTechRunning: assistiveTechRunning) {
             shown.count += 1
             shown.bump += 1
             if toast.hasReachableAction { shown.action = toast.action; shown.actionTitle = toast.actionTitle }
+            if toast.lane == .notification {
+                shown.title = toast.title
+                shown.body = toast.body
+                shown.message = toast.message
+                shown.onTap = toast.onTap
+                shown.avatarURL = toast.avatarURL
+                shown.avatarInitials = toast.avatarInitials
+            }
             current = shown
             HapticEngine.shared.play(.selection)
             restartTimer()
             return
         }
-        if current != nil {
+        if let shown = current {
+            if !paused, ModulaToastPolicy.shouldPreempt(
+                current: shown, incoming: toast, assistiveTechRunning: assistiveTechRunning) {
+                timer?.cancel()
+                queue.insert(shown, at: 0)
+                present(toast)
+                return
+            }
             queue = ModulaToastPolicy.enqueue(toast, into: queue,
                                                assistiveTechRunning: assistiveTechRunning)
             return
@@ -698,7 +1049,7 @@ final class ModulaToastCenter {
         // Nil is the held case: no timer is armed at all, rather than a
         // longer one. Re-evaluated on every assistive-tech status change.
         guard let hold = ModulaToastPolicy.autoDismissDelay(
-            hasReachableAction: toast.hasReachableAction,
+            for: toast,
             voiceOverRunning: UIAccessibility.isVoiceOverRunning,
             switchControlRunning: UIAccessibility.isSwitchControlRunning
         ) else { return }
@@ -707,7 +1058,7 @@ final class ModulaToastCenter {
         timer = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(hold))
             guard !Task.isCancelled, let self, self.generation == armed, self.current?.id == id else { return }
-            self.dismiss()
+            self.expireCurrent()
         }
     }
 
@@ -716,10 +1067,35 @@ final class ModulaToastCenter {
         if value { timer?.cancel() } else { restartTimer() }
     }
 
-    func dismiss() {
+    /// The timer ran out: the item leaves, but nobody dismissed it, so a
+    /// store's error is never cleared from here (held items have no timer
+    /// anyway; this keeps the two doors distinct).
+    private func expireCurrent() {
         timer?.cancel()
         current = nil
+        advance()
+    }
+
+    func dismiss() {
+        guard let shown = current else {
+            // A session or the offline floor was swiped away: the work
+            // and the state continue, the island rests until they change.
+            if let index = sessions.lastIndex(where: { !$0.suppressed }) {
+                sessions[index].suppressed = true
+            } else if offline {
+                offlineSuppressed = true
+            }
+            return
+        }
+        timer?.cancel()
+        current = nil
+        if shown.generation == generation { shown.onDismiss?() }
+        advance()
+    }
+
+    private func advance() {
         queue.removeAll { $0.generation != generation }
+        queue = ModulaToastPolicy.pruneStale(queue, now: Date())
         guard !queue.isEmpty else { return }
         let next = queue.removeFirst()
         let armed = generation
@@ -743,6 +1119,191 @@ final class ModulaToastCenter {
         toast.action?()
         dismiss()
     }
+
+    /// Tap opens the destination the notification was composed with.
+    func performTap() {
+        guard let toast = current, toast.generation == generation, let onTap = toast.onTap else { return }
+        timer?.cancel()
+        current = nil
+        onTap()
+        advance()
+    }
+}
+
+/// The one island item both presenters draw: the black Dynamic Island
+/// morph and the glass fallback (no island, Reduce Motion, landscape).
+/// Message and buttons stay separate accessibility elements -- they used
+/// to be combined into one static text, which left the Undo button
+/// inside it unreachable by VoiceOver and Switch Control while the
+/// announcement promised it. The symbol is decorative and the repeat
+/// count is folded into the label, so the tree is the words, then the
+/// buttons. No AppEnvironment is read here: the toast window has none,
+/// and the avatar is cache-only for exactly that reason.
+struct ModulaIslandToastContent: View {
+    var toast: ModulaToast
+    var center: ModulaToastCenter
+    /// True on the black island material, false on the glass pill.
+    var dark: Bool
+    var calm: Bool
+    var maxWidth: CGFloat
+
+    private var primary: Color { dark ? .white : .primary }
+    private var secondary: Color { dark ? .white.opacity(0.72) : .secondary }
+
+    var body: some View {
+        HStack(alignment: toast.isRich ? .top : .center, spacing: 10) {
+            leading
+            words
+            if toast.count > 1 {
+                Text("×\(toast.count)")
+                    .font(.caption.weight(.bold).monospacedDigit())
+                    .foregroundStyle(secondary)
+                    .contentTransition(.numericText())
+                    .accessibilityHidden(true)
+            }
+            if toast.hasReachableAction, let title = toast.actionTitle {
+                Button(title) { center.performAction() }
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Color.accentColor)
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                    .padding(.leading, ModulaSpacing.xxs)
+                    .accessibilityIdentifier("shell.toast.action")
+                    .accessibilityAction(named: "Dismiss") { center.dismiss() }
+            }
+            if toast.held {
+                Button { center.dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(secondary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss")
+                .accessibilityIdentifier("shell.toast.dismiss")
+            }
+        }
+        .padding(.horizontal, toast.isRich ? 14 : ModulaLayout.contentInset)
+        .padding(.vertical, toast.isRich ? 10 : 0)
+        .frame(minHeight: 46)
+        .frame(maxWidth: maxWidth)
+        .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .onTapGesture { if toast.onTap != nil { center.performTap() } }
+    }
+
+    @ViewBuilder
+    private var leading: some View {
+        if toast.showsProgress {
+            progressMark
+                .accessibilityHidden(true)
+        } else if toast.isRich, toast.avatarURL != nil || toast.avatarInitials != nil {
+            IslandCachedAvatar(url: toast.avatarURL, initials: toast.avatarInitials ?? "",
+                               dark: dark)
+                .accessibilityHidden(true)
+        } else {
+            Image(systemName: toast.symbol)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(toast.tone.tint)
+                .symbolRenderingMode(.hierarchical)
+                .contentTransition(calm ? .identity : .symbolEffect(.replace))
+                .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder
+    private var progressMark: some View {
+        if let fraction = toast.fraction {
+            // A real fraction, drawn as a ring; never a percentage the
+            // feed did not send.
+            ZStack {
+                Circle().stroke(secondary.opacity(0.35), lineWidth: 2.5)
+                Circle()
+                    .trim(from: 0, to: max(fraction, 0.02))
+                    .stroke(Color.accentColor, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            .frame(width: 18, height: 18)
+            .animation(calm ? nil : .easeOut(duration: 0.2), value: fraction)
+        } else {
+            ProgressView()
+                .controlSize(.small)
+                .tint(dark ? .white : Color.accentColor)
+        }
+    }
+
+    @ViewBuilder
+    private var words: some View {
+        if let title = toast.title {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(primary)
+                    .lineLimit(1)
+                if let body = toast.body, !body.isEmpty {
+                    Text(body)
+                        .font(.subheadline)
+                        .foregroundStyle(secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityIdentifier(toast.accessibilityID ?? "shell.toast")
+            .accessibilityAddTraits(toast.onTap == nil ? [] : .isButton)
+            .accessibilityAction { if toast.onTap != nil { center.performTap() } }
+            .accessibilityAction(named: "Dismiss") { center.dismiss() }
+        } else {
+            Text(toast.message)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(primary)
+                .lineLimit(toast.held ? 3 : 2)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(label)
+                .accessibilityIdentifier(toast.accessibilityID ?? "shell.toast")
+                .accessibilityAction(named: "Dismiss") { center.dismiss() }
+        }
+    }
+
+    private var label: String {
+        toast.count > 1 ? "\(toast.message), ×\(toast.count)" : toast.message
+    }
+}
+
+/// Cache-only avatar for the toast window. `ModulaAvatar` and
+/// `ModulaRemoteImage` read AppEnvironment, which this window does not
+/// inject -- using either here would crash. A photo already decoded for
+/// a list (the shared small tier, same `avatar:` key) shows at once;
+/// anything else is the person's initials, never a network fetch from
+/// a notification and never a previous account's pixels (the account
+/// reset purges the whole cache).
+private struct IslandCachedAvatar: View {
+    var url: URL?
+    var initials: String
+    var dark: Bool
+
+    var body: some View {
+        Group {
+            if let url, let image = ModulaRemoteImageCache.shared.image(for: "avatar:\(url.path)") {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Circle()
+                    .fill(Color.accentColor.opacity(dark ? 0.35 : 0.18))
+                    .overlay(
+                        Text(initials.isEmpty ? "m" : initials)
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundStyle(dark ? .white : Color.accentColor)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.5)
+                    )
+            }
+        }
+        .frame(width: 36, height: 36)
+        .clipShape(Circle())
+    }
 }
 
 struct ModulaToastHost: View {
@@ -759,7 +1320,7 @@ struct ModulaToastHost: View {
         GeometryReader { geo in
             let metrics = IslandBannerMetrics.resolve(safeAreaTop: geo.safeAreaInsets.top, containerWidth: geo.size.width)
             ZStack {
-                if metrics.style == .island && !calm {
+                if metrics.style == .island && !calm && geo.size.height >= geo.size.width {
                     IslandToastPresenter(center: center, metrics: metrics, containerWidth: geo.size.width)
                 } else {
                     glassHost(geo)
@@ -775,9 +1336,9 @@ struct ModulaToastHost: View {
             // Just below the island / notch, inside the safe area.
             // Below the navigation header (44 pt bar + a little air), so a toast such as
             // "Message sent · Undo" never covers the chat title or its buttons.
-            let top = max(geo.safeAreaInsets.top, 20) + 52
+            let top = geo.size.width > geo.size.height ? 12 : max(geo.safeAreaInsets.top, 20) + 52
             ZStack(alignment: .top) {
-                if let toast = center.current {
+                if let toast = center.visible {
                     pill(toast)
                         .id(toast.id)
                         .scaleEffect(bumpScale)
@@ -796,8 +1357,8 @@ struct ModulaToastHost: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .ignoresSafeArea(edges: .top)
-            .animation(calm ? .easeOut(duration: 0.18) : .spring(response: 0.42, dampingFraction: 0.78), value: center.current?.id)
-            .onChange(of: center.current?.bump) { _, _ in
+            .animation(calm ? .easeOut(duration: 0.18) : .spring(response: 0.42, dampingFraction: 0.78), value: center.visible?.id)
+            .onChange(of: center.visible?.bump) { _, _ in
                 guard !calm else { return }
                 bumpScale = 1.06
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.55)) { bumpScale = 1 }
@@ -816,56 +1377,16 @@ struct ModulaToastHost: View {
     }
 
     private func pill(_ toast: ModulaToast) -> some View {
-        HStack(spacing: 9) {
-            // Message and action are separate accessibility elements.
-            // They used to be combined into one static text, which left
-            // the Undo button inside it unreachable by VoiceOver and
-            // Switch Control while the announcement promised it. The
-            // symbol is decorative and the repeat count is folded into
-            // the message label, so the tree is the words, then Undo.
-            Image(systemName: toast.symbol)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(toast.tone.tint)
-                .symbolRenderingMode(.hierarchical)
-                .contentTransition(calm ? .identity : .symbolEffect(.replace))
-                .accessibilityHidden(true)
-            Text(toast.message)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(2)
-                .minimumScaleFactor(0.85)
-                .accessibilityLabel(toast.count > 1 ? "\(toast.message), ×\(toast.count)" : toast.message)
-                .accessibilityIdentifier("shell.toast")
-                .accessibilityAction(named: "Dismiss") { center.dismiss() }
-            if toast.count > 1 {
-                Text("×\(toast.count)")
-                    .font(.caption.weight(.bold).monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .contentTransition(.numericText())
-                    .accessibilityHidden(true)
+        let shape = RoundedRectangle(cornerRadius: toast.isRich || toast.held ? 28 : 999,
+                                     style: .continuous)
+        return ModulaIslandToastContent(toast: toast, center: center, dark: false,
+                                        calm: calm, maxWidth: 420)
+            .background {
+                if reduceTransparency { shape.fill(palette.surface) }
             }
-            if toast.hasReachableAction, let title = toast.actionTitle {
-                Button(title) { center.performAction() }
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(Color.accentColor)
-                    .buttonStyle(.plain)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                    .padding(.leading, ModulaSpacing.xxs)
-                    .accessibilityIdentifier("shell.toast.action")
-                    .accessibilityAction(named: "Dismiss") { center.dismiss() }
-            }
-        }
-        .padding(.horizontal, ModulaSpacing.md)
-        .frame(minHeight: 44)
-        .background {
-            if reduceTransparency {
-                Capsule(style: .continuous).fill(palette.surface)
-            }
-        }
-        .modulaGlass(in: Capsule(style: .continuous))
-        .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
-        .fixedSize(horizontal: false, vertical: true)
+            .modulaGlass(in: shape)
+            .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -909,7 +1430,7 @@ private struct IslandToastPresenter: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea(edges: .top)
-        .onAppear { sync(center.current) }
+        .onAppear { sync(center.visible) }
         // Find 136: `displayed` outlives `current` by the closing morph, so
         // an account change cuts it at once rather than fading the previous
         // account's words out over the next account's screen.
@@ -918,9 +1439,13 @@ private struct IslandToastPresenter: View {
             displayed = nil
             morph = 0
         }
-        .onChange(of: center.current?.id) { _, _ in sync(center.current) }
-        .onChange(of: center.current?.bump) { _, _ in
-            if let c = center.current, c.id == displayed?.id { displayed = c }
+        .onChange(of: center.visible?.id) { _, _ in sync(center.visible) }
+        // Same item, new words or a real progress fraction: update in
+        // place, never re-morph.
+        .onChange(of: center.visible) { _, next in
+            if let next, next.id == displayed?.id { displayed = next }
+        }
+        .onChange(of: center.visible?.bump) { _, _ in
             bumpScale = 1.05
             withAnimation(.spring(response: 0.28, dampingFraction: 0.55)) { bumpScale = 1 }
         }
@@ -950,7 +1475,7 @@ private struct IslandToastPresenter: View {
         withAnimation(.spring(response: 0.42, dampingFraction: 0.92)) { morph = 0 }
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(460))
-            guard gen == generation, center.current == nil else { return }
+            guard gen == generation, center.visible == nil else { return }
             displayed = nil
         }
     }
@@ -968,54 +1493,13 @@ private struct IslandToastPresenter: View {
     }
 
     private func content(_ toast: ModulaToast) -> some View {
-        HStack(spacing: 9) {
-            // Message and action are separate accessibility elements.
-            // They used to be combined into one static text, which left
-            // the Undo button inside it unreachable by VoiceOver and
-            // Switch Control while the announcement promised it. The
-            // symbol is decorative and the repeat count is folded into
-            // the message label, so the tree is the words, then Undo.
-            Image(systemName: toast.symbol)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(toast.tone.tint)
-                .symbolRenderingMode(.hierarchical)
-                .contentTransition(.symbolEffect(.replace))
-                .accessibilityHidden(true)
-            Text(toast.message)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
-                .lineLimit(2)
-                .minimumScaleFactor(0.85)
-                .accessibilityLabel(toast.count > 1 ? "\(toast.message), ×\(toast.count)" : toast.message)
-                .accessibilityIdentifier("shell.toast")
-                .accessibilityAction(named: "Dismiss") { center.dismiss() }
-            if toast.count > 1 {
-                Text("×\(toast.count)")
-                    .font(.caption.weight(.bold).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.6))
-                    .contentTransition(.numericText())
-                    .accessibilityHidden(true)
-            }
-            if toast.hasReachableAction, let title = toast.actionTitle {
-                Button(title) { center.performAction() }
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(Color.accentColor)
-                    .buttonStyle(.plain)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                    .padding(.leading, ModulaSpacing.xxs)
-                    .accessibilityIdentifier("shell.toast.action")
-                    .accessibilityAction(named: "Dismiss") { center.dismiss() }
-            }
-        }
-        .padding(.horizontal, ModulaLayout.contentInset)
-        .frame(minHeight: 46)
-        .frame(maxWidth: containerWidth - 32)
-        .fixedSize(horizontal: true, vertical: true)
-        .contentShape(Capsule(style: .continuous))
-        // `displayed` outlives `current` by the closing morph; a toast
-        // already dismissed must not leave a focusable Undo behind it.
-        .accessibilityHidden(center.current?.id != toast.id)
+        ModulaIslandToastContent(toast: toast, center: center, dark: true, calm: false,
+                                 maxWidth: containerWidth - 32)
+            .frame(width: toast.isRich ? min(containerWidth - 32, 380) : nil)
+            .fixedSize(horizontal: !toast.isRich && !toast.held, vertical: true)
+            // `displayed` outlives `visible` by the closing morph; a toast
+            // already dismissed must not leave a focusable Undo behind it.
+            .accessibilityHidden(center.visible?.id != toast.id)
     }
 }
 
@@ -1053,7 +1537,7 @@ private struct IslandToastMorph: View, @MainActor Animatable {
             ctx.drawLayer { layer in
                 layer.fill(Path(roundedRect: island, cornerRadius: island.height / 2), with: .color(.black))
                 if m > 0.01 {
-                    layer.fill(Path(roundedRect: body, cornerRadius: min(body.height, body.width) / 2), with: .color(.black))
+                    layer.fill(Path(roundedRect: body, cornerRadius: body.height > 58 ? 28 : min(body.height, body.width) / 2), with: .color(.black))
                     if neckH > 0 { layer.fill(Path(ellipseIn: neck), with: .color(.black)) }
                 }
             }

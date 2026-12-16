@@ -168,7 +168,7 @@ struct IdentitiesView: View {
         .navigationTitle("Identities")
         .navigationBarTitleDisplayMode(.inline)
         .task { await store.loadIfNeeded() }
-        .refreshable { await store.load() }
+        .modulaRefreshable { await store.load() }
         .navigationDestination(item: $route) { route in
             switch route {
             case .detail(let identity):

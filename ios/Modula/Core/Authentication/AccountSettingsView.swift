@@ -428,7 +428,7 @@ private struct AccountSessionsView: View {
         .navigationTitle("Sessions")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
-        .refreshable { await load() }
+        .modulaRefreshable { await load() }
     }
 
     private func load() async {

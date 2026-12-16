@@ -266,40 +266,35 @@ extension View {
 }
 
 
-/// Dismissible action-error banner shared by Home / Discover / Activity.
-/// Has a real 44pt close button and is announced to VoiceOver on appear.
+/// A store action failure, held in the island (2026-12-16). This view
+/// draws nothing: while the owning screen has an error it keeps one
+/// held island item up under a stable key, and the person's dismissal
+/// clears the owning store exactly. Leaving the screen drops the item
+/// without clearing the store, so returning shows the still-real error
+/// again. In-flow form and section errors stay in flow; this is only
+/// the overlay banner Home / Discover / Activity / Search / Channels /
+/// Feeds / Starter Packs / composer / story already shared. No retry
+/// button: these are action failures (a like, a follow) with no real
+/// retry at the banner, and a refresh dressed as one would be a fake.
 struct ModulaErrorBanner: View {
     let message: String
     var identifier: String
     var onDismiss: () -> Void
 
     var body: some View {
-        HStack(spacing: ModulaSpacing.xs) {
-            Label(message, systemImage: "exclamationmark.triangle")
-                .font(.footnote.weight(.semibold))
-                .fixedSize(horizontal: false, vertical: true)
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.footnote.weight(.bold))
-                    .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Dismiss")
-        }
-        .padding(.leading, 14)
-        .padding(.trailing, ModulaSpacing.hairline)
-        // Enhancements-50: Modula glass (solid under Reduce Transparency) + a warning tick.
-        .modulaGlass(in: Capsule(), interactive: false)
-        .padding(.horizontal, ModulaSpacing.md)
-        .padding(.bottom, ModulaSpacing.sm)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(identifier)
-        .onAppear {
-            AccessibilityNotification.Announcement(message).post()
-            HapticEngine.shared.play(.warning)
-        }
-        .onChange(of: message) { _, next in AccessibilityNotification.Announcement(next).post() }
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onAppear { present() }
+            .onChange(of: message) { _, _ in present() }
+            .onDisappear { ModulaToastCenter.shared.clearHeldError(key: "error.\(identifier)") }
+    }
+
+    private func present() {
+        let dismiss = onDismiss
+        ModulaToastCenter.shared.showHeldError(
+            key: "error.\(identifier)", message: message,
+            accessibilityID: identifier, onDismiss: { dismiss() })
     }
 }
 
@@ -367,42 +362,29 @@ final class Lab30Connectivity {
     }
 }
 
+/// Offline is the island's persistent compact floor (2026-12-16): it
+/// shows when nothing higher is up, can be swiped away for the episode,
+/// and a short "Back online" marks the return. This view draws nothing
+/// and keeps the connectivity-restored post screens retry on. The full
+/// in-flow empty state stays where it was.
 struct Lab30OfflineBanner: View {
     @State private var net = Lab30Connectivity.shared
-    @State private var showBackOnline = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var bannerAnimation: Animation? {
-        ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .spring(response: 0.35, dampingFraction: 0.8)
-    }
+
     var body: some View {
-        Group {
-            if !net.isOnline {
-                Label("You're offline. Showing saved content", systemImage: "wifi.slash")
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .modulaGlass(in: Capsule(), tint: .orange)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            } else if showBackOnline {
-                Label("Back online", systemImage: "wifi")
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .modulaGlass(in: Capsule(), tint: .green)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onAppear { ModulaToastCenter.shared.setOffline(!net.isOnline) }
+            .onChange(of: net.isOnline) { was, now in
+                ModulaToastCenter.shared.setOffline(!now)
+                // VoiceOver hears connectivity changes; a soft haptic marks them.
+                UIAccessibility.post(notification: .announcement, argument: now ? "Back online" : "You're offline. Showing saved content")
+                HapticEngine.shared.play(now ? .success : .warning)
+                guard !was, now else { return }
+                // Screens that failed while offline retry on their own (no pull needed).
+                NotificationCenter.default.post(name: .modulaConnectivityRestored, object: nil)
+                ModulaToastCenter.shared.show("Back online", symbol: "wifi", tone: .success)
             }
-        }
-        .font(.footnote.weight(.semibold))
-        .padding(.top, 6)
-        .animation(bannerAnimation, value: net.isOnline)
-        .animation(bannerAnimation, value: showBackOnline)
-        .onChange(of: net.isOnline) { was, now in
-            // Enhancements-50: VoiceOver hears connectivity changes; a soft haptic marks them.
-            UIAccessibility.post(notification: .announcement, argument: now ? "Back online" : "You're offline. Showing saved content")
-            HapticEngine.shared.play(now ? .success : .warning)
-            guard !was, now else { return }
-            // Screens that failed while offline retry on their own (no pull needed).
-            NotificationCenter.default.post(name: .modulaConnectivityRestored, object: nil)
-            showBackOnline = true
-            Task { try? await Task.sleep(for: .seconds(2)); showBackOnline = false }
-        }
-        .accessibilityElement(children: .combine)
     }
 }
 

@@ -70,7 +70,7 @@ struct FeedsScreen: View {
             await app.feeds.loadFeaturedIfNeeded()
             await app.feeds.loadDiscoverIfNeeded()
         }
-        .refreshable {
+        .modulaRefreshable {
             await app.feeds.refreshMyFeeds()
             await app.feeds.refreshDiscover()
         }

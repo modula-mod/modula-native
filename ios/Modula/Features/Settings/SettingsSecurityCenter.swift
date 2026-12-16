@@ -191,7 +191,7 @@ struct SettingsSecurityCenter: View {
         .navigationTitle("Security Centre")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
-        .refreshable { await load() }
+        .modulaRefreshable { await load() }
         .confirmationDialog("Remove this passkey?", isPresented: Binding(get: { pendingPasskeyDelete != nil }, set: { if !$0 { pendingPasskeyDelete = nil } }), titleVisibility: .visible) {
             Button("Remove Passkey", role: .destructive) {
                 if let key = pendingPasskeyDelete { Task { await deletePasskey(key) } }

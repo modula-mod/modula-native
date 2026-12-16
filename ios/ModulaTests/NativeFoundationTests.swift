@@ -835,3 +835,224 @@ final class NamedLooksTests: XCTestCase {
         XCTAssertTrue(AccountScopedDefaultsPurge.accountKeys.contains(AppearanceStore.namedLooksKey))
     }
 }
+
+
+/// Dynamic Island notifications (2026-12-16): lanes, sessions, held
+/// errors, bursts, resets -- the decisions under the presenters.
+@MainActor
+final class ModulaIslandNotificationTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        UserDefaults.standard.set(true, forKey: ModulaToastCenter.inAppBannersKey)
+    }
+
+    func testNotificationPreemptsConfirmationAndConfirmationResumes() async throws {
+        let center = ModulaToastCenter()
+        center.show("Saved", symbol: "checkmark.circle", tone: .success)
+        center.notify(title: "Ada", body: "hello", dedupeKey: "chat.1", onTap: {})
+        XCTAssertEqual(center.visible?.lane, .notification)
+        XCTAssertEqual(center.visible?.title, "Ada")
+        center.dismiss()
+        try await Task.sleep(for: .milliseconds(450))
+        XCTAssertEqual(center.visible?.message, "Saved", "preempted, never dropped")
+    }
+
+    func testHeldErrorHasNoTimerDedupesAndDismissalClearsOwnerOnce() {
+        let center = ModulaToastCenter()
+        var cleared = 0
+        center.showHeldError(key: "error.home", message: "Could not like") { cleared += 1 }
+        center.showHeldError(key: "error.home", message: "Could not follow") { cleared += 1 }
+        XCTAssertEqual(center.visible?.message, "Could not follow", "same key updates in place")
+        XCTAssertNil(ModulaToastPolicy.autoDismissDelay(
+            for: center.visible!, voiceOverRunning: false, switchControlRunning: false))
+        center.dismiss()
+        XCTAssertEqual(cleared, 1)
+        XCTAssertNil(center.visible)
+    }
+
+    func testClearHeldErrorDoesNotRunDismissal() {
+        let center = ModulaToastCenter()
+        var cleared = 0
+        center.showHeldError(key: "error.home", message: "Nope") { cleared += 1 }
+        center.clearHeldError(key: "error.home")
+        XCTAssertEqual(cleared, 0, "leaving a screen is not the person's tap")
+        XCTAssertNil(center.visible)
+    }
+
+    func testBurstCoalescesWithRealCountAndSameEventShowsOnce() {
+        let center = ModulaToastCenter()
+        center.notify(title: "Ada", body: "one", dedupeKey: "chat.1", eventID: "m1", onTap: {})
+        center.notify(title: "Ada", body: "one", dedupeKey: "chat.1", eventID: "m1", onTap: {})
+        XCTAssertEqual(center.visible?.count, 1, "socket plus push is one message")
+        center.notify(title: "Ada", body: "two", dedupeKey: "chat.1", eventID: "m2", onTap: {})
+        XCTAssertEqual(center.visible?.count, 2)
+        XCTAssertEqual(center.visible?.body, "two", "latest words")
+    }
+
+    func testSessionShowsUnderHigherLanesAndResumes() async throws {
+        let center = ModulaToastCenter()
+        let token = center.beginSession(id: "refresh", title: "Refreshing")
+        XCTAssertEqual(center.visible?.lane, .session)
+        center.show("Saved", symbol: "checkmark.circle", tone: .success)
+        XCTAssertEqual(center.visible?.message, "Saved")
+        center.dismiss()
+        XCTAssertEqual(center.visible?.lane, .session, "the refresh was still running")
+        center.endSession(id: "refresh", token: token)
+        XCTAssertNil(center.visible)
+    }
+
+    func testRapidRefreshCoalescesAndStaleTokenEndsNothing() {
+        var sessions: [ModulaIslandSession] = []
+        let first = ModulaToastPolicy.beginSession(id: "refresh", title: "Refreshing",
+                                                    symbol: "arrow.clockwise", generation: 0, in: sessions)
+        sessions = first.sessions
+        let second = ModulaToastPolicy.beginSession(id: "refresh", title: "Refreshing",
+                                                     symbol: "arrow.clockwise", generation: 0, in: sessions)
+        sessions = second.sessions
+        XCTAssertEqual(sessions.count, 1)
+        XCTAssertEqual(first.token, second.token)
+        sessions = ModulaToastPolicy.endSession(id: "refresh", token: first.token, in: sessions)
+        XCTAssertEqual(sessions.count, 1, "the second holder still runs")
+        sessions = ModulaToastPolicy.endSession(id: "refresh", token: UUID(), in: sessions)
+        XCTAssertEqual(sessions.count, 1, "a stale token ends nothing")
+        sessions = ModulaToastPolicy.endSession(id: "refresh", token: first.token, in: sessions)
+        XCTAssertTrue(sessions.isEmpty)
+    }
+
+    func testRefreshSessionIsUpOnlyWhileWorkRuns() async {
+        let center = ModulaToastCenter()
+        var seen: ModulaIslandLane?
+        await center.runRefresh { seen = center.visible?.lane }
+        XCTAssertEqual(seen, .session)
+        XCTAssertNil(center.visible, "ends neutrally, no unproved Updated")
+    }
+
+    func testOfflineIsTheFloorAndSwipeRestsIt() {
+        let center = ModulaToastCenter()
+        center.setOffline(true)
+        XCTAssertEqual(center.visible?.lane, .offline)
+        let token = center.beginSession(id: "refresh", title: "Refreshing")
+        XCTAssertEqual(center.visible?.lane, .session)
+        center.endSession(id: "refresh", token: token)
+        XCTAssertEqual(center.visible?.lane, .offline)
+        center.dismiss()
+        XCTAssertNil(center.visible)
+        center.setOffline(false)
+        center.setOffline(true)
+        XCTAssertEqual(center.visible?.lane, .offline, "a new episode shows again")
+    }
+
+    func testAccountAndIdentityResetsDropEverything() {
+        let center = ModulaToastCenter()
+        center.setIdentityKey(nil)
+        center.notify(title: "Ada", body: "hi", dedupeKey: "chat.1", onTap: {})
+        _ = center.beginSession(id: "refresh", title: "Refreshing")
+        center.setIdentityKey("page-1")
+        XCTAssertNil(center.visible, "nothing composed under one identity survives another")
+        center.showHeldError(key: "error.home", message: "Nope")
+        center.resetForAccountChange()
+        XCTAssertNil(center.visible)
+    }
+
+    func testStaleLowPriorityExpiresButHeldAndActionsNever() {
+        let now = Date()
+        var plain = ModulaToast(message: "Old", symbol: "checkmark.circle", tone: .success)
+        plain.enqueuedAt = now.addingTimeInterval(-120)
+        var held = ModulaToast(message: "Error", symbol: "exclamationmark.triangle", tone: .error,
+                               lane: .heldError, held: true)
+        held.enqueuedAt = now.addingTimeInterval(-3_600)
+        var undo = ModulaToast(message: "Hidden", symbol: "eye.slash", tone: .info,
+                               actionTitle: "Undo", action: {})
+        undo.enqueuedAt = now.addingTimeInterval(-3_600)
+        XCTAssertEqual(ModulaToastPolicy.pruneStale([plain, held, undo], now: now).map(\.message),
+                       ["Error", "Hidden"])
+    }
+
+    func testNotificationTimerAndAssistiveHold() {
+        let note = ModulaToast(message: "Ada. hi", symbol: "paperplane.fill", tone: .info,
+                               title: "Ada", body: "hi", onTap: {}, lane: .notification)
+        XCTAssertEqual(ModulaToastPolicy.autoDismissDelay(
+            for: note, voiceOverRunning: false, switchControlRunning: false), 5.0)
+        XCTAssertNil(ModulaToastPolicy.autoDismissDelay(
+            for: note, voiceOverRunning: true, switchControlRunning: false),
+            "an openable notification is not timed under VoiceOver")
+    }
+
+    func testAssistiveRecoveryIsNeverPreempted() {
+        let undo = ModulaToast(message: "Hidden", symbol: "eye.slash", tone: .info,
+                               actionTitle: "Undo", action: {})
+        let note = ModulaToast(message: "Ada", symbol: "paperplane.fill", tone: .info,
+                               lane: .notification)
+        XCTAssertFalse(ModulaToastPolicy.shouldPreempt(
+            current: undo, incoming: note, assistiveTechRunning: true))
+        XCTAssertTrue(ModulaToastPolicy.shouldPreempt(
+            current: undo, incoming: note, assistiveTechRunning: false))
+    }
+}
+
+/// The incoming-message suppression matrix, pure.
+@MainActor
+final class IncomingMessageNotificationTests: XCTestCase {
+    private var sender: ConversationParticipant {
+        ConversationParticipant(id: "ada", handle: "ada", displayName: "Ada Lovelace", avatarURL: nil)
+    }
+
+    private func conversation(kind: ConversationKind = .direct, level: String? = nil) -> Conversation {
+        Conversation(id: "c1", kind: kind, participants: [sender], lastMessage: nil,
+                     unreadCount: 1, updatedAt: Date(), titleOverride: kind == .group ? "Builders" : nil,
+                     notificationLevel: level)
+    }
+
+    private func context(gate: Bool = true, open: Bool = false, quiet: Bool = false,
+                         own: Bool = false, muted: Bool = false, hidden: Bool = false,
+                         blocked: Bool = false, pending: Bool = false,
+                         mentions: Bool = false, encrypted: Bool = false,
+                         preview: NotificationPreviewSetting = .full)
+        -> IncomingMessageNotificationPolicy.Context {
+        .init(host: .init(gateReady: gate, isOpenConversation: open, quiet: quiet),
+              isOwn: own, isMuted: muted, isHidden: hidden, isBlockedDirect: blocked,
+              isPendingRequest: pending, mentionsMe: mentions,
+              encrypted: encrypted, preview: preview)
+    }
+
+    private func compose(_ context: IncomingMessageNotificationPolicy.Context,
+                         kind: ConversationKind = .direct, level: String? = nil,
+                         text: String = "hello there") -> IncomingMessageNotification? {
+        IncomingMessageNotificationPolicy.compose(
+            conversation: conversation(kind: kind, level: level),
+            sender: sender, text: text, context: context)
+    }
+
+    func testFullDirectAndGroup() {
+        XCTAssertEqual(compose(context())?.title, "Ada Lovelace")
+        XCTAssertEqual(compose(context())?.body, "hello there")
+        XCTAssertEqual(compose(context(), kind: .group)?.title, "Builders")
+        XCTAssertEqual(compose(context(), kind: .group)?.body, "Ada Lovelace: hello there")
+    }
+
+    func testSuppressionMatrix() {
+        XCTAssertNil(compose(context(own: true)))
+        XCTAssertNil(compose(context(open: true)))
+        XCTAssertNil(compose(context(muted: true)))
+        XCTAssertNil(compose(context(hidden: true)))
+        XCTAssertNil(compose(context(blocked: true)))
+        XCTAssertNil(compose(context(pending: true)))
+        XCTAssertNil(compose(context(gate: false)), "locked or gate not ready")
+        XCTAssertNil(compose(context(quiet: true)))
+        XCTAssertNil(compose(context(), level: "none"))
+        XCTAssertNil(compose(context(), level: "mentions"))
+        XCTAssertNotNil(compose(context(mentions: true), level: "mentions"))
+    }
+
+    func testPreviewAndEncryptionNeverLeak() {
+        XCTAssertEqual(compose(context(preview: .nameOnly))?.body, "New message")
+        for note in [compose(context(preview: .none)),
+                     compose(context(encrypted: true)),
+                     compose(context(), level: "generic")] {
+            XCTAssertEqual(note?.title, "New message")
+            XCTAssertNil(note?.body)
+            XCTAssertNil(note?.avatarURL)
+            XCTAssertNil(note?.avatarInitials)
+        }
+    }
+}

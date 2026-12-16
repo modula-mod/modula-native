@@ -1605,7 +1605,7 @@ struct CallsRecentsList: View {
                 // Pull-to-refresh lives on the List: on the outer VStack it
                 // leaked into the Frequent strip's horizontal ScrollView
                 // and made the strip vertically pullable.
-                .refreshable { await app.calls.loadRecents() }
+                .modulaRefreshable { await app.calls.loadRecents() }
                 .environment(\.editMode, .constant(editing ? .active : .inactive))
                 // C2 V2: All↔Missed and voice/video filtering morph the list.
                 .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: missedOnly)
