@@ -16,8 +16,13 @@ change that needs Andrei's named go for that change.
 - App ID in the file: `M29V4ZGUNK.digital.modula.app.native`
   (`<TeamID>.<bundleID>`), pinned to `PasskeySupport.expectedAppID` by test.
 - Domain `modula.digital`: the domain the native code and its tests have
-  always named (`webcredentials:modula.digital`, now in
-  `ios/Modula/Modula.entitlements`).
+  always named (`webcredentials:modula.digital`). It is deliberately not
+  in `ios/Modula/Modula.entitlements` yet, and
+  `PasskeySupport.declaresModulaWebCredentials` is `false`: while the
+  association file is unpublished the entitlement buys no function, and
+  an unproven Associated Domains capability could make signed
+  provisioning refuse at phone-build time. Both land only in the
+  publishing change below, with provisioning proven.
 
 An older native constant claimed the site already listed
 `M29V4ZGUNK.digital.modula.app`. That was wrong twice: this app has never
@@ -50,15 +55,23 @@ publish this file as-is and hope.
 2. Verify from outside: status 200, JSON content type, body parses and
    names only `M29V4ZGUNK.digital.modula.app.native`. Apple also caches
    the file through its CDN, so allow time before judging a phone.
-3. The App ID needs the Associated Domains capability. Signing is
-   Automatic, so Xcode should register it on the next signed build from
-   Andrei's Mac; if provisioning refuses, enable Associated Domains for
-   `digital.modula.app.native` in the developer portal first. No signing
-   credential is touched by this change itself.
-4. Only after the live check passes, flip
-   `PasskeySupport.associationFilePublished` to `true` in its own small
-   change. That is the moment the Add a passkey doors appear; before it
-   they stay hidden rather than failing on the phone.
+3. Add the entitlement in that same publishing change, not before:
+   `com.apple.developer.associated-domains` =
+   `webcredentials:modula.digital` in `ios/Modula/Modula.entitlements`,
+   with `PasskeySupport.declaresModulaWebCredentials` flipped to `true`
+   only together with it (a test pins the two to each other). The App ID
+   also needs the Associated Domains capability; signing is Automatic
+   and the project has no `SystemCapabilities` entry, so it is unproven
+   that Xcode registers the capability from a hand-edited entitlements
+   file. Prove signed provisioning on Andrei's Mac -- an unsigned
+   compile cannot catch a provisioning refusal -- and if it refuses,
+   enable Associated Domains for `digital.modula.app.native` in the
+   developer portal first. This prepared-docs change touches no signing
+   credential.
+4. Only after the live check passes and signed provisioning is proven,
+   flip `PasskeySupport.associationFilePublished` to `true`. That is the
+   moment the Add a passkey doors appear; before it they stay hidden
+   rather than failing on the phone.
 5. Phone proof still owed after that: add a passkey in Security Centre,
    see it listed, and sign in with it. Compiling is not that proof.
 

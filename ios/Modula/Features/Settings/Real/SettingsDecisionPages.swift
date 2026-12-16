@@ -53,11 +53,17 @@ enum PasskeySupport {
     }
 
     /// Whether this build declares the Associated Domains entitlement
-    /// for modula.digital. Modula.entitlements carries
-    /// webcredentials:modula.digital; iOS offers no public runtime
-    /// entitlement read, so this is a stated build fact, pinned to the
-    /// entitlements file by test, not a guess made on the phone.
-    static let declaresModulaWebCredentials = true
+    /// for modula.digital. It does not: Modula.entitlements contains
+    /// only aps-environment. The entitlement is deliberately deferred
+    /// to the association-publishing change -- while the file is
+    /// unpublished it buys no function, and an unproven Associated
+    /// Domains capability could make signed provisioning refuse at
+    /// phone-build time. Add webcredentials:modula.digital and flip
+    /// this only together, in that change, with provisioning proven.
+    /// iOS offers no public runtime entitlement read, so this is a
+    /// stated build fact, pinned to the entitlements file by test,
+    /// not a guess made on the phone.
+    static let declaresModulaWebCredentials = false
 
     /// The one gate every passkey-creation door must use.
     static var currentBuildCreationReady: Bool {
@@ -71,7 +77,7 @@ enum PasskeySupport {
     }
 
     static let creationUnavailableTitle = "Adding a passkey from this app isn’t set up yet"
-    static let creationUnavailableExplanation = "iOS only lets an app create passkeys for modula.digital once the site lists the app and the app declares the domain. This app now declares the domain, but the site file listing it is not published yet, so the button stays hidden rather than failing."
+    static let creationUnavailableExplanation = "iOS only lets an app create passkeys for modula.digital once the site lists the app and the app declares the domain. That setup is not published yet, so the button stays hidden rather than failing."
 }
 
 struct PasskeysSettingsView: View {

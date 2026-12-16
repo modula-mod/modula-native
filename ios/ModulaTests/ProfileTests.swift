@@ -502,15 +502,16 @@ final class ShareSheetTests: XCTestCase {
         XCTAssertEqual(AppPresentation.commandCenter.sheetSizing, .form)
     }
 
-    /// Shared-sheet step 3: the audited sizing table for all 19 central
-    /// presentations — measured where content fits, half + pull-up for
-    /// scrollable lists, full only for destinations.
+    /// Shared-sheet step 3: the audited sizing table for the central
+    /// presentations covered here — measured where content fits, half +
+    /// pull-up for scrollable lists, full for destinations and for the
+    /// feeds sheets, which outgrew the half detent (2026-12-15).
     func testCentralPresentationSizing() {
         XCTAssertEqual(AppPresentation.draftRestore.sheetSizing, .card)
         XCTAssertEqual(AppPresentation.share(.me(.overview)).sheetSizing, .content())
         XCTAssertEqual(AppPresentation.universalShare(.link(url: URL(string: "https://modula.digital/docs")!, title: "Docs")).sheetSizing, .content())
         let halfSheets: [AppPresentation] = [
-            .homeFeeds, .homeFeedTools, .homeSummary, .discoverFilter,
+            .homeSummary, .discoverFilter,
             .activitySummary, .activityFilter,
             .installedModules, .commandCenter, .collectionPicker(postID: "p1"), .createPicker,
         ]
@@ -521,6 +522,7 @@ final class ShareSheetTests: XCTestCase {
             .composer(.post),
             .appearancePicker(.root),
             .intelligenceChat, .intelligenceMissions,
+            .homeFeeds, .homeFeedTools,
         ]
         for presentation in fullSheets {
             XCTAssertEqual(presentation.sheetSizing, .full, "\(presentation) should stay full height")
