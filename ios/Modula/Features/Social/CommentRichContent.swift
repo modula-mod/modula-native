@@ -222,6 +222,7 @@ struct CommentVoicePlayer: View {
     let waveform: [Int]
     @StateObject private var player = CommentAudioPlayer()
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 10) {
@@ -230,7 +231,7 @@ struct CommentVoicePlayer: View {
             } label: {
                 Group {
                     if player.loading { ProgressView().controlSize(.small) }
-                    else { Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").contentTransition(.symbolEffect(.replace)) }
+                    else { Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace)) }
                 }
                 .frame(width: 38, height: 38)
                 .foregroundStyle(.white)
