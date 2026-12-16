@@ -1,5 +1,7 @@
 # Batch H — native UI honesty (draft, uncompiled)
 
+> State note, 2026-12-16: Batch H (#852) was integrated in #853, Mac device build-for-testing succeeded on the exact integrated head, independent review 6364638491 said MERGE-READY, and #853 merged to main `00afc559adb39f8d234de039d72cc45bc36592f7`; tests were compiled, not run, and nothing was on Andrei's phone at that point. The draft and uncompiled wording below is the record as written at the time.
+
 Code PR only. Base main `30ed3367c76660793a21facabe1771fc6bb3db1f` (the Batch G merge, verified live at start and again before the report). No Mac compile (instructed), no tests run, no simulator, no install, no merge, no server work, no own review. Nothing here is claimed fixed on a phone.
 
 No changed file overlaps any open native PR checked live (#701, #816, #817, #822, #826–#832, #834–#840, #842–#844, and #851 which appeared during the batch). The QA-parked tracks (Home/composer/logo #834/#837, video player #835, identity View/Edit #836, E2EE #828, report routing #843, finds) were not touched; `MessagingStore.swift` (#828) was read for its contract only.
