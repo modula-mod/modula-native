@@ -1016,3 +1016,52 @@ final class FeedChromeHidePolicyTests: XCTestCase {
         XCTAssertFalse(run([0, 200, 600, 1_200], keepVisible: true).hidden)
     }
 }
+
+/// Home feed picker sizing and tabs-away threshold (2026-12-15 liquid
+/// QA): the panel fits its real rows, and the pill never shares a band
+/// with visible tabs.
+final class HomeFeedPickerSizingTests: XCTestCase {
+    func testPanelFitsShortListWithoutDeadSpace() {
+        // 4 feeds, no filters: header 48 + 6 rows x 50 + 1 section 36 + 16.
+        XCTAssertEqual(
+            HomeFeedPickerSizing.panelHeight(feedRows: 4, filterRows: 0, rowHeight: 50,
+                                             availableHeight: 800, accessibilitySize: false),
+            400)
+    }
+
+    func testPanelCountsFilterSectionOnlyWithFilters() {
+        // Both sides stay under the 560 pt hard cap (300 and 486), so the
+        // difference is exactly the filter rows plus their section heading.
+        let without = HomeFeedPickerSizing.panelHeight(feedRows: 2, filterRows: 0, rowHeight: 50,
+                                                       availableHeight: 2_000, accessibilitySize: false)
+        let with = HomeFeedPickerSizing.panelHeight(feedRows: 2, filterRows: 3, rowHeight: 50,
+                                                    availableHeight: 2_000, accessibilitySize: false)
+        XCTAssertEqual(with - without, 3 * 50 + HomeFeedPickerSizing.sectionHeight)
+        // A fuller panel estimates 736 and must stop at the hard cap instead.
+        XCTAssertEqual(
+            HomeFeedPickerSizing.panelHeight(feedRows: 4, filterRows: 6, rowHeight: 50,
+                                             availableHeight: 2_000, accessibilitySize: false),
+            560)
+    }
+
+    func testPanelCapsAndGrowsAtAccessibilitySizes() {
+        XCTAssertEqual(
+            HomeFeedPickerSizing.panelHeight(feedRows: 40, filterRows: 6, rowHeight: 50,
+                                             availableHeight: 800, accessibilitySize: false),
+            528, "66 per cent of the available height")
+        XCTAssertEqual(
+            HomeFeedPickerSizing.panelHeight(feedRows: 40, filterRows: 6, rowHeight: 50,
+                                             availableHeight: 800, accessibilitySize: true),
+            560, "Accessibility sizes get more, still under the hard cap")
+    }
+
+    func testTabsAwayHasNoDuplicateBand() {
+        XCTAssertFalse(HomeFeedPickerSizing.tabsAway(offset: 48, tabsHeight: 48, wasAway: false))
+        XCTAssertFalse(HomeFeedPickerSizing.tabsAway(offset: 56, tabsHeight: 48, wasAway: false))
+        XCTAssertTrue(HomeFeedPickerSizing.tabsAway(offset: 57, tabsHeight: 48, wasAway: false))
+        XCTAssertFalse(HomeFeedPickerSizing.tabsAway(offset: 48, tabsHeight: 48, wasAway: true),
+                       "Any of the row returning removes the pill")
+        XCTAssertTrue(HomeFeedPickerSizing.tabsAway(offset: 52, tabsHeight: 48, wasAway: true),
+                      "Hysteresis stays below the row, so it cannot flicker")
+    }
+}

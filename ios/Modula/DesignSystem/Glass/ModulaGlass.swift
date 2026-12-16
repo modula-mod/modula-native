@@ -106,6 +106,10 @@ private struct ModulaGlassModifier<S: Shape>: ViewModifier {
     var specular = false
     /// Real text over live content: regular glass even under Clear.
     var neverClear = false
+    /// No decorative edge in any branch (hairline, specular rim,
+    /// fallback shadow). Opt-in per surface only; the increased-
+    /// contrast / Show Borders border below is never suppressed.
+    var borderless = false
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.colorSchemeContrast) private var systemContrast
     @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
@@ -146,7 +150,7 @@ private struct ModulaGlassModifier<S: Shape>: ViewModifier {
                 .overlay {
                     if needsBorder {
                         increasedContrastBorder
-                    } else {
+                    } else if !borderless {
                         shape.stroke(Color.primary.opacity(0.08), lineWidth: 0.7)
                     }
                 }
@@ -160,7 +164,7 @@ private struct ModulaGlassModifier<S: Shape>: ViewModifier {
                         // No specular rim here: a bright fading edge is the
                         // opposite of what increased contrast asked for.
                         increasedContrastBorder
-                    } else if specular {
+                    } else if specular && !borderless {
                         // Subtle specular rim: bright top edge fading out, faint shade at the bottom.
                         shape.stroke(
                             LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.06), .black.opacity(0.05)], startPoint: .top, endPoint: .bottom),
@@ -176,14 +180,14 @@ private struct ModulaGlassModifier<S: Shape>: ViewModifier {
                 .overlay {
                     if needsBorder {
                         increasedContrastBorder
-                    } else {
+                    } else if !borderless {
                         shape.stroke(
                             LinearGradient(colors: [.white.opacity(accessibility.opaque ? 0 : 0.5), Color.primary.opacity(0.08)], startPoint: .top, endPoint: .bottom),
                             lineWidth: 0.7
                         )
                     }
                 }
-                .shadow(color: .black.opacity(prominent ? 0.14 : 0.06), radius: prominent ? 6 : 4, y: 2)
+                .shadow(color: .black.opacity(borderless ? 0 : prominent ? 0.14 : 0.06), radius: prominent ? 6 : 4, y: 2)
         }
     }
 
@@ -248,8 +252,8 @@ private struct ModulaChromePanelModifier<S: Shape>: ViewModifier {
 
 extension View {
     /// Liquid Glass on iOS 26 (material fallback when unavailable or with Reduce Transparency).
-    func modulaGlass<S: Shape>(in shape: S, interactive: Bool = true, tint: Color? = nil, prominent: Bool = false, specular: Bool = false, neverClear: Bool = false) -> some View {
-        modifier(ModulaGlassModifier(shape: shape, interactive: interactive, tint: tint, prominent: prominent, specular: specular, neverClear: neverClear))
+    func modulaGlass<S: Shape>(in shape: S, interactive: Bool = true, tint: Color? = nil, prominent: Bool = false, specular: Bool = false, neverClear: Bool = false, borderless: Bool = false) -> some View {
+        modifier(ModulaGlassModifier(shape: shape, interactive: interactive, tint: tint, prominent: prominent, specular: specular, neverClear: neverClear, borderless: borderless))
     }
 
     /// A temporary chrome panel carrying real text over live content

@@ -3199,6 +3199,7 @@ struct BoardView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.modulaPaletteSelection) private var paletteSelection
+    @Environment(\.shellChromeMetrics) private var shellChromeMetrics
     private var store: BoardStore { BoardStore.shared }
     @State private var editing = false
     // Scroll offset of the visible page (0 at rest) — drives the top blur.
@@ -3230,7 +3231,12 @@ struct BoardView: View {
         let layout = store.layout
         GeometryReader { outer in
             let topClearance = outer.safeAreaInsets.top
+            // Embedded, the shell floats its accessory strip and tab
+            // capsule over the Board: the last widget must be able to
+            // rest clear of both, which the standalone clearance
+            // (safe bottom + dots) never included (2026-12-15 QA).
             let bottomClearance = BoardEdges.bottomClearance(safeBottom: outer.safeAreaInsets.bottom, pages: layout.pages.count)
+                + (isEmbedded ? shellChromeMetrics.reservedBottomHeight : 0)
             let edgeTint = BoardWallpaper.edgeTint(
                 layout.wallpaper,
                 context: BoardWallpaperContext(selection: paletteSelection, scheme: systemScheme))
@@ -3266,14 +3272,34 @@ struct BoardView: View {
                 .opacity(topBlurOpacity)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: topBlurOpacity)
                 .allowsHitTesting(false)
+              } else {
+                // Embedded under the fixed glass tabs: a short edge
+                // fade once scrolled, so widgets no longer hard-clip
+                // at the seam under the tabs (2026-12-15 QA).
+                ModulaEdgeBlur(
+                    edge: .top,
+                    base: edgeTint.map(ModulaEdgeBlurBase.custom) ?? .canvas,
+                    extendsIntoSafeArea: false,
+                    reduceTransparency: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
+                )
+                .frame(height: ModulaEdgeBlur.restingFade)
+                .opacity(topBlurOpacity)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: topBlurOpacity)
+                .allowsHitTesting(false)
               }
             }
             .overlay(alignment: .bottom) {
                 ZStack(alignment: .bottom) {
-                    ModulaEdgeBlur(edge: .bottom, base: edgeTint.map(ModulaEdgeBlurBase.custom) ?? .canvas)
-                        .frame(height: BoardEdges.bottomBlurHeight)
+                    // Embedded, no Board bottom blur: the shell chrome
+                    // already floats there, and a blur under its glass
+                    // was bars piling on bars. Dots sit above the chrome.
+                    if !isEmbedded {
+                        ModulaEdgeBlur(edge: .bottom, base: edgeTint.map(ModulaEdgeBlurBase.custom) ?? .canvas)
+                            .frame(height: BoardEdges.bottomBlurHeight)
+                    }
                     if layout.pages.count > 1 {
-                        BoardPageDots(count: layout.pages.count, page: $page).padding(.bottom, 12)
+                        BoardPageDots(count: layout.pages.count, page: $page)
+                            .padding(.bottom, isEmbedded ? shellChromeMetrics.reservedBottomHeight + 8 : 12)
                     }
                 }
             }
