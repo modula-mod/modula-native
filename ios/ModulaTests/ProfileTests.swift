@@ -1039,6 +1039,36 @@ final class IdentityShelfViewTests: XCTestCase {
                        "Reels keeps its own recent videos page whatever Media chose")
     }
 
+    func testMediaDropdownCarriesTheSharedSortItApplies() {
+        // The one shared sort orders Posts and Media alike, so
+        // both chevrons offer it: Most liked picked on Posts can
+        // leave Photos honestly unavailable until the server
+        // confirms that order, and the Media dropdown itself must
+        // carry the way back to Recent first.
+        XCTAssertEqual(IdentityTabDropdownPolicy.sorts(for: .posts), [.recent, .mostLiked])
+        XCTAssertEqual(IdentityTabDropdownPolicy.sorts(for: .media), [.recent, .mostLiked])
+        XCTAssertEqual(IdentityTabDropdownPolicy.sorts(for: .media).map(\.title),
+                       ["Recent first", "Most liked"])
+        for shelf in [ProfileShelfTab.reels, .modules, .followers, .following,
+                      .connections, .links, .saved, .liked, .replies] {
+            XCTAssertTrue(IdentityTabDropdownPolicy.sorts(for: shelf).isEmpty,
+                          "\(shelf.title) has no dropdown, so it gets no sort")
+        }
+        var choice = IdentityShelfChoice()
+        choice.media = .photos
+        choice.sort = .mostLiked
+        XCTAssertEqual(choice.query(for: .media),
+                       IdentityPostQuery(view: .photos, sort: .mostLiked),
+                       "Media really applies the sort its dropdown now names")
+        XCTAssertEqual(choice.query(for: .reels),
+                       IdentityPostQuery(view: .videos, sort: .recent),
+                       "Reels stays recent whatever the shared sort says")
+        choice.sort = .recent
+        XCTAssertEqual(choice.query(for: .media),
+                       IdentityPostQuery(view: .photos, sort: .recent),
+                       "Recent first in the Media dropdown is the way back")
+    }
+
     func testChoiceIsRememberedPerAccountAndIdentityOnly() {
         let defaults = UserDefaults(suiteName: "identity-shelf-choice-tests")!
         defaults.removePersistentDomain(forName: "identity-shelf-choice-tests")

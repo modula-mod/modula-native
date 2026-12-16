@@ -1632,10 +1632,12 @@ struct ProfileView: View {
     /// same remembered choice the trailing View entry writes, so
     /// the two can never disagree: Media is all media, photos or
     /// videos, and the tab renames itself to the choice; Posts is
-    /// all or text posts, with the named sort -- recent, or most
-    /// liked only where the server confirms it applied that order,
-    /// an honest unavailable shelf until then, never a re-sorted
-    /// recent page. No Highlights, no Replies, no livestreams: no
+    /// all or text posts. Both carry the named sort, because both
+    /// queries apply the one shared sort -- recent, or most liked
+    /// only where the server confirms it applied that exact view
+    /// and order, an honest unavailable shelf until then, never a
+    /// re-sorted recent page, with Recent first reachable in the
+    /// same dropdown. No Highlights, no Replies, no livestreams: no
     /// producer or field stands behind them (see
     /// IdentityTabDropdownPolicy). Layout, grid size and the
     /// view's address stay in View, beside Edit.
@@ -1654,8 +1656,9 @@ struct ProfileView: View {
                 }
             }),
         ]
-        if tab == .posts {
-            sections.append(.init(id: "sort", title: "Sort by", options: IdentityPostSort.allCases.map { sort in
+        let sorts = IdentityTabDropdownPolicy.sorts(for: tab)
+        if !sorts.isEmpty {
+            sections.append(.init(id: "sort", title: "Sort by", options: sorts.map { sort in
                 .init(id: sort.rawValue, title: sort.title, symbol: sort.symbol,
                       selected: sort == shelfChoice.sort) {
                     chooseShelf({ $0.sort = sort }, profile: profile)
@@ -1663,7 +1666,8 @@ struct ProfileView: View {
                 }
             }))
         }
-        return IdentityShelfMenu(sections: sections)
+        return IdentityShelfMenu(sections: sections,
+                                 accessibilityValue: shelfChoice.sort.title)
     }
 
     /// The real options of the shelf on show, in one named View

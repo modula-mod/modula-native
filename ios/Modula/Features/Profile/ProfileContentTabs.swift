@@ -1065,6 +1065,17 @@ enum IdentityTabDropdownPolicy {
         default: []
         }
     }
+
+    /// The named sort in that same dropdown. Both shelves with
+    /// views apply the one shared sort in their query
+    /// (IdentityShelfChoice.query), so both chevrons must offer
+    /// it: Most liked picked on Posts also orders Media, and
+    /// until the server confirms that order Media is honestly
+    /// unavailable, so the Media dropdown itself has to carry
+    /// the way back to Recent first. No views, no sort.
+    static func sorts(for shelf: ProfileShelfTab) -> [IdentityPostSort] {
+        views(for: shelf).isEmpty ? [] : IdentityPostSort.allCases
+    }
 }
 
 /// The anchored View dropdown a shelf offers, as plain data. Every
@@ -1088,6 +1099,9 @@ struct IdentityShelfMenu {
         let options: [Option]
     }
     let sections: [Section]
+    /// The standing sort, in words, for VoiceOver on the chevron
+    /// that offers it; nil where the menu carries no sort.
+    var accessibilityValue: String? = nil
 }
 
 /// The posts layout one viewer chose for one tab of one identity.
@@ -1224,9 +1238,10 @@ enum IdentityTextTabs {
 /// nobody can see is a choice nobody makes, and choosing from it
 /// lands on that tab in the chosen view.
 /// Words stay at least 44 points wide in a 48-point row that grows
-/// with Dynamic Type, the chevron takes the row's full height
-/// beside its word, VoiceOver hears the name and the selection, the
-/// order follows the layout direction, and Reduce Motion lands the
+/// with Dynamic Type, and the chevron -- a separate control beside
+/// its word -- keeps at least that same 44 by 48 target with no
+/// background of its own. VoiceOver hears the name and the
+/// selection, the order follows the layout direction, and Reduce Motion lands the
 /// change at once. Tabs switch by tap alone: horizontal gestures
 /// over the content belong to post carousels.
 struct IdentityShelfTabBar: View {
@@ -1426,11 +1441,15 @@ struct IdentityShelfTabBar: View {
                     Image(systemName: "chevron.down")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                        .frame(width: 32)
-                        .frame(minHeight: 48)
+                        // The glyph stays small; the target does
+                        // not. This Menu is its own control, so it
+                        // needs the full minimum width itself --
+                        // plain, no capsule or button background.
+                        .frame(minWidth: ModulaLayout.minimumTouch, minHeight: 48)
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel("\(entry.title) options")
+                .accessibilityValue(shelfMenu.menu.accessibilityValue ?? "")
                 .accessibilityHint("Choose what this tab shows")
                 .accessibilityIdentifier("profile.tab.\(shelfMenu.shelf.rawValue).dropdown")
             }
@@ -1445,6 +1464,7 @@ struct IdentityShelfTabBar: View {
                     .fill(accent)
                     .frame(height: 3.5)
                     .accessibilityHidden(true)
+                    .allowsHitTesting(false)
             }
         }
     }
