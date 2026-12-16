@@ -383,6 +383,9 @@ struct AppearanceSettingsView: View {
                     }
                     .buttonStyle(.plain)
                     .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Circle())
+                    .contentShape(.hoverEffect, Circle())
+                    .hoverEffect(.highlight)
                     .accessibilityLabel(accent.title)
                     .accessibilityAddTraits(selected ? .isSelected : [])
                     .accessibilityIdentifier("appearance.accent.\(accent.rawValue)")
@@ -400,6 +403,9 @@ struct AppearanceSettingsView: View {
                 }
                 .buttonStyle(.plain)
                 .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Circle())
+                .contentShape(.hoverEffect, Circle())
+                .hoverEffect(.highlight)
                 .accessibilityLabel("Custom accent colour")
                 .accessibilityHint("Opens a grid, spectrum and sliders picker. Nothing changes until you save.")
                 .accessibilityIdentifier("appearance.accent.custom")
@@ -1145,6 +1151,14 @@ struct AccentColourDraft: Equatable {
 
     static func clamp(_ value: Double) -> Double { min(1, max(0, value)) }
 
+    /// X find 813: one stored 8-bit step. The current channel is rounded to
+    /// the value the hex would actually store first, so holding a stepper
+    /// walks 0...255 exactly and stops at both ends.
+    static func steppedChannel(_ value: Double, by steps: Int) -> Double {
+        let current = Int((clamp(value) * 255).rounded())
+        return Double(min(255, max(0, current + steps))) / 255
+    }
+
     var hex: String {
         String(format: "#%02X%02X%02X",
                Int((Self.clamp(red) * 255).rounded()),
@@ -1400,10 +1414,36 @@ struct AccentColourPickerView: View {
                 Text("\(Int((value.wrappedValue * 255).rounded()))")
                     .font(.subheadline.monospaced()).foregroundStyle(.secondary)
             }
-            Slider(value: value, in: 0...1)
-                .tint(draft.color)
-                .accessibilityLabel("\(title) channel")
-                .accessibilityValue("\(Int((value.wrappedValue * 255).rounded())) of 255, \(draft.spokenDescription)")
+            HStack(spacing: 4) {
+                stepButton(title, value: value, by: -1, symbol: "minus", verb: "Decrease")
+                Slider(value: value, in: 0...1)
+                    .tint(draft.color)
+                    .accessibilityLabel("\(title) channel")
+                    .accessibilityValue("\(Int((value.wrappedValue * 255).rounded())) of 255, \(draft.spokenDescription)")
+                stepButton(title, value: value, by: 1, symbol: "plus", verb: "Increase")
+            }
         }
+    }
+
+    /// Hold to keep stepping one 8-bit value at a time. Local draft only:
+    /// nothing persists until Save, and the Slider stays the adjustable
+    /// VoiceOver route beside it.
+    private func stepButton(_ title: String, value: Binding<Double>, by steps: Int,
+                            symbol: String, verb: String) -> some View {
+        let stored = Int((AccentColourDraft.clamp(value.wrappedValue) * 255).rounded())
+        return Button {
+            value.wrappedValue = AccentColourDraft.steppedChannel(value.wrappedValue, by: steps)
+            refusal = nil
+        } label: {
+            Image(systemName: symbol)
+                .font(.subheadline.weight(.semibold))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .buttonRepeatBehavior(.enabled)
+        .disabled(steps < 0 ? stored <= 0 : stored >= 255)
+        .accessibilityLabel("\(verb) \(title.lowercased()) by one")
+        .accessibilityIdentifier("appearance.accent.picker.\(title.lowercased()).\(verb.lowercased())")
     }
 }

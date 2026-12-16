@@ -322,7 +322,7 @@ struct AudioRoomCreateSheet: View {
                             .id(AudioRoomCreateField.title)
                         fieldErrorRow(.title)
                         TextField("Description (optional)", text: $description, axis: .vertical)
-                            .lineLimit(3...)
+                            .lineLimit(3...6)
                             .focused($focused, equals: .description)
                             .accessibilityHint(fieldErrors[.description]?.message ?? "")
                             .accessibilityIdentifier("audioRooms.create.description")

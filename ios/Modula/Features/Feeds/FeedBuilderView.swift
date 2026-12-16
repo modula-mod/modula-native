@@ -11,6 +11,7 @@ import SwiftUI
 struct FeedBuilderView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Nil creates a feed; set edits an owned custom feed.
     let feed: ModulaFeed?
@@ -116,6 +117,9 @@ struct FeedBuilderView: View {
                                     .accessibilityHidden(true)
                             }
                             .buttonStyle(.plain)
+                            .contentShape(Circle())
+                            .contentShape(.hoverEffect, Circle())
+                            .hoverEffect(.highlight)
                             .accessibilityLabel("\(choice.label) icon")
                             .accessibilityAddTraits(draft.icon == choice.symbol ? .isSelected : [])
                             .accessibilityIdentifier("feeds.builder.icon.\(choice.symbol)")
@@ -184,7 +188,14 @@ struct FeedBuilderView: View {
                             Image(systemName: draft.ranking == ranking ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(draft.ranking == ranking ? app.appearance.liveAccent : .secondary)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(ranking.title).font(.body.weight(.medium))
+                                // X find 784: the same words gain weight when
+                                // chosen; size never changes, and the checkmark
+                                // and selected trait still carry the state.
+                                Text(ranking.title)
+                                    .font(.body.weight(draft.ranking == ranking ? .semibold : .medium))
+                                    .contentTransition(.interpolate)
+                                    .animation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .snappy,
+                                               value: draft.ranking)
                                 Text(ranking.blurb).font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer(minLength: 8)
@@ -471,9 +482,11 @@ private struct FlowChips: View {
     var onRemove: (String) -> Void
 
     var body: some View {
-        // A flexible layout without a custom Layout type: chips wrap via
-        // LazyVGrid's adaptive columns, which is enough for short tags.
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 6)], alignment: .leading, spacing: 6) {
+        // X find 756: measured wrapping, not fixed adaptive columns.
+        // Keywords can run to 100 characters and tags/topics to 80, so a
+        // 72pt column truncated real entries; each chip now takes its own
+        // measured width, clamped to the row when it alone is too wide.
+        ModulaFlowLayout(spacing: 6) {
             ForEach(labels, id: \.self) { label in
                 HStack(spacing: 4) {
                     Text(label)
