@@ -3,12 +3,17 @@ import XCTest
 
 @MainActor
 final class Round49Tests: XCTestCase {
-    private func convo(_ id: String, minutesAgo: Double, unread: Int = 0, group: Bool = false) -> Conversation {
+    private func convo(_ id: String, minutesAgo: Double, unread: Int = 0, group: Bool = false,
+                       lastMessageMinutesAgo: Double? = nil) -> Conversation {
         let people = group
             ? [ConversationParticipant(id: "a", handle: "a", displayName: "A A", avatarURL: nil),
                ConversationParticipant(id: "b", handle: "b", displayName: "B B", avatarURL: nil)]
             : [ConversationParticipant(id: "p\(id)", handle: "p\(id)", displayName: "Person \(id)", avatarURL: nil)]
-        return Conversation(id: id, kind: group ? .group : .direct, participants: people, lastMessage: nil,
+        return Conversation(id: id, kind: group ? .group : .direct, participants: people,
+                            lastMessage: lastMessageMinutesAgo.map {
+                                MessagePreview(id: "m\(id)", body: "",
+                                               sentAt: Date().addingTimeInterval(-$0 * 60), senderID: nil)
+                            },
                             unreadCount: unread, updatedAt: Date().addingTimeInterval(-minutesAgo * 60), titleOverride: nil)
     }
 
@@ -45,8 +50,69 @@ final class Round49Tests: XCTestCase {
     func testHelloRecentIsDirectChatsNewestFirstWhateverTheInboxOrder() {
         let list = [convo("old", minutesAgo: 500), convo("grp", minutesAgo: 1, group: true),
                     convo("mid", minutesAgo: 60), convo("new", minutesAgo: 2)]
-        XCTAssertEqual(HelloPickerRules.recent(list).map(\.id), ["new", "mid", "old"])
-        XCTAssertTrue(HelloPickerRules.recent([]).isEmpty)
+        XCTAssertEqual(HelloPickerRules.recent(list, isHidden: { _ in false },
+                                               unlockedThisSession: false).map(\.id),
+                       ["new", "mid", "old"])
+        XCTAssertTrue(HelloPickerRules.recent([], isHidden: { _ in false },
+                                              unlockedThisSession: false).isEmpty)
+    }
+
+    func testHelloHiddenChatsAreAbsentBeforeTheUnlock() {
+        // The hidden chat is the newest and unread: exactly the row
+        // that must not appear, be counted or be found by local
+        // search (all three are built from `recent`), and its person
+        // must not be quietly missing from suggestions either.
+        let list = [convo("secret", minutesAgo: 1, unread: 9, lastMessageMinutesAgo: 1),
+                    convo("open", minutesAgo: 60, lastMessageMinutesAgo: 60),
+                    convo("grp", minutesAgo: 2, group: true)]
+        let hidden: (String) -> Bool = { $0 == "secret" }
+        XCTAssertEqual(HelloPickerRules.recent(list, isHidden: hidden,
+                                               unlockedThisSession: false).map(\.id), ["open"])
+        let handles = HelloPickerRules.visibleDirectHandles(list, isHidden: hidden,
+                                                            unlockedThisSession: false)
+        XCTAssertEqual(handles, ["popen"])
+        // The same session unlock the conversation gate uses lets it
+        // back in, as itself.
+        XCTAssertEqual(HelloPickerRules.recent(list, isHidden: hidden,
+                                               unlockedThisSession: true).map(\.id),
+                       ["secret", "open"])
+        XCTAssertTrue(HelloPickerRules.visibleDirectHandles(list, isHidden: hidden,
+                                                            unlockedThisSession: true)
+            .contains("psecret"))
+    }
+
+    func testHelloRecencyIsTheLastMessageTimeTheRowShows() {
+        // `touched` changed a minute ago for a non-message reason but
+        // last spoke long before `spoke`; the trailing times and the
+        // order must agree. A chat with no messages sorts by its own
+        // change time and shows no time.
+        let list = [convo("touched", minutesAgo: 1, lastMessageMinutesAgo: 500),
+                    convo("spoke", minutesAgo: 90, lastMessageMinutesAgo: 60),
+                    convo("fresh", minutesAgo: 2)]
+        XCTAssertEqual(HelloPickerRules.recent(list, isHidden: { _ in false },
+                                               unlockedThisSession: false).map(\.id),
+                       ["fresh", "spoke", "touched"])
+    }
+
+    func testHelloSearchNeverShowsThePreviousQuerysPeople() {
+        typealias State = HelloPickerRules.SearchState<String>
+        let loaded = State.loaded(query: "ann", items: ["anna"])
+        XCTAssertEqual(loaded.items(for: "ann"), ["anna"])
+        XCTAssertFalse(loaded.isSearching(for: "ann"))
+        // A new query: the old people are unshowable and the state
+        // reads as searching, never as an empty result.
+        XCTAssertTrue(loaded.items(for: "bob").isEmpty)
+        XCTAssertTrue(loaded.isSearching(for: "bob"))
+        XCTAssertFalse(loaded.failed(for: "bob"))
+        let failed = State.failed(query: "ann")
+        XCTAssertTrue(failed.failed(for: "ann"))
+        XCTAssertFalse(failed.isSearching(for: "ann"))
+        XCTAssertFalse(failed.failed(for: "bob"))
+        XCTAssertTrue(failed.isSearching(for: "bob"))
+        XCTAssertTrue(State.idle.isSearching(for: "bob"))
+        XCTAssertTrue(State.loading(query: "ann").isSearching(for: "bob"))
+        XCTAssertTrue(State.loading(query: "bob").items(for: "bob").isEmpty)
+        XCTAssertFalse(State.idle.isSearching(for: ""))
     }
 
     func testHelloSearchMatchesNameHandleAndNickname() {

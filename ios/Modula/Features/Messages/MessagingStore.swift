@@ -4909,15 +4909,23 @@ extension MessagingStore {
 
     func presence(for actorID: String) -> PresenceItem? { presenceByActor[actorID] }
 
-    func refreshPresence(for actorIDs: [String]) async {
+    /// Asks in the caller's order (the picker asks newest chat first,
+    /// so the 50 cap keeps the people actually on screen, not a
+    /// `Set`'s arbitrary fifty) and returns the actor ids the server
+    /// actually answered for. A caller that draws presence should
+    /// draw it only for those ids: the cache keeps older answers, and
+    /// an unanswered or failed refresh must not dress one up as now.
+    @discardableResult
+    func refreshPresence(for actorIDs: [String]) async -> Set<String> {
         guard capabilities.presence, capabilities.privacyControls == false || privacy.presenceVisibility != .nobody else {
-            return
+            return []
         }
-        let ids = Array(Set(actorIDs.filter { !$0.isEmpty })).prefix(50)
-        guard !ids.isEmpty else { return }
-        if let items = try? await repository.presence(actorIDs: Array(ids)) {
-            for item in items { presenceByActor[item.actorId] = item }
-        }
+        var seen: Set<String> = []
+        let ids = actorIDs.filter { !$0.isEmpty && seen.insert($0).inserted }.prefix(50)
+        guard !ids.isEmpty else { return [] }
+        guard let items = try? await repository.presence(actorIDs: Array(ids)) else { return [] }
+        for item in items { presenceByActor[item.actorId] = item }
+        return Set(items.map(\.actorId))
     }
 
     // MARK: Voice notes

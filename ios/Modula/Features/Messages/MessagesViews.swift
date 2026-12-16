@@ -5465,13 +5465,18 @@ struct MessageRequestRow: View {
 /// greeting, search that answers from your own chats before the server
 /// has even replied, the two things you can start in one quiet tray,
 /// then the chats you actually have — newest first, with when you last
-/// spoke, what is unread and who is online right now — and only then,
-/// quieter, people you might know. Nothing is dressed up as data it is
-/// not: recency is the conversation's own `updatedAt`, presence is the
-/// store's capability-gated presence (online only; there is no Focus
-/// state for other people yet), a suggestion's reason is the follow
-/// relationship or the person's own bio, and identity kind is shown
-/// only when the payload carried it.
+/// spoke, what is unread and who presence says is online — and only
+/// then, quieter, people you might know. Nothing is dressed up as
+/// data it is not: recency is the last message's own time (the time
+/// the row shows), an online pip needs an answer from the presence
+/// refresh this picker ran when it opened, not a cached guess (there
+/// is no Focus state for other people yet), a suggestion's reason is
+/// the follow relationship or the payload's bio field, and identity
+/// kind is shown only when the payload carried it. Hidden chats are
+/// absent entirely — no row, no count, no local search hit, no
+/// presence ask — until the same session unlock the conversation
+/// gate uses; a server people result carries only server people
+/// data, so it says nothing about a hidden chat either.
 ///
 /// The pure decisions behind that, so they can be tested without a
 /// screen: which chats are recent, what a search matches, what may be
@@ -5483,11 +5488,86 @@ enum HelloPickerRules {
 
     /// Your 1:1 chats, newest first — sorted here rather than trusted
     /// from the inbox order, so "recent" is a fact, not an accident of
-    /// whatever page landed last.
-    static func recent(_ conversations: [Conversation]) -> [Conversation] {
-        MessagingOrdering.conversationsNewestFirst(
-            conversations.filter { $0.kind == .direct && !$0.participants.isEmpty }
-        )
+    /// whatever page landed last. A hidden chat is not in this list at
+    /// all before the session unlock (`LockedChatPolicy`, the same
+    /// rule the conversation route gate asks): the gate names nobody,
+    /// so the picker must not name them first, in a row, a count or a
+    /// search hit. Everything the picker derives from your chats is
+    /// built from this list or `visibleDirectHandles`, so there is no
+    /// second door. Archived chats stay in, as they always were:
+    /// archiving tidies the inbox, it does not lock anything, and
+    /// starting a chat with that person should find the thread.
+    static func recent(_ conversations: [Conversation],
+                       isHidden: (ConversationID) -> Bool,
+                       unlockedThisSession: Bool) -> [Conversation] {
+        conversations
+            .filter { $0.kind == .direct && !$0.participants.isEmpty
+                && LockedChatPolicy.mayOpen(hidden: isHidden($0.id),
+                                            unlockedThisSession: unlockedThisSession) }
+            .sorted { a, b in
+                let (x, y) = (activityDate(a), activityDate(b))
+                if x != y { return x > y }
+                if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
+                return a.id < b.id
+            }
+    }
+
+    /// When you last spoke: the last message's time, which is the
+    /// time the row shows, so the order and the trailing times cannot
+    /// disagree. A chat with no messages yet has no time to show and
+    /// sorts by when it last changed.
+    static func activityDate(_ conversation: Conversation) -> Date {
+        conversation.lastMessage?.sentAt ?? conversation.updatedAt
+    }
+
+    /// Handles this picker may know you already have a 1:1 with —
+    /// the same shape `directConversation` matches (not a group, at
+    /// most two participants), minus hidden chats before the unlock.
+    /// Suggestions are filtered with this, never with the store's
+    /// direct lookup: a hidden chat's person being quietly missing
+    /// from suggestions would itself say the chat exists.
+    static func visibleDirectHandles(_ conversations: [Conversation],
+                                     isHidden: (ConversationID) -> Bool,
+                                     unlockedThisSession: Bool) -> Set<String> {
+        var handles: Set<String> = []
+        for conversation in conversations
+        where conversation.kind != .group && conversation.participants.count <= 2
+            && LockedChatPolicy.mayOpen(hidden: isHidden(conversation.id),
+                                        unlockedThisSession: unlockedThisSession) {
+            handles.formUnion(conversation.participants.map { $0.handle.lowercased() })
+        }
+        return handles
+    }
+
+    /// Server search, tagged with the query it answered. The previous
+    /// query's people can never show under a new query — not during
+    /// the debounce, not during the request, not in the render before
+    /// the search task restarts — because every read asks for the
+    /// current query by name. A query with no answer yet is
+    /// "searching", never an empty result.
+    enum SearchState<Item> {
+        case idle
+        case loading(query: String)
+        case failed(query: String)
+        case loaded(query: String, items: [Item])
+
+        func items(for current: String) -> [Item] {
+            guard case .loaded(let query, let items) = self, query == current else { return [] }
+            return items
+        }
+
+        func failed(for current: String) -> Bool {
+            if case .failed(let query) = self { return query == current }
+            return false
+        }
+
+        func isSearching(for current: String) -> Bool {
+            guard !current.isEmpty else { return false }
+            switch self {
+            case .loaded(let query, _), .failed(let query): return query != current
+            case .idle, .loading: return true
+            }
+        }
     }
 
     /// Instant local search: name or handle, case- and
@@ -5535,7 +5615,9 @@ enum HelloPickerRules {
     }
 
     /// Why this person is here, in the only words the data supports:
-    /// the real follow relationship first, then their own bio. Never
+    /// the real follow relationship first, then the payload's bio
+    /// field — a search hit carries the index excerpt there, so the
+    /// row shows the words and never labels them a bio. Never
     /// "Suggested for you", never an invented mutual friend.
     static func personContext(followsViewer: Bool, isFollowing: Bool, bio: String?) -> String? {
         if followsViewer && isFollowing { return "You follow each other" }
@@ -5592,9 +5674,11 @@ struct NewConversationView: View {
     @State private var peopleLoading = false
     @State private var peopleFailed = false
     @State private var query = ""
-    @State private var results: [DiscoverPerson] = []
-    @State private var searchingPeople = false
-    @State private var searchFailed = false
+    @State private var searchState: HelloPickerRules.SearchState<DiscoverPerson> = .idle
+    /// Actor ids the presence refresh actually answered for when this
+    /// picker opened; anyone else gets no pip, whatever the store's
+    /// cache remembers from earlier.
+    @State private var presenceConfirmedIDs: Set<String> = []
     @State private var searchRetry = 0
     @State private var showAllRecent = false
     @State private var showAllSuggestions = false
@@ -5604,13 +5688,26 @@ struct NewConversationView: View {
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var isSearching: Bool { !trimmedQuery.isEmpty }
 
-    private var recentDirect: [Conversation] { HelloPickerRules.recent(app.messaging.conversations) }
+    private var searchingPeople: Bool { searchState.isSearching(for: trimmedQuery) }
+    private var searchFailed: Bool { searchState.failed(for: trimmedQuery) }
 
-    /// Suggestions without people you already chat with (or yourself).
+    private var recentDirect: [Conversation] {
+        HelloPickerRules.recent(app.messaging.conversations,
+                                isHidden: { app.messaging.isHidden($0) },
+                                unlockedThisSession: app.messaging.hiddenUnlockedThisSession)
+    }
+
+    /// Suggestions without people you already chat with (or yourself)
+    /// — "already chat with" only as far as this picker may know, so
+    /// a hidden chat neither removes nor marks its person here.
     private var suggestions: [DiscoverPerson] {
         let own = app.profile.ownProfile?.handle.lowercased()
+        let chatted = HelloPickerRules.visibleDirectHandles(
+            app.messaging.conversations,
+            isHidden: { app.messaging.isHidden($0) },
+            unlockedThisSession: app.messaging.hiddenUnlockedThisSession)
         return people.filter { p in
-            p.handle.lowercased() != own && app.messaging.directConversation(with: p.handle) == nil
+            p.handle.lowercased() != own && !chatted.contains(p.handle.lowercased())
         }
     }
 
@@ -5626,7 +5723,8 @@ struct NewConversationView: View {
     /// Server people, minus anyone the local section already shows.
     private var serverMatches: [DiscoverPerson] {
         let shown = Set(localMatches.compactMap { $0.participants.first?.handle.lowercased() })
-        return results.filter { !shown.contains($0.handle.lowercased()) }
+        return searchState.items(for: trimmedQuery)
+            .filter { !shown.contains($0.handle.lowercased()) }
     }
 
     var body: some View {
@@ -5667,32 +5765,37 @@ struct NewConversationView: View {
         .task {
             await app.messaging.loadInboxIfNeeded()
             // Real presence for the people on screen, capability- and
-            // privacy-gated inside the store; no answer, no pip.
-            await app.messaging.refreshPresence(
+            // privacy-gated inside the store, asked in recency order
+            // and only for visible chats; no answer for a person, no
+            // pip for them.
+            presenceConfirmedIDs = await app.messaging.refreshPresence(
                 for: recentDirect.compactMap { $0.participants.first?.id })
             await loadPeople()
         }
         // Real people search (`GET /v1/search?entityType=profile`), debounced 250 ms.
         .task(id: "\(searchRetry)|\(query)") {
             let q = trimmedQuery
-            guard !q.isEmpty else { results = []; searchingPeople = false; searchFailed = false; return }
-            searchingPeople = true
-            searchFailed = false
+            guard !q.isEmpty else { searchState = .idle; return }
+            // Loading drops the previous query's people at once; the
+            // query tag on every state means they were already
+            // unshowable in the render before this task restarted.
+            searchState = .loading(query: q)
             try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, trimmedQuery == q else { return }
             do {
                 let page = try await GreenfieldDiscoverRepository(client: app.client)
                     .search(query: q, entityType: "profile", cursor: nil)
-                guard !Task.isCancelled else { return }
+                // A response for a query nobody is asking any more is
+                // dropped, not shown.
+                guard !Task.isCancelled, trimmedQuery == q else { return }
                 let own = app.profile.ownProfile?.handle.lowercased()
-                results = page.results.compactMap(\.person).filter { $0.handle.lowercased() != own }
+                searchState = .loaded(query: q, items: page.results.compactMap(\.person)
+                    .filter { $0.handle.lowercased() != own })
             } catch {
                 // A failed search is not "nobody exists": it says so.
-                guard !Task.isCancelled else { return }
-                results = []
-                searchFailed = true
+                guard !Task.isCancelled, trimmedQuery == q else { return }
+                searchState = .failed(query: q)
             }
-            searchingPeople = false
         }
         .accessibilityIdentifier("messages.new")
     }
@@ -5926,7 +6029,8 @@ struct NewConversationView: View {
     @ViewBuilder
     private func recentRow(_ c: Conversation) -> some View {
         if let p = c.participants.first {
-            let online = app.messaging.presence(for: p.id)?.status == .online
+            let online = presenceConfirmedIDs.contains(p.id)
+                && app.messaging.presence(for: p.id)?.status == .online
             let typing = !(app.messaging.typingPeople[c.id] ?? []).isEmpty
             MessagePersonRow(
                 name: app.messaging.title(for: c),
@@ -5966,6 +6070,10 @@ struct NewConversationView: View {
             affiliations: person.affiliations,
             emphasis: emphasis
         ) {
+            // The row itself is server people data only. Routing is
+            // the route every chat takes, so a hidden chat lands on
+            // the conversation gate that names nobody and asks for
+            // Face ID or the passcode — never opened from here.
             if let existing = app.messaging.directConversation(with: person.handle) {
                 go(.messages(.conversation(existing.id)))
             } else {
@@ -5992,7 +6100,10 @@ struct NewConversationView: View {
                 }
             }
             if searchFailed {
-                quietFailure("Couldn't search modula just now.") { searchRetry += 1 }
+                quietFailure("Couldn't search modula just now.") {
+                    searchState = .loading(query: trimmedQuery)
+                    searchRetry += 1
+                }
             } else if !serverMatches.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("People on modula")
@@ -6004,16 +6115,16 @@ struct NewConversationView: View {
                             .accessibilityIdentifier("messages.new.result.\(person.handle)")
                     }
                 }
-            } else if !searchingPeople, localMatches.isEmpty {
-                emptyState(symbol: "magnifyingglass",
-                           title: "No one matches “\(trimmedQuery)”",
-                           message: "Check the spelling, or try their @handle.")
-            } else if searchingPeople, localMatches.isEmpty {
+            } else if searchingPeople {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
                     Text("Looking for “\(trimmedQuery)”…").font(.subheadline).foregroundStyle(.secondary)
                 }
                 .accessibilityElement(children: .combine)
+            } else if localMatches.isEmpty {
+                emptyState(symbol: "magnifyingglass",
+                           title: "No one matches “\(trimmedQuery)”",
+                           message: "Check the spelling, or try their @handle.")
             }
         }
     }
@@ -6093,6 +6204,9 @@ struct MessagePersonRow: View {
     var emphasis: HelloRowEmphasis = .standard
     /// Non-nil in the group picker: chosen, or not yet.
     var selected: Bool?
+    /// Non-nil when the row cannot be tapped (a full group), in the
+    /// words VoiceOver should give for why.
+    var disabledHint: String?
     var action: () -> Void
 
     @Environment(AppEnvironment.self) private var app
@@ -6138,22 +6252,19 @@ struct MessagePersonRow: View {
                             AffiliationBylineMark(model: affiliation, size: 15)
                                 .accessibilityHidden(true)
                         }
-                        if let kindLabel {
-                            Text(kindLabel)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.primary.opacity(0.06), in: Capsule())
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                                .accessibilityHidden(true)
+                        if let kindLabel, !dynamicTypeSize.isAccessibilitySize {
+                            kindChip(kindLabel).fixedSize(horizontal: true, vertical: false)
                         }
                     }
                     Text(context.map { "@\(handle) · \($0)" } ?? "@\(handle)")
                         .font(.caption)
                         .foregroundStyle(unread ? Color.primary.opacity(0.8) : Color.secondary)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    // At accessibility sizes the chip gets its own line
+                    // instead of squeezing the name out of its row.
+                    if let kindLabel, dynamicTypeSize.isAccessibilitySize {
+                        kindChip(kindLabel)
+                    }
                 }
                 Spacer(minLength: 8)
                 trailing
@@ -6172,7 +6283,20 @@ struct MessagePersonRow: View {
         .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: selected)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(selected == nil ? "Message \(accessibilityText)" : accessibilityText)
+        .disabled(disabledHint != nil)
         .accessibilityAddTraits(selected == true ? AccessibilityTraits([.isButton, .isSelected]) : .isButton)
+        .accessibilityHint(disabledHint ?? "")
+    }
+
+    private func kindChip(_ label: String) -> some View {
+        Text(label)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Color.primary.opacity(0.06), in: Capsule())
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder
@@ -6208,11 +6332,14 @@ struct MessagePersonRow: View {
 }
 
 /// The picker's face. A real photo through the shared image cache (the
-/// same key `ModulaAvatar` uses, so a face already on screen anywhere
-/// is already here), and for someone without one a deep colour that
-/// is theirs alone in this list, with their initials in white. The
-/// shared avatar elsewhere is untouched; this is the one screen where
-/// telling people apart at a glance is the whole job.
+/// same `avatar:` key `ModulaAvatar` uses, so a face already on
+/// screen anywhere is already here), and for someone without one a
+/// deep colour picked stably from a small palette by their handle —
+/// the same person always wears it, though with eight colours two
+/// people can share one — with their initials in white. The shared
+/// avatar elsewhere is untouched; this is the one screen where
+/// telling people apart at a glance is the whole job, and a person
+/// without a photo does look different here than on other screens.
 struct HelloAvatar: View {
     let name: String
     let handle: String

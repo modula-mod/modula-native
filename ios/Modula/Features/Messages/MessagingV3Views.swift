@@ -633,6 +633,7 @@ struct NewGroupView: View {
             let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !q.isEmpty else { searchingPeople = false; return }
             searchingPeople = true
+            peopleError = nil
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
             await searchPeople(q)
@@ -727,7 +728,9 @@ struct NewGroupView: View {
                 badge: person.effectiveBadge,
                 affiliations: person.affiliations,
                 emphasis: .standard,
-                selected: chosen
+                selected: chosen,
+                disabledHint: !chosen && isFull
+                    ? "This group is full. Remove someone to add another person." : nil
             ) {
                 if chosen {
                     selected.removeAll { $0.id == person.id }
