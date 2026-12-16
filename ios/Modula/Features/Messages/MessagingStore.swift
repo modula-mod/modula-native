@@ -3826,12 +3826,24 @@ extension MessagingStore {
         }
     }
 
-    func loadGroup(_ id: ConversationID) async {
-        guard capabilities.groups else { return }
+    /// How a group load ended, so a caller already holding a cached
+    /// group can tell a fresh copy from a failed refresh. The store's
+    /// actionError cannot say that: success leaves it alone, so a
+    /// stale "Couldn't load group info." looks exactly like a new one.
+    enum GroupLoadOutcome: Equatable { case loaded, failed, cancelled }
+
+    @discardableResult
+    func loadGroup(_ id: ConversationID) async -> GroupLoadOutcome {
+        guard capabilities.groups else { return .failed }
         do {
             groups[id] = try await repository.group(id)
+            return .loaded
         } catch {
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                return .cancelled
+            }
             actionError = "Couldn't load group info."
+            return .failed
         }
     }
 

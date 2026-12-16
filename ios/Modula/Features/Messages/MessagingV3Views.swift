@@ -687,6 +687,14 @@ struct GroupInfoView: View {
     @State private var confirmLeave = false
     @State private var loading = true
     @State private var error: String?
+    /// A cached group is on screen but its refresh did not land, so
+    /// what is shown is never presented as current.
+    @State private var refreshError: String?
+    /// What the name and description fields were last filled with
+    /// from a group, so a refresh can update untouched fields without
+    /// ever taking back anything typed since.
+    @State private var seededTitle: String?
+    @State private var seededDescription: String?
 
     private var group: GroupDetail? { app.messaging.groups[conversationID] }
 
@@ -695,6 +703,13 @@ struct GroupInfoView: View {
             if let group {
                 if let error {
                     Section { Text(error).foregroundStyle(.red) }
+                }
+                if let refreshError {
+                    Section {
+                        Text(refreshError).foregroundStyle(.secondary)
+                        Button("Try again") { Task { await load() } }
+                            .disabled(loading)
+                    }
                 }
                 if group.canAdmin {
                     Section("Group") {
@@ -793,17 +808,41 @@ struct GroupInfoView: View {
     private func load() async {
         loading = true
         let before = app.messaging.actionError
-        await app.messaging.loadGroup(conversationID)
+        let outcome = await app.messaging.loadGroup(conversationID)
         loading = false
-        if let group = app.messaging.groups[conversationID] {
-            title = group.title
-            description = group.description ?? ""
-            error = nil
-        } else {
+        guard let group = app.messaging.groups[conversationID] else {
             // loadGroup also returns without an error when groups are not on
             // this server, so a failure must never spin forever.
-            error = message(after: before, fallback: "Couldn't load group info.")
+            // Cancellation writes no error.
+            if outcome != .cancelled {
+                error = message(after: before, fallback: "Couldn't load group info.")
+            }
+            return
         }
+        switch outcome {
+        case .loaded:
+            if fieldsUntouched { seedFields(from: group) }
+            error = nil
+            refreshError = nil
+        case .failed:
+            // The cached group stays usable, but it is not passed off
+            // as current, and anything typed since it loaded stays.
+            if seededTitle == nil { seedFields(from: group) }
+            refreshError = "Couldn't refresh this group. What's shown may not be up to date."
+        case .cancelled:
+            if seededTitle == nil { seedFields(from: group) }
+        }
+    }
+
+    private var fieldsUntouched: Bool {
+        seededTitle == nil || (title == seededTitle && description == seededDescription)
+    }
+
+    private func seedFields(from group: GroupDetail) {
+        title = group.title
+        description = group.description ?? ""
+        seededTitle = title
+        seededDescription = description
     }
 
     /// The store's error from THIS call, never a stale one left by an
