@@ -1090,12 +1090,17 @@ struct PeoplePicker: View {
         }
     }
 
-    private var recentPeople: [PeoplePickerPerson] {
+    private func recentPeople(in results: [PeoplePickerPerson]) -> [PeoplePickerPerson] {
         let all = Dictionary(uniqueKeysWithValues: results.map { ($0.id, $0) })
         return recentIDs.compactMap { all[$0] }
     }
 
     var body: some View {
+        // Batch I: results merges, dedupes, maps and filters three
+        // people lists. Recent empty check, recent list and the main
+        // list ran it three times per render when recents existed.
+        let results = self.results
+        let recentPeople = query.isEmpty ? self.recentPeople(in: results) : []
         NavigationStack {
             List {
                 Section {

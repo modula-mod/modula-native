@@ -246,8 +246,15 @@ struct GubicHubView: View {
             sampleCard
             GubicAccentButton(title: "Making a game?", symbol: "hammer", compact: true) { tab = .create }
         } else {
+            // Batch I: filtered is a computed filter over all games; the
+            // empty check and the results shelf each ran it again.
+            let filtered = (query.isEmpty && category == nil) ? [] : self.filtered
             if !store.categories.isEmpty { categoryChips }
             if query.isEmpty && category == nil {
+                // Batch I: gamesByID is computed, so the compactMap below
+                // rebuilt the whole dictionary once per shelf game id,
+                // despite its once-per-render comment. Bind it once here.
+                let gamesByID = self.gamesByID
                 // Each game exactly once: server-named shelves, then the rest.
                 ForEach(GubicPresentation.shelves(featured: store.featured.map(\.id),
                                                   newReleases: store.newReleases.map(\.id),

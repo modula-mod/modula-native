@@ -131,6 +131,10 @@ struct CommunityHubView: View {
                 symbol: "person.3"
             )
         } else {
+            // Batch I: visibleCommunities filters and sorts the loaded
+            // directory. The header count, the list and every row task
+            // (last-id pagination check) each ran it again.
+            let visibleCommunities = self.visibleCommunities
             if let message = app.communities.directoryState.message {
                 CommunityStateBanner(message: message, symbol: stateSymbol(app.communities.directoryState))
             }
@@ -149,7 +153,7 @@ struct CommunityHubView: View {
             if scope == .topics {
                 categoryRail
             }
-            directoryHeader
+            directoryHeader(count: visibleCommunities.count)
             LazyVStack(spacing: 12) {
                 ForEach(visibleCommunities) { community in
                     CommunityDirectoryCard(community: community) { open(community) }
@@ -186,8 +190,7 @@ struct CommunityHubView: View {
         return list
     }
 
-    private var directoryHeader: some View {
-        let count = visibleCommunities.count
+    private func directoryHeader(count: Int) -> some View {
         return HStack(spacing: 8) {
             Text("\(count) \(count == 1 ? "community" : "communities")")
                 .font(.subheadline.weight(.semibold))
