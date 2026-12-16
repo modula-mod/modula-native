@@ -61,7 +61,7 @@ struct LegalDocument: Identifiable, Hashable, Sendable {
     // Batch P: ISO calendar, POSIX, UTC and yyyy-MM-dd are all fixed,
     // so the computed date below needs no fresh formatter per read.
     // Read-only after creation.
-    nonisolated(unsafe) private static let lastUpdatedFormatter: DateFormatter = {
+    private static let lastUpdatedFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .iso8601)
         formatter.locale = Locale(identifier: "en_US_POSIX")
