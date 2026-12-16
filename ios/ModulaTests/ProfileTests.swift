@@ -1069,6 +1069,71 @@ final class IdentityShelfViewTests: XCTestCase {
                        "Recent first in the Media dropdown is the way back")
     }
 
+    func testSubmenuCustomisationGuardsVisibilityAndDefault() {
+        var media = IdentityTabSubmenuCustomisation(shelf: .media)
+        XCTAssertEqual(media.visibleViews, [.media, .photos, .videos])
+        XCTAssertEqual(media.defaultView, .media)
+        media.makeDefault(view: .photos)
+        media.setViewVisible(.photos, false)
+        XCTAssertEqual(media.defaultView, .media,
+                       "Hiding the default moves it to the first item still on show")
+        media.makeDefault(view: .photos)
+        XCTAssertEqual(media.defaultView, .media, "A hidden item never becomes the default")
+        media.setViewVisible(.media, false)
+        media.setViewVisible(.videos, false)
+        XCTAssertEqual(media.visibleViews, [.videos],
+                       "The last visible item in a section can never be hidden")
+        XCTAssertEqual(media.defaultView, .videos)
+        var posts = IdentityTabSubmenuCustomisation(shelf: .posts)
+        posts.setSortVisible(.recent, false)
+        posts.setSortVisible(.mostLiked, false)
+        XCTAssertEqual(posts.visibleSorts, [.mostLiked])
+        XCTAssertEqual(posts.defaultSort, .mostLiked)
+        // Tabs without a real dropdown carry no items to arrange.
+        for shelf in [ProfileShelfTab.reels, .modules, .saved, .pictures] {
+            let none = IdentityTabSubmenuCustomisation(shelf: shelf)
+            XCTAssertTrue(none.viewOrder.isEmpty && none.sortOrder.isEmpty)
+        }
+    }
+
+    func testSubmenuOrderAndChoicesArePerAccountIdentityAndTab() {
+        let defaults = UserDefaults(suiteName: "identity-tab-submenu-tests")!
+        defaults.removePersistentDomain(forName: "identity-tab-submenu-tests")
+        var media = IdentityTabSubmenuCustomisation(shelf: .media)
+        media.moveViews(fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        media.setViewVisible(.photos, false)
+        media.makeDefault(view: .videos)
+        media.moveSorts(fromOffsets: IndexSet(integer: 1), toOffset: 0)
+        IdentityTabSubmenuStore.save(media, account: "Me", handle: "Ada", defaults: defaults)
+        let loaded = IdentityTabSubmenuStore.load(
+            account: "me", handle: "ada", shelf: .media, defaults: defaults)
+        XCTAssertEqual(loaded, media)
+        XCTAssertEqual(loaded.visibleViews, [.videos, .media])
+        XCTAssertEqual(loaded.defaultView, .videos)
+        XCTAssertEqual(loaded.visibleSorts, [.mostLiked, .recent])
+        // Another identity, another account and the other tab all
+        // keep the standing menu.
+        XCTAssertEqual(IdentityTabSubmenuStore.load(account: "me", handle: "bea",
+                                                    shelf: .media, defaults: defaults),
+                       IdentityTabSubmenuCustomisation(shelf: .media))
+        XCTAssertEqual(IdentityTabSubmenuStore.load(account: "you", handle: "ada",
+                                                    shelf: .media, defaults: defaults),
+                       IdentityTabSubmenuCustomisation(shelf: .media))
+        XCTAssertEqual(IdentityTabSubmenuStore.load(account: "me", handle: "ada",
+                                                    shelf: .posts, defaults: defaults),
+                       IdentityTabSubmenuCustomisation(shelf: .posts))
+        XCTAssertTrue(AccountScopedDefaultsPurge.accountKeyPrefixes
+            .contains("identity.tab-submenu.v1."))
+        // A saved choice naming items that no longer stand, or
+        // hiding everything, decodes to a menu that still works.
+        let broken = IdentityTabSubmenuCustomisation(
+            shelf: .media, encoded: "gone,photos|media,photos,videos|gone|recent|recent,most-liked|gone")
+        XCTAssertEqual(broken.viewOrder, [.photos, .media, .videos])
+        XCTAssertFalse(broken.visibleViews.isEmpty)
+        XCTAssertFalse(broken.visibleSorts.isEmpty)
+        XCTAssertTrue(broken.visibleViews.contains(broken.defaultView))
+    }
+
     func testChoiceIsRememberedPerAccountAndIdentityOnly() {
         let defaults = UserDefaults(suiteName: "identity-shelf-choice-tests")!
         defaults.removePersistentDomain(forName: "identity-shelf-choice-tests")

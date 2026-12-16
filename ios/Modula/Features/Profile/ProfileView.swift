@@ -24,6 +24,7 @@ struct ProfileView: View {
     /// This identity's saved widget order, read once per revision.
     @State private var widgetMemo = IdentityWidgetLayoutMemo()
     @AppStorage(IdentityWidgetLayoutStore.revisionKey) private var widgetRevision = 0
+    @AppStorage(IdentityTabSubmenuStore.revisionKey) private var submenuRevision = 0
     @Environment(\.accessibilityReduceTransparency) private var navReduceTransparency
     @Environment(\.accessibilityReduceMotion) private var navReduceMotion
     @AppStorage(MascotProfileSettings.showOnProfileKey) private var showProfileMascot = true
@@ -250,7 +251,7 @@ struct ProfileView: View {
             shelfChoiceHandle = key
             var choice = IdentityShelfChoiceStore.load(account: accountHandle, handle: handle)
             choice.apply(section: section)
-            shelfChoice = choice
+            shelfChoice = reconciled(choice, handle: handle)
             postLayoutChoice = IdentityTabLayoutStore.load(
                 account: accountHandle, handle: handle, tab: .posts)
         }
@@ -273,6 +274,17 @@ struct ProfileView: View {
             guard let profile else { return }
             await identityMediaStore.load(
                 profileID: profile.id, client: app.client, force: true)
+        }
+        .onChange(of: submenuRevision) { _, _ in
+            // A submenu edit applies at once: a view or sort just
+            // hidden never stays on show under a menu that no
+            // longer names it.
+            guard let handle = profile?.handle else { return }
+            let next = reconciled(shelfChoice, handle: handle)
+            if next != shelfChoice {
+                shelfChoice = next
+                IdentityShelfChoiceStore.save(next, account: accountHandle, handle: handle)
+            }
         }
         .onChange(of: app.auth.account?.accountId) { _, _ in
             Task { await bootstrap() }
@@ -463,7 +475,7 @@ struct ProfileView: View {
             // for every word in the row.
             ProfileTabsEditorView(peopleTitles: shelfTabs
                 .filter { [.followers, .following, .connections, .links].contains($0) }
-                .map(\.title))
+                .map(\.title), account: accountHandle, handle: profile?.handle)
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
@@ -1739,6 +1751,40 @@ struct ProfileView: View {
         }
     }
 
+    /// This identity's submenu arrangement for one tab, re-read
+    /// when the editor bumps the revision.
+    private func submenu(_ tab: ProfileShelfTab, handle: String) -> IdentityTabSubmenuCustomisation {
+        _ = submenuRevision
+        return IdentityTabSubmenuStore.load(account: accountHandle, handle: handle, shelf: tab)
+    }
+
+    /// A standing choice the submenu still names: a hidden view
+    /// falls back to that tab's default, and the shared sort to
+    /// the default of a tab that hides it.
+    private func reconciled(_ choice: IdentityShelfChoice, handle: String) -> IdentityShelfChoice {
+        var next = choice
+        let posts = submenu(.posts, handle: handle)
+        let media = submenu(.media, handle: handle)
+        if !posts.visibleViews.contains(next.posts) { next.posts = posts.defaultView }
+        if !media.visibleViews.contains(next.media) { next.media = media.defaultView }
+        if !posts.visibleSorts.contains(next.sort) { next.sort = posts.defaultSort }
+        if !media.visibleSorts.contains(next.sort) { next.sort = media.defaultSort }
+        return next
+    }
+
+    /// Tapping an unselected Posts or Media tab lands on its
+    /// default view and sort, as the submenu editor promises.
+    private func applySubmenuDefault(_ tab: ProfileShelfTab, profile: ModulaProfile) {
+        guard tab == .posts || tab == .media else { return }
+        let customisation = submenu(tab, handle: profile.handle)
+        var choice = shelfChoice
+        if tab == .posts { choice.posts = customisation.defaultView }
+        else { choice.media = customisation.defaultView }
+        choice.sort = customisation.defaultSort
+        shelfChoice = choice
+        IdentityShelfChoiceStore.save(choice, account: accountHandle, handle: profile.handle)
+    }
+
     /// The dropdown under a tab's own chevron (Andrei, 2026-12-16:
     /// "I'm not seeing any dropdown on the profile like on X").
     /// Only what the identity posts route can really answer, in the
@@ -1755,8 +1801,9 @@ struct ProfileView: View {
     /// IdentityTabDropdownPolicy). Layout, grid size and the
     /// view's address stay in View, beside Edit.
     private func tabDropdown(_ tab: ProfileShelfTab, profile: ModulaProfile) -> IdentityShelfMenu? {
-        let views = IdentityTabDropdownPolicy.views(for: tab)
-        guard !views.isEmpty else { return nil }
+        guard !IdentityTabDropdownPolicy.views(for: tab).isEmpty else { return nil }
+        let customisation = submenu(tab, handle: profile.handle)
+        let views = customisation.visibleViews
         let current = tab == .posts ? shelfChoice.posts : shelfChoice.media
         var sections: [IdentityShelfMenu.Section] = [
             .init(id: "show", title: nil, options: views.map { view in
@@ -1769,7 +1816,7 @@ struct ProfileView: View {
                 }
             }),
         ]
-        let sorts = IdentityTabDropdownPolicy.sorts(for: tab)
+        let sorts = customisation.visibleSorts
         if !sorts.isEmpty {
             sections.append(.init(id: "sort", title: "Sort by", options: sorts.map { sort in
                 .init(id: sort.rawValue, title: sort.title, symbol: sort.symbol,
@@ -1794,7 +1841,8 @@ struct ProfileView: View {
         var sections: [IdentityShelfMenu.Section] = []
         var currentView: IdentityPostView?
         if tab == .posts || tab == .media {
-            let views = IdentityTabDropdownPolicy.views(for: tab)
+            let customisation = submenu(tab, handle: profile.handle)
+            let views = customisation.visibleViews
             let current = tab == .posts ? shelfChoice.posts : shelfChoice.media
             currentView = current
             sections.append(.init(id: "show", title: "Show", options: views.map { view in
@@ -1805,7 +1853,7 @@ struct ProfileView: View {
                     }, profile: profile)
                 }
             }))
-            sections.append(.init(id: "sort", title: "Sort by", options: IdentityPostSort.allCases.map { sort in
+            sections.append(.init(id: "sort", title: "Sort by", options: customisation.visibleSorts.map { sort in
                 .init(id: sort.rawValue, title: sort.title, symbol: sort.symbol,
                       selected: sort == shelfChoice.sort) {
                     chooseShelf({ $0.sort = sort }, profile: profile)
@@ -1912,6 +1960,7 @@ struct ProfileView: View {
                 onSelect: { choice in
                     switch choice {
                     case .shelf(let tab):
+                        applySubmenuDefault(tab, profile: profile)
                         selectShelf(tab)
                     case .custom(let id):
                         guard let tab = customs.first(where: { $0.id == id }) else { return }
