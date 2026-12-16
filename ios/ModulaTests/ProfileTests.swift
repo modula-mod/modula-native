@@ -1007,6 +1007,38 @@ final class IdentityShelfViewTests: XCTestCase {
         XCTAssertEqual(choice.media, .videos, "A plain opening never resets the choice")
     }
 
+    func testOnlyPostsAndMediaCarryAChevronAndOnlyRealViewsStandInIt() {
+        // Andrei, 2026-12-16: the dropdown stands on the tab
+        // itself. Media renames to Photos or Videos, all media
+        // stays reachable, and Reels is its own tab, never a
+        // second Videos.
+        XCTAssertEqual(IdentityTabDropdownPolicy.views(for: .media), [.media, .photos, .videos])
+        XCTAssertEqual(IdentityTabDropdownPolicy.views(for: .media).map(\.menuTitle),
+                       ["All media", "Photos", "Videos"])
+        XCTAssertEqual(IdentityTabDropdownPolicy.views(for: .posts), [.all, .text],
+                       "No Highlights and no Replies: nothing real stands behind them yet")
+        for shelf in [ProfileShelfTab.reels, .modules, .followers, .following,
+                      .connections, .links, .saved, .liked, .replies] {
+            XCTAssertTrue(IdentityTabDropdownPolicy.views(for: shelf).isEmpty,
+                          "\(shelf.title) has no views, so it gets no chevron")
+        }
+        // Every offered view is a query its own shelf can carry:
+        // the choice the chevron writes is the page the shelf asks
+        // the server for, never a label over another shelf's posts.
+        var choice = IdentityShelfChoice()
+        for view in IdentityTabDropdownPolicy.views(for: .media) {
+            choice.media = view
+            XCTAssertEqual(choice.query(for: .media)?.view, view)
+        }
+        for view in IdentityTabDropdownPolicy.views(for: .posts) {
+            choice.posts = view
+            XCTAssertEqual(choice.query(for: .posts)?.view, view)
+        }
+        XCTAssertEqual(IdentityShelfChoice().query(for: .reels),
+                       IdentityPostQuery(view: .videos, sort: .recent),
+                       "Reels keeps its own recent videos page whatever Media chose")
+    }
+
     func testChoiceIsRememberedPerAccountAndIdentityOnly() {
         let defaults = UserDefaults(suiteName: "identity-shelf-choice-tests")!
         defaults.removePersistentDomain(forName: "identity-shelf-choice-tests")
