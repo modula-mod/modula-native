@@ -52,7 +52,7 @@ struct FirstRunView: View {
             }
             .modulaSoftScrollEdge()
             .modulaCanvas()
-            .navigationTitle("Set up Modula")
+            .navigationTitle("Set up modula")
             .navigationBarTitleDisplayMode(.inline)
         }
         .fullScreenCover(isPresented: $showGenesis, onDismiss: {
@@ -91,7 +91,7 @@ struct FirstRunView: View {
             Text("Your username was set when you signed up and can’t be changed yet.")
                 .modulaType(.footnote, color: .secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("You can add a profile photo from your profile after setup.")
+            Text("You can add an identity photo from your identity after setup.")
                 .modulaType(.footnote, color: .secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }

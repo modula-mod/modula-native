@@ -1414,6 +1414,7 @@ struct CloseFriendsSheet: View {
     @State private var query = ""
     @State private var suggestions: [ConversationParticipant] = []
     @State private var loading = true
+    @State private var loadFailed = false
     @State private var saving = false
     @State private var searchTask: Task<Void, Never>?
     @State private var error: String?
@@ -1430,6 +1431,7 @@ struct CloseFriendsSheet: View {
                 .frame(height: 46)
                 .modulaGlass(in: Capsule(), interactive: true)
                 .onChange(of: query) { _, value in updateSearch(value) }
+                .disabled(loading || loadFailed)
             if !suggestions.isEmpty {
                 VStack(spacing: 4) {
                     ForEach(suggestions) { person in
@@ -1446,6 +1448,14 @@ struct CloseFriendsSheet: View {
                 ProgressView("Loading Close Friends…")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+            } else if loadFailed {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Couldn’t load Close Friends. Your list hasn’t been changed.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Button("Try again") { Task { await load() } }
+                        .font(.subheadline.weight(.semibold))
+                }
             } else if members.isEmpty {
                 Text("No Close Friends yet — search above to add people.")
                     .font(.subheadline)
@@ -1476,17 +1486,24 @@ struct CloseFriendsSheet: View {
             }
             .buttonStyle(.plain)
             .modulaPrimaryCTA()
-            .disabled(saving || loading)
+            .disabled(saving || loading || loadFailed)
         }
         .padding(20)
-        .task {
-            let fetched = await app.stories.closeFriends()
-            members = fetched
-            serverMembers = fetched
-            loading = false
-        }
+        .task { await load() }
         .onDisappear { searchTask?.cancel() }
         .accessibilityIdentifier("story.closefriends.sheet")
+    }
+
+    private func load() async {
+        loading = true
+        loadFailed = false
+        if let fetched = await app.stories.closeFriends() {
+            members = fetched
+            serverMembers = fetched
+        } else {
+            loadFailed = true
+        }
+        loading = false
     }
 
     private func memberRow(_ person: ConversationParticipant, action: String, actionRole: ButtonRole? = nil, onAction: (() -> Void)? = nil) -> some View {
@@ -1547,9 +1564,10 @@ struct CloseFriendsSheet: View {
                 // Re-fetch so the local list is server truth (spec 1l), not
                 // just the edited list. Best-effort: the sheet reloads from
                 // the server on next open either way.
-                let fetched = await app.stories.closeFriends()
-                members = fetched
-                serverMembers = fetched
+                if let fetched = await app.stories.closeFriends() {
+                    members = fetched
+                    serverMembers = fetched
+                }
                 HapticEngine.shared.play(.success)
                 app.navigation.flash("Close Friends updated", symbol: "checkmark")
                 dismiss()

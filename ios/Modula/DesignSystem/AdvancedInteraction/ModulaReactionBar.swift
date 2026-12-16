@@ -64,8 +64,10 @@ struct ModulaReactionBar<ID: Hashable & Sendable>: View {
     var body: some View {
         HStack(spacing: itemSpacing) {
             ForEach(visibleItems) { item in reactionButton(item) }
-            if items.count > visibleItems.count || onOverflow != nil {
-                Button(action: { onOverflow?() }) {
+            // No handler, no ellipsis: truncated items alone used to draw
+            // a "More reactions" button that did nothing.
+            if let onOverflow {
+                Button(action: onOverflow) {
                     Image(systemName: "ellipsis")
                         .frame(width: itemWidth, height: ModulaLayout.minimumTouch)
                 }

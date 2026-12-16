@@ -524,7 +524,7 @@ struct PremiumVisitorsView: View {
             Text("Visitor insights").modulaType(.hero, shrinks: true).frame(maxWidth: .infinity, alignment: .leading)
             Text("Counted activity, without inventing visitors.").modulaType(.callout, color: .secondary)
             VStack(alignment: .leading, spacing: 6) {
-                Text("Profile visitors").font(.headline)
+                Text("Identity visitors").font(.headline)
                 Text("Coming soon").font(.title2.weight(.semibold))
                 Text("Identity views aren’t shown. Modula doesn’t estimate them.")
                     .font(.subheadline)
@@ -579,7 +579,7 @@ struct PremiumVisitorsView: View {
             insights = try await PremiumRemote.loadInsights(client: app.client)
             error = nil
         } catch {
-            if insights == nil { self.error = "Counted activity couldn’t be loaded. Profile visitors stay coming soon." }
+            if insights == nil { self.error = "Counted activity couldn’t be loaded. Identity visitors stay coming soon." }
         }
     }
 }
@@ -670,7 +670,7 @@ struct PremiumPossibilitiesView: View {
             LazyVGrid(columns: ModulaGrid.columns(2, spacing: ModulaSpacing.gutter), spacing: ModulaSpacing.gutter) {
                 SettingsFeatureTile(title: "More storage", detail: "Up to \(PremiumPlan.horizon.storageGB) GB in the Horizon catalogue.", symbol: "internaldrive", tint: app.appearance.liveAccent)
                 SettingsFeatureTile(title: "Premium tools", detail: "In-Mail and counted activity are live. Premium limits are planned.", symbol: "sparkles", tint: app.appearance.liveAccent)
-                SettingsFeatureTile(title: "Deeper insights", detail: "Counted activity is live. Profile visitors are coming soon.", symbol: "chart.bar", tint: app.appearance.liveAccent)
+                SettingsFeatureTile(title: "Deeper insights", detail: "Counted activity is live. Identity visitors are coming soon.", symbol: "chart.bar", tint: app.appearance.liveAccent)
                 SettingsFeatureTile(title: "Priority support", detail: "Coming soon.", symbol: "headphones", tint: app.appearance.liveAccent)
             }
             Button {

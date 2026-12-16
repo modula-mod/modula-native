@@ -59,7 +59,7 @@ enum CommandRegistry {
         return [
             page("create", "Create", "Posts, stories and messages", "plus.circle",
                  visible.filter { $0.category == .create && $0.id.rawValue != "create.picker" }),
-            page("go", "Go to", "Places in Modula", "arrow.right.circle",
+            page("go", "Go to", "Places in modula", "arrow.right.circle",
                  visible.filter {
                      !moduleIDs.contains($0.id)
                          && [.navigate, .open, .search, .share].contains($0.category)
@@ -174,12 +174,12 @@ enum CommandRegistry {
             ),
             .init(
                 id: "navigate.profile",
-                title: "Open My Profile",
+                title: "Open My Identity",
                 icon: .init("person.crop.circle"),
                 category: .navigate,
                 action: .routeOpen(.me(.overview)),
                 aliases: ["me", "account profile"],
-                accessibilityHint: "Opens your profile"
+                accessibilityHint: "Opens your identity"
             ),
             .init(
                 id: "open.product-hub",
@@ -362,7 +362,7 @@ enum CommandRegistry {
             category: .manage,
             availability: capabilities.signedIn ? .available : .requiresSignIn,
             action: .routeOpen(.me(.edit)),
-            accessibilityHint: "Opens profile editing"
+            accessibilityHint: "Opens identity editing"
         ))
         items.append(.init(
             id: "open.notifications.settings",
@@ -431,7 +431,7 @@ enum CommandRegistry {
         [
             .init(
                 id: "search.modula",
-                title: "Search Modula",
+                title: "Search modula",
                 icon: .init("magnifyingglass"),
                 category: .search,
                 action: .searchStart(query: nil),
