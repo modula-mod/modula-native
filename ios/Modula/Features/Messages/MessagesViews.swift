@@ -5460,12 +5460,202 @@ struct MessageRequestRow: View {
     }
 }
 
-/// Pick someone to talk to. Every row starts or opens a chat with that person (never a Follow button):
-/// recent 1:1 chats first, then real suggested people (fixtures and machine-made accounts filtered).
+/// The "A little hello." picker, overhauled 2026-12-16 (Andrei: "This
+/// one needs an overhaul! Big one. Better UI"). People first: a compact
+/// greeting, search that answers from your own chats before the server
+/// has even replied, the two things you can start in one quiet tray,
+/// then the chats you actually have — newest first, with when you last
+/// spoke, what is unread and who presence says is online — and only
+/// then, quieter, people you might know. Nothing is dressed up as
+/// data it is not: recency is the last message's own time (the time
+/// the row shows), an online pip needs an answer from the presence
+/// refresh this picker ran when it opened, not a cached guess (there
+/// is no Focus state for other people yet), a suggestion's reason is
+/// the follow relationship or the payload's bio field, and identity
+/// kind is shown only when the payload carried it. Hidden chats are
+/// absent entirely — no row, no count, no local search hit, no
+/// presence ask — until the same session unlock the conversation
+/// gate uses; a server people result carries only server people
+/// data, so it says nothing about a hidden chat either.
+///
+/// The pure decisions behind that, so they can be tested without a
+/// screen: which chats are recent, what a search matches, what may be
+/// said about a suggestion, and which colour a person always wears.
+enum HelloPickerRules {
+    /// How many recent chats / suggestions show before "Show all".
+    static let recentShown = 6
+    static let suggestionsShown = 8
+
+    /// Your 1:1 chats, newest first — sorted here rather than trusted
+    /// from the inbox order, so "recent" is a fact, not an accident of
+    /// whatever page landed last. A hidden chat is not in this list at
+    /// all before the session unlock (`LockedChatPolicy`, the same
+    /// rule the conversation route gate asks): the gate names nobody,
+    /// so the picker must not name them first, in a row, a count or a
+    /// search hit. Everything the picker derives from your chats is
+    /// built from this list or `visibleDirectHandles`, so there is no
+    /// second door. Archived chats stay in, as they always were:
+    /// archiving tidies the inbox, it does not lock anything, and
+    /// starting a chat with that person should find the thread.
+    static func recent(_ conversations: [Conversation],
+                       isHidden: (ConversationID) -> Bool,
+                       unlockedThisSession: Bool) -> [Conversation] {
+        conversations
+            .filter { $0.kind == .direct && !$0.participants.isEmpty
+                && LockedChatPolicy.mayOpen(hidden: isHidden($0.id),
+                                            unlockedThisSession: unlockedThisSession) }
+            .sorted { a, b in
+                let (x, y) = (activityDate(a), activityDate(b))
+                if x != y { return x > y }
+                if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
+                return a.id < b.id
+            }
+    }
+
+    /// When you last spoke: the last message's time, which is the
+    /// time the row shows, so the order and the trailing times cannot
+    /// disagree. A chat with no messages yet has no time to show and
+    /// sorts by when it last changed.
+    static func activityDate(_ conversation: Conversation) -> Date {
+        conversation.lastMessage?.sentAt ?? conversation.updatedAt
+    }
+
+    /// Handles this picker may know you already have a 1:1 with —
+    /// the same shape `directConversation` matches (not a group, at
+    /// most two participants), minus hidden chats before the unlock.
+    /// Suggestions are filtered with this, never with the store's
+    /// direct lookup: a hidden chat's person being quietly missing
+    /// from suggestions would itself say the chat exists.
+    static func visibleDirectHandles(_ conversations: [Conversation],
+                                     isHidden: (ConversationID) -> Bool,
+                                     unlockedThisSession: Bool) -> Set<String> {
+        var handles: Set<String> = []
+        for conversation in conversations
+        where conversation.kind != .group && conversation.participants.count <= 2
+            && LockedChatPolicy.mayOpen(hidden: isHidden(conversation.id),
+                                        unlockedThisSession: unlockedThisSession) {
+            handles.formUnion(conversation.participants.map { $0.handle.lowercased() })
+        }
+        return handles
+    }
+
+    /// Server search, tagged with the query it answered. The previous
+    /// query's people can never show under a new query — not during
+    /// the debounce, not during the request, not in the render before
+    /// the search task restarts — because every read asks for the
+    /// current query by name. A query with no answer yet is
+    /// "searching", never an empty result.
+    enum SearchState<Item> {
+        case idle
+        case loading(query: String)
+        case failed(query: String)
+        case loaded(query: String, items: [Item])
+
+        func items(for current: String) -> [Item] {
+            guard case .loaded(let query, let items) = self, query == current else { return [] }
+            return items
+        }
+
+        func failed(for current: String) -> Bool {
+            if case .failed(let query) = self { return query == current }
+            return false
+        }
+
+        func isSearching(for current: String) -> Bool {
+            guard !current.isEmpty else { return false }
+            switch self {
+            case .loaded(let query, _), .failed(let query): return query != current
+            case .idle, .loading: return true
+            }
+        }
+    }
+
+    /// Instant local search: name or handle, case- and
+    /// diacritic-insensitive, with a typed "@" forgiven.
+    static func matches(query: String, name: String, handle: String, also: String? = nil) -> Bool {
+        var needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if needle.hasPrefix("@") { needle = String(needle.dropFirst()) }
+        guard !needle.isEmpty else { return false }
+        return MessagingOrdering.contains(name, needle)
+            || MessagingOrdering.contains(handle, needle)
+            || MessagingOrdering.contains(also, needle)
+    }
+
+    /// A stable colour per handle (FNV-1a, never `hashValue`, which is
+    /// salted per launch): the same person wears the same colour in
+    /// every row, every search, every launch.
+    static func colourIndex(for handle: String, count: Int) -> Int {
+        guard count > 0 else { return 0 }
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in handle.lowercased().utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x0000_0100_0000_01b3
+        }
+        return Int(hash % UInt64(count))
+    }
+
+    /// Company, page, team and service identities are not people, and
+    /// the row says so — but only from the payload's own kind / page
+    /// block. A person needs no label.
+    static func kindLabel(kind: String?, isPage: Bool, pageCategory: String?) -> String? {
+        if isPage {
+            guard let pageCategory, !pageCategory.isEmpty else { return "Page" }
+            return "\(PageCategory.label(for: pageCategory)) · Page"
+        }
+        switch kind?.lowercased() {
+        case "organisation", "organization", "company": return "Organisation"
+        case "team": return "Team"
+        case "service": return "Service"
+        default: return nil
+        }
+    }
+
+    static func isOrganisation(kind: String?, isPage: Bool) -> Bool {
+        kindLabel(kind: kind, isPage: isPage, pageCategory: nil) != nil
+    }
+
+    /// Why this person is here, in the only words the data supports:
+    /// the real follow relationship first, then the payload's bio
+    /// field — a search hit carries the index excerpt there, so the
+    /// row shows the words and never labels them a bio. Never
+    /// "Suggested for you", never an invented mutual friend.
+    static func personContext(followsViewer: Bool, isFollowing: Bool, bio: String?) -> String? {
+        if followsViewer && isFollowing { return "You follow each other" }
+        if followsViewer { return "Follows you" }
+        if isFollowing { return "You follow" }
+        let cleaned = (bio ?? "")
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    /// The one useful thing about a chat you already have, beyond when
+    /// you last spoke (which the row shows separately). Typing wins,
+    /// then unread, then being here now.
+    static func chatContext(typing: Bool, unreadCount: Int, markedUnread: Bool,
+                            online: Bool, hasMessages: Bool) -> String? {
+        if typing { return "Typing…" }
+        if unreadCount > 0 { return unreadCount == 1 ? "1 unread" : "\(unreadCount) unread" }
+        if markedUnread { return "Marked unread" }
+        if online { return "Online now" }
+        if !hasMessages { return "No messages yet" }
+        return nil
+    }
+}
+
+/// Pick someone to talk to. Every row starts or opens a chat with that
+/// person (never a Follow button): your recent 1:1 chats first, then
+/// real suggested people (fixtures and machine-made accounts filtered).
+/// Routing is unchanged — an existing chat opens as itself, a new one
+/// goes through the same direct route, so the Standard / Encrypted
+/// choice and its honest refusal without device keys live exactly
+/// where they always did, in the chat.
 struct NewConversationView: View {
     var presentedAsSheet = false
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// From the sheet: close it first, then open the chat underneath.
     private func go(_ route: AppRoute) {
@@ -5479,166 +5669,496 @@ struct NewConversationView: View {
             app.navigation.push(route)
         }
     }
+
     @State private var people: [DiscoverPerson] = []
+    @State private var peopleLoading = false
+    @State private var peopleFailed = false
     @State private var query = ""
-    @State private var results: [DiscoverPerson] = []
-    @State private var searchingPeople = false
+    @State private var searchState: HelloPickerRules.SearchState<DiscoverPerson> = .idle
+    /// Actor ids the presence refresh actually answered for when this
+    /// picker opened; anyone else gets no pip, whatever the store's
+    /// cache remembers from earlier.
+    @State private var presenceConfirmedIDs: Set<String> = []
+    @State private var searchRetry = 0
+    @State private var showAllRecent = false
+    @State private var showAllSuggestions = false
+    @FocusState private var searchFocused: Bool
+
+    private var reduceMotion: Bool { ModulaEffectGate.reduceMotion(systemReduceMotion) }
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var isSearching: Bool { !trimmedQuery.isEmpty }
+
+    private var searchingPeople: Bool { searchState.isSearching(for: trimmedQuery) }
+    private var searchFailed: Bool { searchState.failed(for: trimmedQuery) }
 
     private var recentDirect: [Conversation] {
-        Array(app.messaging.conversations.filter { $0.kind == .direct && !$0.participants.isEmpty }.prefix(5))
+        HelloPickerRules.recent(app.messaging.conversations,
+                                isHidden: { app.messaging.isHidden($0) },
+                                unlockedThisSession: app.messaging.hiddenUnlockedThisSession)
     }
 
-    /// Suggestions without people you already chat with (or yourself).
+    /// Suggestions without people you already chat with (or yourself)
+    /// — "already chat with" only as far as this picker may know, so
+    /// a hidden chat neither removes nor marks its person here.
     private var suggestions: [DiscoverPerson] {
         let own = app.profile.ownProfile?.handle.lowercased()
+        let chatted = HelloPickerRules.visibleDirectHandles(
+            app.messaging.conversations,
+            isHidden: { app.messaging.isHidden($0) },
+            unlockedThisSession: app.messaging.hiddenUnlockedThisSession)
         return people.filter { p in
-            p.handle.lowercased() != own && app.messaging.directConversation(with: p.handle) == nil
+            p.handle.lowercased() != own && !chatted.contains(p.handle.lowercased())
         }
+    }
+
+    /// Your own chats answer a search at once, before the server does.
+    private var localMatches: [Conversation] {
+        recentDirect.filter { c in
+            guard let p = c.participants.first else { return false }
+            return HelloPickerRules.matches(query: trimmedQuery, name: app.messaging.title(for: c),
+                                            handle: p.handle, also: p.displayName)
+        }
+    }
+
+    /// Server people, minus anyone the local section already shows.
+    private var serverMatches: [DiscoverPerson] {
+        let shown = Set(localMatches.compactMap { $0.participants.first?.handle.lowercased() })
+        return searchState.items(for: trimmedQuery)
+            .filter { !shown.contains($0.handle.lowercased()) }
     }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                ModulaGlassGroup(spacing: 10) {
-                    VStack(spacing: 10) {
-                        MessagesGlassSearchField(text: $query, prompt: "Find a friend")
-                            .accessibilityIdentifier("messages.new.search")
-                        if app.inMail.capabilities.send {
-                            Button {
-                                app.navigation.push(.messages(.inMail(.compose)))
-                                HapticEngine.shared.play(.navigation)
-                            } label: {
-                                Label("Write an In-Mail", systemImage: "envelope.badge.fill")
-                                    .font(.body.weight(.semibold))
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 16).frame(height: 48)
-                                    .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .modulaGlass(in: Capsule(), interactive: true)
-                        }
-                        if app.messaging.capabilities.groups {
-                            NavigationLink {
-                                NewGroupView()
-                            } label: {
-                                Label("New group", systemImage: "person.3")
-                                    .font(.body.weight(.semibold))
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 16).frame(height: 48)
-                                    .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .modulaGlass(in: Capsule(), interactive: true)
-                            .accessibilityIdentifier("messages.new.group")
-                        }
+            VStack(alignment: .leading, spacing: 20) {
+                header
+                searchField
+                Group {
+                    if isSearching {
+                        searchContent.transition(.opacity)
+                    } else {
+                        browseContent.transition(.opacity)
                     }
                 }
-                if !query.trimmingCharacters(in: .whitespaces).isEmpty {
-                    searchResultsSection
-                } else {
-                if !recentDirect.isEmpty {
-                    section("Your circle") {
-                        ForEach(recentDirect) { c in
-                            let p = c.participants[0]
-                            MessagePersonRow(name: c.title, handle: p.handle, avatarURL: p.avatarURL ?? avatar(for: p.handle),
-                                             detail: "In your circle") {
-                                go(.messages(.conversation(c.id)))
-                            }
-                            .accessibilityIdentifier("messages.new.recent.\(c.id)")
-                        }
-                    }
-                }
-                if !suggestions.isEmpty {
-                    section("Suggested") {
-                        ForEach(suggestions.prefix(8)) { person in
-                            MessagePersonRow(name: person.displayName, handle: person.handle,
-                                             avatarURL: person.avatarURL ?? avatar(for: person.handle),
-                                             detail: person.followsViewer ? "Follows you" : nil) {
-                                go(.messages(.direct(person.handle)))
-                            }
-                            .accessibilityIdentifier("messages.new.person.\(person.handle)")
-                        }
-                    }
-                }
-                }
+                .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.86),
+                           value: isSearching)
             }
             .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.vertical, 12)
+            .padding(.top, 4)
+            .padding(.bottom, 28)
+            .frame(maxWidth: 640, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
         .modulaSoftScrollEdge()
-        .navigationTitle("A little hello.")
-        .navigationBarTitleDisplayMode(presentedAsSheet ? .large : .inline)
+        // The greeting is in the content, at a person's size; the bar
+        // keeps only the way out. No large title eating a third of the
+        // sheet before a single person appears.
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if presentedAsSheet {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { dismiss() } label: {
-                        Image(systemName: "xmark").font(.subheadline.weight(.bold)).frame(width: 34, height: 34).contentShape(Circle())
-                    }
-                    .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: .lightImpact))
-                    .modulaPrimaryCTA(in: Circle())
-                    .accessibilityLabel("Close")
+                    ModulaGlassIconButton(title: "Close", systemImage: "xmark", size: 36) { dismiss() }
                 }
             }
         }
         .task {
             await app.messaging.loadInboxIfNeeded()
-            guard ModulaPreferences.showsSuggestedPeople else { return }
-            people = ((try? await GreenfieldDiscoverRepository(client: app.client).people(cursor: nil).items) ?? [])
-                .filter { !ActivitySuggestedPeople.isFixture($0) }
+            // Real presence for the people on screen, capability- and
+            // privacy-gated inside the store, asked in recency order
+            // and only for visible chats; no answer for a person, no
+            // pip for them.
+            presenceConfirmedIDs = await app.messaging.refreshPresence(
+                for: recentDirect.compactMap { $0.participants.first?.id })
+            await loadPeople()
         }
         // Real people search (`GET /v1/search?entityType=profile`), debounced 250 ms.
-        .task(id: query) {
-            let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !q.isEmpty else { results = []; searchingPeople = false; return }
-            searchingPeople = true
+        .task(id: "\(searchRetry)|\(query)") {
+            let q = trimmedQuery
+            guard !q.isEmpty else { searchState = .idle; return }
+            // Loading drops the previous query's people at once; the
+            // query tag on every state means they were already
+            // unshowable in the render before this task restarted.
+            searchState = .loading(query: q)
             try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled else { return }
-            let page = try? await GreenfieldDiscoverRepository(client: app.client).search(query: q, entityType: "profile", cursor: nil)
-            guard !Task.isCancelled else { return }
-            let own = app.profile.ownProfile?.handle.lowercased()
-            results = (page?.results.compactMap(\.person) ?? []).filter { $0.handle.lowercased() != own }
-            searchingPeople = false
+            guard !Task.isCancelled, trimmedQuery == q else { return }
+            do {
+                let page = try await GreenfieldDiscoverRepository(client: app.client)
+                    .search(query: q, entityType: "profile", cursor: nil)
+                // A response for a query nobody is asking any more is
+                // dropped, not shown.
+                guard !Task.isCancelled, trimmedQuery == q else { return }
+                let own = app.profile.ownProfile?.handle.lowercased()
+                searchState = .loaded(query: q, items: page.results.compactMap(\.person)
+                    .filter { $0.handle.lowercased() != own })
+            } catch {
+                // A failed search is not "nobody exists": it says so.
+                guard !Task.isCancelled, trimmedQuery == q else { return }
+                searchState = .failed(query: q)
+            }
         }
         .accessibilityIdentifier("messages.new")
     }
 
-    @ViewBuilder
-    private var searchResultsSection: some View {
-        if searchingPeople && results.isEmpty {
-            ProgressView()
-                .frame(maxWidth: .infinity)
-                .padding(.top, 28)
-                .accessibilityLabel("Searching people")
-        } else if results.isEmpty {
-            Text("No one matches “\(query)”.")
+    private func loadPeople() async {
+        guard ModulaPreferences.showsSuggestedPeople else { return }
+        peopleLoading = true
+        do {
+            people = try await GreenfieldDiscoverRepository(client: app.client).people(cursor: nil).items
+                .filter { !ActivitySuggestedPeople.isFixture($0) }
+            peopleFailed = false
+        } catch {
+            if !Task.isCancelled { peopleFailed = true }
+        }
+        peopleLoading = false
+    }
+
+    // MARK: Greeting and search
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("A little hello.")
+                .font(.system(.title2, design: .rounded).weight(.bold))
+                .accessibilityAddTraits(.isHeader)
+            Text("Someone you know, or someone new.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 28)
-        } else {
-            section("People") {
-                ForEach(results) { person in
-                    MessagePersonRow(name: person.displayName, handle: person.handle,
-                                     avatarURL: person.avatarURL ?? avatar(for: person.handle),
-                                     detail: person.followsViewer ? "Follows you" : nil) {
-                        if let existing = app.messaging.directConversation(with: person.handle) {
-                            go(.messages(.conversation(existing.id)))
-                        } else {
-                            go(.messages(.direct(person.handle)))
-                        }
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(searchFocused ? Color.primary : Color.secondary)
+                    .accessibilityHidden(true)
+                TextField("Name or @handle", text: $query)
+                    .textFieldStyle(.plain)
+                    .focused($searchFocused)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .accessibilityLabel("Find someone")
+                    .accessibilityIdentifier("messages.new.search")
+                if searchingPeople {
+                    ProgressView().controlSize(.small)
+                        .accessibilityLabel("Searching people")
+                }
+                ModulaClearFieldButton(isVisible: !query.isEmpty) { query = "" }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 46)
+            .modulaGlass(in: Capsule(), interactive: true)
+            .contentShape(Capsule())
+            .onTapGesture { searchFocused = true }
+            if searchFocused || isSearching {
+                Button("Cancel") {
+                    query = ""
+                    searchFocused = false
+                }
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: .selection))
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.85),
+                   value: searchFocused || isSearching)
+    }
+
+    // MARK: Browse
+
+    @ViewBuilder
+    private var browseContent: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            quickActions
+            if recentDirect.isEmpty, app.messaging.conversationState == .loading {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Gathering your chats…").font(.subheadline).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+            }
+            if !recentDirect.isEmpty {
+                recentSection
+            }
+            if !suggestions.isEmpty {
+                suggestionsSection
+            } else if peopleLoading {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Finding people…").font(.subheadline).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+            } else if peopleFailed {
+                quietFailure("Couldn't load suggestions.") { Task { await loadPeople() } }
+            }
+            if recentDirect.isEmpty, suggestions.isEmpty, !peopleLoading, !peopleFailed,
+               app.messaging.conversationState != .loading {
+                emptyState(symbol: "bubble.left.and.bubble.right",
+                           title: "No chats yet",
+                           message: "Search for someone by name or @handle, and say the first hello.")
+            }
+        }
+    }
+
+    /// The two things you can start, side by side in one tray — only
+    /// the ones this server really offers. No call button, no requests
+    /// count: neither is wired here, so neither is drawn.
+    @ViewBuilder
+    private var quickActions: some View {
+        let mail = app.inMail.capabilities.send
+        let group = app.messaging.capabilities.groups
+        if mail || group {
+            ModulaGlassGroup(spacing: 8) {
+                Group {
+                    if dynamicTypeSize.isAccessibilitySize {
+                        VStack(spacing: 8) { actionTiles(mail: mail, group: group) }
+                    } else {
+                        HStack(spacing: 8) { actionTiles(mail: mail, group: group) }
                     }
-                    .accessibilityIdentifier("messages.new.result.\(person.handle)")
                 }
             }
         }
     }
 
-    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.headline).padding(.top, 10).padding(.bottom, 4).accessibilityAddTraits(.isHeader)
-            content()
+    @ViewBuilder
+    private func actionTiles(mail: Bool, group: Bool) -> some View {
+        if mail {
+            Button {
+                // Through `go`, so the sheet closes before the composer
+                // opens underneath it — this used to push behind the
+                // still-open sheet.
+                go(.messages(.inMail(.compose)))
+            } label: {
+                actionTile(symbol: "envelope.fill", colour: Color(hex: "#176B78"),
+                           title: "In-Mail", detail: "For longer notes")
+            }
+            .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: .navigation))
+            .accessibilityLabel("Write an In-Mail")
+            .accessibilityIdentifier("messages.new.inmail")
         }
+        if group {
+            NavigationLink {
+                NewGroupView()
+            } label: {
+                actionTile(symbol: "person.3.fill", colour: Color(hex: "#6D4470"),
+                           title: "New group", detail: "Bring people together")
+            }
+            .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: .navigation))
+            .accessibilityIdentifier("messages.new.group")
+        }
+    }
+
+    private func actionTile(symbol: String, colour: Color, title: String, detail: String) -> some View {
+        HStack(spacing: 11) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 36, height: 36)
+                .background(colour, in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+    }
+
+    private var recentSection: some View {
+        let shown = showAllRecent ? recentDirect : Array(recentDirect.prefix(HelloPickerRules.recentShown))
+        return VStack(alignment: .leading, spacing: 4) {
+            sectionHeader("Recent chats",
+                          total: recentDirect.count, limit: HelloPickerRules.recentShown,
+                          expanded: $showAllRecent)
+            ForEach(Array(shown.enumerated()), id: \.element.id) { index, c in
+                recentRow(c)
+                if index < shown.count - 1 { rowSeparator }
+            }
+        }
+    }
+
+    private var suggestionsSection: some View {
+        let shown = showAllSuggestions ? suggestions : Array(suggestions.prefix(HelloPickerRules.suggestionsShown))
+        return VStack(alignment: .leading, spacing: 4) {
+            sectionHeader("Suggested",
+                          total: suggestions.count, limit: HelloPickerRules.suggestionsShown,
+                          expanded: $showAllSuggestions)
+            ForEach(shown) { person in
+                personRow(person, emphasis: .quiet)
+                    .accessibilityIdentifier("messages.new.person.\(person.handle)")
+            }
+        }
+    }
+
+    private func sectionHeader(_ title: String, total: Int, limit: Int,
+                               expanded: Binding<Bool>) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title)
+                .font(.system(.headline, design: .rounded))
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            if total > limit {
+                Button(expanded.wrappedValue ? "Show less" : "Show all \(total)") {
+                    withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.88)) {
+                        expanded.wrappedValue.toggle()
+                    }
+                }
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: .selection))
+            }
+        }
+        .padding(.bottom, 4)
+    }
+
+    /// Hairlines only where rows are the main event, inset to the names
+    /// so the faces stay one unbroken column.
+    private var rowSeparator: some View {
+        Divider().padding(.leading, 68).opacity(0.6)
+    }
+
+    // MARK: Rows
+
+    @ViewBuilder
+    private func recentRow(_ c: Conversation) -> some View {
+        if let p = c.participants.first {
+            let online = presenceConfirmedIDs.contains(p.id)
+                && app.messaging.presence(for: p.id)?.status == .online
+            let typing = !(app.messaging.typingPeople[c.id] ?? []).isEmpty
+            MessagePersonRow(
+                name: app.messaging.title(for: c),
+                handle: p.handle,
+                avatarURL: p.avatarURL ?? avatar(for: p.handle),
+                context: HelloPickerRules.chatContext(
+                    typing: typing,
+                    unreadCount: c.unreadCount,
+                    markedUnread: c.markedUnread || MessagingExtras.shared.isMarkedUnread(c.id),
+                    online: online,
+                    hasMessages: c.lastMessage != nil),
+                time: c.lastMessage.map { ConversationRow.relative($0.sentAt) },
+                unreadCount: c.unreadCount,
+                markedUnread: c.markedUnread || MessagingExtras.shared.isMarkedUnread(c.id),
+                online: online,
+                affiliations: p.affiliations,
+                emphasis: .recent
+            ) {
+                go(.messages(.conversation(c.id)))
+            }
+            .accessibilityIdentifier("messages.new.recent.\(c.id)")
+        }
+    }
+
+    private func personRow(_ person: DiscoverPerson, emphasis: HelloRowEmphasis) -> some View {
+        MessagePersonRow(
+            name: person.displayName,
+            handle: person.handle,
+            avatarURL: person.avatarURL ?? avatar(for: person.handle),
+            context: HelloPickerRules.personContext(followsViewer: person.followsViewer,
+                                                    isFollowing: person.isFollowing,
+                                                    bio: person.bio),
+            kindLabel: HelloPickerRules.kindLabel(kind: person.kind, isPage: person.page != nil,
+                                                  pageCategory: person.page?.category),
+            isOrganisation: HelloPickerRules.isOrganisation(kind: person.kind, isPage: person.page != nil),
+            badge: person.effectiveBadge,
+            affiliations: person.affiliations,
+            emphasis: emphasis
+        ) {
+            // The row itself is server people data only. Routing is
+            // the route every chat takes, so a hidden chat lands on
+            // the conversation gate that names nobody and asks for
+            // Face ID or the passcode — never opened from here.
+            if let existing = app.messaging.directConversation(with: person.handle) {
+                go(.messages(.conversation(existing.id)))
+            } else {
+                go(.messages(.direct(person.handle)))
+            }
+        }
+    }
+
+    // MARK: Search
+
+    @ViewBuilder
+    private var searchContent: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            if !localMatches.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Your chats")
+                        .font(.system(.headline, design: .rounded))
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.bottom, 4)
+                    ForEach(Array(localMatches.enumerated()), id: \.element.id) { index, c in
+                        recentRow(c)
+                        if index < localMatches.count - 1 { rowSeparator }
+                    }
+                }
+            }
+            if searchFailed {
+                quietFailure("Couldn't search modula just now.") {
+                    searchState = .loading(query: trimmedQuery)
+                    searchRetry += 1
+                }
+            } else if !serverMatches.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("People on modula")
+                        .font(.system(.headline, design: .rounded))
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.bottom, 4)
+                    ForEach(serverMatches) { person in
+                        personRow(person, emphasis: .standard)
+                            .accessibilityIdentifier("messages.new.result.\(person.handle)")
+                    }
+                }
+            } else if searchingPeople {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text("Looking for “\(trimmedQuery)”…").font(.subheadline).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+            } else if localMatches.isEmpty {
+                emptyState(symbol: "magnifyingglass",
+                           title: "No one matches “\(trimmedQuery)”",
+                           message: "Check the spelling, or try their @handle.")
+            }
+        }
+    }
+
+    private func quietFailure(_ message: String, retry: @escaping () -> Void) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "wifi.slash").foregroundStyle(.secondary).accessibilityHidden(true)
+            Text(message).font(.subheadline).foregroundStyle(.secondary)
+            Spacer()
+            Button("Try again", action: retry)
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: .selection))
+        }
+        .padding(.vertical, 6)
+    }
+
+    private func emptyState(symbol: String, title: String, message: String) -> some View {
+        VStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 30, weight: .light))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.system(.headline, design: .rounded))
+                .multilineTextAlignment(.center)
+            Text(message)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 36)
+        .padding(.horizontal, 24)
+        .accessibilityElement(children: .combine)
     }
 
     /// Photo from a profile already loaded this session when the list payload has none.
@@ -5648,46 +6168,244 @@ struct NewConversationView: View {
     }
 }
 
-/// One person in the New Message picker: tap anywhere to chat.
+/// How loudly a row speaks: your own chats at full size, search
+/// results a step down, suggestions quietest — hierarchy you can feel
+/// before you read a word.
+enum HelloRowEmphasis {
+    case recent, standard, quiet
+    var avatarSize: CGFloat {
+        switch self {
+        case .recent: 54
+        case .standard: 48
+        case .quiet: 42
+        }
+    }
+}
+
+/// One identity in the picker: the whole row is the button. A real
+/// photo when there is one; otherwise a deep, stable colour of their
+/// own — never the same pale disc for everyone. People are round,
+/// organisations and pages are squircles, and the trailing edge
+/// carries facts (when, how many unread, chosen or not), never a
+/// decorative grey bubble.
 struct MessagePersonRow: View {
     let name: String
     let handle: String
     var avatarURL: URL?
-    var detail: String?
+    var context: String?
+    var time: String?
+    var unreadCount = 0
+    var markedUnread = false
+    var online = false
+    var kindLabel: String?
+    var isOrganisation = false
+    var badge: VerificationBadge = .unverified
+    var affiliations: [AffiliationByline] = []
+    var emphasis: HelloRowEmphasis = .standard
+    /// Non-nil in the group picker: chosen, or not yet.
+    var selected: Bool?
+    /// Non-nil when the row cannot be tapped (a full group), in the
+    /// words VoiceOver should give for why.
+    var disabledHint: String?
     var action: () -> Void
 
-    private var initials: String {
-        let parts = name.split(separator: " ")
-        if parts.count >= 2 { return String(parts[0].prefix(1) + parts[1].prefix(1)).uppercased() }
-        return String(name.prefix(2)).uppercased()
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+
+    private var reduceMotion: Bool { ModulaEffectGate.reduceMotion(systemReduceMotion) }
+    private var unread: Bool { unreadCount > 0 || markedUnread }
+    private var avatarSize: CGFloat { dynamicTypeSize.isAccessibilitySize ? 44 : emphasis.avatarSize }
+
+    private var accessibilityText: String {
+        var parts = [name, "@\(handle)"]
+        if let kindLabel { parts.append(kindLabel) }
+        if badge.isVerified { parts.append("Verified") }
+        if let affiliation = AffiliationBadgeModel(affiliations) { parts.append(affiliation.rowLabelFragment) }
+        if online { parts.append("Online now") }
+        if let context, !(online && context == "Online now") { parts.append(context) }
+        if let time { parts.append("Last message \(time)") }
+        return parts.joined(separator: ", ")
     }
 
     var body: some View {
         Button {
-            HapticEngine.shared.play(.navigation)
+            HapticEngine.shared.play(selected == nil ? .navigation : .selection)
             action()
         } label: {
-            HStack(spacing: 12) {
-                ModulaAvatar(initials: initials, url: avatarURL, size: 44, name: name)
+            HStack(spacing: 13) {
+                HelloAvatar(name: name, handle: handle, url: avatarURL,
+                            size: avatarSize, isOrganisation: isOrganisation, online: online)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name).font(.subheadline.weight(.semibold)).foregroundStyle(.primary).lineLimit(1)
-                    Text(detail.map { "@\(handle) · \($0)" } ?? "@\(handle)")
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    HStack(spacing: 6) {
+                        Text(name)
+                            .font(emphasis == .quiet ? .subheadline.weight(.semibold)
+                                                     : .body.weight(unread ? .bold : .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                            .layoutPriority(1)
+                        if badge.isVerified || badge.isTrustedVerifier {
+                            VerificationBadgeView(badge: badge, size: 13)
+                                .accessibilityHidden(true)
+                        }
+                        if let affiliation = AffiliationBadgeModel(affiliations) {
+                            AffiliationBylineMark(model: affiliation, size: 15)
+                                .accessibilityHidden(true)
+                        }
+                        if let kindLabel, !dynamicTypeSize.isAccessibilitySize {
+                            kindChip(kindLabel).fixedSize(horizontal: true, vertical: false)
+                        }
+                    }
+                    Text(context.map { "@\(handle) · \($0)" } ?? "@\(handle)")
+                        .font(.caption)
+                        .foregroundStyle(unread ? Color.primary.opacity(0.8) : Color.secondary)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    // At accessibility sizes the chip gets its own line
+                    // instead of squeezing the name out of its row.
+                    if let kindLabel, dynamicTypeSize.isAccessibilitySize {
+                        kindChip(kindLabel)
+                    }
                 }
                 Spacer(minLength: 8)
-                Image(systemName: "bubble.left.fill")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 34, height: 34)
-                    .modulaGlass(in: Circle(), interactive: false)
-                    .accessibilityHidden(true)
+                trailing
             }
-            .padding(.vertical, 6)
+            .padding(.vertical, emphasis == .quiet ? 6 : 8)
+            .padding(.horizontal, selected == nil ? 0 : 10)
+            .background {
+                if selected == true {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(app.appearance.liveAccent.opacity(0.12))
+                }
+            }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Message \(name), @\(handle)")
-        .accessibilityAddTraits(.isButton)
+        .buttonStyle(ModulaPressStyle(scale: 0.985, haptic: nil))
+        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.8), value: selected)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(selected == nil ? "Message \(accessibilityText)" : accessibilityText)
+        .disabled(disabledHint != nil)
+        .accessibilityAddTraits(selected == true ? AccessibilityTraits([.isButton, .isSelected]) : .isButton)
+        .accessibilityHint(disabledHint ?? "")
+    }
+
+    private func kindChip(_ label: String) -> some View {
+        Text(label)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Color.primary.opacity(0.06), in: Capsule())
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var trailing: some View {
+        if let selected {
+            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 23, weight: .medium))
+                .foregroundStyle(selected ? app.appearance.liveAccent : Color.secondary.opacity(0.55))
+                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                .accessibilityHidden(true)
+        } else if time != nil || unread {
+            VStack(alignment: .trailing, spacing: 5) {
+                if let time {
+                    Text(time)
+                        .font(.caption.weight(unread ? .semibold : .regular))
+                        .foregroundStyle(unread ? app.appearance.liveAccent : Color.secondary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+                if unreadCount > 1 {
+                    Text(unreadCount > 99 ? "99+" : "\(unreadCount)")
+                        .font(.caption2.weight(.bold)).monospacedDigit()
+                        .foregroundStyle(Color.modulaOnPrimary)
+                        .padding(.horizontal, 6).frame(minWidth: 20, minHeight: 20)
+                        .background(Capsule().fill(app.appearance.liveAccent))
+                } else if unread {
+                    Circle().fill(app.appearance.liveAccent).frame(width: 10, height: 10)
+                }
+            }
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+/// The picker's face. A real photo through the shared image cache (the
+/// same `avatar:` key `ModulaAvatar` uses, so a face already on
+/// screen anywhere is already here), and for someone without one a
+/// deep colour picked stably from a small palette by their handle —
+/// the same person always wears it, though with eight colours two
+/// people can share one — with their initials in white. The shared
+/// avatar elsewhere is untouched; this is the one screen where
+/// telling people apart at a glance is the whole job, and a person
+/// without a photo does look different here than on other screens.
+struct HelloAvatar: View {
+    let name: String
+    let handle: String
+    var url: URL?
+    var size: CGFloat = 48
+    var isOrganisation = false
+    var online = false
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// Jewel colours, dark enough for white initials in both schemes,
+    /// none of them a system grey or a washed tint.
+    static let colours = ["#176B78", "#6D4470", "#9A4A2F", "#35694F",
+                          "#44548C", "#7E3B4D", "#7A5A17", "#3D6470"]
+
+    private var colour: Color {
+        Color(hex: Self.colours[HelloPickerRules.colourIndex(for: handle.isEmpty ? name : handle,
+                                                             count: Self.colours.count)])
+    }
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: isOrganisation ? size * 0.3 : size / 2, style: .continuous)
+    }
+
+    var body: some View {
+        Group {
+            if let url {
+                ModulaRemoteImage(url: url,
+                                  cacheKey: "avatar:\(url.path)",
+                                  maximumPixelSize: max(160, size * UIScreen.main.scale)) { phase in
+                    switch phase {
+                    case .success(let image): Image(uiImage: image).resizable().scaledToFill()
+                    case .loading, .failure: monogram
+                    }
+                }
+            } else {
+                monogram
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5) }
+        .overlay(alignment: .bottomTrailing) {
+            if online {
+                Circle()
+                    .fill(Color(hex: "#23A559"))
+                    .frame(width: 13, height: 13)
+                    .overlay(Circle().strokeBorder(
+                        ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas,
+                        lineWidth: 2.5))
+                    .offset(x: 1, y: 1)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var monogram: some View {
+        ZStack {
+            colour
+            Text(ModulaAvatar.initials(from: name))
+                .font(.system(size: max(10, size * 0.36), weight: .semibold, design: .rounded))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .padding(size * 0.1)
+        }
     }
 }
 

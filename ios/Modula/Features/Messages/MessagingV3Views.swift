@@ -534,79 +534,98 @@ struct NewGroupView: View {
     @State private var searchingPeople = false
     @State private var peopleError: String?
 
+    /// Same language as the "A little hello." picker it is reached
+    /// from (2026-12-16 overhaul): the same faces, the same rows, a
+    /// chosen person unmistakably chosen. The logic is untouched —
+    /// same people, same search, same member cap, same create.
+    private var capacity: Int { max(0, app.messaging.capabilities.maxGroupMembers - 1) }
+    private var isFull: Bool { capacity > 0 && selected.count >= capacity }
+
     var body: some View {
-        Form {
-            Section("Name") {
-                TextField("Group name", text: $title)
-                TextField("Description (optional)", text: $description, axis: .vertical)
-            }
-            Section("People") {
-                MessagesGlassSearchField(text: $query, prompt: "Search people to add")
-                if !selected.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack {
-                            ForEach(selected) { person in
-                                Button {
-                                    selected.removeAll { $0.id == person.id }
-                                } label: {
-                                    Label(person.displayName, systemImage: "xmark.circle.fill")
-                                        .font(.caption.weight(.semibold))
-                                        .padding(.horizontal, 10)
-                                        .frame(minHeight: 32)
-                                }
-                                .buttonStyle(.plain)
-                                .modulaGlass(in: Capsule(), interactive: true)
-                            }
-                        }
-                    }
-                    .modulaHorizontalRail()
-                }
-                if peopleLoading || searchingPeople {
-                    ProgressView(peopleLoading ? "Loading people…" : "Searching people…")
-                } else if let peopleError {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(peopleError).foregroundStyle(.red)
-                        Button("Try again") {
-                            let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-                            Task { if q.isEmpty { await loadPeople() } else { await searchPeople(q) } }
-                        }
-                    }
-                } else if filtered.isEmpty {
-                    Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                         ? "No people to add yet."
-                         : "No people match that search.")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("New group")
+                        .font(.system(.title2, design: .rounded).weight(.bold))
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Name it, then bring your people in.")
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
-                ForEach(filtered) { person in
-                    Button {
-                        if selected.contains(where: { $0.id == person.id }) {
-                            selected.removeAll { $0.id == person.id }
-                        } else if selected.count < max(0, app.messaging.capabilities.maxGroupMembers - 1) {
-                            selected.append(person)
-                        }
-                    } label: {
-                        HStack {
-                            Text(person.displayName)
-                            Spacer()
-                            if selected.contains(where: { $0.id == person.id }) {
-                                Image(systemName: "checkmark.circle.fill").foregroundStyle(.primary)
-                            }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    TextField("Group name", text: $title)
+                        .font(.body.weight(.medium))
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 50)
+                        .background(Color.primary.opacity(0.05),
+                                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .submitLabel(.next)
+                        .accessibilityIdentifier("messages.newGroup.name")
+                    TextField("Description (optional)", text: $description, axis: .vertical)
+                        .lineLimit(1...4)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 13)
+                        .background(Color.primary.opacity(0.05),
+                                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .accessibilityIdentifier("messages.newGroup.description")
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("People")
+                            .font(.system(.headline, design: .rounded))
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        if !selected.isEmpty {
+                            Text(capacity > 0 ? "\(selected.count) of \(capacity) chosen"
+                                              : "\(selected.count) chosen")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
                         }
                     }
-                    .buttonStyle(.plain)
+                    MessagesGlassSearchField(text: $query, prompt: "Name or @handle")
+                    if !selected.isEmpty { chosenRail }
+                    if isFull {
+                        Text("This group is full. Remove someone to add another person.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    peopleList
+                }
+
+                if let error {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .foregroundStyle(.red)
+                            .accessibilityHidden(true)
+                        Text(error).font(.subheadline)
+                    }
+                    .accessibilityElement(children: .combine)
                 }
             }
-            if let error {
-                Section { Text(error).foregroundStyle(.red) }
-            }
+            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.top, 4)
+            .padding(.bottom, 28)
+            .frame(maxWidth: 640, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
-        .navigationTitle("New group")
+        .scrollDismissesKeyboard(.interactively)
+        .modulaSoftScrollEdge()
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { if presentedAsSheet { Button("Close") { dismiss() } } }
+            if presentedAsSheet {
+                ToolbarItem(placement: .cancellationAction) {
+                    ModulaGlassIconButton(title: "Close", systemImage: "xmark", size: 36) { dismiss() }
+                }
+            }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Create") { Task { await create() } }
+                Button(busy ? "Creating…" : "Create") { Task { await create() } }
+                    .font(.subheadline.weight(.semibold))
                     .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
+                    .accessibilityIdentifier("messages.newGroup.create")
             }
         }
         .task { await loadPeople() }
@@ -614,6 +633,7 @@ struct NewGroupView: View {
             let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !q.isEmpty else { searchingPeople = false; return }
             searchingPeople = true
+            peopleError = nil
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
             await searchPeople(q)
@@ -621,6 +641,106 @@ struct NewGroupView: View {
             searchingPeople = false
         }
         .accessibilityIdentifier("messages.newGroup")
+    }
+
+    /// Who is in, as faces you can tap to take back out.
+    private var chosenRail: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 14) {
+                ForEach(selected) { person in
+                    Button {
+                        HapticEngine.shared.play(.selection)
+                        selected.removeAll { $0.id == person.id }
+                    } label: {
+                        VStack(spacing: 5) {
+                            HelloAvatar(name: person.displayName, handle: person.handle,
+                                        url: person.avatarURL, size: 52,
+                                        isOrganisation: HelloPickerRules.isOrganisation(
+                                            kind: person.kind, isPage: person.page != nil))
+                                .overlay(alignment: .topTrailing) {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 17))
+                                        .symbolRenderingMode(.palette)
+                                        .foregroundStyle(.white, Color.secondary)
+                                        .offset(x: 3, y: -3)
+                                }
+                            Text(person.displayName.split(separator: " ").first.map(String.init)
+                                 ?? person.displayName)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .frame(maxWidth: 64)
+                        }
+                    }
+                    .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+                    .accessibilityLabel("Remove \(person.displayName)")
+                }
+            }
+            .padding(.vertical, 4)
+            .padding(.horizontal, 2)
+        }
+        .modulaHorizontalRail()
+    }
+
+    @ViewBuilder
+    private var peopleList: some View {
+        if peopleLoading || (searchingPeople && filtered.isEmpty) {
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text(peopleLoading ? "Loading people…" : "Searching people…")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            .padding(.vertical, 8)
+        } else if let peopleError {
+            HStack(spacing: 12) {
+                Image(systemName: "wifi.slash").foregroundStyle(.secondary).accessibilityHidden(true)
+                Text(peopleError).font(.subheadline).foregroundStyle(.secondary)
+                Spacer()
+                Button("Try again") {
+                    let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                    Task { if q.isEmpty { await loadPeople() } else { await searchPeople(q) } }
+                }
+                .font(.subheadline.weight(.semibold))
+            }
+            .padding(.vertical, 8)
+        } else if filtered.isEmpty {
+            Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                 ? "No people to add yet."
+                 : "No people match that search.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 8)
+        }
+        ForEach(filtered) { person in
+            let chosen = selected.contains(where: { $0.id == person.id })
+            MessagePersonRow(
+                name: person.displayName,
+                handle: person.handle,
+                avatarURL: person.avatarURL,
+                context: HelloPickerRules.personContext(followsViewer: person.followsViewer,
+                                                        isFollowing: person.isFollowing,
+                                                        bio: person.bio),
+                kindLabel: HelloPickerRules.kindLabel(kind: person.kind, isPage: person.page != nil,
+                                                      pageCategory: person.page?.category),
+                isOrganisation: HelloPickerRules.isOrganisation(kind: person.kind,
+                                                                 isPage: person.page != nil),
+                badge: person.effectiveBadge,
+                affiliations: person.affiliations,
+                emphasis: .standard,
+                selected: chosen,
+                disabledHint: !chosen && isFull
+                    ? "This group is full. Remove someone to add another person." : nil
+            ) {
+                if chosen {
+                    selected.removeAll { $0.id == person.id }
+                } else if selected.count < capacity {
+                    selected.append(person)
+                }
+            }
+            .opacity(!chosen && isFull ? 0.45 : 1)
+            .accessibilityIdentifier("messages.newGroup.person.\(person.handle)")
+        }
     }
 
     /// A failed load is not an empty address book: it says so and offers a
@@ -655,10 +775,11 @@ struct NewGroupView: View {
 
     private var filtered: [DiscoverPerson] {
         let own = app.profile.ownProfile?.handle.lowercased()
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return people.filter { person in
             person.handle.lowercased() != own
-            && (needle.isEmpty || person.handle.lowercased().contains(needle) || person.displayName.lowercased().contains(needle))
+            && (needle.isEmpty
+                || HelloPickerRules.matches(query: needle, name: person.displayName, handle: person.handle))
         }
     }
 
