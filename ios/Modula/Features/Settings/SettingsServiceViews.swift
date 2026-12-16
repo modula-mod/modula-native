@@ -248,6 +248,10 @@ struct HelpContactView: View {
     @State private var contact: SupportContactInfo?
     @State private var contactError: String?
     @State private var cases: [SupportCaseSummary] = []
+    /// A failed or unfinished load is not "no requests": the empty line
+    /// is only shown after the server actually answered with none.
+    @State private var casesLoaded = false
+    @State private var casesError: String?
     @State private var composing = false
     @State private var mailing = false
     @State private var lastOpened: SupportCaseSummary?
@@ -378,12 +382,33 @@ struct HelpContactView: View {
 
     private var requestsGroup: some View {
         SettingsGroup(title: "Your requests") {
-            if cases.isEmpty {
+            if cases.isEmpty, let casesError {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(casesError).font(.subheadline).foregroundStyle(.secondary)
+                    Button("Try again") { Task { await load() } }
+                        .font(.footnote.weight(.semibold))
+                        .frame(minHeight: 44)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("settings.help.requests-error")
+            } else if cases.isEmpty, !casesLoaded {
+                HStack { ProgressView(); Text("Loading your requests\u{2026}").foregroundStyle(.secondary) }
+                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            } else if cases.isEmpty {
                 Text("No support requests yet.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             } else {
+                VStack(alignment: .leading, spacing: 8) {
+                if let casesError {
+                    // The rows below are the last ones the server sent;
+                    // a failed refresh never presents them as current.
+                    Text(casesError).font(.footnote).foregroundStyle(.secondary)
+                    Button("Try again") { Task { await load() } }
+                        .font(.footnote.weight(.semibold))
+                        .frame(minHeight: 44)
+                }
                 VStack(spacing: 0) {
                     ForEach(Array(cases.prefix(8).enumerated()), id: \.element.id) { index, item in
                         HStack(spacing: 13) {
@@ -405,6 +430,7 @@ struct HelpContactView: View {
                         if index < min(cases.count, 8) - 1 { SettingsDivider() }
                     }
                 }
+                }
             }
         }
     }
@@ -418,9 +444,15 @@ struct HelpContactView: View {
             contactError = "Contact options couldn’t load. Check your connection."
         }
         guard app.auth.isSignedIn else { return }
-        if let value = try? await app.client.authenticatedJSON("GET", path: "/v1/support/cases"),
-           let list = try? GreenfieldValueDecoder.decode(SupportCaseList.self, from: value) {
-            cases = list.items
+        do {
+            let value = try await app.client.authenticatedJSON("GET", path: "/v1/support/cases")
+            cases = try GreenfieldValueDecoder.decode(SupportCaseList.self, from: value).items
+            casesLoaded = true
+            casesError = nil
+        } catch {
+            // Cancellation is a newer load taking over, not an answer.
+            if Task.isCancelled { return }
+            casesError = "Your support requests could not be loaded. Check your connection."
         }
     }
 }
