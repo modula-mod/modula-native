@@ -1209,6 +1209,15 @@ struct IdentityShelfTabBar: View {
     let onSelect: (IdentityTextTabSelection) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @Environment(\.colorSchemeContrast) private var systemContrast
+    @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
+    @Environment(\.layoutDirection) private var layoutDirection
+    @AppStorage(ModulaEffectsIntensity.storageKey) private var intensityRaw = ModulaEffectsIntensity.fallback.rawValue
+    /// Which edges still hide tabs, from the scroll geometry alone.
+    /// Booleans only, so the state changes when an edge starts or
+    /// stops hiding tabs, never per scroll frame.
+    @State private var fade = ModulaRailFade()
 
     private var reduce: Bool { ModulaEffectGate.reduceMotion(systemReduceMotion) }
 
@@ -1222,6 +1231,28 @@ struct IdentityShelfTabBar: View {
                 }
             }
             .modulaHorizontalRail()
+            .onScrollGeometryChange(for: ModulaRailFade.self) { geometry in
+                ModulaScrollEdgeFadeMetrics.hidden(
+                    contentOffsetX: geometry.contentOffset.x,
+                    containerWidth: geometry.containerSize.width,
+                    contentWidth: geometry.contentSize.width,
+                    insetLeading: geometry.contentInsets.leading,
+                    insetTrailing: geometry.contentInsets.trailing)
+            } action: { _, value in
+                if value != fade { fade = value }
+            }
+            // A title with more tabs beyond it fades out inside this
+            // row's own slot, before the View and Edit words beside
+            // it; it is never clipped mid-word against them and
+            // never runs under them, because the scroll view keeps
+            // its own frame in the row. An edge hiding nothing is
+            // never faded, so the first and last tab stand whole at
+            // rest, and the selected tab is scrolled to the centre
+            // below, clear of both bands. A mask, not a canvas
+            // wash: the pinned copy rests on the progressive blur,
+            // where a painted band would smear solid colour over it
+            // in every theme.
+            .mask { edgeMask }
             .onChange(of: selected) { _, value in
                 scrollSelected(value, proxy: proxy, animated: true)
             }
@@ -1236,6 +1267,60 @@ struct IdentityShelfTabBar: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Identity tabs")
+    }
+
+    /// The shared edge-fade gates, answered exactly as the shared
+    /// scroll-edge-fade modifier answers them. Contrast and
+    /// transparency resolve through ModulaGlassAccessibility, so
+    /// modula's own Appearance choice counts beside the system
+    /// settings, not the system settings alone. This is a text
+    /// row, so it is plainer than a media rail: resolved opaque
+    /// or increased contrast keeps the plain clipped row at full
+    /// strength rather than the rail's solid fade, and tab titles
+    /// are never attenuated. Everything else is the shared
+    /// treatment itself, never a copy of its rules: Reduce Motion
+    /// is plain scroll, and a non-animated effects budget --
+    /// Effects Off or Low Power -- removes the cue.
+    private var edgeTreatment: ModulaScrollEdgeFadeMetrics.Treatment {
+        let accessibility = ModulaGlassAccessibility.resolve(
+            systemReduceTransparency: systemReduceTransparency,
+            systemContrast: systemContrast, inApp: inAppContrastTransparency)
+        if accessibility.opaque || accessibility.increasedContrast {
+            return .plain
+        }
+        return ModulaScrollEdgeFadeMetrics.treatment(
+            reduceMotion: reduce, reduceTransparency: accessibility.opaque,
+            budget: ModulaEffectsBudget.resolve(intensity: .stored(intensityRaw),
+                                                reduceMotion: reduce,
+                                                lowPower: ModulaPowerMonitor.shared.lowPower))
+    }
+
+    /// The fade itself, only where the treatment above allows one
+    /// (so the band animation below can never run under Reduce
+    /// Motion, Effects Off or Low Power). The gradient points
+    /// come from the shared metrics, because an HStack flips in
+    /// right-to-left and a LinearGradient does not.
+    @ViewBuilder
+    private var edgeMask: some View {
+        if edgeTreatment == .plain {
+            Color.black
+        } else {
+            HStack(spacing: 0) {
+                fadeBand(.leading, shown: fade.leading)
+                Color.black
+                fadeBand(.trailing, shown: fade.trailing)
+            }
+            .animation(.easeOut(duration: 0.18), value: fade)
+        }
+    }
+
+    private func fadeBand(_ edge: ModulaScrollEdgeFadeMetrics.Edge,
+                          shown: Bool) -> some View {
+        let points = ModulaScrollEdgeFadeMetrics.gradientPoints(
+            edge: edge, layoutDirection: layoutDirection)
+        return LinearGradient(colors: [.clear, .black],
+                              startPoint: points.start, endPoint: points.end)
+            .frame(width: shown ? ModulaRailFade.width : 0)
     }
 
     private func scrollSelected(_ value: IdentityTextTabSelection?,
@@ -1285,6 +1370,45 @@ struct IdentityShelfTabBar: View {
     }
 }
 
+/// View and Edit as plain words on the page (Andrei, 2026-12-16:
+/// "Don't use view and edit as buttons", superseding the glass
+/// capsules of the day before, which stood huge and grey beside
+/// the text tabs and clipped the last title). No capsule, card,
+/// background, fill, border, rim, shadow or glass in the normal
+/// appearance: semibold primary text, the same size as the tabs,
+/// legible on the page and on the pinned copy's progressive blur
+/// in light, dark and OLED alike because it paints nothing of its
+/// own. The word stays small; the target does not -- at least the
+/// minimum touch width and the tabs' own 48-point row height,
+/// growing with Dynamic Type. Show Borders underlines the word,
+/// the one button shape a text action can honestly wear.
+struct IdentityShelfTextActionLabel: View {
+    let title: String
+    var showsChevron = false
+
+    @Environment(\.accessibilityShowButtonShapes) private var showButtonShapes
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Text(title)
+                .underline(showButtonShapes)
+                .foregroundStyle(.primary)
+            if showsChevron {
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .font(.subheadline.weight(.semibold))
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 6)
+        .frame(minWidth: ModulaLayout.minimumTouch, minHeight: 48)
+        .contentShape(Rectangle())
+    }
+}
+
 /// The one trailing View entry: a plain word that opens the shelf's
 /// real options -- what to show, the named sort, the layout and
 /// grid size where they apply, and the address of the view -- each
@@ -1302,25 +1426,10 @@ struct IdentityShelfViewButton: View {
         Button {
             open.toggle()
         } label: {
-            // A real button beside the plain-text tabs (Andrei,
-            // 2026-12-15): a glass capsule with its chevron, never
-            // another word in the row. No shader or filter wraps
-            // it, so nothing UIKit-backed sits in a filtered layer.
-            HStack(spacing: 4) {
-                Text("View")
-                Image(systemName: "chevron.down")
-                    .font(.caption2.weight(.bold))
-                    .accessibilityHidden(true)
-            }
-            .font(.subheadline.weight(.semibold))
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 14)
-            .frame(minWidth: ModulaLayout.minimumTouch,
-                   minHeight: ModulaLayout.minimumTouch)
-            .modulaGlass(in: Capsule(), interactive: true)
-            .contentShape(Capsule())
+            // A plain word with its chevron, never a capsule
+            // (Andrei, 2026-12-16). No shader or filter wraps it,
+            // so nothing UIKit-backed sits in a filtered layer.
+            IdentityShelfTextActionLabel(title: "View", showsChevron: true)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("View")

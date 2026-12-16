@@ -127,10 +127,23 @@ enum PostDetailLayoutPolicy {
         topClearance > 0 && headerMaxY <= topClearance + 4
     }
 
-    /// True while the floating bar is actually over the hero, which is
-    /// the only time it takes the dark scheme and the hero's top scrim.
+    /// The context row under the identity exists only when it has
+    /// something of its own to say. Visibility sits beside the time
+    /// and the full date is one tap on the time itself, so an ordinary
+    /// post reclaims the whole band the date row used to take
+    /// (Andrei, 2026-12-15).
+    static func showsContextRow(isEdited: Bool, location: String?) -> Bool {
+        isEdited || location != nil
+    }
+
+    /// True while the floating bar is over the hero or the backing
+    /// stretched above it, which is the only time it takes the dark
+    /// scheme. Pulling down moves the hero's own top past the bar,
+    /// but its black backing still covers the bar, so only the hero's
+    /// bottom leaving ends this; the old top-edge check flipped the
+    /// buttons light mid-pull.
     static func heroUnderChrome(frame: CGRect, topClearance: CGFloat) -> Bool {
-        topClearance > 0 && frame.minY < topClearance && frame.maxY > topClearance * 0.45
+        topClearance > 0 && frame.maxY > topClearance * 0.45
     }
 }
 

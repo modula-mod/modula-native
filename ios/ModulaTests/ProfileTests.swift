@@ -1167,7 +1167,7 @@ final class IdentityTextTabTests: XCTestCase {
                                   createdAt: nil, updatedAt: nil)
         let entries = IdentityTextTabs.entries(
             shelves: [.posts, .saved], shelfTitle: \.title, customs: [saved])
-        XCTAssertEqual(entries.map(\.title), ["Posts", "Saved", "Saved \u00b7 Hello"],
+        XCTAssertEqual(entries.map(\.title), ["Posts", "Saved", "Saved \u{00B7} Hello"],
                        "A different destination is never deduped away; it is told apart")
         let video = ProfileTabDto(id: "v", kind: "builtin", builtinKey: "video",
                                   title: "Video", icon: nil, target: ProfileTabTarget(),

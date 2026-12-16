@@ -972,7 +972,10 @@ struct DoubleTapHeartBurst: View {
                         }
                         Image(systemName: "heart.fill")
                             .font(.system(size: 88, weight: .bold))
-                            .foregroundStyle(.white)
+                            // Pink, never white: on a bright picture the
+                            // white heart read only by its shadow
+                            // (2026-12-15 post video).
+                            .foregroundStyle(Color(red: 1, green: 0.27, blue: 0.4))
                             .shadow(color: frameless ? .clear : .black.opacity(0.35), radius: 14, y: 4)
                             .rotationEffect(.degrees(heart.rotation))
                             .scaleEffect(heart.alive ? 1 : (calm ? 1 : 0.35))
@@ -994,7 +997,7 @@ struct DoubleTapHeartBurst: View {
             // Cap stacked hearts so long tap-spam stays light.
             if hearts.count > 6 { hearts.removeFirst(hearts.count - 6) }
             Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(calm ? 400 : 780))
+                try? await Task.sleep(for: .milliseconds(calm ? 400 : 500))
                 if let idx = hearts.firstIndex(where: { $0.id == heart.id }) {
                     withAnimation(calm ? nil : .easeOut(duration: 0.28)) { hearts[idx].alive = false }
                 }

@@ -895,7 +895,10 @@ struct AccessoryBarView: View {
                         }
                 )
         )
-        .modulaGlass(in: Capsule(), interactive: false)
+        // neverClear, matching the tab capsule: labels over live
+        // media must stay legible even under Clear intensity
+        // (2026-12-15 QA: both bars turned blue/black with the feed).
+        .modulaGlass(in: Capsule(), interactive: false, neverClear: true)
         .animation(ModulaMotion.animation(.selection, personality: app.appearance.motion,
                                           reduceMotion: reduceMotion),
                    value: current)

@@ -458,7 +458,7 @@ struct CreationStudioView: View {
                     .foregroundStyle(store.draft.isPublishing ? Color.red : Color.primary)
                     .padding(.horizontal, 14)
                     .padding(.vertical, ModulaSpacing.xs)
-                    .modulaGlass(in: Capsule(), interactive: true, specular: true)
+                    .modulaGlass(in: Capsule(), interactive: true, neverClear: true, borderless: true)
             }
             .buttonStyle(.plain)
             .fontDesign(.default)
@@ -491,16 +491,14 @@ struct CreationStudioView: View {
                         // Disabled: a solid neutral fill keeps the label readable on any backdrop.
                         if !store.canPublish { Capsule().fill(Color(uiColor: .tertiarySystemFill)) }
                     }
-                    .overlay {
-                        Capsule().strokeBorder(Color.primary.opacity(store.canPublish ? 0 : 0.30), lineWidth: 1)
-                    }
                     .scaleEffect(publishMorph ? 0.92 : 1)
                     .modulaGlass(
                         in: Capsule(),
                         interactive: store.canPublish,
                         tint: store.canPublish ? accent : nil,
                         prominent: store.canPublish,
-                        specular: true
+                        neverClear: true,
+                        borderless: true
                     )
                     .shadow(color: accent.opacity(store.canPublish ? 0.35 : 0), radius: 10, y: 3)
                     .modulaGlassID("compose.publish", in: glassMorph)
@@ -739,7 +737,8 @@ struct CreationStudioView: View {
                     controller: rich,
                     onLink: { linkSheet = .link },
                     onAbbr: { linkSheet = .abbr },
-                    onTranslate: nil
+                    onTranslate: nil,
+                    borderless: true
                 )
                 .padding(.leading, mascotShown ? 62 : 10)
                 .padding(.trailing, 10)
@@ -1131,10 +1130,10 @@ struct CreationStudioView: View {
         }
     }
 
-    /// The writing studio card: who this will be posted as, then the
-    /// words, on one Liquid Glass surface over the theme canvas —
-    /// never bare text floating in a black void (2026-12-14).
-    /// Company Pages §3.2: while acting as a saved identity the card
+    /// The writing area: who this will be posted as, then the words,
+    /// directly on the theme canvas (Andrei, 2026-12-16 phone QA:
+    /// still a border inside the composer -- no card, no background).
+    /// Company Pages §3.2: while acting as a saved identity this
     /// carries THAT identity's image and name, with the persistent
     /// "Acting as ..." label — nothing is ever posted under an identity
     /// the composer isn't showing. Pressing the identity picture (or
@@ -1152,11 +1151,11 @@ struct CreationStudioView: View {
                     AudiencePicker(selection: Binding(
                         get: { store.draft.audience },
                         set: { store.setAudience($0) }
-                    ))
+                    ), borderless: true)
                     ReplyPermissionPicker(selection: Binding(
                         get: { store.draft.effectiveReplyPermission },
                         set: { store.setReplyPermission($0) }
-                    ))
+                    ), borderless: true)
                 }
                 .frame(minHeight: 44)
             }
@@ -1183,19 +1182,21 @@ struct CreationStudioView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(ModulaSpacing.md)
+        // No card padding either: the scroll's own margin is the
+        // margin, so the identity and the words line up with the rest
+        // of the composer instead of floating a card's inset inside it.
+        .padding(.vertical, ModulaSpacing.xs)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous),
-                     interactive: false, specular: true)
-        // One dark canvas is pure black by design; a quiet edge keeps
-        // the glass card distinct and readable there without
-        // inventing a theme change.
-        .overlay {
-            RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
-                .allowsHitTesting(false)
-        }
-        .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
+        // No glass, fill, background, border, rim or shadow around
+        // the writing area, in any theme. What stood here was the
+        // shared glass kit with borderless set, and borderless only
+        // ever suppressed the edge -- the regular glass fill itself
+        // was the big grey card Andrei photographed on 2026-12-16,
+        // which is why "borderless" never removed it. The audience
+        // and replies pills keep their own surfaces; they are
+        // controls, and he did not object to them. The tap target is
+        // the whole area still, so tapping anywhere in it writes.
+        .contentShape(Rectangle())
         .onTapGesture { editorFocused = true }
         .confirmationDialog(
             "Post this draft as a different identity?",
@@ -1709,14 +1710,9 @@ struct CreationStudioView: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barScrollWidth = $0 }
                 // Keep icons inside the pill: clip to the capsule and feather both edges.
                 .clipShape(Capsule())
-                .mask {
-                    LinearGradient(stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: .black, location: 0.06),
-                        .init(color: .black, location: 0.94),
-                        .init(color: .clear, location: 1)
-                    ], startPoint: .leading, endPoint: .trailing)
-                }
+                // No edge feather: the fade mask was clipping the
+                // mention tool at the trailing edge (2026-12-15 QA).
+                // The capsule clip alone keeps icons inside the pill.
 
                 ComposerReadingChip(text: store.draft.text)
                 if let limit = caps.characterLimit, limit > 0 {
@@ -1725,7 +1721,7 @@ struct CreationStudioView: View {
             }
             .padding(.horizontal, ModulaSpacing.xs)
             .padding(.vertical, 6)
-            .modulaGlass(in: Capsule(), interactive: false, specular: true)
+            .modulaGlass(in: Capsule(), interactive: false, neverClear: true, borderless: true)
             // Emoji suggestions for the word you just typed float above the bar (layout-neutral overlay).
             .overlay(alignment: .topLeading) {
                 ComposerEmojiSuggestions(word: store.emojiSuggestionWord) { emoji in
@@ -1816,6 +1812,9 @@ struct CreationStudioView: View {
                 Text(placeholder(store))
                     .foregroundStyle(.tertiary)
                     .padding(.top, 11)
+                    // The editor has no leading inset, so the caret
+                    // struck through the placeholder's first letter.
+                    .padding(.leading, 3)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }

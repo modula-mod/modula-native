@@ -1393,7 +1393,10 @@ struct ExpandableTabBar: View {
         // A real capsule, exact at every Dynamic Type height, and not
         // interactive glass: it holds many buttons. Press feedback is
         // the cell's own dim plus the pill travelling.
-        .modulaGlass(in: Capsule(), interactive: false)
+        // neverClear: labels over live media must stay legible even
+        // under the Clear glass intensity (2026-12-15 QA: bars
+        // turned blue/black with the feed). Regular glass only.
+        .modulaGlass(in: Capsule(), interactive: false, neverClear: true)
         .modifier(ExpandableBarMorphID(id: "tab-bar-main", active: !reduceMotion, namespace: glassMorph))
     }
 

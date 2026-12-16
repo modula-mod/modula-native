@@ -534,6 +534,7 @@ enum AppPresentation: Identifiable, Hashable {
     case collectionPicker(postID: String)
     case communityNoteComposer(postID: String)
     case postTextSelection(postID: String)
+    case postReactions(postID: String)
     case draftRestore
     var id: String { String(describing: self) }
 }
