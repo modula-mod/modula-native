@@ -478,6 +478,7 @@ extension ProfileTabDto {
         case "video": return "Reels"
         case "modules": return "Modules"
         case "saved": return "Saved"
+        case "pictures": return "Pictures"
         default: return title
         }
     }

@@ -343,6 +343,8 @@
 		C9D400000000000000000013 /* IdentityFoundingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9D400000000000000000003 /* IdentityFoundingView.swift */; };
 		C9D400000000000000000014 /* IdentityPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9D400000000000000000004 /* IdentityPresentationTests.swift */; };
 		60A150000000000000000011 /* GreenfieldClient+Goals.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60A150000000000000000001 /* GreenfieldClient+Goals.swift */; };
+		THOUGHT12160000000000011 /* GreenfieldClient+Thoughts.swift in Sources */ = {isa = PBXBuildFile; fileRef = THOUGHT12160000000000001 /* GreenfieldClient+Thoughts.swift */; };
+		THOUGHT12160000000000012 /* ThoughtViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = THOUGHT12160000000000002 /* ThoughtViews.swift */; };
 		60A150000000000000000012 /* GoalsStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60A150000000000000000002 /* GoalsStore.swift */; };
 		60A150000000000000000013 /* GoalsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60A150000000000000000003 /* GoalsViews.swift */; };
 		60A150000000000000000014 /* GoalsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60A150000000000000000004 /* GoalsTests.swift */; };
@@ -1372,6 +1374,8 @@
 		C9D400000000000000000003 /* IdentityFoundingView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "IdentityFoundingView.swift"; path = "Features/Profile/Identity/IdentityFoundingView.swift"; sourceTree = "<group>"; };
 		C9D400000000000000000004 /* IdentityPresentationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = IdentityPresentationTests.swift; sourceTree = "<group>"; };
 		60A150000000000000000001 /* GreenfieldClient+Goals.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "GreenfieldClient+Goals.swift"; path = "Core/Networking/GreenfieldClient+Goals.swift"; sourceTree = "<group>"; };
+		THOUGHT12160000000000001 /* GreenfieldClient+Thoughts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "GreenfieldClient+Thoughts.swift"; path = "Core/Networking/GreenfieldClient+Thoughts.swift"; sourceTree = "<group>"; };
+		THOUGHT12160000000000002 /* ThoughtViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ThoughtViews.swift; path = Features/Profile/ThoughtViews.swift; sourceTree = "<group>"; };
 		60A150000000000000000002 /* GoalsStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "GoalsStore.swift"; path = "Features/Goals/GoalsStore.swift"; sourceTree = "<group>"; };
 		60A150000000000000000003 /* GoalsViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = "GoalsViews.swift"; path = "Features/Goals/GoalsViews.swift"; sourceTree = "<group>"; };
 		60A150000000000000000004 /* GoalsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = GoalsTests.swift; sourceTree = "<group>"; };
@@ -2926,6 +2930,8 @@
 				C9D400000000000000000002 /* IdentityKindSurfaces.swift */,
 				C9D400000000000000000003 /* IdentityFoundingView.swift */,
 				60A150000000000000000001 /* GreenfieldClient+Goals.swift */,
+				THOUGHT12160000000000001 /* GreenfieldClient+Thoughts.swift */,
+				THOUGHT12160000000000002 /* ThoughtViews.swift */,
 				60A150000000000000000002 /* GoalsStore.swift */,
 				60A150000000000000000003 /* GoalsViews.swift */,
 				F9A500000000000000000007 /* ProfileBadgeView.swift */,
@@ -4198,6 +4204,8 @@
 				C9D400000000000000000012 /* IdentityKindSurfaces.swift in Sources */,
 				C9D400000000000000000013 /* IdentityFoundingView.swift in Sources */,
 				60A150000000000000000011 /* GreenfieldClient+Goals.swift in Sources */,
+				THOUGHT12160000000000011 /* GreenfieldClient+Thoughts.swift in Sources */,
+				THOUGHT12160000000000012 /* ThoughtViews.swift in Sources */,
 				60A150000000000000000012 /* GoalsStore.swift in Sources */,
 				60A150000000000000000013 /* GoalsViews.swift in Sources */,
 				F9A500000000000000000017 /* ProfileBadgeView.swift in Sources */,

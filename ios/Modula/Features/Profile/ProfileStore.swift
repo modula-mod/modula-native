@@ -905,11 +905,11 @@ final class ProfileStore {
         }
     }
 
-    func uploadMedia(_ kind: ProfileMediaKind, image: PreparedImage) async -> Bool {
+    func uploadMedia(_ kind: ProfileMediaKind, image: PreparedImage, altText: String? = nil) async -> Bool {
         mediaBusy = true
         defer { mediaBusy = false }
         do {
-            let profile = try await repository.uploadOwnMedia(kind: kind, image: image)
+            let profile = try await repository.uploadOwnMedia(kind: kind, image: image, altText: altText)
             applyOwn(profile)
             actionError = nil
             HapticEngine.shared.play(.saveComplete)
@@ -941,6 +941,25 @@ final class ProfileStore {
         } catch {
             actionError = "Could not remove \(kind.title.lowercased())."
             HapticEngine.shared.play(.failure)
+            return false
+        }
+    }
+
+    /// Re-read the primary identity after a server write that answers
+    /// with something else -- making a history picture current, or
+    /// deleting the current one (server #558). The identity on
+    /// screen is the server's answer, never a locally patched URL.
+    /// False when the re-read failed, so the caller can say so
+    /// instead of claiming the new picture is showing.
+    @discardableResult
+    func reloadOwnIdentity(handleHint: String?) async -> Bool {
+        let epoch = accountEpoch
+        do {
+            let profile = try await repository.profile(.me, handleHint: handleHint)
+            guard epoch == accountEpoch else { return false }
+            applyOwn(profile)
+            return true
+        } catch {
             return false
         }
     }

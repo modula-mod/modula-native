@@ -29,7 +29,15 @@ struct ProfileView: View {
     @AppStorage(MascotProfileSettings.showOnProfileKey) private var showProfileMascot = true
     @State private var confirmsBlock = false
     @State private var confirmsReport = false
-    @State private var mediaViewer: ModulaMediaViewerItem?
+    @State private var mediaViewer: IdentityPictureViewerContext?
+    /// Picture/cover history (server #558), loaded only when the
+    /// capability and the list both really succeeded. While that
+    /// work is held this never loads and nothing gated renders.
+    @State private var identityMediaStore = IdentityMediaStore()
+    /// A viewer door that opens after the cover has gone: the media
+    /// workspace, or the standing Report identity dialog.
+    @State private var pendingMediaAction: ProfileMediaWorkspaceAction?
+    @State private var pendingReportIdentity = false
     @State private var mediaAction: ProfileMediaWorkspaceAction?
     @State private var showsShareSheet = false
     @State private var showsModulaCode = false
@@ -258,6 +266,14 @@ struct ProfileView: View {
             }
             avatarTint = await ModulaImageTint.tint(for: url, cacheKey: "tint:\(url.path)", client: app.client)
         }
+        .task(id: "\(profile?.id ?? "")|\(profile?.avatarURL?.absoluteString ?? "")|\(profile?.coverURL?.absoluteString ?? "")") {
+            // The gated history, re-read when the current picture or
+            // cover really changes. On a server without it this is
+            // one cached /v1/meta answer and nothing renders.
+            guard let profile else { return }
+            await identityMediaStore.load(
+                profileID: profile.id, client: app.client, force: true)
+        }
         .onChange(of: app.auth.account?.accountId) { _, _ in
             Task { await bootstrap() }
         }
@@ -306,8 +322,27 @@ struct ProfileView: View {
             case .cover: openCoverViewer(profile)
             }
         }
-        .fullScreenCover(item: $mediaViewer) { item in
-            ModulaMediaViewer(items: [item], initialID: item.id) {
+        .fullScreenCover(item: $mediaViewer, onDismiss: {
+            if let pending = pendingMediaAction {
+                pendingMediaAction = nil
+                mediaAction = pending
+            } else if pendingReportIdentity {
+                pendingReportIdentity = false
+                confirmsReport = true
+            }
+        }) { context in
+            IdentityPictureViewer(
+                profile: context.profile, kind: context.kind,
+                standing: context.standing, store: identityMediaStore,
+                onOwnerAction: { action in
+                    pendingMediaAction = action
+                    mediaViewer = nil
+                },
+                onReportIdentity: {
+                    pendingReportIdentity = true
+                    mediaViewer = nil
+                }
+            ) {
                 mediaViewer = nil
             }
         }
@@ -1256,6 +1291,21 @@ struct ProfileView: View {
                     .padding(.trailing, ModulaLayout.contentInset + trailingInteractionInset)
                     .padding(.top, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
+
+                // The Thought bubble, anchored above the identity
+                // picture and separate from Focus. It renders nothing
+                // at all until the server capabilities and thought
+                // reads succeed (draft server PR #559, not live), so
+                // this changes no identity today. Visitor preview is
+                // left out entirely: the authenticated read would show
+                // the owner their own private thought and call it what
+                // a visitor sees.
+                if !(app.profile.visitorPreviewActive && isOwnProfile) {
+                    ThoughtIdentityBubble(actorID: profile.actorID, isOwn: isOwnProfile)
+                        .padding(.leading, ModulaLayout.contentInset + 28)
+                        .offset(y: -124)
+                        .zIndex(2)
+                }
             }
             // The pull's morph, answered below the cover too: avatar and
             // name grow two and a half percent about their own corner as
@@ -1520,7 +1570,11 @@ struct ProfileView: View {
         // modules (no identity-to-products read), no saved (the
         // account's library), no reels shelf of its own.
         if let profile, !presentation(profile).isPersonal {
-            return presentation(profile).shelfKeys.compactMap(ProfileShelfTab.init(rawValue:))
+            var keys = presentation(profile).shelfKeys.compactMap(ProfileShelfTab.init(rawValue:))
+            if picturesShelfSupplied(profile), !keys.contains(.pictures) {
+                keys.append(.pictures)
+            }
+            return keys
         }
         // DESIGN §10.4: when the server sends the profile's tab set, the
         // built-in shelves follow it (order + hidden); the canonical
@@ -1536,6 +1590,14 @@ struct ProfileView: View {
             case "video": derived.append(.reels)
             case "modules": derived.append(.modules)
             case "saved": if isShelfOwner { derived.append(.saved) }
+            case "pictures":
+                // Server #558: the built-in alone is not enough. The
+                // shelf joins the bar only once the capability and
+                // the history read both succeeded for this identity,
+                // so it can never be a dead tab.
+                if let profile, identityMediaStore.isLoaded(for: profile.id) {
+                    derived.append(.pictures)
+                }
             default: break
             }
         }
@@ -1550,6 +1612,26 @@ struct ProfileView: View {
     /// Visitor preview is what others see, so Saved and a hidden
     /// built-in's transient door close with it.
     private var isShelfOwner: Bool { isOwnProfile && !app.profile.visitorPreviewActive }
+
+    /// The server supplied a visible pictures built-in and its
+    /// history really loaded. Both, or no shelf.
+    private func picturesShelfSupplied(_ profile: ModulaProfile) -> Bool {
+        identityMediaStore.isLoaded(for: profile.id)
+            && (profile.tabs ?? []).contains {
+                $0.isBuiltin && $0.builtinKey == "pictures" && !$0.hidden
+            }
+    }
+
+    /// Who the viewer is to this identity's pictures. Visitor
+    /// preview is neither the owner's editor nor a stranger's
+    /// report, so it stands with the managed identities.
+    private var pictureStanding: IdentityPictureStanding {
+        if relationship == .other { return .other }
+        if relationship == .primary, !app.profile.visitorPreviewActive {
+            return .primaryOwner
+        }
+        return .managed
+    }
 
     /// Real modules, by any fact the client holds: the server count,
     /// featured ids, or products already resolved.
@@ -1952,6 +2034,10 @@ struct ProfileView: View {
             case .following: peopleSection(kind: .following, profile: profile, embedded: true)
             case .connections: connectionsSection(profile, embedded: true)
             case .links: linksTab(profile)
+            case .pictures:
+                IdentityPicturesShelf(
+                    profile: profile, store: identityMediaStore,
+                    standing: pictureStanding)
             case .saved: savedShelf
             case .liked: likedShelf
             }
@@ -1994,7 +2080,7 @@ struct ProfileView: View {
                 } else {
                     await loadMutuals(profile)
                 }
-            case .replies, .saved, .liked, .links:
+            case .replies, .saved, .liked, .links, .pictures:
                 break
             }
         }
@@ -3183,6 +3269,9 @@ struct ProfileView: View {
                 await app.profile.refreshFollowers(identity, handle: handle)
                 await loadMutuals(profile)
             }
+        case .pictures:
+            await identityMediaStore.load(
+                profileID: profile.id, client: app.client, force: true)
         case .replies, .saved, .liked, .links:
             break
         }
@@ -3270,24 +3359,15 @@ struct ProfileView: View {
     }
 
     private func openAvatarViewer(_ profile: ModulaProfile) {
-        mediaViewer = ModulaMediaViewerItem(
-            title: "Identity image",
-            url: profile.avatarURL,
-            accessibilityDescription: "\(profile.displayName)'s identity image",
-            shareGate: .established,
-            sharePayload: profile.mediaSharePayload(title: "Identity image", imageURL: profile.avatarURL)
-        )
+        guard profile.avatarURL != nil else { return }
+        mediaViewer = IdentityPictureViewerContext(
+            profile: profile, kind: .avatar, standing: pictureStanding)
     }
 
     private func openCoverViewer(_ profile: ModulaProfile) {
         guard profile.coverURL != nil else { return }
-        mediaViewer = ModulaMediaViewerItem(
-            title: "Cover photo",
-            url: profile.coverURL,
-            accessibilityDescription: "\(profile.displayName)'s cover photo",
-            shareGate: .established,
-            sharePayload: profile.mediaSharePayload(title: "Cover photo", imageURL: profile.coverURL)
-        )
+        mediaViewer = IdentityPictureViewerContext(
+            profile: profile, kind: .cover, standing: pictureStanding)
     }
 
     private func presentShare(_ profile: ModulaProfile) {
@@ -3509,6 +3589,10 @@ struct ProfileView: View {
 /// the Saved library. Replies and Likes need API support that doesn't exist yet.
 enum ProfileShelfTab: String, Hashable, Identifiable {
     case posts, replies, media, reels, modules, followers, following, connections, links, saved, liked
+    /// Picture/cover history (server #558). Never in the canonical
+    /// fallback and never from the built-in alone: only where the
+    /// server supplied it and its history loaded.
+    case pictures
 
     var id: String { rawValue }
 
@@ -3536,6 +3620,7 @@ enum ProfileShelfTab: String, Hashable, Identifiable {
         case .links: "Links"
         case .saved: "Saved"
         case .liked: "Likes"
+        case .pictures: "Pictures"
         }
     }
 
@@ -3552,6 +3637,7 @@ enum ProfileShelfTab: String, Hashable, Identifiable {
         case .links: "link"
         case .saved: "bookmark"
         case .liked: "heart"
+        case .pictures: "photo.on.rectangle.angled"
         }
     }
 
