@@ -254,3 +254,37 @@ private struct ModulaReactionScrollLock: ViewModifier {
 }
 
 // Round 20: ModulaTopProgressiveBlur was folded into the one shared edge blur, `ModulaEdgeBlur` (DesignSystem/Glass).
+
+/// A stage colour carried far above its own top edge, so pulling a
+/// scroll view down stretches the background instead of uncovering
+/// the canvas as a hard-edged void (post detail, 2026-12-15: the
+/// black media panel translated rigidly and up to 27% of the screen
+/// went near-white). The identity cover solves the same ask by
+/// scaling its photograph (`ProfileScrollMath`); a carousel, a video
+/// and a processing stage must not distort, so here only the
+/// background extends. Static, so it also holds under Reduce Motion:
+/// no white, and no motion added. A stretched stage can paint over a
+/// system refresh control (the Profile warning), so any host keeping
+/// `.refreshable` must check its spinner on a phone.
+private struct ModulaOverscrollBackingModifier: ViewModifier {
+    let colour: Color
+    /// Far past any bounce the scroll view allows, as Profile's mask is.
+    private static let reach: CGFloat = 1200
+
+    func body(content: Content) -> some View {
+        content.background(alignment: .top) {
+            colour
+                .frame(height: Self.reach)
+                .offset(y: -Self.reach + 1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+extension View {
+    /// Extend this stage's background colour into the pull gap above it.
+    func modulaOverscrollBacking(_ colour: Color) -> some View {
+        modifier(ModulaOverscrollBackingModifier(colour: colour))
+    }
+}

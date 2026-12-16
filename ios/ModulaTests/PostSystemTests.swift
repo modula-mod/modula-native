@@ -1677,8 +1677,17 @@ final class PostDetailLayoutPolicyTests: XCTestCase {
             frame: CGRect(x: 0, y: -400, width: 440, height: 520), topClearance: clearance))
         XCTAssertFalse(PostDetailLayoutPolicy.heroUnderChrome(
             frame: CGRect(x: 0, y: -500, width: 440, height: 520), topClearance: clearance))
-        XCTAssertFalse(PostDetailLayoutPolicy.heroUnderChrome(
+        // Pulled down: the hero's own top is past the bar, but its
+        // stretched black backing still covers it, so the bar keeps
+        // the dark scheme instead of flipping light mid-pull.
+        XCTAssertTrue(PostDetailLayoutPolicy.heroUnderChrome(
             frame: CGRect(x: 0, y: 140, width: 440, height: 520), topClearance: clearance))
+    }
+
+    func testContextRowOnlyForEditedOrPlace() {
+        XCTAssertFalse(PostDetailLayoutPolicy.showsContextRow(isEdited: false, location: nil))
+        XCTAssertTrue(PostDetailLayoutPolicy.showsContextRow(isEdited: true, location: nil))
+        XCTAssertTrue(PostDetailLayoutPolicy.showsContextRow(isEdited: false, location: "Norwich"))
     }
 
     func testEyebrowsNameOnlyWhatNeedsNaming() {

@@ -193,15 +193,39 @@ final class PostActionController {
     }
 
     /// Commits a reaction. With like-only HTTP, non-like values are rejected unless multiReactions is enabled.
-    func setReaction(_ post: SocialPost, reaction: SocialReaction?) async {
-        guard !(await client.primaryOnlyEngagementIsPaused(.reaction)) else { return }
+    /// Returns whether the write stands, so a caller that committed a
+    /// local glyph first can put the old glyph back on failure. The
+    /// current value again is a standing no-op (a sad glyph on an
+    /// existing Like is still a Like), never a failure.
+    @discardableResult
+    func setReaction(_ post: SocialPost, reaction: SocialReaction?) async -> Bool {
+        guard !(await client.primaryOnlyEngagementIsPaused(.reaction)) else { return false }
         let current = state.resolved(post)
         if capabilities.multiReactions {
-            guard reactionsInFlight.insert(post.id).inserted else { return }
+            guard reactionsInFlight.insert(post.id).inserted else { return false }
             defer { reactionsInFlight.remove(post.id) }
+            let previous = current.viewerReaction ?? (current.liked ? .like : nil)
             // The server toggles repeated values; selecting the current value is a no-op.
-            guard (current.viewerReaction ?? (current.liked ? .like : nil)) != reaction else { return }
+            guard previous != reaction else { return true }
             state.upsert(current)
+            // Optimistic, in the same frame as the tap and its burst:
+            // waiting for the round trip left the button grey under a
+            // heart already bursting on the media (2026-12-15 video).
+            // The server response replaces this; failure restores the
+            // exact snapshot.
+            let snapshot = current.engagement
+            let delta = (reaction == nil ? 0 : 1) - (previous == nil ? 0 : 1)
+            let newTotal = max(0, max(current.reactionCount, current.likeCount) + delta)
+            state.applyEngagement(postID: post.id) { engagement in
+                engagement.viewerReaction = reaction
+                engagement.liked = reaction == .like
+                engagement.reactionCount = newTotal
+                engagement.likeCount = max(0, engagement.likeCount
+                    + (reaction == .like ? 1 : 0) - (previous == .like ? 1 : 0))
+                engagement.reactionSummary = ReactionSummary.predicted(
+                    existing: snapshot.reactionSummary,
+                    previous: previous, next: reaction, newTotal: newTotal)
+            }
             do {
                 let response = try await repository.setReaction(postID: post.id, reaction: reaction)
                 state.applyEngagement(postID: post.id) {
@@ -213,16 +237,18 @@ final class PostActionController {
                 }
                 lastError = nil
                 HapticEngine.shared.play(.confirmation)
+                return true
             } catch {
+                state.replaceEngagement(postID: post.id, with: snapshot)
                 lastError = (error as? APIError)?.userFacingMessage ?? "Couldn’t save reaction."
                 HapticEngine.shared.play(.failure)
+                return false
             }
-            return
         }
         if let reaction, !capabilities.multiReactions, reaction != .like {
             lastError = "That reaction is not available yet."
             HapticEngine.shared.play(.warning)
-            return
+            return false
         }
         if reaction == nil || reaction == .like {
             if current.liked && reaction == nil {
@@ -235,11 +261,12 @@ final class PostActionController {
             } else {
                 await toggleLike(current)
             }
-            return
+            return true
         }
         // Reserved for future multi-reaction HTTP.
         lastError = "That reaction is not available yet."
         HapticEngine.shared.play(.warning)
+        return false
     }
 
     func toggleSave(_ post: SocialPost) async {
