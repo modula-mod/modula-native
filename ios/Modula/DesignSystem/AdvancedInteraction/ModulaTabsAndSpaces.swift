@@ -382,6 +382,7 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
                 if value != fade { fade = value }
             }
             .mask { textScrollingMask }
+            .modulaTabRowEdgeBlur(enabled: isQuietTextTabs)
             // Edge affordance only where tabs are actually hidden, so a
             // selection scrolled off-screen is never a silent mystery.
             // Not hit-testable: the finger scrolling the tabs wins. A
@@ -410,7 +411,8 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     @ViewBuilder
     private var textScrollingMask: some View {
         if isQuietTextTabs {
-            quietEdgeMask
+            // The shared tab-row edge blur owns this row's mask.
+            Color.black
         } else if usesTextEdgeFade {
             HStack(spacing: 0) {
                 LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
@@ -423,61 +425,6 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
         } else {
             Color.black.padding(-12)
         }
-    }
-
-    /// The quiet row's edge gates, answered exactly as the identity
-    /// row answers them. Contrast and transparency resolve through
-    /// ModulaGlassAccessibility, so modula's own Appearance choice
-    /// counts beside the system settings, not the system settings
-    /// alone. A text row is plainer than a media rail: resolved
-    /// opaque or increased contrast keeps the plain clipped row at
-    /// full strength rather than the rail's solid fade, and tab
-    /// titles are never attenuated. Everything else is the shared
-    /// treatment itself, never a copy of its rules: Reduce Motion is
-    /// plain scroll, and a non-animated effects budget -- Effects
-    /// Off or Low Power -- removes the cue.
-    private var quietEdgeTreatment: ModulaScrollEdgeFadeMetrics.Treatment {
-        let accessibility = ModulaGlassAccessibility.resolve(
-            systemReduceTransparency: systemReduceTransparency,
-            systemContrast: systemContrast, inApp: inAppContrastTransparency)
-        if accessibility.opaque || accessibility.increasedContrast {
-            return .plain
-        }
-        return ModulaScrollEdgeFadeMetrics.treatment(
-            reduceMotion: textRowReduceMotion, reduceTransparency: accessibility.opaque,
-            budget: ModulaEffectsBudget.resolve(intensity: .stored(intensityRaw),
-                                                reduceMotion: textRowReduceMotion,
-                                                lowPower: ModulaPowerMonitor.shared.lowPower))
-    }
-
-    /// The quiet fade itself, only where the treatment above allows
-    /// one (so the band animation below can never run under Reduce
-    /// Motion, Effects Off or Low Power). A mask, not a canvas wash:
-    /// the row may rest on a progressive blur, where a painted band
-    /// would smear solid colour over it in every theme. The gradient
-    /// points come from the shared metrics, because an HStack flips
-    /// in right-to-left and a LinearGradient does not.
-    @ViewBuilder
-    private var quietEdgeMask: some View {
-        if quietEdgeTreatment == .plain {
-            Color.black
-        } else {
-            HStack(spacing: 0) {
-                quietFadeBand(.leading, shown: fade.leading)
-                Color.black
-                quietFadeBand(.trailing, shown: fade.trailing)
-            }
-            .animation(.easeOut(duration: 0.18), value: fade)
-        }
-    }
-
-    private func quietFadeBand(_ edge: ModulaScrollEdgeFadeMetrics.Edge,
-                               shown: Bool) -> some View {
-        let points = ModulaScrollEdgeFadeMetrics.gradientPoints(
-            edge: edge, layoutDirection: layoutDirection)
-        return LinearGradient(colors: [.clear, .black],
-                              startPoint: points.start, endPoint: points.end)
-            .frame(width: shown ? ModulaRailFade.width : 0)
     }
 
     @ViewBuilder

@@ -1069,6 +1069,118 @@ final class IdentityShelfViewTests: XCTestCase {
                        "Recent first in the Media dropdown is the way back")
     }
 
+    func testSubmenuCustomisationGuardsVisibilityAndDefault() {
+        var media = IdentityTabSubmenuCustomisation(shelf: .media)
+        XCTAssertEqual(media.visibleViews, [.media, .photos, .videos])
+        XCTAssertEqual(media.defaultView, .media)
+        media.makeDefault(view: .photos)
+        media.setViewVisible(.photos, false)
+        XCTAssertEqual(media.defaultView, .media,
+                       "Hiding the default moves it to the first item still on show")
+        media.makeDefault(view: .photos)
+        XCTAssertEqual(media.defaultView, .media, "A hidden item never becomes the default")
+        media.setViewVisible(.media, false)
+        media.setViewVisible(.videos, false)
+        XCTAssertEqual(media.visibleViews, [.videos],
+                       "The last visible item in a section can never be hidden")
+        XCTAssertEqual(media.defaultView, .videos)
+        var posts = IdentityTabSubmenuCustomisation(shelf: .posts)
+        posts.setSortVisible(.recent, false)
+        posts.setSortVisible(.mostLiked, false)
+        XCTAssertEqual(posts.visibleSorts, [.mostLiked])
+        XCTAssertEqual(posts.defaultSort, .mostLiked)
+        // Tabs without a real dropdown carry no items to arrange.
+        for shelf in [ProfileShelfTab.reels, .modules, .saved, .pictures] {
+            let none = IdentityTabSubmenuCustomisation(shelf: shelf)
+            XCTAssertTrue(none.viewOrder.isEmpty && none.sortOrder.isEmpty)
+        }
+    }
+
+    func testSharedSortReconcilesAgainstTheTabOnShowWithOppositeHiddenSorts() {
+        // Posts shows only Most liked, Media only Recent first.
+        // Checking Posts and then Media let Media, out of sight,
+        // overwrite the Posts tab on show with a sort its own
+        // dropdown hides and no sort item selected.
+        var posts = IdentityTabSubmenuCustomisation(shelf: .posts)
+        posts.setSortVisible(.recent, false)
+        posts.setViewVisible(.text, false)
+        var media = IdentityTabSubmenuCustomisation(shelf: .media)
+        media.setSortVisible(.mostLiked, false)
+        media.setViewVisible(.photos, false)
+        var choice = IdentityShelfChoice()
+        choice.posts = .text
+        choice.media = .photos
+        choice.sort = .recent
+        let onPosts = choice.reconciled(posts: posts, media: media, active: .posts)
+        XCTAssertEqual(onPosts.sort, .mostLiked,
+                       "The Posts tab on show keeps a sort its dropdown names")
+        XCTAssertTrue(posts.visibleSorts.contains(onPosts.sort))
+        XCTAssertEqual(onPosts.posts, .all, "A hidden view still falls back to its default")
+        XCTAssertEqual(onPosts.media, .media, "The independent views reconcile on both tabs")
+        choice.sort = .mostLiked
+        let onMedia = choice.reconciled(posts: posts, media: media, active: .media)
+        XCTAssertEqual(onMedia.sort, .recent,
+                       "The Media tab on show keeps a sort its dropdown names")
+        XCTAssertTrue(media.visibleSorts.contains(onMedia.sort))
+
+        // The same trap swapped: Posts only Recent first, Media
+        // only Most liked, in both directions again.
+        posts = IdentityTabSubmenuCustomisation(shelf: .posts)
+        posts.setSortVisible(.mostLiked, false)
+        media = IdentityTabSubmenuCustomisation(shelf: .media)
+        media.setSortVisible(.recent, false)
+        choice = IdentityShelfChoice()
+        choice.sort = .mostLiked
+        XCTAssertEqual(choice.reconciled(posts: posts, media: media, active: .posts).sort,
+                       .recent)
+        choice.sort = .recent
+        XCTAssertEqual(choice.reconciled(posts: posts, media: media, active: .media).sort,
+                       .mostLiked)
+        XCTAssertEqual(choice.reconciled(posts: posts, media: media, active: .posts).sort,
+                       .recent, "A sort the tab on show names is never moved")
+        XCTAssertEqual(choice.reconciled(posts: posts, media: media, active: .followers).sort,
+                       .recent,
+                       "A shelf with no shared sort leaves it; landing on a tab reconciles it")
+    }
+
+    func testSubmenuOrderAndChoicesArePerAccountIdentityAndTab() {
+        let defaults = UserDefaults(suiteName: "identity-tab-submenu-tests")!
+        defaults.removePersistentDomain(forName: "identity-tab-submenu-tests")
+        var media = IdentityTabSubmenuCustomisation(shelf: .media)
+        media.moveViews(fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        media.setViewVisible(.photos, false)
+        media.makeDefault(view: .videos)
+        media.moveSorts(fromOffsets: IndexSet(integer: 1), toOffset: 0)
+        IdentityTabSubmenuStore.save(media, account: "Me", handle: "Ada", defaults: defaults)
+        let loaded = IdentityTabSubmenuStore.load(
+            account: "me", handle: "ada", shelf: .media, defaults: defaults)
+        XCTAssertEqual(loaded, media)
+        XCTAssertEqual(loaded.visibleViews, [.videos, .media])
+        XCTAssertEqual(loaded.defaultView, .videos)
+        XCTAssertEqual(loaded.visibleSorts, [.mostLiked, .recent])
+        // Another identity, another account and the other tab all
+        // keep the standing menu.
+        XCTAssertEqual(IdentityTabSubmenuStore.load(account: "me", handle: "bea",
+                                                    shelf: .media, defaults: defaults),
+                       IdentityTabSubmenuCustomisation(shelf: .media))
+        XCTAssertEqual(IdentityTabSubmenuStore.load(account: "you", handle: "ada",
+                                                    shelf: .media, defaults: defaults),
+                       IdentityTabSubmenuCustomisation(shelf: .media))
+        XCTAssertEqual(IdentityTabSubmenuStore.load(account: "me", handle: "ada",
+                                                    shelf: .posts, defaults: defaults),
+                       IdentityTabSubmenuCustomisation(shelf: .posts))
+        XCTAssertTrue(AccountScopedDefaultsPurge.accountKeyPrefixes
+            .contains("identity.tab-submenu.v1."))
+        // A saved choice naming items that no longer stand, or
+        // hiding everything, decodes to a menu that still works.
+        let broken = IdentityTabSubmenuCustomisation(
+            shelf: .media, encoded: "gone,photos|media,photos,videos|gone|recent|recent,most-liked|gone")
+        XCTAssertEqual(broken.viewOrder, [.photos, .media, .videos])
+        XCTAssertFalse(broken.visibleViews.isEmpty)
+        XCTAssertFalse(broken.visibleSorts.isEmpty)
+        XCTAssertTrue(broken.visibleViews.contains(broken.defaultView))
+    }
+
     func testChoiceIsRememberedPerAccountAndIdentityOnly() {
         let defaults = UserDefaults(suiteName: "identity-shelf-choice-tests")!
         defaults.removePersistentDomain(forName: "identity-shelf-choice-tests")

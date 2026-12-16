@@ -2757,20 +2757,22 @@ final class MotionShelfWidthUITests: XCTestCase {
         }
         XCTAssertTrue(hittableButton("profile.tab.posts").waitForExistence(timeout: 10),
                       "Posts tab missing")
-        hittableButton("profile.tab.posts").tap()
+        // No tap here: Posts is the tab on show, and the whole word
+        // now opens its dropdown (2026-12-16), which would cover
+        // the row this test is reading.
         // Words, always: the tab carries its name, and no layout segment
         // stands beside it until the View menu is opened.
         XCTAssertFalse(hittableButton("profile.tab.posts").label.isEmpty,
                        "Posts tab lost its name")
         XCTAssertTrue(hittableButton("profile.tab.media").waitForExistence(timeout: 10),
                       "Media tab missing from the text row")
-        // The dropdown stands on the tab itself (2026-12-16), and
-        // Media's chevron is there while Posts is the tab on show:
-        // a choice only inside View was a choice nobody saw.
-        XCTAssertTrue(hittableButton("profile.tab.posts.dropdown").waitForExistence(timeout: 5),
-                      "Posts chevron missing from the text row")
-        XCTAssertTrue(hittableButton("profile.tab.media.dropdown").waitForExistence(timeout: 5),
-                      "Media chevron missing while Media is unselected")
+        // The dropdown stands on the tab itself, and the word and
+        // its chevron are one control (2026-12-16): no separate
+        // arrow-only target stands beside either word.
+        XCTAssertFalse(app.buttons["profile.tab.posts.dropdown"].firstMatch.exists,
+                       "A separate Posts arrow target is back")
+        XCTAssertFalse(app.buttons["profile.tab.media.dropdown"].firstMatch.exists,
+                       "A separate Media arrow target is back")
         XCTAssertFalse(app.buttons["profile.posts.layout.Grid"].firstMatch.exists,
                        "The layout segmented control is back in the row")
         XCTAssertTrue(hittableButton("profile.shelf.view").waitForExistence(timeout: 5),
