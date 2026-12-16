@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {compatibleVersion, satisfies, validateManifest, type ModuleManifest} from '../../packages/module-contracts/src/index';
+import {compatibleVersion, RN_CONTRIBUTION_CONTRACT, satisfies, validateManifest, type ModuleManifest} from '../../packages/module-contracts/src/index';
 import semverVectors from '../../packages/module-contracts/test-vectors/semver.json';
 import hostRequestSchema from '../../packages/module-contracts/schemas/host-request.schema.json';
 import contextSchema from '../../packages/module-contracts/schemas/module-context.schema.json';
 import hostReplySchema from '../../packages/module-contracts/schemas/host-reply.schema.json';
 import manifests from '../src/registry/manifests.json';
+import rnBridgeVectors from '../../packages/module-contracts/test-vectors/rn-bridge-v1.json';
 
 test('bundled manifests have unique identities and compatible contracts', () => {
   assert.equal(new Set(manifests.map(m => m.id)).size, manifests.length);
@@ -37,4 +38,31 @@ test('quota refusals are stable reply codes', () => {
   const codes = hostReplySchema.$defs.code.enum;
   assert.ok(codes.includes('HOST_RATE_LIMITED'));
   assert.ok(codes.includes('RESPONSE_TOO_LARGE'));
+});
+
+test('downloaded RN is one full Metro bundle per platform, no host externals', () => {
+  assert.deepEqual(RN_CONTRIBUTION_CONTRACT, {
+    mediaType: 'application/vnd.modula.react-native+javascript',
+    webMediaType: 'application/vnd.modula.react-native-web+javascript',
+    rootComponent: 'ModulaContributionRoot',
+    nativeModule: 'NativeModulaHost',
+    fullMetroBundlePerPlatform: true,
+    productionBundleOnly: true,
+    hostJsExternals: [],
+    maximumBundleBytes: 12_000_000,
+    react: '19.2.3',
+    reactNative: '0.87.1',
+    reactNativeWeb: '0.22.0',
+    settingsOwn: {maximumBytes: 65_536, maximumKeys: 64},
+  });
+});
+
+test('bridge v1 actions are in the wire schema and carry no URL or account', () => {
+  const actions = hostRequestSchema.properties.action.enum;
+  for (const action of rnBridgeVectors.actions) assert.ok(actions.includes(action), action);
+  for (const item of rnBridgeVectors.valid) {
+    assert.ok(actions.includes(item.action));
+    assert.ok(!('url' in item.params) && !('accountID' in item.params) && !('token' in item.params));
+  }
+  assert.deepEqual(contextSchema.properties.placement.enum, ['module', 'tab', 'panel']);
 });

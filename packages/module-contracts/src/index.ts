@@ -49,6 +49,8 @@ export type ModuleContext = {
   /** Whether a shell account is signed in (non-identifying). */
   signedIn: boolean;
   initialPath?: string | null;
+  /** Host placement; the host owns size and dismissal in every one. */
+  placement?: 'module' | 'tab' | 'panel';
   /** Latest lifecycle event for this surface, with a monotonically increasing sequence. */
   lifecycle?: LifecycleName; eventSequence?: number;
 };
@@ -138,5 +140,58 @@ export function validateManifest(manifest: ModuleManifest): void {
 }
 
 /** finance.* and haptics.confirmation are grantable only to digital.modula.finance (host-enforced). */
-export type HostAction = 'navigation.open' | 'haptics.selection' | 'diagnostics.ready' | 'diagnostics.dataReady' | 'diagnostics.fail' | 'backend.records.list' | 'backend.records.get' | 'backend.records.create' | 'backend.records.update' | 'backend.records.delete'
+/**
+ * Bridge v1 params (docs/architecture/rn-host-v1.md section 4). Exact keys
+ * only: no URL, header, account, path or asset id ever crosses. Records
+ * query reuses Governed Record Media v1 (declared fields, mediaRoles at
+ * most 4, server is the authority); function invoke names one function of
+ * the same product's installed release and the host generates the
+ * mutation id. Media in a query reply is presentation metadata only.
+ */
+export type RecordsQueryParams = {
+  collection: string; recordState?: 'active' | 'deleted'; limit?: number;
+  sort?: string; direction?: 'asc' | 'desc';
+  filters?: Record<string, string | number | boolean | null>;
+  mediaRoles?: string[]; continueWatching?: true; query?: string; cursor?: string;
+};
+export type FunctionInvokeParams = {functionId: string; functionVersion: string; input: Record<string, unknown>};
+export type SettingsOwnParams = {operation: 'get' | 'clear'} | {operation: 'set'; values: Record<string, unknown>};
+
+/**
+ * The one downloaded-RN bundle contract (docs/architecture/rn-host-v1.md
+ * section 7). A contribution ships a FULL Metro plain-JS bundle per
+ * platform, carrying its own React and React Native JS runtime: no host
+ * JS externals, no shared React, no module federation. The only host
+ * surface is the NativeModulaHost TurboModule behind the closed bridge,
+ * and the bundle registers exactly one root, ModulaContributionRoot --
+ * a manifest entry is never a component name. Hermes bytecode is
+ * refused. settings.own is get / set{values} / clear, capped at 65,536
+ * stored bytes and 64 keys. PRODUCTION Metro bundles only (dev=false),
+ * even for a local development package: a __DEV__ bundle installs
+ * developer tools, HMR and LogBox and reaches dev-only native modules
+ * the host does not provide. The generator must build local proofs in
+ * production mode; the host refuses the exact Metro development prelude
+ * marker in the bundle head.
+ */
+export const RN_CONTRIBUTION_CONTRACT = {
+  mediaType: 'application/vnd.modula.react-native+javascript',
+  // The separately built react-native-web bundle. This host refuses it;
+  // the web host refuses the native type. One type per artifact.
+  webMediaType: 'application/vnd.modula.react-native-web+javascript',
+  rootComponent: 'ModulaContributionRoot',
+  nativeModule: 'NativeModulaHost',
+  fullMetroBundlePerPlatform: true,
+  productionBundleOnly: true,
+  hostJsExternals: [] as const,
+  maximumBundleBytes: 12_000_000,
+  react: '19.2.3',
+  reactNative: '0.87.1',
+  reactNativeWeb: '0.22.0',
+  settingsOwn: {maximumBytes: 65_536, maximumKeys: 64},
+} as const;
+export type ShareHostParams = {text: string};
+export type DiagnosticsLogParams = {level: 'info' | 'warning' | 'error'; code: string};
+export type SurfaceResizeParams = {height: number};
+
+export type HostAction = 'records.query' | 'function.invoke' | 'settings.own' | 'surface.close' | 'surface.resizeRequest' | 'share.host' | 'diagnostics.log' | 'navigation.open' | 'haptics.selection' | 'diagnostics.ready' | 'diagnostics.dataReady' | 'diagnostics.fail' | 'backend.records.list' | 'backend.records.get' | 'backend.records.create' | 'backend.records.update' | 'backend.records.delete'
   | 'finance.overview' | 'finance.activity.list' | 'finance.creator.get' | 'finance.creator.entries' | 'finance.settings.get' | 'finance.settings.update' | 'finance.entries.create' | 'finance.entries.get' | 'finance.entries.update' | 'finance.entries.delete' | 'finance.invoices.list' | 'finance.invoices.get' | 'finance.invoices.create' | 'finance.invoices.update' | 'finance.invoices.delete' | 'finance.invoices.markSent' | 'finance.invoices.void' | 'finance.invoices.recordPayment' | 'finance.invoices.voidPayment' | 'finance.invoices.share' | 'finance.invoices.shareRevoke' | 'finance.biometric.confirm' | 'finance.preferences.get' | 'finance.preferences.update' | 'haptics.confirmation';
