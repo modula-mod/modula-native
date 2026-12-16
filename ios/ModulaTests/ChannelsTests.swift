@@ -856,3 +856,18 @@ final class FakeChannelsRepository: ChannelsRepository, @unchecked Sendable {
         return cancelResult
     }
 }
+
+final class ChannelSheetPolicyTests: XCTestCase {
+    func testEditorDirtyOnlyForRealChanges() {
+        XCTAssertFalse(ChannelSheetPolicy.editorDirty(title: " News ", description: "", originalTitle: "News", originalDescription: "  "))
+        XCTAssertTrue(ChannelSheetPolicy.editorDirty(title: "News!", description: "", originalTitle: "News", originalDescription: ""))
+        XCTAssertTrue(ChannelSheetPolicy.editorDirty(title: "", description: "About", originalTitle: "", originalDescription: ""))
+        XCTAssertFalse(ChannelSheetPolicy.editorDirty(title: "  ", description: "\n", originalTitle: "", originalDescription: ""))
+    }
+
+    func testComposerDirtyOnlyForContent() {
+        XCTAssertFalse(ChannelSheetPolicy.composerDirty(text: " ", pollOptions: ["", "  "]))
+        XCTAssertTrue(ChannelSheetPolicy.composerDirty(text: "Hello", pollOptions: ["", ""]))
+        XCTAssertTrue(ChannelSheetPolicy.composerDirty(text: "", pollOptions: ["", "Yes"]))
+    }
+}

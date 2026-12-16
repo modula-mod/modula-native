@@ -43,6 +43,24 @@ func channelCountLabel(_ count: Int, _ singular: String, _ plural: String) -> St
 /// second clearance (and no contentMargins are set here).
 let channelBottomClearance: CGFloat = 32
 
+/// Finds 936/921: dirty means real unsaved content against the original,
+/// never a touched control. Whitespace-only text and putting every field
+/// back are clean again. Pure so the sheet rules can be tested.
+enum ChannelSheetPolicy {
+    static func editorDirty(title: String, description: String,
+                            originalTitle: String, originalDescription: String) -> Bool {
+        trimmed(title) != trimmed(originalTitle) || trimmed(description) != trimmed(originalDescription)
+    }
+
+    static func composerDirty(text: String, pollOptions: [String]) -> Bool {
+        !trimmed(text).isEmpty || pollOptions.contains { !trimmed($0).isEmpty }
+    }
+
+    private static func trimmed(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
 struct ChannelRouteView: View {
     let route: ChannelRoute
 
@@ -1932,12 +1950,19 @@ struct ChannelCreateView: View {
     @State private var description = ""
     @State private var isCreating = false
     @State private var createError: String?
+    @State private var confirmsDiscard = false
+    @FocusState private var focus: Field?
+    private enum Field: Hashable { case title, description }
 
     private var store: ChannelsStore { app.channels }
     private var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var trimmedDescription: String { description.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canCreate: Bool {
         !trimmedTitle.isEmpty && trimmedTitle.count <= 80 && trimmedDescription.count <= 280 && !isCreating
+    }
+    private var isDirty: Bool {
+        ChannelSheetPolicy.editorDirty(title: title, description: description,
+                                       originalTitle: "", originalDescription: "")
     }
 
     var body: some View {
@@ -1953,15 +1978,26 @@ struct ChannelCreateView: View {
                     .accessibilityIdentifier("channels.create.blocked")
                 }
                 .modulaCanvas()
+                .scrollBounceBehavior(.basedOnSize)
             } else {
                 form
             }
+        }
+        // Find 936: a genuine sheet resists swipe-dismiss only once dirty
+        // (or while its create is in flight); Cancel stays visible.
+        .interactiveDismissDisabled(isDirty || isCreating)
+        .confirmationDialog("Discard this channel?", isPresented: $confirmsDiscard, titleVisibility: .visible) {
+            Button("Discard", role: .destructive) { dismiss() }
+            Button("Keep editing", role: .cancel) {}
+        } message: {
+            Text("Nothing has been created yet, and this draft is not saved.")
         }
         .navigationTitle("New channel")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") { dismiss() }
+                Button("Cancel") { if isDirty { confirmsDiscard = true } else { dismiss() } }
+                    .disabled(isCreating)
             }
             if app.channelsMutationBlock == nil {
                 ToolbarItem(placement: .confirmationAction) {
@@ -1982,12 +2018,18 @@ struct ChannelCreateView: View {
             }
             Section("Channel") {
                 TextField("Channel name", text: $title)
+                    .focused($focus, equals: .title)
+                    .submitLabel(.next)
+                    .onSubmit { focus = .description }
                     .accessibilityIdentifier("channels.create.title")
                 Text("\(trimmedTitle.count)/80")
                     .font(.caption)
                     .foregroundStyle(trimmedTitle.count > 80 ? .red : .secondary)
+                // Find 921: Name's return key goes here; this multiline
+                // field keeps Return for new lines and never creates.
                 TextField("What is this channel about? (optional)", text: $description, axis: .vertical)
                     .lineLimit(3...)
+                    .focused($focus, equals: .description)
                     .accessibilityIdentifier("channels.create.description")
                 Text("\(trimmedDescription.count)/280")
                     .font(.caption)
@@ -2031,11 +2073,18 @@ struct ChannelEditView: View {
     /// The version that won a 409, kept so the owner can look at it and
     /// choose — their own edits are never silently thrown away.
     @State private var conflictLatest: BroadcastChannel?
+    @State private var confirmsDiscard = false
+    @State private var originalTitle: String
+    @State private var originalDescription: String
+    @FocusState private var focus: Field?
+    private enum Field: Hashable { case title, description }
 
     init(channel: BroadcastChannel) {
         self.channel = channel
         _title = State(initialValue: channel.title)
         _description = State(initialValue: channel.description ?? "")
+        _originalTitle = State(initialValue: channel.title)
+        _originalDescription = State(initialValue: channel.description ?? "")
         _baseVersion = State(initialValue: channel.version)
     }
 
@@ -2044,6 +2093,13 @@ struct ChannelEditView: View {
     private var trimmedDescription: String { description.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canSave: Bool {
         !trimmedTitle.isEmpty && trimmedTitle.count <= 80 && trimmedDescription.count <= 280 && !isSaving
+    }
+    /// Against the last saved values this sheet knows: as opened, or the
+    /// conflict winner once the person explicitly takes it.
+    private var isDirty: Bool {
+        ChannelSheetPolicy.editorDirty(title: title, description: description,
+                                       originalTitle: originalTitle,
+                                       originalDescription: originalDescription)
     }
 
     var body: some View {
@@ -2056,12 +2112,16 @@ struct ChannelEditView: View {
             }
             Section("Channel") {
                 TextField("Channel name", text: $title)
+                    .focused($focus, equals: .title)
+                    .submitLabel(.next)
+                    .onSubmit { focus = .description }
                     .accessibilityIdentifier("channels.edit.title")
                 Text("\(trimmedTitle.count)/80")
                     .font(.caption)
                     .foregroundStyle(trimmedTitle.count > 80 ? .red : .secondary)
                 TextField("What is this channel about? (optional)", text: $description, axis: .vertical)
                     .lineLimit(3...)
+                    .focused($focus, equals: .description)
                     .accessibilityIdentifier("channels.edit.description")
                 Text("\(trimmedDescription.count)/280")
                     .font(.caption)
@@ -2074,6 +2134,8 @@ struct ChannelEditView: View {
                     Button("Use the latest") {
                         title = conflictLatest.title
                         description = conflictLatest.description ?? ""
+                        originalTitle = conflictLatest.title
+                        originalDescription = conflictLatest.description ?? ""
                         self.conflictLatest = nil
                     }
                     .accessibilityIdentifier("channels.edit.useLatest")
@@ -2088,11 +2150,19 @@ struct ChannelEditView: View {
                 }
             }
         }
+        .interactiveDismissDisabled(isDirty || isSaving)
+        .confirmationDialog("Discard your changes?", isPresented: $confirmsDiscard, titleVisibility: .visible) {
+            Button("Discard changes", role: .destructive) { dismiss() }
+            Button("Keep editing", role: .cancel) {}
+        } message: {
+            Text("The channel keeps what was last saved.")
+        }
         .navigationTitle("Edit channel")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") { dismiss() }
+                Button("Cancel") { if isDirty { confirmsDiscard = true } else { dismiss() } }
+                    .disabled(isSaving)
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Save") {
@@ -2165,6 +2235,7 @@ struct ChannelComposerSheet: View {
     /// The question posted and the poll did not: the form locks and the
     /// only ways forward are retrying the attach or keeping the text.
     @State private var attachFailed = false
+    @State private var confirmsDiscard = false
 
     private var store: ChannelsStore { app.channels }
     private var trimmedText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -2178,6 +2249,10 @@ struct ChannelComposerSheet: View {
         case .poll:
             return draftForPosting.isValid
         }
+    }
+
+    private var isDirty: Bool {
+        ChannelSheetPolicy.composerDirty(text: text, pollOptions: pollDraft.options)
     }
 
     private var draftForPosting: ChannelPollDraft {
@@ -2271,11 +2346,24 @@ struct ChannelComposerSheet: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
+        // Find 936: no autosaved draft exists for this sheet, so dirty
+        // content resists swipe-dismiss. After a failed poll attach the
+        // question is already live and Close must stay free.
+        .interactiveDismissDisabled(!attachFailed && (isDirty || isPosting))
+        .confirmationDialog("Discard this announcement?", isPresented: $confirmsDiscard, titleVisibility: .visible) {
+            Button("Discard", role: .destructive) { dismiss() }
+            Button("Keep editing", role: .cancel) {}
+        } message: {
+            Text("This draft is not saved.")
+        }
         .navigationTitle("New announcement")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                Button(attachFailed ? "Close" : "Cancel") { dismiss() }
+                Button(attachFailed ? "Close" : "Cancel") {
+                    if !attachFailed && isDirty { confirmsDiscard = true } else { dismiss() }
+                }
+                .disabled(isPosting)
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("Post") {
