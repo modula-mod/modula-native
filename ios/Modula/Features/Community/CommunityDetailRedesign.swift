@@ -500,7 +500,11 @@ struct CommunityDetailRedesignView: View {
     // MARK: - Feed (mockup 5)
 
     private var feedBody: some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+        // Batch I: orderedFeedPosts scans for a featured post and
+        // filters the feed when one exists. This VStack is not lazy,
+        // and every row read its last id, so that ran once per post.
+        let orderedFeedPosts = self.orderedFeedPosts
+        return VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             createPostButton
             if app.communities.posts.isEmpty {
                 CommunityPanel { Text(CommunityCopy.postsEmpty).font(.subheadline).foregroundStyle(.secondary) }

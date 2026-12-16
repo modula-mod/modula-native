@@ -322,6 +322,11 @@ struct RelationshipListView: View {
     }
 
     var body: some View {
+        // Batch I: while searching, visibleItems runs a case- and
+        // diacritic-insensitive range search over every loaded row.
+        // The count, empty check, list, every row divider check and
+        // the announcement task each ran it again.
+        let visibleItems = self.visibleItems
         // Empty, signed out or failed centres; the skeleton and any
         // real rows stay at the top (find 634).
         SettingsScrollCanvas(centresShortContent: loaded && items.isEmpty) {
