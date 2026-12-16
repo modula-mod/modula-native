@@ -1022,3 +1022,29 @@ final class HomeStarvedPagingTests: XCTestCase {
         XCTAssertGreaterThan(HomeStore.pagingTriggerDistance, HomeStore.starvedVisibleThreshold)
     }
 }
+
+/// Andrei, 2026-12-16: Home's tabs the same like on profile. The
+/// quiet presentation's measures are the identity shelf's, pinned
+/// here so Home cannot drift back to the larger spread-out row or
+/// shrink a target under the minimum touch size. Type, colour and
+/// the plain trailing actions are view code the phone judges; these
+/// are the numbers that code reads.
+final class HomeQuietTextTabMetricsTests: XCTestCase {
+    func testQuietTabsKeepTheIdentityMeasure() {
+        XCTAssertEqual(ModulaQuietTextTabMetrics.tabSpacing, 18)
+        XCTAssertEqual(ModulaQuietTextTabMetrics.minimumHeight, 48)
+        XCTAssertEqual(ModulaQuietTextTabMetrics.underlineHeight, 3.5)
+        XCTAssertEqual(ModulaQuietTextTabMetrics.rowSpacing, 12)
+        XCTAssertEqual(ModulaQuietTextTabMetrics.actionSpacing, 4)
+        XCTAssertEqual(ModulaQuietTextTabMetrics.actionContentSpacing, 3)
+        XCTAssertEqual(ModulaQuietTextTabMetrics.actionHorizontalPadding, 6)
+        XCTAssertEqual(ModulaQuietTextTabMetrics.hairlineHeight, 0.5)
+        XCTAssertEqual(ModulaQuietTextTabMetrics.hairlineOpacity, 0.12)
+    }
+
+    func testQuietTabsAndActionsKeepAFullTouchTarget() {
+        XCTAssertGreaterThanOrEqual(ModulaQuietTextTabMetrics.minimumHeight,
+                                    ModulaLayout.minimumTouch)
+        XCTAssertGreaterThanOrEqual(ModulaLayout.minimumTouch, 44)
+    }
+}

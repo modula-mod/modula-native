@@ -47,12 +47,61 @@ struct ModulaTabBadge: View {
     }
 }
 
+/// The identity shelf's exact measures, in the shared tab home so
+/// Home's row (Andrei, 2026-12-16: "make the home the same like on
+/// profile") and the plain actions beside it read one set of
+/// numbers instead of restating them: 18 pt between words, a 48 pt
+/// row, a 3.5 pt underline, 12 pt from the tabs to the trailing
+/// actions, 4 pt between those actions, 6 pt of air inside a plain
+/// action, and the 0.5 pt hairline at 12% primary under the bar.
+enum ModulaQuietTextTabMetrics {
+    static let tabSpacing: CGFloat = 18
+    static let minimumHeight: CGFloat = 48
+    static let underlineHeight: CGFloat = 3.5
+    static let rowSpacing: CGFloat = 12
+    static let actionSpacing: CGFloat = 4
+    static let actionContentSpacing: CGFloat = 3
+    static let actionHorizontalPadding: CGFloat = 6
+    static let hairlineHeight: CGFloat = 0.5
+    static let hairlineOpacity = 0.12
+}
+
+/// A plain action beside quiet text tabs, at the identity View /
+/// Edit measure: subheadline semibold on the page itself, with no
+/// capsule, card, background, fill, border, rim, shadow or glass.
+/// The glyph or word stays small; the target does not -- at least
+/// the minimum touch width and the tabs' own 48-point row height,
+/// growing with Dynamic Type. The caller owns the button, its
+/// colour and its accessibility; this owns only the measure, so a
+/// word, an icon, or an icon naming an active choice cannot drift
+/// from the tabs beside it.
+struct ModulaQuietTextTabActionLabel<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    var body: some View {
+        content
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, ModulaQuietTextTabMetrics.actionHorizontalPadding)
+            .frame(minWidth: ModulaLayout.minimumTouch,
+                   minHeight: ModulaQuietTextTabMetrics.minimumHeight)
+            .contentShape(Rectangle())
+    }
+}
+
 /// THE segmented control. Every tab row, scope picker, filter strip and `Picker(.segmented)` in the app
 /// renders through this (enforced by `scripts/verify-boundaries.py` and `ModulaComponentUnificationTests`),
 /// in one of its presentations below -- never as a bespoke row beside it.
 /// - Default, Apple-like: neutral glass track, raised neutral thumb that slides between segments (no accent).
 /// - `textTabs()`: plain text tabs with a travelling underline, for a page's own top-level
-///   navigation (Home's feeds, Andrei 2026-12-15) rather than a picker inside a page.
+///   navigation rather than a picker inside a page.
+/// - `quietTextTabs()`: the identity shelf's smaller row of words, always scrolling in its
+///   own slot with a static underline (Home's feeds, Andrei 2026-12-16).
 /// - Up to 5 segments share the width; more scroll horizontally and the selection auto-scrolls into view.
 /// - Selection haptic, VoiceOver traits/values, Reduce Motion (no slide) and Reduce Transparency (opaque track).
 struct ModulaSegmentedControl<ID: Hashable>: View {
@@ -137,8 +186,8 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     /// icons and no glass: the selected title is bold in the palette's
     /// primary text with a short accent underline travelling under it,
     /// the rest are muted, and a caller may draw a hairline under its
-    /// whole row (Channels does; Home, whose row holds a control beside
-    /// the tabs, deliberately does not). Selection is weight plus a shape,
+    /// whole row (Channels does). Home has since moved to the quiet
+    /// identity measure below. Selection is weight plus a shape,
     /// never colour alone. The row shares the width while every title
     /// fits and scrolls -- clipped to its own frame, so it can never
     /// run under a button beside it -- when one does not, through the
@@ -147,10 +196,40 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     var isTextTabs = false
     func textTabs() -> Self { var copy = self; copy.isTextTabs = true; return copy }
 
+    /// The identity shelf's quiet row of words, as a presentation of
+    /// this shared control (Andrei, 2026-12-16: "Can you make the
+    /// home the same like on profile"). Subheadline titles, bold
+    /// primary for the selection and medium secondary for the rest,
+    /// 18 pt apart in a 48 pt row, a static 3.5 pt full-strength
+    /// accent underline under the selected target, and no capsule,
+    /// glass, icon, travelling indicator or edge chevron. The row
+    /// always scrolls inside its own slot -- never sharing the width
+    /// out between titles, never running under a plain action beside
+    /// it -- the selection is scrolled to the centre, and a title
+    /// with more tabs beyond it fades inside the slot through the
+    /// same edge treatment the identity row answers (plain clipped
+    /// row under increased contrast, Reduce Transparency, Reduce
+    /// Motion, Effects Off or Low Power; gradient points chosen for
+    /// the layout direction). The measures live in
+    /// `ModulaQuietTextTabMetrics`, so a caller drawing the hairline
+    /// and the plain trailing actions beside the tabs cannot drift
+    /// from them. Identity itself still renders its profile-typed
+    /// row in this slice -- a parallel identity change owns those
+    /// files -- so this is its exact treatment in the shared home,
+    /// ready for that row to adopt, not a Home-only copy. Opt-in:
+    /// Channels keeps `textTabs()` and every other caller the glass
+    /// capsule.
+    var isQuietTextTabs = false
+    func quietTextTabs() -> Self {
+        var copy = self
+        copy.isTextTabs = true
+        copy.isQuietTextTabs = true
+        return copy
+    }
+
     /// A soft edge fade where text tabs are hidden, instead of the
     /// circled chevrons. Opt-in for a text row sharing its line with a
-    /// control beside it (Home's shared Filters and + capsule,
-    /// 2026-12-16): the titles fade out before the control instead of
+    /// control beside it: the titles fade out before the control instead of
     /// being clipped mid-word against it or covered by a chevron disc.
     /// Only the side that actually hides tabs fades, through the same
     /// scroll geometry the chevrons read. Every other caller keeps the
@@ -177,6 +256,14 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     @ScaledMetric(relativeTo: .callout) private var underlineHeight: CGFloat = 3
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// Read only by the quiet row's edge treatment, exactly as the
+    /// identity row reads them, so modula's own Appearance choice
+    /// counts beside the system settings.
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @Environment(\.colorSchemeContrast) private var systemContrast
+    @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
+    @Environment(\.layoutDirection) private var layoutDirection
+    @AppStorage(ModulaEffectsIntensity.storageKey) private var intensityRaw = ModulaEffectsIntensity.fallback.rawValue
     @Namespace private var thumb
     /// Scrolling rows run to the screen edge: how far past each side to bleed (measured).
     @State private var bleed = ModulaRailBleed()
@@ -225,7 +312,21 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
                   compact: compact, accessibilityLabel: accessibilityLabel, identifier: identifier, onSelection: onSelection)
     }
 
-    private var scrolls: Bool { !fillsWidth && (forceScroll || segments.count > Self.maxFixedSegments) }
+    /// The quiet row always scrolls in its own slot, as the identity
+    /// row does: titles keep their natural width and their 18 pt
+    /// spacing whether four fit or fourteen do not, instead of
+    /// spreading to share a width that changes with the count.
+    private var scrolls: Bool {
+        !fillsWidth && (isQuietTextTabs || forceScroll || segments.count > Self.maxFixedSegments)
+    }
+
+    /// Reduce Motion as the quiet row answers it -- the system
+    /// setting or modula's extra motion reduction, through the one
+    /// effect gate. Every other presentation keeps the system
+    /// setting it always read.
+    private var textRowReduceMotion: Bool {
+        isQuietTextTabs ? ModulaEffectGate.reduceMotion(reduceMotion) : reduceMotion
+    }
 
     var body: some View {
         Group {
@@ -266,11 +367,17 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
             // empty gap, and Home's Filters and + alone at the bottom
             // of the row (2026-12-15 video).
             .modulaHorizontalRail()
-            .onScrollGeometryChange(for: ModulaRailFade.self) { geo in
-                let start = -geo.contentInsets.leading
-                let end = geo.contentSize.width + geo.contentInsets.trailing - geo.containerSize.width
-                return ModulaRailFade(leading: geo.contentOffset.x > start + 1,
-                                      trailing: end > start + 1 && geo.contentOffset.x < end - 1)
+            // Booleans only, from the shared scroll-edge metrics the
+            // identity row reads, so the state changes when an edge
+            // starts or stops hiding tabs, never per scroll frame,
+            // and an edge hiding nothing is never faded.
+            .onScrollGeometryChange(for: ModulaRailFade.self) { geometry in
+                ModulaScrollEdgeFadeMetrics.hidden(
+                    contentOffsetX: geometry.contentOffset.x,
+                    containerWidth: geometry.containerSize.width,
+                    contentWidth: geometry.contentSize.width,
+                    insetLeading: geometry.contentInsets.leading,
+                    insetTrailing: geometry.contentInsets.trailing)
             } action: { _, value in
                 if value != fade { fade = value }
             }
@@ -278,12 +385,21 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
             // Edge affordance only where tabs are actually hidden, so a
             // selection scrolled off-screen is never a silent mystery.
             // Not hit-testable: the finger scrolling the tabs wins. A
-            // row that asked for the edge fade gets the fade alone.
-            .overlay(alignment: .leading) { textTabEdgeChevron("chevron.left", shown: fade.leading && !isGlassTabs && !usesTextEdgeFade) }
-            .overlay(alignment: .trailing) { textTabEdgeChevron("chevron.right", shown: fade.trailing && !isGlassTabs && !usesTextEdgeFade) }
+            // row that asked for the edge fade gets the fade alone, and
+            // the quiet row never wears a chevron disc at all.
+            .overlay(alignment: .leading) { textTabEdgeChevron("chevron.left", shown: fade.leading && !isGlassTabs && !usesTextEdgeFade && !isQuietTextTabs) }
+            .overlay(alignment: .trailing) { textTabEdgeChevron("chevron.right", shown: fade.trailing && !isGlassTabs && !usesTextEdgeFade && !isQuietTextTabs) }
             .onAppear { proxy.scrollTo(selection, anchor: .center) }
             .onChange(of: selection) { _, value in
-                withAnimation(reduceMotion || !animatesSelection ? nil : .snappy(duration: 0.3)) { proxy.scrollTo(value, anchor: .center) }
+                withAnimation(textRowReduceMotion || !animatesSelection ? nil : .snappy(duration: 0.3)) { proxy.scrollTo(value, anchor: .center) }
+            }
+            // The identity row's own guard: a fresh set of tabs (a
+            // feed pinned or unpinned under Home) starts at the
+            // leading edge, so without this the selection could
+            // stand scrolled off and the row show no selection.
+            .onChange(of: segments.map(\.id)) { _, _ in
+                guard isQuietTextTabs else { return }
+                proxy.scrollTo(selection, anchor: .center)
             }
         }
     }
@@ -293,7 +409,9 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     /// sharing this scrolling row keep their rim and shadow unclipped.
     @ViewBuilder
     private var textScrollingMask: some View {
-        if usesTextEdgeFade {
+        if isQuietTextTabs {
+            quietEdgeMask
+        } else if usesTextEdgeFade {
             HStack(spacing: 0) {
                 LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
                     .frame(width: fade.leading ? ModulaRailFade.width : 0)
@@ -305,6 +423,61 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
         } else {
             Color.black.padding(-12)
         }
+    }
+
+    /// The quiet row's edge gates, answered exactly as the identity
+    /// row answers them. Contrast and transparency resolve through
+    /// ModulaGlassAccessibility, so modula's own Appearance choice
+    /// counts beside the system settings, not the system settings
+    /// alone. A text row is plainer than a media rail: resolved
+    /// opaque or increased contrast keeps the plain clipped row at
+    /// full strength rather than the rail's solid fade, and tab
+    /// titles are never attenuated. Everything else is the shared
+    /// treatment itself, never a copy of its rules: Reduce Motion is
+    /// plain scroll, and a non-animated effects budget -- Effects
+    /// Off or Low Power -- removes the cue.
+    private var quietEdgeTreatment: ModulaScrollEdgeFadeMetrics.Treatment {
+        let accessibility = ModulaGlassAccessibility.resolve(
+            systemReduceTransparency: systemReduceTransparency,
+            systemContrast: systemContrast, inApp: inAppContrastTransparency)
+        if accessibility.opaque || accessibility.increasedContrast {
+            return .plain
+        }
+        return ModulaScrollEdgeFadeMetrics.treatment(
+            reduceMotion: textRowReduceMotion, reduceTransparency: accessibility.opaque,
+            budget: ModulaEffectsBudget.resolve(intensity: .stored(intensityRaw),
+                                                reduceMotion: textRowReduceMotion,
+                                                lowPower: ModulaPowerMonitor.shared.lowPower))
+    }
+
+    /// The quiet fade itself, only where the treatment above allows
+    /// one (so the band animation below can never run under Reduce
+    /// Motion, Effects Off or Low Power). A mask, not a canvas wash:
+    /// the row may rest on a progressive blur, where a painted band
+    /// would smear solid colour over it in every theme. The gradient
+    /// points come from the shared metrics, because an HStack flips
+    /// in right-to-left and a LinearGradient does not.
+    @ViewBuilder
+    private var quietEdgeMask: some View {
+        if quietEdgeTreatment == .plain {
+            Color.black
+        } else {
+            HStack(spacing: 0) {
+                quietFadeBand(.leading, shown: fade.leading)
+                Color.black
+                quietFadeBand(.trailing, shown: fade.trailing)
+            }
+            .animation(.easeOut(duration: 0.18), value: fade)
+        }
+    }
+
+    private func quietFadeBand(_ edge: ModulaScrollEdgeFadeMetrics.Edge,
+                               shown: Bool) -> some View {
+        let points = ModulaScrollEdgeFadeMetrics.gradientPoints(
+            edge: edge, layoutDirection: layoutDirection)
+        return LinearGradient(colors: [.clear, .black],
+                              startPoint: points.start, endPoint: points.end)
+            .frame(width: shown ? ModulaRailFade.width : 0)
     }
 
     @ViewBuilder
@@ -422,7 +595,8 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     }
 
     private func segmentsRow(scrolling: Bool) -> some View {
-        HStack(spacing: isGlassTabs ? 8 : ModulaSpacing.hairline) {
+        HStack(spacing: isQuietTextTabs ? ModulaQuietTextTabMetrics.tabSpacing
+                        : isGlassTabs ? 8 : ModulaSpacing.hairline) {
             ForEach(segments) { segment in
                 button(segment, scrolling: scrolling)
                     .frame(maxWidth: scrolling || isGlassTabs ? nil : .infinity)
@@ -456,6 +630,8 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     private func segmentLabel(_ segment: Segment, selected: Bool, scrolling: Bool) -> some View {
         if isGlassTabs {
             glassTabLabel(segment, selected: selected)
+        } else if isQuietTextTabs {
+            quietTextTabLabel(segment, selected: selected)
         } else if isTextTabs {
             textTabLabel(segment, selected: selected, scrolling: scrolling)
         } else {
@@ -478,6 +654,38 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
         .modulaGlass(in: Capsule(), interactive: true,
                      tint: selected ? palette.accent : nil, neverClear: true)
         .frame(minHeight: 44)
+        .contentShape(Rectangle())
+    }
+
+    /// One quiet word, at the identity measure: subheadline, bold
+    /// primary when selected and medium secondary otherwise, at
+    /// least the minimum touch width in the 48-point row, with the
+    /// static full-strength accent underline under the whole target
+    /// -- thick enough to read at a glance, where a 2.5 pt tint
+    /// vanished on the identity row. No icon and no travelling
+    /// indicator; a real badge, if a caller ever carries one, sits
+    /// beside the word rather than being dropped. Titles never
+    /// truncate: the row scrolls. A disabled tab, which the identity
+    /// row never has, keeps the shared tertiary text.
+    private func quietTextTabLabel(_ segment: Segment, selected: Bool) -> some View {
+        HStack(spacing: ModulaQuietTextTabMetrics.actionContentSpacing) {
+            Text(segment.title)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            ModulaTabBadge(count: segment.badgeCount, showsNotificationDot: segment.showsNotificationDot, selected: selected)
+        }
+        .font(.subheadline.weight(selected ? .bold : .medium))
+        .foregroundStyle(!segment.isEnabled ? palette.tertiary : selected ? Color.primary : Color.secondary)
+        .frame(minWidth: ModulaLayout.minimumTouch,
+               minHeight: ModulaQuietTextTabMetrics.minimumHeight)
+        .overlay(alignment: .bottom) {
+            if selected {
+                Capsule()
+                    .fill(palette.accent)
+                    .frame(height: ModulaQuietTextTabMetrics.underlineHeight)
+                    .accessibilityHidden(true)
+            }
+        }
         .contentShape(Rectangle())
     }
 
