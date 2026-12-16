@@ -4404,7 +4404,10 @@ struct StoryCreateView: View {
                     } label: {
                         AsyncImage(url: gif.previewURL) { phase in
                             if let image = phase.image {
+                                // Find 545: GIF previews are real media;
+                                // the shimmer placeholder still inverts.
                                 image.resizable().scaledToFill()
+                                    .accessibilityIgnoresInvertColors(true)
                             } else {
                                 ModulaShimmerBlock()
                             }

@@ -312,7 +312,7 @@ struct RecapCardContent: View {
                     .font(.title2)
                     .foregroundStyle(.white.opacity(0.9))
                 Spacer()
-                Text("Modula · \(String(year))")
+                Text("modula · \(String(year))")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.75))
             }
@@ -321,9 +321,13 @@ struct RecapCardContent: View {
                 AsyncImage(url: imageURL) { phase in
                     switch phase {
                     case .success(let image):
+                        // Find 545, bare AsyncImage leftover: only the
+                        // decoded photo keeps its real colours under
+                        // Smart Invert; the loading fill is chrome.
                         image
                             .resizable()
                             .scaledToFill()
+                            .accessibilityIgnoresInvertColors(true)
                     default:
                         Color.white.opacity(0.12)
                     }
