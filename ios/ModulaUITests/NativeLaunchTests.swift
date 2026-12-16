@@ -4,12 +4,20 @@ import UIKit
 /// Following, For You, and Modules use the Feeds sheet. Other routes still scrub the Edge Picker.
 /// The open accessories panel puts a clear outside-tap catcher up; close
 /// it before touching content (scrubs, segments), or the first tap only
-/// dismisses. The resting accessory bar itself is visible chrome and
-/// needs no closing.
+/// dismisses. A summoned on-demand tray (2026-12-16) traps nothing,
+/// but tests that summoned it put it away the same way, through its
+/// handle; the permanent bar in Always show has no handle and needs
+/// no closing.
 @MainActor
 func closeToolsTray(_ app: XCUIApplication) {
     let panel = app.descendants(matching: .any)["tab.accessory.panel"].firstMatch
-    guard panel.exists else { return }
+    guard panel.exists else {
+        let handle = app.descendants(matching: .any)["tab.accessory.handle"].firstMatch
+        if handle.exists, app.descendants(matching: .any)["tab.accessory"].firstMatch.exists {
+            handle.tap()
+        }
+        return
+    }
     let close = app.buttons["tab.accessory.panel.close"].firstMatch
     if close.exists {
         close.tap()
@@ -2472,16 +2480,22 @@ final class POST03CatalogUITests: XCTestCase {
     }
 }
 
-/// Tab bar v2: the accessory bar is visible on Home and rests on its
-/// first context (Tools by default). If a saved order rests elsewhere,
-/// tap the labelled context button to cycle until Feeds is on screen —
-/// the visible door, not a hidden long-press.
+/// On demand by default (2026-12-16): Home stands one bar and the
+/// small handle above it, so summon the tray through the handle first
+/// -- in Always show the bar is already there and no handle exists.
+/// It rests on its first context (Tools by default); if a saved order
+/// rests elsewhere, tap the labelled context button to cycle until
+/// Feeds is on screen. Visible doors, not a hidden long-press.
 @MainActor
 func showAccessoryToolsPage(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
     closeToolsTray(app)
     let accessory = app.descendants(matching: .any)["tab.accessory"].firstMatch
+    if !accessory.exists {
+        let handle = app.descendants(matching: .any)["tab.accessory.handle"].firstMatch
+        if handle.waitForExistence(timeout: 5) { handle.tap() }
+    }
     guard accessory.waitForExistence(timeout: 5) else {
-        XCTFail("Missing shell accessory bar", file: file, line: line)
+        XCTFail("Missing shell accessory tray", file: file, line: line)
         return
     }
     let feeds = app.descendants(matching: .any)["accessory.feeds"].firstMatch
