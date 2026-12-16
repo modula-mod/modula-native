@@ -742,7 +742,10 @@ struct ActivityClusterFeed: View {
     /// Round 49 speed: memoised like the timeline sections (expanding a row or a busy spinner no
     /// longer re-buckets and re-clusters the whole feed in grouped mode).
     private var typeGroups: [ActivityTypeGroup] {
-        ActivityTypeGroupsCache.groups(events: feedEvents) { buildTypeGroups(feedEvents) }
+        // Batch I: on a cache miss the build closure filtered the feed
+        // a second time; sections below already binds its source once.
+        let source = feedEvents
+        return ActivityTypeGroupsCache.groups(events: source) { buildTypeGroups(source) }
     }
 
     private func buildTypeGroups(_ events: [ActivityEvent]) -> [ActivityTypeGroup] {

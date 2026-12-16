@@ -487,3 +487,17 @@ final class XFindsEarlyInsightsTests: XCTestCase {
         XCTAssertNil(CreatorInsightsView.steppedIndex(count: 0, current: 0, step: 1))
     }
 }
+
+/// Batch I: the cached chart-day formatter keeps the exact fixed
+/// UTC, en_GB, d MMM yyyy answer the per-call formatter gave.
+/// Written, not run in this batch (no Mac compile).
+final class BatchIChartDayLabelTests: XCTestCase {
+    func testChartDayLabelIsStableAndUTC() {
+        XCTAssertEqual(CreatorInsightsView.chartDayLabel(Date(timeIntervalSince1970: 0)), "1 Jan 1970")
+        // 22:13 UTC: a local-zone formatter east of UTC could speak
+        // the next day; the series day must stay the UTC day.
+        let late = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertEqual(CreatorInsightsView.chartDayLabel(late), "14 Nov 2023")
+        XCTAssertEqual(CreatorInsightsView.chartDayLabel(late), CreatorInsightsView.chartDayLabel(late))
+    }
+}

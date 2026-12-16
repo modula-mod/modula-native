@@ -378,7 +378,7 @@ final class FamilyCentreStore {
             updateChildSettings(teenActorId: teenActorId, settings: updated)
             await loadSummary(teenActorId: teenActorId)
         } catch {
-            actionError = (error as? APIError)?.userFacingMessage ?? "Could not change the public-profile permission."
+            actionError = (error as? APIError)?.userFacingMessage ?? "Could not change the public-identity permission."
         }
     }
 

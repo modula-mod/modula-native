@@ -1068,9 +1068,12 @@ final class StoryStore {
         }
     }
 
-    func closeFriends() async -> [ConversationParticipant] {
-        guard capabilities.closeFriends else { return [] }
-        return (try? await repository.closeFriends()) ?? []
+    /// Nil means the list could not be read (or Close Friends is not on
+    /// this server) — never an empty list, which the sheet would present
+    /// as "No Close Friends yet" and let someone save over.
+    func closeFriends() async -> [ConversationParticipant]? {
+        guard capabilities.closeFriends else { return nil }
+        return try? await repository.closeFriends()
     }
 
     /// Diff-based save: one POST per added member, one DELETE per removed member.

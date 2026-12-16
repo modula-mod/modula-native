@@ -374,15 +374,24 @@ struct CreatorInsightsView: View {
         return (0..<count).contains(next) ? next : nil
     }
 
-    /// Series days are UTC dates; labelling them in the local zone
-    /// could speak the day before.
-    nonisolated static func chartDayLabel(_ day: Date) -> String {
+    /// Batch I: fixed calendar, locale, zone and format, so one
+    /// formatter is behaviour-identical. The Audio Graph descriptor
+    /// labels every series day on every render (up to the 90-day
+    /// window, and scrubbing re-renders), so this built one
+    /// DateFormatter per day per render.
+    nonisolated(unsafe) private static let chartDayFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = Locale(identifier: "en_GB")
         formatter.timeZone = TimeZone(identifier: "UTC")
         formatter.dateFormat = "d MMM yyyy"
-        return formatter.string(from: day)
+        return formatter
+    }()
+
+    /// Series days are UTC dates; labelling them in the local zone
+    /// could speak the day before.
+    nonisolated static func chartDayLabel(_ day: Date) -> String {
+        chartDayFormatter.string(from: day)
     }
 
     nonisolated static func trendLabel(_ change: Double) -> String {

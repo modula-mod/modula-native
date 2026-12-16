@@ -302,7 +302,7 @@ struct CreatorStudioView: View {
                         HStack(spacing: ModulaSpacing.gutter) {
                             headlineStat(label: "Post views", value: insights.totals.postViews.formatted(), trend: trendShort(insights.series.map(\.postViews)))
                             headlineStat(label: "Reach", value: insights.totals.reach.formatted(), trend: trendShort(insights.series.map(\.reach)))
-                            headlineStat(label: "Profile views", value: insights.totals.profileViews.formatted(), trend: trendShort(insights.series.map(\.profileViews)))
+                            headlineStat(label: "Identity views", value: insights.totals.profileViews.formatted(), trend: trendShort(insights.series.map(\.profileViews)))
                         }
                     }
                     if let error {

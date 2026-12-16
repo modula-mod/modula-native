@@ -473,9 +473,9 @@ enum PremiumFeature: String, CaseIterable, Identifiable, Hashable, Sendable {
     var title: String {
         switch self {
         case .badge: "Premium mark"
-        case .profilePlate: "Profile plate"
+        case .profilePlate: "Identity plate"
         case .inMail: "In-Mail credits"
-        case .profileVisitors: "Profile visitors"
+        case .profileVisitors: "Identity visitors"
         case .unlimitedModules: "Unlimited modules"
         case .qrCardStyles: "QR card styles"
         case .exclusiveScenes: "Exclusive Studio scenes"
@@ -677,7 +677,7 @@ enum PremiumCatalog {
 
     static let comparison: [PremiumComparisonRow] = [
         .init(area: "Badge", symbol: "seal", values: ["None", "Pearl mark", "Gold glass mark", "Horizon gradient mark", "Obsidian-gold mark"]),
-        .init(area: "Profile", symbol: "person.crop.rectangle", values: ["Full profile, cover, QR card", "Accent colour, 3 pinned posts", "Profile plate, QR card styles", "Animated cover and avatar", "Business layout, team row"]),
+        .init(area: "Identity", symbol: "person.crop.rectangle", values: ["Full identity, cover, QR card", "Accent colour, 3 pinned posts", "Identity plate, QR card styles", "Animated cover and avatar", "Business layout, team row"]),
         .init(area: "Modules", symbol: "shippingbox", values: ["Up to 5 installed", "Up to 10", "Unlimited", "Unlimited + early access", "Team modules, shared CRM"]),
         .init(area: "Messaging", symbol: "envelope.badge", values: ["Unlimited DMs, message requests", "3 In-Mail a month", "10 In-Mail, scheduled send", "25 In-Mail, priority filters", "50 In-Mail per seat, team inbox"]),
         .init(area: "Moliboos", symbol: "pawprint", values: ["All 115 as today, Studio", "Monthly wardrobe drop", "Exclusive scenes, seasonal outfits", "New characters (#116+), Legend scenes", "Brand Moliboo colourway"]),
@@ -762,11 +762,11 @@ enum PremiumActivation {
         guard plan.isPaid else { return [] }
         var steps: [PremiumActivationStep] = [
             .init(id: "wardrobe", day: 0, title: "Claim a wardrobe item", detail: "Pick one \(plan.shortTitle) item for your Moliboo. It’s yours to keep.", plan: "When I open my Moliboo, I’ll try the new item."),
-            .init(id: "visitors", day: 1, title: "Check your counted activity", detail: "Counted post and profile activity is live in Creator insights. Profile visitors aren’t tracked.", plan: "When I finish a post, I’ll check its counted activity."),
+            .init(id: "visitors", day: 1, title: "Check your counted activity", detail: "Counted post and identity activity is live in Creator insights. Identity visitors aren’t tracked.", plan: "When I finish a post, I’ll check its counted activity."),
             .init(id: "inmail", day: 2, title: "Send your first In-Mail", detail: "The credit comes back if they reply.", plan: "When I find someone I want to work with, I’ll send an In-Mail."),
         ]
         if plan.includes(.horizon) {
-            steps.append(.init(id: "module", day: 3, title: "Add a module beyond the free limit", detail: "Pick one that fits your profile.", plan: "When I need a tool, I’ll look in Modules first."))
+            steps.append(.init(id: "module", day: 3, title: "Add a module beyond the free limit", detail: "Pick one that fits your identity.", plan: "When I need a tool, I’ll look in Modules first."))
             steps.append(.init(id: "scene", day: 5, title: "Try an exclusive Studio scene", detail: "Dress your Moliboo’s world.", plan: "When I change my outfit, I’ll try a new scene."))
         }
         steps.append(.init(id: "recap", day: 7, title: "Your first-week recap", detail: "What \(plan.shortTitle) did for you, in real numbers.", plan: "When the recap arrives, I’ll keep what helped."))

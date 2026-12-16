@@ -58,7 +58,7 @@ enum PremiumBadgeAsset: String, CaseIterable, Identifiable {
         case .obsidian: "Obsidian"
         case .crest: "Crest"
         case .crown: "Crown"
-        case .frame: "Profile frame"
+        case .frame: "Identity frame"
         case .gift: "Gift"
         case .ticket: "Access ticket"
         case .analytics: "Analytics mark"
