@@ -1209,9 +1209,11 @@ struct IdentityShelfTabBar: View {
     let onSelect: (IdentityTextTabSelection) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @Environment(\.colorSchemeContrast) private var systemContrast
+    @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
     @Environment(\.layoutDirection) private var layoutDirection
+    @AppStorage(ModulaEffectsIntensity.storageKey) private var intensityRaw = ModulaEffectsIntensity.fallback.rawValue
     /// Which edges still hide tabs, from the scroll geometry alone.
     /// Booleans only, so the state changes when an edge starts or
     /// stops hiding tabs, never per scroll frame.
@@ -1267,14 +1269,40 @@ struct IdentityShelfTabBar: View {
         .accessibilityLabel("Identity tabs")
     }
 
-    /// The fade itself. Reduce Transparency and increased contrast
-    /// keep the plain clipped row at full strength; Reduce Motion
-    /// drops the band animation. The gradient points come from the
-    /// shared metrics, because an HStack flips in right-to-left
-    /// and a LinearGradient does not.
+    /// The shared edge-fade gates, answered exactly as the shared
+    /// scroll-edge-fade modifier answers them. Contrast and
+    /// transparency resolve through ModulaGlassAccessibility, so
+    /// modula's own Appearance choice counts beside the system
+    /// settings, not the system settings alone. This is a text
+    /// row, so it is plainer than a media rail: resolved opaque
+    /// or increased contrast keeps the plain clipped row at full
+    /// strength rather than the rail's solid fade, and tab titles
+    /// are never attenuated. Everything else is the shared
+    /// treatment itself, never a copy of its rules: Reduce Motion
+    /// is plain scroll, and a non-animated effects budget --
+    /// Effects Off or Low Power -- removes the cue.
+    private var edgeTreatment: ModulaScrollEdgeFadeMetrics.Treatment {
+        let accessibility = ModulaGlassAccessibility.resolve(
+            systemReduceTransparency: systemReduceTransparency,
+            systemContrast: systemContrast, inApp: inAppContrastTransparency)
+        if accessibility.opaque || accessibility.increasedContrast {
+            return .plain
+        }
+        return ModulaScrollEdgeFadeMetrics.treatment(
+            reduceMotion: reduce, reduceTransparency: accessibility.opaque,
+            budget: ModulaEffectsBudget.resolve(intensity: .stored(intensityRaw),
+                                                reduceMotion: reduce,
+                                                lowPower: ModulaPowerMonitor.shared.lowPower))
+    }
+
+    /// The fade itself, only where the treatment above allows one
+    /// (so the band animation below can never run under Reduce
+    /// Motion, Effects Off or Low Power). The gradient points
+    /// come from the shared metrics, because an HStack flips in
+    /// right-to-left and a LinearGradient does not.
     @ViewBuilder
     private var edgeMask: some View {
-        if reduceTransparency || contrast == .increased {
+        if edgeTreatment == .plain {
             Color.black
         } else {
             HStack(spacing: 0) {
@@ -1282,7 +1310,7 @@ struct IdentityShelfTabBar: View {
                 Color.black
                 fadeBand(.trailing, shown: fade.trailing)
             }
-            .animation(reduce ? nil : .easeOut(duration: 0.18), value: fade)
+            .animation(.easeOut(duration: 0.18), value: fade)
         }
     }
 
