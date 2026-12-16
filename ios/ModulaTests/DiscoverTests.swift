@@ -1044,3 +1044,34 @@ final class MolibooHomeScrollStepsTests: XCTestCase {
         XCTAssertEqual(MolibooHomeScrollSteps.next(previous: deep, offset: .infinity), deep)
     }
 }
+
+/// X finds A (2026-12-16): 519, 546, 577/623 pure rules.
+final class XFindsANativeTests: XCTestCase {
+    func testHighlightMarksEachTermNotOnlyThePhrase() {
+        let text = "Design notes about café design"
+        // Whole phrase never occurs; both terms still mark, every time.
+        XCTAssertEqual(SearchHighlight.ranges(of: "design cafe", in: text).count, 3)
+        XCTAssertEqual(SearchHighlight.ranges(of: "design design", in: text).count, 2, "a repeated term marks once")
+        XCTAssertTrue(SearchHighlight.ranges(of: "  ", in: text).isEmpty)
+        XCTAssertEqual(String(SearchHighlight.attributed(text, query: "design cafe").characters), text, "still the real text")
+    }
+
+    func testThermalLadderShedsPrefetchOnly() {
+        XCTAssertEqual(ModulaImagePrefetcher.budget(dataSaver: false, expensive: false, lowPower: false, thermal: .nominal), 6)
+        XCTAssertEqual(ModulaImagePrefetcher.budget(dataSaver: false, expensive: false, lowPower: false, thermal: .fair), 2)
+        XCTAssertEqual(ModulaImagePrefetcher.budget(dataSaver: false, expensive: false, lowPower: false, thermal: .serious), 0)
+        XCTAssertEqual(ModulaImagePrefetcher.budget(dataSaver: false, expensive: false, lowPower: false, thermal: .critical), 0)
+        XCTAssertEqual(ModulaImagePrefetcher.budget(dataSaver: false, expensive: false, lowPower: false, preload: false, thermal: .nominal), 0)
+    }
+
+    func testRailCardsAreContainerFractionsWithBounds() {
+        XCTAssertEqual(DiscoverRailSizing.featuredWidth(container: 390, accessibility: false), 304.2, accuracy: 0.01)
+        XCTAssertGreaterThan(DiscoverRailSizing.featuredWidth(container: 390, accessibility: true),
+                             DiscoverRailSizing.featuredWidth(container: 390, accessibility: false))
+        XCTAssertEqual(DiscoverRailSizing.featuredWidth(container: 2_000, accessibility: false), 360)
+        XCTAssertEqual(DiscoverRailSizing.featuredWidth(container: 200, accessibility: false), 240)
+        XCTAssertEqual(DiscoverRailSizing.topicWidth(container: 390, accessibility: false), 163.8, accuracy: 0.01)
+        XCTAssertEqual(DiscoverRailSizing.topicWidth(container: 2_000, accessibility: true), 220)
+        XCTAssertEqual(DiscoverRailSizing.topicWidth(container: 200, accessibility: false), 140)
+    }
+}

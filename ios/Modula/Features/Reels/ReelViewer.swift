@@ -582,6 +582,10 @@ struct ReelPageView: View {
                     app.navigation.flash(minutes == 0 ? "Sleep timer off" : "Reels pause in \(minutes) min", symbol: "moon.zzz")
                 },
                 sleepMinutesLeft: ReelSleepTimer.shared.minutesLeft,
+                onReport: isReportable ? { category in
+                    PostMenuExecutor.report(resolved, category: category,
+                                            ownership: app.postOwnership(for: resolved), app: app)
+                } : nil,
                 onDismiss: { showsQuickMenu = false }
             )
             // Grows out of the press point area instead of popping in.
@@ -936,6 +940,14 @@ struct ReelPageView: View {
 
     private var resolved: SocialPost {
         app.posts.resolved(reel.asSocialPost())
+    }
+
+    /// A reel is reportable only as the post it really is, and only
+    /// a stranger's: the same standing and capability every post
+    /// menu reads, so a managed reel keeps no report row.
+    private var isReportable: Bool {
+        reel.postID != nil && !isOwnReel
+            && app.postOwnership(for: resolved).menuRows(capabilities: app.postActions.capabilities).report
     }
 
     /// P7 retention: close the current watch session. Only recorded once the

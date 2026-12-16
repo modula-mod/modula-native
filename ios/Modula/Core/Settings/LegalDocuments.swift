@@ -100,8 +100,8 @@ extension LegalDocument {
         title: "Privacy Policy",
         summary: "What Modula keeps, where it lives, and how you stay in control of it.",
         symbol: "hand.raised",
-        version: "0.1.0-draft",
-        lastUpdated: "2026-10-03",
+        version: "0.1.1-draft",
+        lastUpdated: "2026-12-15",
         status: .draft,
         sections: [
             Section(
@@ -164,7 +164,7 @@ extension LegalDocument {
                 symbol: "slider.horizontal.3",
                 paragraphs: [
                     "You can export a machine-readable copy of your account, profile, content and supported module data at any time. Exports are prepared for your account only and expire on our servers after 7 days; the file stays on your device until you share it.",
-                    "For any other privacy question, including correcting or deleting your data, open a Privacy & data case from Contact. Deleting your account directly from the app isn’t available yet.",
+                    "You can delete your account in the app from Settings, Account, Delete Account. Deletion is scheduled for 7 days later and can be cancelled there any time before then. For any other privacy question, open a Privacy & data case from Contact.",
                 ],
                 related: RelatedLink(title: "Export your data", subtitle: "Download a copy of your account data", symbol: "square.and.arrow.up", route: .dataStorage(.export))
             ),

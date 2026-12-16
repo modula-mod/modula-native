@@ -112,7 +112,12 @@ enum ChatPendingStickers {
         if !unclosed.isEmpty {
             let separator = prefix.hasSuffix("\n") ? "\n"
                 : (prefix.last?.isWhitespace == true ? " " : "")
-            text = text.isEmpty ? unclosed : text + separator + unclosed
+            // Parsed text may already carry the prefix's trailing
+            // whitespace (a staged sticker before "wait || ..."):
+            // adding the separator again rewrote typed words with a
+            // double space.
+            text = text.isEmpty ? unclosed
+                : text + (text.last?.isWhitespace == true ? "" : separator) + unclosed
         }
         return ChatDraftContent(stickers: stickers,
                                 gif: gif.map { PendingChatGif(url: $0.url) },
@@ -195,6 +200,44 @@ enum ChatPendingStickers {
         if unavailableToken(token) != nil { return "Sticker unavailable" }
         if ChatGifLink.url(fromToken: token) != nil { return "GIF" }
         return token
+    }
+}
+
+/// Editing the words of a message whose stored text also carries
+/// sticker tokens and a GIF address (a scheduled message, say). The
+/// field is handed the words alone -- never a raw {{sticker:...}}
+/// token or provider address -- and the staged items ride back out
+/// unchanged on save, unavailable tokens included, so hiding them
+/// can never silently delete them.
+struct ChatStagedTextEdit {
+    let stickers: [PendingChatSticker]
+    let gif: PendingChatGif?
+    let words: String
+
+    init(stored: String) {
+        let content = ChatPendingStickers.extractContent(stored)
+        stickers = content.stickers
+        gif = content.gif
+        words = content.text
+    }
+
+    var hasStagedItems: Bool { !stickers.isEmpty || gif != nil }
+
+    /// Said plainly beside the field, so preserved items are known,
+    /// not invisible.
+    var stagedSummary: String? {
+        var parts: [String] = []
+        if !stickers.isEmpty {
+            parts.append(stickers.count == 1 ? "1 sticker" : "\(stickers.count) stickers")
+        }
+        if gif != nil { parts.append("1 GIF") }
+        guard !parts.isEmpty else { return nil }
+        let one = stickers.count + (gif == nil ? 0 : 1) == 1
+        return parts.joined(separator: " and ") + (one ? " stays attached." : " stay attached.")
+    }
+
+    func recombined(words edited: String) -> String {
+        ChatPendingStickers.combinedText(typed: edited, stickers: stickers, gif: gif)
     }
 }
 

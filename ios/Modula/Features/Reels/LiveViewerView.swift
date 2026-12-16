@@ -769,25 +769,10 @@ struct LiveViewerView: View {
     }
 }
 
-/// Report categories accepted by the server (moderation repository
-/// REPORT_CATEGORIES; the dedicated POST /v1/live/streams/:id/report
-/// forwards them verbatim). "inappropriate" is NOT a server category.
-enum LiveReportCategory: String, CaseIterable, Identifiable {
-    case spam, harassment, impersonation, illegalContent = "illegal-content", privacy, other
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .spam: "Spam or scam"
-        case .harassment: "Harassment or bullying"
-        case .impersonation: "Impersonation"
-        case .illegalContent: "Illegal content"
-        case .privacy: "Privacy concern"
-        case .other: "Something else"
-        }
-    }
-}
+/// The dedicated POST /v1/live/streams/:id/report forwards the
+/// moderation categories verbatim, so lives read the one vocabulary
+/// (`ModulaReportCategory`) instead of keeping a second copy of it.
+typealias LiveReportCategory = ModulaReportCategory
 
 // MARK: - Live chat bar (I07, viewer and host)
 

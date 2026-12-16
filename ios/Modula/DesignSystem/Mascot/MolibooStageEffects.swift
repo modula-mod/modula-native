@@ -48,6 +48,39 @@ enum MolibooLife {
         return [.spin, .sniff, .yawn][round % 3]
     }
 
+    /// A completed bath ends by shaking dry. Both clips already
+    /// existed, but shakeDry was unreachable: the care reaction
+    /// played the bubbles and stopped. Pure, so the stage, its
+    /// reaction window and the tests agree on when the shake starts.
+    static func chained(_ state: MolibooSpriteState, elapsed: Double,
+                        tempo: Double, lowPower: Bool)
+        -> (state: MolibooSpriteState, elapsed: Double) {
+        guard state == .bathBubbles else { return (state, elapsed) }
+        let bubbles = MolibooSpriteClips.wallDuration(.bathBubbles, tempo: tempo, lowPower: lowPower)
+        return elapsed < bubbles ? (state, elapsed) : (.shakeDry, elapsed - bubbles)
+    }
+
+    /// Reaction window including any chained clip, so the shake is
+    /// never cut off by the bubbles' own span.
+    static func reactionSpan(_ state: MolibooSpriteState, cycles: Double,
+                             tempo: Double, lowPower: Bool) -> Double {
+        let base = MolibooSpriteClips.wallDuration(state, tempo: tempo, lowPower: lowPower, cycles: cycles)
+        guard state == .bathBubbles else { return base }
+        return base + MolibooSpriteClips.wallDuration(.shakeDry, tempo: tempo, lowPower: lowPower)
+    }
+
+    /// Sparkles for a real milestone. The celebration is a real
+    /// signal, and the stage suppressed every effect while a signal
+    /// stood, so the celebrate sparkles could never be seen. Only
+    /// the milestone's own celebration window draws them; quiet,
+    /// work, blocked, failed and dozing stay effect-free.
+    static func milestoneEffect(signal: AliveMolibooSignal, dozing: Bool,
+                                elapsed: Double) -> MolibooSpriteState? {
+        guard !dozing, signal.isReal, case .milestone = signal,
+              elapsed >= 0, elapsed < 1.7 else { return nil }
+        return .celebrate
+    }
+
     /// The sound a drawn reaction really makes, or nil. Sleep, waiting
     /// and reviewing are silent states; a failed thing gets no sad noise.
     static func cue(for state: MolibooSpriteState) -> MolibooVoiceCue? {

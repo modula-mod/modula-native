@@ -149,3 +149,99 @@ final class SavedSearchAboutTests: XCTestCase {
         if let aboutIndex, let blockIndex { XCTAssertLessThan(aboutIndex, blockIndex) }
     }
 }
+
+/// X finds B (689–866 range), native list batch: the pure rules behind
+/// Saved scopes/pick/selection, the Collections filter and the scheduled
+/// countdown. Screens themselves need the Mac compile and Andrei's
+/// phone; these pin only what must never be guessed.
+final class FindsBListToolsTests: XCTestCase {
+    func testSavedScopesAreMutuallyExclusive() {
+        XCTAssertTrue(SavedListTools.matches(query: "comet", scope: .text, text: "A Comet",
+                                             displayName: "Ana", handle: "ana"))
+        XCTAssertFalse(SavedListTools.matches(query: "comet", scope: .people, text: "A Comet",
+                                              displayName: "Ana", handle: "ana"))
+        XCTAssertTrue(SavedListTools.matches(query: "@ana", scope: .people, text: "x",
+                                             displayName: "Ana", handle: "ana"))
+        XCTAssertFalse(SavedListTools.matches(query: "@ana", scope: .text, text: "x",
+                                              displayName: "Ana", handle: "ana"))
+        XCTAssertTrue(SavedListTools.matches(query: "  ", scope: .text, text: nil,
+                                             displayName: nil, handle: nil))
+    }
+
+    func testPickStaysInsideShownAndRerollAvoidsCurrent() {
+        XCTAssertNil(SavedListTools.pick(from: [], avoiding: nil, random: 3))
+        XCTAssertEqual(SavedListTools.pick(from: ["a"], avoiding: "a", random: 9), "a")
+        for random in 0..<20 {
+            let picked = SavedListTools.pick(from: ["a", "b", "c"], avoiding: "b", random: random)
+            XCTAssertNotNil(picked)
+            XCTAssertNotEqual(picked, "b")
+        }
+    }
+
+    func testSelectionReconcilesToLoadedOnly() {
+        XCTAssertEqual(SavedListTools.reconciled(["a", "ghost"], loadedIDs: ["a", "b"]), ["a"])
+    }
+
+    func testOnlyWithPostsNeverHidesDefaultSaved() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        func collection(_ id: String, items: [String], isDefault: Bool = false) -> ModulaCollection {
+            ModulaCollection(id: id, name: id, storage: .local, itemIDs: items,
+                             createdAt: now, updatedAt: now, isDefault: isDefault)
+        }
+        let visible = CollectionsListPresentation.visible(
+            [collection("saved", items: [], isDefault: true),
+             collection("empty", items: []),
+             collection("full", items: ["p1"])],
+            query: "", sort: .name, onlyWithPosts: true)
+        XCTAssertEqual(visible.map(\.id), ["saved", "full"])
+    }
+
+    func testCountdownGranularityAndDueIsNotPublished() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertEqual(ScheduledPostPresentation.countdown(publishAt: now.addingTimeInterval(-60), now: now),
+                       "Due now — waiting for the server")
+        XCTAssertEqual(ScheduledPostPresentation.countdown(publishAt: now.addingTimeInterval(30), now: now),
+                       "Publishes in under a minute")
+        XCTAssertEqual(ScheduledPostPresentation.countdown(publishAt: now.addingTimeInterval(90), now: now),
+                       "Publishes in 1 minute")
+        XCTAssertEqual(ScheduledPostPresentation.countdown(publishAt: now.addingTimeInterval(2 * 3600 + 14 * 60), now: now),
+                       "Publishes in 2h 14m")
+        XCTAssertEqual(ScheduledPostPresentation.countdown(publishAt: now.addingTimeInterval(3 * 86_400 + 2 * 3600), now: now),
+                       "Publishes in 3d 2h")
+    }
+
+    func testCombinedSearchAndFilterEmptyStates() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        func collection(_ id: String, name: String, items: [String],
+                        isDefault: Bool = false) -> ModulaCollection {
+            ModulaCollection(id: id, name: name, storage: .local, itemIDs: items,
+                             createdAt: now, updatedAt: now, isDefault: isDefault)
+        }
+        let all = [collection("saved", name: "Saved posts", items: [], isDefault: true),
+                   collection("trips", name: "Trips", items: []),
+                   collection("ideas", name: "Saved ideas", items: []),
+                   collection("food", name: "Food", items: ["p1"])]
+        func state(_ query: String, _ only: Bool) -> CollectionsListPresentation.EmptyState? {
+            CollectionsListPresentation.emptyState(all, query: query, onlyWithPosts: only)
+        }
+        // Names the filter hid are never "no match" — with the default
+        // matching too ("saved" hits the default) and without it ("trips").
+        XCTAssertEqual(state("trips", true), .matchesHiddenByFilter)
+        XCTAssertEqual(state("saved", true), .matchesHiddenByFilter)
+        XCTAssertEqual(state("zzz", true), .noNameMatch)
+        XCTAssertEqual(state("zzz", false), .noNameMatch)
+        // Filter off, or a visible match, or only the default matching:
+        // nothing to explain.
+        XCTAssertNil(state("trips", false))
+        XCTAssertNil(state("food", true))
+        XCTAssertNil(state("posts", true))
+        XCTAssertNil(state("", true))
+        let emptyOnly = [all[0], all[1]]
+        XCTAssertEqual(CollectionsListPresentation.emptyState(emptyOnly, query: "",
+                                                              onlyWithPosts: true),
+                       .allHiddenByFilter)
+        XCTAssertNil(CollectionsListPresentation.emptyState(emptyOnly, query: "",
+                                                            onlyWithPosts: false))
+        XCTAssertNil(CollectionsListPresentation.emptyState([all[0]], query: "",
+                                                            onlyWithPosts: true))
+    }}

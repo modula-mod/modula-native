@@ -37,6 +37,7 @@ struct SettingsToggleCard<Content: View>: View {
     @ViewBuilder var content: Content
     @Environment(AppEnvironment.self) private var app
     @Environment(\.settingsInsideCard) private var insideCard
+    @AppStorage("settings.accessibility.passengerCalm") private var passengerCalm = false
 
     var body: some View {
         Group {
@@ -52,18 +53,47 @@ struct SettingsToggleCard<Content: View>: View {
         .tint(.primary)
     }
 
-    /// 52pt rows; dividers stay hairlines (the minHeight used to apply to each divider too,
-    /// which spaced Push › Notify me about rows ~110pt apart).
+    /// 52pt rows (62 in Passenger Calm, find 516); dividers stay hairlines
+    /// (the minHeight used to apply to each divider too, which spaced
+    /// Push › Notify me about rows ~110pt apart).
+    /// Find 666: the card reads its resolved composition as a whole, so a
+    /// conditional row that resolved away cannot leave a stray divider at
+    /// an edge or doubled against its neighbour. Bounded Settings cards
+    /// only; never a lazy list, and no business logic hides here.
     private var rows: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(subviews: content) { row in
-                if row.containerValues.settingsIsDivider {
-                    row
-                } else {
-                    row.frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            Group(subviews: content) { subviews in
+                let kept = SettingsCardComposition.keptIndices(
+                    isDivider: subviews.map { $0.containerValues.settingsIsDivider })
+                ForEach(kept.map { subviews[$0] }) { row in
+                    if row.containerValues.settingsIsDivider {
+                        row
+                    } else {
+                        row.frame(maxWidth: .infinity,
+                                  minHeight: ModulaPassengerCalm.settingsRowMinHeight(enabled: passengerCalm),
+                                  alignment: .leading)
+                    }
                 }
             }
         }
+    }
+}
+
+/// Find 666, pure: which resolved subviews a Settings card keeps. Rows
+/// always; a divider only between two rows, never leading, trailing or
+/// doubled.
+enum SettingsCardComposition {
+    static func keptIndices(isDivider: [Bool]) -> [Int] {
+        var kept: [Int] = []
+        for (index, divider) in isDivider.enumerated() {
+            if !divider {
+                kept.append(index)
+            } else if let last = kept.last, !isDivider[last],
+                      isDivider[(index + 1)...].contains(false) {
+                kept.append(index)
+            }
+        }
+        return kept
     }
 }
 

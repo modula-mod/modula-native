@@ -8147,7 +8147,7 @@ struct MessageEditHistorySheet: View {
                 if let versions {
                     List(versions.reversed()) { version in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(version.text.isEmpty ? " " : version.text)
+                            Text(version.text.isEmpty ? " " : MessagePreviewText.humanText(version.text))
                             Text(version.current ? "Current" : (version.at.map { "Replaced \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "Earlier"))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
@@ -8259,6 +8259,16 @@ struct ScheduledMessagesSheet: View {
     @State private var editing: ScheduledMessage?
     @State private var retiming: ScheduledMessage?
     @State private var draftText = ""
+    /// The stickers and GIF of the message being edited, held out of
+    /// the text field (ChatStagedTextEdit) and put back on save.
+    @State private var editingStaged: ChatStagedTextEdit?
+
+    private func beginEditing(_ item: ScheduledMessage) {
+        let edit = ChatStagedTextEdit(stored: item.text)
+        editingStaged = edit
+        draftText = edit.words
+        editing = item
+    }
 
     var body: some View {
         NavigationStack {
@@ -8291,13 +8301,13 @@ struct ScheduledMessagesSheet: View {
                         }
                         .contextMenu {
                             Button("Send Now", systemImage: "paperplane") { Task { await app.messaging.sendScheduledNow(item) } }
-                            Button("Edit Text", systemImage: "pencil") { draftText = item.text; editing = item }
+                            Button("Edit Text", systemImage: "pencil") { beginEditing(item) }
                             Button("Change Time", systemImage: "calendar") { retiming = item }
                             Button("Delete", systemImage: "trash", role: .destructive) { Task { await app.messaging.cancelScheduled(item) } }
                         }
                         .accessibilityElement(children: .combine)
                         .accessibilityAction(named: "Send now") { Task { await app.messaging.sendScheduledNow(item) } }
-                        .accessibilityAction(named: "Edit") { draftText = item.text; editing = item }
+                        .accessibilityAction(named: "Edit") { beginEditing(item) }
                         .accessibilityAction(named: "Delete") { Task { await app.messaging.cancelScheduled(item) } }
                     }
                     .listStyle(.plain)
@@ -8308,16 +8318,23 @@ struct ScheduledMessagesSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { MessagesDoneButton { dismiss() } } }
             .refreshable { await app.messaging.loadScheduled(conversationID) }
-            .alert("Edit message", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
+            .alert("Edit message", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil; editingStaged = nil } })) {
                 TextField("Message", text: $draftText)
                 Button("Save") {
                     if let item = editing {
-                        let text = draftText
+                        // Words from the field, stickers and GIF exactly
+                        // as they were staged; an edit with no staged
+                        // state (never begun through beginEditing) saves
+                        // the field alone, as before.
+                        let text = editingStaged?.recombined(words: draftText) ?? draftText
                         Task { await app.messaging.updateScheduled(item, text: text, sendAt: nil) }
                     }
                     editing = nil
+                    editingStaged = nil
                 }
-                Button("Cancel", role: .cancel) { editing = nil }
+                Button("Cancel", role: .cancel) { editing = nil; editingStaged = nil }
+            } message: {
+                if let summary = editingStaged?.stagedSummary { Text(summary) }
             }
             .sheet(item: $retiming) { item in
                 Group {
@@ -8842,7 +8859,7 @@ struct SavedMessagesView: View {
                             .tint(ModulaSwipeTint.red.color)
                         }
                         .contextMenu {
-                            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = item.text }
+                            Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = MessagePreviewText.humanText(item.text) }
                             Button("Remove from Saved", systemImage: "bookmark.slash", role: .destructive) { Task { await app.messaging.unsave(item) } }
                         }
                         .onAppear { if item.id == app.messaging.savedItems.last?.id { Task { await app.messaging.loadSaved(reset: false) } } }

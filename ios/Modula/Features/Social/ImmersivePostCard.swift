@@ -1101,6 +1101,11 @@ struct ImmersivePostCard: View {
         case "copy-link": PostSharing.copyLink(post, app: app)
         case "save": onSave()
         case "save-collection": app.navigation.presented = .collectionPicker(postID: post.id)
+        case "report", "spam":
+            // No host handler is not a dead row: the same route every
+            // other surface uses, with the standing this card resolved.
+            PostMenuExecutor.reportAction(action.id, post: post,
+                                          ownership: ownership ?? app.postOwnership(for: post), app: app)
         default: break
         }
     }

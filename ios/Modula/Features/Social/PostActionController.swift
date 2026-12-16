@@ -383,6 +383,25 @@ final class PostActionController {
         }
     }
 
+    /// A post report against the post itself (POST /v1/reports,
+    /// targetType "post"). False -- and `lastError` set -- when the
+    /// capability is off or the server refused, so no caller can
+    /// dress a failure up as a sent report.
+    @discardableResult
+    func reportPost(_ post: SocialPost, category: ModulaReportCategory) async -> Bool {
+        guard capabilities.reportPost else { return false }
+        do {
+            try await repository.reportPost(postID: post.id, category: category)
+            lastError = nil
+            HapticEngine.shared.play(.confirmation)
+            return true
+        } catch {
+            lastError = (error as? APIError)?.userFacingMessage ?? "Could not submit report."
+            HapticEngine.shared.play(.failure)
+            return false
+        }
+    }
+
     func hideLocally(_ post: SocialPost) {
         state.hideLocally(post.id)
         HapticEngine.shared.play(.confirmation)

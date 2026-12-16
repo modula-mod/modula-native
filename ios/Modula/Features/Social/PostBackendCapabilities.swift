@@ -1,5 +1,57 @@
 import Foundation
 
+/// The report categories Greenfield accepts, and no others
+/// (moderation repository REPORT_CATEGORIES, deployed fd79f336:
+/// spam, harassment, impersonation, illegal-content, privacy, other).
+/// Anything else is refused with VALIDATION_FAILED -- Home's dialog
+/// used to send its display strings ("Harassment or bullying") and
+/// the retired glass panel offered hate / misinformation / violence,
+/// so every one of those reports failed. One vocabulary for posts,
+/// comments and lives, so a surface cannot invent a category again.
+enum ModulaReportCategory: String, CaseIterable, Identifiable, Sendable {
+    case spam, harassment, impersonation, illegalContent = "illegal-content", privacy, other
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .spam: "Spam or scam"
+        case .harassment: "Harassment or bullying"
+        case .impersonation: "Impersonation"
+        case .illegalContent: "Illegal content"
+        case .privacy: "Privacy concern"
+        case .other: "Something else"
+        }
+    }
+
+    /// A post-menu action id as a category, or nil when the id is not
+    /// a report at all. "report" is the uncategorised row the live
+    /// menu has always sent as other; "report:<raw>" only resolves
+    /// for a category the server really accepts.
+    static func postAction(_ id: String) -> ModulaReportCategory? {
+        switch id {
+        case "report": .other
+        case "spam": .spam
+        default:
+            id.hasPrefix("report:")
+                ? ModulaReportCategory(rawValue: String(id.dropFirst("report:".count)))
+                : nil
+        }
+    }
+
+    /// The POST /v1/reports body. The target is the content itself,
+    /// so moderation can remove it; details stay optional.
+    static func body(targetType: String, targetID: String, category: ModulaReportCategory, details: String? = nil) -> JSONValue {
+        var body: [String: JSONValue] = [
+            "targetType": .string(targetType),
+            "targetId": .string(targetID),
+            "category": .string(category.rawValue),
+        ]
+        if let details, !details.isEmpty { body["details"] = .string(details) }
+        return .object(body)
+    }
+}
+
 /// Honest capability map for post interactions. Only enable what Greenfield truth supports.
 struct PostBackendCapabilities: Sendable, Equatable {
     var like = true
@@ -26,8 +78,17 @@ struct PostBackendCapabilities: Sendable, Equatable {
     /// GET /v1/posts/:id/reactions breakdown (counts by type, no identities). Live in greenfield.
     var reactionsSummary = true
     var sharesList = false
-    var reportPost = false
-    var reportComment = false
+    /// POST /v1/reports, verified in the deployed Greenfield source
+    /// (fd79f336, moderation repository): targetType "post" and
+    /// "comment" are both accepted and the target row must exist, so a
+    /// post report names the post itself -- not its author with the id
+    /// buried in details, which moderation could not act on as content.
+    /// Categories are exactly `ModulaReportCategory`; Settings lists
+    /// /v1/reports/me. Every surface that draws these rows routes them
+    /// through `PostMenuExecutor.reportAction` (posts) or the comments
+    /// store, and a refused report says so, never a fake success.
+    var reportPost = true
+    var reportComment = true
     var muteAuthor = true
     /// Find 164: no server feed-feedback exists (Home For You is the same
     /// public ranking for everyone bar blocks/mutes), so this stays off

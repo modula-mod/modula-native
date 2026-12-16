@@ -556,6 +556,7 @@ private struct SearchScreenContent: View {
             DiscoverPersonRow(
                 person: person,
                 followBusy: app.discover.followBusyID == person.id,
+                highlightQuery: SearchQuerySyntax.term(query),
                 onOpen: { open(hit) },
                 onFollow: {
                     if !app.auth.isSignedIn {
@@ -571,7 +572,7 @@ private struct SearchScreenContent: View {
             SharedFeedPostCard(post: post.asSocialPost(), identifierPrefix: "search")
         } else if hit.entityType == "topic", let topic = hit.topic {
             // Full width like the post / module results around it (was a lone 168 pt card).
-            DiscoverTopicCard(topic: topic, fillsWidth: true) {
+            DiscoverTopicCard(topic: topic, fillsWidth: true, highlightQuery: SearchQuerySyntax.term(query)) {
                 // Open a search for the topic instead of a haptic-only tap.
                 // In the overlay the panel IS Search, so the topic just becomes
                 // the query; the pushed screen opens a new Search screen.
@@ -1062,14 +1063,22 @@ enum SearchHighlight {
     }
 
     static func ranges(of query: String, in text: String) -> [Range<String.Index>] {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !needle.isEmpty else { return [] }
+        // Find 519: emphasis stays real, selectable text. A multi-word
+        // query marks each distinct term where it really occurs, not
+        // only the whole phrase (server results rarely contain the
+        // phrase verbatim), and weight — never colour alone — carries
+        // the mark, so it survives Increase Contrast and Smart Invert.
+        var seen = Set<String>()
+        let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
+            .filter { seen.insert($0.lowercased()).inserted }
         var found: [Range<String.Index>] = []
-        var start = text.startIndex
-        while start < text.endIndex,
-              let range = text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive], range: start..<text.endIndex) {
-            found.append(range)
-            start = range.upperBound
+        for needle in terms {
+            var start = text.startIndex
+            while start < text.endIndex,
+                  let range = text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive], range: start..<text.endIndex) {
+                found.append(range)
+                start = range.upperBound
+            }
         }
         return found
     }

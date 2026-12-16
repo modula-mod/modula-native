@@ -28,6 +28,14 @@ struct CreatorInsightsView: View {
     @State private var loadedWindow: Int?
     @State private var error: String?
     @State private var metric: Metric = .engagement
+    /// Find 368: the raw axis date from scrubbing the chart. It is only
+    /// ever matched back to a day the server actually sent; a day that
+    /// was not sent is absent, never interpolated or shown as zero.
+    @State private var selectedRawDay: Date?
+    /// Find 203 (narrow slice): the chart grows with Dynamic Type,
+    /// bounded so accessibility sizes do not push the page apart.
+    @ScaledMetric(relativeTo: .body) private var scaledChartHeight: CGFloat = 180
+    private var chartHeight: CGFloat { min(260, max(180, scaledChartHeight)) }
 
     enum Metric: String, CaseIterable, Identifiable {
         case engagement = "Engagement", followers = "New followers", comments = "Comments", storyViews = "Story views", postViews = "Post views", profileViews = "Identity views", reach = "Reach"
@@ -93,6 +101,12 @@ struct CreatorInsightsView: View {
         }
         .navigationTitle("Insights")
         .navigationBarTitleDisplayMode(.inline)
+        // A selection from another metric or period must not snap
+        // silently onto this one. These live at the root, not inside
+        // chart(): changing the period removes the chart subtree in
+        // the same update, so a handler in there may never fire.
+        .onChange(of: metric) { _, _ in selectedRawDay = nil }
+        .onChange(of: window) { _, _ in selectedRawDay = nil }
         .task(id: window) { await load() }
         .refreshable { await load() }
     }
@@ -176,6 +190,18 @@ struct CreatorInsightsView: View {
         let total = values.reduce(0, +)
         let peak = values.max() ?? 0
         let trend = CreatorInsightsResponse.trend(values)
+        // Find 368: only days with a real parsed date can be inspected,
+        // in day order so Previous/Next walk the records themselves.
+        // View metrics before tracking started are untracked, not
+        // zero, so those days are not inspectable for those metrics.
+        let trackingStart = shown.requiresViewTracking
+            ? insights.viewTrackingSince.flatMap { ModulaISODate.parse($0) ?? CreatorInsightsResponse.dayFormatter.date(from: $0) }
+            : nil
+        let realDays = insights.series
+            .filter { record in record.day != .distantPast && (trackingStart.map { start in record.day.addingTimeInterval(86_400) > start } ?? true) }
+            .sorted { $0.day < $1.day }
+        let selectedIndex = selectedRawDay.flatMap { Self.nearestIndex(days: realDays.map(\.day), to: $0) }
+        let selected = selectedIndex.map { realDays[$0] }
         return SettingsGroup(title: shown.rawValue) {
             VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                 HStack(alignment: .firstTextBaseline, spacing: ModulaSpacing.sm) {
@@ -194,9 +220,22 @@ struct CreatorInsightsView: View {
                         ForEach(availableMetrics(insights)) { Text($0.rawValue).tag($0) }
                     }
                     .pickerStyle(.menu)
+                    // Find 260 (this surface): Voice Control names that
+                    // match what is on screen, plus the natural alternative.
+                    .accessibilityInputLabels(["Metric", "Choose metric"])
                     .accessibilityIdentifier("settings.insights.metric")
                 }
                 .padding(.top, 8)
+                // Find 79 (narrow slice): say what the number is. Only
+                // engagement has a definition in this code (the sum in
+                // CreatorInsightsResponse.Point); the rest are named
+                // server counts, so no definition is invented for them.
+                Text(shown == .engagement
+                     ? "Engagement counts likes, reactions, comments, shares and saves, by day. A day modula did not send is absent, not zero."
+                     : "Daily \(shown.rawValue.lowercased()) as counted by modula. A day modula did not send is absent, not zero.")
+                    .font(.caption)
+                    .foregroundStyle(palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 if total == 0 {
                     // Same height as the chart, so an empty metric does not
@@ -205,25 +244,41 @@ struct CreatorInsightsView: View {
                         .font(.subheadline)
                         .foregroundStyle(palette.secondary)
                         .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity, minHeight: 180)
+                        .frame(maxWidth: .infinity, minHeight: chartHeight)
                 } else {
-                    Chart(insights.series) { point in
-                        BarMark(
-                            x: .value("Day", point.day, unit: .day),
-                            y: .value(shown.rawValue, shown.value(point))
-                        )
-                        .foregroundStyle(barColour(peak: shown.value(point) == peak && peak > 0))
-                        .cornerRadius(3)
-                        // Find 561: the busiest day is not colour alone.
-                        if differentiateWithoutColour, peak > 0, shown.value(point) == peak {
-                            PointMark(
+                    Chart {
+                        ForEach(insights.series) { point in
+                            BarMark(
                                 x: .value("Day", point.day, unit: .day),
                                 y: .value(shown.rawValue, shown.value(point))
                             )
-                            .symbol(.diamond)
+                            .foregroundStyle(barColour(peak: shown.value(point) == peak && peak > 0))
+                            .cornerRadius(3)
+                            // Find 561: the busiest day is not colour alone.
+                            if differentiateWithoutColour, peak > 0, shown.value(point) == peak {
+                                PointMark(
+                                    x: .value("Day", point.day, unit: .day),
+                                    y: .value(shown.rawValue, shown.value(point))
+                                )
+                                .symbol(.diamond)
+                                .foregroundStyle(palette.primary)
+                            }
+                        }
+                        // Find 368: the rule sits on the real day the
+                        // scrub matched, not on the raw finger position.
+                        if let selected {
+                            RuleMark(x: .value("Day", selected.day, unit: .day))
+                                .foregroundStyle(palette.primary.opacity(0.55))
+                                .lineStyle(StrokeStyle(lineWidth: 1))
+                            PointMark(
+                                x: .value("Day", selected.day, unit: .day),
+                                y: .value(shown.rawValue, shown.value(selected))
+                            )
+                            .symbol(.circle)
                             .foregroundStyle(palette.primary)
                         }
                     }
+                    .chartXSelection(value: $selectedRawDay)
                     .chartYAxis {
                         AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) {
                             AxisGridLine().foregroundStyle(palette.separator)
@@ -236,7 +291,7 @@ struct CreatorInsightsView: View {
                                 .foregroundStyle(palette.secondary)
                         }
                     }
-                    .frame(height: 180)
+                    .frame(height: chartHeight)
                     // Find 562: a real Audio Graph descriptor from the
                     // same records the bars draw, not a label summary.
                     .accessibilityChartDescriptor(CreatorInsightsChartDescriptor(
@@ -244,6 +299,7 @@ struct CreatorInsightsView: View {
                         days: insights.series.filter { $0.day != .distantPast }
                             .map { (Self.chartDayLabel($0.day), shown.value($0)) },
                         total: total, peak: peak, window: window))
+                    dayInspector(realDays: realDays, selectedIndex: selectedIndex, shown: shown)
                 }
             }
             .padding(.bottom, 8)
@@ -251,6 +307,71 @@ struct CreatorInsightsView: View {
             // grow-from-zero reveal over numbers already read.
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: shown)
         }
+    }
+
+    /// Find 368 + 260: scrubbing is never the only way in. The readout
+    /// names the exact day and count below the chart (no annotation to
+    /// clip at large text), and plain Previous/Next taps — speakable by
+    /// Voice Control — walk only the days the server sent.
+    @ViewBuilder
+    private func dayInspector(realDays: [CreatorInsightsResponse.Point], selectedIndex: Int?, shown: Metric) -> some View {
+        if let selectedIndex, realDays.indices.contains(selectedIndex) {
+            let point = realDays[selectedIndex]
+            VStack(alignment: .leading, spacing: 6) {
+                Text("\(Self.chartDayLabel(point.day)) — \(shown.value(point).formatted()) \(shown.rawValue.lowercased())")
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(palette.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("settings.insights.selectedDay")
+                HStack(spacing: ModulaSpacing.sm) {
+                    Button("Previous day") {
+                        if let index = Self.steppedIndex(count: realDays.count, current: selectedIndex, step: -1) {
+                            selectedRawDay = realDays[index].day
+                        }
+                    }
+                    .disabled(selectedIndex == 0)
+                    .accessibilityInputLabels(["Previous day", "Earlier day"])
+                    Button("Next day") {
+                        if let index = Self.steppedIndex(count: realDays.count, current: selectedIndex, step: 1) {
+                            selectedRawDay = realDays[index].day
+                        }
+                    }
+                    .disabled(selectedIndex == realDays.count - 1)
+                    .accessibilityInputLabels(["Next day", "Later day"])
+                    Spacer(minLength: 8)
+                    Button("Clear") { selectedRawDay = nil }
+                        .accessibilityInputLabels(["Clear", "Clear selected day"])
+                }
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+            }
+        } else if let last = realDays.last {
+            Button("Inspect a day") { selectedRawDay = last.day }
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+                .accessibilityHint("Shows one day at a time, starting with the most recent day modula sent. You can also scrub the chart.")
+                .accessibilityInputLabels(["Inspect a day", "Inspect days"])
+                .accessibilityIdentifier("settings.insights.inspect")
+        }
+    }
+
+    /// Nearest real day to a raw scrub position; nil when there are no
+    /// real days. Ties keep the earlier day, so the match is stable.
+    nonisolated static func nearestIndex(days: [Date], to raw: Date) -> Int? {
+        guard !days.isEmpty else { return nil }
+        var best = 0
+        for index in days.indices.dropFirst()
+        where abs(days[index].timeIntervalSince(raw)) < abs(days[best].timeIntervalSince(raw)) {
+            best = index
+        }
+        return best
+    }
+
+    /// One step inside the real records, or nil at either end — never
+    /// wraps and never lands on a day that was not sent.
+    nonisolated static func steppedIndex(count: Int, current: Int, step: Int) -> Int? {
+        let next = current + step
+        return (0..<count).contains(next) ? next : nil
     }
 
     /// Series days are UTC dates; labelling them in the local zone
@@ -317,6 +438,10 @@ struct CreatorInsightsView: View {
             // A slower earlier period must never land over the chosen one.
             guard requested == window else { return }
             let decoded = try GreenfieldValueDecoder.decode(CreatorInsightsResponse.self, from: value)
+            // Accepted data replaces the records a selection pointed
+            // into, so clear it here too -- a new period or a refresh
+            // must never reopen the inspector on a day never picked.
+            selectedRawDay = nil
             insights = decoded
             if !availableMetrics(decoded).contains(metric) { metric = .engagement }
             loadedWindow = requested
