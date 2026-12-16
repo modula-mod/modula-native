@@ -76,6 +76,42 @@ final class ModulaKeyboardTests: XCTestCase {
                              ModulaKeyboardLogic.height(compact: false, pad: false, accessibilitySize: false))
     }
 
+    func testQuickKeysAreRealKeysInBothLanguages() {
+        XCTAssertEqual(ModulaKeyboardLogic.quickKeys(language: .romanian, uppercased: false),
+                       ["ă", "â", "î", "ș", "ț"])
+        XCTAssertEqual(ModulaKeyboardLogic.quickKeys(language: .romanian, uppercased: true),
+                       ["Ă", "Â", "Î", "Ș", "Ț"])
+        XCTAssertEqual(ModulaKeyboardLogic.quickKeys(language: .english, uppercased: false),
+                       [",", "'", "?", "!", "-"])
+        // Shift never invents a different punctuation set.
+        XCTAssertEqual(ModulaKeyboardLogic.quickKeys(language: .english, uppercased: true),
+                       [",", "'", "?", "!", "-"])
+    }
+
+    func testTrackpadCaretIsAbsoluteClampedAndNeverSplitsACharacter() {
+        let text = "a😀șb"
+        let length = (text as NSString).length
+        XCTAssertEqual(ModulaKeyboardLogic.caretTarget(in: text, start: 0, characters: 0), 0)
+        XCTAssertEqual(ModulaKeyboardLogic.caretTarget(in: text, start: 0, characters: 1), 1)
+        // The emoji is one step, however many UTF-16 units it holds.
+        XCTAssertEqual(ModulaKeyboardLogic.caretTarget(in: text, start: 0, characters: 2),
+                       1 + ("😀" as NSString).length)
+        XCTAssertEqual(ModulaKeyboardLogic.caretTarget(in: text, start: 0, characters: 99), length)
+        XCTAssertEqual(ModulaKeyboardLogic.caretTarget(in: text, start: length, characters: -99), 0)
+        XCTAssertEqual(ModulaKeyboardLogic.caretTarget(in: text, start: length, characters: -1), length - 1)
+        // A start inside a composed character settles to its beginning.
+        XCTAssertEqual(ModulaKeyboardLogic.caretTarget(in: text, start: 2, characters: 0), 1)
+        XCTAssertEqual(ModulaKeyboardLogic.caretTarget(in: "", start: 0, characters: 4), 0)
+    }
+
+    func testPhoneHeightLeavesRealKeysAboveTheSafeArea() {
+        // 318 total, less a 34pt home-indicator safe area, the 46pt strip,
+        // four 9pt gaps and 8pt of padding, shared by four equal rows.
+        let height = ModulaKeyboardLogic.height(compact: false, pad: false, accessibilitySize: false)
+        XCTAssertEqual(height, 318)
+        XCTAssertGreaterThanOrEqual((height - 34 - 46 - 36 - 8) / 4, 48)
+    }
+
     func testKeyboardIsOffByDefaultAndPurgedWithAccount() {
         let defaults = defaults()
         XCTAssertNil(defaults.object(forKey: ModulaPreferences.Key.modulaKeyboard))

@@ -58,6 +58,11 @@ struct HomeView: View {
     @State private var homeTabsHeight: CGFloat = 48
     /// The liquid header expanded into the feed picker, in place.
     @State private var feedPickerOpen = false
+    /// Stories as tall cards instead of circles (Andrei,
+    /// 2026-12-16 21:03). Circles are the default every launch,
+    /// because vertical space matters; the row's own vertical drag
+    /// and the small control beside the heading both write this.
+    @State private var storiesCardsExpanded = false
     @AccessibilityFocusState private var feedPickerFocused: Bool
     @AccessibilityFocusState private var feedPillFocused: Bool
     @ScaledMetric(relativeTo: .body) private var feedPickerRowHeight: CGFloat = 50
@@ -891,6 +896,31 @@ struct HomeView: View {
                                         // name the feed, and a third copy here was duplicate chrome.
                                         Text("Stories")
                                             .font(.headline)
+                                        // The morph without the gesture: one
+                                        // quiet chevron beside the heading,
+                                        // for VoiceOver, Reduce Motion and
+                                        // anyone who would rather tap. Reels
+                                        // keeps its own place opposite.
+                                        Button {
+                                            storiesCardsExpanded.toggle()
+                                            HapticEngine.shared.play(.selection)
+                                        } label: {
+                                            Image(systemName: "chevron.down")
+                                                .font(.caption.weight(.bold))
+                                                .foregroundStyle(.primary)
+                                                .rotationEffect(.degrees(storiesCardsExpanded ? 180 : 0))
+                                                .frame(width: 28, height: 28)
+                                                .modulaGlass(in: Circle(), interactive: true)
+                                                .frame(width: 44, height: 44)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .padding(.leading, -6)
+                                        .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86),
+                                                   value: storiesCardsExpanded)
+                                        .accessibilityLabel(storiesCardsExpanded ? "Collapse stories into circles" : "Expand stories into cards")
+                                        .accessibilityValue(storiesCardsExpanded ? "Cards" : "Circles")
+                                        .accessibilityIdentifier("home.story.morph.toggle")
                                         Spacer(minLength: 8)
                                         Button {
                                             app.navigation.push(.reels(.feed))
@@ -919,7 +949,8 @@ struct HomeView: View {
                                         onCreate: {
                                             app.navigation.push(.stories(.create))
                                             HapticEngine.shared.play(.navigation)
-                                        }
+                                        },
+                                        cardsExpanded: $storiesCardsExpanded
                                     )
                                     // Edge to edge: bleed past both content insets so rings scroll off-screen
                                     // under the trailing fade instead of being clipped mid-ring.

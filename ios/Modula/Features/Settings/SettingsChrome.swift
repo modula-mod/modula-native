@@ -938,7 +938,7 @@ struct GeneralBehaviourSettingsPage: View {
                 SettingsTileToggle(title: "modula keyboard", symbol: "keyboard.fill", isOn: $modulaKeyboard)
                     .settingsAnchor("settings.keyboard.modulaKeyboard")
                     .accessibilityIdentifier("settings.keyboard.modulaKeyboard")
-                Text("Our keyboard inside chats, posts, comments and In-Mail, in English and Română with long-press ă â î ș ț. The Apple keyboard is always one tap away inside it, and password, payment, email and handle fields never use it. Suggestions come from the system spell checker and words learned only on this device — not Apple's autocorrect, and no swipe typing or dictation in the keyboard itself. Nothing you type is logged or sent anywhere.")
+                Text("Our keyboard inside chats, posts, comments and In-Mail, in English and Română, with ă â î ș ț in the strip and on long press, and a space bar you can hold and drag to move the cursor. The Apple keyboard is always one tap away inside it, and password, payment, email and handle fields never use it. Suggestions come from the system spell checker and words learned only on this device — not Apple's autocorrect, and no swipe typing or dictation in the keyboard itself. Nothing you type is logged or sent anywhere.")
                     .font(.caption).foregroundStyle(.secondary)
                 if modulaKeyboard {
                     SettingsDivider()
