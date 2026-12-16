@@ -18,7 +18,7 @@ struct PersonalisationSettingsHost: View {
         SettingsScrollCanvas {
             SettingsHeroBanner(
                 title: "Personalisation",
-                subtitle: "How Modula ranks and presents content for you — separate from theme, type, and Edge Picker.",
+                subtitle: "How modula ranks and presents content for you — separate from theme, type, and Edge Picker.",
                 symbol: "slider.horizontal.3", showsTitle: false)
             SettingsSceneGraphic(style: .constellation)
             SettingsGroup(title: "Recommendations", subtitle: "Controls the suggested people and featured modules on Discover → Trending. Search and the People and Modules tabs aren’t affected.") {
@@ -84,11 +84,11 @@ struct LanguageSettingsHost: View {
             SettingsScrollCanvas {
                 SettingsHeroBanner(
                     title: "Language & Region",
-                    subtitle: "Display language for Modula on this device.",
+                    subtitle: "Display language for modula on this device.",
                     symbol: "globe", showsTitle: false)
                 // The in-app override was never applied anywhere. iOS already
                 // offers a per-app language picker, so link to it instead.
-                SettingsGroup(title: "App language", subtitle: "iOS keeps a separate language for each app. Tapping opens Modula in iOS Settings, where you pick it; Modula restarts in that language.") {
+                SettingsGroup(title: "App language", subtitle: "iOS keeps a separate language for each app. Tapping opens modula in iOS Settings, where you pick it; modula restarts in that language.") {
                     VStack(spacing: 0) {
                         SettingsNavigationRow(
                             title: "App Language",
@@ -115,7 +115,7 @@ struct LanguageSettingsHost: View {
                         }
                     }
                 }
-                SettingsAPIFootnote(text: "Modula uses the language you choose for it in iOS Settings.")
+                SettingsAPIFootnote(text: "modula uses the language you choose for it in iOS Settings.")
             }
             .navigationTitle("Language & Region")
             .navigationBarTitleDisplayMode(.inline)
@@ -233,7 +233,7 @@ struct FeedSettingsHost: View {
                     Toggle("Expand reply threads in posts", isOn: $showReplies).settingsAnchor("settings.feed.showReplies")
                   }
                 }
-                SettingsAPIFootnote(text: "Home opens on your default feed next time Modula starts. Media only and Hide module posts apply to every Home feed until you change that feed’s own filter on Home. Reply threads open automatically for the first few comments on a post.")
+                SettingsAPIFootnote(text: "Home opens on your default feed next time modula starts. Media only and Hide module posts apply to every Home feed until you change that feed’s own filter on Home. Reply threads open automatically for the first few comments on a post.")
             }
             .navigationTitle("Feed")
             .navigationBarTitleDisplayMode(.inline)
@@ -278,7 +278,7 @@ struct BatterySettingsHost: View {
             SettingsScrollCanvas {
                 SettingsHeroBanner(
                     title: "Battery & Data",
-                    subtitle: "Keep Modula light when power or cellular is constrained.",
+                    subtitle: "Keep modula light when power or cellular is constrained.",
                     symbol: "battery.100.bolt", showsTitle: false)
                 BatteryDataGraphic(dataSaver: dataSaver, pauseAutoplay: pauseAutoplay)
                 SettingsGroup(title: "Power and data") {
@@ -291,7 +291,7 @@ struct BatterySettingsHost: View {
                         .settingsAnchor("battery.motion")
                   }
                 }
-                SettingsAPIFootnote(text: "Data saver stops feed videos downloading on their own, stops autoplay on cellular, skips chat link previews and uploads smaller photos. Extra motion reduction calms animations and Metal effects across Modula, like Reduce Motion. Low Power Mode and Low Data Mode are set in iOS Settings.")
+                SettingsAPIFootnote(text: "Data saver stops feed videos downloading on their own, stops autoplay on cellular, skips chat link previews and uploads smaller photos. Extra motion reduction calms animations and Metal effects across modula, like Reduce Motion. Low Power Mode and Low Data Mode are set in iOS Settings.")
             }
             .navigationTitle("Battery & Data")
             .navigationBarTitleDisplayMode(.inline)
@@ -345,7 +345,7 @@ struct SafetySettingsHost: View {
                         }
                     }
                 }
-                SettingsAPIFootnote(text: "Modula doesn’t label sensitive media yet, so there’s no warning to switch on. You can report a post or identity from its menu.")
+                SettingsAPIFootnote(text: "modula doesn’t label sensitive media yet, so there’s no warning to switch on. You can report a post or identity from its menu.")
             }
             .navigationTitle("Sensitive content")
             .navigationBarTitleDisplayMode(.inline)
@@ -369,7 +369,7 @@ struct IntegrationsSettingsHost: View {
     var body: some View {
         SettingsDesignedUnavailableCanvas(
             title: "Integrations",
-            subtitle: "Modules and services that extend Modula.",
+            subtitle: "Modules and services that extend modula.",
             symbol: "puzzlepiece.extension",
             tiles: [
                 ("Webhooks", "Outbound events", "antenna.radiowaves.left.and.right"),
@@ -431,7 +431,7 @@ struct MonetisationSettingsHost: View {
         case .plans:
             SettingsDesignedUnavailableCanvas(
                 title: "Plans",
-                subtitle: "Choose a Modula plan when billing is live.",
+                subtitle: "Choose a modula plan when billing is live.",
                 symbol: "rectangle.stack",
                 tiles: [
                     ("Free", "Core social", "gift"),
@@ -443,7 +443,7 @@ struct MonetisationSettingsHost: View {
                     ("Compare", "Feature matrix", "tablecells"),
                     ("Restore", "App Store purchases", "arrow.clockwise")
                 ],
-                apiNote: "Modula plans can’t be purchased in the app yet.",
+                apiNote: "modula plans can’t be purchased in the app yet.",
                 alternatives: [
                     ("Contact support", "Ask about plans for your team", "envelope", .help(.contact))
                 ]
@@ -539,15 +539,15 @@ struct ChatsSettingsHost: View {
             .navigationBarTitleDisplayMode(.inline)
         case .previews:
             SettingsScrollCanvas {
-                SettingsGroup(title: "Previews", subtitle: "Image links in messages show as images. Other links show a preview card. Post and comment previews are fetched through Modula’s link preview service. Data saver turns link previews off.") {
+                SettingsGroup(title: "Previews", subtitle: "Image links in messages show as images. Other links show a preview card. Post and comment previews are fetched through modula’s link preview service. Data saver turns link previews off.") {
                     SettingsToggleCard {
                         Toggle("Preview media inline", isOn: $previewMedia).settingsAnchor("settings.chats.previewMedia")
                         Toggle("Link previews", isOn: $linkPreviews).settingsAnchor("settings.chats.linkPreviews")
                     }
                 }
-                SettingsGroup(title: "Links", subtitle: "Web links from posts, chats, bios, comments and notifications open in Modula’s browser, with the post or chat kept at hand. Modula links open right in the app, and links that belong to an installed app, like YouTube or Maps, still open in that app. Block trackers stops a short list of well-known ad and tracking services from loading. Check chat links first shows where every chat link goes before opening it (unusual links always get this check). Turn off Open links in Modula to use Safari; the browsing data controls below stay available either way.") {
+                SettingsGroup(title: "Links", subtitle: "Web links from posts, chats, bios, comments and notifications open in modula’s browser, with the post or chat kept at hand. modula links open right in the app, and links that belong to an installed app, like YouTube or Maps, still open in that app. Block trackers stops a short list of well-known ad and tracking services from loading. Check chat links first shows where every chat link goes before opening it (unusual links always get this check). Turn off Open links in modula to use Safari; the browsing data controls below stay available either way.") {
                     SettingsToggleCard {
-                    Toggle("Open links in Modula", isOn: $openLinksInApp).settingsAnchor("settings.links.openInApp")
+                    Toggle("Open links in modula", isOn: $openLinksInApp).settingsAnchor("settings.links.openInApp")
                         .accessibilityIdentifier("settings.links.openInApp")
                         // Browser extensions: hidden unless the server advertises them.
                         .task { await ModulaBrowserExtensions.shared.probeIfNeeded(client: app.client) }
@@ -563,7 +563,7 @@ struct ChatsSettingsHost: View {
                 // reachable. This group used to sit inside the Open links
                 // in Modula branch, so choosing Safari hid the only way
                 // to erase what the in-app browser had already saved.
-                SettingsGroup(title: "Browsing data", subtitle: "Keep browsing data is off by default. While it is on, Modula saves cookies, browser cache and website storage, your history, reading positions, per-site text size, sites set to always use Reader and browser extension site permissions on this iPhone. Turning it off erases that saved browsing data, the persistent website store included, and stops saving it: cookies, website storage and extension site permissions then stay in memory only, until Modula closes or you clear them. Reader appearance and installed browser extensions are separate choices and stay. Clear browsing data erases all of it, Reader settings and installed browser extensions included. It does not clear Safari, other apps, or data held by websites.") {
+                SettingsGroup(title: "Browsing data", subtitle: "Keep browsing data is off by default. While it is on, modula saves cookies, browser cache and website storage, your history, reading positions, per-site text size, sites set to always use Reader and browser extension site permissions on this iPhone. Turning it off erases that saved browsing data, the persistent website store included, and stops saving it: cookies, website storage and extension site permissions then stay in memory only, until modula closes or you clear them. Reader appearance and installed browser extensions are separate choices and stay. Clear browsing data erases all of it, Reader settings and installed browser extensions included. It does not clear Safari, other apps, or data held by websites.") {
                     SettingsToggleCard {
                         Toggle("Keep browsing data", isOn: Binding(
                             get: { keepBrowsingData },
@@ -701,7 +701,7 @@ struct AudioSettingsHost: View {
                         .settingsAnchor("audio.haptics")
                 }
             }
-            SettingsGroup(title: "Voice notes", subtitle: "While audio plays, holding your iPhone to your ear switches to the earpiece (only if Modula already has microphone access, which iOS requires for the earpiece).") {
+            SettingsGroup(title: "Voice notes", subtitle: "While audio plays, holding your iPhone to your ear switches to the earpiece (only if modula already has microphone access, which iOS requires for the earpiece).") {
                 SettingsToggleCard {
                     Toggle("Raise to listen", isOn: $raiseToListen).settingsAnchor("settings.audio.raiseToListen")
                     VStack(alignment: .leading) {
@@ -726,7 +726,7 @@ struct AudioSettingsHost: View {
                         .accessibilityIdentifier("settings.audio.interfaceSounds")
                 }
             }
-            SettingsAPIFootnote(text: "Applies to audio posts and video in Modula. Volume is managed by iOS.")
+            SettingsAPIFootnote(text: "Applies to audio posts and video in modula. Volume is managed by iOS.")
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
