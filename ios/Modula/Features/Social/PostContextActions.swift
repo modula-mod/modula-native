@@ -787,7 +787,7 @@ private struct PostMenuOverlay: View {
             Image(systemName: symbol)
                 .font(.title3)
                 .foregroundStyle(Color.red)
-                .symbolEffect(.bounce, value: stage)
+                .symbolEffect(.bounce, value: calm ? .main : stage)
             Text(title).font(.headline).foregroundStyle(.primary)
             Text(message).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
@@ -813,7 +813,7 @@ private struct PostMenuOverlay: View {
                     Image(systemName: symbol)
                         .font(.system(size: 19))
                         .frame(width: 26)
-                        .symbolEffect(.bounce, value: lit)
+                        .symbolEffect(.bounce, value: calm ? false : lit)
                 }
                 Text(title)
                     .font(emphasized ? .body.weight(.semibold) : .body)
@@ -852,8 +852,8 @@ private struct PostMenuOverlay: View {
             VStack(spacing: 5) {
                 Image(systemName: symbol)
                     .font(.system(size: 18, weight: .medium))
-                    .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.bounce, value: lit)
+                    .contentTransition(calm ? .identity : .symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: calm ? false : lit)
                 Text(title)
                     .font(.caption2.weight(.medium))
                     .lineLimit(1)

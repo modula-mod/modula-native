@@ -149,7 +149,7 @@ struct ReelTikTokRail: View {
                 Image(systemName: symbol)
                     .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(active ? tint : .white)
-                    .symbolEffect(.bounce, value: active)
+                    .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? false : active)
                     .frame(width: 48, height: 48)
                     .modulaGlass(in: Circle(), tint: .black.opacity(0.22), specular: true)
                     .environment(\.colorScheme, .dark)
