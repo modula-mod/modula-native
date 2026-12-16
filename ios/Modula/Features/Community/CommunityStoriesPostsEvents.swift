@@ -546,7 +546,7 @@ struct CommunityEventDetailView: View {
                 Divider()
                 ModulaInfoRow(symbol: event.location.type == "online" ? "video" : "mappin.and.ellipse", tint: accent,
                                  title: event.location.name ?? locationLabel(event.location.type),
-                                 subtitle: event.location.type == "online" ? "Live on Modula" : "Event location")
+                                 subtitle: event.location.type == "online" ? "Live on modula" : "Event location")
                 Divider()
                 ModulaInfoRow(symbol: "person.2", tint: accent,
                                  title: event.attendanceSummary,
