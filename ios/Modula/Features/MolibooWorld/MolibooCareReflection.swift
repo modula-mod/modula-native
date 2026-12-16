@@ -116,7 +116,7 @@ enum MolibooBondingMath {
         calendar.timeZone = TimeZone(identifier: "UTC") ?? TimeZone(secondsFromGMT: 0) ?? .current
         return calendar
     }()
-    nonisolated(unsafe) private static let careDayFormatter: DateFormatter = {
+    private static let careDayFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.calendar = utcCalendar
         formatter.timeZone = utcCalendar.timeZone
