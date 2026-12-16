@@ -110,17 +110,684 @@ struct StoryAvatar: View {
     }
 }
 
+// MARK: - Stories liquid morph (Andrei, 2026-12-16 21:03)
+//
+// "When we swipe down from them... it opens like cards? Like to
+// expand. In a way but to morph like liquid." The compact circles
+// stay the default, because vertical space matters; a deliberate
+// vertical drag that starts on the row itself grows the same items
+// into tall cards, and the same drag upwards melts them back. One
+// progress value drives every measure -- body size and corner, the
+// ring becoming the card edge, the avatar travelling to the top
+// leading corner, the name travelling inside -- so there is no
+// swap at any point, only the one cell changing shape under the
+// finger. The pattern (tall card, avatar ring, name at the foot,
+// a create card) is the familiar one; the drawing, colours and
+// motion are modula's own.
+//
+// Data truth, checked in the code before building this: the rail
+// (`GET /v1/stories/rail`, `StoryPayloadDecoder.railEntry`) carries
+// summaries only -- group, author, ring state and item count, with
+// `items` empty until a group is hydrated by opening it (or kept
+// from a publish, `StoryStore.merge`). So a card usually has no
+// authorised preview media to show, and this must not invent one:
+// a hydrated image or poster is shown sharp, a hydrated text story
+// shows its real words, and everything else gets an honest avatar
+// or initials fallback (the avatar blurred as a backdrop, never
+// dressed up as the story). The server gap, for when server work
+// resumes: a preview (poster URL and kind, or the text) for the
+// representative item on the rail summary itself. The dashed
+// circles in Andrei's screenshot are not stories at all -- they are
+// identities from the feed shown while the row is short -- so their
+// cards stay dashed, say "No story yet", and keep their exact tap.
+//
+// Gesture honesty: nothing here is phone-proven. The mechanism is
+// deliberately the conservative one the post swipe ended up with
+// after the axis lock was disproven on Andrei's phone: a
+// zero-duration UIKit long-press that recognises alongside
+// everything and cancels no touches, one decision per finger, and
+// only a clearly vertical drag in the one direction that can mean
+// the morph is ever claimed. Horizontal, diagonal and
+// wrong-direction fingers are rejected for their whole life, so the
+// rail scrolls sideways, the feed scrolls and the shell edges keep
+// their fingers exactly as before. Only once the morph has won are
+// the enclosing scroll views held still (`PostSwipeScrollLock`,
+// found from a real anchor inside the row), which is also what
+// keeps a claimed pull from reaching the pull-to-refresh arm
+// distance; the few points the feed drifted while the finger was
+// undecided are kept, not jumped back. Refresh is still there from
+// anywhere else on Home, and a pull that starts on the stories row
+// now means the cards, which is the feature Andrei asked for.
+
+/// Pure maths for the morph, so the decisions are testable without
+/// a finger and the view only draws what these numbers say.
+enum StoriesLiquidMorph {
+    /// Vertical travel before the morph may claim a finger. Larger
+    /// than the post swipe's 12, because this row sits inside two
+    /// scroll views and a scroll must never turn into a morph.
+    static let activationDistance: CGFloat = 18
+    /// Sideways travel that hands the finger to scrolling at once,
+    /// even before the vertical activation is reached.
+    static let sidewaysRejectionDistance: CGFloat = 12
+    /// Vertical must lead sideways by this much: every diagonal is
+    /// scrolling's.
+    static let verticalDominance: CGFloat = 2
+    /// Finger travel, past activation, that carries the whole morph.
+    static let travelDistance: CGFloat = 132
+    /// A flick this fast, in points per second, settles the morph
+    /// in the direction it was thrown.
+    static let flickVelocity: CGFloat = 650
+    /// How far an expanding drag must get to stay expanded, and the
+    /// mirror for collapsing. Hysteresis, so a drag left in the
+    /// middle returns to where it started rather than guessing.
+    static let commitProgress: CGFloat = 0.42
+
+    enum Decision: Equatable {
+        case undecided
+        case claimed
+        case rejected
+    }
+
+    /// One decision per finger. Collapsed, only a downward drag can
+    /// mean the cards, so dragging up from the row scrolls the feed
+    /// as it always has; expanded, only an upward drag can mean the
+    /// circles, so pulling down from the cards is the feed's (and
+    /// refresh's) again.
+    static func decision(translation: CGSize, wasExpanded: Bool, current: Decision) -> Decision {
+        guard current == .undecided else { return current }
+        let vertical = abs(translation.height)
+        let sideways = abs(translation.width)
+        guard vertical >= activationDistance || sideways >= sidewaysRejectionDistance else {
+            return .undecided
+        }
+        let towardsMorph = wasExpanded ? translation.height < 0 : translation.height > 0
+        guard vertical >= activationDistance,
+              vertical >= sideways * verticalDominance,
+              towardsMorph else { return .rejected }
+        return .claimed
+    }
+
+    /// Progress under the finger: 0 is circles, 1 is cards. The
+    /// activation distance is not charged twice -- the morph starts
+    /// where the finger was claimed and follows from there -- and
+    /// reversing past the start simply rests at the end it came from.
+    static func progress(translationY: CGFloat, wasExpanded: Bool) -> CGFloat {
+        let towardsMorph = wasExpanded ? -translationY : translationY
+        let travelled = min(max(towardsMorph - activationDistance, 0), travelDistance)
+        let fraction = travelled / travelDistance
+        return wasExpanded ? 1 - fraction : fraction
+    }
+
+    /// Where a released drag settles. A clear flick wins in its own
+    /// direction; otherwise the drag must have committed, or it
+    /// returns. A cancelled finger never changes anything.
+    static func settlesExpanded(progress: CGFloat, velocityY: CGFloat,
+                                wasExpanded: Bool, cancelled: Bool = false) -> Bool {
+        if cancelled { return wasExpanded }
+        if velocityY >= flickVelocity { return true }
+        if velocityY <= -flickVelocity { return false }
+        return wasExpanded ? progress > 1 - commitProgress : progress >= commitProgress
+    }
+
+    /// A fade that lives inside the morph: 0 until `start`, 1 from
+    /// `end`, smooth between, so layers arrive as the shape earns
+    /// them instead of popping at either end.
+    static func fade(_ progress: CGFloat, from start: CGFloat, to end: CGFloat) -> CGFloat {
+        guard end > start else { return progress >= end ? 1 : 0 }
+        let t = min(max((progress - start) / (end - start), 0), 1)
+        return t * t * (3 - 2 * t)
+    }
+
+    static func lerp(_ from: CGFloat, _ to: CGFloat, _ progress: CGFloat) -> CGFloat {
+        from + (to - from) * min(max(progress, 0), 1)
+    }
+
+    /// The one cell's measures at a progress. `labelHeight` is the
+    /// scaled name line, so accessibility text sizes get a taller
+    /// row at both ends instead of a clipped name.
+    struct Geometry: Equatable {
+        var cellWidth: CGFloat
+        var cellHeight: CGFloat
+        var bodyWidth: CGFloat
+        var bodyHeight: CGFloat
+        var bodyCenter: CGPoint
+        var cornerRadius: CGFloat
+        var avatarSize: CGFloat
+        var avatarCenter: CGPoint
+        var nameCenterY: CGFloat
+        var subtitleCenterY: CGFloat
+        var plusSize: CGFloat
+        var plusCenter: CGPoint
+    }
+
+    static let circleDiameter: CGFloat = 66
+    static let cardWidth: CGFloat = 108
+    static let cardHeight: CGFloat = 176
+
+    static func geometry(progress: CGFloat, labelHeight: CGFloat) -> Geometry {
+        let p = min(max(progress, 0), 1)
+        let label = max(labelHeight, 12)
+        let collapsedWidth: CGFloat = 68
+        let collapsedHeight = circleDiameter + 5 + label
+        // Only text larger than the standard line makes the card
+        // taller, so the ordinary card is the same on every phone.
+        let expandedHeight = cardHeight + max(0, label - 16)
+        let cellWidth = lerp(collapsedWidth, cardWidth, p)
+        let cellHeight = lerp(collapsedHeight, expandedHeight, p)
+        let bodyWidth = lerp(circleDiameter, cardWidth, p)
+        let bodyHeight = lerp(circleDiameter, expandedHeight, p)
+        return Geometry(
+            cellWidth: cellWidth,
+            cellHeight: cellHeight,
+            bodyWidth: bodyWidth,
+            bodyHeight: bodyHeight,
+            // The body is centred in the cell at both ends and grows
+            // downwards from the circle, never jumping to a new slot.
+            bodyCenter: CGPoint(x: cellWidth / 2, y: bodyHeight / 2),
+            // Half the circle at rest, a card corner at the end, and
+            // never more than half the width on the way.
+            cornerRadius: min(lerp(circleDiameter / 2, 20, p), bodyWidth / 2),
+            avatarSize: lerp(56, 32, p),
+            avatarCenter: CGPoint(x: lerp(collapsedWidth / 2, 29, p),
+                                  y: lerp(circleDiameter / 2, 29, p)),
+            nameCenterY: lerp(circleDiameter + 5 + label / 2, expandedHeight - 14 - label / 2 - 14, p),
+            subtitleCenterY: lerp(collapsedHeight, expandedHeight - 13, p),
+            plusSize: lerp(20, 34, p),
+            plusCenter: CGPoint(x: lerp(57, cardWidth - 24, p),
+                                y: lerp(57, expandedHeight - 62, p))
+        )
+    }
+
+    /// The only media a card may show as a preview: a hydrated
+    /// item's poster, or its own image. A video file is never handed
+    /// to the image pipeline, a text story has no photo, and a rail
+    /// summary (no items) has no preview at all.
+    static func previewURL(for group: StoryGroup) -> URL? {
+        guard let item = group.representative, item.kind != .text else { return nil }
+        if let poster = item.media?.posterURL { return poster }
+        return item.kind == .image ? item.media?.url : nil
+    }
+
+    /// The real words of a hydrated text story, when there are any.
+    static func previewText(for group: StoryGroup) -> String? {
+        guard let item = group.representative, item.kind == .text,
+              let text = item.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else { return nil }
+        return text
+    }
+}
+
+/// Zero-size, non-interactive, and really inside the row, so scroll
+/// discovery starts from a true descendant of the rail and the feed
+/// around it (the `PostSwipeAnchor` pattern, for the same reason:
+/// a gesture representable's view is promised no such thing). Its
+/// dismantle is the deterministic teardown for a drag that never
+/// gets a terminal finger.
+private struct StoriesMorphAnchor: UIViewRepresentable {
+    var box: PostSwipeAnchorBox
+
+    func makeCoordinator() -> Coordinator { Coordinator(box: box) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        box.view = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) { box.view = view }
+
+    static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
+        coordinator.box.scrollLock.unlock()
+        if coordinator.box.view === view { coordinator.box.view = nil }
+    }
+
+    @MainActor
+    final class Coordinator {
+        let box: PostSwipeAnchorBox
+        init(box: PostSwipeAnchorBox) { self.box = box }
+    }
+}
+
+/// The morph's finger. Not a pan and not a SwiftUI drag, for the
+/// reasons `PostSwipePan` records: a pan in a scroll view's subtree
+/// must either fight the scroll pan or wait for it to fail, and a
+/// SwiftUI drag starves the scroll it is meant to observe. This
+/// recognises alongside everything, cancels no touches, decides
+/// once from translation, and holds the enclosing scroll views
+/// still only for a finger it has actually claimed -- restoring
+/// them on end, cancel, failure and teardown alike.
+struct StoriesLiquidMorphGesture: UIGestureRecognizerRepresentable {
+    var isEnabled: Bool = true
+    /// The settled state the next finger starts from, read when the
+    /// finger begins and never changed under it.
+    var expanded: Bool
+    var anchorBox: PostSwipeAnchorBox
+    var onChange: (CGFloat) -> Void
+    var onEnd: (_ translationY: CGFloat, _ velocityY: CGFloat, _ cancelled: Bool) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        Coordinator(scrollLock: anchorBox.scrollLock)
+    }
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let recognizer = UILongPressGestureRecognizer()
+        recognizer.minimumPressDuration = 0
+        recognizer.allowableMovement = .greatestFiniteMagnitude
+        recognizer.cancelsTouchesInView = false
+        recognizer.delegate = context.coordinator
+        recognizer.isEnabled = isEnabled
+        return recognizer
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        if !isEnabled { context.coordinator.unlockScroll() }
+        recognizer.isEnabled = isEnabled
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        let coordinator = context.coordinator
+        let anchor = anchorBox.view
+        let location = recognizer.location(in: anchor?.window ?? recognizer.view?.window)
+        switch recognizer.state {
+        case .began:
+            coordinator.begin(at: location, anchor: anchor, recognizerView: recognizer.view,
+                              wasExpanded: expanded)
+        case .changed:
+            if let translationY = coordinator.track(location, anchor: anchor) {
+                onChange(translationY)
+            }
+        case .ended:
+            if let result = coordinator.finish(at: location) {
+                onEnd(result.translationY, result.velocityY, false)
+            }
+        case .cancelled, .failed:
+            // A cancelled morph never commits, and the scroll views
+            // it was holding are always handed back.
+            if let result = coordinator.finish(at: location) {
+                onEnd(result.translationY, 0, true)
+            }
+        default:
+            break
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        private var start: CGPoint?
+        private var decision: StoriesLiquidMorph.Decision = .undecided
+        private var wasExpanded = false
+        private var lastLocation: CGPoint?
+        private var lastTime: TimeInterval = 0
+        private var velocityY: CGFloat = 0
+        private let scrollLock: PostSwipeScrollLock
+        private var capturedScrollViews: [UIScrollView] = []
+        private var retriedDiscovery = false
+
+        init(scrollLock: PostSwipeScrollLock) { self.scrollLock = scrollLock }
+
+        deinit { scrollLock.unlockFromTeardown() }
+
+        func begin(at location: CGPoint, anchor: UIView?, recognizerView: UIView?, wasExpanded: Bool) {
+            unlockScroll()
+            capturedScrollViews = []
+            retriedDiscovery = false
+            start = location
+            decision = .undecided
+            self.wasExpanded = wasExpanded
+            velocityY = 0
+            lastLocation = location
+            lastTime = Date().timeIntervalSinceReferenceDate
+            let window = anchor?.window ?? recognizerView?.window
+            let hit = window?.hitTest(location, with: nil)
+            capturedScrollViews = PostSwipeScrollDiscovery.scrollViews(anchor: anchor, hit: hit)
+            // Both shell edges belong to the shell (sidebar and back
+            // on the leading edge, identity on the trailing one),
+            // never to the stories row.
+            let width = window?.bounds.width ?? 0
+            if width <= 0 || PostGestureArbitration.startIsExcluded(x: location.x, windowWidth: width) {
+                decision = .rejected
+            }
+        }
+
+        /// The finger's vertical translation while the morph owns it,
+        /// nil while undecided or scrolling's.
+        func track(_ location: CGPoint, anchor: UIView?) -> CGFloat? {
+            guard let start else { return nil }
+            let now = Date().timeIntervalSinceReferenceDate
+            if let lastLocation, now - lastTime > 0.001 {
+                velocityY = (location.y - lastLocation.y) / (now - lastTime)
+            }
+            lastLocation = location
+            lastTime = now
+            let translation = CGSize(width: location.x - start.x, height: location.y - start.y)
+            decision = StoriesLiquidMorph.decision(translation: translation,
+                                                   wasExpanded: wasExpanded, current: decision)
+            guard decision == .claimed else { return nil }
+            if !scrollLock.isLocked {
+                if capturedScrollViews.isEmpty, !retriedDiscovery {
+                    // Nothing at the touch's start -- the anchor may
+                    // only have reached the hierarchy since. One more
+                    // look, from the same start point, never a
+                    // discovery per frame.
+                    retriedDiscovery = true
+                    capturedScrollViews = PostSwipeScrollDiscovery.scrollViews(
+                        anchor: anchor, hit: anchor?.window?.hitTest(start, with: nil))
+                }
+                scrollLock.lock(capturedScrollViews)
+            } else {
+                scrollLock.reassert()
+            }
+            return translation.height
+        }
+
+        func finish(at location: CGPoint) -> (translationY: CGFloat, velocityY: CGFloat)? {
+            defer {
+                unlockScroll()
+                capturedScrollViews = []
+                retriedDiscovery = false
+                start = nil
+                decision = .undecided
+                velocityY = 0
+            }
+            guard decision == .claimed, let start else { return nil }
+            return (location.y - start.y, velocityY)
+        }
+
+        func unlockScroll() { scrollLock.unlock() }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    }
+}
+
+/// What a morphing cell is, which is also what it may claim: a story
+/// only when the rail says one is live, the create tile only for
+/// your own empty story, and a dashed identity that has no story.
+enum StoriesMorphKind {
+    case create
+    case story
+    case noStory
+}
+
+/// One item of the row, drawn at any progress between its circle and
+/// its card. Every layer is present throughout and only its measure
+/// and opacity change, so the images are fetched once through the
+/// shared pipeline -- never again because the shape moved.
+struct StoriesLiquidCell: View {
+    let kind: StoriesMorphKind
+    let title: String
+    let subtitle: String
+    let initials: String
+    let avatarURL: URL?
+    /// Nil only for an identity with no story, who is not a group.
+    let group: StoryGroup?
+    let accent: Color
+    let progress: CGFloat
+    let labelHeight: CGFloat
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
+    @ScaledMetric(relativeTo: .caption2) private var nameSize: CGFloat = 11
+
+    private var geometry: StoriesLiquidMorph.Geometry {
+        StoriesLiquidMorph.geometry(progress: progress, labelHeight: labelHeight)
+    }
+    private var opaque: Bool {
+        reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
+    }
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: geometry.cornerRadius, style: .continuous)
+    }
+    private var previewURL: URL? { group.flatMap(StoriesLiquidMorph.previewURL) }
+    private var previewText: String? { group.flatMap(StoriesLiquidMorph.previewText) }
+
+    var body: some View {
+        let g = geometry
+        ZStack(alignment: .topLeading) {
+            cardBody(g)
+                .frame(width: g.bodyWidth, height: g.bodyHeight)
+                .position(g.bodyCenter)
+            avatar(g)
+                .position(g.avatarCenter)
+            if kind == .create {
+                plusBadge(size: g.plusSize)
+                    .position(g.plusCenter)
+            }
+            name(g)
+            subtitleText(g)
+        }
+        .frame(width: g.cellWidth, height: g.cellHeight)
+        .contentShape(Rectangle())
+        .accessibilityHidden(true)
+    }
+
+    // MARK: The morphing body
+
+    private func cardBody(_ g: StoriesLiquidMorph.Geometry) -> some View {
+        let reveal = StoriesLiquidMorph.fade(progress, from: 0.04, to: 0.55)
+        return ZStack {
+            // The card's own ground, under everything: opaque at
+            // every setting, so Reduce Transparency never has to
+            // rescue a name from the feed behind it.
+            shape.fill(ground)
+                .opacity(Double(reveal))
+            backdrop
+                .frame(width: g.bodyWidth, height: g.bodyHeight)
+                .opacity(Double(reveal))
+            if let previewText {
+                Text(previewText)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(5)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 34)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .opacity(Double(StoriesLiquidMorph.fade(progress, from: 0.35, to: 0.8)))
+            }
+            foot
+                .opacity(Double(reveal))
+        }
+        .frame(width: g.bodyWidth, height: g.bodyHeight)
+        .clipShape(shape)
+        .overlay { edge }
+        .shadow(color: .black.opacity(0.16 * Double(reveal)),
+                radius: 10 * reveal, y: 5 * reveal)
+    }
+
+    /// Teal for an identity, the story gradient's deep end for a
+    /// live story, and nothing invented for either.
+    private var ground: LinearGradient {
+        let colours: [Color] = switch kind {
+        case .story: [accent.mix(with: .black, by: 0.25), Color(hex: "#FF2D87").mix(with: .black, by: 0.45)]
+        case .create: [Color(hex: "#369CAA").mix(with: .black, by: 0.15), Color(hex: "#1E6B76")]
+        case .noStory: [Color(hex: "#2C5A62"), Color(hex: "#1C3A40")]
+        }
+        return LinearGradient(colors: colours, startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    /// A real preview sharp, an avatar only ever blurred behind the
+    /// card, or the monogram the circles already use. Bounded pixels
+    /// through the shared cache, under the same keys the cover card
+    /// and the avatar already use.
+    @ViewBuilder
+    private var backdrop: some View {
+        if let previewURL, let group {
+            ModulaRemoteImage(url: previewURL,
+                              cacheKey: "story-cover:\(group.representative?.id ?? group.id)",
+                              maximumPixelSize: 432) { phase in
+                switch phase {
+                case .success(let image): Image(uiImage: image).resizable().scaledToFill()
+                default: Color.clear
+                }
+            }
+        } else if previewText == nil, let avatarURL {
+            ModulaRemoteImage(url: avatarURL,
+                              cacheKey: "avatar:\(avatarURL.path)",
+                              maximumPixelSize: 360) { phase in
+                switch phase {
+                case .success(let image):
+                    Image(uiImage: image).resizable().scaledToFill()
+                        // Blurred and dimmed on purpose: this is who
+                        // they are, not what they posted.
+                        .blur(radius: 14)
+                        .overlay(Color.black.opacity(0.22))
+                default: Color.clear
+                }
+            }
+        } else if previewText == nil {
+            Text(initials)
+                .font(.system(size: 34, weight: .semibold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.85))
+                .padding(.bottom, 30)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// The foot the name stands on: a material wash where materials
+    /// are welcome, a plain dark scrim where they are not.
+    private var foot: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            ZStack {
+                if opaque {
+                    Color.black.opacity(0.55)
+                } else {
+                    Rectangle().fill(.ultraThinMaterial)
+                        .overlay(Color.black.opacity(0.28))
+                }
+            }
+            .frame(height: 72)
+            .mask(LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom))
+        }
+    }
+
+    /// The ring, becoming the card's edge. Unseen keeps its
+    /// gradient, seen recedes, and no story stays dashed at every
+    /// progress, so a card can never promise a story a circle did not.
+    @ViewBuilder
+    private var edge: some View {
+        let p = min(max(progress, 0), 1)
+        if kind == .noStory || kind == .create {
+            shape.strokeBorder(
+                Color.primary.opacity(0.2).mix(with: .white.opacity(0.55), by: Double(p)),
+                style: StrokeStyle(lineWidth: StoriesLiquidMorph.lerp(1.5, 1.2, p), dash: [3, 3]))
+        } else if group?.isCloseFriends == true {
+            shape.strokeBorder(Color(hex: "#30D158"), lineWidth: StoriesLiquidMorph.lerp(2.6, 2, p))
+        } else if group?.ring == .seen {
+            shape.strokeBorder(Color.primary.opacity(0.22).mix(with: .white.opacity(0.25), by: Double(p)),
+                               lineWidth: 1.2)
+        } else {
+            shape.strokeBorder(StoryRing.gradient(accent), lineWidth: StoriesLiquidMorph.lerp(2.6, 2, p))
+        }
+    }
+
+    // MARK: Avatar, plus and words
+
+    private func avatar(_ g: StoriesLiquidMorph.Geometry) -> some View {
+        ZStack {
+            // The small ring the avatar wears on the card arrives as
+            // the outer ring leaves it, so there is always exactly
+            // one ring around the face.
+            Circle()
+                .strokeBorder(.white.opacity(0.9), lineWidth: 2)
+                .frame(width: g.avatarSize + 6, height: g.avatarSize + 6)
+                .opacity(Double(StoriesLiquidMorph.fade(progress, from: 0.3, to: 0.75)))
+            if avatarURL == nil, group?.isOwn == true {
+                // No photo of your own: your Moliboo's face, as the
+                // circle already draws it.
+                MolibooEmptyArt(mood: .happy, size: g.avatarSize * 0.4, animated: false)
+                    .frame(width: g.avatarSize, height: g.avatarSize)
+                    .clipShape(Circle())
+                    .background(Circle().fill(Color(hex: "#369CAA").opacity(0.10)))
+            } else {
+                ModulaAvatar(initials: initials, url: avatarURL, size: g.avatarSize)
+            }
+            if let group, group.ring == .unseen,
+               let latest = group.items.map(\.createdAt).max(),
+               Date().timeIntervalSince(latest) < 3600 {
+                Circle()
+                    .fill(Color(hex: "#34C759"))
+                    .frame(width: 11, height: 11)
+                    .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2))
+                    .offset(x: g.avatarSize / 2 - 4, y: -g.avatarSize / 2 + 4)
+            }
+        }
+        .frame(width: g.avatarSize + 6, height: g.avatarSize + 6)
+    }
+
+    private func plusBadge(size: CGFloat) -> some View {
+        Image(systemName: "plus")
+            .font(.system(size: size * 0.48, weight: .heavy))
+            .foregroundStyle(Color.modulaOnPrimary)
+            .frame(width: size, height: size)
+            .background(Color.modulaPrimaryFill, in: Circle())
+            .overlay(Circle().stroke(
+                ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas
+                    .mix(with: .white, by: Double(min(max(progress, 0), 1))),
+                lineWidth: 2.5))
+    }
+
+    private func name(_ g: StoriesLiquidMorph.Geometry) -> some View {
+        let p = min(max(progress, 0), 1)
+        let resting = kind == .noStory ? Color.secondary : Color.primary
+        return Text(title)
+            .font(.system(size: nameSize * StoriesLiquidMorph.lerp(1, 1.27, p), weight: .semibold))
+            .foregroundStyle(resting.mix(with: .white, by: Double(StoriesLiquidMorph.fade(p, from: 0.15, to: 0.6))))
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(width: StoriesLiquidMorph.lerp(68, StoriesLiquidMorph.cardWidth - 16, p))
+            .position(x: g.cellWidth / 2, y: g.nameCenterY)
+    }
+
+    private func subtitleText(_ g: StoriesLiquidMorph.Geometry) -> some View {
+        Text(subtitle)
+            .font(.caption2)
+            .foregroundStyle(.white.opacity(0.82))
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(width: StoriesLiquidMorph.cardWidth - 16)
+            .position(x: g.cellWidth / 2, y: g.subtitleCenterY)
+            .opacity(Double(StoriesLiquidMorph.fade(progress, from: 0.55, to: 0.9)))
+    }
+}
+
+
 struct StoryTray: View {
     let groups: [StoryGroup]
     var compact = false
     var onSelect: (StoryGroup) -> Void
     var onCreate: (() -> Void)? = nil
+    /// Home alone passes this: the settled cards-or-circles state,
+    /// owned above the row so the Stories heading can carry the
+    /// non-gesture control. Nil -- Community, and every compact
+    /// row -- is the tray exactly as it was, with no recognizer
+    /// installed at all.
+    var cardsExpanded: Binding<Bool>? = nil
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .caption2) private var morphLabelHeight: CGFloat = 16
+    /// 0 is circles, 1 is cards. The finger writes it directly; a
+    /// settle or the heading's control springs it.
+    @State private var morphProgress: CGFloat = 0
+    @State private var morphDragging = false
+    @State private var morphAnchorBox = PostSwipeAnchorBox()
+    /// A claimed morph is not a tap. The recognizer cancels no
+    /// touches, so the button under the finger could still fire on
+    /// release; taps are held from the claim until just after it.
+    @State private var tapsSuppressedUntil: Date = .distantPast
 
     /// Home uses a larger, image-led disc so "Your story" never truncates to "Your st…".
     /// ~58pt discs so ~6 fit across a phone (Fitts: still well above 44pt; Hick: more choices at a glance).
     private var avatarSize: CGFloat { compact ? 54 : 58 }
     private var labelWidth: CGFloat { compact ? 60 : 64 }
+    private var morphs: Bool { cardsExpanded != nil && !compact }
+    private var expanded: Bool { cardsExpanded?.wrappedValue ?? false }
+    private var morphGeometry: StoriesLiquidMorph.Geometry {
+        StoriesLiquidMorph.geometry(progress: morphProgress, labelHeight: morphLabelHeight)
+    }
 
     private var ownHandle: String? { app.auth.account?.primaryHandle.lowercased() }
 
@@ -153,112 +820,101 @@ struct StoryTray: View {
         return result
     }
 
+    @ViewBuilder
     var body: some View {
+        if morphs {
+            tray
+                .gesture(StoriesLiquidMorphGesture(
+                    // Reduce Motion gets no liquid travel at all: the
+                    // heading's control changes the row at once.
+                    isEnabled: !reduceMotion,
+                    expanded: expanded,
+                    anchorBox: morphAnchorBox,
+                    onChange: { translationY in
+                        morphDragging = true
+                        tapsSuppressedUntil = .distantFuture
+                        morphProgress = StoriesLiquidMorph.progress(
+                            translationY: translationY, wasExpanded: expanded)
+                    },
+                    onEnd: { translationY, velocityY, cancelled in
+                        let wasExpanded = expanded
+                        let progress = StoriesLiquidMorph.progress(
+                            translationY: translationY, wasExpanded: wasExpanded)
+                        let settled = StoriesLiquidMorph.settlesExpanded(
+                            progress: progress, velocityY: velocityY,
+                            wasExpanded: wasExpanded, cancelled: cancelled)
+                        morphDragging = false
+                        tapsSuppressedUntil = Date().addingTimeInterval(0.4)
+                        cardsExpanded?.wrappedValue = settled
+                        settleMorph(expanded: settled)
+                        if settled != wasExpanded { HapticEngine.shared.play(.selection) }
+                    }))
+                .onAppear { morphProgress = expanded ? 1 : 0 }
+                .onChange(of: expanded) { _, now in
+                    // The heading's control, or a settle that has
+                    // already sprung to the same place. Never under
+                    // a finger: the finger owns the progress.
+                    guard !morphDragging else { return }
+                    settleMorph(expanded: now)
+                }
+                .onChange(of: reduceMotion) { _, now in
+                    if now { morphProgress = expanded ? 1 : 0 }
+                }
+        } else {
+            tray
+        }
+    }
+
+    private func settleMorph(expanded: Bool) {
+        let target: CGFloat = expanded ? 1 : 0
+        guard !reduceMotion else {
+            morphProgress = target
+            return
+        }
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+            morphProgress = target
+        }
+    }
+
+    /// Every tap in a morphing row goes through here, so a drag that
+    /// ends over a story can never also open it. A plain row's taps
+    /// are never suppressed: nothing there claims a finger.
+    private func perform(_ action: () -> Void) {
+        guard !morphs || Date() >= tapsSuppressedUntil else { return }
+        action()
+    }
+
+    private var tray: some View {
         // Speed: the de-duplicated row is built once per render. It used to be rebuilt three
         // times (ForEach, composer check, suggestions), and the suggestions walked every Home feed.
         let displayGroups = self.displayGroups
         let suggestions: [SocialAuthor] = compact ? [] : self.suggestedAuthors(excluding: displayGroups)
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: .top, spacing: compact ? 8 : 10) {
+        return ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(alignment: .top,
+                       spacing: morphs ? StoriesLiquidMorph.lerp(10, 12, morphProgress) : (compact ? 8 : 10)) {
                 if showsComposer(displayGroups) {
-                    Button(action: onCreate ?? {}) {
-                        trayCell(
-                            avatar: StoryAvatar(
-                                group: StoryGroup(
-                                    id: "own-create",
-                                    author: ConversationParticipant(
-                                        id: "me",
-                                        handle: "",
-                                        displayName: "You",
-                                        avatarURL: app.profile.ownProfile?.avatarURL
-                                    ),
-                                    items: [],
-                                    isOwn: true,
-                                    reportedRing: .own
-                                ),
-                                size: avatarSize,
-                                accent: app.appearance.liveAccent
-                            ),
-                            title: "Your story"
-                        )
-                    }
-                    .buttonStyle(.modulaPress)
-                    .modulaCarouselReveal()
-                    .accessibilityLabel("Your story")
-                    .accessibilityHint("Creates a new story")
-                    .accessibilityValue("empty")
-                    .accessibilityIdentifier("home.story.own")
+                    composerCell
                 }
                 ForEach(displayGroups) { group in
-                    Button {
-                        onSelect(group)
-                        HapticEngine.shared.play(.selection)
-                    } label: {
-                        trayCell(
-                            avatar: StoryAvatar(group: group, size: avatarSize, accent: app.appearance.liveAccent)
-                                .modulaHeroSource("story", key: group.id),
-                            title: trayTitle(group)
-                        )
-                    }
-                    .buttonStyle(ModulaPressStyle(scale: 0.93, haptic: nil))
-                    .modulaCarouselReveal()
-                    .overlay(alignment: .bottomTrailing) {
-                        if group.isOwn, let onCreate {
-                            Button {
-                                onCreate()
-                                HapticEngine.shared.play(.navigation)
-                            } label: {
-                                Image(systemName: "plus")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundStyle(Color.modulaOnPrimary)
-                                    .frame(width: 20, height: 20)
-                                    .background(Color.modulaPrimaryFill, in: Circle())
-                                    .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2.5))
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .offset(x: 12, y: -14)
-                            .accessibilityLabel("Add to your story")
-                            .accessibilityIdentifier("home.story.add")
-                        }
-                    }
-                    .accessibilityValue(group.isOwn ? (group.isComposerPlaceholder ? "empty" : "active") : "")
-                    .accessibilityIdentifier(group.isOwn ? "home.story.own" : "home.story.\(group.id)")
+                    groupCell(group)
                 }
                 // Nobody you follow has a story up: show people from your feed as dashed
                 // "suggested" rings (tap to their identity) so the row isn't just "Your story".
                 if !compact {
                     ForEach(suggestions) { author in
-                        Button {
-                            app.navigation.push(.profile(author.routeID, .overview))
-                            HapticEngine.shared.play(.navigation)
-                        } label: {
-                            trayCell(
-                                avatar: ModulaAvatar(initials: author.initials, url: author.avatarURL, size: avatarSize - 2, name: author.displayName)
-                                    .padding(4)
-                                    // Dashed and badgeless: this person has
-                                    // no story up. A solid ring with a plus
-                                    // promised one, and the tap opened an
-                                    // identity instead.
-                                    .overlay(
-                                        Circle().strokeBorder(
-                                            Color.primary.opacity(0.2),
-                                            style: StrokeStyle(lineWidth: 1.5, dash: [3, 3])
-                                        )
-                                    ),
-                                title: author.displayName.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? author.displayName,
-                                secondary: true
-                            )
-                        }
-                        .buttonStyle(ModulaPressStyle(scale: 0.93, haptic: nil))
-                        .accessibilityLabel("Suggested: \(author.displayName)")
-                        .accessibilityIdentifier("home.story.suggested.\(author.id)")
+                        suggestionCell(author)
                     }
                 }
             }
             .padding(.vertical, 4)
             .padding(.trailing, compact ? 0 : 24)
+            .background {
+                if morphs {
+                    StoriesMorphAnchor(box: morphAnchorBox)
+                        .frame(width: 0, height: 0)
+                        .accessibilityHidden(true)
+                }
+            }
         }
         .modulaHorizontalRail()
         // Soft trailing fade: the row reads as scrollable instead of a ring cut in half.
@@ -274,9 +930,180 @@ struct StoryTray: View {
             }
         }
         // No ceiling: 104 pt clipped the names at accessibility text
-        // sizes, which is exactly when the name matters most.
-        .frame(minHeight: compact ? 88 : 94)
+        // sizes, which is exactly when the name matters most. A
+        // morphing row instead takes its height from the one cell
+        // geometry, label included, so the feed below moves with
+        // the finger and nothing is clipped at either end.
+        .frame(height: morphs ? morphGeometry.cellHeight + 8 : nil)
+        .frame(minHeight: morphs ? nil : (compact ? 88 : 94))
         .accessibilityIdentifier("home.story.tray")
+    }
+
+    private var composerGroup: StoryGroup {
+        StoryGroup(
+            id: "own-create",
+            author: ConversationParticipant(
+                id: "me",
+                handle: "",
+                displayName: "You",
+                avatarURL: app.profile.ownProfile?.avatarURL
+            ),
+            items: [],
+            isOwn: true,
+            reportedRing: .own
+        )
+    }
+
+    private var composerCell: some View {
+        Button {
+            perform { onCreate?() }
+        } label: {
+            if morphs {
+                StoriesLiquidCell(kind: .create, title: "Your story", subtitle: "Create story",
+                                  initials: composerGroup.author.initials,
+                                  avatarURL: composerGroup.author.avatarURL, group: composerGroup,
+                                  accent: app.appearance.liveAccent, progress: morphProgress,
+                                  labelHeight: morphLabelHeight)
+            } else {
+                trayCell(
+                    avatar: StoryAvatar(group: composerGroup, size: avatarSize, accent: app.appearance.liveAccent),
+                    title: "Your story"
+                )
+            }
+        }
+        .buttonStyle(.modulaPress)
+        .modulaCarouselReveal()
+        .accessibilityLabel("Your story")
+        .accessibilityHint("Creates a new story")
+        .accessibilityValue("empty")
+        .accessibilityIdentifier("home.story.own")
+    }
+
+    private func groupCell(_ group: StoryGroup) -> some View {
+        Button {
+            perform {
+                onSelect(group)
+                HapticEngine.shared.play(.selection)
+            }
+        } label: {
+            if morphs {
+                StoriesLiquidCell(kind: group.isComposerPlaceholder ? .create : .story,
+                                  title: trayTitle(group), subtitle: morphSubtitle(group),
+                                  initials: group.author.initials, avatarURL: group.author.avatarURL,
+                                  group: group, accent: app.appearance.liveAccent,
+                                  progress: morphProgress, labelHeight: morphLabelHeight)
+                    .modulaHeroSource("story", key: group.id)
+            } else {
+                trayCell(
+                    avatar: StoryAvatar(group: group, size: avatarSize, accent: app.appearance.liveAccent)
+                        .modulaHeroSource("story", key: group.id),
+                    title: trayTitle(group)
+                )
+            }
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.93, haptic: nil))
+        .modulaCarouselReveal()
+        .overlay {
+            if group.isOwn, !morphs || !group.isComposerPlaceholder, let onCreate {
+                addButton(onCreate)
+            }
+        }
+        .accessibilityLabel(morphAccessibilityLabel(group))
+        .accessibilityValue(group.isOwn ? (group.isComposerPlaceholder ? "empty" : "active") : "")
+        .accessibilityIdentifier(group.isOwn ? "home.story.own" : "home.story.\(group.id)")
+    }
+
+    /// Your own live story keeps its separate add control, travelling
+    /// with the cell it belongs to and never under 44 points.
+    @ViewBuilder
+    private func addButton(_ onCreate: @escaping () -> Void) -> some View {
+        let button = Button {
+            perform {
+                onCreate()
+                HapticEngine.shared.play(.navigation)
+            }
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: morphs ? morphGeometry.plusSize * 0.48 : 12, weight: .bold))
+                .foregroundStyle(Color.modulaOnPrimary)
+                .frame(width: morphs ? morphGeometry.plusSize : 20,
+                       height: morphs ? morphGeometry.plusSize : 20)
+                .background(Color.modulaPrimaryFill, in: Circle())
+                .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2.5))
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Add to your story")
+        .accessibilityIdentifier("home.story.add")
+        if morphs {
+            button.position(morphGeometry.plusCenter)
+        } else {
+            button
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .offset(x: 12, y: -14)
+        }
+    }
+
+    private func suggestionCell(_ author: SocialAuthor) -> some View {
+        Button {
+            perform {
+                app.navigation.push(.profile(author.routeID, .overview))
+                HapticEngine.shared.play(.navigation)
+            }
+        } label: {
+            if morphs {
+                StoriesLiquidCell(kind: .noStory,
+                                  title: author.displayName.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? author.displayName,
+                                  subtitle: "No story yet", initials: author.initials,
+                                  avatarURL: author.avatarURL, group: nil,
+                                  accent: app.appearance.liveAccent, progress: morphProgress,
+                                  labelHeight: morphLabelHeight)
+            } else {
+                trayCell(
+                    avatar: ModulaAvatar(initials: author.initials, url: author.avatarURL, size: avatarSize - 2, name: author.displayName)
+                        .padding(4)
+                        // Dashed and badgeless: this person has
+                        // no story up. A solid ring with a plus
+                        // promised one, and the tap opened an
+                        // identity instead.
+                        .overlay(
+                            Circle().strokeBorder(
+                                Color.primary.opacity(0.2),
+                                style: StrokeStyle(lineWidth: 1.5, dash: [3, 3])
+                            )
+                        ),
+                    title: author.displayName.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? author.displayName,
+                    secondary: true
+                )
+            }
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.93, haptic: nil))
+        .accessibilityLabel("Suggested: \(author.displayName)")
+        .accessibilityHint("No story yet. Opens their identity.")
+        .accessibilityIdentifier("home.story.suggested.\(author.id)")
+    }
+
+    /// Only what the rail actually reported: its own count when
+    /// there is more than one, otherwise whether you have seen it.
+    private func morphSubtitle(_ group: StoryGroup) -> String {
+        if group.isComposerPlaceholder { return "Create story" }
+        if let count = group.itemCount, count > 1 { return "\(count) stories" }
+        if group.items.count > 1 { return "\(group.items.count) stories" }
+        if group.isOwn { return "Your story" }
+        return group.ring == .unseen ? "Unseen" : "Seen"
+    }
+
+    /// The circle's own words (`StoryAvatar`), kept when the cell
+    /// draws itself: the morph changes the shape, never the truth.
+    private func morphAccessibilityLabel(_ group: StoryGroup) -> String {
+        let availability: String
+        switch group.ring {
+        case .unseen: availability = "Unseen story"
+        case .seen: availability = "Seen story"
+        case .own: availability = group.isComposerPlaceholder ? "Add to your story" : "Your story"
+        }
+        return "\(group.author.displayName), \(availability)" + (group.isCloseFriends ? ", Close Friends" : "")
     }
 
     private func trayCell<Avatar: View>(avatar: Avatar, title: String, secondary: Bool = false) -> some View {
