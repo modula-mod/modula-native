@@ -1048,7 +1048,7 @@ struct ConversationListView: View {
                 }
             } else if let title = pullStage.releaseTitle {
                 Label(title, systemImage: pullStage.symbol)
-                    .contentTransition(.symbolEffect(.replace))
+                    .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
             }
         }
         .font(.caption.weight(.semibold))
@@ -1099,7 +1099,7 @@ struct ConversationListView: View {
                             if selecting {
                                 Image(systemName: selectedIDs.contains(conversation.id) ? "checkmark.circle.fill" : "circle")
                                     .font(.title3)
-                                    .contentTransition(.symbolEffect(.replace))
+                                    .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
                                     .foregroundStyle(selectedIDs.contains(conversation.id) ? Color.primary : Color.secondary)
                                     .accessibilityHidden(true)
                             }

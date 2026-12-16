@@ -245,6 +245,7 @@ struct MascotAssistantDraftSheet: View {
                 .padding(10)
                 .scrollContentBackground(.hidden)
                 .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false, specular: true)
+                .accessibilityLabel("Draft reply text")
 
             Text("Nothing posts until you tap Send. Auto-send stays off unless you turn it on in Settings.")
                 .font(.caption2)

@@ -1168,7 +1168,7 @@ struct ModulaInAppBrowserView: View {
             Image(systemName: "exclamationmark.shield.fill")
                 .font(.system(size: 52))
                 .foregroundStyle(.red)
-                .symbolEffect(.pulse, isActive: !reduceMotion)
+                .symbolEffect(.pulse, isActive: !ModulaEffectGate.reduceMotion(reduceMotion))
             Text("This site has been flagged").font(.title3.bold())
             Text("Modula marked \(verdict.domain) as unsafe (\(verdict.reasons.first ?? "unsafe")). It may try to steal your information.")
                 .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)

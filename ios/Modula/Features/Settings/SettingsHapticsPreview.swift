@@ -64,7 +64,7 @@ struct SettingsHapticsPreview: View {
                 Image(systemName: sample.symbol)
                     .font(.body.weight(.semibold))
                     .frame(width: 24)
-                    .symbolEffect(.bounce, value: reduceMotion ? 0 : (active ? ripple : 0))
+                    .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? 0 : (active ? ripple : 0))
                 VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                     Text(sample.title).font(.subheadline.weight(.semibold))
                     Text(sample.detail).font(.caption).foregroundStyle(.secondary)

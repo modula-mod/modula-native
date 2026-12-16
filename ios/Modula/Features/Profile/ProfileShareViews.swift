@@ -450,7 +450,7 @@ struct ModulaCodeView: View {
                             HapticEngine.shared.play(.selection)
                         } label: {
                             Image(systemName: brightnessBoost ? "sun.max.fill" : "sun.max")
-                                .contentTransition(.symbolEffect(.replace))
+                                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                         }
                         .accessibilityLabel(brightnessBoost ? "Turn off brightness boost" : "Boost brightness for scanning")
                         .accessibilityIdentifier("modulaCode.brightness")
@@ -687,7 +687,7 @@ struct ModulaCodeView: View {
                     }
                     Button { copyLink(subject) } label: {
                         actionLabel(copied ? "Copied" : "Copy Link", symbol: copied ? "checkmark" : "link", prominent: false)
-                            .contentTransition(.symbolEffect(.replace))
+                            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                     }
                     .buttonStyle(.plain)
                     .modulaGlass(in: Capsule(), interactive: true, specular: true)

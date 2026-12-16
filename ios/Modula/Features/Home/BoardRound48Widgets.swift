@@ -191,7 +191,7 @@ struct BoardChecklistFace: View {
                 Image(systemName: ticked ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(ticked ? accent : Color.secondary)
-                    .contentTransition(.symbolEffect(.replace))
+                    .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
                 Text(title)
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(ticked ? Color.secondary : Color.primary)

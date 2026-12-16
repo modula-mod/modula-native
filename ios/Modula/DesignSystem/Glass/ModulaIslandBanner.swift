@@ -827,7 +827,7 @@ struct ModulaToastHost: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(toast.tone.tint)
                 .symbolRenderingMode(.hierarchical)
-                .contentTransition(.symbolEffect(.replace))
+                .contentTransition(calm ? .identity : .symbolEffect(.replace))
                 .accessibilityHidden(true)
             Text(toast.message)
                 .font(.subheadline.weight(.semibold))

@@ -280,7 +280,7 @@ struct PushNotificationSettingsView: View {
                     Image(systemName: statusSymbol)
                         .font(.title3)
                         .foregroundStyle(.primary)
-                        .symbolEffect(.bounce, value: reduceMotion ? 0 : statusSymbol.hashValue)
+                        .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? 0 : statusSymbol.hashValue)
                         .frame(width: 32)
                     VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
                         Text(statusTitle).modulaType(.headline, shrinks: true)
