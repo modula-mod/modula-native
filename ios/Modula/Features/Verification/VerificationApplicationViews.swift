@@ -21,6 +21,8 @@ struct VerificationSettingsView: View {
     @State private var appealStatement = ""
     @State private var appealingApplication: VerificationApplication?
     @State private var didSubmit = false
+    @State private var statementFindPresented = false
+    @State private var appealFindPresented = false
 
     var body: some View {
         SettingsScrollCanvas {
@@ -199,9 +201,25 @@ struct VerificationSettingsView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("What should the reviewer know?")
-                        .font(.subheadline.weight(.semibold))
+                    HStack(spacing: 8) {
+                        Text("What should the reviewer know?")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer(minLength: 0)
+                        // X find 725: a visible way into the system find and
+                        // replace for this one editor, not only Cmd-F.
+                        Button {
+                            statementFindPresented = true
+                        } label: {
+                            Label("Find", systemImage: "magnifyingglass")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(statement.isEmpty)
+                        .accessibilityIdentifier("settings.verification.statement.find")
+                    }
                     TextEditor(text: $statement)
+                        .findNavigator(isPresented: $statementFindPresented)
                         .frame(minHeight: 110)
                         .scrollContentBackground(.hidden)
                         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -367,9 +385,23 @@ struct VerificationSettingsView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Why should we look again?")
-                            .font(.subheadline.weight(.semibold))
+                        HStack(spacing: 8) {
+                            Text("Why should we look again?")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer(minLength: 0)
+                            Button {
+                                appealFindPresented = true
+                            } label: {
+                                Label("Find", systemImage: "magnifyingglass")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(minHeight: 44)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(appealStatement.isEmpty)
+                            .accessibilityIdentifier("settings.verification.appeal.statement.find")
+                        }
                         TextEditor(text: $appealStatement)
+                            .findNavigator(isPresented: $appealFindPresented)
                             .frame(minHeight: 140)
                         .scrollContentBackground(.hidden)
                         .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))

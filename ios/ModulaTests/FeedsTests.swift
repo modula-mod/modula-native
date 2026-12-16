@@ -804,3 +804,36 @@ final class FeedSymbolValidationTests: XCTestCase {
         XCTAssertEqual(feed(icon: "  ").symbol, "tag")
     }
 }
+
+/// X find 756: the shared flow layout's pure packing.
+final class ModulaFlowLayoutPackingTests: XCTestCase {
+    func testEmptyInputHasNoHeight() {
+        let packed = ModulaFlowLayout.packing(sizes: [], width: 200, spacing: 6)
+        XCTAssertTrue(packed.origins.isEmpty)
+        XCTAssertEqual(packed.height, 0)
+    }
+
+    func testShortChipsShareARowAndWrapWithSpacing() {
+        let sizes = [CGSize(width: 60, height: 20), CGSize(width: 60, height: 24),
+                     CGSize(width: 60, height: 20)]
+        let packed = ModulaFlowLayout.packing(sizes: sizes, width: 140, spacing: 6)
+        XCTAssertEqual(packed.origins, [CGPoint(x: 0, y: 0), CGPoint(x: 66, y: 0),
+                                        CGPoint(x: 0, y: 30)])
+        XCTAssertEqual(packed.height, 50)
+    }
+
+    func testOverWideChipIsClampedToTheRowInsteadOfOverflowing() {
+        let packed = ModulaFlowLayout.packing(
+            sizes: [CGSize(width: 900, height: 20), CGSize(width: 40, height: 20)],
+            width: 200, spacing: 6)
+        XCTAssertEqual(packed.origins, [CGPoint(x: 0, y: 0), CGPoint(x: 0, y: 26)])
+        XCTAssertEqual(packed.height, 46)
+    }
+
+    func testExactFitDoesNotWrapEarly() {
+        let packed = ModulaFlowLayout.packing(
+            sizes: [CGSize(width: 97, height: 10), CGSize(width: 97, height: 10)],
+            width: 200, spacing: 6)
+        XCTAssertEqual(packed.origins, [CGPoint(x: 0, y: 0), CGPoint(x: 103, y: 0)])
+    }
+}
