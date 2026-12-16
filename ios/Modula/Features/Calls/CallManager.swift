@@ -106,9 +106,13 @@ final class CallManager {
         historyLoadedAt = [:]
         recents = []
         recentsLoading = false
+        recentsLoaded = false
+        recentsError = nil
         favourites = []
         hiddenRecents = []
         myCallID = nil
+        myCallIDLoaded = false
+        myCallIDError = nil
         lastError = nil
         endedLocally = []
         myActorID = nil
@@ -356,9 +360,17 @@ final class CallManager {
     /// Account-wide history (`GET /v1/me/calls`), minus rows deleted on this device.
     private(set) var recents: [CallRecord] = []
     private(set) var recentsLoading = false
+    /// A failed or unfinished load is not "no recent calls": an empty
+    /// list is only claimed after the server answered with none.
+    private(set) var recentsLoaded = false
+    private(set) var recentsError: String?
     /// Device-local favourites: conversation ids of 1:1 chats.
     private(set) var favourites: [String] = UserDefaults.standard.stringArray(forKey: "calls.favourites.v1") ?? []
     private(set) var myCallID: String?
+    /// Nil above only means "not claimed" once this is true and no
+    /// error is showing; before that the ID is simply unknown.
+    private(set) var myCallIDLoaded = false
+    private(set) var myCallIDError: String?
     @ObservationIgnored private var hiddenRecents: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "calls.recents.hidden.v1") ?? [])
 
     func loadRecents() async {
@@ -366,9 +378,23 @@ final class CallManager {
         recentsLoading = true
         let generation = accountGeneration
         defer { if generation == accountGeneration { recentsLoading = false } }
-        guard let page = try? await repository.history(conversationID: nil),
-              generation == accountGeneration else { return }
-        recents = page.items.filter { !hiddenRecents.contains($0.id) }
+        do {
+            let page = try await repository.history(conversationID: nil)
+            guard generation == accountGeneration else { return }
+            recents = page.items.filter { !hiddenRecents.contains($0.id) }
+            recentsLoaded = true
+            recentsError = nil
+        } catch {
+            guard generation == accountGeneration, !Self.isCancellation(error) else { return }
+            // Rows already on screen stay; they are just not current.
+            recentsError = recents.isEmpty
+                ? "Your recent calls could not be loaded. Check your connection and try again."
+                : "Your recent calls could not be refreshed, so this list may not be up to date."
+        }
+    }
+
+    private static func isCancellation(_ error: Error) -> Bool {
+        Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled
     }
 
     /// Swipe-to-delete in Recents: hides the row on this device (no server delete endpoint).
@@ -402,9 +428,20 @@ final class CallManager {
     func loadMyCallID() async {
         guard capabilities.callIDs, let repository else { return }
         let generation = accountGeneration
-        let loaded = try? await repository.myCallID()
-        guard generation == accountGeneration else { return }
-        myCallID = loaded
+        do {
+            let loaded = try await repository.myCallID()
+            guard generation == accountGeneration else { return }
+            myCallID = loaded
+            myCallIDLoaded = true
+            myCallIDError = nil
+        } catch {
+            guard generation == accountGeneration, !Self.isCancellation(error) else { return }
+            // A failure used to write nil here, wiping a claimed ID
+            // off the screen and reading as "Not claimed".
+            myCallIDError = myCallIDLoaded
+                ? "Your call ID could not be refreshed, so this may not be up to date."
+                : "Your call ID could not be loaded. Check your connection and try again."
+        }
     }
 
     /// Returns an error message, or nil on success.
@@ -415,6 +452,8 @@ final class CallManager {
         }
         do {
             myCallID = try await repository.claimCallID(id) ?? id
+            myCallIDLoaded = true
+            myCallIDError = nil
             return nil
         } catch APIError.rejected(_, "CONFLICT") {
             return "That ID is taken. Try another."
@@ -423,9 +462,29 @@ final class CallManager {
         }
     }
 
-    func lookupCallID(_ id: String) async -> CallIDLookup? {
-        guard capabilities.callIDs, let repository else { return nil }
-        return try? await repository.lookupCallID(id)
+    /// Only the server saying so means nobody has an ID: offline, a
+    /// refusal or a malformed answer are a failed check, not an
+    /// unclaimed number.
+    enum CallIDLookupOutcome {
+        case found(CallIDLookup)
+        case notFound
+        case failed
+        case cancelled
+    }
+
+    func lookupCallID(_ id: String) async -> CallIDLookupOutcome {
+        guard capabilities.callIDs, let repository else { return .failed }
+        do {
+            // A 200 with no owner does not fit the contract (missing,
+            // blocked or hidden IDs answer 404), so it is not proof
+            // that nobody has the ID.
+            guard let found = try await repository.lookupCallID(id) else { return .failed }
+            return .found(found)
+        } catch APIError.rejected(404, "NOT_FOUND") {
+            return .notFound
+        } catch {
+            return Self.isCancellation(error) ? .cancelled : .failed
+        }
     }
 
     func loadHistory(_ conversationID: String, force: Bool = false) async {

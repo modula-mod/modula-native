@@ -1531,9 +1531,30 @@ struct CallsRecentsList: View {
                 CallsFrequentStrip(records: app.calls.recents)
                     .padding(.horizontal, ModulaLayout.contentInset)
             }
-            if groups.isEmpty {
+            if let recentsError = app.calls.recentsError, !app.calls.recents.isEmpty {
+                HStack(spacing: 10) {
+                    Text(recentsError).font(.footnote).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("Try again") { Task { await app.calls.loadRecents() } }
+                        .font(.footnote.weight(.semibold)).frame(minHeight: 44)
+                        .accessibilityIdentifier("calls.recents.retry")
+                }
+                .padding(.horizontal, ModulaLayout.contentInset)
+            }
+            if groups.isEmpty, app.calls.recents.isEmpty, let recentsError = app.calls.recentsError {
                 ModulaEmptyState(
-                    title: app.calls.recentsLoading ? "Loading…" : (missedOnly ? "No missed calls" : (kindFilter == .video ? "No video calls" : (kindFilter == .audio ? "No voice calls" : "No recent calls"))),
+                    title: "Recents could not load",
+                    message: recentsError,
+                    symbol: "exclamationmark.arrow.triangle.2.circlepath",
+                    primaryTitle: "Try again",
+                    primaryAction: { Task { await app.calls.loadRecents() } },
+                    primaryIdentifier: "calls.recents.retry"
+                )
+                .frame(maxHeight: .infinity)
+            } else if groups.isEmpty {
+                ModulaEmptyState(
+                    title: (app.calls.recentsLoading || (app.calls.capabilities.enabled && !app.calls.recentsLoaded && app.calls.recents.isEmpty)) ? "Loading…" : (missedOnly ? "No missed calls" : (kindFilter == .video ? "No video calls" : (kindFilter == .audio ? "No voice calls" : "No recent calls"))),
                     message: app.calls.capabilities.enabled ? "Your voice and video calls show up here." : "Calls you make and receive will show up here once calling is on.",
                     symbol: "clock"
                 )
@@ -1591,7 +1612,7 @@ struct CallsRecentsList: View {
                 .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: kindFilterRaw)
             }
         }
-        .task { await app.calls.loadRecents() }
+        .task(id: app.calls.capabilities.enabled) { await app.calls.loadRecents() }
         .confirmationDialog("Clear all recents on this iPhone?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Clear All Recents", role: .destructive) {
                 withAnimation(reduceMotion ? nil : .snappy) {
@@ -3240,8 +3261,17 @@ struct CallsKeypad: View {
         let id = entry
         Task {
             defer { working = false }
-            guard let found = await app.calls.lookupCallID(id) else {
+            let found: CallIDLookup
+            switch await app.calls.lookupCallID(id) {
+            case .found(let lookup):
+                found = lookup
+            case .notFound:
                 note = "No one has the call ID \(CallsKeypadFormat.format(id))."
+                return
+            case .failed:
+                note = "That call ID could not be checked. Check your connection and try again."
+                return
+            case .cancelled:
                 return
             }
             if let conversationID = found.conversationID {
@@ -3260,13 +3290,20 @@ struct CallIDSettingsRow: View {
     @Environment(AppEnvironment.self) private var app
     @State private var showsSheet = false
 
+    private var subtitle: String {
+        guard app.calls.capabilities.callIDs else { return "Coming soon" }
+        if let myCallID = app.calls.myCallID { return myCallID }
+        if app.calls.myCallIDError != nil { return "Could not load" }
+        return app.calls.myCallIDLoaded ? "Not claimed" : "Loading…"
+    }
+
     var body: some View {
         Button { showsSheet = true } label: {
             HStack(spacing: 12) {
                 Image(systemName: "number").font(.body.weight(.semibold)).frame(width: 28)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Modula call ID").font(.headline)
-                    Text(app.calls.capabilities.callIDs ? (app.calls.myCallID ?? "Not claimed") : "Coming soon")
+                    Text(subtitle)
                         .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
@@ -3286,7 +3323,7 @@ struct CallIDSettingsRow: View {
             }
             .modulaSheetStyle()
         }
-        .task { await app.calls.loadMyCallID() }
+        .task(id: app.calls.capabilities.callIDs) { await app.calls.loadMyCallID() }
         .accessibilityIdentifier("settings.calls.callID")
     }
 }
@@ -3326,6 +3363,17 @@ struct CallIDClaimSheet: View {
                         error = nil
                     }
                     .accessibilityIdentifier("calls.callID.field")
+                if caps.callIDs, let loadError = app.calls.myCallIDError {
+                    Text(loadError).font(.footnote).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("calls.callID.load-error")
+                    Button("Try again") { Task { await app.calls.loadMyCallID() } }
+                        .font(.footnote.weight(.semibold)).frame(minHeight: 44)
+                        .accessibilityIdentifier("calls.callID.retry")
+                } else if caps.callIDs, !app.calls.myCallIDLoaded {
+                    HStack { ProgressView(); Text("Loading your call ID…").foregroundStyle(.secondary) }
+                        .font(.footnote)
+                }
                 if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
                 if !caps.callIDs {
                     Label("Claiming call IDs is coming soon.", systemImage: "clock").font(.footnote).foregroundStyle(.secondary)
@@ -3341,7 +3389,9 @@ struct CallIDClaimSheet: View {
                     Text(saving ? "Claiming…" : (app.calls.myCallID == nil ? "Claim ID" : "Change ID")).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.modulaPrimaryWide)
-                .disabled(!caps.callIDs || saving || !CallIDFormat.isValid(draft, caps: caps))
+                // Claiming stays off until the current ID is known, so
+                // a failed load can never quietly replace a claimed ID.
+                .disabled(!caps.callIDs || saving || !app.calls.myCallIDLoaded || app.calls.myCallIDError != nil || !CallIDFormat.isValid(draft, caps: caps))
                 .accessibilityIdentifier("calls.callID.claim")
                 Spacer()
             }
@@ -3350,6 +3400,7 @@ struct CallIDClaimSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { MessagesDoneButton { dismiss() } } }
         }
+        .task(id: app.calls.capabilities.callIDs) { await app.calls.loadMyCallID() }
     }
 }
 
