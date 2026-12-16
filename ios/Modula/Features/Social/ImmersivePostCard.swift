@@ -893,8 +893,8 @@ struct ImmersivePostCard: View {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: .semibold))
                 .foregroundStyle(reacted ? Color(red: 1, green: 0.27, blue: 0.4) : (onMedia ? Color.white : Color.secondary))
-                .contentTransition(.symbolEffect(.replace))
-                .symbolEffect(.bounce, value: reacted)
+                .contentTransition(calm ? .identity : .symbolEffect(.replace))
+                .symbolEffect(.bounce, value: calm ? false : reacted)
         }
     }
 
@@ -1653,8 +1653,8 @@ struct ImmersivePostCard: View {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
                     .font(.system(size: 17, weight: .semibold))
-                    .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.bounce, value: symbol.contains("bookmark") ? saveBounce : active ? 1 : 0)
+                    .contentTransition(calm ? .identity : .symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: calm ? 0 : (symbol.contains("bookmark") ? saveBounce : active ? 1 : 0))
                 if let text = ModulaCountFormat.compact(count) {
                     Text(text)
                         .font(.system(.footnote, design: font, weight: .semibold).monospacedDigit())

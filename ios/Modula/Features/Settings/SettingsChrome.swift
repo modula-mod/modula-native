@@ -157,6 +157,7 @@ struct SettingsDesignedUnavailableCanvas: View {
     var apiNote: String
     /// Real destinations that help today (shown instead of disabled preview rows).
     var alternatives: [(title: String, subtitle: String, symbol: String, route: SettingsRoute)] = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
@@ -167,10 +168,18 @@ struct SettingsDesignedUnavailableCanvas: View {
                 // Planned capabilities are not rendered as disabled controls.
                 ModulaCard {
                     HStack(alignment: .top, spacing: 14) {
-                        Image(systemName: "circle.dashed")
-                            .font(.title2)
-                            .foregroundStyle(.primary)
-                            .symbolEffect(.rotate, options: .nonRepeating)
+                        // Reduced motion shows the same dashed circle, still
+                        // (the CelebrationMoment symbol pattern).
+                        if ModulaEffectGate.reduceMotion(reduceMotion) {
+                            Image(systemName: "circle.dashed")
+                                .font(.title2)
+                                .foregroundStyle(.primary)
+                        } else {
+                            Image(systemName: "circle.dashed")
+                                .font(.title2)
+                                .foregroundStyle(.primary)
+                                .symbolEffect(.rotate, options: .nonRepeating)
+                        }
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Not available in this version")
                                 .font(.headline)
