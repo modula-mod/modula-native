@@ -167,7 +167,8 @@ struct ModulaAttachment: Identifiable, Codable, Hashable, Sendable {
         var values: [String] = []
         if let accessibilityDescription { values.append(accessibilityDescription) }
         values.append(kind == .pdf ? "PDF document" : kind.rawValue.capitalized)
-        values.append(displayName)
+        // A video's filename is not its name, spoken any more than shown.
+        if kind != .video { values.append(displayName) }
         if let pages = metadata.pageCount, pages > 0 { values.append(pages == 1 ? "1 page" : "\(pages) pages") }
         if let byteSize, byteSize > 0 { values.append(ByteCountFormatter.string(fromByteCount: byteSize, countStyle: .file)) }
         if let duration, duration > 0 { values.append(Self.durationLabel(duration)) }
@@ -189,8 +190,7 @@ struct ModulaAttachment: Identifiable, Codable, Hashable, Sendable {
     }
 
     private static func durationLabel(_ value: TimeInterval) -> String {
-        let seconds = max(0, Int(value.rounded()))
-        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+        ModulaVideoPlayerLogic.clock(value)
     }
 }
 

@@ -12,6 +12,9 @@ final class ModulaVideoPlaybackController {
     private(set) var progress: Double = 0
     /// Fraction of the item buffered ahead (0…1), published in ~2% steps.
     private(set) var buffered: Double = 0
+    /// Every loaded range as a clamped fraction, gaps kept, for the
+    /// full-screen timeline. `buffered` stays the furthest end for feed bars.
+    private(set) var bufferedRanges: [ClosedRange<Double>] = []
     private(set) var duration: TimeInterval = 0
     /// Settings → Media → Video → "Start muted", then last in-session mute choice.
     private(set) var isMuted: Bool
@@ -186,9 +189,16 @@ final class ModulaVideoPlaybackController {
                 let duration = self.duration
                 let progress = duration > 0 ? min(max(time.seconds / duration, 0), 1) : 0
                 if progress != self.progress { self.progress = progress }
-                if duration > 0, let range = next.currentItem?.loadedTimeRanges.last?.timeRangeValue {
-                    let end = min(max((range.start.seconds + range.duration.seconds) / duration, 0), 1)
-                    if abs(end - self.buffered) >= 0.02 || (end >= 0.999 && self.buffered < 0.999) { self.buffered = end }
+                if duration > 0, let loaded = next.currentItem?.loadedTimeRanges {
+                    let ranges = ModulaVideoPlayerLogic.normalizedRanges(
+                        loaded.map { (start: $0.timeRangeValue.start.seconds,
+                                      duration: $0.timeRangeValue.duration.seconds) },
+                        duration: duration)
+                    if ranges != self.bufferedRanges { self.bufferedRanges = ranges }
+                    if let end = ranges.map(\.upperBound).max(),
+                       abs(end - self.buffered) >= 0.02 || (end >= 0.999 && self.buffered < 0.999) {
+                        self.buffered = end
+                    }
                 }
                 self.refreshState(generation: generation)
             }
@@ -469,9 +479,24 @@ final class ModulaVideoPlaybackController {
     }
 
     func setRate(_ value: Float) {
-        rate = value
-        player?.defaultRate = value
-        if wantsPlayback, !isSuspended { player?.rate = value }
+        // Never an unvalidated rate: a stored or caller value outside a
+        // sane playback range falls back to normal speed.
+        let validated: Float = value.isFinite && value >= 0.25 && value <= 2 ? value : 1
+        rate = validated
+        player?.defaultRate = validated
+        if wantsPlayback, !isSuspended { player?.rate = validated }
+    }
+
+    /// From the last frame back to the start, playing, at the chosen rate.
+    func replay() {
+        guard let player, failure == nil else { return }
+        player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+            Task { @MainActor in
+                guard let self, finished else { return }
+                self.progress = 0
+                self.play()
+            }
+        }
     }
 
     func release() {
@@ -507,6 +532,7 @@ final class ModulaVideoPlaybackController {
         progress = 0
         duration = 0
         buffered = 0   // bug fix: the next video showed the previous one's buffer bar
+        bufferedRanges = []
         preferencesApplied = false
         hasCaptions = nil
         streamQuality = nil
@@ -1076,14 +1102,19 @@ final class ModulaPiP: NSObject {
             return
         }
         Self.activatePlaybackSession(mixing: player.isMuted)
-        if player.rate == 0 { player.play() }
+        // A paused video stays paused: starting PiP used to unpause it, and
+        // a PiP that never became possible failed in silence.
         if pip.isPictureInPicturePossible {
             pip.startPictureInPicture()
         } else {
             // Possible flips true a moment after the session/layer become ready.
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(350))
-                if pip.isPictureInPicturePossible { pip.startPictureInPicture() }
+                if pip.isPictureInPicturePossible {
+                    pip.startPictureInPicture()
+                } else {
+                    ModulaToastCenter.shared.show("Picture in Picture isn't available for this video yet.", symbol: "pip")
+                }
             }
         }
     }
@@ -1181,8 +1212,11 @@ final class ModulaVideoDock {
 
     private init() {}
 
-    func dock(from source: ModulaVideoPlaybackController, title: String, aspect: CGFloat, route: AppRoute? = nil) {
-        guard let url = source.currentURL else { return }
+    /// True only when the dock really took the video, so a viewer never
+    /// closes itself onto a mini player that does not exist.
+    @discardableResult
+    func dock(from source: ModulaVideoPlaybackController, title: String, aspect: CGFloat, route: AppRoute? = nil) -> Bool {
+        guard let url = source.currentURL else { return false }
         let seconds = source.currentSeconds
         source.pause()
         // A source-backed video (governed record media) docks through its
@@ -1198,6 +1232,7 @@ final class ModulaVideoDock {
         expanded = false
         HapticEngine.shared.play(.selection)
         ModulaSignpost.event("DockOpen")
+        return true
     }
 
     func close() {
@@ -1825,7 +1860,8 @@ enum ModulaPlaybackPositions {
     }
 
     static func clock(_ seconds: Double) -> String {
-        let total = max(0, Int(seconds.rounded()))
-        return String(format: "%d:%02d", total / 60, total % 60)
+        // One clock everywhere, hours included: 3661 seconds is 1:01:01,
+        // never 61:01.
+        ModulaVideoPlayerLogic.clock(seconds)
     }
 }
