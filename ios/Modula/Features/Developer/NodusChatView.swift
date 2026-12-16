@@ -522,7 +522,7 @@ struct NodusChatView: View {
                     Image(systemName: "flag.fill")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(.orange)
-                        .symbolEffect(.bounce, value: model.messages.count)
+                        .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? 0 : model.messages.count)
                         .accessibilityLabel("Important")
                 }
                 Text("Experimental")
@@ -1305,7 +1305,7 @@ struct NodusChatView: View {
         .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
         .contentShape(Capsule())
         .foregroundStyle(selected ? accent : Color.primary)
-        .symbolEffect(.bounce, value: selected)
+        .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? false : selected)
         .animation(motion(.morph), value: selected)
         .accessibilityLabel(symbol == "brain" ? "Think" : "Search")
         .accessibilityValue(selected ? "On" : "Off")

@@ -195,10 +195,10 @@ struct AppLockView: View {
                 .scaleEffect(appeared ? 1 : (effects ? 0.6 : 1))
                 Image(systemName: unlockedIcon ? "lock.open.fill" : "lock.fill")
                     .font(.caption.weight(.bold))
-                    .contentTransition(.symbolEffect(.replace))
+                    .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
                     .frame(width: 26, height: 26)
                     .modulaGlass(in: Circle(), interactive: false, tint: unlockedIcon ? .green : nil, prominent: unlockedIcon)
-                    .symbolEffect(.bounce, value: unlockedIcon)
+                    .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? false : unlockedIcon)
             }
             .padding(.top, compact ? 4 : 10)
             .accessibilityHidden(true)
