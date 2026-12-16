@@ -870,6 +870,7 @@ private struct ShareActionTileLabel: View {
     var accent: Color
     var highlighted: Bool
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @ModulaLivePalette private var palette
 
     var body: some View {
@@ -900,7 +901,7 @@ private struct ShareActionTileLabel: View {
         Image(systemName: symbol)
             .font(.system(size: 19, weight: .semibold))
             .foregroundStyle(highlighted ? Color.white : palette.primary)
-            .contentTransition(.symbolEffect(.replace))
+            .contentTransition(ModulaEffectGate.reduceMotion(systemReduceMotion) ? .identity : .symbolEffect(.replace))
             .frame(width: 54, height: 54)
             .modulaGlass(in: Circle(), interactive: true, tint: highlighted ? accent : nil, prominent: highlighted)
     }
