@@ -899,10 +899,56 @@ final class ModulaVideoPlayerLogicTests: XCTestCase {
         XCTAssertEqual(ModulaPlaybackPositions.clock(3661), "1:01:01")
     }
 
-    func testRemainingNeverNegativeZero() {
-        XCTAssertEqual(ModulaVideoPlayerLogic.remainingClock(elapsed: 1, duration: 3), "-0:02")
-        XCTAssertEqual(ModulaVideoPlayerLogic.remainingClock(elapsed: 3, duration: 3), "0:00")
-        XCTAssertEqual(ModulaVideoPlayerLogic.remainingClock(elapsed: 9, duration: 3), "0:00")
+    /// The 2026-12-16 phone screenshot: a finished three-second clip
+    /// reading "0:03" beside "0:00". The right-hand label is the total
+    /// now, elapsed floors, and the end snaps to that total.
+    func testElapsedBesideATotalNeverReadsAsBroken() {
+        XCTAssertEqual(ModulaVideoPlayerLogic.elapsedClock(elapsed: 0, duration: 3), "0:00")
+        XCTAssertEqual(ModulaVideoPlayerLogic.elapsedClock(elapsed: 3, duration: 3), "0:03")
+        XCTAssertEqual(ModulaVideoPlayerLogic.clock(3), "0:03")
+        XCTAssertEqual(ModulaVideoPlayerLogic.elapsedClock(elapsed: 2.9, duration: 10), "0:02",
+                       "elapsed never rounds up into a second that has not played")
+        XCTAssertEqual(ModulaVideoPlayerLogic.elapsedClock(elapsed: 3.6, duration: 3.6), "0:04",
+                       "a finished clip matches its own total")
+        XCTAssertEqual(ModulaVideoPlayerLogic.elapsedClock(elapsed: 9, duration: 3), "0:03")
+        XCTAssertEqual(ModulaVideoPlayerLogic.elapsedClock(elapsed: -2, duration: 3), "0:00")
+        XCTAssertEqual(ModulaVideoPlayerLogic.elapsedClock(elapsed: .nan, duration: 3), "0:00")
+        XCTAssertEqual(ModulaVideoPlayerLogic.elapsedClock(elapsed: 3661, duration: 7200), "1:01:01")
+    }
+
+    func testPrimaryActionAndEndedTolerance() {
+        // The engine ticks every 0.25 s, so a finished clip can publish
+        // progress a tick short of 1 and still be over.
+        XCTAssertTrue(ModulaVideoPlayerLogic.isEnded(progress: 0.92, duration: 3, wantsPlayback: false))
+        XCTAssertFalse(ModulaVideoPlayerLogic.isEnded(progress: 0.97, duration: 600, wantsPlayback: false),
+                       "eighteen seconds left is not the end")
+        XCTAssertFalse(ModulaVideoPlayerLogic.isEnded(progress: .nan, duration: 3, wantsPlayback: false))
+        XCTAssertFalse(ModulaVideoPlayerLogic.isEnded(progress: 1, duration: 0, wantsPlayback: false))
+        XCTAssertEqual(ModulaVideoPlayerLogic.primaryAction(progress: 1, duration: 3, wantsPlayback: false), .replay)
+        XCTAssertEqual(ModulaVideoPlayerLogic.primaryAction(progress: 0.5, duration: 3, wantsPlayback: false), .play)
+        XCTAssertEqual(ModulaVideoPlayerLogic.primaryAction(progress: 0.5, duration: 3, wantsPlayback: true), .pause)
+        XCTAssertEqual(ModulaVideoPlayerLogic.primaryAction(progress: 0, duration: 0, wantsPlayback: false), .play,
+                       "an unknown length still gets a clear play")
+    }
+
+    func testSlimTrackAndControlRowWrapping() {
+        XCTAssertEqual(ModulaVideoPlayerLogic.timelineTrackHeight(scrubbing: false), 4)
+        XCTAssertEqual(ModulaVideoPlayerLogic.timelineTrackHeight(scrubbing: true), 7)
+        // Six 44 pt controls: one row on a 390 pt phone, wrapped on a
+        // 320 pt one and at accessibility sizes, never squeezed.
+        XCTAssertFalse(ModulaVideoPlayerLogic.controlRowWraps(
+            panelWidth: ModulaVideoPlayerLogic.panelWidth(available: 390),
+            controlCount: 6, accessibilitySize: false))
+        XCTAssertTrue(ModulaVideoPlayerLogic.controlRowWraps(
+            panelWidth: ModulaVideoPlayerLogic.panelWidth(available: 320),
+            controlCount: 6, accessibilitySize: false))
+        XCTAssertFalse(ModulaVideoPlayerLogic.controlRowWraps(
+            panelWidth: ModulaVideoPlayerLogic.panelWidth(available: 320),
+            controlCount: 5, accessibilitySize: false))
+        XCTAssertTrue(ModulaVideoPlayerLogic.controlRowWraps(
+            panelWidth: 640, controlCount: 4, accessibilitySize: true))
+        XCTAssertFalse(ModulaVideoPlayerLogic.controlRowWraps(
+            panelWidth: 640, controlCount: 0, accessibilitySize: true))
     }
 
     func testShortClipAndTimelineThresholds() {

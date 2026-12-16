@@ -125,11 +125,27 @@ enum ModulaVideoPlayerLogic {
         return String(format: "%d:%02d", total / 60, total % 60)
     }
 
-    /// Remaining time, never negative-zero.
-    nonisolated static func remainingClock(elapsed: Double, duration: Double) -> String {
-        let left = max(0, (duration.isFinite ? duration : 0) - (elapsed.isFinite ? elapsed : 0))
-        return Int(left.rounded()) == 0 ? "0:00" : "-" + clock(left)
+    /// The elapsed label beside a total, never a remaining time. The
+    /// 2026-12-16 phone screenshot read "0:03" on the left and "0:00" on
+    /// the right of a finished three-second clip, because the right-hand
+    /// label was remaining time with negative-zero suppressed — correct
+    /// arithmetic that read as a broken player. The right-hand label is
+    /// now always the total, elapsed floors instead of rounding up into
+    /// a second that has not played, and the last fraction snaps to the
+    /// total so a finished clip reads "0:03 / 0:03", not "0:02 / 0:04".
+    nonisolated static func elapsedClock(elapsed: Double, duration: Double) -> String {
+        guard duration.isFinite, duration > 0 else { return clock(elapsed) }
+        let clamped = min(max(elapsed.isFinite ? elapsed : 0, 0), duration)
+        if duration - clamped <= endTolerance { return clock(duration) }
+        return clock(clamped.rounded(.down))
     }
+
+    /// How close to the end counts as the end. The shared engine ticks
+    /// every 0.25 s, so the last published progress of a finished clip
+    /// can sit a tick short of 1; a person who pauses inside this
+    /// fraction of the end is offered Replay rather than a Play that
+    /// would finish instantly.
+    static let endTolerance: TimeInterval = 0.35
 
     nonisolated static func showsSkip(duration: TimeInterval) -> Bool {
         duration.isFinite && duration > skipThreshold
@@ -142,7 +158,41 @@ enum ModulaVideoPlayerLogic {
     }
 
     nonisolated static func isEnded(progress: Double, duration: TimeInterval, wantsPlayback: Bool) -> Bool {
-        hasTimeline(duration: duration) && !wantsPlayback && progress >= 0.999
+        guard hasTimeline(duration: duration), !wantsPlayback, progress.isFinite else { return false }
+        let clamped = min(max(progress, 0), 1)
+        return clamped >= 0.999 || duration * (1 - clamped) <= endTolerance
+    }
+
+    /// What the one primary button (centre and panel alike) does right
+    /// now, decided once so the two can never disagree about the glyph,
+    /// the label or the action.
+    enum PrimaryAction: Equatable, Sendable { case play, pause, replay }
+
+    nonisolated static func primaryAction(progress: Double, duration: TimeInterval,
+                                          wantsPlayback: Bool) -> PrimaryAction {
+        if isEnded(progress: progress, duration: duration, wantsPlayback: wantsPlayback) {
+            return .replay
+        }
+        return wantsPlayback ? .pause : .play
+    }
+
+    /// The scrubber track's own height, pinned because the first version
+    /// lost it: the capsules carried no height of their own inside a
+    /// ZStack whose tallest child was the 12 pt thumb, so the track drew
+    /// 12 pt thick (18 while dragging) whatever the 4 pt frame said.
+    nonisolated static func timelineTrackHeight(scrubbing: Bool) -> CGFloat {
+        scrubbing ? 7 : 4
+    }
+
+    /// The panel's control row wraps instead of squeezing 44 pt targets:
+    /// at accessibility sizes always, and on a narrow phone when the
+    /// controls that really exist for this asset do not fit the panel.
+    nonisolated static func controlRowWraps(panelWidth: CGFloat, controlCount: Int,
+                                            accessibilitySize: Bool) -> Bool {
+        guard controlCount > 0 else { return false }
+        if accessibilitySize { return true }
+        let needed = CGFloat(controlCount) * 44 + CGFloat(controlCount - 1) * 4 + 8
+        return needed > panelWidth - 28
     }
 
     /// Chrome hides only while frames are actually moving and nothing needs
@@ -266,24 +316,34 @@ struct ModulaVideoViewer: View {
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            ZStack {
-                Color.black
-                if let url = playableURL {
-                    AnyView(stage(url: url, in: proxy))
-                } else {
-                    // No local file and no remote URL: nothing to play.
-                    VStack(spacing: 16) {
-                        ContentUnavailableView("Video unavailable", systemImage: "video.badge.exclamationmark",
-                                               description: Text("This video has no playable file."))
-                        closeButton
-                    }
-                    .foregroundStyle(.white)
+        // Only the picture ignores the safe area, never the chrome. The
+        // first version put ignoresSafeArea() outside the one
+        // GeometryReader, which zeroes the insets that reader reports —
+        // so the chrome padded itself by insets.top + 8 with insets.top
+        // always 0, and Andrei's phone showed the close button on the
+        // clock and the AirPlay/PiP circles on the signal and battery
+        // (2026-12-16). Now black and the picture are full-bleed, the
+        // chrome is laid out inside the real safe area, and the status
+        // bar and home indicator follow the chrome: there while the
+        // controls are, gone with them, never underneath them.
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let url = playableURL {
+                AnyView(stage(url: url))
+            } else {
+                // No local file and no remote URL: nothing to play.
+                VStack(spacing: 16) {
+                    ContentUnavailableView("Video unavailable", systemImage: "video.badge.exclamationmark",
+                                           description: Text("This video has no playable file."))
+                    closeButton
                 }
+                .foregroundStyle(.white)
             }
-            .frame(width: proxy.size.width, height: proxy.size.height)
         }
-        .ignoresSafeArea()
+        // A dark player in every app theme, so the glass kit, its
+        // material and opaque fallbacks, and the status bar all resolve
+        // against the black they actually sit on.
+        .environment(\.colorScheme, .dark)
         .statusBarHidden(!chromeVisible)
         .persistentSystemOverlays(chromeVisible ? .automatic : .hidden)
         .modulaPullDownToDismiss(onDismiss)
@@ -338,11 +398,13 @@ struct ModulaVideoViewer: View {
 
     // MARK: Stage
 
+    /// The full-bleed picture: backdrop, poster, the untouched native
+    /// layer and the tap surface. No chrome in here, so nothing in this
+    /// view has to know where the status bar is.
     @ViewBuilder
-    private func stage(url: URL, in proxy: GeometryProxy) -> some View {
-        let bounds = proxy.size
+    private func picture(in bounds: CGSize) -> some View {
         let fit = ModulaVideoPlayerLogic.fitSize(video: videoSize, in: bounds)
-        let picture = fillsScreen ? bounds : fit
+        let rect = fillsScreen ? bounds : fit
         ZStack {
             backdrop(in: bounds)
             // The poster, at the picture's own size, until the layer's first
@@ -351,7 +413,7 @@ struct ModulaVideoViewer: View {
             // poster exists.
             if let poster = attachment.bestPreviewURL {
                 posterImage(poster, blurred: false)
-                    .frame(width: picture.width, height: picture.height)
+                    .frame(width: rect.width, height: rect.height)
                     .clipped()
                     .accessibilityHidden(true)
             }
@@ -362,7 +424,7 @@ struct ModulaVideoViewer: View {
                 ModulaPlayerLayerView(player: player,
                                       gravity: fillsScreen ? .resizeAspectFill : .resizeAspect,
                                       autoPiP: !controller.isMuted && controller.wantsPlayback)
-                    .frame(width: picture.width, height: picture.height)
+                    .frame(width: rect.width, height: rect.height)
                     .accessibilityHidden(true)
             }
             tapLayer(in: bounds)
@@ -371,23 +433,48 @@ struct ModulaVideoViewer: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14).padding(.vertical, 10)
-                    .modulaGlass(in: Capsule(), interactive: false, neverClear: true)
+                    .background {
+                        Color.clear.modulaGlass(in: Capsule(), interactive: false, neverClear: true)
+                    }
                     .allowsHitTesting(false)
             }
-            if showsSpinner, controller.state != .failed {
-                ProgressView()
-                    .controlSize(.large)
-                    .tint(.white)
-                    .allowsHitTesting(false)
-                    .accessibilityLabel(controller.state == .stalled ? "Buffering" : "Loading video")
-            }
-            if controller.state == .failed {
-                AnyView(failureCard)
-            } else if chromeVisible {
-                AnyView(chrome(in: proxy))
+            // With the chrome up the spinner takes the centre transport's
+            // place instead of spinning underneath it; tapped away, it
+            // still shows here, so buffering is never invisible.
+            if showsSpinner, !chromeVisible, controller.state != .failed {
+                spinner
             }
         }
         .frame(width: bounds.width, height: bounds.height)
+    }
+
+    private var spinner: some View {
+        ProgressView()
+            .controlSize(.large)
+            .tint(.white)
+            .frame(width: 64, height: 64)
+            .background {
+                Color.clear.modulaGlass(in: Circle(), interactive: false)
+            }
+            .allowsHitTesting(false)
+            .accessibilityLabel(controller.state == .stalled ? "Buffering" : "Loading video")
+    }
+
+    @ViewBuilder
+    private func stage(url: URL) -> some View {
+        ZStack {
+            // The picture alone ignores the safe area; the failure card
+            // and the chrome keep the real one (see body).
+            GeometryReader { proxy in
+                picture(in: proxy.size)
+            }
+            .ignoresSafeArea()
+            if controller.state == .failed {
+                AnyView(failureCard)
+            } else if chromeVisible {
+                AnyView(chrome)
+            }
+        }
         .onAppear {
             captionsOn = ModulaVideoCaptions.effective
             controller.autoplayAllowed = false
@@ -418,7 +505,7 @@ struct ModulaVideoViewer: View {
         // Hardware keyboard: space play/pause, arrows 10 s, M mute.
         .focusable()
         .focusEffectDisabled()
-        .onKeyPress(.space) { controller.toggle(); showChrome(); return .handled }
+        .onKeyPress(.space) { performPrimary(); showChrome(); return .handled }
         .onKeyPress(.leftArrow) { controller.skip(by: -10); return .handled }
         .onKeyPress(.rightArrow) { controller.skip(by: 10); return .handled }
         .onKeyPress(characters: CharacterSet(charactersIn: "mM"), phases: .down) { _ in controller.toggleMute(); return .handled }
@@ -518,45 +605,76 @@ struct ModulaVideoViewer: View {
 
     // MARK: Chrome
 
-    private func chrome(in proxy: GeometryProxy) -> some View {
-        let insets = proxy.safeAreaInsets
-        return ZStack {
-            // Legibility scrims behind the glass, only while chrome is up.
-            VStack(spacing: 0) {
-                LinearGradient(colors: [.black.opacity(0.45), .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: insets.top + 88)
-                Spacer()
-                LinearGradient(colors: [.clear, .black.opacity(0.45)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: insets.bottom + 120)
-            }
-            .allowsHitTesting(false)
-            VStack(spacing: 0) {
-                topBar
-                Spacer()
-                centreTransport
-                Spacer()
-                if let panel {
-                    AnyView(panelView(panel, available: proxy.size.width))
-                        .padding(.bottom, 10)
+    /// Laid out inside the real safe area (see body): the status bar and
+    /// home indicator are on screen exactly while this is, and nothing
+    /// here can sit under either of them or the Dynamic Island. Three
+    /// grouped pieces of glass, not scattered circles and a slab — close
+    /// and one AirPlay/PiP capsule at the top, the transport in the
+    /// middle, one floating panel at the bottom.
+    private var chrome: some View {
+        ZStack {
+            // A soft legibility dimming behind the glass, only while the
+            // chrome is up and never between glass and text. Lighter than
+            // the first version's, which over a dark clip turned the
+            // panel into a black slab, and dropped entirely under
+            // increased contrast or Reduce Transparency, where the kit
+            // already gives every surface a real border or an opaque fill.
+            if !glassAccessibility.opaque, !glassAccessibility.increasedContrast {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.black.opacity(0.32), .clear], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 150)
+                    Spacer()
+                    LinearGradient(colors: [.clear, .black.opacity(0.32)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 180)
                 }
-                transport(available: proxy.size.width, bounds: proxy.size)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
             }
-            .padding(.top, insets.top + 8)
-            .padding(.bottom, max(insets.bottom, 12) + 4)
-            .padding(.horizontal, 16)
+            GeometryReader { proxy in
+                VStack(spacing: 0) {
+                    topBar
+                    Spacer()
+                    if showsSpinner {
+                        spinner
+                    } else {
+                        centreTransport
+                    }
+                    Spacer()
+                    if let panel {
+                        AnyView(panelView(panel, available: proxy.size.width))
+                            .padding(.bottom, 10)
+                    }
+                    transport(available: proxy.size.width, bounds: proxy.size)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .padding(.bottom, 6)
+                .frame(width: proxy.size.width, height: proxy.size.height)
+            }
         }
         .transition(.opacity)
     }
 
+    // Glass is always the background and the glyph always above it, at an
+    // explicit size. The first version applied the glass to the button
+    // itself and animated the centre glyph with a symbol-effect content
+    // transition; on Andrei's phone that centre circle held a tiny,
+    // off-centre speck instead of a play, pause or replay glyph
+    // (2026-12-16). Nothing a person has to read is inside a glass
+    // capture or a symbol transition any more, and no glyph size is left
+    // to a text style.
     private var closeButton: some View {
         Button { onDismiss() } label: {
-            Image(systemName: "xmark").font(.body.weight(.semibold))
+            Image(systemName: "xmark")
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .modulaGlass(in: Circle())
+        .background {
+            Color.clear.modulaGlass(in: Circle(), interactive: false)
+        }
         .accessibilityLabel("Close video")
     }
 
@@ -564,54 +682,95 @@ struct ModulaVideoViewer: View {
         HStack(spacing: 10) {
             closeButton
             Spacer()
-            // AirPlay is UIKit: content above glass, never captured by it.
-            ZStack {
-                Color.clear.frame(width: 44, height: 44).modulaGlass(in: Circle(), interactive: false)
-                ModulaAirPlayButton().frame(width: 44, height: 44)
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("AirPlay")
-            if ModulaPiP.isSupported {
-                Button {
-                    interacted()
-                    ModulaPiP.shared.start(controller.player)
-                } label: {
-                    Image(systemName: "pip.enter").foregroundStyle(.white)
-                        .frame(width: 44, height: 44).contentShape(Circle())
+            // AirPlay and Picture in Picture share one capsule. AirPlay is
+            // UIKit: content above the glass, never captured by it, and
+            // never inside a glass container.
+            HStack(spacing: 2) {
+                ModulaAirPlayButton()
+                    .frame(width: 44, height: 44)
+                    .accessibilityLabel("AirPlay")
+                if ModulaPiP.isSupported {
+                    Button {
+                        interacted()
+                        ModulaPiP.shared.start(controller.player)
+                    } label: {
+                        Image(systemName: "pip.enter")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Picture in Picture")
                 }
-                .buttonStyle(.plain)
-                .modulaGlass(in: Circle())
-                .accessibilityLabel("Picture in Picture")
+            }
+            .padding(.horizontal, 4)
+            .background {
+                Color.clear.modulaGlass(in: Capsule(), interactive: false)
             }
         }
     }
 
-    private var ended: Bool {
-        ModulaVideoPlayerLogic.isEnded(progress: controller.progress, duration: controller.duration,
-                                       wantsPlayback: controller.wantsPlayback)
+    private var primaryAction: ModulaVideoPlayerLogic.PrimaryAction {
+        ModulaVideoPlayerLogic.primaryAction(progress: controller.progress,
+                                             duration: controller.duration,
+                                             wantsPlayback: controller.wantsPlayback)
     }
 
+    private func performPrimary() {
+        interacted()
+        switch primaryAction {
+        case .replay: controller.replay()
+        case .play, .pause: controller.toggle()
+        }
+    }
+
+    private var primarySymbol: String {
+        switch primaryAction {
+        case .play: "play.fill"
+        case .pause: "pause.fill"
+        case .replay: "arrow.counterclockwise"
+        }
+    }
+
+    private var primaryLabel: String {
+        switch primaryAction {
+        case .play: "Play"
+        case .pause: "Pause"
+        case .replay: "Replay"
+        }
+    }
+
+    /// One primary button, always, whatever the length: a three-second
+    /// clip gets a clear play, pause and replay, and only the skip pair
+    /// is earned by duration (over 15 s, where 10 s is a skip and not a
+    /// clamp to an end). One glass group, container spacing below the
+    /// layout spacing.
     private var centreTransport: some View {
-        HStack(spacing: 28) {
-            if ModulaVideoPlayerLogic.showsSkip(duration: controller.duration) {
-                skipButton("gobackward.10", label: "Back 10 seconds", seconds: -10)
-            }
-            Button {
-                interacted()
-                if ended { controller.replay() } else { controller.toggle() }
-            } label: {
-                Image(systemName: ended ? "arrow.counterclockwise" : controller.wantsPlayback ? "pause.fill" : "play.fill")
-                    .font(.title.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 64, height: 64)
-                    .contentShape(Circle())
-                    .contentTransition(.symbolEffect(.replace))
-            }
-            .buttonStyle(.plain)
-            .modulaGlass(in: Circle())
-            .accessibilityLabel(ended ? "Replay" : controller.wantsPlayback ? "Pause" : "Play")
-            if ModulaVideoPlayerLogic.showsSkip(duration: controller.duration) {
-                skipButton("goforward.10", label: "Forward 10 seconds", seconds: 10)
+        ModulaGlassGroup(spacing: 12) {
+            HStack(spacing: 20) {
+                if ModulaVideoPlayerLogic.showsSkip(duration: controller.duration) {
+                    skipButton("gobackward.10", label: "Back 10 seconds", seconds: -10)
+                }
+                Button {
+                    performPrimary()
+                } label: {
+                    Image(systemName: primarySymbol)
+                        .font(.system(size: 28, weight: .semibold))
+                        .foregroundStyle(.white)
+                        // A play triangle's mass sits left of its box.
+                        .offset(x: primaryAction == .play ? 2 : 0)
+                        .frame(width: 64, height: 64)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .background {
+                    Color.clear.modulaGlass(in: Circle(), interactive: false)
+                }
+                .accessibilityLabel(primaryLabel)
+                if ModulaVideoPlayerLogic.showsSkip(duration: controller.duration) {
+                    skipButton("goforward.10", label: "Forward 10 seconds", seconds: 10)
+                }
             }
         }
     }
@@ -622,49 +781,69 @@ struct ModulaVideoViewer: View {
             controller.skip(by: seconds)
             HapticEngine.shared.play(.selection)
         } label: {
-            Image(systemName: symbol).font(.title3).foregroundStyle(.white)
-                .frame(width: 48, height: 48).contentShape(Circle())
+            // The 10 is part of the symbol, so it is sized to be read.
+            Image(systemName: symbol)
+                .font(.system(size: 26, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: 54, height: 54)
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .modulaGlass(in: Circle())
+        .background {
+            Color.clear.modulaGlass(in: Circle(), interactive: false)
+        }
         .accessibilityLabel(label)
     }
 
     // MARK: Bottom transport
 
+    /// One compact floating panel: the timeline, then the primary button
+    /// and the secondary controls grouped together. 16 pt insets on a
+    /// phone, centred and capped at 640 pt in landscape or on iPad, and
+    /// no fixed height, so larger text grows it instead of clipping.
     private func transport(available: CGFloat, bounds: CGSize) -> some View {
-        VStack(spacing: 2) {
+        let width = ModulaVideoPlayerLogic.panelWidth(available: available)
+        return VStack(spacing: 0) {
             if ModulaVideoPlayerLogic.hasTimeline(duration: controller.duration) {
                 ModulaVideoTimeline(controller: controller, scrubbing: $scrubbing) { interacted() }
             }
-            controlRow(bounds: bounds)
+            controlRow(bounds: bounds, panelWidth: width)
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .frame(width: ModulaVideoPlayerLogic.panelWidth(available: available))
+        .padding(.vertical, 6)
+        .frame(width: width)
         .background {
             // Glass as background, content above; regular glass because the
             // panel carries times that must stay readable over bright video.
-            Color.clear.modulaGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous),
+            Color.clear.modulaGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous),
                                     interactive: false, neverClear: true)
         }
         .frame(maxWidth: .infinity)
     }
 
-    /// At most five 44 pt controls, so a 320 pt phone never squeezes them;
-    /// at accessibility sizes the row wraps instead of shrinking targets.
+    /// Play, pause or replay on the left — the same primary action as the
+    /// centre, so the panel is never a row of secondary controls with no
+    /// way to play in it — and everything else as one tight group on the
+    /// right. The first version spread five small glyphs evenly across
+    /// the whole panel, which is most of why it read as a sparse slab.
+    /// The row wraps instead of shrinking 44 pt targets, at accessibility
+    /// sizes and on a phone too narrow for the controls this asset has.
     @ViewBuilder
-    private func controlRow(bounds: CGSize) -> some View {
+    private func controlRow(bounds: CGSize, panelWidth: CGFloat) -> some View {
         let buttons = transportButtons(bounds: bounds)
-        if dynamicTypeSize.isAccessibilitySize {
+        if ModulaVideoPlayerLogic.controlRowWraps(panelWidth: panelWidth,
+                                                  controlCount: buttons.count,
+                                                  accessibilitySize: dynamicTypeSize.isAccessibilitySize) {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 52), spacing: 4)], spacing: 4) {
                 ForEach(Array(buttons.enumerated()), id: \.offset) { _, button in button }
             }
         } else {
             HStack(spacing: 4) {
-                ForEach(Array(buttons.enumerated()), id: \.offset) { _, button in
-                    button.frame(maxWidth: .infinity)
+                if let primary = buttons.first { primary }
+                Spacer(minLength: 8)
+                ForEach(Array(buttons.dropFirst().enumerated()), id: \.offset) { _, button in
+                    button
                 }
             }
         }
@@ -672,6 +851,17 @@ struct ModulaVideoViewer: View {
 
     private func transportButtons(bounds: CGSize) -> [AnyView] {
         var buttons: [AnyView] = [
+            AnyView(Button {
+                performPrimary()
+            } label: {
+                Image(systemName: primarySymbol)
+                    .font(.system(size: 20, weight: .semibold))
+                    .offset(x: primaryAction == .play ? 1 : 0)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(primaryLabel)),
             AnyView(iconButton(controller.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
                                label: controller.isMuted ? "Unmute" : "Mute") { controller.toggleMute() }),
             AnyView(Button {
@@ -693,6 +883,7 @@ struct ModulaVideoViewer: View {
             } label: {
                 VStack(spacing: 2) {
                     Image(systemName: loops ? "repeat.circle.fill" : "repeat")
+                        .font(.system(size: 19, weight: .medium))
                     // Active is never colour alone: a dot under the glyph.
                     Circle().fill(loops ? Color.white : Color.clear).frame(width: 4, height: 4)
                 }
@@ -723,6 +914,7 @@ struct ModulaVideoViewer: View {
             action()
         } label: {
             Image(systemName: symbol)
+                .font(.system(size: 19, weight: .medium))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -851,53 +1043,103 @@ struct ModulaVideoViewer: View {
     }
 }
 
-/// The full-screen scrubber: elapsed and remaining inside the panel padding,
-/// every buffered range with its gaps, a time bubble while dragging, one
-/// precise seek on release through the shared engine, and one adjustable
-/// VoiceOver element.
+/// The full-screen scrubber: elapsed and total inside the panel padding,
+/// a slim track with played, buffered (every range, gaps kept) and
+/// remaining kept distinct, a time bubble while dragging, the frame under
+/// the finger and one precise seek on release through the shared engine,
+/// and one adjustable VoiceOver element.
 struct ModulaVideoTimeline: View {
     let controller: ModulaVideoPlaybackController
     @Binding var scrubbing: Bool
     var onInteract: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var dragging: Double?
 
+    private var increasedContrast: Bool {
+        ModulaGlassAccessibility.resolve(systemReduceTransparency: reduceTransparency,
+                                         systemContrast: contrast,
+                                         inApp: inAppContrastTransparency).increasedContrast
+    }
+
+    @ViewBuilder
     var body: some View {
-        let fraction = dragging ?? controller.progress
+        let fraction = min(max(dragging ?? controller.progress, 0), 1)
         let elapsed = fraction * controller.duration
-        HStack(spacing: 10) {
-            Text(ModulaVideoPlayerLogic.clock(elapsed))
-                .font(.caption.monospacedDigit().weight(.semibold))
-                .fixedSize()
-            track(fraction: fraction, elapsed: elapsed)
-            Text(ModulaVideoPlayerLogic.remainingClock(elapsed: elapsed, duration: controller.duration))
-                .font(.caption.monospacedDigit().weight(.semibold))
-                .fixedSize()
+        if dynamicTypeSize.isAccessibilitySize {
+            // The times move under the track rather than squeezing it or
+            // clipping at the panel edges.
+            VStack(spacing: 0) {
+                track(fraction: fraction, elapsed: elapsed)
+                HStack {
+                    elapsedText(elapsed)
+                    Spacer()
+                    totalText
+                }
+            }
+        } else {
+            HStack(spacing: 12) {
+                elapsedText(elapsed)
+                track(fraction: fraction, elapsed: elapsed)
+                totalText
+            }
         }
+    }
+
+    private func elapsedText(_ elapsed: Double) -> some View {
+        Text(ModulaVideoPlayerLogic.elapsedClock(elapsed: elapsed, duration: controller.duration))
+            .font(.footnote.monospacedDigit().weight(.semibold))
+            .foregroundStyle(.white)
+            .fixedSize()
+            .accessibilityHidden(true)
+    }
+
+    /// Always the total, so a finished clip never reads "0:03 / 0:00".
+    private var totalText: some View {
+        Text(ModulaVideoPlayerLogic.clock(controller.duration))
+            .font(.footnote.monospacedDigit().weight(.semibold))
+            .foregroundStyle(.white.opacity(increasedContrast ? 1 : 0.72))
+            .fixedSize()
+            .accessibilityHidden(true)
     }
 
     private func track(fraction: Double, elapsed: Double) -> some View {
         GeometryReader { proxy in
             let width = max(proxy.size.width, 1)
+            let height = ModulaVideoPlayerLogic.timelineTrackHeight(scrubbing: dragging != nil)
+            let thumb: CGFloat = dragging == nil ? 13 : 18
+            // Every capsule carries the track height itself and the thumb
+            // is an overlay, so nothing can size the track by accident:
+            // the first version's capsules had no height inside a ZStack
+            // whose tallest child was the thumb, and drew a thick white
+            // bar on the phone (2026-12-16).
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.28))
+                Capsule().fill(.white.opacity(increasedContrast ? 0.45 : 0.24))
+                    .frame(width: width, height: height)
                 ForEach(Array(controller.bufferedRanges.enumerated()), id: \.offset) { _, range in
-                    Capsule().fill(.white.opacity(0.45))
-                        .frame(width: max(0, width * (range.upperBound - range.lowerBound)))
+                    Capsule().fill(.white.opacity(increasedContrast ? 0.72 : 0.5))
+                        .frame(width: max(0, width * (range.upperBound - range.lowerBound)), height: height)
                         .offset(x: width * range.lowerBound)
                 }
-                Capsule().fill(.white).frame(width: width * min(max(fraction, 0), 1))
-                Circle().fill(.white)
-                    .frame(width: dragging == nil ? 12 : 18, height: dragging == nil ? 12 : 18)
-                    .shadow(color: .black.opacity(0.3), radius: 3, y: 1)
-                    .offset(x: min(max(width * fraction - (dragging == nil ? 6 : 9), 0), max(width - (dragging == nil ? 12 : 18), 0)))
+                Capsule().fill(.white)
+                    .frame(width: width * fraction, height: height)
             }
-            .frame(height: dragging == nil ? 4 : 7)
+            .frame(width: width, height: height)
+            .overlay(alignment: .leading) {
+                Circle().fill(.white)
+                    .frame(width: thumb, height: thumb)
+                    .shadow(color: .black.opacity(0.3), radius: 3, y: 1)
+                    .offset(x: min(max(width * fraction - thumb / 2, 0), max(width - thumb, 0)))
+            }
             .frame(maxHeight: .infinity)
             .overlay(alignment: .topLeading) {
                 if dragging != nil {
-                    Text(ModulaVideoPlayerLogic.clock(elapsed) + " / " + ModulaVideoPlayerLogic.clock(controller.duration))
-                        .font(.caption.monospacedDigit().weight(.semibold))
+                    Text(ModulaVideoPlayerLogic.elapsedClock(elapsed: elapsed, duration: controller.duration)
+                         + " / " + ModulaVideoPlayerLogic.clock(controller.duration))
+                        .font(.footnote.monospacedDigit().weight(.semibold))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 10).padding(.vertical, 6)
                         .background {
@@ -932,7 +1174,7 @@ struct ModulaVideoTimeline: View {
         .frame(height: 44)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Video position")
-        .accessibilityValue("\(ModulaVideoPlayerLogic.clock(elapsed)) of \(ModulaVideoPlayerLogic.clock(controller.duration))")
+        .accessibilityValue("\(ModulaVideoPlayerLogic.elapsedClock(elapsed: elapsed, duration: controller.duration)) of \(ModulaVideoPlayerLogic.clock(controller.duration))")
         .accessibilityAdjustableAction { direction in
             let step = ModulaVideoPlayerLogic.adjustableStep(duration: controller.duration)
             switch direction {
