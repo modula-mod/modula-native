@@ -75,7 +75,9 @@ struct SettingsDestinationHost: View {
         case .intelligence(let nested):
             IntelligenceSettingsHost(route: nested)
         case .moliboo:
-            MolibooWorldView()
+            // Erased: the World is a large home behind this large
+            // switch (see MolibooWorldView type-erased boundaries).
+            AnyView(MolibooWorldView())
         case .verification:
             VerificationSettingsView()
         case .premium(let nested):
