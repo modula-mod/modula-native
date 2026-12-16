@@ -3198,8 +3198,30 @@ struct HomeGlanceChips: View {
 /// "What's on your mind?" entry: one tap to the composer, or straight to photo / video.
 private struct HomeComposerPrompt: View {
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.modulaHeroScope) private var heroScope
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @Environment(\.colorSchemeContrast) private var systemContrast
+    @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
+    @Environment(\.accessibilityShowBorders) private var showBorders
     @ModulaLivePalette private var palette
     @State private var showsArticleEditor = false
+
+    /// One hero source for the whole pill, shared by its text, photo and
+    /// video taps. Home mounts this prompt once (the signed-in composer
+    /// section of its one LazyVStack), and the scope still comes from the
+    /// environment, exactly as every other hero caller does it.
+    private static let heroKind = "home-composer"
+    private static let heroKey = "pill"
+
+    /// The shared glass kit's accessibility answer, without the glass:
+    /// increased contrast from either source, or Show Borders for a pill
+    /// full of buttons. Normal appearance stays borderless.
+    private var needsAccessibilityBorder: Bool {
+        ModulaGlassAccessibility.resolve(systemReduceTransparency: systemReduceTransparency,
+                                         systemContrast: systemContrast,
+                                         inApp: inAppContrastTransparency).increasedContrast
+            || showBorders
+    }
 
     var body: some View {
         HStack(spacing: 10) {
@@ -3239,11 +3261,30 @@ private struct HomeComposerPrompt: View {
         .padding(.leading, 10)
         .padding(.trailing, 6)
         .padding(.vertical, 6)
-        // Borderless (Andrei, 2026-12-15: "I don't want any border"):
-        // the theme surface alone -- no stroke, no shadow, no glass in
-        // scrolling content. Elevated, not surface, so it still reads
-        // on a pure-black OLED canvas without an edge.
+        // Borderless (Andrei, 2026-12-15: "I don't want any border",
+        // again 2026-12-16): the theme surface alone -- no stroke, no
+        // shadow, no glass in scrolling content. Elevated, not surface,
+        // so it still reads on a pure-black OLED canvas without an edge.
+        // The one exception is accessibility, never decoration: under
+        // increased contrast or Show Borders the shared kit's border
+        // returns, at the kit's own opacity and width.
         .background(palette.elevated, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay {
+            if needsAccessibilityBorder {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .stroke(Color.primary.opacity(ModulaGlassAccessibility.increasedContrastBorderOpacity),
+                            lineWidth: ModulaGlassAccessibility.increasedContrastBorderWidth)
+                    .allowsHitTesting(false)
+            }
+        }
+        // Andrei, 2026-12-16: opening the composer should flow from
+        // here, not jump screens. The whole pill is the system zoom
+        // source, so the pushed composer grows out of the pill he
+        // tapped and shrinks back into it. This is the existing
+        // ModulaHeroMorph machinery RouteView already applies to every
+        // pushed route -- a whole-screen zoom, not an element-level
+        // glass melt, and Reduce Motion keeps the plain push.
+        .modulaHeroSource(Self.heroKind, key: Self.heroKey)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.composer")
     }
@@ -3290,6 +3331,15 @@ private struct HomeComposerPrompt: View {
     }
 
     private func open(_ route: ComposeRoute) {
+        // Arm the exact route being pushed (text, photo or video, all
+        // from this one pill) before opening it. RouteView consumes the
+        // arm once, for that route only; an arm nothing consumes
+        // expires with the morph's own 1.5 s window instead of waiting
+        // for a later screen. The article cover and the
+        // central + picker are not this push and stay as they are.
+        ModulaHeroMorph.arm(
+            ModulaHeroMorph.sourceID(scope: heroScope, kind: Self.heroKind, key: Self.heroKey),
+            for: .compose(route))
         app.navigation.open(.compose(route))
         HapticEngine.shared.play(.navigation)
     }
