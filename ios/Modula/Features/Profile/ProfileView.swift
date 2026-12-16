@@ -1066,7 +1066,9 @@ struct ProfileView: View {
             onManage: { managedIdentity = ownedIdentityRecord },
             onPageTeam: { pageManage = pageTarget(profile) },
             onFollowers: { openSection(.followers) },
-            onPosts: { openSection(.posts) }
+            onPosts: { openSection(.posts) },
+            onFollowing: { openSection(.following) },
+            onAboutIdentity: { showsIdentityAbout = true }
         ) {
             VStack(alignment: .leading, spacing: 8) {
                 Color.clear.frame(height: 0).id(ProfileIdentityFlow.shelfAnchorID)
@@ -1606,6 +1608,13 @@ struct ProfileView: View {
             if picturesShelfSupplied(profile), !keys.contains(.pictures) {
                 keys.append(.pictures)
             }
+            // Featured modules the DTO really names, resolved
+            // against the catalogue by the same shelf a person uses.
+            // No identity-to-products read exists, so a bare count
+            // alone never opens an empty Modules tab.
+            if !profile.featuredModuleIds.isEmpty, !keys.contains(.modules) {
+                keys.append(.modules)
+            }
             return keys
         }
         // DESIGN §10.4: when the server sends the profile's tab set, the
@@ -1693,9 +1702,11 @@ struct ProfileView: View {
     /// Custom (non-built-in) tabs from the DTO, in strip order. Empty when
     /// the server sent no tab set — the strip is then exactly the shelves.
     private func customTabs(_ profile: ModulaProfile) -> [ProfileTabDto] {
-        // Custom-tab writes are the primary's; a secondary surface
-        // does not borrow them.
-        guard presentation(profile).isPersonal else { return [] }
+        // Custom-tab WRITES are the primary's (the tab routes key on
+        // the session actor), but the DTO's tab set is this actor's
+        // own, hidden rows already withheld from non-owners by the
+        // server. A team or organisation therefore shows the custom
+        // tabs it really has; it just cannot edit them from here.
         return profile.tabs?.filter { !$0.isBuiltin && !$0.hidden }
             .sorted { $0.position != $1.position ? $0.position < $1.position : $0.id < $1.id } ?? []
     }
@@ -2239,6 +2250,9 @@ struct ProfileView: View {
                     onOpen: { post in
                         app.navigation.open(.post(post.id, .root))
                         HapticEngine.shared.play(.navigation)
+                    },
+                    onReachEnd: {
+                        Task { await app.profile.loadMoreShelfPosts(identity, handle: profile.handle, query: query) }
                     }
                 )
                 .transition(gridListTransition)
@@ -3809,7 +3823,7 @@ enum ProfileIdentityFlow {
         if !isOwner, !hasRealModules { bar.removeAll { $0 == .modules } }
         let people: [ProfileShelfTab] = isPersonal
             ? [.followers, .following, .connections] + (hasLinks ? [.links] : [])
-            : [.followers]
+            : [.followers, .following]
         for tab in people where !bar.contains(tab) {
             if let privateIndex = bar.firstIndex(where: { $0 == .saved || $0 == .liked }) {
                 bar.insert(tab, at: privateIndex)

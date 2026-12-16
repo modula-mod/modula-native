@@ -687,11 +687,16 @@ final class IdentityFlow1214Tests: XCTestCase {
     }
 
     func testNonPersonGainsOnlyTheReadItReallyHas() {
+        // Following is a real actor-keyed read (GET .../following),
+        // so a team or organisation carries it like its followers;
+        // modules join only from featured ids in the content set.
         XCTAssertEqual(set([.posts, .media], personal: false, links: true, modules: true).bar,
-                       [.posts, .media, .followers])
-        XCTAssertEqual(set([.posts], personal: false).bar, [.posts, .followers])
+                       [.posts, .media, .followers, .following])
+        XCTAssertEqual(set([.posts], personal: false).bar, [.posts, .followers, .following])
+        XCTAssertEqual(set([.posts, .media, .modules], personal: false, modules: true).bar,
+                       [.posts, .media, .modules, .followers, .following])
         let page = set([.posts, .media], personal: false, links: true)
-        XCTAssertFalse(page.canOpen(.following))
+        XCTAssertTrue(page.canOpen(.following))
         XCTAssertFalse(page.canOpen(.modules))
         XCTAssertFalse(page.canOpen(.connections))
         XCTAssertTrue(page.canOpen(.posts))

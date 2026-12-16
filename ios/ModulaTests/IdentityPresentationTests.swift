@@ -69,8 +69,8 @@ final class IdentityPresentationTests: XCTestCase {
     // MARK: Sections
 
     private var full: IdentitySurfaceFacts {
-        IdentitySurfaceFacts(hasAbout: true, hasLinks: true, teamCount: 12,
-                             hasPublicCommunitiesOrChannels: true)
+        IdentitySurfaceFacts(hasDetails: true, hasAbout: true, hasLinks: true, teamCount: 12,
+                             hasAffiliations: true, hasPublicCommunitiesOrChannels: true)
     }
 
     func testCategoryOrders() {
@@ -78,12 +78,12 @@ final class IdentityPresentationTests: XCTestCase {
             IdentityPresentation.page(kind: .organisation, category: category)
                 .sections(facts: full, standing: .visitor)
         }
-        XCTAssertEqual(sections(.company), [.about, .links, .people, .communities, .posts])
-        XCTAssertEqual(sections(.brand), [.posts, .about, .links, .people, .communities])
-        XCTAssertEqual(sections(.publication), [.posts, .about, .links, .communities, .people])
-        XCTAssertEqual(sections(.community), [.communities, .people, .about, .links, .posts])
-        XCTAssertEqual(sections(.creator), [.posts, .about, .links, .communities, .people])
-        XCTAssertEqual(sections(nil), [.about, .links, .people, .communities, .posts])
+        XCTAssertEqual(sections(.company), [.about, .details, .links, .people, .affiliations, .communities, .posts])
+        XCTAssertEqual(sections(.brand), [.posts, .about, .details, .links, .people, .affiliations, .communities])
+        XCTAssertEqual(sections(.publication), [.posts, .about, .details, .links, .communities, .people, .affiliations])
+        XCTAssertEqual(sections(.community), [.communities, .people, .affiliations, .about, .details, .links, .posts])
+        XCTAssertEqual(sections(.creator), [.posts, .about, .details, .links, .communities, .people, .affiliations])
+        XCTAssertEqual(sections(nil), [.about, .details, .links, .people, .affiliations, .communities, .posts])
     }
 
     func testEmptyFactsOmitSectionsAndPostsAlwaysStands() {
@@ -103,11 +103,17 @@ final class IdentityPresentationTests: XCTestCase {
 
     func testSetupCardIsTheOwnersAlone() {
         for presentation in [IdentityPresentation.organisation, .team] {
-            XCTAssertEqual(presentation.sections(facts: full, standing: .owner), [.setup, .posts])
-            XCTAssertEqual(presentation.sections(facts: full, standing: .visitor), [.posts])
-            XCTAssertEqual(presentation.sections(facts: full, standing: .editor), [.posts])
+            // No page is not an empty identity: DTO details, public
+            // links and server-gated affiliations still stand, and
+            // the setup card remains the owner's alone.
+            XCTAssertEqual(presentation.sections(facts: full, standing: .owner),
+                           [.setup, .details, .links, .affiliations, .posts])
+            XCTAssertEqual(presentation.sections(facts: full, standing: .visitor),
+                           [.details, .links, .affiliations, .posts])
+            XCTAssertEqual(presentation.sections(facts: full, standing: .editor),
+                           [.details, .links, .affiliations, .posts])
         }
-        XCTAssertEqual(IdentityPresentation.unknown("x").sections(facts: full, standing: .owner), [.posts])
+        XCTAssertEqual(IdentityPresentation.unknown("x").sections(facts: full, standing: .owner), [.details, .links, .posts])
         XCTAssertEqual(IdentityPresentation.personal.sections(facts: full, standing: .primary), [])
     }
 
@@ -202,11 +208,13 @@ final class IdentityPresentationTests: XCTestCase {
         let page = IdentityPresentation.page(kind: .organisation, category: .company)
 
         let visitor = page.actions(standing: .visitor, isActing: false)
-        XCTAssertTrue(visitor.follow && visitor.share)
-        XCTAssertFalse(visitor.actAs || visitor.editPage || visitor.manageIdentity || visitor.createPage)
+        XCTAssertTrue(visitor.follow && visitor.share && visitor.requestAffiliation && visitor.aboutIdentity)
+        XCTAssertFalse(visitor.actAs || visitor.editPage || visitor.manageIdentity || visitor.createPage || visitor.pageTeam)
+        // No page, no affiliation to request.
+        XCTAssertFalse(IdentityPresentation.team.actions(standing: .visitor, isActing: false).requestAffiliation)
 
         let owner = page.actions(standing: .owner, isActing: false)
-        XCTAssertTrue(owner.actAs && owner.editPage && owner.manageIdentity)
+        XCTAssertTrue(owner.actAs && owner.editPage && owner.manageIdentity && owner.pageTeam)
         XCTAssertFalse(owner.follow || owner.createPage)
 
         let actingOwner = page.actions(standing: .owner, isActing: true)
@@ -220,7 +228,7 @@ final class IdentityPresentationTests: XCTestCase {
         // An Editor acts, and that is all: page fields are owner/Admin.
         let editor = page.actions(standing: .editor, isActing: false)
         XCTAssertTrue(editor.actAs && editor.share)
-        XCTAssertFalse(editor.editPage || editor.pageTeam || editor.manageIdentity || editor.follow)
+        XCTAssertFalse(editor.editPage || editor.pageTeam || editor.manageIdentity || editor.follow || editor.requestAffiliation)
 
         let unnamed = page.actions(standing: .roleHeld, isActing: false)
         XCTAssertTrue(unnamed.actAs)
@@ -233,8 +241,22 @@ final class IdentityPresentationTests: XCTestCase {
         // Unknown presumes nothing, whoever is looking.
         for standing in [IdentityStanding.visitor, .owner, .admin, .editor] {
             let actions = IdentityPresentation.unknown("x").actions(standing: standing, isActing: false)
-            XCTAssertEqual(actions, IdentitySurfaceActions(share: true))
+            XCTAssertEqual(actions, IdentitySurfaceActions(share: true, aboutIdentity: true))
         }
+    }
+
+    func testCirclesNeverFiltersThePostsShelf() {
+        // Builders, 2026-12-16: one text post, Posts selected.
+        XCTAssertEqual(ProfileCirclesPolicy.content(mediaCount: 0, otherCount: 1), .gridOnly)
+        XCTAssertEqual(ProfileCirclesPolicy.content(mediaCount: 2, otherCount: 1), .canvasAndGrid)
+        XCTAssertEqual(ProfileCirclesPolicy.content(mediaCount: 2, otherCount: 0), .canvas)
+        XCTAssertEqual(ProfileCirclesPolicy.content(mediaCount: 0, otherCount: 0), .empty)
+    }
+
+    func testArtSeedIsStableAndHandleKeyed() {
+        XCTAssertEqual(IdentityArtSeed.hue(handle: "builders.modula", name: "Builders"),
+                       IdentityArtSeed.hue(handle: " Builders.Modula ", name: "Renamed"))
+        XCTAssertTrue((0..<1).contains(IdentityArtSeed.hue(handle: "design.modula")))
     }
 
     func testMonogram() {
