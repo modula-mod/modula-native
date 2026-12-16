@@ -1446,9 +1446,16 @@ struct CustomMascotEditor: View {
                     .frame(width: 22, height: 22)
                     .overlay(Circle().stroke(Color.primary.opacity(0.15), lineWidth: 1))
             }
+            // Tint was the only thing telling nine sliders apart.
             Slider(value: r, in: 0...1).tint(.red)
+                .accessibilityLabel("\(title) red")
+                .accessibilityValue("\(Int((r.wrappedValue * 255).rounded())) of 255")
             Slider(value: g, in: 0...1).tint(.green)
+                .accessibilityLabel("\(title) green")
+                .accessibilityValue("\(Int((g.wrappedValue * 255).rounded())) of 255")
             Slider(value: b, in: 0...1).tint(.blue)
+                .accessibilityLabel("\(title) blue")
+                .accessibilityValue("\(Int((b.wrappedValue * 255).rounded())) of 255")
         }
     }
 }

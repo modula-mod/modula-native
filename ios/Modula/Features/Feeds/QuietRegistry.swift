@@ -72,9 +72,9 @@ struct RegistrySection: Identifiable, Equatable, Sendable {
 
 enum QuietRegistryDecoder {
     static func date(_ raw: String) -> Date? {
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return fractional.date(from: raw) ?? ISO8601DateFormatter().date(from: raw)
+        // Fractional then plain, the shared cached pair; this allocated
+        // a formatter (two on a plain date) per decoded registry row.
+        ModulaISODate.parse(raw)
     }
 
     static func rests(from value: JSONValue) -> [TopicRest] {

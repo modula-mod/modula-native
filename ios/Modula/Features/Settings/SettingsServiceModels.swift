@@ -715,12 +715,9 @@ final class AccountExportModel {
     }
 
     nonisolated static func parseServerDate(_ value: String) -> Date? {
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: value) { return date }
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        return plain.date(from: value)
+        // Fractional then plain, the shared cached pair. expiryDate is a
+        // computed property, so this allocated on every reading of a row.
+        ModulaISODate.parse(value)
     }
 
     /// Page opened: find the export this account already has instead of

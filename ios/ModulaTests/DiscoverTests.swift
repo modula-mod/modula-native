@@ -1075,3 +1075,73 @@ final class XFindsANativeTests: XCTestCase {
         XCTAssertEqual(DiscoverRailSizing.topicWidth(container: 200, accessibility: false), 140)
     }
 }
+
+/// Batch G (2026-12-16): cached regexes and formatters must answer
+/// exactly what the per-call allocations answered. These pin the
+/// equivalence, not any speed: nothing here measures time.
+final class BatchGCachedFormatterTests: XCTestCase {
+    private let fractional = "2026-12-09T23:28:45.188Z"
+    private let plain = "2026-12-09T23:28:45Z"
+
+    func testSharedISOHelpersAgreeOnBothShapesAndRejectTheRest() {
+        for raw in [fractional, plain] {
+            let expected = ModulaISODate.parse(raw)
+            XCTAssertNotNil(expected, raw)
+            XCTAssertEqual(QuietRegistryDecoder.date(raw), expected, raw)
+            XCTAssertEqual(FamilyCentreFormatting.date(from: raw), expected, raw)
+            XCTAssertEqual(AccountExportModel.parseServerDate(raw), expected, raw)
+            XCTAssertEqual(QuietHoursWindow.isoDate(raw), expected, raw)
+            XCTAssertEqual(MolibooGenesisDate.parse(raw), expected, raw)
+        }
+        for raw in ["", "not a date", "2026-12-09"] {
+            XCTAssertNil(QuietRegistryDecoder.date(raw), raw)
+            XCTAssertNil(FamilyCentreFormatting.date(from: raw), raw)
+            XCTAssertNil(AccountExportModel.parseServerDate(raw), raw)
+            XCTAssertNil(QuietHoursWindow.isoDate(raw), raw)
+            XCTAssertNil(MolibooGenesisDate.parse(raw), raw)
+        }
+        XCTAssertNil(QuietHoursWindow.isoDate(nil))
+        XCTAssertNil(MolibooGenesisDate.parse(nil))
+        // Fractional seconds are really kept, not truncated to the plain form.
+        XCTAssertNotEqual(ModulaISODate.parse(fractional), ModulaISODate.parse(plain))
+    }
+
+    func testFractionalOutputRoundTrips() throws {
+        let date = try XCTUnwrap(ModulaISODate.parse(fractional))
+        for text in [QuietHoursWindow.isoString(date),
+                     AdvancedSearchFilters.iso.string(from: date)] {
+            let back = try XCTUnwrap(ModulaISODate.parse(text), text)
+            XCTAssertEqual(back.timeIntervalSince1970, date.timeIntervalSince1970, accuracy: 0.001, text)
+        }
+        XCTAssertNotNil(AdvancedSearchFilters.iso.date(from: fractional))
+    }
+
+    func testCachedExpressionsAreStableAcrossCalls() {
+        let text = "Words `code` and @andrei and https://example.com\n> quoted"
+        let first = ModulaWritingToolsPolicy.protectedRanges(in: text)
+        XCTAssertFalse(first.isEmpty)
+        XCTAssertEqual(ModulaWritingToolsPolicy.protectedRanges(in: text), first)
+        XCTAssertEqual(ModulaWritingToolsPolicy.longForm(text: text), .disabled)
+        XCTAssertEqual(ModulaWritingToolsPolicy.longForm(text: "Just words."), .complete)
+
+        XCTAssertEqual(HashtagTag.hashtags(in: "#Modula and #modula #București"),
+                       HashtagTag.hashtags(in: "#Modula and #modula #București"))
+        XCTAssertEqual(HashtagTag.hashtags(in: "#Modula and #modula"), ["modula"])
+
+        XCTAssertEqual(NodusPromptContract.normalize("<THINK>trace</THINK>\nanswer<|im_end|>"), "answer")
+        XCTAssertEqual(NodusPromptContract.normalize("<think>a\nb</think>answer"), "answer")
+        XCTAssertEqual(NodusPromptContract.normalize("plain answer"), "plain answer")
+    }
+
+    func testCachedDisplayFormattersStillAnswer() throws {
+        let now = try XCTUnwrap(ModulaISODate.parse(plain))
+        let relative = try XCTUnwrap(GubicPresentation.relative("2026-12-09T21:28:45Z", now: now))
+        XCTAssertFalse(relative.isEmpty)
+        XCTAssertEqual(GubicPresentation.relative("2026-12-09T21:28:45Z", now: now), relative)
+        XCTAssertNil(GubicPresentation.relative(nil, now: now))
+        XCTAssertNil(GubicPresentation.relative("not a date", now: now))
+
+        XCTAssertEqual(FamilyCentreFormatting.day(nil), "—")
+        XCTAssertNotEqual(FamilyCentreFormatting.day(now), "—")
+    }
+}

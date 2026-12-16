@@ -3865,6 +3865,7 @@ struct StoryCreateView: View {
                 }
                 Slider(value: $drawWidth, in: 2...22)
                     .tint(.white)
+                    .accessibilityLabel("Brush width")
                 Button {
                     if !strokes.isEmpty { strokes.removeLast(); scheduleBake() }
                     HapticEngine.shared.play(.selection)

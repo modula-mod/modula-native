@@ -113,11 +113,17 @@ enum GubicPresentation {
         }
     }
 
-    static func relative(_ iso: String?, now: Date = Date()) -> String? {
-        guard let iso, let date = ModulaISODate.parse(iso) else { return nil }
+    /// Cached as in ActivityRelativeTime: relative(_:) is read per
+    /// library and activity row. Read-only after configuration.
+    nonisolated(unsafe) private static let relativeFormatter: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .full
-        return formatter.localizedString(for: date, relativeTo: now)
+        return formatter
+    }()
+
+    static func relative(_ iso: String?, now: Date = Date()) -> String? {
+        guard let iso, let date = ModulaISODate.parse(iso) else { return nil }
+        return relativeFormatter.localizedString(for: date, relativeTo: now)
     }
 
     static func runtimeTitle(_ raw: String) -> String? {

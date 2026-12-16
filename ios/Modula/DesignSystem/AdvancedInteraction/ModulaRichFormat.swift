@@ -1442,21 +1442,26 @@ enum ModulaWritingToolsPolicy: Sendable, Equatable {
         protectedRanges(in: text).isEmpty ? .complete : .disabled
     }
 
+    /// Compiled once: `longForm(text:)` is evaluated in the article
+    /// editor body, so recompiling six expressions per call meant six
+    /// compilations per render of a draft. Same patterns, same order;
+    /// a pattern that failed to compile was skipped before and is
+    /// simply absent here. Read-only after creation.
+    nonisolated(unsafe) private static let protectedExpressions: [NSRegularExpression] = [
+        "```[\\s\\S]*?```",
+        "`[^`\\n]+`",
+        "(?m)^>.*$",
+        "https?://\\S+",
+        "\\$[^$\\n]+\\$",
+        "(?<![\\w.])[@#][\\w.]+",
+    ].compactMap { try? NSRegularExpression(pattern: $0) }
+
     /// Code blocks and spans, quoted lines, links, maths and typed
     /// references (@identity, #topic), merged where they overlap.
     static func protectedRanges(in text: String) -> [NSRange] {
-        let patterns = [
-            "```[\\s\\S]*?```",
-            "`[^`\\n]+`",
-            "(?m)^>.*$",
-            "https?://\\S+",
-            "\\$[^$\\n]+\\$",
-            "(?<![\\w.])[@#][\\w.]+",
-        ]
         let full = NSRange(location: 0, length: (text as NSString).length)
         var ranges: [NSRange] = []
-        for pattern in patterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+        for regex in protectedExpressions {
             ranges += regex.matches(in: text, range: full).map(\.range)
         }
         var merged: [NSRange] = []

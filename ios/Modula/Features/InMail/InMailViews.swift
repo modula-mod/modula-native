@@ -1446,6 +1446,7 @@ struct InMailFoldersView: View {
                     Image(systemName: "folder.badge.plus")
                 }
                 .disabled(app.inMail.foldersDisabled)
+                .accessibilityLabel("New folder")
                 .accessibilityIdentifier("inmail.folders.create")
             }
         }
