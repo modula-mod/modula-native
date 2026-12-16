@@ -372,3 +372,80 @@ final class IdentityPresentationTests: XCTestCase {
                        [PageLinkItem(label: "Website", url: "https://example.com")])
     }
 }
+
+/// Identity widgets (Andrei, 2026-12-16): show, hide and reorder the
+/// blocks above the tabs, saved per account and identity on device.
+/// Pure values; no simulator, no view.
+final class IdentityWidgetLayoutTests: XCTestCase {
+
+    func testDefaultIsTheStandingOrderWithEverythingShown() {
+        let layout = IdentityWidgetLayout()
+        XCTAssertEqual(layout.order, IdentityWidget.allCases)
+        XCTAssertEqual(layout.visible, IdentityWidget.allCases)
+        XCTAssertEqual(IdentityWidgetLayout(encoded: nil), layout)
+        XCTAssertEqual(IdentityWidgetLayout(encoded: ""), layout)
+        XCTAssertEqual(IdentityWidgetLayout(encoded: "nonsense"), layout,
+                       "a corrupt slot is the standing order, never a crash")
+    }
+
+    func testHideShowAndReorderRoundTrip() {
+        var layout = IdentityWidgetLayout()
+        layout.setVisible(.postingActivity, false)
+        layout.setVisible(.creatorStudio, false)
+        layout.move(.links, by: -1)
+        layout.move(.highlights, by: -1)
+        XCTAssertEqual(layout.order.first, .highlights, "the top stays put")
+        layout.move(.highlights, by: 1)
+        XCTAssertFalse(layout.visible.contains(.postingActivity))
+        XCTAssertFalse(layout.visible.contains(.creatorStudio))
+        XCTAssertEqual(IdentityWidgetLayout(encoded: layout.encoded), layout)
+        layout.setVisible(.postingActivity, true)
+        XCTAssertTrue(layout.isVisible(.postingActivity))
+        var ends = IdentityWidgetLayout()
+        ends.move(.links, by: 1)
+        XCTAssertEqual(ends.order.last, .links, "the bottom stays put")
+    }
+
+    func testUnknownRemovedAndDuplicateIDsAreDropped() {
+        let layout = IdentityWidgetLayout(
+            encoded: "links,removed-widget,links,highlights|links,removed-widget")
+        XCTAssertEqual(layout.order.first, .links, "first place wins")
+        XCTAssertEqual(Set(layout.order), Set(IdentityWidget.allCases))
+        XCTAssertEqual(layout.order.count, IdentityWidget.allCases.count)
+        XCTAssertEqual(layout.hidden, [.links])
+    }
+
+    func testAWidgetAddedSinceTheChoiceWasSavedAppearsShownInPlace() {
+        // A choice saved before posting activity and showcase existed.
+        let layout = IdentityWidgetLayout(
+            encoded: "highlights,creator-studio,year-in-review,featured-modules,pinned-posts,links|")
+        XCTAssertTrue(layout.isVisible(.postingActivity))
+        XCTAssertTrue(layout.isVisible(.showcase))
+        let order = layout.order
+        XCTAssertEqual(order.firstIndex(of: .showcase),
+                       order.firstIndex(of: .highlights).map { $0 + 1 },
+                       "new blocks land after their standing neighbour")
+        XCTAssertEqual(order.firstIndex(of: .postingActivity),
+                       order.firstIndex(of: .pinnedPosts).map { $0 + 1 })
+    }
+
+    func testChoiceIsRememberedPerAccountAndIdentityOnly() {
+        let defaults = UserDefaults(suiteName: "identity-widgets-tests")!
+        defaults.removePersistentDomain(forName: "identity-widgets-tests")
+        var layout = IdentityWidgetLayout()
+        layout.setVisible(.showcase, false)
+        layout.move(.postingActivity, by: -1)
+        IdentityWidgetLayoutStore.save(layout, account: "Me", handle: "Ada", defaults: defaults)
+        XCTAssertEqual(IdentityWidgetLayoutStore.load(account: "me", handle: "ada", defaults: defaults),
+                       layout, "the durable slot is what a relaunch reads")
+        XCTAssertEqual(IdentityWidgetLayoutStore.load(account: "me", handle: "bo", defaults: defaults),
+                       IdentityWidgetLayout(), "switching identity never leaks a choice")
+        XCTAssertEqual(IdentityWidgetLayoutStore.load(account: "other", handle: "ada", defaults: defaults),
+                       IdentityWidgetLayout(), "no choice crosses accounts")
+        XCTAssertGreaterThan(defaults.integer(forKey: IdentityWidgetLayoutStore.revisionKey), 0,
+                             "a save bumps the revision an on-screen identity reads")
+        XCTAssertTrue(AccountScopedDefaultsPurge.accountKeyPrefixes.contains {
+            IdentityWidgetLayoutStore.key(account: "me", handle: "ada").hasPrefix($0)
+        }, "the family leaves with the account")
+    }
+}

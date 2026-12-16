@@ -21,6 +21,9 @@ struct ProfileView: View {
     /// Round 15: the own-profile checklist card, hidden for good once dismissed.
     @AppStorage("profile.strength.dismissed.v1") private var strengthDismissed = false
     @State private var mutualsMemo = ProfileMutualsMemo()
+    /// This identity's saved widget order, read once per revision.
+    @State private var widgetMemo = IdentityWidgetLayoutMemo()
+    @AppStorage(IdentityWidgetLayoutStore.revisionKey) private var widgetRevision = 0
     @Environment(\.accessibilityReduceTransparency) private var navReduceTransparency
     @Environment(\.accessibilityReduceMotion) private var navReduceMotion
     @AppStorage(MascotProfileSettings.showOnProfileKey) private var showProfileMascot = true
@@ -1065,67 +1068,95 @@ struct ProfileView: View {
                     }
                 }
 
-                AnyView(highlights(profile))
-                    .modulaPageEntrance(delay: 0.12)
-
                 // Levels & badges wait on Greenfield: flag-gated and fed `nil` until a producer exists.
                 if FeatureFlagRegistry.isEnabled("profile.progression"), let progression = profileProgression(profile) {
                     ProfileProgressionCard(progression: progression)
                         .modulaPageEntrance(delay: 0.13)
                 }
 
-                if isOwnProfile, !app.profile.visitorPreviewActive {
-                    ProfileShowcaseShelf()
-                        .modulaPageEntrance(delay: 0.13)
-                    creatorStudioRow
-                        .modulaPageEntrance(delay: 0.14)
+                // The blocks above the tabs, in the order this
+                // identity chose in Edit Identity (Andrei,
+                // 2026-12-16: "profile widgets like posting
+                // activity, etc / Need to edit them"). Only the
+                // owner's own device holds that choice, so visitor
+                // preview and everyone else keep the standing order.
+                ForEach(identityWidgets(profile)) { widget in
+                    identityWidgetView(widget, profile)
                 }
-
-                // P20 Year in Review: own profile only; the store decides
-                // visibility (December, or once a recap exists).
-                if isOwnProfile, !app.profile.visitorPreviewActive, app.recap.showsEntry {
-                    RecapEntryCard(year: app.recap.currentYear) {
-                        showsRecap = true
-                    }
-                    .modulaPageEntrance(delay: 0.135)
-                }
-
-                if !session.modules.items.isEmpty {
-                    ProfileFeaturedModulesRow(
-                        products: session.modules.items,
-                        installedIDs: app.catalogue.installedIDs,
-                        showsSeeAll: shelfSet.canOpen(.modules),
-                        onOpen: openModule,
-                        onSeeAll: { openSection(.modules) }
-                    )
-                    .modulaPageEntrance(delay: 0.14)
-                }
-
-                let pinned = session.posts.items.filter(\.isPinned)
-                if !pinned.isEmpty {
-                    ProfilePinnedRail(posts: Array(pinned.prefix(6)))
-                        .modulaPageEntrance(delay: 0.15)
-                }
-
-                // Round 43: 12-week posting heatmap from the posts already loaded (memoised per profile).
-                if session.posts.items.count >= 3 {
-                    let activity = ProfileActivity.grid(
-                        for: String(describing: profile.id),
-                        posts: session.posts.items.map { (id: $0.id, createdAt: $0.createdAt) }
-                    )
-                    if activity.total >= 3 {
-                        ProfileActivityGridView(grid: activity)
-                            .modulaPageEntrance(delay: 0.16)
-                    }
-                }
-
-                AnyView(linksPreviewSection(profile))
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.leading, leadingInteractionInset)
             .padding(.trailing, trailingInteractionInset)
             .padding(.top, 14)
             .padding(.bottom, 14)
+    }
+
+    /// The visible blocks that have something to show, in the chosen
+    /// order. Highlights always mount when shown: their load lives in
+    /// the row itself, so gating on loaded stories would never load.
+    private func identityWidgets(_ profile: ModulaProfile) -> [IdentityWidget] {
+        let layout = isOwnProfile && !app.profile.visitorPreviewActive
+            ? widgetMemo.layout(account: accountHandle, handle: profile.handle,
+                                revision: widgetRevision)
+            : IdentityWidgetLayout()
+        let own = isOwnProfile && !app.profile.visitorPreviewActive
+        return layout.visible.filter { widget in
+            switch widget {
+            case .highlights: true
+            case .showcase, .creatorStudio: own
+            case .yearInReview: own && app.recap.showsEntry
+            case .featuredModules: !session.modules.items.isEmpty
+            case .pinnedPosts: session.posts.items.contains(where: \.isPinned)
+            case .postingActivity:
+                session.posts.items.count >= 3 && postingActivity(profile).total >= 3
+            case .links: !profile.publicLinks.isEmpty
+            }
+        }
+    }
+
+    /// Round 43: 12-week posting heatmap from the posts already loaded (memoised per profile).
+    private func postingActivity(_ profile: ModulaProfile) -> ProfileActivity.Grid {
+        ProfileActivity.grid(
+            for: String(describing: profile.id),
+            posts: session.posts.items.map { (id: $0.id, createdAt: $0.createdAt) }
+        )
+    }
+
+    /// One block, exactly as it always rendered; only its place and
+    /// presence are the owner's to choose.
+    private func identityWidgetView(_ widget: IdentityWidget, _ profile: ModulaProfile) -> AnyView {
+        switch widget {
+        case .highlights:
+            AnyView(highlights(profile).modulaPageEntrance(delay: 0.12))
+        case .showcase:
+            AnyView(ProfileShowcaseShelf().modulaPageEntrance(delay: 0.13))
+        case .creatorStudio:
+            AnyView(creatorStudioRow.modulaPageEntrance(delay: 0.14))
+        case .yearInReview:
+            // P20 Year in Review: own identity only; the store decides
+            // visibility (December, or once a recap exists).
+            AnyView(RecapEntryCard(year: app.recap.currentYear) {
+                showsRecap = true
+            }
+            .modulaPageEntrance(delay: 0.135))
+        case .featuredModules:
+            AnyView(ProfileFeaturedModulesRow(
+                products: session.modules.items,
+                installedIDs: app.catalogue.installedIDs,
+                showsSeeAll: shelfSet.canOpen(.modules),
+                onOpen: openModule,
+                onSeeAll: { openSection(.modules) }
+            )
+            .modulaPageEntrance(delay: 0.14))
+        case .pinnedPosts:
+            AnyView(ProfilePinnedRail(posts: Array(session.posts.items.filter(\.isPinned).prefix(6)))
+                .modulaPageEntrance(delay: 0.15))
+        case .postingActivity:
+            AnyView(ProfileActivityGridView(grid: postingActivity(profile))
+                .modulaPageEntrance(delay: 0.16))
+        case .links:
+            AnyView(linksPreviewSection(profile))
+        }
     }
 
     /// Own-profile entry point for the Studio: create, reply, analytics
@@ -1843,7 +1874,7 @@ struct ProfileView: View {
         // rename or retarget is what renders after the re-read.
         if let id = selectedCustomTab?.id,
            let custom = customTabs(profile).first(where: { $0.id == id }) {
-            return AnyView(ProfileCustomTabContent(tab: custom).id(custom.id))
+            return AnyView(ProfileCustomTabContent(tab: custom).id(custom.id).modulaPlainEmptyStates())
         }
         let selected = selectedShelf(profile)
         return AnyView(VStack(alignment: .leading, spacing: 8) {
@@ -1910,7 +1941,12 @@ struct ProfileView: View {
             case .replies, .saved, .liked, .links:
                 break
             }
-        })
+        }
+        // Andrei, 2026-12-16, red box round "No connections yet":
+        // no outline, no background in the identity tabs. Every tab
+        // empty state sits plainly on the page; loading skeletons
+        // and error states here never had a card.
+        .modulaPlainEmptyStates())
     }
 
     /// Grid ↔ list swap: crossfade + rise (opacity only under Reduce Motion).

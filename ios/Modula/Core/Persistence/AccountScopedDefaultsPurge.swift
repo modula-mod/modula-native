@@ -272,6 +272,9 @@ enum AccountScopedDefaultsPurge {
         // identity and tab: the keys name the departing account and
         // every identity it rearranged.
         "identity.tab-layout.v1.",
+        // Identity widget order and hidden set, one slot per account
+        // handle and identity: the keys name the departing account.
+        "identity.widgets.v1.",
         // Find 548: saved legal-document section, one slot per document.
         "settings.legal.readingPlace.v1.",
     ]
