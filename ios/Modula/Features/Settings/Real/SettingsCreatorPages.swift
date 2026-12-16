@@ -198,7 +198,7 @@ struct CreatorInsightsView: View {
             ? insights.viewTrackingSince.flatMap { ModulaISODate.parse($0) ?? CreatorInsightsResponse.dayFormatter.date(from: $0) }
             : nil
         let realDays = insights.series
-            .filter { $0.day != .distantPast && (trackingStart.map { start in $0.day.addingTimeInterval(86_400) > start } ?? true) }
+            .filter { record in record.day != .distantPast && (trackingStart.map { start in record.day.addingTimeInterval(86_400) > start } ?? true) }
             .sorted { $0.day < $1.day }
         let selectedIndex = selectedRawDay.flatMap { Self.nearestIndex(days: realDays.map(\.day), to: $0) }
         let selected = selectedIndex.map { realDays[$0] }
