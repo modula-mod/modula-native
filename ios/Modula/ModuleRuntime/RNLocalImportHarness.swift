@@ -193,8 +193,8 @@ struct RNLocalImportDescriptor: Equatable, Sendable {
 
 @MainActor
 enum RNLocalImportHarness {
-    static let maximumDescriptorBytes = 16_384
-    static let maximumImports = 8
+    nonisolated static let maximumDescriptorBytes = 16_384
+    nonisolated static let maximumImports = 8
     /// The closed vocabulary a local import may declare: the RN bridge
     /// actions this host really executes, minus the Finance-scoped ones,
     /// plus the identity id the root props can carry. Declarative
