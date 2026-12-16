@@ -1613,6 +1613,63 @@ struct ProfileView: View {
         HapticEngine.shared.play(.selection)
     }
 
+    /// A bar shelf chosen by its word or by its dropdown: the same
+    /// landing either way, so a view picked from an unselected tab
+    /// is the view on show, never a change made out of sight.
+    private func selectShelf(_ tab: ProfileShelfTab) {
+        selectedCustomTab = nil
+        transientShelf = nil
+        shelfChosenByUser = true
+        withAnimation(ModulaEffectGate.reduceMotion(systemReduceMotion)
+                        ? nil : .spring(response: 0.34, dampingFraction: 0.82)) {
+            shelf = tab
+        }
+    }
+
+    /// The dropdown under a tab's own chevron (Andrei, 2026-12-16:
+    /// "I'm not seeing any dropdown on the profile like on X").
+    /// Only what the identity posts route can really answer, in the
+    /// same remembered choice the trailing View entry writes, so
+    /// the two can never disagree: Media is all media, photos or
+    /// videos, and the tab renames itself to the choice; Posts is
+    /// all or text posts. Both carry the named sort, because both
+    /// queries apply the one shared sort -- recent, or most liked
+    /// only where the server confirms it applied that exact view
+    /// and order, an honest unavailable shelf until then, never a
+    /// re-sorted recent page, with Recent first reachable in the
+    /// same dropdown. No Highlights, no Replies, no livestreams: no
+    /// producer or field stands behind them (see
+    /// IdentityTabDropdownPolicy). Layout, grid size and the
+    /// view's address stay in View, beside Edit.
+    private func tabDropdown(_ tab: ProfileShelfTab, profile: ModulaProfile) -> IdentityShelfMenu? {
+        let views = IdentityTabDropdownPolicy.views(for: tab)
+        guard !views.isEmpty else { return nil }
+        let current = tab == .posts ? shelfChoice.posts : shelfChoice.media
+        var sections: [IdentityShelfMenu.Section] = [
+            .init(id: "show", title: nil, options: views.map { view in
+                .init(id: view.rawValue, title: view.menuTitle, symbol: view.symbol,
+                      selected: view == current) {
+                    chooseShelf({ choice in
+                        if tab == .posts { choice.posts = view } else { choice.media = view }
+                    }, profile: profile)
+                    selectShelf(tab)
+                }
+            }),
+        ]
+        let sorts = IdentityTabDropdownPolicy.sorts(for: tab)
+        if !sorts.isEmpty {
+            sections.append(.init(id: "sort", title: "Sort by", options: sorts.map { sort in
+                .init(id: sort.rawValue, title: sort.title, symbol: sort.symbol,
+                      selected: sort == shelfChoice.sort) {
+                    chooseShelf({ $0.sort = sort }, profile: profile)
+                    selectShelf(tab)
+                }
+            }))
+        }
+        return IdentityShelfMenu(sections: sections,
+                                 accessibilityValue: shelfChoice.sort.title)
+    }
+
     /// The real options of the shelf on show, in one named View
     /// menu: what to show and the named sort for the two shelves
     /// that have them, the posts layout on Posts alone, the grid
@@ -1624,7 +1681,7 @@ struct ProfileView: View {
         var sections: [IdentityShelfMenu.Section] = []
         var currentView: IdentityPostView?
         if tab == .posts || tab == .media {
-            let views: [IdentityPostView] = tab == .posts ? [.all, .text] : [.media, .photos, .videos]
+            let views = IdentityTabDropdownPolicy.views(for: tab)
             let current = tab == .posts ? shelfChoice.posts : shelfChoice.media
             currentView = current
             sections.append(.init(id: "show", title: "Show", options: views.map { view in
@@ -1717,7 +1774,6 @@ struct ProfileView: View {
         }()
         let viewMenu = contentShelf.flatMap { shelfMenu($0, profile: profile) }
         let stickTop = ProfileFullBleedMetrics.windowSafeAreaTop + 44
-        let reduce = ModulaEffectGate.reduceMotion(systemReduceMotion)
         // One line while the words fit one. At accessibility text
         // sizes View and Edit would squeeze the tabs into a slot
         // too narrow to read, so the actions take their own line
@@ -1743,16 +1799,16 @@ struct ProfileView: View {
                 onSelect: { choice in
                     switch choice {
                     case .shelf(let tab):
-                        selectedCustomTab = nil
-                        transientShelf = nil
-                        shelfChosenByUser = true
-                        withAnimation(reduce ? nil : .spring(response: 0.34, dampingFraction: 0.82)) { shelf = tab }
+                        selectShelf(tab)
                     case .custom(let id):
                         guard let tab = customs.first(where: { $0.id == id }) else { return }
                         selectedCustomTab = tab
                     }
                     HapticEngine.shared.play(.selection)
-                })
+                },
+                // Posts and Media carry their chevron in the row,
+                // selected or not; every other word stands plain.
+                dropdown: { tabDropdown($0, profile: profile) })
                 .spatialGesturePriority()
                 .frame(maxWidth: .infinity, alignment: .leading)
 
