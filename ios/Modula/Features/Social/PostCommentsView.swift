@@ -994,7 +994,7 @@ final class PostCommentsStore {
         }
     }
 
-    func report(_ comment: SocialComment, category: String) async {
+    func report(_ comment: SocialComment, category: ModulaReportCategory) async {
         do {
             try await repository.reportComment(commentID: comment.id, category: category)
             HapticEngine.shared.play(.success)
@@ -2353,13 +2353,13 @@ struct PostCommentsView: View {
                 Button(role: .destructive) { menuComment = nil; Task { await store.delete(comment) } } label: { Label("Delete", systemImage: "trash") }
                     .foregroundStyle(.red)
             } else {
-                Menu {
-                    Button("Spam") { menuComment = nil; Task { await store.report(comment, category: "spam") } }
-                    Button("Harassment") { menuComment = nil; Task { await store.report(comment, category: "harassment") } }
-                    Button("Impersonation") { menuComment = nil; Task { await store.report(comment, category: "impersonation") } }
-                    Button("Illegal content") { menuComment = nil; Task { await store.report(comment, category: "illegal-content") } }
-                    Button("Something else") { menuComment = nil; Task { await store.report(comment, category: "other") } }
-                } label: { Label("Report", systemImage: "exclamationmark.bubble") }
+                if app.postActions.capabilities.reportComment {
+                    Menu {
+                        ForEach(ModulaReportCategory.allCases) { category in
+                            Button(category.title) { menuComment = nil; Task { await store.report(comment, category: category) } }
+                        }
+                    } label: { Label("Report", systemImage: "exclamationmark.bubble") }
+                }
                 Button { menuComment = nil; muteAuthor(comment, store: store) } label: {
                     Label("Mute author", systemImage: "speaker.slash")
                 }

@@ -8,19 +8,31 @@ a lawyer where noted) before submission.
 
 - Display name and permission strings use lowercase **modula**.
 - Draft privacy text no longer says in-app deletion is unavailable:
-  Settings > Account > Delete Account is real
+  Settings > Account > Delete Account schedules it
   (`POST /v1/account/deletion-requests`, 7-day grace, cancellable,
-  password step-up). Wording is factual only; the document stays a
-  draft (0.1.1-draft).
-- Reporting: the live post menu already reports
-  (`POST /v1/reports`, author target with the post id in details),
-  comments report with `targetType: "comment"`, messages and profiles
-  report, Settings lists `/v1/reports/me`, and blocking exists. The
-  stale `reportPost`/`reportComment = false` flags made the
-  data/accessibility menu hide rows the live menu shows; both now
-  agree. Not proven: server acceptance of every category string
-  (e.g. comment `illegal-content`) — verify against Greenfield
-  before submission; a refused report errors, it does not fake success.
+  password step-up; verified in the deployed Greenfield source
+  fd79f336). Wording is factual only; the document stays a draft
+  (0.1.1-draft). **Open, not fixed here:** no worker or client call
+  was found that advances a deletion request once the grace period
+  ends (the only `/advance` caller is the export flow), so automatic
+  execution is unproven and must be settled before submission.
+- Reporting, verified against the deployed Greenfield source
+  (fd79f336, moderation repository): `POST /v1/reports` accepts
+  targetType post / comment / profile / story / message /
+  module_review / live-stream / other, requires the target row to
+  exist, and accepts exactly six categories (spam, harassment,
+  impersonation, illegal-content, privacy, other). Native now
+  targets the post itself on every surface that draws the rows
+  (live menu, Home, identity, post detail, shared feed, Reels,
+  VoiceOver actions), comments target the comment, and one
+  `ModulaReportCategory` vocabulary serves posts, comments and
+  lives. It did not before: Home sent display strings as categories
+  against the author, so Greenfield refused them, and several hosts
+  dropped "Mark as spam" entirely. Settings lists `/v1/reports/me`;
+  blocking exists. A refused report says so; it never fakes success.
+  Not proven: a report sent from a phone, or a moderation queue
+  anyone can actually work in production — UGC review needs both,
+  and who holds admin moderation is a server decision.
 
 ## Background modes — verified, unchanged
 
@@ -84,7 +96,8 @@ manifests (LiveKit, React Native).
 3. Confirm the privacy inventory above, then fill the manifest and
    App Store Connect answers together.
 4. Age rating, UGC declaration (reporting/blocking/filtering),
-   account deletion is in-app (done), sign-in options review
+   account deletion scheduled in-app (automatic execution after
+   the grace period still to prove, above), sign-in options review
    (passkeys currently fail: associated domains missing), and a
    demo/review account.
 5. Modules/downloadable code (Guideline 4.7 / 2.5.2): what ships in

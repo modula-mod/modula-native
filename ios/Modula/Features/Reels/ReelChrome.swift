@@ -352,6 +352,10 @@ struct ReelQuickMenu: View {
     var onInsights: (() -> Void)? = nil
     var onSleepTimer: ((Int) -> Void)? = nil
     var sleepMinutesLeft: Int? = nil
+    /// Nil unless this reel is a stranger's post the server can be
+    /// told about: Reels drew no report row at all, and a row for a
+    /// reel with no post would be a fake one.
+    var onReport: ((ModulaReportCategory) -> Void)? = nil
     var onDismiss: () -> Void
 
     private static let rates: [Double] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
@@ -435,8 +439,20 @@ struct ReelQuickMenu: View {
 
             Divider().padding(.horizontal, ModulaSpacing.sm)
 
-            row("Hide reel", symbol: "eye.slash", id: "reels.menu.hide", action: onHide)
-                .padding(.vertical, ModulaSpacing.xxs)
+            VStack(spacing: 0) {
+                row("Hide reel", symbol: "eye.slash", id: "reels.menu.hide", action: onHide)
+                if let onReport {
+                    Menu {
+                        ForEach(ModulaReportCategory.allCases) { category in
+                            Button(category.title, role: .destructive) { onReport(category); onDismiss() }
+                        }
+                    } label: {
+                        rowLabel("Report reel", symbol: "flag", checked: false)
+                    }
+                    .accessibilityIdentifier("reels.menu.report")
+                }
+            }
+            .padding(.vertical, ModulaSpacing.xxs)
         }
         .frame(width: 270)
         .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)

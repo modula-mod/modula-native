@@ -3382,8 +3382,11 @@ struct ProfileView: View {
             Task {
                 await app.profile.mute(identity: identity, handleHint: profile?.handle)
             }
-        case "report":
-            confirmsReport = true
+        case "report", "spam":
+            // The post, not the identity: this used to open "Report
+            // this identity?" for a post row and drop "spam". The
+            // identity's own menu still owns that dialog.
+            PostMenuExecutor.reportAction(action.id, post: post, ownership: PostOwnership(relationship), app: app)
         case "edit-post":
             app.navigation.open(.post(post.id, .edit))
         case "delete":

@@ -228,7 +228,10 @@ private struct ContentPostCatalogPage: View {
                     onLike: { railLiked.toggle() }, onComment: { commentsPresented = true },
                     onSave: { railSaved.toggle() }, onShare: { railNotice = "Share selected · preview only" },
                     onReactLongPress: { railNotice = "Reaction selected · preview only" },
-                    onContextAction: { railNotice = "\($0.title) selected · preview only" })
+                    onContextAction: { railNotice = "\($0.title) selected · preview only" },
+                    // A fixture is nobody's stranger: no report, block
+                    // or follow row may send a laboratory id to the server.
+                    ownership: .owned)
                     .padding(.trailing, 12)
             }
             .frame(height: 380)

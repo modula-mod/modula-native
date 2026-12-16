@@ -1082,6 +1082,82 @@ final class Find164FeedTruthTests: XCTestCase {
     }
 }
 
+/// #826: the report rows must be able to work on every surface that
+/// draws them. Greenfield (deployed fd79f336, moderation repository)
+/// accepts exactly six categories and a post or comment target that
+/// exists; Home used to send display strings against the author, and
+/// several hosts dropped "spam" into `default`. The handlers
+/// themselves are SwiftUI, so this pins the vocabulary, the body and
+/// every data-menu builder they read; the host sweep is in the PR.
+final class PostReportRoutingTests: XCTestCase {
+    func testCategoriesAreExactlyTheServerAllowlist() {
+        XCTAssertEqual(Set(ModulaReportCategory.allCases.map(\.rawValue)),
+                       ["spam", "harassment", "impersonation", "illegal-content", "privacy", "other"])
+    }
+
+    func testActionIDsResolveOnlyToAcceptedCategories() {
+        XCTAssertEqual(ModulaReportCategory.postAction("report"), .other)
+        XCTAssertEqual(ModulaReportCategory.postAction("spam"), .spam)
+        XCTAssertEqual(ModulaReportCategory.postAction("report:illegal-content"), .illegalContent)
+        XCTAssertEqual(ModulaReportCategory.postAction("report:privacy"), .privacy)
+        // The rows and strings the server used to refuse.
+        for refused in ["report:hate", "report:misinformation", "report:violence",
+                        "Harassment or bullying", "Inappropriate content", "hide", "save"] {
+            XCTAssertNil(ModulaReportCategory.postAction(refused), refused)
+        }
+    }
+
+    func testBodyTargetsTheContentItself() {
+        let post = ModulaReportCategory.body(targetType: "post", targetID: "post-1", category: .spam)
+        XCTAssertEqual(post["targetType"]?.string, "post")
+        XCTAssertEqual(post["targetId"]?.string, "post-1")
+        XCTAssertEqual(post["category"]?.string, "spam")
+        XCTAssertNil(post["details"], "No author target, no id buried in details")
+        let comment = ModulaReportCategory.body(targetType: "comment", targetID: "c-1", category: .illegalContent)
+        XCTAssertEqual(comment["targetType"]?.string, "comment")
+        XCTAssertEqual(comment["category"]?.string, "illegal-content")
+    }
+
+    func testEveryDrawnReportRowResolvesAndTheFlagRemovesThemAll() {
+        let caps = PostBackendCapabilities.production
+        XCTAssertTrue(caps.reportPost)
+        XCTAssertTrue(caps.reportComment)
+        for items in [
+            PostContextActions.menu(isOwn: false, saved: false, capabilities: caps),
+            PostContextActions.immersivePanel(isOwn: false, saved: false, capabilities: caps),
+            PostContextActions.railContextActions(saved: false, capabilities: caps),
+        ] {
+            let ids = items.map(\.id)
+            XCTAssertTrue(ids.contains("report"))
+            XCTAssertTrue(ids.contains("spam"))
+            for id in ids where id == "report" || id == "spam" {
+                XCTAssertNotNil(ModulaReportCategory.postAction(id), id)
+            }
+        }
+        XCTAssertTrue(PostContextActions.commentMenu(isOwn: false, capabilities: caps)
+            .contains { $0.id == "report" })
+
+        var off = caps
+        off.reportPost = false
+        off.reportComment = false
+        XCTAssertFalse(PostOwnership.other.menuRows(capabilities: off).report,
+                       "The live menu reads the same row, so off means off everywhere")
+        XCTAssertFalse(PostContextActions.menu(isOwn: false, saved: false, capabilities: off)
+            .contains { $0.id == "report" || $0.id == "spam" })
+        XCTAssertFalse(PostContextActions.commentMenu(isOwn: false, capabilities: off)
+            .contains { $0.id == "report" })
+    }
+
+    func testManagedAndOwnPostsGetNoReportRow() {
+        for standing in [PostOwnership.primary, .acting, .owned, .pageRole] {
+            XCTAssertFalse(standing.menuRows(capabilities: .production).report, "\(standing)")
+            XCTAssertFalse(PostContextActions.menu(ownership: standing, saved: false)
+                .contains { $0.id == "report" || $0.id == "spam" }, "\(standing)")
+        }
+        XCTAssertFalse(PostContextActions.commentMenu(isOwn: true).contains { $0.id == "report" })
+    }
+}
+
 /// 2026-12-13 P0: posts would neither scroll nor swipe on Andrei's
 /// phone. These pin the arbitration that replaced the SwiftUI drags
 /// on every card and the swipe pan's failure requirement.

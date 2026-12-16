@@ -900,6 +900,12 @@ struct PostDetailView: View {
                     }
                 }
             }
+        case "report", "spam":
+            // Against the post itself; the screen leaves only once
+            // the server has the report, never on the tap.
+            PostMenuExecutor.reportAction(action.id, post: post, ownership: ownership, app: app) {
+                dismiss()
+            }
         default:
             break
         }

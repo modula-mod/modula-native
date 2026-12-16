@@ -331,11 +331,19 @@ actor GreenfieldPostRepository: PostRepository {
         }
     }
 
-    func reportComment(commentID: SocialCommentID, category: String) async throws {
+    func reportPost(postID: SocialPostID, category: ModulaReportCategory) async throws {
         let _: JSONValue = try await client.authenticatedJSON(
             "POST",
             path: "/v1/reports",
-            body: .object(["targetType": .string("comment"), "targetId": .string(commentID), "category": .string(category)])
+            body: ModulaReportCategory.body(targetType: "post", targetID: postID, category: category)
+        )
+    }
+
+    func reportComment(commentID: SocialCommentID, category: ModulaReportCategory) async throws {
+        let _: JSONValue = try await client.authenticatedJSON(
+            "POST",
+            path: "/v1/reports",
+            body: ModulaReportCategory.body(targetType: "comment", targetID: commentID, category: category)
         )
     }
 
