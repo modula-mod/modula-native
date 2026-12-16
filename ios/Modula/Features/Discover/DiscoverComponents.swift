@@ -340,7 +340,7 @@ struct DiscoverFollowLabel: View {
             } else {
                 Image(systemName: person.isFollowing ? "checkmark" : "plus")
                     .font(.caption2.weight(.bold))
-                    .contentTransition(.symbolEffect(.replace))
+                    .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                     // Enhancements-50: Reduce Motion skips the bounce and the snappy flip.
                     .symbolEffect(.bounce, value: reduceMotion ? false : person.isFollowing)
             }

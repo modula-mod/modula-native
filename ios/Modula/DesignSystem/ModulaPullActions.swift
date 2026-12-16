@@ -127,7 +127,7 @@ struct ModulaPullActionsChooser: View {
             } else {
                 Image(systemName: item.symbol)
                     .font(.system(size: 16, weight: selected ? .semibold : .medium))
-                    .symbolEffect(.bounce, value: reduceMotion ? false : selected)
+                    .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? false : selected)
             }
             Text(item.title)
                 .font(.caption2.weight(selected ? .semibold : .medium))

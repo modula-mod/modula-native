@@ -707,7 +707,7 @@ struct ModulaVoiceInputControl: View {
         Image(systemName: dictation.isListening ? "mic.fill" : "mic")
             .font(.system(size: 17, weight: .semibold))
             .foregroundStyle(dictation.isListening ? Color.red : Color.secondary)
-            .symbolEffect(.variableColor.iterative, isActive: dictation.isListening && !reduceMotion)
+            .symbolEffect(.variableColor.iterative, isActive: dictation.isListening && !ModulaEffectGate.reduceMotion(reduceMotion))
             .frame(width: 36, height: 44)
             .contentShape(Rectangle())
             .gesture(pressGesture)

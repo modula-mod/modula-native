@@ -90,7 +90,7 @@ struct AuthGlassField<Focus: Hashable>: View {
                     .font(.body.weight(.medium))
                     .foregroundStyle(hasError ? Color.red : (isFocused ? accent : restingInk))
                     .frame(width: iconWidth)
-                    .contentTransition(.symbolEffect(.replace))
+                    .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
                     .accessibilityHidden(true)
                 ZStack(alignment: .leading) {
                     Text(title)
@@ -114,7 +114,7 @@ struct AuthGlassField<Focus: Hashable>: View {
                         Image(systemName: revealed ? "eye.slash" : "eye")
                             .font(.body.weight(.medium))
                             .foregroundStyle(restingInk)
-                            .contentTransition(.symbolEffect(.replace))
+                            .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
                             .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
                     }
                     .buttonStyle(.plain)

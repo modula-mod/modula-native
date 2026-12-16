@@ -93,7 +93,7 @@ struct MolibooNeedBubble: View {
                 }
         }
         .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: nil))
-        .symbolEffect(.pulse, isActive: animating && !reduceMotion)
+        .symbolEffect(.pulse, isActive: animating && !ModulaEffectGate.reduceMotion(reduceMotion))
         .accessibilityLabel("\(need.title). \(need.actionTitle)")
         .accessibilityIdentifier("world.need.\(need.rawValue)")
     }

@@ -813,6 +813,12 @@ struct StoryViewer: View {
     @State private var expandedVideo: ModulaAttachment?
     @State private var replyDraft = ""
     @State private var reactedLocally = false
+    /// Bumped for every quick reaction on a story, so only the latest
+    /// one may roll local state back or show its receipt. A first
+    /// reaction that fails after a second was tapped must not take
+    /// the second one back with it; the server writes themselves are
+    /// never held back or cancelled by this.
+    @State private var quickReactionGenerations: [StoryID: Int] = [:]
     @State private var burstEmoji: String?
     /// Brief "Sent" chip above the reply bar after a reply or reaction is delivered.
     @State private var sentReceipt: String?
@@ -1396,6 +1402,8 @@ struct StoryViewer: View {
                 Button {
                     let previousEmoji = LocalEmojiReactionStore.shared.emoji(for: "story:\(item.id)")
                     let previousReacted = reactedLocally
+                    let generation = (quickReactionGenerations[item.id] ?? 0) + 1
+                    quickReactionGenerations[item.id] = generation
                     LocalEmojiReactionStore.shared.set(emoji, for: "story:\(item.id)")
                     recentReactionsRaw = StoryQuickReactionOrder.recording(emoji, into: recentReactionsRaw)
                     reactedLocally = true
@@ -1413,9 +1421,11 @@ struct StoryViewer: View {
                         }
                         if canReply, !item.isOwn, await app.stories.reply(to: item.id, text: emoji) {
                             delivered = true
-                            showSentReceipt("Sent \(emoji)")
+                            if quickReactionGenerations[item.id] == generation {
+                                showSentReceipt("Sent \(emoji)")
+                            }
                         }
-                        if !delivered {
+                        if !delivered, quickReactionGenerations[item.id] == generation {
                             LocalEmojiReactionStore.shared.set(previousEmoji, for: "story:\(item.id)")
                             if currentItem?.id == item.id {
                                 reactedLocally = previousReacted
