@@ -42,13 +42,59 @@ enum CollectionsListPresentation {
     static func visible(
         _ collections: [ModulaCollection],
         query: String,
-        sort: CollectionsSort
+        sort: CollectionsSort,
+        onlyWithPosts: Bool = false
+    ) -> [ModulaCollection] {
+        var matches = nameMatches(collections, query: query)
+        // Find 814: the default Saved collection is never hidden by this —
+        // its own record carries no item ids, so "empty" would be a guess.
+        if onlyWithPosts {
+            matches = matches.filter { $0.isDefault || !$0.itemIDs.isEmpty }
+        }
+        return matches.sorted { areInOrder($0, $1, sort: sort) }
+    }
+
+    /// Find 814: why no collection of the person's own is on screen.
+    /// A name that matches nothing and names the filter hid are different
+    /// facts, and each keeps its own way back.
+    enum EmptyState: Equatable {
+        /// A query whose words match no collection name at all.
+        case noNameMatch
+        /// A query that matches only empty collections of the person's
+        /// own, which "Only with posts" is hiding — whether or not the
+        /// default Saved collection also matches.
+        case matchesHiddenByFilter
+        /// No query, and every collection of the person's own is empty.
+        case allHiddenByFilter
+    }
+
+    static func emptyState(
+        _ collections: [ModulaCollection],
+        query: String,
+        onlyWithPosts: Bool
+    ) -> EmptyState? {
+        let matches = nameMatches(collections, query: query)
+        let userMatches = matches.filter { !$0.isDefault }
+        let visibleUser = onlyWithPosts
+            ? userMatches.filter { !$0.itemIDs.isEmpty }
+            : userMatches
+        if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return onlyWithPosts && !userMatches.isEmpty && visibleUser.isEmpty
+                ? .allHiddenByFilter : nil
+        }
+        if matches.isEmpty { return .noNameMatch }
+        if !userMatches.isEmpty, visibleUser.isEmpty { return .matchesHiddenByFilter }
+        return nil
+    }
+
+    private static func nameMatches(
+        _ collections: [ModulaCollection],
+        query: String
     ) -> [ModulaCollection] {
         let needle = folded(query.trimmingCharacters(in: .whitespacesAndNewlines))
-        let matches = needle.isEmpty
+        return needle.isEmpty
             ? collections
             : collections.filter { folded($0.name).contains(needle) }
-        return matches.sorted { areInOrder($0, $1, sort: sort) }
     }
 
     private static func folded(_ value: String) -> String {
@@ -89,19 +135,26 @@ struct CollectionsView: View {
     @State private var query = ""
     /// Device view preference: the sort raw value and nothing else.
     @AppStorage("collections.sort") private var sortRaw = CollectionsSort.recentlyUpdated.rawValue
+    /// Device view preference only, like the sort: no ids or names.
+    @AppStorage("collections.onlyWithPosts") private var onlyWithPosts = false
+    /// Find 786: New Collection is typing-first, so it declares one target.
+    @FocusState private var newNameFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var sort: CollectionsSort { CollectionsSort.resolved(sortRaw) }
     private var snappy: Animation? { reduceMotion ? nil : .snappy }
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var visibleCollections: [ModulaCollection] {
-        CollectionsListPresentation.visible(app.collections.collections, query: query, sort: sort)
+        CollectionsListPresentation.visible(app.collections.collections, query: query, sort: sort,
+                                            onlyWithPosts: onlyWithPosts)
     }
 
     var body: some View {
         let visible = visibleCollections
         let visibleDefault = visible.filter(\.isDefault)
         let visibleUser = visible.filter { !$0.isDefault }
+        let emptyState = CollectionsListPresentation.emptyState(
+            app.collections.collections, query: query, onlyWithPosts: onlyWithPosts)
         List {
             if let error = app.collections.error { Text(error).foregroundStyle(.red) }
             Section {
@@ -118,31 +171,33 @@ struct CollectionsView: View {
                         NavigationLink(value: AppRoute.saved(.root)) {
                             CollectionCard(collection: collection, itemCountOverride: app.saved.posts.count)
                         }
+                        .hoverEffect(.highlight)
                         .accessibilityElement(children: .combine)
                         .accessibilityLabel("\(collection.name), \(app.saved.posts.count) saved items")
                     }
                 }
             }
-            if visible.isEmpty, !trimmedQuery.isEmpty {
+            // Find 814: the explanation stands on its own, never inside a
+            // section the search or the filter can suppress. Names the
+            // filter hid are never reported as names that match nothing,
+            // and every case keeps a way back.
+            if let emptyState {
                 Section {
                     VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-                        Text("No collections match “\(trimmedQuery)”.")
+                        Text(emptyStateMessage(emptyState))
                             .foregroundStyle(.secondary)
-                        Button("Clear search") {
-                            withAnimation(snappy) { query = "" }
-                            HapticEngine.shared.play(.selection)
-                        }
-                        .font(.subheadline.weight(.semibold))
-                        .frame(minHeight: ModulaLayout.minimumTouch)
-                        .accessibilityIdentifier("collections.search.clear")
+                        if emptyState != .noNameMatch { showAllCollectionsButton }
+                        if emptyState != .allHiddenByFilter { clearSearchButton }
                     }
                 }
-            } else if !visibleUser.isEmpty || trimmedQuery.isEmpty {
+            }
+            if !visibleUser.isEmpty || (trimmedQuery.isEmpty && app.collections.userCollections.isEmpty) {
                 Section {
                     ForEach(visibleUser) { collection in
                         NavigationLink(value: AppRoute.collections(.collection(collection.id))) {
                             CollectionCard(collection: collection)
                         }
+                        .hoverEffect(.highlight)
                         .accessibilityElement(children: .combine)
                         .accessibilityLabel("\(collection.name), \(collection.itemCount) saved items")
                     }
@@ -171,6 +226,8 @@ struct CollectionsView: View {
         .modulaSoftScrollEdge()
         // Local name filter over the loaded collections, no extra requests.
         .searchable(text: $query, prompt: "Search collections")
+        // Find 739: a search list gives the keyboard up as soon as it scrolls.
+        .scrollDismissesKeyboard(.immediately)
         .refreshableIf(app.collections.capabilities.serverCollections) {
             await app.collections.refresh()
         }
@@ -195,17 +252,34 @@ struct CollectionsView: View {
                                 Label(option.title, systemImage: option.symbol).tag(option)
                             }
                         }
-                        Divider()
-                        Button("Reset to Recently updated", systemImage: "arrow.counterclockwise") {
-                            withAnimation(snappy) { sortRaw = CollectionsSort.recentlyUpdated.rawValue }
+                        // Find 814: choosing a sort and this filter is one
+                        // decision, so neither dismisses the menu. Reset
+                        // keeps the default dismissal. No live count is
+                        // shown in here: a menu count that might not
+                        // re-render while presented would be a stale fact.
+                        .menuActionDismissBehavior(.disabled)
+                        Toggle(isOn: Binding(
+                            get: { onlyWithPosts },
+                            set: { chosen in withAnimation(snappy) { onlyWithPosts = chosen } }
+                        )) {
+                            Label("Only with posts", systemImage: "rectangle.stack")
                         }
-                        .disabled(sort == .recentlyUpdated)
+                        .menuActionDismissBehavior(.disabled)
+                        .accessibilityIdentifier("collections.filter.onlyWithPosts")
+                        Divider()
+                        Button("Reset sort and filter", systemImage: "arrow.counterclockwise") {
+                            withAnimation(snappy) {
+                                sortRaw = CollectionsSort.recentlyUpdated.rawValue
+                                onlyWithPosts = false
+                            }
+                        }
+                        .disabled(sort == .recentlyUpdated && !onlyWithPosts)
                     } label: {
                         Image(systemName: "arrow.up.arrow.down")
                             .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
                     }
                     .tint(.primary)
-                    .accessibilityLabel("Sort collections")
+                    .accessibilityLabel("Sort and filter collections")
                     .accessibilityValue(sort.title)
                     .accessibilityIdentifier("collections.sort")
                 }
@@ -230,6 +304,7 @@ struct CollectionsView: View {
                                 Text(error).foregroundStyle(.red)
                             }
                             TextField("Collection name", text: $newName)
+                                .focused($newNameFocused)
                                 .textFieldStyle(.plain)
                                 .padding(14)
                                 .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
@@ -246,6 +321,10 @@ struct CollectionsView: View {
                             Spacer(minLength: 0)
                         }
                         .padding(20)
+                        // Find 786: automatic priority only — the sheet
+                        // opens ready to type without an onAppear grab,
+                        // and reading-first screens declare nothing.
+                        .defaultFocus($newNameFocused, true)
                         .modulaCanvas()
                         .navigationTitle("New Collection")
                         .navigationBarTitleDisplayMode(.inline)
@@ -287,6 +366,37 @@ struct CollectionsView: View {
         .accessibilityIdentifier("collections.root")
     }
 
+    private func emptyStateMessage(_ state: CollectionsListPresentation.EmptyState) -> String {
+        switch state {
+        case .noNameMatch:
+            "No collections match “\(trimmedQuery)”."
+        case .matchesHiddenByFilter:
+            "Collections matching “\(trimmedQuery)” have no posts yet, so “Only with posts” is hiding them."
+        case .allHiddenByFilter:
+            "None of your collections have posts yet."
+        }
+    }
+
+    private var clearSearchButton: some View {
+        Button("Clear search") {
+            withAnimation(snappy) { query = "" }
+            HapticEngine.shared.play(.selection)
+        }
+        .font(.subheadline.weight(.semibold))
+        .frame(minHeight: ModulaLayout.minimumTouch)
+        .accessibilityIdentifier("collections.search.clear")
+    }
+
+    private var showAllCollectionsButton: some View {
+        Button("Show all collections") {
+            withAnimation(snappy) { onlyWithPosts = false }
+            HapticEngine.shared.play(.selection)
+        }
+        .font(.subheadline.weight(.semibold))
+        .frame(minHeight: ModulaLayout.minimumTouch)
+        .accessibilityIdentifier("collections.filter.clear")
+    }
+
     /// Swipe-to-delete asks first; deleting a collection can't be undone.
     /// Offsets index the rows on screen, so they resolve against the
     /// searched and sorted list, never the store's own order.
@@ -311,6 +421,8 @@ struct CollectionDetailView: View {
     @State private var unavailable: Set<SocialPostID> = []
     @State private var failedToLoad: Set<SocialPostID> = []
     @State private var showRename = false
+    /// Find 857: removal asks first, from the swipe and the menu alike.
+    @State private var pendingRemoveID: SocialPostID?
     @State private var renameName = ""
 
     var body: some View {
@@ -321,6 +433,17 @@ struct CollectionDetailView: View {
                         Text(detailDescription(collection))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
+                        // Find 828: confirmed facts as real label/value
+                        // rows, spoken as label and value — never a dash
+                        // standing in for something unknown.
+                        LabeledContent("Posts", value: "\(collection.itemIDs.count)")
+                            .accessibilityLabel("Posts")
+                            .accessibilityValue("\(collection.itemIDs.count)")
+                        LabeledContent("Updated") {
+                            Text(collection.updatedAt, format: .dateTime.day().month().year())
+                        }
+                        .accessibilityLabel("Updated")
+                        .accessibilityValue(collection.updatedAt.formatted(date: .long, time: .omitted))
                     }
                     if app.collections.capabilities.serverCollections, collection.syncState == .conflict {
                         Section("Sync conflict") {
@@ -340,12 +463,7 @@ struct CollectionDetailView: View {
                             ForEach(collection.itemIDs, id: \.self) { id in
                                 row(for: id)
                             }
-                            .onDelete { offsets in
-                                for index in offsets where collection.itemIDs.indices.contains(index) {
-                                    app.collections.remove(postID: collection.itemIDs[index], from: collection.id)
-                                }
-                                HapticEngine.shared.play(.warning)
-                            }
+                            // Find 857: no onDelete here — its full swipe would bypass the confirmation the row asks for.
                         }
                     }
                 }
@@ -354,7 +472,16 @@ struct CollectionDetailView: View {
                 .frame(minHeight: embedded ? 360 : nil)
                 .navigationTitle(embedded ? "" : collection.name)
                 .toolbar {
+                    // Find 800: the system title names this real collection
+                    // and carries its rename. The visible pencil stays, so
+                    // the title menu is never the only way in.
                     if !embedded, !collection.isDefault {
+                        ToolbarTitleMenu {
+                            Button("Rename Collection", systemImage: "pencil") {
+                                renameName = collection.name
+                                showRename = true
+                            }
+                        }
                         ToolbarItem(placement: .primaryAction) {
                             Button("Rename", systemImage: "pencil") {
                                 renameName = collection.name
@@ -372,6 +499,23 @@ struct CollectionDetailView: View {
                     Text(app.collections.capabilities.serverCollections
                          ? "The new name syncs to your Modula account."
                          : "The name is saved on this iPhone.")
+                }
+                .confirmationDialog(
+                    "Remove this post from the collection?",
+                    isPresented: Binding(get: { pendingRemoveID != nil },
+                                         set: { if !$0 { pendingRemoveID = nil } }),
+                    titleVisibility: .visible
+                ) {
+                    Button("Remove from Collection", role: .destructive) {
+                        if let id = pendingRemoveID {
+                            app.collections.remove(postID: id, from: collection.id)
+                            HapticEngine.shared.play(.warning)
+                        }
+                        pendingRemoveID = nil
+                    }
+                    Button("Cancel", role: .cancel) { pendingRemoveID = nil }
+                } message: {
+                    Text("This only removes it from this collection. It does not delete the post.")
                 }
                 .task(id: collection.itemIDs) { await loadPosts(collection.itemIDs) }
                 // Enhancements-50: pull to re-fetch every saved post from Greenfield.
@@ -441,35 +585,66 @@ struct CollectionDetailView: View {
                     app.navigation.push(.post(resolved.id, .root))
                 }
                 Button("Remove from Collection", systemImage: "minus.circle", role: .destructive) {
-                    app.collections.remove(postID: id, from: collectionID)
-                    HapticEngine.shared.play(.warning)
+                    pendingRemoveID = id
                 }
             }
-            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            // Find 857: full swipe is only for reversible actions. This
+            // removal has no undo, so the swipe reveals and then asks.
+            .swipeActions(edge: .leading, allowsFullSwipe: false) {
                 Button("Remove", systemImage: "minus.circle", role: .destructive) {
-                    app.collections.remove(postID: id, from: collectionID)
-                    HapticEngine.shared.play(.warning)
+                    pendingRemoveID = id
                 }
                 .tint(ModulaSwipeTint.red.color)
             }
         } else if unavailable.contains(id) {
             // No retained text or author: access was revoked or the post
-            // is gone, so the tombstone carries nothing of it.
-            Label("This post is no longer available", systemImage: "exclamationmark.bubble")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .frame(minHeight: ModulaLayout.minimumTouch)
+            // is gone, so the tombstone carries nothing of it. It can
+            // still be removed: a post that is gone must not be stuck in
+            // the collection for ever (find 857).
+            confirmedRemovalRow(id) {
+                Label("This post is no longer available", systemImage: "exclamationmark.bubble")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                    .accessibilityIdentifier("collections.post.unavailable.\(id)")
+            }
         } else if failedToLoad.contains(id) {
-            Label("Couldn't load this post. Pull to try again.", systemImage: "wifi.exclamationmark")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .frame(minHeight: ModulaLayout.minimumTouch)
+            confirmedRemovalRow(id) {
+                Label("Couldn't load this post. Pull to try again.", systemImage: "wifi.exclamationmark")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                    .accessibilityIdentifier("collections.post.failed.\(id)")
+            }
         } else {
-            ModulaSkeletonRow()
-                .frame(minHeight: ModulaLayout.minimumTouch)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Loading post")
+            confirmedRemovalRow(id) {
+                ModulaSkeletonRow()
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Loading post")
+            }
         }
+    }
+
+    /// Find 857: the same reveal-then-confirm removal the loaded row has,
+    /// for rows with no post to open. No onDelete and no full swipe, so
+    /// nothing bypasses the confirmation.
+    private func confirmedRemovalRow<Content: View>(
+        _ id: SocialPostID,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        content()
+            .contextMenu {
+                Button("Remove from Collection", systemImage: "minus.circle", role: .destructive) {
+                    pendingRemoveID = id
+                }
+            }
+            .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                Button("Remove", systemImage: "minus.circle", role: .destructive) {
+                    pendingRemoveID = id
+                }
+                .tint(ModulaSwipeTint.red.color)
+            }
     }
 
     /// Enhancements-50: fetch in parallel batches of 4 instead of one-by-one.

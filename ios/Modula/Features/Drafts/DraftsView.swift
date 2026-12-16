@@ -23,6 +23,36 @@ private enum DraftLibraryFilter: String, CaseIterable, Identifiable {
     }
 }
 
+/// Find 694, pure so it can be tested without a screen.
+/// Find 696 (pending gauge) is deliberately NOT here: the app has no
+/// shared, refreshed, explicitly server-sent pending limit (the composer
+/// copy falls back to a hardcoded number when the server omits the field)
+/// and the scheduled store has no successful-load state, so a gauge could
+/// show a fallback limit or a confirmed zero that was never confirmed.
+enum ScheduledPostPresentation {
+    /// How long until a pending post is due, at minute granularity — the
+    /// granularity the label's declared schedule actually redraws at. A
+    /// post past its time is "due", never claimed published: the server
+    /// state beside it is the truth.
+    static func countdown(publishAt: Date, now: Date) -> String {
+        let seconds = publishAt.timeIntervalSince(now)
+        guard seconds > 0 else { return "Due now — waiting for the server" }
+        let minutes = Int((seconds / 60).rounded(.down))
+        if minutes < 1 { return "Publishes in under a minute" }
+        if minutes < 60 { return "Publishes in \(minutes) \(minutes == 1 ? "minute" : "minutes")" }
+        let hours = minutes / 60
+        if hours < 24 {
+            let rest = minutes % 60
+            return rest == 0 ? "Publishes in \(hours) \(hours == 1 ? "hour" : "hours")"
+                             : "Publishes in \(hours)h \(rest)m"
+        }
+        let days = hours / 24
+        let rest = hours % 24
+        return rest == 0 ? "Publishes in \(days) \(days == 1 ? "day" : "days")"
+                         : "Publishes in \(days)d \(rest)h"
+    }
+}
+
 struct DraftsView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -89,6 +119,20 @@ struct DraftsView: View {
                                         Text(ScheduledPostTimeZone.line(for: item.publishAt))
                                             .font(.footnote)
                                             .foregroundStyle(.secondary)
+                                        if item.isPending {
+                                            // Find 694: only this label redraws,
+                                            // on the minute schedule its words
+                                            // actually need — not the list, and
+                                            // not every second.
+                                            TimelineView(.everyMinute) { context in
+                                                Text(ScheduledPostPresentation.countdown(
+                                                    publishAt: item.publishAt, now: context.date))
+                                                    .font(.footnote.weight(.semibold))
+                                                    .foregroundStyle(.secondary)
+                                                    .monospacedDigit()
+                                            }
+                                            .id(item.publishAt)
+                                        }
                                         if item.state == .failed {
                                             Text(item.plainFailureReason)
                                                 .font(.footnote)
