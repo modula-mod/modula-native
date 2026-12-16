@@ -1257,11 +1257,20 @@ private struct ModulaMediaViewerVideoPage: View {
                     }
                 }
                 Button(action: start) {
+                    // Glass as the background, the glyph above it at an
+                    // explicit size — the full-screen player's centre
+                    // glyph, drawn inside the glass, reached a phone as a
+                    // tiny speck (2026-12-16). Playback here is still
+                    // AVKit's own VideoPlayer, not that player.
                     Image(systemName: "play.fill")
-                        .font(.title.weight(.semibold))
+                        .font(.system(size: 28, weight: .semibold))
                         .foregroundStyle(.white)
+                        .offset(x: 2)
                         .frame(width: 72, height: 72)
-                        .modulaGlass(in: Circle(), interactive: true)
+                        .contentShape(Circle())
+                }
+                .background {
+                    Color.clear.modulaGlass(in: Circle(), interactive: false)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Play video")
