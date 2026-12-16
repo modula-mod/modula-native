@@ -21,7 +21,9 @@ final class ModulaRefreshPulse {
 }
 
 struct ModulaRefreshEffect: ViewModifier {
-    let action: @Sendable () async -> Void
+    // SwiftUI's own refreshable isolation, so rerouted callers keep
+    // reading their view state exactly as before.
+    let action: @MainActor @Sendable () async -> Void
     @State private var pulse = ModulaRefreshPulse()
 
     func body(content: Content) -> some View {
