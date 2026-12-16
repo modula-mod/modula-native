@@ -30,7 +30,7 @@ enum OnboardingLanding {
         Module(id: "camera-director", title: "Camera Director", symbol: "camera.aperture", tint: "#EE7A2A", glow: "#FFD28A"),
         Module(id: "nodus", title: "Nodus intelligence", symbol: "sparkles", tint: "#8A55F2", glow: "#FFA8E8"),
         Module(id: "messages", title: "Messages", symbol: "bubble.left.and.bubble.right.fill", tint: "#2479F2", glow: "#8FE3FF"),
-        Module(id: "profile", title: "Profile", symbol: "person.crop.circle.fill", tint: "#2CB39C", glow: "#B4FFD8"),
+        Module(id: "profile", title: "Identity", symbol: "person.crop.circle.fill", tint: "#2CB39C", glow: "#B4FFD8"),
         Module(id: "games", title: "Games", symbol: "gamecontroller.fill", tint: "#E8405F", glow: "#FFB38A"),
         Module(id: "places", title: "Places", symbol: "mappin.and.ellipse", tint: "#D9A21C", glow: "#FFF3A0"),
         Module(id: "links", title: "Links", symbol: "link", tint: "#1FA9BE", glow: "#A9C8FF"),
@@ -40,7 +40,7 @@ enum OnboardingLanding {
 
     /// Spoken summary of the stream (it is one accessibility element).
     static var accessibilitySummary: String {
-        "Modula modules flowing out of the add button: " + modules.map(\.title).joined(separator: ", ")
+        "modula modules flowing out of the add button: " + modules.map(\.title).joined(separator: ", ")
     }
 
     // MARK: Emitter

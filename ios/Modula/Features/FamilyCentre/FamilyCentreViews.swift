@@ -377,7 +377,7 @@ struct TeenSafetySettingsView: View {
                 }
                 if settings.allowPublicProfile {
                     HStack {
-                        Text("Public profile")
+                        Text("Public identity")
                         Spacer()
                         Text("Allowed by your parent").foregroundStyle(.secondary)
                     }
@@ -974,15 +974,15 @@ struct FamilyLimitsEditorView: View {
             // The grant toggle is shown ONLY for 16–17 teens. Under-16
             // accounts are never public, so it is hidden, not disabled.
             if child.ageGroup == .teen {
-                SettingsGroup(title: "Public profile") {
+                SettingsGroup(title: "Public identity") {
                     SettingsToggleCard {
-                        Toggle("Allow a public profile", isOn: Binding(
+                        Toggle("Allow a public identity", isOn: Binding(
                             get: { settings.allowPublicProfile },
                             set: { newValue in
                                 Task { await store.setAllowPublicProfile(teenActorId: teenActorId, allowed: newValue) }
                             }
                         ))
-                        Text("With your permission, their profile can be public. Taking it away flips a public profile back to followers-only.")
+                        Text("With your permission, their identity can be public. Taking it away flips a public identity back to followers-only.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }

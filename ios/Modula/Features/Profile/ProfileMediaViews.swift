@@ -8,7 +8,7 @@ enum ProfileMediaKind: String, Sendable {
 
     var title: String {
         switch self {
-        case .avatar: "Profile Photo"
+        case .avatar: "Identity Photo"
         case .cover: "Cover Photo"
         }
     }
@@ -62,7 +62,7 @@ struct ProfileMediaWorkspace: ViewModifier {
                 }
                 Button("Choose from Library") { showsLibrary = true }
                 if currentKind == .cover {
-                    Button("Modula scenes") { showsScenes = true }
+                    Button("modula scenes") { showsScenes = true }
                         .accessibilityIdentifier("profile.cover.scenes.button")
                 }
                 if canViewCurrent {
@@ -139,7 +139,7 @@ struct ProfileMediaWorkspace: ViewModifier {
 
     private var pickerTitle: String {
         switch currentKind {
-        case .avatar: "Profile Photo"
+        case .avatar: "Identity Photo"
         case .cover: "Cover Photo"
         }
     }

@@ -348,7 +348,7 @@ struct BotProfileView: View {
             Button("Report for another reason", role: .destructive) { Task { await report(category: "other") } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Your report goes to the same moderation queue as reports about posts and profiles.")
+            Text("Your report goes to the same moderation queue as reports about posts and identities.")
         }
         .task { profile = try? await app.miniApps.repositoryAccess.botProfile(botId: botId) }
         .sheet(item: $presentedApp) { item in MiniAppHost(item: item) }
