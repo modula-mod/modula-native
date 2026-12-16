@@ -58,13 +58,20 @@ struct LegalDocument: Identifiable, Hashable, Sendable {
     var id: String { kind.rawValue }
     var isDraft: Bool { status == .draft }
 
-    var lastUpdatedDate: Date? {
+    // Batch P: ISO calendar, POSIX, UTC and yyyy-MM-dd are all fixed,
+    // so the computed date below needs no fresh formatter per read.
+    // Read-only after creation.
+    nonisolated(unsafe) private static let lastUpdatedFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .iso8601)
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "UTC")
         formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.date(from: lastUpdated)
+        return formatter
+    }()
+
+    var lastUpdatedDate: Date? {
+        Self.lastUpdatedFormatter.date(from: lastUpdated)
     }
 
     /// Portable Markdown copy for reuse outside the iOS app (e.g. the future web version).
