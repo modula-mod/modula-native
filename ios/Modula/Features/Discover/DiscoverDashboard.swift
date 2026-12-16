@@ -105,7 +105,10 @@ struct DiscoverDashboardView: View {
                                 DiscoverMediaPreview(media: item.element).frame(width: 180).modulaCarouselReveal()
                             }
                         }
+                        .scrollTargetLayout()
                     }
+                    // Find 577: a flick lands on a card, not between two.
+                    .scrollTargetBehavior(.viewAligned)
                     .modulaEdgeToEdgeRail()
                 }
             }
@@ -147,7 +150,13 @@ struct DiscoverHeroCarousel: View {
             .tabViewStyle(.page(indexDisplayMode: .never))
             .frame(height: 220)
             .overlay(alignment: .bottomTrailing) {
-                Text("\(page + 1) / \(items.count)")
+                // Find 532: only the page digit moves; the total is still.
+                HStack(spacing: 3) {
+                    Text("\(page + 1)")
+                        .contentTransition(.numericText(value: Double(page + 1)))
+                    Text("/ \(items.count)")
+                }
+                    .animation(reduceMotion ? nil : .snappy, value: page)
                     .font(.caption2.weight(.bold).monospacedDigit())
                     .foregroundStyle(.white)
                     .padding(.horizontal, 9)
@@ -633,11 +642,28 @@ private final class MosaicPlayerView: UIView {
 
 // MARK: - Reference-style section header + rails
 
+/// Finds 577 + 623: card rails settle on a card, and cards are a
+/// fraction of the window they are actually in — one card plus a peek
+/// on a phone, more of the rail on a wide window, wider still at
+/// accessibility text sizes so words are not truncated to fit a
+/// fixed width. Bounds keep a very narrow or very wide window sane.
+enum DiscoverRailSizing {
+    static func featuredWidth(container: CGFloat, accessibility: Bool) -> CGFloat {
+        let fraction: CGFloat = accessibility ? 0.92 : 0.78
+        return min(360, max(240, container * fraction))
+    }
+    static func topicWidth(container: CGFloat, accessibility: Bool) -> CGFloat {
+        let fraction: CGFloat = accessibility ? 0.72 : 0.42
+        return min(220, max(140, container * fraction))
+    }
+}
+
 /// Section header with a leading accent glyph and a "See all →" trailing link (44pt target).
 /// Horizontal trending-topic cards: rank, big "#" watermark, real post count, arrow affordance.
 struct DiscoverTopicRail: View {
     let topics: [DiscoverTopic]
     var onOpen: (DiscoverTopic) -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var body: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             ModulaSectionHeader(title: "Trending topics", symbol: "flame.fill")
@@ -670,7 +696,10 @@ struct DiscoverTopicRail: View {
                                 }
                                 .padding(ModulaSpacing.sm)
                             }
-                            .frame(width: 150, height: 120)
+                            .containerRelativeFrame(.horizontal) { length, _ in
+                                DiscoverRailSizing.topicWidth(container: length, accessibility: dynamicTypeSize.isAccessibilitySize)
+                            }
+                            .frame(height: 120)
                             .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
                         }
                         .buttonStyle(.modulaPressTilt)
@@ -678,7 +707,9 @@ struct DiscoverTopicRail: View {
                         .modulaCarouselReveal()
                     }
                 }
+                .scrollTargetLayout()
             }
+            .scrollTargetBehavior(.viewAligned)
             .modulaEdgeToEdgeRail()
             .scrollClipDisabled()
         }
@@ -692,6 +723,7 @@ struct DiscoverFeaturedModulesRail: View {
     var onSeeAll: () -> Void
     var onOpen: (CatalogueProduct) -> Void
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     var body: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             ModulaSectionHeader(title: "Featured modules", symbol: "shippingbox.fill", action: onSeeAll)
@@ -714,7 +746,9 @@ struct DiscoverFeaturedModulesRail: View {
                                     .modulaPrimaryCTA()
                             }
                             .padding(ModulaSpacing.sm)
-                            .frame(width: 270, alignment: .leading)
+                            .containerRelativeFrame(.horizontal, alignment: .leading) { length, _ in
+                                DiscoverRailSizing.featuredWidth(container: length, accessibility: dynamicTypeSize.isAccessibilitySize)
+                            }
                             .frame(minHeight: 76)
                             .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
                         }
@@ -722,7 +756,9 @@ struct DiscoverFeaturedModulesRail: View {
                         .accessibilityLabel("\(product.name), \(installed ? "installed, open" : "get")")
                     }
                 }
+                .scrollTargetLayout()
             }
+            .scrollTargetBehavior(.viewAligned)
             .modulaEdgeToEdgeRail()
             .scrollClipDisabled()
         }
