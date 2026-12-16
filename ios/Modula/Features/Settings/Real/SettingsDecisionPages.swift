@@ -20,28 +20,56 @@ struct RegisteredPasskey: Decodable, Sendable, Identifiable, Equatable {
 }
 
 enum PasskeySupport {
-    /// Bundle IDs the modula.digital association file lists for `webcredentials` today.
-    static let associatedAppIDs = ["M29V4ZGUNK.digital.modula.app"]
+    /// The team in the Xcode project (`DEVELOPMENT_TEAM`, every target)
+    /// and the app target's `PRODUCT_BUNDLE_IDENTIFIER`
+    /// (ios/Configuration/Base.xcconfig and the project agree). The old
+    /// constant here named `M29V4ZGUNK.digital.modula.app` -- a bundle
+    /// this app has never shipped -- as already listed by the site, while
+    /// modula.digital served no association file at all (checked
+    /// 2026-12-15: `/.well-known/apple-app-site-association` answered
+    /// 500 HTML, api 404, app an HTML fallback). Nothing below claims a
+    /// live file until one is verified live.
+    static let teamID = "M29V4ZGUNK"
+    static let expectedBundleID = "digital.modula.app.native"
+    static let expectedAppID = "\(teamID).\(expectedBundleID)"
 
-    /// Passkeys need this app's ID in the domain's association file and the
-    /// Associated Domains entitlement in the app. Both are checked, not assumed.
-    nonisolated static func nativeCreationReady(bundleID: String?, teamID: String = "M29V4ZGUNK", hasEntitlement: Bool) -> Bool {
-        guard let bundleID, hasEntitlement else { return false }
-        return associatedAppIDs.contains("\(teamID).\(bundleID)")
+    /// Whether modula.digital publishes the association file naming
+    /// `expectedAppID` for `webcredentials`. The exact file is prepared
+    /// at docs/passkeys/apple-app-site-association and is NOT deployed;
+    /// publishing it is a production change needing Andrei's named go,
+    /// after confirming the server's WebAuthn `rp.id` is modula.digital
+    /// (the native flow uses the server-supplied RP ID, it hardcodes
+    /// none). Flip this only in a change that verified the live file.
+    static let associationFilePublished = false
+
+    /// Passkeys need all three: the domain's association file naming
+    /// this exact app ID, the Associated Domains entitlement in the
+    /// app, and that file actually published. Any one missing fails
+    /// closed, so no button is offered that iOS would only refuse.
+    nonisolated static func nativeCreationReady(bundleID: String?, teamID: String = PasskeySupport.teamID,
+                                                hasEntitlement: Bool, associationPublished: Bool) -> Bool {
+        guard let bundleID, hasEntitlement, associationPublished else { return false }
+        return "\(teamID).\(bundleID)" == expectedAppID
     }
 
-    /// Whether this build declares the Associated Domains entitlement for
-    /// modula.digital. Modula.entitlements contains only aps-environment
-    /// today, so this is false; change it only in the same change that adds
-    /// webcredentials:modula.digital to that file. iOS offers no public
-    /// runtime entitlement read, so this is a stated build fact, not a guess
-    /// made on the phone.
+    /// Whether this build declares the Associated Domains entitlement
+    /// for modula.digital. It does not: Modula.entitlements contains
+    /// only aps-environment. The entitlement is deliberately deferred
+    /// to the association-publishing change -- while the file is
+    /// unpublished it buys no function, and an unproven Associated
+    /// Domains capability could make signed provisioning refuse at
+    /// phone-build time. Add webcredentials:modula.digital and flip
+    /// this only together, in that change, with provisioning proven.
+    /// iOS offers no public runtime entitlement read, so this is a
+    /// stated build fact, pinned to the entitlements file by test,
+    /// not a guess made on the phone.
     static let declaresModulaWebCredentials = false
 
     /// The one gate every passkey-creation door must use.
     static var currentBuildCreationReady: Bool {
         nativeCreationReady(bundleID: Bundle.main.bundleIdentifier,
-                            hasEntitlement: declaresModulaWebCredentials)
+                            hasEntitlement: declaresModulaWebCredentials,
+                            associationPublished: associationFilePublished)
     }
 
     nonisolated static func active(_ passkeys: [RegisteredPasskey]) -> [RegisteredPasskey] {
@@ -49,7 +77,7 @@ enum PasskeySupport {
     }
 
     static let creationUnavailableTitle = "Adding a passkey from this app isn’t set up yet"
-    static let creationUnavailableExplanation = "iOS only lets an app create passkeys for modula.digital once the site lists the app and the app declares the domain. The site currently lists a different app ID, so the button stays hidden rather than failing."
+    static let creationUnavailableExplanation = "iOS only lets an app create passkeys for modula.digital once the site lists the app and the app declares the domain. That setup is not published yet, so the button stays hidden rather than failing."
 }
 
 struct PasskeysSettingsView: View {

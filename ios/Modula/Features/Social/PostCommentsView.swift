@@ -2168,9 +2168,15 @@ struct PostCommentsView: View {
                     .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .accessibilityLabel("Quoting \(quoted.authorName ?? "a comment"): \(quotedText)")
                 }
-                let local = ModulaLocalSticker.extract(comment.text)
+                let local = ModulaLocalSticker.parse(comment.text)
                 if !local.stickers.isEmpty {
                     ModulaLocalStickerRow(stickers: local.stickers)
+                }
+                // A sticker this build has no artwork for is said
+                // plainly, as in chat -- extract() used to strip the
+                // token and leave nothing in its place.
+                if !local.unavailableTokens.isEmpty {
+                    ModulaUnavailableStickerRow(count: local.unavailableTokens.count)
                 }
                 if !local.text.isEmpty, !Self.isBareLink(local.text) {
                     // Round 38: very long comments fold to eight lines until "Read more".
@@ -2326,7 +2332,7 @@ struct PostCommentsView: View {
                 // A comment inherits its post's audience: no copy out of
                 // a followers-only or private thread.
                 PostSharing.ifPublic(postID: postID, app: app, otherwise: { _ in explainShare() }) { _ in
-                    UIPasteboard.general.string = comment.text
+                    UIPasteboard.general.string = ModulaLocalSticker.replacingVisibleTokens(in: comment.text)
                     HapticEngine.shared.play(.lightImpact)
                 }
             } label: { Label("Copy", systemImage: "doc.on.doc") }
@@ -2783,7 +2789,7 @@ struct PostCommentsView: View {
         switch action.id {
         case "copy":
             PostSharing.ifPublic(postID: postID, app: app, otherwise: { _ in explainShare() }) { _ in
-                UIPasteboard.general.string = comment.text
+                UIPasteboard.general.string = ModulaLocalSticker.replacingVisibleTokens(in: comment.text)
                 HapticEngine.shared.play(.lightImpact)
             }
         case "delete":

@@ -711,7 +711,7 @@ struct CommunityLocalPollView: View {
                     CommunityLocalPanel {
                         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                             if !row.comment.text.isEmpty {
-                                Text(row.comment.text)
+                                Text(ModulaRichText.plainText(row.comment.text))
                                     .font(.subheadline)
                             }
                             CommentPollView(poll: row.poll, votePaused: app.actingActor.isActingAsNonPrimary) { option in
