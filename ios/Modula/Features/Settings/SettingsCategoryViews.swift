@@ -976,6 +976,10 @@ private struct InstalledModuleSettings: View {
     let moduleID: String
     let section: ModuleSettingsSection
     @Environment(AppEnvironment.self) private var app
+    /// X find 831, slice only: whether Technical details was left open.
+    /// One Boolean, no identity or record data; the permissions and
+    /// security disclosures deliberately do not persist.
+    @AppStorage("settings.module.technicalDetailsExpanded") private var technicalDetailsExpanded = false
 
     var body: some View {
         let product = app.catalogue.product(moduleID)
@@ -1030,7 +1034,7 @@ private struct InstalledModuleSettings: View {
                         }
                     }
                 }
-                DisclosureGroup("Technical details") {
+                DisclosureGroup("Technical details", isExpanded: $technicalDetailsExpanded) {
                     VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                         LabeledContent("Identifier", value: moduleID)
                         LabeledContent("Runtime", value: manifest?.runtime ?? "—")

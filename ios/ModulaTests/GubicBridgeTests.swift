@@ -1,3 +1,4 @@
+import SwiftUI
 import WebKit
 import XCTest
 @testable import Modula
@@ -750,5 +751,16 @@ final class GubicGameStorageTests: XCTestCase {
         XCTAssertTrue(seeded.contains("storage.migrate"))
         let bare = GubicBridgeMessage.bootstrapScript(hello: ["bridgeVersion": 1])
         XCTAssertTrue(bare.contains("const seed = null;"), "no namespace, no shim: the sample stays save-less")
+    }
+}
+
+/// X find 815: the join code keeps its exact characters and carries the
+/// spell-out speech attribute over the whole code.
+final class GubicLobbyCodeSpeechTests: XCTestCase {
+    func testCodeIsUnchangedAndSpelledOut() {
+        let text = GubicLobbyRoomView.spelledOutCode("K7Q2XA")
+        XCTAssertEqual(String(text.characters), "K7Q2XA")
+        XCTAssertEqual(text.runs.count, 1)
+        XCTAssertEqual(text.runs.first?.accessibilitySpeechSpellsOutCharacters, true)
     }
 }

@@ -383,7 +383,13 @@ struct DiscoverPeopleShelf: View {
                         )
                     }
                 }
+                .scrollTargetLayout()
             }
+            // Find 577 coverage: a flick lands on a person card, not
+            // between two, as the dashboard rails already do. The main
+            // feed stays free-scrolling; variable-width chip rails and
+            // the unused topic shelf are not claimed.
+            .scrollTargetBehavior(.viewAligned)
             .modulaEdgeToEdgeRail()
         }
         .accessibilityElement(children: .contain)

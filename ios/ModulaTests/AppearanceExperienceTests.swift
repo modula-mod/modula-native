@@ -913,3 +913,24 @@ final class SwipeTintContrastTests: XCTestCase {
             "the swipe Unsave must not fall back to the root .primary tint")
     }
 }
+
+/// X find 813: hold-to-step walks the stored 8-bit channel exactly.
+final class AccentChannelStepTests: XCTestCase {
+    func testStepsByOneStoredValue() {
+        XCTAssertEqual(AccentColourDraft.steppedChannel(128.0 / 255, by: 1), 129.0 / 255)
+        XCTAssertEqual(AccentColourDraft.steppedChannel(128.0 / 255, by: -1), 127.0 / 255)
+    }
+
+    func testSliderValueRoundsToTheStoredChannelFirst() {
+        // 0.5 stores as 128 (127.5 rounds up), so one step down is 127.
+        XCTAssertEqual(AccentColourDraft.steppedChannel(0.5, by: -1), 127.0 / 255)
+        XCTAssertEqual(AccentColourDraft.steppedChannel(0.5, by: 1), 129.0 / 255)
+    }
+
+    func testBothEndsClamp() {
+        XCTAssertEqual(AccentColourDraft.steppedChannel(0, by: -1), 0)
+        XCTAssertEqual(AccentColourDraft.steppedChannel(1, by: 1), 1)
+        XCTAssertEqual(AccentColourDraft.steppedChannel(-3, by: 1), 1.0 / 255)
+        XCTAssertEqual(AccentColourDraft.steppedChannel(4, by: -1), 254.0 / 255)
+    }
+}

@@ -418,28 +418,49 @@ struct ModulaKaomojiGrid: View {
     }
 }
 
-/// Simple wrapping flow layout.
+/// Simple wrapping flow layout. A subview wider than the proposal is
+/// re-measured at the proposed width and clamped to it (X find 756), so a
+/// long chip truncates inside its row instead of overflowing the card;
+/// short subviews keep their own measured size exactly as before.
 struct ModulaFlowLayout: Layout {
     var spacing: CGFloat = 6
+
+    /// Pure packing, so wrapping can be tested without a view tree.
+    static func packing(sizes: [CGSize], width: CGFloat, spacing: CGFloat)
+        -> (origins: [CGPoint], height: CGFloat) {
+        let width = max(width, 0)
+        var origins: [CGPoint] = []
+        var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0
+        for size in sizes {
+            let itemWidth = min(size.width, width)
+            if x + itemWidth > width, x > 0 { x = 0; y += row + spacing; row = 0 }
+            origins.append(CGPoint(x: x, y: y))
+            x += itemWidth + spacing
+            row = max(row, size.height)
+        }
+        return (origins, sizes.isEmpty ? 0 : y + row)
+    }
+
+    private func measured(_ subviews: Subviews, width: CGFloat) -> [CGSize] {
+        subviews.map { view in
+            let own = view.sizeThatFits(.unspecified)
+            guard own.width > width else { return own }
+            let clamped = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            return CGSize(width: min(clamped.width, width), height: clamped.height)
+        }
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? 320
-        var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0
-        for view in subviews {
-            let s = view.sizeThatFits(.unspecified)
-            if x + s.width > width, x > 0 { x = 0; y += row + spacing; row = 0 }
-            x += s.width + spacing
-            row = max(row, s.height)
-        }
-        return CGSize(width: width, height: y + row)
+        let packed = Self.packing(sizes: measured(subviews, width: width), width: width, spacing: spacing)
+        return CGSize(width: width, height: packed.height)
     }
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, row: CGFloat = 0
-        for view in subviews {
-            let s = view.sizeThatFits(.unspecified)
-            if x + s.width > bounds.maxX, x > bounds.minX { x = bounds.minX; y += row + spacing; row = 0 }
-            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
-            x += s.width + spacing
-            row = max(row, s.height)
+        let sizes = measured(subviews, width: bounds.width)
+        let packed = Self.packing(sizes: sizes, width: bounds.width, spacing: spacing)
+        for (view, (size, origin)) in zip(subviews, zip(sizes, packed.origins)) {
+            view.place(at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + origin.y),
+                       proposal: ProposedViewSize(size))
         }
     }
 }

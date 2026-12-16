@@ -783,18 +783,16 @@ struct PrivacyCoverView: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         ZStack {
-            // Follows the app's light/dark appearance (was always a dark slab).
-            Rectangle().fill(.regularMaterial)
-            Color(uiColor: .systemBackground).opacity(0.55)
-            VStack(spacing: 12) {
-                Image(systemName: "lock.fill")
-                    .font(.largeTitle)
-                ModulaWordmark(height: 20, onDark: scheme == .dark)
-            }
-            .foregroundStyle(.primary)
+            // Find 920: fully opaque, and no lock glyph. This cover only
+            // hides the app-switcher snapshot; translucent material could
+            // still reveal shapes and a lock would claim locking it does
+            // not do. Whether it appears stays the existing app-lock
+            // setting; snapshot timing still needs device proof.
+            Color(uiColor: .systemBackground)
+            ModulaWordmark(height: 20, onDark: scheme == .dark)
         }
         .ignoresSafeArea()
-        .accessibilityLabel("Modula is hidden")
+        .accessibilityLabel("modula is hidden")
         .accessibilityIdentifier("applock.privacy-cover")
     }
 }

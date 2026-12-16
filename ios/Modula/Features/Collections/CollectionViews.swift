@@ -278,6 +278,10 @@ struct CollectionsView: View {
                         Image(systemName: "arrow.up.arrow.down")
                             .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
                     }
+                    // Find 874: sort sequence carries meaning, so this menu
+                    // always reads top to bottom as written; Reset never
+                    // drifts nearest the finger.
+                    .menuOrder(.fixed)
                     .tint(.primary)
                     .accessibilityLabel("Sort and filter collections")
                     .accessibilityValue(sort.title)

@@ -41,7 +41,7 @@ struct CommunitySettingsView: View {
         }
         section("Identity", footnote: canManage ? "Published to GreenField" : "Administrator only") {
             field("Community name", prompt: "Community name", text: draft.name)
-            field("Description", prompt: "A short summary", text: draft.description, axis: .vertical)
+            field("Description", prompt: "A short summary", text: draft.description, axis: .vertical, lines: 2...6)
         }
         .disabled(!canManage)
         section("Membership", footnote: canManage ? "Server-enforced policy" : "Administrator only") {
@@ -70,7 +70,7 @@ struct CommunitySettingsView: View {
         }
         .disabled(!canManage)
         section("Moderation", footnote: canManage ? "Applied by GreenField" : "Administrator only") {
-            field("Blocked words", prompt: "Comma-separated words", text: draft.blockedWords, axis: .vertical)
+            field("Blocked words", prompt: "Comma-separated words", text: draft.blockedWords, axis: .vertical, lines: 2...6)
         }
         .disabled(!canManage)
         section("Notifications", footnote: "Your membership preferences") {
@@ -123,10 +123,13 @@ struct CommunitySettingsView: View {
         }
     }
 
-    private func field(_ title: String, prompt: String, text: Binding<String>, axis: Axis = .horizontal) -> some View {
+    // X find 799: vertical fields grow to a bound and then scroll inside
+    // themselves, instead of pushing the whole settings form down.
+    private func field(_ title: String, prompt: String, text: Binding<String>, axis: Axis = .horizontal,
+                       lines: ClosedRange<Int> = 1...1) -> some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
             Text(title).font(.subheadline.weight(.semibold))
-            TextField(prompt, text: text, axis: axis).textFieldStyle(.roundedBorder)
+            TextField(prompt, text: text, axis: axis).textFieldStyle(.roundedBorder).lineLimit(lines)
         }
         .padding(.vertical, ModulaSpacing.xxs)
     }

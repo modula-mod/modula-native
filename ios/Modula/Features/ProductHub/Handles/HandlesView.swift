@@ -18,6 +18,23 @@ import UIKit
 // a server without the routes yet gets a designed "not live yet" state
 // instead of a phone-side imitation.
 
+/// Find 905: clipboard text becomes a handle only when it already is
+/// one (an optional leading @ and letter case aside). Spaces, sentences
+/// and punctuation are refused rather than silently sanitised into a
+/// different name, and nothing is checked with the server before the
+/// person confirms the exact preview.
+enum HandlePastePolicy {
+    static func candidate(from clipboard: String) -> String? {
+        let trimmed = clipboard.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count <= 64 else { return nil }
+        let bare = trimmed.hasPrefix("@") ? String(trimmed.dropFirst()) : trimmed
+        let lowered = bare.lowercased()
+        guard UsernameRules.sanitize(lowered) == lowered,
+              UsernameRules.problem(lowered) == nil else { return nil }
+        return lowered
+    }
+}
+
 /// The Hub door. "Handles", not "Handle Marketplace": nothing here is
 /// for sale, and the subtitle says so before anyone taps.
 struct HandlesProductHubEntry: View {
@@ -87,6 +104,8 @@ struct HandlesView: View {
     @State private var stepUpFor: StepUpTarget?
     @State private var rarityExpanded = false
     @FocusState private var searchFocused: Bool
+    @State private var pendingPaste: String?
+    @State private var pasteProblem: String?
 
     private var accountID: String? { app.auth.account?.accountId }
     /// System Reduce Motion or Modula's own extra reduction — one gate.
@@ -261,6 +280,35 @@ struct HandlesView: View {
             }
             Text("3–30 lowercase letters or numbers. Dots, dashes and underscores can go in between.")
                 .font(.footnote).foregroundStyle(.secondary)
+            // Find 905: the system Paste button, text only. It delivers
+            // the clipboard only after this tap; a valid exact handle is
+            // previewed for confirmation, anything else is refused here.
+            PasteButton(payloadType: String.self) { strings in
+                guard let first = strings.first, let candidate = HandlePastePolicy.candidate(from: first) else {
+                    pasteProblem = "That clipboard text isn’t a handle, so nothing was filled in or checked."
+                    return
+                }
+                pasteProblem = nil
+                pendingPaste = candidate
+            }
+            .accessibilityIdentifier("handles.search.paste")
+            if let pasteProblem {
+                Text(pasteProblem).font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("handles.search.paste.problem")
+            }
+        }
+        .confirmationDialog(
+            pendingPaste.map { "Check @\($0)?" } ?? "Check handle?",
+            isPresented: Binding(get: { pendingPaste != nil }, set: { if !$0 { pendingPaste = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Use this handle") {
+                if let pendingPaste { query = pendingPaste }
+                pendingPaste = nil
+            }
+            Button("Cancel", role: .cancel) { pendingPaste = nil }
+        } message: {
+            Text("Only now is the exact name checked with modula.")
         }
         .onChange(of: query) { _, value in
             let cleaned = UsernameRules.sanitize(value)

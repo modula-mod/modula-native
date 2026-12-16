@@ -73,6 +73,39 @@ final class AppearanceStore {
         var title: String { switch self { case .modula: "Modula"; case .moliboos: "Moliboos" } }
     }
 
+    /// Find 352, local half only: a named bundle of the built-in
+    /// Appearance dials this snapshot owns. Navigation, the Edge Picker,
+    /// the accessory bar, glass and effects intensity, media grid,
+    /// readable width and downloaded themes are deliberately not in a
+    /// look, and the page says so. No sync and no share-by-code: looks
+    /// stay on this iPhone, like the dials themselves.
+    struct NamedLook: Equatable, Identifiable {
+        var name: String
+        var theme: Theme
+        var darkStyle: DarkStyle
+        var lightStyle: LightStyle
+        var accent: Accent
+        var customAccentHex: String?
+        var fontFamily: FontFamily
+        var textSize: TextSize
+        var density: Density
+        var motion: MotionPersonality
+        var haptics: HapticIntensity
+        var contrastTransparency: ContrastTransparency
+        var iconStyle: IconStyle
+        var interfaceShape: InterfaceShape
+        var moduleBranding: ModuleBranding
+        var brandWordmark: BrandWordmark
+        var progressStyle: ProgressStyle
+        var writingSurface: WritingSurface
+        /// Names are unique case-insensitively, so the folded name is the id.
+        var id: String { name.lowercased() }
+    }
+
+    static let namedLooksKey = "modula.native.appearance.namedLooks.v1"
+    static let namedLookLimit = 24
+    static let namedLookNameLimit = 40
+
     private let defaults: UserDefaults
     private let key = "modula.native.appearance.v2"
     var theme: Theme { didSet { save() } }
@@ -113,6 +146,8 @@ final class AppearanceStore {
     /// problem (damaged index, a purge that did not finish). Shown in
     /// Appearance with a way to discard the data — never swallowed.
     var downloadedThemeError: String?
+    /// Find 352: saved looks, in the order they were first saved.
+    private(set) var namedLooks: [NamedLook] = []
 
     var colorScheme: ColorScheme? { switch theme { case .system: nil; case .light: .light; case .dark: .dark } }
     /// Named swatch, or the wheel colour when one is stored. This is the one
@@ -245,6 +280,9 @@ final class AppearanceStore {
         edgePicker = saved?.edgePicker ?? .default
         tabBar = AppTab.sanitizedBar((saved?.tabBar ?? []).compactMap(AppTab.init(rawValue:)))
         accessoryBar = (saved?.accessoryBar ?? .default).sanitized
+        namedLooks = Self.sanitizedLooks(
+            defaults.data(forKey: Self.namedLooksKey)
+                .flatMap { try? JSONDecoder().decode([NamedLook].self, from: $0) } ?? [])
         self.downloadedThemeStore = downloadedThemeStore
         appliedDownloadedTheme = nil
         if saved == nil, let legacy = LegacyAppearance(rawValue: defaults.string(forKey: "modula.native.appearance.v1") ?? "") { appearance = legacy }
@@ -291,6 +329,158 @@ final class AppearanceStore {
     func resetEdgePicker() {
         edgePicker = .default
         flushPendingSave()
+    }
+
+    // MARK: Named looks (find 352)
+
+    /// Trimmed, non-empty, bounded. Nil is a refusal, never a silent edit
+    /// of the person's name beyond surrounding whitespace.
+    static func validatedLookName(_ raw: String) -> String? {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= namedLookNameLimit else { return nil }
+        return name
+    }
+
+    /// A stored list this build can trust: valid names, first of each
+    /// case-insensitive name, normalised custom accent, capped. A dial
+    /// value this build does not know already fell back to its default in
+    /// `NamedLook` decoding, so one future dial never costs every look.
+    static func sanitizedLooks(_ looks: [NamedLook]) -> [NamedLook] {
+        var seen: Set<String> = []
+        var out: [NamedLook] = []
+        for var look in looks {
+            guard let name = validatedLookName(look.name),
+                  seen.insert(name.lowercased()).inserted else { continue }
+            look.name = name
+            look.customAccentHex = look.customAccentHex.flatMap(normalizedHex)
+            out.append(look)
+            if out.count == namedLookLimit { break }
+        }
+        return out
+    }
+
+    private func currentLook(named name: String) -> NamedLook {
+        NamedLook(name: name, theme: theme, darkStyle: darkStyle, lightStyle: lightStyle,
+                  accent: accent, customAccentHex: customAccentHex, fontFamily: fontFamily,
+                  textSize: textSize, density: density, motion: motion, haptics: haptics,
+                  contrastTransparency: contrastTransparency, iconStyle: iconStyle,
+                  interfaceShape: interfaceShape, moduleBranding: moduleBranding,
+                  brandWordmark: brandWordmark, progressStyle: progressStyle,
+                  writingSurface: writingSurface)
+    }
+
+    private func persistNamedLooks() {
+        defaults.set(try? JSONEncoder().encode(namedLooks), forKey: Self.namedLooksKey)
+    }
+
+    private func lookIndex(_ name: String) -> Int? {
+        namedLooks.firstIndex { $0.name.lowercased() == name.lowercased() }
+    }
+
+    /// Saves the dials on screen now. Returns the refusal in words, or nil.
+    /// While a downloaded theme is applied it owns the canvas and accent,
+    /// so the stored built-in dials are not what the phone is showing and
+    /// saving them under a name would be a lie. A same-name save replaces
+    /// that look in place; the cap only refuses a genuinely new look.
+    @discardableResult
+    func saveCurrentLook(named raw: String) -> String? {
+        guard appliedDownloadedTheme == nil else {
+            return "A downloaded theme is in use, so the built-in dials are not what you are seeing. Use a built-in canvas first, then save the look."
+        }
+        guard let name = Self.validatedLookName(raw) else {
+            return "Give the look a name of up to \(Self.namedLookNameLimit) characters."
+        }
+        let look = currentLook(named: name)
+        if let index = lookIndex(name) {
+            namedLooks[index] = look
+        } else {
+            guard namedLooks.count < Self.namedLookLimit else {
+                return "You already have \(Self.namedLookLimit) looks. Delete one before saving another."
+            }
+            namedLooks.append(look)
+        }
+        persistNamedLooks()
+        return nil
+    }
+
+    /// True only when every bundled dial matches and no downloaded theme
+    /// is drawing over them, so "Current" in the page is never colour alone
+    /// and never claimed for a canvas the phone is not showing.
+    func matchesCurrent(_ look: NamedLook) -> Bool {
+        appliedDownloadedTheme == nil && currentLook(named: look.name) == look
+    }
+
+    /// Applying a look is the same explicit choice a built-in canvas tap
+    /// makes: leave a downloaded theme first. All-or-nothing — if leaving
+    /// the theme fails, no dial changes and the reason comes back in words.
+    /// A custom accent stored before the contrast floor keeps the store's
+    /// rule: normalised only, never silently rewritten or re-refused.
+    @discardableResult
+    func applyLook(named name: String) -> String? {
+        guard let index = lookIndex(name) else { return "That look is no longer saved." }
+        let look = namedLooks[index]
+        if appliedDownloadedTheme != nil {
+            do { try applyDownloadedTheme(id: nil) }
+            catch { return Self.themeErrorText(error) }
+        }
+        theme = look.theme; darkStyle = look.darkStyle; lightStyle = look.lightStyle
+        accent = look.accent; customAccentHex = look.customAccentHex.flatMap(Self.normalizedHex)
+        fontFamily = look.fontFamily; textSize = look.textSize; density = look.density
+        motion = look.motion; haptics = look.haptics
+        contrastTransparency = look.contrastTransparency; iconStyle = look.iconStyle
+        interfaceShape = look.interfaceShape; moduleBranding = look.moduleBranding
+        brandWordmark = look.brandWordmark; progressStyle = look.progressStyle
+        writingSurface = look.writingSurface
+        flushPendingSave()
+        return nil
+    }
+
+    /// "Name copy", then "Name copy 2" and so on, with the base shortened
+    /// only as far as the name limit forces.
+    static func uniqueCopyName(for name: String, existing: [String]) -> String {
+        let taken = Set(existing.map { $0.lowercased() })
+        var attempt = 1
+        while true {
+            let suffix = attempt == 1 ? " copy" : " copy \(attempt)"
+            let base = String(name.prefix(max(1, namedLookNameLimit - suffix.count)))
+                .trimmingCharacters(in: .whitespaces)
+            let candidate = base + suffix
+            if !taken.contains(candidate.lowercased()) { return candidate }
+            attempt += 1
+        }
+    }
+
+    @discardableResult
+    func duplicateLook(named name: String) -> String? {
+        guard let index = lookIndex(name) else { return "That look is no longer saved." }
+        guard namedLooks.count < Self.namedLookLimit else {
+            return "You already have \(Self.namedLookLimit) looks. Delete one before duplicating another."
+        }
+        var copy = namedLooks[index]
+        copy.name = Self.uniqueCopyName(for: copy.name, existing: namedLooks.map(\.name))
+        namedLooks.insert(copy, at: index + 1)
+        persistNamedLooks()
+        return nil
+    }
+
+    @discardableResult
+    func renameLook(named name: String, to raw: String) -> String? {
+        guard let index = lookIndex(name) else { return "That look is no longer saved." }
+        guard let newName = Self.validatedLookName(raw) else {
+            return "Give the look a name of up to \(Self.namedLookNameLimit) characters."
+        }
+        if let other = lookIndex(newName), other != index {
+            return "Another look is already called \(namedLooks[other].name)."
+        }
+        namedLooks[index].name = newName
+        persistNamedLooks()
+        return nil
+    }
+
+    func deleteLook(named name: String) {
+        guard let index = lookIndex(name) else { return }
+        namedLooks.remove(at: index)
+        persistNamedLooks()
     }
 
     // MARK: Downloadable themes
@@ -363,6 +553,11 @@ final class AppearanceStore {
     /// still cannot resurrect them; the failure is kept and shown, and
     /// discarding the data from Appearance retries the purge.
     func clearDownloadedThemesForAccountChange() {
+        // Find 352: look names are the person's own words, so they go
+        // with the account in memory and on disk (the key is also in
+        // AccountScopedDefaultsPurge, so the central purge agrees).
+        namedLooks = []
+        defaults.removeObject(forKey: Self.namedLooksKey)
         var failure: String?
         do { try downloadedThemeStore.purge() }
         catch { failure = Self.themeErrorText(error) }
@@ -467,6 +662,66 @@ final class AppearanceStore {
             self.progressStyle = progressStyle
             self.writingSurface = writingSurface
         }
+    }
+}
+
+/// Hand-decoded from raw strings, exactly as the appearance snapshot's
+/// newer dials are: an older look with a missing key or a future look with
+/// a dial value this build does not know falls back on that one dial,
+/// never a failed decode that loses every saved look.
+extension AppearanceStore.NamedLook: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case name, theme, darkStyle, lightStyle, accent, customAccentHex, fontFamily,
+             textSize, density, motion, haptics, contrastTransparency, iconStyle,
+             interfaceShape, moduleBranding, brandWordmark, progressStyle, writingSurface
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func raw(_ key: CodingKeys) -> String? {
+            (try? c.decodeIfPresent(String.self, forKey: key)).flatMap { $0 }
+        }
+        name = raw(.name) ?? ""
+        theme = raw(.theme).flatMap(AppearanceStore.Theme.init(rawValue:)) ?? .system
+        darkStyle = raw(.darkStyle).flatMap(AppearanceStore.DarkStyle.init(rawValue:)) ?? .standard
+        lightStyle = raw(.lightStyle).flatMap(AppearanceStore.LightStyle.init(rawValue:)) ?? .standard
+        accent = raw(.accent).flatMap(AppearanceStore.Accent.init(rawValue:)) ?? .modulaTeal
+        customAccentHex = raw(.customAccentHex).flatMap(AppearanceStore.normalizedHex)
+        fontFamily = raw(.fontFamily).flatMap(AppearanceStore.FontFamily.init(rawValue:)) ?? .system
+        textSize = raw(.textSize).flatMap(AppearanceStore.TextSize.init(rawValue:)) ?? .standard
+        density = raw(.density).flatMap(AppearanceStore.Density.init(rawValue:)) ?? .standard
+        motion = raw(.motion).flatMap(AppearanceStore.MotionPersonality.init(rawValue:)) ?? .standard
+        haptics = raw(.haptics).flatMap(AppearanceStore.HapticIntensity.init(rawValue:)) ?? .standard
+        contrastTransparency = raw(.contrastTransparency)
+            .flatMap(AppearanceStore.ContrastTransparency.init(rawValue:)) ?? .standard
+        iconStyle = raw(.iconStyle).flatMap(AppearanceStore.IconStyle.init(rawValue:)) ?? .balanced
+        interfaceShape = raw(.interfaceShape).flatMap(AppearanceStore.InterfaceShape.init(rawValue:)) ?? .balanced
+        moduleBranding = raw(.moduleBranding).flatMap(AppearanceStore.ModuleBranding.init(rawValue:)) ?? .blend
+        brandWordmark = raw(.brandWordmark).flatMap(AppearanceStore.BrandWordmark.init(rawValue:)) ?? .modula
+        progressStyle = raw(.progressStyle).flatMap(AppearanceStore.ProgressStyle.init(rawValue:)) ?? .plain
+        writingSurface = raw(.writingSurface).flatMap(AppearanceStore.WritingSurface.init(rawValue:)) ?? .standard
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encode(theme.rawValue, forKey: .theme)
+        try c.encode(darkStyle.rawValue, forKey: .darkStyle)
+        try c.encode(lightStyle.rawValue, forKey: .lightStyle)
+        try c.encode(accent.rawValue, forKey: .accent)
+        try c.encodeIfPresent(customAccentHex, forKey: .customAccentHex)
+        try c.encode(fontFamily.rawValue, forKey: .fontFamily)
+        try c.encode(textSize.rawValue, forKey: .textSize)
+        try c.encode(density.rawValue, forKey: .density)
+        try c.encode(motion.rawValue, forKey: .motion)
+        try c.encode(haptics.rawValue, forKey: .haptics)
+        try c.encode(contrastTransparency.rawValue, forKey: .contrastTransparency)
+        try c.encode(iconStyle.rawValue, forKey: .iconStyle)
+        try c.encode(interfaceShape.rawValue, forKey: .interfaceShape)
+        try c.encode(moduleBranding.rawValue, forKey: .moduleBranding)
+        try c.encode(brandWordmark.rawValue, forKey: .brandWordmark)
+        try c.encode(progressStyle.rawValue, forKey: .progressStyle)
+        try c.encode(writingSurface.rawValue, forKey: .writingSurface)
     }
 }
 

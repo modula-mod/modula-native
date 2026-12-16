@@ -32,6 +32,12 @@ struct AppearanceSettingsView: View {
     @State private var previewPick: CanvasPick?
     /// Why a theme action was refused, in words.
     @State private var downloadedThemeRefusal: String?
+    /// Find 352: named-look name entry and the refusal, in words.
+    @State private var showsSaveLook = false
+    @State private var lookName = ""
+    @State private var renamingLook: String?
+    @State private var renameText = ""
+    @State private var lookRefusal: String?
 
     private enum CanvasPick: Equatable {
         case light(AppearanceStore.LightStyle)
@@ -67,6 +73,7 @@ struct AppearanceSettingsView: View {
                                       previewingNote: previewingNote(store))
                     .accessibilityIdentifier("appearance.live-preview")
 
+                namedLooksSection(store)
                 themeSection(store)
                 downloadedThemeSection(store)
                 accentSection(store)
@@ -117,6 +124,28 @@ struct AppearanceSettingsView: View {
             Button("Reset Appearance", role: .destructive) { store.reset(); previewPick = nil }
         } message: {
             Text("This restores every Appearance default — canvas, accent, type, glass, effects, media grid, custom navigation and the Edge Picker — without changing other settings.")
+        }
+        .alert("Save current look", isPresented: $showsSaveLook) {
+            TextField("Name", text: $lookName)
+            Button("Save") {
+                lookRefusal = store.saveCurrentLook(named: lookName)
+                if lookRefusal == nil { lookName = "" }
+            }
+            Button("Cancel", role: .cancel) { }
+        } message: {
+            Text("Saving under a name you already use replaces that look with the dials on screen now.")
+        }
+        .alert("Rename look", isPresented: Binding(
+            get: { renamingLook != nil },
+            set: { if !$0 { renamingLook = nil } })) {
+            TextField("Name", text: $renameText)
+            Button("Rename") {
+                if let renamingLook {
+                    lookRefusal = store.renameLook(named: renamingLook, to: renameText)
+                }
+                renamingLook = nil
+            }
+            Button("Cancel", role: .cancel) { renamingLook = nil }
         }
         .sheet(isPresented: $showsAccentPicker) {
             AccentColourPickerView(initialHex: store.storedAccentHex, scheme: effectiveScheme(store)) { hex in
@@ -186,6 +215,96 @@ struct AppearanceSettingsView: View {
     }
 
     // MARK: Mode and canvases
+
+    /// Find 352, local half: named looks under the real live preview and
+    /// above the dials they bundle. Plain visible taps throughout (find
+    /// 260, this section only), per-look Voice Control names because every
+    /// row otherwise reads "Apply", semantic fonts and no fixed row height
+    /// so names wrap at large text (find 203, this section only). No sync,
+    /// no share-by-code, and no Home embedded in Settings.
+    private func namedLooksSection(_ store: AppearanceStore) -> some View {
+        SettingsGroup(
+            title: "Named looks",
+            subtitle: "A look bundles Light, Dark or System, both canvases, accent, type, text size, density, motion, haptics, contrast, icons, shape, module branding, wordmark, progress and writing surface. It does not include navigation or tabs, the Edge Picker, the accessory bar, glass or effects intensity, media grid, readable width, or a downloaded theme. Looks stay on this iPhone and survive Restore defaults; they do not sync to your account."
+        ) {
+            VStack(spacing: 0) {
+                if store.namedLooks.isEmpty {
+                    Text("No looks saved yet. Set the dials below the way you like them, then save them under a name.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 12)
+                }
+                ForEach(store.namedLooks) { look in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(look.name).font(.subheadline.weight(.semibold))
+                            if store.matchesCurrent(look) {
+                                Text("Current").font(.caption.weight(.semibold)).foregroundStyle(store.liveAccent)
+                            }
+                        }
+                        Text(lookSummary(look))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 16) {
+                            Button("Apply") {
+                                animate {
+                                    lookRefusal = store.applyLook(named: look.name)
+                                    if lookRefusal == nil { previewPick = nil }
+                                }
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .frame(minHeight: 44)
+                            .accessibilityInputLabels(["Apply \(look.name)", "Apply"])
+                            Menu {
+                                Button("Duplicate") { lookRefusal = store.duplicateLook(named: look.name) }
+                                Button("Rename") { renameText = look.name; renamingLook = look.name }
+                                Button("Delete", role: .destructive) { store.deleteLook(named: look.name) }
+                            } label: {
+                                Text("More").font(.subheadline).frame(minHeight: 44)
+                            }
+                            .accessibilityInputLabels(["More for \(look.name)", "More"])
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 6)
+                    .accessibilityIdentifier("appearance.look.\(look.id)")
+                    SettingsDivider()
+                }
+                Button {
+                    lookRefusal = nil
+                    showsSaveLook = true
+                } label: {
+                    Label("Save current look", systemImage: "bookmark")
+                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                }
+                .accessibilityInputLabels(["Save current look", "Save look"])
+                .accessibilityIdentifier("appearance.look.save")
+                if let lookRefusal {
+                    Text(lookRefusal)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 8)
+                        .accessibilityIdentifier("appearance.look.refusal")
+                }
+            }
+        }
+        .accessibilityIdentifier("appearance.looks")
+    }
+
+    /// The bundled dials a person can tell two looks apart by, in words.
+    private func lookSummary(_ look: AppearanceStore.NamedLook) -> String {
+        let canvas: String
+        switch look.theme {
+        case .light: canvas = "Light, \(look.lightStyle.title)"
+        case .dark: canvas = "Dark, \(look.darkStyle.title)"
+        case .system: canvas = "System, \(look.lightStyle.title) and \(look.darkStyle.title)"
+        }
+        let accent = look.customAccentHex == nil ? look.accent.title : "Custom accent"
+        return "\(canvas) · \(accent) · \(display(look.density)) density · \(display(look.motion)) motion"
+    }
 
     private func themeSection(_ store: AppearanceStore) -> some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -383,6 +502,9 @@ struct AppearanceSettingsView: View {
                     }
                     .buttonStyle(.plain)
                     .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Circle())
+                    .contentShape(.hoverEffect, Circle())
+                    .hoverEffect(.highlight)
                     .accessibilityLabel(accent.title)
                     .accessibilityAddTraits(selected ? .isSelected : [])
                     .accessibilityIdentifier("appearance.accent.\(accent.rawValue)")
@@ -400,6 +522,9 @@ struct AppearanceSettingsView: View {
                 }
                 .buttonStyle(.plain)
                 .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Circle())
+                .contentShape(.hoverEffect, Circle())
+                .hoverEffect(.highlight)
                 .accessibilityLabel("Custom accent colour")
                 .accessibilityHint("Opens a grid, spectrum and sliders picker. Nothing changes until you save.")
                 .accessibilityIdentifier("appearance.accent.custom")
@@ -1145,6 +1270,14 @@ struct AccentColourDraft: Equatable {
 
     static func clamp(_ value: Double) -> Double { min(1, max(0, value)) }
 
+    /// X find 813: one stored 8-bit step. The current channel is rounded to
+    /// the value the hex would actually store first, so holding a stepper
+    /// walks 0...255 exactly and stops at both ends.
+    static func steppedChannel(_ value: Double, by steps: Int) -> Double {
+        let current = Int((clamp(value) * 255).rounded())
+        return Double(min(255, max(0, current + steps))) / 255
+    }
+
     var hex: String {
         String(format: "#%02X%02X%02X",
                Int((Self.clamp(red) * 255).rounded()),
@@ -1400,10 +1533,36 @@ struct AccentColourPickerView: View {
                 Text("\(Int((value.wrappedValue * 255).rounded()))")
                     .font(.subheadline.monospaced()).foregroundStyle(.secondary)
             }
-            Slider(value: value, in: 0...1)
-                .tint(draft.color)
-                .accessibilityLabel("\(title) channel")
-                .accessibilityValue("\(Int((value.wrappedValue * 255).rounded())) of 255, \(draft.spokenDescription)")
+            HStack(spacing: 4) {
+                stepButton(title, value: value, by: -1, symbol: "minus", verb: "Decrease")
+                Slider(value: value, in: 0...1)
+                    .tint(draft.color)
+                    .accessibilityLabel("\(title) channel")
+                    .accessibilityValue("\(Int((value.wrappedValue * 255).rounded())) of 255, \(draft.spokenDescription)")
+                stepButton(title, value: value, by: 1, symbol: "plus", verb: "Increase")
+            }
         }
+    }
+
+    /// Hold to keep stepping one 8-bit value at a time. Local draft only:
+    /// nothing persists until Save, and the Slider stays the adjustable
+    /// VoiceOver route beside it.
+    private func stepButton(_ title: String, value: Binding<Double>, by steps: Int,
+                            symbol: String, verb: String) -> some View {
+        let stored = Int((AccentColourDraft.clamp(value.wrappedValue) * 255).rounded())
+        return Button {
+            value.wrappedValue = AccentColourDraft.steppedChannel(value.wrappedValue, by: steps)
+            refusal = nil
+        } label: {
+            Image(systemName: symbol)
+                .font(.subheadline.weight(.semibold))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .buttonRepeatBehavior(.enabled)
+        .disabled(steps < 0 ? stored <= 0 : stored >= 255)
+        .accessibilityLabel("\(verb) \(title.lowercased()) by one")
+        .accessibilityIdentifier("appearance.accent.picker.\(title.lowercased()).\(verb.lowercased())")
     }
 }

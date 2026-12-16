@@ -694,7 +694,13 @@ final class AppEnvironment {
 
     func handleIncomingURL(_ url: URL) {
         guard let route = RouteParser.parse(url.absoluteString) else { return }
-        openRouted(route)
+        // Find 919: an external link arrives settled instead of replaying
+        // tab and stack motion. The transaction wraps only this route
+        // mutation; authorisation, gate queueing and Back are unchanged,
+        // and ordinary in-app taps keep their animation.
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { openRouted(route) }
     }
 
     func openRouted(_ route: AppRoute) {
