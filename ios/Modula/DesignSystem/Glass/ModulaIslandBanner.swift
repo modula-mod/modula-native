@@ -894,7 +894,7 @@ final class ModulaToastCenter {
     /// Device-local switch for the notification lane only (Settings ->
     /// Notifications -> Push). Errors, refresh and confirmations are the
     /// app answering the person, so they are never gated by it.
-    static let inAppBannersKey = "settings.notifications.inAppBanners"
+    nonisolated static let inAppBannersKey = "settings.notifications.inAppBanners"
     static var inAppBannersEnabled: Bool {
         UserDefaults.standard.object(forKey: inAppBannersKey) as? Bool ?? true
     }
