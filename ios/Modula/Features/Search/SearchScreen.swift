@@ -522,7 +522,7 @@ private struct SearchScreenContent: View {
                     }
                 }
                 ForEach(matches) { kind in
-                    SearchMolibooRow(kind: kind) {
+                    SearchMolibooRow(kind: kind, highlightQuery: SearchQuerySyntax.term(query)) {
                         HapticEngine.shared.play(.navigation)
                         openDestination(.settings(.moliboo))
                     }
@@ -586,7 +586,10 @@ private struct SearchScreenContent: View {
         } else if (hit.entityType == "module" || hit.entityType == "module-release"),
                   let id = hit.moduleID,
                   let product = app.catalogue.product(id) {
-            ProductCard(product: product, installed: app.catalogue.installedIDs.contains(id)) { open(hit) }
+            // Find 519 coverage: module results mark the match the same
+            // way people and topics already do, on the same syntax-free term.
+            ProductCard(product: product, installed: app.catalogue.installedIDs.contains(id),
+                        highlightQuery: SearchQuerySyntax.term(query)) { open(hit) }
         } else {
             Button { open(hit) } label: {
                 VStack(alignment: .leading, spacing: 4) {
@@ -948,6 +951,9 @@ private struct SearchScreenContent: View {
 /// One Moliboo hit: glossy figure (never clipped), name, personality and a Premium lock when gated.
 private struct SearchMolibooRow: View {
     let kind: ModulaMascotKind
+    /// Find 519 coverage: the fields the local match actually searches
+    /// (name, personality) mark the term where it really occurs.
+    var highlightQuery: String? = nil
     let action: () -> Void
     @Environment(AppEnvironment.self) private var app
     var body: some View {
@@ -958,8 +964,10 @@ private struct SearchMolibooRow: View {
                     .frame(width: 64, height: 56)
                     .opacity(usable ? 1 : 0.55)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(kind.name).font(.body.weight(.semibold))
-                    Text(kind.personality).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Text(SearchHighlight.attributed(kind.name, query: highlightQuery ?? ""))
+                        .font(.body.weight(.semibold))
+                    Text(SearchHighlight.attributed(kind.personality, query: highlightQuery ?? ""))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
                 Spacer(minLength: 8)
                 if !usable {

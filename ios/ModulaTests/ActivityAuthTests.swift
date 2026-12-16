@@ -400,3 +400,105 @@ final class NotificationPriorityTests: XCTestCase {
         XCTAssertTrue(rules[1].actionLabel.contains("Focus and iOS still apply"))
     }
 }
+
+/// Find 449 (client fallback slice) and find 546 coverage (thermal
+/// autoplay and ambient-motion rungs). Written, not run here.
+final class FindsMid1216Tests: XCTestCase {
+    private func event(_ fields: [String: JSONValue]) -> ActivityEvent? {
+        ActivityPayloadDecoder.decodeEvent(.object(fields))
+    }
+
+    func testUnrecognisedActivityKeepsServerWordsAndOffersNoAction() throws {
+        let decoded = try XCTUnwrap(event([
+            "id": .string("u1"), "type": .string("hologram_wave"),
+            "body": .string("waved in three dimensions"),
+            "postId": .string("p1"), "moduleId": .string("m1"),
+            "requestId": .string("r1"), "preview": .string("secret excerpt"),
+        ]))
+        XCTAssertEqual(decoded.kind, .unknown)
+        XCTAssertEqual(decoded.descriptionText, "waved in three dimensions")
+        XCTAssertEqual(decoded.destination, .none)
+        XCTAssertNil(decoded.preview)
+        XCTAssertNil(decoded.subject)
+        XCTAssertNil(decoded.requestID)
+    }
+
+    func testUnrecognisedActivityWithoutWordsSaysSoPlainly() throws {
+        let blank = try XCTUnwrap(event([
+            "id": .string("u2"), "type": .string("hologram_wave"),
+            "description": .string(""), "body": .string("   "),
+            "postId": .string("p1"),
+        ]))
+        XCTAssertEqual(blank.descriptionText,
+                       "sent new activity this version of modula cannot show yet")
+        XCTAssertEqual(blank.destination, .none)
+        // An empty first field never hides real words behind it.
+        let titled = try XCTUnwrap(event([
+            "id": .string("u3"), "type": .string("hologram_wave"),
+            "description": .string("  "), "title": .string("A new kind of wave"),
+        ]))
+        XCTAssertEqual(titled.descriptionText, "A new kind of wave")
+    }
+
+    func testKnownAndAnnouncementActivityUnchanged() throws {
+        let like = try XCTUnwrap(event([
+            "id": .string("l1"), "type": .string("like"), "postId": .string("p1"),
+        ]))
+        XCTAssertEqual(like.descriptionText, "liked your post")
+        XCTAssertEqual(like.destination, .post("p1"))
+        let request = try XCTUnwrap(event([
+            "id": .string("f1"), "type": .string("follow_request"), "requestId": .string("r9"),
+        ]))
+        XCTAssertEqual(request.requestID, "r9")
+        XCTAssertEqual(request.destination, .activityRequests)
+        // admin_announcement parses to .unknown but is recognised: it
+        // keeps its words, flag and destination.
+        let announcement = try XCTUnwrap(event([
+            "id": .string("a1"), "type": .string("admin_announcement"),
+            "body": .string("news"), "postId": .string("p2"),
+        ]))
+        XCTAssertTrue(announcement.isAnnouncement)
+        XCTAssertEqual(announcement.descriptionText, "news")
+        XCTAssertEqual(announcement.destination, .post("p2"))
+    }
+
+    func testThermalShedsAutoplayOnlyAtSeriousAndCritical() {
+        let suite = "finds-mid-1216-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        let previous = ModulaPreferences.store
+        ModulaPreferences.store = defaults
+        defer { ModulaPreferences.store = previous; defaults.removePersistentDomain(forName: suite) }
+
+        for thermal in [ProcessInfo.ThermalState.nominal, .fair] {
+            XCTAssertTrue(ModulaPreferences.allowsVideoAutoplay(
+                systemReduceMotion: false, lowPowerMode: false,
+                expensiveNetwork: false, thermal: thermal))
+        }
+        for thermal in [ProcessInfo.ThermalState.serious, .critical] {
+            XCTAssertFalse(ModulaPreferences.allowsVideoAutoplay(
+                systemReduceMotion: false, lowPowerMode: false,
+                expensiveNetwork: false, thermal: thermal))
+        }
+        defaults.set(true, forKey: ModulaPreferences.Key.audioAutoplayPreviews)
+        XCTAssertTrue(ModulaPreferences.allowsAudioAutoplayPreview(thermal: .fair))
+        XCTAssertFalse(ModulaPreferences.allowsAudioAutoplayPreview(thermal: .serious))
+        // Heat never rewrites the person's switch.
+        XCTAssertTrue(ModulaPreferences.audioAutoplayPreviews)
+    }
+
+    func testThermalMotionShedIsDistinctFromUserSwitches() {
+        let hot = ModulaMotionPolicy(systemReduceMotion: false, extraMotionReduction: false,
+                                     thermalMotionShed: true)
+        XCTAssertTrue(hot.isReduced)
+        XCTAssertFalse(hot.allowsDecorativeMotion)
+        XCTAssertFalse(hot.systemReduceMotion)
+        XCTAssertFalse(hot.extraMotionReduction)
+        XCTAssertFalse(hot.passengerCalm)
+        let cool = ModulaMotionPolicy(systemReduceMotion: false, extraMotionReduction: false)
+        XCTAssertFalse(cool.isReduced)
+        XCTAssertFalse(ModulaPreferences.thermalShedsUnaskedWork(.nominal))
+        XCTAssertFalse(ModulaPreferences.thermalShedsUnaskedWork(.fair))
+        XCTAssertTrue(ModulaPreferences.thermalShedsUnaskedWork(.serious))
+        XCTAssertTrue(ModulaPreferences.thermalShedsUnaskedWork(.critical))
+    }
+}

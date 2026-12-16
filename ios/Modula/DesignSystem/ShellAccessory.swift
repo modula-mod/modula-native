@@ -3169,6 +3169,17 @@ struct InstalledModulesPanel: View {
                     }
                     return accepted
                 }
+                // Find 549 coverage: the drag this tile already offers a
+                // finger, named for assistive technology with the real
+                // module name, only on this branch where the touch drag
+                // and drop actually exist. A drop takes the target's
+                // place (ModulesDockPrefs.arrange), so the words say
+                // "on", not before or after. Long-press Move Earlier /
+                // Later stays the non-drag way for pinned modules.
+                .accessibilityDragPoint(.center,
+                                        description: Text(verbatim: "Drag \(product.name)"))
+                .accessibilityDropPoint(.center,
+                                        description: Text(verbatim: "Drop on \(product.name)"))
         } else {
             tile
         }

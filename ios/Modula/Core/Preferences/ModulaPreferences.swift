@@ -144,14 +144,37 @@ enum ModulaPreferences {
     static var preferWiFiForUploads: Bool { bool(Key.networkPreferWiFiUploads, true) }
     static var preloadMedia: Bool { bool(Key.networkPreloadMedia, true) }
 
+    /// Find 546: serious or critical heat sheds work nobody asked for.
+    /// Pure, so the rung is unit-tested without a warm phone; fair heat
+    /// only narrows image prefetch (ModulaImagePrefetcher), it does not
+    /// stop autoplay or motion. No timing or speed claim is made here.
+    nonisolated static func thermalShedsUnaskedWork(_ thermal: ProcessInfo.ThermalState) -> Bool {
+        thermal == .serious || thermal == .critical
+    }
+
+    /// Find 546: an audio preview does not start on its own on a hot
+    /// phone. The Settings switch itself (`audioAutoplayPreviews`) is
+    /// untouched, so Settings never reports heat as the person's choice;
+    /// tapping Play still plays.
+    static func allowsAudioAutoplayPreview(
+        thermal: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState
+    ) -> Bool {
+        audioAutoplayPreviews && !thermalShedsUnaskedWork(thermal)
+    }
+
     /// Feed video autoplay policy: Reduce Motion (system or Modula's extra reduction),
-    /// Low Power Mode (when the user asked to pause), and Data saver on a metered
-    /// network all stop autoplay. Tapping still plays.
+    /// Low Power Mode (when the user asked to pause), Data saver on a metered
+    /// network, and serious or critical heat (find 546) all stop autoplay.
+    /// Tapping still plays. Heat is read when a caller already evaluates
+    /// this policy, the same on-demand read every preference here makes;
+    /// no thermal-change observer is added or claimed.
     static func allowsVideoAutoplay(
         systemReduceMotion: Bool,
         lowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled,
-        expensiveNetwork: Bool = NetworkConditions.shared.isExpensive
+        expensiveNetwork: Bool = NetworkConditions.shared.isExpensive,
+        thermal: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState
     ) -> Bool {
+        if thermalShedsUnaskedWork(thermal) { return false }
         // Find 421: the master switch first. Before it, autoplay could
         // only be stopped per condition (cellular, Low Power, motion),
         // never simply turned off. Tapping still plays.
