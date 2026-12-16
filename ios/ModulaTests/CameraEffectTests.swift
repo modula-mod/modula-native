@@ -613,4 +613,102 @@ final class StoryCameraPolicyTests: XCTestCase {
         XCTAssertTrue(StoryLoopingPreviewPolicy.isPlaying(reduceMotion: true, userChoice: true))
         XCTAssertFalse(StoryLoopingPreviewPolicy.isPlaying(reduceMotion: false, userChoice: false))
     }
+
+    // MARK: Tap to focus conversion
+    //
+    // The preview is the sample-buffer frame drawn aspect-fill, so
+    // these pin the whole conversion the missing preview layer
+    // would have done: the crop, the 90-degree connection
+    // rotation into the landscape sensor image AVFoundation
+    // expects, and the front camera's selfie mirror. Getting any
+    // axis backwards crashes nothing and logs nothing; the tap
+    // just focuses the wrong corner, which is why the corners
+    // are spelled out.
+
+    private func assertPoint(_ point: CGPoint?, _ x: CGFloat, _ y: CGFloat,
+                             file: StaticString = #filePath, line: UInt = #line) {
+        guard let point else {
+            XCTFail("expected a device point", file: file, line: line)
+            return
+        }
+        XCTAssertEqual(point.x, x, accuracy: 0.0001, file: file, line: line)
+        XCTAssertEqual(point.y, y, accuracy: 0.0001, file: file, line: line)
+    }
+
+    func testFocusPointUncroppedBackAndFront() {
+        // Preview and frame the same shape: no crop, so the frame
+        // point is the tap itself. Tap left-of-centre, low down:
+        // frame (0.2, 0.8).
+        let preview = CGSize(width: 50, height: 100)
+        let frame = CGSize(width: 1080, height: 2160)
+        let tap = CGPoint(x: 10, y: 80)
+        // Back, 90-degree connection: sensor (y, 1 - x).
+        assertPoint(StoryCameraFocusPoint.devicePoint(tap: tap, previewSize: preview, frameSize: frame, position: .back),
+                    0.8, 0.8)
+        // Front is mirrored before it is shown, so the same finger
+        // is the sensor point (y, x). The two must differ: a
+        // conversion that forgets the mirror focuses the front
+        // camera on the opposite side of the face.
+        assertPoint(StoryCameraFocusPoint.devicePoint(tap: tap, previewSize: preview, frameSize: frame, position: .front),
+                    0.8, 0.2)
+        // Centre is centre on every lens.
+        for position in [AVCaptureDevice.Position.back, .front] {
+            assertPoint(StoryCameraFocusPoint.devicePoint(tap: CGPoint(x: 25, y: 50), previewSize: preview, frameSize: frame, position: position),
+                        0.5, 0.5)
+        }
+    }
+
+    func testFocusPointUndoesTheAspectFillCrop() {
+        // A 1:2 frame covering a square preview overflows top and
+        // bottom: only the middle half of the frame height is
+        // visible, so the top edge of the screen is a quarter of
+        // the way down the frame, never the cropped-away 0.
+        let preview = CGSize(width: 100, height: 100)
+        let frame = CGSize(width: 50, height: 100)
+        assertPoint(StoryCameraFocusPoint.devicePoint(tap: CGPoint(x: 0, y: 0), previewSize: preview, frameSize: frame, position: .back),
+                    0.25, 1)
+        assertPoint(StoryCameraFocusPoint.devicePoint(tap: CGPoint(x: 100, y: 100), previewSize: preview, frameSize: frame, position: .back),
+                    0.75, 0)
+        assertPoint(StoryCameraFocusPoint.devicePoint(tap: CGPoint(x: 0, y: 0), previewSize: preview, frameSize: frame, position: .front),
+                    0.25, 0)
+
+        // The real shapes: a 1080x1920 frame aspect-filled into a
+        // 393x852 phone preview is scaled by height, so the sides
+        // are cropped and the left edge of the screen sits inside
+        // the frame rather than on its edge.
+        let phone = StoryCameraFocusPoint.devicePoint(
+            tap: CGPoint(x: 0, y: 426), previewSize: CGSize(width: 393, height: 852),
+            frameSize: CGSize(width: 1080, height: 1920), position: .back)
+        guard let phone else { return XCTFail("expected a device point") }
+        XCTAssertEqual(phone.x, 0.5, accuracy: 0.0001)
+        // Sensor y is 1 - frame x; the visible left edge is about
+        // 9% into the frame, so this is about 0.91, not 1.
+        XCTAssertEqual(phone.y, 0.9101, accuracy: 0.001)
+    }
+
+    func testFocusPointClampsAndRejectsEmptyGeometry() {
+        let preview = CGSize(width: 50, height: 100)
+        let frame = CGSize(width: 1080, height: 2160)
+        // A tap reported a hair outside the preview still lands on
+        // the edge of the picture, inside the 0...1 the device
+        // accepts, instead of throwing on the device.
+        assertPoint(StoryCameraFocusPoint.devicePoint(tap: CGPoint(x: -8, y: 140), previewSize: preview, frameSize: frame, position: .back),
+                    1, 1)
+        XCTAssertNil(StoryCameraFocusPoint.devicePoint(tap: .zero, previewSize: .zero, frameSize: frame, position: .back))
+        XCTAssertNil(StoryCameraFocusPoint.devicePoint(tap: .zero, previewSize: preview, frameSize: .zero, position: .back))
+        XCTAssertNil(StoryCameraFocusPoint.devicePoint(tap: CGPoint(x: CGFloat.nan, y: 0), previewSize: preview, frameSize: frame, position: .back))
+    }
+
+    func testFocusPointUnrotatedLandscapeFrame() {
+        // If a connection ever refused the 90-degree rotation the
+        // frame arrives landscape, already the sensor image: the
+        // back camera maps straight through and the front only
+        // un-mirrors.
+        let preview = CGSize(width: 100, height: 50)
+        let frame = CGSize(width: 1920, height: 960)
+        assertPoint(StoryCameraFocusPoint.devicePoint(tap: CGPoint(x: 20, y: 40), previewSize: preview, frameSize: frame, position: .back),
+                    0.2, 0.8)
+        assertPoint(StoryCameraFocusPoint.devicePoint(tap: CGPoint(x: 20, y: 40), previewSize: preview, frameSize: frame, position: .front),
+                    0.8, 0.8)
+    }
 }

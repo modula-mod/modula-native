@@ -47,6 +47,73 @@ enum StoryCameraRecordAction {
     }
 }
 
+/// What one tap-to-focus request actually did on the device.
+/// The reticle is shown only for .applied, so it can never be a
+/// dummy drawing over a camera that ignored the tap.
+enum StoryCameraFocusOutcome: Equatable, Sendable {
+    case applied(focused: Bool, exposed: Bool)
+    /// Neither a focus nor an exposure point of interest exists
+    /// on this camera.
+    case unsupported
+    /// No matching live device, or it would not lock for
+    /// configuration (for example mid flip).
+    case unavailable
+}
+
+/// Tap-to-focus coordinate conversion for this camera.
+///
+/// There is no AVCaptureVideoPreviewLayer to ask: the preview is
+/// the sample-buffer frame the engine publishes, already filtered,
+/// drawn aspect-fill in SwiftUI. So the conversion the preview
+/// layer would do is done here, in the open, and unit-tested:
+///
+/// 1. Undo the aspect-fill crop. The frame is scaled to cover the
+///    preview and centred, so one axis overflows; a tap maps into
+///    the visible window of the frame, never to the cropped-away
+///    edges.
+/// 2. Move from the delivered frame to the device point of
+///    interest, which AVFoundation always expresses in the
+///    unrotated landscape sensor image (0,0 top-left, 1,1
+///    bottom-right, home button on the right) however the
+///    connection is rotated. This engine rotates its connections
+///    90 degrees, so a portrait frame point (x, y) is the sensor
+///    point (y, 1 - x) on the back camera. The front connection
+///    is additionally mirrored for the selfie preview, which
+///    flips the frame x first, giving (y, x).
+///
+/// Zoom needs no extra term: videoZoomFactor is applied by the
+/// device before the frame is delivered, and the point of
+/// interest is relative to that delivered picture area, so
+/// applying the zoom crop again here would crop twice. The lens
+/// is always the wide-angle camera (no virtual device), so no
+/// lens switch can change the field of view underneath a tap.
+///
+/// If a connection ever refused the 90-degree rotation the frame
+/// would arrive landscape, already in sensor orientation; that
+/// case maps straight through (front still un-mirrored) rather
+/// than pretending the frame is portrait.
+enum StoryCameraFocusPoint {
+    static func devicePoint(tap: CGPoint, previewSize: CGSize, frameSize: CGSize, position: AVCaptureDevice.Position) -> CGPoint? {
+        guard previewSize.width > 0, previewSize.height > 0,
+              frameSize.width > 0, frameSize.height > 0,
+              tap.x.isFinite, tap.y.isFinite else { return nil }
+        // Aspect-fill: same scale and centring scaledToFill uses,
+        // and the same maths StoryFaceDecorations positions with.
+        let scale = max(previewSize.width / frameSize.width, previewSize.height / frameSize.height)
+        let displayed = CGSize(width: frameSize.width * scale, height: frameSize.height * scale)
+        let origin = CGPoint(x: (previewSize.width - displayed.width) / 2,
+                             y: (previewSize.height - displayed.height) / 2)
+        let x = min(max((tap.x - origin.x) / displayed.width, 0), 1)
+        let y = min(max((tap.y - origin.y) / displayed.height, 0), 1)
+        if frameSize.height >= frameSize.width {
+            // Portrait frame from the 90-degree connection.
+            return position == .front ? CGPoint(x: y, y: x) : CGPoint(x: y, y: 1 - x)
+        }
+        // Unrotated landscape frame: already the sensor image.
+        return position == .front ? CGPoint(x: 1 - x, y: y) : CGPoint(x: x, y: y)
+    }
+}
+
 enum StoryCameraEffect: String, CaseIterable, Identifiable, Sendable {
     case none, beauty, portrait, greenScreen, glasses, crown, bear, hearts, moliboo
     var id: String { rawValue }
@@ -212,6 +279,55 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
         }
     }
 
+    /// Tap to focus, for real: set the focus and exposure points
+    /// of interest on the live device and re-apply a focus and
+    /// exposure mode, which is what makes the device act on the
+    /// new point (setting the point alone starts nothing).
+    /// Continuous modes are preferred so the camera keeps the
+    /// tapped subject sharp and metered while it or the phone
+    /// moves, including during a recording, instead of locking
+    /// onto whatever was there for one instant; one-shot modes
+    /// are the fallback where continuous is unsupported.
+    ///
+    /// The expected position is checked on the session queue, so
+    /// a tap that raced a camera flip can never land on the other
+    /// lens. The caller shows its reticle only from the outcome
+    /// this returns.
+    func focus(at point: CGPoint, position: AVCaptureDevice.Position) async -> StoryCameraFocusOutcome {
+        await withCheckedContinuation { continuation in
+            sessionQueue.async { [weak self] in
+                guard let self, let device = self.device, device.position == position else {
+                    continuation.resume(returning: .unavailable)
+                    return
+                }
+                continuation.resume(returning: Self.applyFocus(point, to: device))
+            }
+        }
+    }
+
+    private nonisolated static func applyFocus(_ point: CGPoint, to device: AVCaptureDevice) -> StoryCameraFocusOutcome {
+        let focusMode: AVCaptureDevice.FocusMode? =
+            device.isFocusPointOfInterestSupported && device.isFocusModeSupported(.continuousAutoFocus) ? .continuousAutoFocus
+            : device.isFocusPointOfInterestSupported && device.isFocusModeSupported(.autoFocus) ? .autoFocus
+            : nil
+        let exposureMode: AVCaptureDevice.ExposureMode? =
+            device.isExposurePointOfInterestSupported && device.isExposureModeSupported(.continuousAutoExposure) ? .continuousAutoExposure
+            : device.isExposurePointOfInterestSupported && device.isExposureModeSupported(.autoExpose) ? .autoExpose
+            : nil
+        guard focusMode != nil || exposureMode != nil else { return .unsupported }
+        guard (try? device.lockForConfiguration()) != nil else { return .unavailable }
+        defer { device.unlockForConfiguration() }
+        if let focusMode {
+            device.focusPointOfInterest = point
+            device.focusMode = focusMode
+        }
+        if let exposureMode {
+            device.exposurePointOfInterest = point
+            device.exposureMode = exposureMode
+        }
+        return .applied(focused: focusMode != nil, exposed: exposureMode != nil)
+    }
+
     func startRecording(maxSeconds: Double, torch: Bool) {
         guard isReady, !isRecording else { return }
         let url = FileManager.default.temporaryDirectory.appending(path: "story-\(UUID().uuidString).mov")
@@ -292,6 +408,13 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
                 self.configured = true
             }
             self.session.commitConfiguration()
+            // A restarted session starts from the centre again: a
+            // point of interest tapped on the other lens, or before
+            // the restart, must not silently keep biasing focus and
+            // exposure with no reticle anywhere to say so. The
+            // device objects are the system's and can carry the old
+            // point across configurations, so this is explicit.
+            _ = Self.applyFocus(CGPoint(x: 0.5, y: 0.5), to: device)
             // Orient AFTER commit, while the session is still stopped.
             // Swapping the input re-negotiates the output connections and can
             // reset videoRotationAngle / isVideoMirrored to their defaults, so
@@ -495,6 +618,49 @@ struct StoryCameraStill: View {
     }
 }
 
+/// One confirmed tap: where the finger landed, and whether the
+/// device really focused there (a fixed-focus front camera can
+/// still meter exposure, and the mark says so instead of
+/// claiming a focus it never did).
+private struct StoryCameraFocusMark: Equatable {
+    let id: UUID
+    let point: CGPoint
+    let focused: Bool
+}
+
+/// The focus reticle. It only exists after the device accepted
+/// the point, settles from slightly wide onto the tapped spot,
+/// and is removed by the stage about a second later. Under
+/// Reduce Motion it simply appears and fades, with no scale.
+private struct StoryCameraFocusReticle: View {
+    let mark: StoryCameraFocusMark
+    let motion: ModulaMotionPolicy
+    @State private var settled = false
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.white, lineWidth: 2)
+                .frame(width: 76, height: 76)
+            Circle().fill(Color.white).frame(width: 5, height: 5)
+            if !mark.focused {
+                Image(systemName: "sun.max.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .offset(x: 48, y: 0)
+            }
+        }
+        .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
+        .scaleEffect(settled || motion.isReduced ? 1 : 1.32)
+        .position(mark.point)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onAppear {
+            withAnimation(motion.animation(.spring(response: 0.3, dampingFraction: 0.72))) { settled = true }
+        }
+    }
+}
+
 /// Full-bleed capture surface: modes, filter carousel around the shutter, effects, timer, flash, flip, zoom.
 struct StoryCaptureStage: View {
     var canVideo: Bool
@@ -533,6 +699,12 @@ struct StoryCaptureStage: View {
     @State private var holdRecording = false
     @State private var zoomBase: CGFloat = 1
     @State private var pinchBase: CGFloat?
+    // Tap to focus: the confirmed mark, an honest notice when a
+    // camera cannot do it, and the one task that owns both so a
+    // newer tap always replaces the older mark cleanly.
+    @State private var focusMark: StoryCameraFocusMark?
+    @State private var focusNotice: String?
+    @State private var focusTask: Task<Void, Never>?
     @State private var backdropItems: [PhotosPickerItem] = []
     // In-app PhotoKit library (replaces the system picker)
     @StateObject private var library = ModulaPhotoLibraryModel(includeVideos: true)
@@ -661,6 +833,25 @@ struct StoryCaptureStage: View {
                     .shadow(color: .black.opacity(0.45), radius: 14)
                     .contentTransition(motion.isReduced ? .identity : .numericText(countsDown: true))
                     .accessibilityLabel("Capturing in \(countdown)")
+                    // Focusing during the countdown is exactly when
+                    // people reach for it; the number never eats
+                    // the tap underneath it.
+                    .allowsHitTesting(false)
+            }
+            if let focusNotice {
+                Text(focusNotice)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(Color.black.opacity(0.62), in: Capsule())
+                    .padding(.horizontal, 14)
+                    .padding(.top, 92)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                    .accessibilityIdentifier("story.camera.focusNotice")
             }
             chrome
         }
@@ -673,7 +864,7 @@ struct StoryCaptureStage: View {
                 await effectsStore?.loadThumbnailsIfNeeded()
             }
         }
-        .onDisappear { countdownTask?.cancel(); holdTask?.cancel(); engine.stop(); arEffect.stop() }
+        .onDisappear { countdownTask?.cancel(); holdTask?.cancel(); focusTask?.cancel(); engine.stop(); arEffect.stop() }
         .onChange(of: filterID) { _, id in
             engine.set(filter: id ?? "none")
             HapticEngine.shared.play(.selection)
@@ -696,7 +887,13 @@ struct StoryCaptureStage: View {
                 onVideo(url)
             }
         }
+        .onChange(of: engine.position) { _, _ in
+            // The engine recentres the new lens; no mark from the
+            // old one may survive the flip.
+            clearFocusMark()
+        }
         .onChange(of: mode) { old, new in
+            clearFocusMark()
             if usesAREffect { return }
             if new == .ar { engine.stop() } else if old == .ar { engine.start() }
         }
@@ -763,6 +960,7 @@ struct StoryCaptureStage: View {
             notice(message, symbol: "camera", settings: false)
         } else if let frame = engine.frame {
             GeometryReader { geo in
+                let frameSize = CGSize(width: frame.width, height: frame.height)
                 ZStack {
                     Image(decorative: frame, scale: 1)
                         .resizable()
@@ -770,7 +968,47 @@ struct StoryCaptureStage: View {
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
                     if effect.needsFaces || selectedEffect.isForgeFace {
-                        StoryFaceDecorations(faces: engine.faces, effect: effect, frameSize: CGSize(width: frame.width, height: frame.height), overlayGlyph: faceOverlayGlyph, overlayScale: 1)
+                        StoryFaceDecorations(faces: engine.faces, effect: effect, frameSize: frameSize, overlayGlyph: faceOverlayGlyph, overlayScale: 1)
+                    }
+                    if let focusMark {
+                        StoryCameraFocusReticle(mark: focusMark, motion: motion)
+                            .id(focusMark.id)
+                            .transition(.opacity)
+                    }
+                }
+                .contentShape(Rectangle())
+                // Tap to focus lives on the preview itself, under
+                // the chrome in the ZStack, so every control above
+                // it (close, flash, timer, flip, the rail, effects,
+                // the carousel, the shutter, the mode picker) wins
+                // its own touches and a tap on a control can never
+                // focus behind it. A tap is a still finger: the
+                // 40-point filter swipe and the two-finger pinch on
+                // the same preview keep their gestures.
+                .gesture(SpatialTapGesture().onEnded { value in
+                    focusCamera(at: value.location, previewSize: geo.size, frameSize: frameSize)
+                })
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Camera preview")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("Double tap to focus in the centre")
+                .accessibilityIdentifier("story.camera.preview")
+                .accessibilityAction {
+                    focusCamera(at: CGPoint(x: geo.size.width / 2, y: geo.size.height / 2),
+                                previewSize: geo.size, frameSize: frameSize)
+                }
+                .accessibilityActions {
+                    Button("Focus in the centre") {
+                        focusCamera(at: CGPoint(x: geo.size.width / 2, y: geo.size.height / 2),
+                                    previewSize: geo.size, frameSize: frameSize)
+                    }
+                    Button("Focus in the upper half") {
+                        focusCamera(at: CGPoint(x: geo.size.width / 2, y: geo.size.height / 4),
+                                    previewSize: geo.size, frameSize: frameSize)
+                    }
+                    Button("Focus in the lower half") {
+                        focusCamera(at: CGPoint(x: geo.size.width / 2, y: geo.size.height * 3 / 4),
+                                    previewSize: geo.size, frameSize: frameSize)
                     }
                 }
             }
@@ -1474,6 +1712,71 @@ struct StoryCaptureStage: View {
             }
             fire()
         }
+    }
+
+    // MARK: Tap to focus
+
+    /// One tap, converted through the aspect-fill crop, the
+    /// connection rotation and the front mirror, then applied to
+    /// the real device. The reticle appears only once the device
+    /// has accepted the point; a camera with no point of interest
+    /// says so plainly instead of drawing a dummy. Works while
+    /// recording and during the countdown. There is deliberately
+    /// no exposure drag or long-press lock here yet: a vertical
+    /// drag beside the reticle would fight the filter swipe and
+    /// the shutter slide-to-zoom, and a lock needs its own
+    /// unlock state to be honest, so both wait for a designed
+    /// pass rather than arriving half-working.
+    private func focusCamera(at point: CGPoint, previewSize: CGSize, frameSize: CGSize) {
+        guard engine.isReady, !merging else { return }
+        let position = engine.position
+        guard let devicePoint = StoryCameraFocusPoint.devicePoint(
+            tap: point, previewSize: previewSize, frameSize: frameSize, position: position
+        ) else { return }
+        focusTask?.cancel()
+        focusTask = Task { @MainActor in
+            let outcome = await engine.focus(at: devicePoint, position: position)
+            // A newer tap, a flip or a mode change owns the mark
+            // now; this answer is stale whatever it says.
+            guard !Task.isCancelled, engine.position == position else { return }
+            switch outcome {
+            case .applied(let focused, _):
+                let mark = StoryCameraFocusMark(id: UUID(), point: point, focused: focused)
+                withAnimation(motion.animation(.easeOut(duration: 0.12))) {
+                    focusMark = mark
+                    focusNotice = nil
+                }
+                HapticEngine.shared.play(.selection)
+                AccessibilityNotification.Announcement(focused ? "Focused" : "Exposure set").post()
+                try? await Task.sleep(for: .milliseconds(1250))
+                guard !Task.isCancelled, focusMark?.id == mark.id else { return }
+                withAnimation(motion.animation(.easeIn(duration: 0.3))) { focusMark = nil }
+            case .unsupported:
+                showFocusNotice("This camera can’t focus on a tap")
+            case .unavailable:
+                showFocusNotice("Couldn’t focus there")
+            }
+        }
+    }
+
+    private func showFocusNotice(_ message: String) {
+        withAnimation(motion.animation(.easeOut(duration: 0.12))) {
+            focusMark = nil
+            focusNotice = message
+        }
+        AccessibilityNotification.Announcement(message).post()
+        focusTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, focusNotice == message else { return }
+            withAnimation(motion.animation(.easeIn(duration: 0.3))) { focusNotice = nil }
+        }
+    }
+
+    private func clearFocusMark() {
+        focusTask?.cancel()
+        focusTask = nil
+        focusMark = nil
+        focusNotice = nil
     }
 
     // MARK: Gestures

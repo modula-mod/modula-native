@@ -4029,8 +4029,17 @@ struct ConversationComposerDock: View {
             // the tray; suggestions also hide while typing.
             if !busy.wrappedValue {
                 quickReplyStrip
-                accessoryRow
-                    .transition(.opacity)
+                // Keyboard up, the Moliboo / GIF pills step away: as
+                // floating glass they sat straight over the newest
+                // message and the words bled through them (Andrei's
+                // 2026-12-16 screenshot). GIF and stickers stay one tap
+                // away in the + tray while typing, recents and suggested
+                // replies already hid on focus, and the row returns whole
+                // when the keyboard goes down.
+                if !focus.wrappedValue {
+                    accessoryRow
+                        .transition(.opacity)
+                }
             }
             MessagePendingStickersStrip(stickers: pendingStickers, gif: pendingGif, onRemove: removePendingSticker, onRemoveGif: { pendingGif = nil })
             ChatAttachmentStage(conversationID: conversationID, stage: $mediaStage, photoLibrary: photoLibrary)
