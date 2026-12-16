@@ -1048,3 +1048,161 @@ final class HomeQuietTextTabMetricsTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(ModulaLayout.minimumTouch, 44)
     }
 }
+
+/// Andrei, 2026-12-16 21:03: swipe down from the stories and they
+/// open like cards, morphing like liquid. These pin the pure
+/// decisions -- which finger the morph may ever claim, where a
+/// released drag settles, the one geometry between circle and
+/// card, and what media a card may call a preview. Whether the
+/// finger feels right is his phone's verdict, not a test's.
+final class StoriesLiquidMorphTests: XCTestCase {
+    private func decision(_ x: CGFloat, _ y: CGFloat, expanded: Bool = false,
+                          current: StoriesLiquidMorph.Decision = .undecided) -> StoriesLiquidMorph.Decision {
+        StoriesLiquidMorph.decision(translation: CGSize(width: x, height: y),
+                                    wasExpanded: expanded, current: current)
+    }
+
+    func testOnlyAClearlyVerticalDragInTheMorphDirectionIsClaimed() {
+        // Still deciding while the finger has barely moved.
+        XCTAssertEqual(decision(0, 10), .undecided)
+        XCTAssertEqual(decision(6, 17), .undecided)
+        // Deliberate and vertical, in the one direction that can
+        // mean the morph from each settled state.
+        XCTAssertEqual(decision(0, 18), .claimed)
+        XCTAssertEqual(decision(9, 30), .claimed)
+        XCTAssertEqual(decision(-9, -30, expanded: true), .claimed)
+        // Sideways is the rail's, at once and for the whole finger.
+        XCTAssertEqual(decision(12, 4), .rejected)
+        XCTAssertEqual(decision(-40, 20), .rejected)
+        // Every diagonal is scrolling's.
+        XCTAssertEqual(decision(16, 24), .rejected)
+        XCTAssertEqual(decision(20, 20), .rejected)
+        // Wrong direction: up from the circles scrolls the feed,
+        // down from the cards is the feed's and refresh's again.
+        XCTAssertEqual(decision(0, -40), .rejected)
+        XCTAssertEqual(decision(0, 40, expanded: true), .rejected)
+        // One decision per finger, never revisited.
+        XCTAssertEqual(decision(60, 60, current: .claimed), .claimed)
+        XCTAssertEqual(decision(0, 90, current: .rejected), .rejected)
+    }
+
+    func testProgressFollowsTheFingerAndRestsAtBothEnds() {
+        XCTAssertEqual(StoriesLiquidMorph.progress(translationY: 18, wasExpanded: false), 0)
+        XCTAssertEqual(StoriesLiquidMorph.progress(translationY: 18 + 66, wasExpanded: false), 0.5)
+        XCTAssertEqual(StoriesLiquidMorph.progress(translationY: 400, wasExpanded: false), 1)
+        // Reversing past the start rests at the circles, never below.
+        XCTAssertEqual(StoriesLiquidMorph.progress(translationY: -80, wasExpanded: false), 0)
+        XCTAssertEqual(StoriesLiquidMorph.progress(translationY: -18 - 66, wasExpanded: true), 0.5)
+        XCTAssertEqual(StoriesLiquidMorph.progress(translationY: -400, wasExpanded: true), 0)
+        XCTAssertEqual(StoriesLiquidMorph.progress(translationY: 80, wasExpanded: true), 1)
+    }
+
+    func testSettleNeedsCommitOrAFlickAndCancellationChangesNothing() {
+        // A drag left in the middle returns to where it started.
+        XCTAssertFalse(StoriesLiquidMorph.settlesExpanded(progress: 0.3, velocityY: 0, wasExpanded: false))
+        XCTAssertTrue(StoriesLiquidMorph.settlesExpanded(progress: 0.7, velocityY: 0, wasExpanded: true))
+        XCTAssertTrue(StoriesLiquidMorph.settlesExpanded(progress: 0.42, velocityY: 0, wasExpanded: false))
+        XCTAssertFalse(StoriesLiquidMorph.settlesExpanded(progress: 0.57, velocityY: 0, wasExpanded: true))
+        // A clear flick wins in its own direction, even short.
+        XCTAssertTrue(StoriesLiquidMorph.settlesExpanded(progress: 0.1, velocityY: 900, wasExpanded: false))
+        XCTAssertFalse(StoriesLiquidMorph.settlesExpanded(progress: 0.9, velocityY: -900, wasExpanded: true))
+        // A slow release is not a flick.
+        XCTAssertFalse(StoriesLiquidMorph.settlesExpanded(progress: 0.1, velocityY: 300, wasExpanded: false))
+        // Cancelled never commits, however far or fast.
+        XCTAssertFalse(StoriesLiquidMorph.settlesExpanded(progress: 1, velocityY: 2000,
+                                                           wasExpanded: false, cancelled: true))
+        XCTAssertTrue(StoriesLiquidMorph.settlesExpanded(progress: 0, velocityY: -2000,
+                                                          wasExpanded: true, cancelled: true))
+    }
+
+    func testOneGeometryBetweenCircleAndCard() {
+        let circle = StoriesLiquidMorph.geometry(progress: 0, labelHeight: 16)
+        XCTAssertEqual(circle.bodyWidth, 66)
+        XCTAssertEqual(circle.bodyHeight, 66)
+        XCTAssertEqual(circle.cornerRadius, 33)
+        XCTAssertEqual(circle.avatarSize, 56)
+        XCTAssertEqual(circle.cellHeight, 66 + 5 + 16)
+
+        let card = StoriesLiquidMorph.geometry(progress: 1, labelHeight: 16)
+        XCTAssertEqual(card.cellWidth, 108)
+        XCTAssertEqual(card.cellHeight, 176)
+        XCTAssertEqual(card.bodyWidth, 108)
+        XCTAssertEqual(card.bodyHeight, 176)
+        XCTAssertEqual(card.cornerRadius, 20)
+        XCTAssertEqual(card.avatarSize, 32)
+        // The avatar ends in the top leading corner, the name
+        // inside the card above its subtitle.
+        XCTAssertLessThan(card.avatarCenter.x, card.cellWidth / 2)
+        XCTAssertLessThan(card.avatarCenter.y, 40)
+        XCTAssertLessThan(card.nameCenterY, card.subtitleCenterY)
+        XCTAssertLessThan(card.subtitleCenterY, card.cellHeight)
+
+        // Continuous, never a swap: every measure is between its
+        // ends halfway, and the row only ever grows on the way out.
+        var previous: CGFloat = 0
+        for step in 0...10 {
+            let g = StoriesLiquidMorph.geometry(progress: CGFloat(step) / 10, labelHeight: 16)
+            XCTAssertGreaterThanOrEqual(g.cellHeight, previous)
+            XCTAssertLessThanOrEqual(g.cornerRadius, g.bodyWidth / 2)
+            previous = g.cellHeight
+        }
+        let half = StoriesLiquidMorph.geometry(progress: 0.5, labelHeight: 16)
+        XCTAssertGreaterThan(half.bodyHeight, circle.bodyHeight)
+        XCTAssertLessThan(half.bodyHeight, card.bodyHeight)
+        XCTAssertGreaterThan(half.avatarSize, card.avatarSize)
+        XCTAssertLessThan(half.avatarSize, circle.avatarSize)
+
+        // Accessibility text gets a taller row at both ends.
+        XCTAssertGreaterThan(StoriesLiquidMorph.geometry(progress: 0, labelHeight: 30).cellHeight,
+                             circle.cellHeight)
+        XCTAssertGreaterThan(StoriesLiquidMorph.geometry(progress: 1, labelHeight: 30).cellHeight,
+                             card.cellHeight)
+        // Out-of-range progress rests at the nearest end.
+        XCTAssertEqual(StoriesLiquidMorph.geometry(progress: 2, labelHeight: 16), card)
+        XCTAssertEqual(StoriesLiquidMorph.geometry(progress: -1, labelHeight: 16), circle)
+    }
+
+    func testFadesLiveInsideTheMorph() {
+        XCTAssertEqual(StoriesLiquidMorph.fade(0, from: 0.3, to: 0.75), 0)
+        XCTAssertEqual(StoriesLiquidMorph.fade(0.3, from: 0.3, to: 0.75), 0)
+        XCTAssertEqual(StoriesLiquidMorph.fade(0.75, from: 0.3, to: 0.75), 1)
+        XCTAssertEqual(StoriesLiquidMorph.fade(1, from: 0.3, to: 0.75), 1)
+        let middle = StoriesLiquidMorph.fade(0.525, from: 0.3, to: 0.75)
+        XCTAssertGreaterThan(middle, 0.4)
+        XCTAssertLessThan(middle, 0.6)
+    }
+
+    /// The rail carries summaries only, so the ordinary card has no
+    /// preview and must not invent one; only hydrated media counts,
+    /// and a video file is never an image.
+    func testPreviewIsOnlyEverRealHydratedMedia() throws {
+        let author = ConversationParticipant(id: "a", handle: "ada", displayName: "Ada",
+                                             avatarURL: URL(string: "https://example.com/avatar.jpg"))
+        let summary = StoryGroup(id: "g", author: author, items: [], isOwn: false,
+                                 reportedRing: .unseen, itemCount: 3)
+        XCTAssertTrue(summary.hasStories)
+        XCTAssertNil(StoriesLiquidMorph.previewURL(for: summary))
+        XCTAssertNil(StoriesLiquidMorph.previewText(for: summary))
+
+        func group(kind: StoryKind, media: MediaResource?, text: String? = nil) -> StoryGroup {
+            StoryGroup(id: "g", author: author, items: [
+                StoryItem(id: "i", author: author, createdAt: Date(), expiresAt: nil,
+                          kind: kind, media: media, text: text, background: nil,
+                          seen: false, isOwn: false, viewerCount: nil)
+            ], isOwn: false, reportedRing: .unseen, itemCount: 1)
+        }
+        let photo = try XCTUnwrap(URL(string: "https://example.com/story.jpg"))
+        let poster = try XCTUnwrap(URL(string: "https://example.com/poster.jpg"))
+        let film = try XCTUnwrap(URL(string: "https://example.com/story.mp4"))
+        XCTAssertEqual(StoriesLiquidMorph.previewURL(for: group(
+            kind: .image, media: MediaResource(id: "m", kind: .image, url: photo))), photo)
+        XCTAssertEqual(StoriesLiquidMorph.previewURL(for: group(
+            kind: .video, media: MediaResource(id: "m", kind: .video, url: film, posterURL: poster))), poster)
+        XCTAssertNil(StoriesLiquidMorph.previewURL(for: group(
+            kind: .video, media: MediaResource(id: "m", kind: .video, url: film))))
+        let words = group(kind: .text, media: nil, text: "  Morning  ")
+        XCTAssertNil(StoriesLiquidMorph.previewURL(for: words))
+        XCTAssertEqual(StoriesLiquidMorph.previewText(for: words), "Morning")
+        XCTAssertNil(StoriesLiquidMorph.previewText(for: group(kind: .text, media: nil, text: "   ")))
+    }
+}
