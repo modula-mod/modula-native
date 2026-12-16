@@ -44,7 +44,7 @@ struct ModulaLabeledDivider: View {
             ModulaDividerRule(leading: false, opacity: ruleOpacity)
                 .frame(maxWidth: .infinity)
         }
-        .onAppear { if !reduceMotion { shown = true } }
+        .onAppear { if !ModulaEffectGate.reduceMotion(reduceMotion) { shown = true } }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText ?? [title, detail].compactMap { $0 }.joined(separator: ", "))
     }

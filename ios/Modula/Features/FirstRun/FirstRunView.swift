@@ -124,7 +124,7 @@ struct FirstRunView: View {
         VStack(alignment: .leading, spacing: 14) {
             Image(systemName: statusSymbol)
                 .font(.system(size: 36, weight: .semibold))
-                .symbolEffect(.bounce, value: reduceMotion ? 0 : notificationStatus.rawValue)
+                .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? 0 : notificationStatus.rawValue)
                 .accessibilityHidden(true)
             Text(statusTitle)
                 .modulaType(.headline)

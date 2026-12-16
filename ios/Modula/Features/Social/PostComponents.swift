@@ -736,8 +736,8 @@ struct PostActions: View {
                 Image(systemName: post.saved ? "bookmark.fill" : "bookmark")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(post.saved ? app.appearance.liveAccent : .secondary)
-                    .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.bounce, value: reduceMotion ? false : post.saved)
+                    .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? false : post.saved)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -853,7 +853,7 @@ struct PostActions: View {
                     .font(.system(size: 18, weight: .medium))
                     .symbolVariant(filled ? .fill : .none)
                     // Round 33: one bounce when it turns on.
-                    .symbolEffect(.bounce, value: reduceMotion ? false : active)
+                    .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? false : active)
                 if count > 0 {
                     Text(Self.formatCount(count))
                         .font(.caption.weight(.semibold))

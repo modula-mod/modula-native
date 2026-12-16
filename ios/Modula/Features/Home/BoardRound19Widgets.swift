@@ -681,7 +681,7 @@ struct BoardNowPlayingFace: View {
             .accessibilityLabel("Previous")
             Button { model.togglePlay() } label: {
                 Image(systemName: model.isPlaying ? "pause.fill" : "play.fill")
-                    .contentTransition(.symbolEffect(.replace))
+                    .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
                     .foregroundStyle(Color.modulaOnPrimary)
                     .frame(width: 44, height: 44)
                     .background(Circle().fill(Color.modulaPrimaryFill))

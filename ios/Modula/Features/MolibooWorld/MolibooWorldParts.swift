@@ -866,7 +866,7 @@ struct MolibooGoalsCard: View {
                     Label(g.action.title, systemImage: g.done ? "checkmark.circle.fill" : g.action.symbol)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(g.done ? Color.green : Color.secondary)
-                        .contentTransition(.symbolEffect(.replace))
+                        .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
                         .frame(maxWidth: .infinity).padding(.vertical, 7)
                         .background(Capsule().fill(Color.primary.opacity(g.done ? 0.04 : 0.06)))
                         .accessibilityLabel("\(g.action.title), \(g.done ? "done" : "not done yet")")

@@ -1588,7 +1588,7 @@ struct ModulaAudioViewer: View {
                 } else {
                     Button(audio.isPlaying ? "Pause" : "Play", systemImage: audio.isPlaying ? "pause.fill" : "play.fill") { audio.toggle() }
                     .buttonStyle(.modulaPrimary)
-                    .contentTransition(.symbolEffect(.replace))
+                    .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
                     .disabled(playableURL == nil)
                 }
             }
