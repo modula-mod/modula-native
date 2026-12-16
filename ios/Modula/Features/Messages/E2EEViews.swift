@@ -501,9 +501,19 @@ struct E2EEEncryptionInfoView: View {
         .confirmationDialog("Reset this session?", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("Reset session", role: .destructive) {
                 Task {
-                    try? await service.resetSession(conversationID: conversationID, remoteActorID: remoteActorID)
-                    statusMessage = "Session reset. The next message starts a fresh encrypted session."
-                    await load()
+                    do {
+                        try await service.resetSession(conversationID: conversationID, remoteActorID: remoteActorID)
+                        statusMessage = "Session reset. The next message starts a fresh encrypted session."
+                        await load()
+                    } catch {
+                        // A peer with no encrypted device (or being
+                        // offline) is not a reset session: say what
+                        // happened, with the explicit standard way
+                        // out when this chat really offers it.
+                        statusMessage = E2EEFailure.message(
+                            for: error, recipientName: remoteName, queued: false, sendContext: false,
+                            standardRecoveryAvailable: app.messaging.e2eeStandardRecoveryAvailable(conversationID))
+                    }
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -535,7 +545,9 @@ struct E2EEEncryptionInfoView: View {
         } catch {
             // Waiting for the recipient, offline, or the server code:
             // said here, not swallowed into an empty devices list.
-            statusMessage = E2EEFailure.message(for: error, recipientName: remoteName, queued: false, sendContext: false)
+            statusMessage = E2EEFailure.message(
+                for: error, recipientName: remoteName, queued: false, sendContext: false,
+                standardRecoveryAvailable: app.messaging.e2eeStandardRecoveryAvailable(conversationID))
         }
         if SafetyNumberGate.canShowHere(encryptionOn: effectiveEnabled),
            let record = E2EETrustStore.record(for: remoteActorID) {

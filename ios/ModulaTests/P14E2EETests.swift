@@ -1409,6 +1409,54 @@ final class ChatModeSwitchTests: XCTestCase {
         XCTAssertFalse(waiting.contains("E2EE_RECIPIENT_KEYS_MISSING"))
     }
 
+    func testTrappedChatNoDevicePointsAtExplicitStandardRecovery() {
+        // The 2026-12-15 trapped chat: the bundle read answers 404
+        // E2EE_DEVICE_KEYS_NOT_FOUND (mapped to recipientNotEnrolled
+        // by mapRecipientFetchError) and the enable guard would say
+        // 409 E2EE_RECIPIENT_KEYS_MISSING. In a chat already treated
+        // as encrypted, both must name the missing device and point
+        // at the person's own switch to standard, never Retry alone
+        // and never an automatic downgrade.
+        for error in [E2EECryptoError.recipientNotEnrolled as Error,
+                      APIError.rejected(404, "E2EE_DEVICE_KEYS_NOT_FOUND") as Error,
+                      APIError.rejected(409, "E2EE_RECIPIENT_KEYS_MISSING") as Error] {
+            let trapped = E2EEFailure.message(
+                for: error, recipientName: "Bob", queued: true,
+                standardRecoveryAvailable: true)
+            XCTAssertTrue(trapped.contains("Waiting for Bob to set up encrypted messaging"))
+            XCTAssertTrue(trapped.contains("no encrypted device yet"))
+            XCTAssertTrue(trapped.contains("not sent plain"))
+            XCTAssertTrue(trapped.contains("switch this chat to standard yourself"))
+            XCTAssertTrue(trapped.contains("modula will not do that for you"))
+        }
+        // A refused switch (still standard) or a server without the
+        // mode switch offers no such control, so none is promised.
+        let refused = E2EEFailure.message(
+            for: E2EECryptoError.recipientNotEnrolled, recipientName: "Bob",
+            queued: false, sendContext: false)
+        XCTAssertTrue(refused.contains("no encrypted device yet"))
+        XCTAssertFalse(refused.contains("switch this chat to standard"))
+        // Own-device and network failures stay their own reasons:
+        // the recovery pointer is the no-device state's alone.
+        let sender = E2EEFailure.message(
+            for: APIError.rejected(409, "E2EE_SENDER_KEYS_MISSING"),
+            recipientName: "Bob", queued: true, standardRecoveryAvailable: true)
+        XCTAssertTrue(sender.contains("This iPhone's encryption keys"))
+        XCTAssertFalse(sender.contains("switch this chat to standard"))
+        let offline = E2EEFailure.message(
+            for: URLError(.notConnectedToInternet), recipientName: "Bob",
+            queued: true, standardRecoveryAvailable: true)
+        XCTAssertTrue(offline.contains("offline"))
+        XCTAssertFalse(offline.contains("switch this chat to standard"))
+        // No name in hand is still specific about the state, never an
+        // invented identity.
+        let unnamed = E2EEFailure.message(
+            for: E2EECryptoError.recipientNotEnrolled, recipientName: "  ",
+            queued: false, standardRecoveryAvailable: true)
+        XCTAssertTrue(unnamed.contains("the other person"))
+        XCTAssertTrue(unnamed.contains("no encrypted device yet"))
+    }
+
     func testRouterStandardAnswerBeatsLocalRecord() {
         let router = E2EEComposerRouter(
             isEnabled: { _ in true },

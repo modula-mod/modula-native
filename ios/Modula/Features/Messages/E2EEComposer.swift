@@ -548,7 +548,16 @@ enum E2EEFailure: Equatable, Sendable {
     /// `queued` is only true when the words really are in the durable
     /// Keychain queue; media and voice callers pass false and get the
     /// same reason without a promise this build cannot keep.
-    static func message(for error: Error, recipientName: String?, queued: Bool, sendContext: Bool = true) -> String {
+    /// `standardRecoveryAvailable` is only true for a direct chat that
+    /// is treated as encrypted right now on a server with the mode
+    /// switch: a chat trapped encrypted before the other person ever
+    /// enrolled a device must be pointed at the explicit way out the
+    /// UI already offers, never left with Retry as its only door and
+    /// never downgraded by modula itself. A switch that was refused
+    /// (the chat is still standard) and a server without the switch
+    /// pass false, so the copy never promises a control that is not
+    /// there.
+    static func message(for error: Error, recipientName: String?, queued: Bool, sendContext: Bool = true, standardRecoveryAvailable: Bool = false) -> String {
         let name = (recipientName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let person = name.isEmpty ? "the other person" : name
         let kept = queued
@@ -556,7 +565,10 @@ enum E2EEFailure: Equatable, Sendable {
             : (sendContext ? "Nothing was sent plain." : "Nothing was changed.")
         switch classify(error) {
         case .recipientNotEnrolled:
-            return "Waiting for \(person) to set up encrypted messaging. They need to open modula once on their phone. \(kept)"
+            let waiting = "Waiting for \(person) to set up encrypted messaging. They have no encrypted device yet, and need to open modula once on their phone. \(kept)"
+            return standardRecoveryAvailable
+                ? waiting + " If you need to message here now, you can switch this chat to standard yourself from the chat menu or Encryption — modula will not do that for you."
+                : waiting
         case .senderKeysMissing:
             return "This iPhone's encryption keys are not on modula's server yet. Try again to set them up. \(kept)"
         case .trustChanged:
