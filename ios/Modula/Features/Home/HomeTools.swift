@@ -3188,6 +3188,28 @@ struct BoardStopwatchFace: View {
 
 // MARK: Board screen
 
+/// The Board top blur's scroll policy (2026-12-16 freeze). The blur
+/// saturates at 24 pt, but the raw offset was published unquantised
+/// up to 130 pt on every scroll frame, and the state lives on
+/// BoardView — so scrolling invalidated the whole non-lazy widget
+/// page per frame long after the blur stopped changing. The geometry
+/// change now reports only quantised steps inside the visual range:
+/// at most seven values, none of them past saturation, and the
+/// existing 0.2 s animation smooths the steps.
+enum BoardTopBlurPolicy {
+    static let saturation: CGFloat = 24
+    static let step: CGFloat = 4
+
+    static func quantisedOffset(_ offset: CGFloat) -> CGFloat {
+        let clamped = min(max(offset, 0), saturation)
+        return (clamped / step).rounded() * step
+    }
+
+    static func opacity(forQuantisedOffset offset: CGFloat) -> CGFloat {
+        min(1, max(0, offset / saturation))
+    }
+}
+
 struct BoardView: View {
     /// Inside Home's Board tab, under the text tabs: the Board keeps
     /// its pages, gallery, edit mode and toolbar, but stays in the
@@ -3202,7 +3224,7 @@ struct BoardView: View {
     @Environment(\.shellChromeMetrics) private var shellChromeMetrics
     private var store: BoardStore { BoardStore.shared }
     @State private var editing = false
-    // Scroll offset of the visible page (0 at rest) — drives the top blur.
+    // Quantised scroll offset of the visible page (BoardTopBlurPolicy) — drives the top blur.
     @State private var topScroll: CGFloat = 0
     // Reopens on the page you last looked at.
     @AppStorage("board.lastPage") private var page = 0
@@ -3225,7 +3247,7 @@ struct BoardView: View {
     static let labelOverhang: CGFloat = 10
 
     /// 0 at rest, 1 once the visible page has scrolled ~24pt.
-    private var topBlurOpacity: CGFloat { min(1, max(0, topScroll / 24)) }
+    private var topBlurOpacity: CGFloat { BoardTopBlurPolicy.opacity(forQuantisedOffset: topScroll) }
 
     var body: some View {
         let layout = store.layout
@@ -3572,7 +3594,7 @@ struct BoardView: View {
             }
             .scrollIndicators(.hidden)
             .onScrollGeometryChange(for: CGFloat.self) { geo in
-                min(max(geo.contentOffset.y + geo.contentInsets.top, 0), 130)
+                BoardTopBlurPolicy.quantisedOffset(geo.contentOffset.y + geo.contentInsets.top)
             } action: { _, offset in
                 // Only the visible page drives the top blur.
                 if index == page { topScroll = offset }
