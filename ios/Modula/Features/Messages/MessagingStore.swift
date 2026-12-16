@@ -3835,10 +3835,14 @@ extension MessagingStore {
     @discardableResult
     func loadGroup(_ id: ConversationID) async -> GroupLoadOutcome {
         guard capabilities.groups else { return .failed }
+        let generation = accountGeneration
         do {
-            groups[id] = try await repository.group(id)
+            let fetched = try await repository.group(id)
+            guard isCurrentAccountGeneration(generation) else { return .cancelled }
+            groups[id] = fetched
             return .loaded
         } catch {
+            guard isCurrentAccountGeneration(generation) else { return .cancelled }
             if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
                 return .cancelled
             }
