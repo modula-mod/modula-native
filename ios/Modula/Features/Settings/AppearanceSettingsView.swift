@@ -32,6 +32,12 @@ struct AppearanceSettingsView: View {
     @State private var previewPick: CanvasPick?
     /// Why a theme action was refused, in words.
     @State private var downloadedThemeRefusal: String?
+    /// Find 352: named-look name entry and the refusal, in words.
+    @State private var showsSaveLook = false
+    @State private var lookName = ""
+    @State private var renamingLook: String?
+    @State private var renameText = ""
+    @State private var lookRefusal: String?
 
     private enum CanvasPick: Equatable {
         case light(AppearanceStore.LightStyle)
@@ -67,6 +73,7 @@ struct AppearanceSettingsView: View {
                                       previewingNote: previewingNote(store))
                     .accessibilityIdentifier("appearance.live-preview")
 
+                namedLooksSection(store)
                 themeSection(store)
                 downloadedThemeSection(store)
                 accentSection(store)
@@ -117,6 +124,28 @@ struct AppearanceSettingsView: View {
             Button("Reset Appearance", role: .destructive) { store.reset(); previewPick = nil }
         } message: {
             Text("This restores every Appearance default — canvas, accent, type, glass, effects, media grid, custom navigation and the Edge Picker — without changing other settings.")
+        }
+        .alert("Save current look", isPresented: $showsSaveLook) {
+            TextField("Name", text: $lookName)
+            Button("Save") {
+                lookRefusal = store.saveCurrentLook(named: lookName)
+                if lookRefusal == nil { lookName = "" }
+            }
+            Button("Cancel", role: .cancel) { }
+        } message: {
+            Text("Saving under a name you already use replaces that look with the dials on screen now.")
+        }
+        .alert("Rename look", isPresented: Binding(
+            get: { renamingLook != nil },
+            set: { if !$0 { renamingLook = nil } })) {
+            TextField("Name", text: $renameText)
+            Button("Rename") {
+                if let renamingLook {
+                    lookRefusal = store.renameLook(named: renamingLook, to: renameText)
+                }
+                renamingLook = nil
+            }
+            Button("Cancel", role: .cancel) { renamingLook = nil }
         }
         .sheet(isPresented: $showsAccentPicker) {
             AccentColourPickerView(initialHex: store.storedAccentHex, scheme: effectiveScheme(store)) { hex in
@@ -186,6 +215,96 @@ struct AppearanceSettingsView: View {
     }
 
     // MARK: Mode and canvases
+
+    /// Find 352, local half: named looks under the real live preview and
+    /// above the dials they bundle. Plain visible taps throughout (find
+    /// 260, this section only), per-look Voice Control names because every
+    /// row otherwise reads "Apply", semantic fonts and no fixed row height
+    /// so names wrap at large text (find 203, this section only). No sync,
+    /// no share-by-code, and no Home embedded in Settings.
+    private func namedLooksSection(_ store: AppearanceStore) -> some View {
+        SettingsGroup(
+            title: "Named looks",
+            subtitle: "A look bundles Light, Dark or System, both canvases, accent, type, text size, density, motion, haptics, contrast, icons, shape, module branding, wordmark, progress and writing surface. It does not include navigation or tabs, the Edge Picker, the accessory bar, glass or effects intensity, media grid, readable width, or a downloaded theme. Looks stay on this iPhone and survive Restore defaults; they do not sync to your account."
+        ) {
+            VStack(spacing: 0) {
+                if store.namedLooks.isEmpty {
+                    Text("No looks saved yet. Set the dials below the way you like them, then save them under a name.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 12)
+                }
+                ForEach(store.namedLooks) { look in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(look.name).font(.subheadline.weight(.semibold))
+                            if store.matchesCurrent(look) {
+                                Text("Current").font(.caption.weight(.semibold)).foregroundStyle(store.liveAccent)
+                            }
+                        }
+                        Text(lookSummary(look))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 16) {
+                            Button("Apply") {
+                                animate {
+                                    lookRefusal = store.applyLook(named: look.name)
+                                    if lookRefusal == nil { previewPick = nil }
+                                }
+                            }
+                            .font(.subheadline.weight(.semibold))
+                            .frame(minHeight: 44)
+                            .accessibilityInputLabels(["Apply \(look.name)", "Apply"])
+                            Menu {
+                                Button("Duplicate") { lookRefusal = store.duplicateLook(named: look.name) }
+                                Button("Rename") { renameText = look.name; renamingLook = look.name }
+                                Button("Delete", role: .destructive) { store.deleteLook(named: look.name) }
+                            } label: {
+                                Text("More").font(.subheadline).frame(minHeight: 44)
+                            }
+                            .accessibilityInputLabels(["More for \(look.name)", "More"])
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 6)
+                    .accessibilityIdentifier("appearance.look.\(look.id)")
+                    SettingsDivider()
+                }
+                Button {
+                    lookRefusal = nil
+                    showsSaveLook = true
+                } label: {
+                    Label("Save current look", systemImage: "bookmark")
+                        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                }
+                .accessibilityInputLabels(["Save current look", "Save look"])
+                .accessibilityIdentifier("appearance.look.save")
+                if let lookRefusal {
+                    Text(lookRefusal)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 8)
+                        .accessibilityIdentifier("appearance.look.refusal")
+                }
+            }
+        }
+        .accessibilityIdentifier("appearance.looks")
+    }
+
+    /// The bundled dials a person can tell two looks apart by, in words.
+    private func lookSummary(_ look: AppearanceStore.NamedLook) -> String {
+        let canvas: String
+        switch look.theme {
+        case .light: canvas = "Light, \(look.lightStyle.title)"
+        case .dark: canvas = "Dark, \(look.darkStyle.title)"
+        case .system: canvas = "System, \(look.lightStyle.title) and \(look.darkStyle.title)"
+        }
+        let accent = look.customAccentHex == nil ? look.accent.title : "Custom accent"
+        return "\(canvas) · \(accent) · \(display(look.density)) density · \(display(look.motion)) motion"
+    }
 
     private func themeSection(_ store: AppearanceStore) -> some View {
         VStack(alignment: .leading, spacing: 12) {

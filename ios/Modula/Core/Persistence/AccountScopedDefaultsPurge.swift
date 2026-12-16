@@ -215,6 +215,10 @@ enum AccountScopedDefaultsPurge {
         // Find 403: the pre-403 global comment order, now only a
         // one-way inheritance for the primary identity.
         "comments.sort",
+        // Find 352: named Appearance looks. The dials are device
+        // preferences, but the names are the departing person's words;
+        // AppearanceStore also drops its in-memory copy on the switch.
+        "modula.native.appearance.namedLooks.v1",
     ]
 
     // MARK: Prefix families (scanned via dictionaryRepresentation)

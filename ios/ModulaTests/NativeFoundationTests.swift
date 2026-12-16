@@ -736,3 +736,102 @@ final class ModulaToastAccessibilityTests: XCTestCase {
         XCTAssertEqual(queue.map(\.message), ["Two", "Three", "Four"])
     }
 }
+
+/// Find 352, local Named Looks. Written, not run in this slice.
+@MainActor
+final class NamedLooksTests: XCTestCase {
+    private func makeDefaults() -> UserDefaults {
+        UserDefaults(suiteName: "appearance.looks.\(UUID().uuidString)")!
+    }
+
+    func testSaveApplyRoundTripRestoresBundledDialsAndNoExcludedOne() {
+        let defaults = makeDefaults()
+        let store = AppearanceStore(defaults: defaults)
+        store.theme = .dark; store.darkStyle = .plum; store.lightStyle = .paper
+        store.selectNamedAccent(.violet); store.fontFamily = .editorial
+        store.textSize = .large; store.density = .comfortable; store.motion = .calm
+        store.haptics = .light; store.contrastTransparency = .higherContrast
+        store.iconStyle = .filled; store.interfaceShape = .precise
+        store.moduleBranding = .preferUserAccent; store.brandWordmark = .moliboos
+        store.progressStyle = .dots; store.writingSurface = .typewriter
+        XCTAssertNil(store.saveCurrentLook(named: "  Night  "))
+        XCTAssertEqual(store.namedLooks.map(\.name), ["Night"])
+        XCTAssertTrue(store.matchesCurrent(store.namedLooks[0]))
+
+        store.reset()
+        // Looks survive Restore defaults, and the reset dials no longer match.
+        XCTAssertEqual(store.namedLooks.count, 1)
+        XCTAssertFalse(store.matchesCurrent(store.namedLooks[0]))
+        let navigationBefore = store.tabBar
+        let edgeBefore = store.edgePicker
+        XCTAssertNil(store.applyLook(named: "night"))
+        XCTAssertEqual(store.theme, .dark); XCTAssertEqual(store.darkStyle, .plum)
+        XCTAssertEqual(store.lightStyle, .paper); XCTAssertEqual(store.accent, .violet)
+        XCTAssertNil(store.customAccentHex); XCTAssertEqual(store.fontFamily, .editorial)
+        XCTAssertEqual(store.textSize, .large); XCTAssertEqual(store.density, .comfortable)
+        XCTAssertEqual(store.motion, .calm); XCTAssertEqual(store.haptics, .light)
+        XCTAssertEqual(store.contrastTransparency, .higherContrast)
+        XCTAssertEqual(store.iconStyle, .filled); XCTAssertEqual(store.interfaceShape, .precise)
+        XCTAssertEqual(store.moduleBranding, .preferUserAccent)
+        XCTAssertEqual(store.brandWordmark, .moliboos)
+        XCTAssertEqual(store.progressStyle, .dots); XCTAssertEqual(store.writingSurface, .typewriter)
+        XCTAssertEqual(store.tabBar, navigationBefore, "navigation is not in a look")
+        XCTAssertEqual(store.edgePicker, edgeBefore, "the Edge Picker is not in a look")
+        XCTAssertTrue(store.matchesCurrent(store.namedLooks[0]))
+        // Persisted, not just in memory.
+        XCTAssertEqual(AppearanceStore(defaults: defaults).namedLooks.map(\.name), ["Night"])
+    }
+
+    func testSameNameReplacesAndBadNamesAndCapAreRefusedInWords() {
+        let store = AppearanceStore(defaults: makeDefaults())
+        XCTAssertNotNil(store.saveCurrentLook(named: "   "))
+        XCTAssertNotNil(store.saveCurrentLook(named: String(repeating: "a", count: 41)))
+        XCTAssertTrue(store.namedLooks.isEmpty)
+        XCTAssertNil(store.saveCurrentLook(named: "Calm"))
+        store.motion = .expressive
+        XCTAssertNil(store.saveCurrentLook(named: "CALM"))
+        XCTAssertEqual(store.namedLooks.count, 1)
+        XCTAssertEqual(store.namedLooks[0].motion, .expressive)
+        for index in 1..<AppearanceStore.namedLookLimit {
+            XCTAssertNil(store.saveCurrentLook(named: "Look \(index)"))
+        }
+        XCTAssertNotNil(store.saveCurrentLook(named: "One too many"))
+        XCTAssertNotNil(store.duplicateLook(named: "Calm"))
+        XCTAssertNil(store.saveCurrentLook(named: "Calm"), "replacing is allowed at the cap")
+    }
+
+    func testDuplicateRenameDeleteAndCopyNamesStayUniqueAndBounded() {
+        let store = AppearanceStore(defaults: makeDefaults())
+        XCTAssertNil(store.saveCurrentLook(named: "Calm"))
+        XCTAssertNil(store.duplicateLook(named: "Calm"))
+        XCTAssertNil(store.duplicateLook(named: "Calm"))
+        XCTAssertEqual(store.namedLooks.map(\.name), ["Calm", "Calm copy 2", "Calm copy"])
+        XCTAssertNotNil(store.renameLook(named: "Calm copy", to: "calm"))
+        XCTAssertNotNil(store.renameLook(named: "Calm copy", to: " "))
+        XCTAssertNil(store.renameLook(named: "Calm copy", to: "Evening"))
+        store.deleteLook(named: "EVENING")
+        XCTAssertEqual(store.namedLooks.map(\.name), ["Calm", "Calm copy 2"])
+        XCTAssertNotNil(store.applyLook(named: "Evening"))
+        let long = String(repeating: "b", count: 40)
+        let copy = AppearanceStore.uniqueCopyName(for: long, existing: [long])
+        XCTAssertLessThanOrEqual(copy.count, AppearanceStore.namedLookNameLimit)
+        XCTAssertTrue(copy.hasSuffix(" copy"))
+    }
+
+    func testAccountChangeClearsLookNamesAndFutureDialCostsOneDialOnly() {
+        let defaults = makeDefaults()
+        let blob = """
+        [{"name":"Future","theme":"dark","darkStyle":"aurora","accent":"coral","density":"compact"}]
+        """
+        defaults.set(blob.data(using: .utf8)!, forKey: AppearanceStore.namedLooksKey)
+        let store = AppearanceStore(defaults: defaults)
+        XCTAssertEqual(store.namedLooks.count, 1)
+        XCTAssertEqual(store.namedLooks[0].darkStyle, .standard)
+        XCTAssertEqual(store.namedLooks[0].accent, .coral)
+        XCTAssertEqual(store.namedLooks[0].density, .compact)
+        store.clearDownloadedThemesForAccountChange()
+        XCTAssertTrue(store.namedLooks.isEmpty)
+        XCTAssertNil(defaults.data(forKey: AppearanceStore.namedLooksKey))
+        XCTAssertTrue(AccountScopedDefaultsPurge.accountKeys.contains(AppearanceStore.namedLooksKey))
+    }
+}
