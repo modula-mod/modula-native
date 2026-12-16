@@ -859,9 +859,10 @@ final class ModulaKeyboardView: UIInputView {
         config.background.strokeColor = colours.edge
         config.background.strokeWidth = 0.5
         config.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 11, bottom: 7, trailing: 11)
-        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { [weak self] incoming in
+        let titleFont = font(13, weight: .semibold, style: .footnote, maximum: 17)
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var outgoing = incoming
-            outgoing.font = self?.font(13, weight: .semibold, style: .footnote, maximum: 17)
+            outgoing.font = titleFont
             return outgoing
         }
         let button = UIButton(configuration: config)
