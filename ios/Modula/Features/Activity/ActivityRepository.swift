@@ -360,22 +360,44 @@ enum ActivityPayloadDecoder {
             return false
         }()
 
-        let description = value["description"]?.string
-            ?? value["body"]?.string
-            ?? value["message"]?.string
-            ?? value["title"]?.string
-            ?? defaultDescription(for: kind)
+        // Find 449, client fallback only: a type this version does not
+        // recognise is never dressed up as a known one. The server's own
+        // non-empty words are shown verbatim when it sent any; otherwise
+        // the row says plainly that this version cannot show it yet
+        // (defaultDescription). Supported-types negotiation and server
+        // fallback templates are server work, not claimed here.
+        // `admin_announcement` also parses to .unknown, but it IS
+        // recognised (isAnnouncement below), so it keeps its behaviour.
+        let isUnrecognised = kind == .unknown && typeRaw != "admin_announcement"
+        let serverDescription = [value["description"]?.string, value["body"]?.string,
+                                 value["message"]?.string, value["title"]?.string]
+            .compactMap { $0 }
+            .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let description = serverDescription
+            ?? (typeRaw == "admin_announcement" ? "sent an announcement" : defaultDescription(for: kind))
 
         let previewText = value["preview"]?.string
             ?? value["excerpt"]?.string
             ?? value["previewText"]?.string
         let thumb = (value["thumbnailUrl"]?.string ?? value["mediaUrl"]?.string ?? value["preview"]?["url"]?.string)
             .flatMap(URL.init(string:))
-        let preview = (previewText != nil || thumb != nil) ? ActivityPreview(text: previewText, thumbnailURL: thumb) : nil
+        // Find 449: an unrecognised type shows its description words
+        // only, never a preview or thumbnail whose meaning (or audience)
+        // this version cannot judge.
+        let preview = isUnrecognised ? nil
+            : (previewText != nil || thumb != nil) ? ActivityPreview(text: previewText, thumbnailURL: thumb) : nil
 
-        let subject = decodeSubject(value)
-        let destination = decodeDestination(kind: kind, value: value, subject: subject, actor: actor)
-        let requestID = value["requestId"]?.string ?? value["request_id"]?.string ?? (kind.isRequest ? id : nil)
+        // Find 449: ids in an unrecognised payload are not interpreted.
+        // Guessing a post, module or identity destination (or a request
+        // to accept) from a type we do not understand could offer an
+        // action the server never meant, so the row offers none.
+        let subject = isUnrecognised ? nil : decodeSubject(value)
+        let destination = isUnrecognised
+            ? .none
+            : decodeDestination(kind: kind, value: value, subject: subject, actor: actor)
+        let requestID = isUnrecognised
+            ? nil
+            : value["requestId"]?.string ?? value["request_id"]?.string ?? (kind.isRequest ? id : nil)
 
         return ActivityEvent(
             id: id,
@@ -496,7 +518,7 @@ enum ActivityPayloadDecoder {
         case .moduleEvent, .moduleUpdate: "updated a module"
         case .moliboo: "sent a Moliboo moment"
         case .system: "sent a system notice"
-        case .unknown: "sent activity"
+        case .unknown: "sent new activity this version of modula cannot show yet"
         }
     }
 }

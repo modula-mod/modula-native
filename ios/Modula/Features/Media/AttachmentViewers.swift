@@ -1601,7 +1601,9 @@ struct ModulaAudioViewer: View {
             if case .downloaded(let url) = state {
                 audio.attach(url: url)
                 // Settings → Audio → Playback → "Autoplay previews".
-                if ModulaPreferences.audioAutoplayPreviews, !audio.isPlaying { audio.toggle() }
+                // Find 546: serious or critical heat stops the unasked
+                // start; the Play button above still plays.
+                if ModulaPreferences.allowsAudioAutoplayPreview(), !audio.isPlaying { audio.toggle() }
             }
         }
         .onDisappear { audio.release() }

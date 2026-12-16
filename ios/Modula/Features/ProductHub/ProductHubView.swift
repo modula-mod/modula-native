@@ -2222,6 +2222,9 @@ struct PublisherLabel: View {
 struct ProductCard: View {
     let product: CatalogueProduct
     let installed: Bool
+    /// Find 519 coverage: set only by Search; nil everywhere else, so
+    /// Hub, Discover and publisher cards are unchanged.
+    var highlightQuery: String? = nil
     var action: () -> Void
     @Environment(AppEnvironment.self) private var app
     @Environment(\.modulaHeroScope) private var heroScope
@@ -2231,7 +2234,7 @@ struct ProductCard: View {
             product, installed: installed,
             installation: app.catalogue.installations[product.id])
         if let item {
-            ProductHubItemCard(item: item, onOpen: { _ in action() })
+            ProductHubItemCard(item: item, highlightQuery: highlightQuery, onOpen: { _ in action() })
         }
     }
 }

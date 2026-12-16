@@ -27,21 +27,33 @@ struct ModulaMotionPolicy: Equatable, Sendable {
     let extraMotionReduction: Bool
     /// Find 516: manual Passenger Calm, kept distinct for the same reason.
     var passengerCalm = false
+    /// Find 546: serious or critical heat stills decorative motion
+    /// through this one policy. A distinct field, never folded into a
+    /// user switch, so copy cannot report a hot phone as a setting the
+    /// person chose. Read when the policy is built; surfaces that never
+    /// ask this policy, and motion the person drives directly, are not
+    /// claimed here.
+    var thermalMotionShed = false
 
-    var isReduced: Bool { systemReduceMotion || extraMotionReduction || passengerCalm }
+    var isReduced: Bool {
+        systemReduceMotion || extraMotionReduction || passengerCalm || thermalMotionShed
+    }
     var allowsDecorativeMotion: Bool { !isReduced }
 
     /// The live policy: the view's system environment value plus the in-app
     /// setting, read at the moment the code path runs (the same on-demand
     /// read every ModulaPreferences consumer makes).
-    static func current(systemReduceMotion: Bool) -> ModulaMotionPolicy {
+    static func current(systemReduceMotion: Bool,
+                        thermal: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState)
+        -> ModulaMotionPolicy {
         ModulaMotionPolicy(systemReduceMotion: systemReduceMotion,
                            extraMotionReduction: ModulaPreferences.extraMotionReductionSetting,
                            // Find 516: Passenger Calm calms policy motion
                            // exactly as Extra motion reduction does, and
                            // the effective preference in ModulaPreferences
                            // does the same for the direct readers.
-                           passengerCalm: ModulaPreferences.passengerCalm)
+                           passengerCalm: ModulaPreferences.passengerCalm,
+                           thermalMotionShed: ModulaPreferences.thermalShedsUnaskedWork(thermal))
     }
 
     /// A decorative state-change animation: none at all when reduced, so an

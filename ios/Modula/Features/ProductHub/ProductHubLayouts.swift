@@ -1291,6 +1291,9 @@ struct ProductHubItemCard: View {
     /// long-press, with the cell itself as the preview. Cards borrowed by
     /// Search, Discover and publisher keep their plain tap.
     var showsActions = false
+    /// Find 519 coverage: Search's term, marked in name, publisher and
+    /// summary where it really occurs. Nil on every other surface.
+    var highlightQuery: String? = nil
     var onOpen: (CatalogueProduct) -> Void
     @Environment(AppEnvironment.self) private var app
     @Environment(\.colorScheme) private var scheme
@@ -1391,13 +1394,15 @@ struct ProductHubItemCard: View {
         HStack(spacing: 14) {
             artwork
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.name).font(.headline).foregroundStyle(.primary)
+                Text(SearchHighlight.attributed(item.name, query: highlightQuery ?? ""))
+                    .font(.headline).foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 4) {
                     Text(ProductHubKinds.singular(item.kind))
                     if !item.publisher.isEmpty {
                         Text("·")
-                        Text(item.publisher).lineLimit(1)
+                        Text(SearchHighlight.attributed(item.publisher, query: highlightQuery ?? ""))
+                            .lineLimit(1)
                         if item.publisherVerified {
                             Image(systemName: "checkmark.seal.fill").accessibilityHidden(true)
                         }
@@ -1406,7 +1411,8 @@ struct ProductHubItemCard: View {
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
                 if !item.summary.isEmpty {
-                    Text(item.summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    Text(SearchHighlight.attributed(item.summary, query: highlightQuery ?? ""))
+                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
                 if let line = item.stateLine {
                     Text(line)
