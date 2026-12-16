@@ -1046,6 +1046,38 @@ enum IdentityShelfChoiceStore {
     }
 }
 
+/// Which tabs carry a dropdown of their own, and the real views in
+/// it (Andrei, 2026-12-16: "I'm not seeing any dropdown on the
+/// profile like on X" -- the choices existed, but only inside the
+/// trailing View entry, so the tab itself said nothing). Posts and
+/// Media alone, because they alone have views the identity posts
+/// route can answer: all or text posts, and all media, photos or
+/// videos. No Highlights (no curation producer; a pinned post is
+/// already first in Recent and in the pinned rail), no Replies
+/// (identity posts carry no parent field), and Reels keeps its own
+/// tab rather than becoming a second name for Videos. Pure, so the
+/// chevron can never appear over a shelf with nothing behind it.
+enum IdentityTabDropdownPolicy {
+    static func views(for shelf: ProfileShelfTab) -> [IdentityPostView] {
+        switch shelf {
+        case .posts: [.all, .text]
+        case .media: [.media, .photos, .videos]
+        default: []
+        }
+    }
+
+    /// The named sort in that same dropdown. Both shelves with
+    /// views apply the one shared sort in their query
+    /// (IdentityShelfChoice.query), so both chevrons must offer
+    /// it: Most liked picked on Posts also orders Media, and
+    /// until the server confirms that order Media is honestly
+    /// unavailable, so the Media dropdown itself has to carry
+    /// the way back to Recent first. No views, no sort.
+    static func sorts(for shelf: ProfileShelfTab) -> [IdentityPostSort] {
+        views(for: shelf).isEmpty ? [] : IdentityPostSort.allCases
+    }
+}
+
 /// The anchored View dropdown a shelf offers, as plain data. Every
 /// option is named in words; a symbol beside it is decoration, never
 /// the only truth.
@@ -1067,6 +1099,9 @@ struct IdentityShelfMenu {
         let options: [Option]
     }
     let sections: [Section]
+    /// The standing sort, in words, for VoiceOver on the chevron
+    /// that offers it; nil where the menu carries no sort.
+    var accessibilityValue: String? = nil
 }
 
 /// The posts layout one viewer chose for one tab of one identity.
@@ -1196,10 +1231,17 @@ enum IdentityTextTabs {
 /// -- the selected word is bold over a static accent underline, and
 /// the row scrolls in its own slot when the words need the room.
 /// No capsule, pill, glass, icon or count; no travelling indicator
-/// (that component has its own home, and this row needs none).
-/// Targets stay at least 44 points in a 48-point row that grows with
-/// Dynamic Type, VoiceOver hears the name and the selection, the
-/// order follows the layout direction, and Reduce Motion lands the
+/// (that component has its own home, and this row needs none). The
+/// one mark a word may carry is a chevron, and only where the tab
+/// has a real dropdown behind it (Posts and Media, 2026-12-16):
+/// it stands whether or not the tab is selected, because a choice
+/// nobody can see is a choice nobody makes, and choosing from it
+/// lands on that tab in the chosen view.
+/// Words stay at least 44 points wide in a 48-point row that grows
+/// with Dynamic Type, and the chevron -- a separate control beside
+/// its word -- keeps at least that same 44 by 48 target with no
+/// background of its own. VoiceOver hears the name and the
+/// selection, the order follows the layout direction, and Reduce Motion lands the
 /// change at once. Tabs switch by tap alone: horizontal gestures
 /// over the content belong to post carousels.
 struct IdentityShelfTabBar: View {
@@ -1207,6 +1249,9 @@ struct IdentityShelfTabBar: View {
     let selected: IdentityTextTabSelection?
     let accent: Color
     let onSelect: (IdentityTextTabSelection) -> Void
+    /// The dropdown one shelf offers, nil where it has none. Asked
+    /// per entry, so a custom tab can never borrow a shelf's views.
+    var dropdown: (ProfileShelfTab) -> IdentityShelfMenu? = { _ in nil }
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
@@ -1334,39 +1379,94 @@ struct IdentityShelfTabBar: View {
 
     private func button(_ entry: IdentityTextTabEntry) -> some View {
         let isSelected = entry.selection == selected
-        return Button {
-            if !isSelected { onSelect(entry.selection) }
-        } label: {
-            HStack(spacing: 3) {
-                Text(entry.title)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                if entry.isLink {
-                    Text("↗")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
+        // The shelf behind this word, where it is one and it has a
+        // dropdown; a custom tab never gets a chevron.
+        let shelfMenu: (shelf: ProfileShelfTab, menu: IdentityShelfMenu)? = {
+            guard case .shelf(let shelf) = entry.selection,
+                  let menu = dropdown(shelf) else { return nil }
+            return (shelf, menu)
+        }()
+        return HStack(spacing: 0) {
+            Button {
+                if !isSelected { onSelect(entry.selection) }
+            } label: {
+                HStack(spacing: 3) {
+                    Text(entry.title)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    if entry.isLink {
+                        Text("↗")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                    }
                 }
+                .font(.subheadline.weight(isSelected ? .bold : .medium))
+                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                .frame(minWidth: ModulaLayout.minimumTouch, minHeight: 48)
+                .contentShape(Rectangle())
             }
-            .font(.subheadline.weight(isSelected ? .bold : .medium))
-            .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-            .frame(minWidth: ModulaLayout.minimumTouch, minHeight: 48)
-            .overlay(alignment: .bottom) {
-                if isSelected {
-                    // Full-strength accent, thick enough to read at a
-                    // glance over the blur; the 2.5 pt tint vanished.
-                    Capsule()
-                        .fill(accent)
-                        .frame(height: 3.5)
-                        .accessibilityHidden(true)
+            .buttonStyle(.plain)
+            .accessibilityLabel(entry.isLink ? "\(entry.title), link" : entry.title)
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityIdentifier(entry.accessibilityIdentifier)
+
+            if let shelfMenu {
+                // The tab's own dropdown, anchored to its chevron
+                // by the system, so it opens beside the word that
+                // owns it and scrolls itself at any text size. The
+                // standing choice carries the checkmark; a Toggle
+                // in a menu is how the system draws one, and its
+                // setter runs even for the choice already standing,
+                // so picking it from an unselected tab still lands
+                // on that tab.
+                Menu {
+                    ForEach(shelfMenu.menu.sections) { section in
+                        Section {
+                            ForEach(section.options) { option in
+                                Toggle(isOn: Binding(
+                                    get: { option.selected },
+                                    set: { _ in option.action() })) {
+                                    Label(option.title, systemImage: option.symbol)
+                                }
+                                .accessibilityIdentifier(
+                                    option.identifier
+                                        ?? "profile.tab.\(shelfMenu.shelf.rawValue).dropdown.\(option.id)")
+                            }
+                        } header: {
+                            if let heading = section.title { Text(heading) }
+                        }
+                    }
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                        // The glyph stays small; the target does
+                        // not. This Menu is its own control, so it
+                        // needs the full minimum width itself --
+                        // plain, no capsule or button background.
+                        .frame(minWidth: ModulaLayout.minimumTouch, minHeight: 48)
+                        .contentShape(Rectangle())
                 }
+                .accessibilityLabel("\(entry.title) options")
+                .accessibilityValue(shelfMenu.menu.accessibilityValue ?? "")
+                .accessibilityHint("Choose what this tab shows")
+                .accessibilityIdentifier("profile.tab.\(shelfMenu.shelf.rawValue).dropdown")
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(entry.isLink ? "\(entry.title), link" : entry.title)
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityIdentifier(entry.accessibilityIdentifier)
+        .overlay(alignment: .bottom) {
+            if isSelected {
+                // Full-strength accent, thick enough to read at a
+                // glance over the blur; the 2.5 pt tint vanished.
+                // Under the word and its chevron together: they are
+                // one tab.
+                Capsule()
+                    .fill(accent)
+                    .frame(height: 3.5)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 }
 
