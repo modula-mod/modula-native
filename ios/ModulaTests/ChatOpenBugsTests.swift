@@ -321,4 +321,165 @@ final class ChatOpenBugsTests: XCTestCase {
         XCTAssertEqual(store.messages(for: key).first?.localDraft, "First words")
         XCTAssertEqual(store.messages(for: key).first?.delivery, .failed)
     }
+
+    // MARK: - P0 freeze (2026-12-16): bounded chat open
+
+    /// The deadline is a real one: work that hangs does not hold the
+    /// caller (a task group would wait for its hung child on exit),
+    /// the deadline lands first, and the work finishing late cannot
+    /// resume anything a second time.
+    func testMainActorDeadlineReturnsWhileWorkHangs() async {
+        var deadlineLanded = false
+        let started = Date()
+        let finished = await ModulaMainActorDeadline.run(
+            after: .milliseconds(50),
+            onDeadline: { deadlineLanded = true },
+            operation: { try? await Task.sleep(for: .seconds(30)) }
+        )
+        XCTAssertFalse(finished)
+        XCTAssertTrue(deadlineLanded)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+    }
+
+    func testMainActorDeadlineReportsWorkThatFinishedInTime() async {
+        var deadlineLanded = false
+        let finished = await ModulaMainActorDeadline.run(
+            after: .seconds(30),
+            onDeadline: { deadlineLanded = true },
+            operation: {}
+        )
+        XCTAssertTrue(finished)
+        XCTAssertFalse(deadlineLanded)
+    }
+
+    #if DEBUG
+    private func freezeStore() -> MessagingStore {
+        let store = MessagingStore(client: GreenfieldClient(baseURL: URL(string: "https://api.modula.digital")))
+        store.threadLoadDeadline = .milliseconds(60)
+        return store
+    }
+
+    /// A hung first load with nothing cached becomes the failed state
+    /// with its retry, at the deadline — not a skeleton forever — and
+    /// the hung load's ticket can never land afterwards.
+    func testHungThreadLoadFailsVisiblyAndLateTicketCannotLand() async {
+        let store = freezeStore()
+        var ticket: ThreadLoadTicket?
+        store.threadLoadWorkOverride = { _, _, _, loadTicket in
+            ticket = loadTicket
+            try? await Task.sleep(for: .seconds(30))
+        }
+        await store.loadThreadIfNeeded("freeze-hung")
+        XCTAssertEqual(store.threadState["freeze-hung"], .failed(ThreadLoadPolicy.timeoutMessage))
+        let captured = ticket
+        XCTAssertNotNil(captured)
+        if let captured {
+            XCTAssertFalse(store.mayLandThreadLoad(captured, for: "freeze-hung"))
+        }
+    }
+
+    /// Content already on screen survives a hung refresh: loaded,
+    /// same messages, quiet error.
+    func testHungRefreshKeepsCachedContent() async {
+        let store = freezeStore()
+        store.installDebugThread("freeze-cached", messages: MessagingDebugFixture.thread("freeze-cached"))
+        let before = store.messages(for: "freeze-cached").map(\.id)
+        XCTAssertFalse(before.isEmpty)
+        store.threadLoadWorkOverride = { _, _, _, _ in try? await Task.sleep(for: .seconds(30)) }
+        await store.refreshThread("freeze-cached")
+        XCTAssertEqual(store.threadState["freeze-cached"], .loaded)
+        XCTAssertEqual(store.messages(for: "freeze-cached").map(\.id), before)
+        XCTAssertEqual(store.actionError, ThreadLoadPolicy.timeoutMessage)
+    }
+
+    /// Two callers, one flight: the second joins instead of starting
+    /// a rival load.
+    func testThreadLoadIsSingleFlightPerConversation() async {
+        let store = freezeStore()
+        store.threadLoadDeadline = .seconds(30)
+        var loads = 0
+        store.threadLoadWorkOverride = { _, _, _, _ in
+            loads += 1
+            try? await Task.sleep(for: .milliseconds(120))
+        }
+        async let first: Void = store.refreshThread("freeze-flight")
+        async let second: Void = store.refreshThread("freeze-flight")
+        _ = await (first, second)
+        XCTAssertEqual(loads, 1)
+    }
+
+    /// After a timeout the retry starts fresh requests, never the
+    /// coalesced GET that already hung.
+    func testRetryAfterTimeoutRequestsFresh() async {
+        let store = freezeStore()
+        var freshFlags: [Bool] = []
+        store.threadLoadWorkOverride = { _, _, fresh, _ in
+            freshFlags.append(fresh)
+            if freshFlags.count == 1 { try? await Task.sleep(for: .seconds(30)) }
+        }
+        await store.loadThreadIfNeeded("freeze-retry")
+        XCTAssertEqual(store.threadState["freeze-retry"], .failed(ThreadLoadPolicy.timeoutMessage))
+        await store.retryThread("freeze-retry")
+        XCTAssertEqual(freshFlags, [false, true])
+    }
+
+    /// An explicit retry is fresh even when the load before it simply
+    /// failed fast.
+    func testExplicitRetryRequestsFresh() async {
+        let store = freezeStore()
+        var freshFlags: [Bool] = []
+        store.threadLoadWorkOverride = { _, _, fresh, _ in freshFlags.append(fresh) }
+        await store.refreshThread("freeze-explicit")
+        await store.retryThread("freeze-explicit")
+        XCTAssertEqual(freshFlags, [false, true])
+    }
+
+    /// A ticket begun under the previous account lands nothing after
+    /// the reset, whatever its sequence.
+    func testAccountResetRefusesPreviousTicket() async {
+        let store = freezeStore()
+        var ticket: ThreadLoadTicket?
+        store.threadLoadWorkOverride = { _, _, _, loadTicket in ticket = loadTicket }
+        await store.refreshThread("freeze-account")
+        let captured = ticket
+        XCTAssertNotNil(captured)
+        store.resetForAccountChange()
+        if let captured {
+            XCTAssertFalse(store.mayLandThreadLoad(captured, for: "freeze-account"))
+        }
+    }
+    #endif
+
+    func testThreadLoadPolicyNeedsSequenceAndGeneration() {
+        let ticket = ThreadLoadTicket(sequence: 3, accountGeneration: 1)
+        XCTAssertTrue(ThreadLoadPolicy.mayLand(ticket, currentSequence: 3, accountGeneration: 1))
+        XCTAssertFalse(ThreadLoadPolicy.mayLand(ticket, currentSequence: 4, accountGeneration: 1))
+        XCTAssertFalse(ThreadLoadPolicy.mayLand(ticket, currentSequence: 3, accountGeneration: 2))
+        XCTAssertFalse(ThreadLoadPolicy.mayLand(ticket, currentSequence: nil, accountGeneration: 1))
+        XCTAssertEqual(ThreadLoadPolicy.deadline, .seconds(8))
+    }
+
+    // MARK: - P0 freeze: Board scroll and launch gate
+
+    func testBoardTopBlurQuantisesInsideVisualRangeOnly() {
+        XCTAssertEqual(BoardTopBlurPolicy.quantisedOffset(-40), 0)
+        XCTAssertEqual(BoardTopBlurPolicy.quantisedOffset(0), 0)
+        XCTAssertEqual(BoardTopBlurPolicy.quantisedOffset(1), 0)
+        XCTAssertEqual(BoardTopBlurPolicy.quantisedOffset(10), 12)
+        // Past saturation nothing changes, however far the scroll goes.
+        XCTAssertEqual(BoardTopBlurPolicy.quantisedOffset(24), 24)
+        XCTAssertEqual(BoardTopBlurPolicy.quantisedOffset(130), 24)
+        XCTAssertEqual(BoardTopBlurPolicy.quantisedOffset(4_000), 24)
+        // The whole scroll can only ever publish seven values.
+        let published = Set(stride(from: CGFloat(0), through: 500, by: 0.5).map(BoardTopBlurPolicy.quantisedOffset))
+        XCTAssertEqual(published, [0, 4, 8, 12, 16, 20, 24])
+        XCTAssertEqual(BoardTopBlurPolicy.opacity(forQuantisedOffset: 0), 0)
+        XCTAssertEqual(BoardTopBlurPolicy.opacity(forQuantisedOffset: 12), 0.5)
+        XCTAssertEqual(BoardTopBlurPolicy.opacity(forQuantisedOffset: 24), 1)
+    }
+
+    func testLaunchGateWaitsForCatalogueOnlyForDeepLink() {
+        XCTAssertFalse(LaunchCatalogueGate.waitsForCatalogue(pendingDeepLink: false))
+        XCTAssertTrue(LaunchCatalogueGate.waitsForCatalogue(pendingDeepLink: true))
+    }
 }

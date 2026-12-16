@@ -16,7 +16,16 @@ actor GreenfieldMessagingRepository: MessagingRepository {
     private let client: GreenfieldClient
     let capabilities: MessagingBackendCapabilities
     private var conversationMemory: [ConversationID: ConversationPage] = [:]
-    private var messageMemory: [ConversationID: MessagePage] = [:]
+    /// First pages kept in memory, each with the account it was
+    /// fetched under: the repository outlives a session, so an
+    /// unscoped page could be handed to the next account as its
+    /// cached fallback.
+    private var messageMemory: [ConversationID: (account: String?, page: MessagePage)] = [:]
+    /// Newest thread-load sequence seen per chat. A load that timed
+    /// out in the store may still deliver its page here after a
+    /// fresher load landed; only the newest sequence may write the
+    /// memory or warm caches, so the late page cannot regress them.
+    private var latestThreadLoadSequence: [ConversationID: Int] = [:]
 
     init(client: GreenfieldClient, capabilities: MessagingBackendCapabilities = .production) {
         self.client = client
@@ -24,7 +33,10 @@ actor GreenfieldMessagingRepository: MessagingRepository {
     }
 
     func cachedConversations() -> ConversationPage? { conversationMemory["root"] }
-    func cachedMessages(for id: ConversationID) -> MessagePage? { messageMemory[id] }
+    func cachedMessages(for id: ConversationID) async -> MessagePage? {
+        guard let kept = messageMemory[id], kept.account == (await client.currentAccountID()) else { return nil }
+        return kept.page
+    }
 
     /// On-disk cache name for a thread's first page. The id is sanitised to
     /// alphanumerics and "-", because the name becomes a filename.
@@ -75,22 +87,39 @@ actor GreenfieldMessagingRepository: MessagingRepository {
     }
 
     func conversation(_ id: ConversationID, cursor: String?) async throws -> MessagePage {
+        try await conversation(id, cursor: cursor, freshRequest: false, loadSequence: nil)
+    }
+
+    /// `freshRequest` is the retry after a hung or failed load: it
+    /// must not rejoin the identical coalesced GET still in flight
+    /// from that load, so the client starts its own request.
+    /// `loadSequence` is the store's thread-load ticket sequence;
+    /// see `latestThreadLoadSequence`.
+    func conversation(_ id: ConversationID, cursor: String?, freshRequest: Bool,
+                      loadSequence: Int?) async throws -> MessagePage {
         guard capabilities.listMessages else {
             throw APIError.unavailable("Couldn't load messages.")
+        }
+        if let loadSequence {
+            latestThreadLoadSequence[id] = max(latestThreadLoadSequence[id] ?? loadSequence, loadSequence)
         }
         let started = Date()
         let value: JSONValue = try await client.authenticatedJSON(
             "GET",
-            path: MessagingBackendCapabilities.Paths.messages(conversationID: id, cursor: cursor)
+            path: MessagingBackendCapabilities.Paths.messages(conversationID: id, cursor: cursor),
+            coalesceGET: !freshRequest
         )
         log(op: "messages", id: id, started: started)
         let page = MessagingPayloadDecoder.messagePage(from: value, conversationID: id, viewerID: nil)
-        if cursor == nil {
-            messageMemory[id] = page
+        // The client already refuses a page whose account changed
+        // mid-flight; the sequence refuses one a newer load replaced.
+        if cursor == nil, loadSequence == nil || loadSequence == latestThreadLoadSequence[id] {
+            let account = await client.currentAccountID()
+            messageMemory[id] = (account: account, page: page)
             // Item 13: warm the on-disk thread cache, mirroring the inbox path, so a
             // cold open can render cached messages instantly instead of showing the
             // skeleton until the network round trip completes.
-            ModulaWarmCache.store(value, name: Self.threadCacheName(id), account: await client.currentAccountID())
+            ModulaWarmCache.store(value, name: Self.threadCacheName(id), account: account)
         }
         return page
     }
