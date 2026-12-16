@@ -27,6 +27,12 @@ final class CallManager {
     private(set) var media: CallMediaEngine?
     private(set) var capabilities: CallsCapabilities = .disabled
     private(set) var historyByConversation: [String: [CallRecord]] = [:]
+    /// A chat whose call history failed to load, or is still loading,
+    /// is not a chat with no calls: without these the thread showed
+    /// its "your first message starts the chat" starter over calls
+    /// it had simply not fetched.
+    private(set) var historyErrorByConversation: [String: String] = [:]
+    private(set) var historyLoadingConversationIDs: Set<String> = []
     private(set) var lastError: String?
     var isMinimized = false
 
@@ -103,6 +109,8 @@ final class CallManager {
     func resetForAccountChange() {
         accountGeneration += 1
         historyByConversation = [:]
+        historyErrorByConversation = [:]
+        historyLoadingConversationIDs = []
         historyLoadedAt = [:]
         recents = []
         recentsLoading = false
@@ -491,10 +499,28 @@ final class CallManager {
         guard capabilities.enabled, let repository else { return }
         if !force, let loaded = historyLoadedAt[conversationID], Date().timeIntervalSince(loaded) < 30 { return }
         historyLoadedAt[conversationID] = Date()
+        historyLoadingConversationIDs.insert(conversationID)
         let generation = accountGeneration
-        guard let page = try? await repository.history(conversationID: conversationID),
-              generation == accountGeneration else { return }
-        historyByConversation[conversationID] = page.items
+        defer {
+            if generation == accountGeneration { historyLoadingConversationIDs.remove(conversationID) }
+        }
+        do {
+            let page = try await repository.history(conversationID: conversationID)
+            guard generation == accountGeneration else { return }
+            historyByConversation[conversationID] = page.items
+            historyErrorByConversation[conversationID] = nil
+        } catch {
+            guard generation == accountGeneration else { return }
+            // The stamp only throttles a load that answered: keeping
+            // it here left a failed or cancelled chat unretried for
+            // 30 seconds after it was reopened.
+            historyLoadedAt[conversationID] = nil
+            guard !Self.isCancellation(error) else { return }
+            // Rows already in the thread stay; they are just not current.
+            historyErrorByConversation[conversationID] = history(for: conversationID).isEmpty
+                ? "Call history in this chat could not be loaded."
+                : "Call history in this chat may not be up to date."
+        }
     }
 
     private func remember(_ record: CallRecord) {
