@@ -622,7 +622,7 @@ enum ModuleActivationError: Error, Equatable, LocalizedError {
         case .pathTraversal: "The module package contained an unsafe path."
         case .untrusted: "This release is not trusted."
         case .revoked: "This release has been revoked."
-        case .incompatible: "This module is not compatible with this version of Modula."
+        case .incompatible: "This module is not compatible with this version of modula."
         case .permissionReviewRequired: "This release needs a permission review before it can open."
         case .wrongAccount: "This cached module belongs to another account."
         case .activeSession: "Close the running game before removing its download."

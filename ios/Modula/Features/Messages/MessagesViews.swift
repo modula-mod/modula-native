@@ -2308,6 +2308,7 @@ struct ConversationView: View {
                         EmptyView()
                     } else {
                         ConversationActionErrorBanner(conversationID: conversationID)
+                        callHistoryErrorBanner
                         ChatE2EEQueueBar(conversationID: conversationID)
                         ChatGraceOutboxBar(conversationID: conversationID)
                         gestureTip
@@ -2635,6 +2636,36 @@ struct ConversationView: View {
         )
     }
 
+    private var showsCallHistory: Bool {
+        app.calls.capabilities.enabled && conversation?.kind == .direct
+    }
+
+    /// Known calls keep a chat out of its empty starter even with no
+    /// messages (placement already puts them in the trailing slot,
+    /// and is tested for it); a load still running or failed does
+    /// too, because neither proves there are no calls.
+    private var hasCallHistory: Bool {
+        showsCallHistory && !app.calls.history(for: conversationID).isEmpty
+    }
+
+    private var callHistoryUnsettled: Bool {
+        showsCallHistory
+            && (app.calls.historyLoadingConversationIDs.contains(conversationID)
+                || app.calls.historyErrorByConversation[conversationID] != nil)
+    }
+
+    @ViewBuilder
+    private var callHistoryErrorBanner: some View {
+        if showsCallHistory, let message = app.calls.historyErrorByConversation[conversationID] {
+            MessagesRetryBanner(message: message) {
+                await app.calls.loadHistory(conversationID, force: true)
+            }
+            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.bottom, 6)
+            .accessibilityIdentifier("messages.conversation.callHistoryError")
+        }
+    }
+
     private func callRow(_ record: CallRecord) -> some View {
         CallHistoryRow(record: record, canCallBack: showsCallButtons && app.calls.canStartCall(record.mediaKind)) { kind in
             Task { await app.calls.startCall(conversationID: conversationID, mediaKind: kind) }
@@ -2779,7 +2810,8 @@ struct ConversationView: View {
                 Task { await app.messaging.refreshThread(conversationID) }
             }
             .transition(.opacity)
-        case _ where items.isEmpty && (app.messaging.encryptionEvents[conversationID] ?? []).isEmpty:
+        case _ where items.isEmpty && (app.messaging.encryptionEvents[conversationID] ?? []).isEmpty
+            && !hasCallHistory && !callHistoryUnsettled:
             Group {
             if app.messaging.capabilities.send {
                 MessageStarterView(conversation: conversation) { text in
