@@ -87,7 +87,7 @@ final class Round47Tests: XCTestCase {
 
     func testChangedEntriesNameTheControlAndItsRealPage() {
         let byKey = Dictionary(uniqueKeysWithValues: SettingsChangedDefaults.entries.map { ($0.key, $0) })
-        XCTAssertEqual(SettingsChangedDefaults.entries.count, 68)
+        XCTAssertEqual(SettingsChangedDefaults.entries.count, 70)
         for entry in SettingsChangedDefaults.entries {
             XCTAssertFalse(entry.anchor.isEmpty, entry.key)
         }

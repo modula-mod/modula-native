@@ -115,7 +115,10 @@ enum MolibooHomeSceneGeometry {
         let artHeight = max(container.width * artHeightOverWidth, groundY / standing)
         let artWidth = artHeight / artHeightOverWidth
         let art = CGRect(x: (container.width - artWidth) / 2,
-                         y: groundY - standing * artHeight,
+                         // min(0,...): when artHeight is groundY/standing
+                         // the subtraction can land a few 1e-14 above the
+                         // top in floating point, leaving a hairline gap.
+                         y: min(0, groundY - standing * artHeight),
                          width: artWidth, height: artHeight)
         let extensionBelow = CGRect(
             x: art.minX, y: art.maxY, width: artWidth,

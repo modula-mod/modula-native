@@ -112,7 +112,12 @@ enum ChatPendingStickers {
         if !unclosed.isEmpty {
             let separator = prefix.hasSuffix("\n") ? "\n"
                 : (prefix.last?.isWhitespace == true ? " " : "")
-            text = text.isEmpty ? unclosed : text + separator + unclosed
+            // Parsed text may already carry the prefix's trailing
+            // whitespace (a staged sticker before "wait || ..."):
+            // adding the separator again rewrote typed words with a
+            // double space.
+            text = text.isEmpty ? unclosed
+                : text + (text.last?.isWhitespace == true ? "" : separator) + unclosed
         }
         return ChatDraftContent(stickers: stickers,
                                 gif: gif.map { PendingChatGif(url: $0.url) },

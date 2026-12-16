@@ -555,8 +555,11 @@ final class ModulaPaletteRootTests: XCTestCase {
 
     func testCustomEdgesHideTheSystemEffectOnTheirEdge() throws {
         let share = try source("Modula/Features/UniversalShare/ModulaShareSheet.swift")
-        XCTAssertTrue(share.contains(".modulaSoftScrollEdge(edges: .top)\n            .modulaCustomScrollEdge(.bottom)"),
-                      "share: soft top, custom bottom, never both")
+        // Redesigned share sheet: the people picker carries the soft
+        // system edge and no custom edge anywhere in the file, so an
+        // edge can never get both effects.
+        XCTAssertTrue(share.contains(".modulaSoftScrollEdge()"), "share: soft edge")
+        XCTAssertFalse(share.contains("modulaCustomScrollEdge"), "share: never both")
         let versions = try source("Modula/Features/ProductHub/ModuleDetail/ModuleVersionsSection.swift")
         XCTAssertTrue(versions.contains(".modulaCustomScrollEdge(.bottom)"), "version confirm bar")
         let composer = try source("Modula/DesignSystem/AdvancedInteraction/ModulaComposerMediaPanel.swift")
