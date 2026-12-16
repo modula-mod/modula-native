@@ -197,7 +197,7 @@ struct ChatScheduleSheet: View {
                     Section("Scheduled") {
                         ForEach(items) { item in
                             VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                                Text(item.text).lineLimit(3)
+                                Text(MessagePreviewText.plain(item.text)).lineLimit(3)
                                 HStack(spacing: 6) {
                                     if item.failed {
                                         Label("Couldn't send", systemImage: "exclamationmark.circle").foregroundStyle(.red)
@@ -247,7 +247,7 @@ struct ChatScheduleSheet: View {
                 if let reschedulingID,
                    let item = extras.scheduled(for: conversationID).first(where: { $0.id == reschedulingID }) {
                     Section("Reschedule") {
-                        Text(item.text).lineLimit(3)
+                        Text(MessagePreviewText.plain(item.text)).lineLimit(3)
                         DatePicker("Send at", selection: $rescheduleAt,
                                    in: Date().addingTimeInterval(MessageScheduleStore.minLead)...Date().addingTimeInterval(MessageScheduleStore.maxLead))
                         Button {

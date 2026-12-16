@@ -671,7 +671,16 @@ enum ModulaRichText {
     /// spoiler/details content is replaced by one fixed placeholder, not
     /// merely unstyled, so this can never carry the hidden characters.
     static func plainText(_ text: String) -> String {
-        String(attributed(text, revealSpoilers: false).characters)
+        // Visible sticker tokens are said in plain language first:
+        // comments and chats carry {{sticker:...}} in their stored
+        // text, and every String-only surface reading that text --
+        // comment quotes and reply excerpts, the pinned-chat bubble,
+        // share and translation text, accessibility labels -- used to
+        // show the raw token. Tokens inside a hidden run stay in the
+        // source here and are redacted by the render below, so a
+        // spoiler is never decoded on the way through.
+        String(attributed(ModulaLocalSticker.replacingVisibleTokens(in: text),
+                          revealSpoilers: false).characters)
     }
 
     /// Source text with hidden content replaced, visible markup kept, for

@@ -822,16 +822,18 @@ final class PasskeyTruthTests: XCTestCase {
     }
 
     func testCreationGateFailsClosedWithoutABundleID() {
-        XCTAssertFalse(PasskeySupport.nativeCreationReady(bundleID: nil, hasEntitlement: true))
-        XCTAssertFalse(PasskeySupport.nativeCreationReady(bundleID: nil, hasEntitlement: false))
-        XCTAssertFalse(PasskeySupport.nativeCreationReady(bundleID: "", hasEntitlement: true))
+        XCTAssertFalse(PasskeySupport.nativeCreationReady(bundleID: nil, hasEntitlement: true, associationPublished: true))
+        XCTAssertFalse(PasskeySupport.nativeCreationReady(bundleID: nil, hasEntitlement: false, associationPublished: false))
+        XCTAssertFalse(PasskeySupport.nativeCreationReady(bundleID: "", hasEntitlement: true, associationPublished: true))
         // The one door gate is exactly that check on this build's real
-        // bundle ID and stated entitlement fact, nothing guessed.
+        // bundle ID and its stated entitlement and publication facts,
+        // nothing guessed.
         XCTAssertEqual(PasskeySupport.currentBuildCreationReady,
                        PasskeySupport.nativeCreationReady(
                            bundleID: Bundle.main.bundleIdentifier,
-                           hasEntitlement: PasskeySupport.declaresModulaWebCredentials))
-        if !PasskeySupport.declaresModulaWebCredentials {
+                           hasEntitlement: PasskeySupport.declaresModulaWebCredentials,
+                           associationPublished: PasskeySupport.associationFilePublished))
+        if !PasskeySupport.declaresModulaWebCredentials || !PasskeySupport.associationFilePublished {
             XCTAssertFalse(PasskeySupport.currentBuildCreationReady)
         }
     }
@@ -851,6 +853,26 @@ final class PasskeyTruthTests: XCTestCase {
             XCTAssertTrue(entitlements.contains("com.apple.developer.associated-domains"),
                           "webcredentials belongs under the Associated Domains entitlement")
         }
+    }
+
+    /// The prepared association file names exactly this app, nothing
+    /// else, and claims no universal links the app does not declare.
+    /// It is not deployed; this pins what a future publishing change
+    /// would serve, so the file and the gate cannot drift apart.
+    func testPreparedAssociationFileNamesExactlyThisApp() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("docs/passkeys/apple-app-site-association")
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        XCTAssertEqual(Array(object.keys), ["webcredentials"])
+        let web = try XCTUnwrap(object["webcredentials"] as? [String: Any])
+        XCTAssertEqual(web["apps"] as? [String], [PasskeySupport.expectedAppID])
+        // And the identifiers are the project's own, not remembered ones.
+        let base = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Configuration/Base.xcconfig"))
+        XCTAssertTrue(base.contains("PRODUCT_BUNDLE_IDENTIFIER = \(PasskeySupport.expectedBundleID)"))
     }
 
     func testRegistrySaysSecurityCentreAndStillFindsIt() throws {
