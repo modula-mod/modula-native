@@ -13,7 +13,13 @@ enum ModulaRadius {
 }
 enum ModulaLayout {
     static let minimumTouch = GeneratedDesignContract.Layout.minimumTouchTarget
-    static let contentInset = GeneratedDesignContract.Layout.contentInset
+    /// Find 516: Passenger Calm keeps content further from the edges.
+    /// Read on demand like every ModulaPreferences consumer, so it lands
+    /// when a surface next renders; off, it is exactly the contract token.
+    static var contentInset: Double {
+        ModulaPassengerCalm.contentInset(base: GeneratedDesignContract.Layout.contentInset,
+                                         enabled: ModulaPreferences.passengerCalm)
+    }
     static let fieldHorizontalPadding = GeneratedDesignContract.Layout.fieldHorizontalPadding
     static let listRowSpacing = GeneratedDesignContract.Layout.listRowSpacing
     static let listRowIconWidth = GeneratedDesignContract.Layout.listRowIconWidth

@@ -453,3 +453,40 @@ final class Finds377And381Tests: XCTestCase {
                       "an unclosed marker was never a spoiler")
     }
 }
+
+final class XFindsA2Tests: XCTestCase {
+    func testPassengerCalmLayoutIsExactAndOffByDefaultShape() {
+        XCTAssertEqual(ModulaPassengerCalm.contentInset(base: 18, enabled: false), 18)
+        XCTAssertEqual(ModulaPassengerCalm.contentInset(base: 18, enabled: true), 28)
+        XCTAssertEqual(ModulaPassengerCalm.settingsRowMinHeight(enabled: false), 52)
+        XCTAssertEqual(ModulaPassengerCalm.settingsRowMinHeight(enabled: true), 62)
+    }
+
+    func testPassengerCalmReducesMotionWithoutPretendingExtraIsOn() {
+        let policy = ModulaMotionPolicy(systemReduceMotion: false,
+                                        extraMotionReduction: false,
+                                        passengerCalm: true)
+        XCTAssertTrue(policy.isReduced)
+        XCTAssertFalse(policy.extraMotionReduction,
+                       "Passenger Calm is never reported as the Extra motion reduction switch")
+        XCTAssertFalse(policy.allowsDecorativeMotion)
+        XCTAssertFalse(policy.isActive(true))
+        let feel = MolibooMotionFeelPolicy(systemReduceMotion: false,
+                                           extraMotionReduction: false,
+                                           playfulAnimations: true,
+                                           hapticsEnabled: true,
+                                           passengerCalm: true)
+        XCTAssertEqual(feel.motion, .stillReduceMotion)
+        XCTAssertEqual(feel.calmFooter, "Passenger Calm is on, so Moliboos stay calm.")
+    }
+
+    func testSettingsCardDropsStrayDividersOnly() {
+        XCTAssertEqual(SettingsCardComposition.keptIndices(isDivider: []), [])
+        XCTAssertEqual(SettingsCardComposition.keptIndices(isDivider: [true, true]), [])
+        XCTAssertEqual(SettingsCardComposition.keptIndices(isDivider: [false, false]), [0, 1])
+        XCTAssertEqual(SettingsCardComposition.keptIndices(
+            isDivider: [true, false, true, true, false, true]), [1, 2, 4])
+        XCTAssertEqual(SettingsCardComposition.keptIndices(
+            isDivider: [false, true, false, true, false]), [0, 1, 2, 3, 4])
+    }
+}

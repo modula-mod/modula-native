@@ -282,9 +282,12 @@ struct MolibooMotionFeelPolicy: Equatable, Sendable {
     let extraMotionReduction: Bool
     let playfulAnimations: Bool
     let hapticsEnabled: Bool
+    /// Find 516: manual Passenger Calm, distinct from the Extra motion
+    /// reduction switch so the footer names the setting that won.
+    var passengerCalm = false
 
     var motion: Motion {
-        if systemReduceMotion || extraMotionReduction { return .stillReduceMotion }
+        if systemReduceMotion || extraMotionReduction || passengerCalm { return .stillReduceMotion }
         return playfulAnimations ? .full : .stillPlayfulOff
     }
 
@@ -316,16 +319,20 @@ struct MolibooMotionFeelPolicy: Equatable, Sendable {
     /// Extra motion reduction alone is never reported as iOS Reduce
     /// Motion, and reduced motion outranks Playful animations off.
     var calmFooter: String? {
-        switch (systemReduceMotion, extraMotionReduction) {
-        case (true, true):
-            return "Reduce Motion and Extra motion reduction are on, so Moliboos stay calm."
-        case (true, false):
-            return "Reduce Motion is on, so Moliboos stay calm."
-        case (false, true):
-            return "Extra motion reduction is on, so Moliboos stay calm."
-        case (false, false):
+        var reasons: [String] = []
+        if systemReduceMotion { reasons.append("Reduce Motion") }
+        if extraMotionReduction { reasons.append("Extra motion reduction") }
+        if passengerCalm { reasons.append("Passenger Calm") }
+        guard !reasons.isEmpty else {
             return playfulAnimations ? nil : "Playful animations are off, so Moliboos stay calm."
         }
+        let names: String
+        switch reasons.count {
+        case 1: names = reasons[0]
+        case 2: names = "\(reasons[0]) and \(reasons[1])"
+        default: names = "\(reasons[0]), \(reasons[1]) and \(reasons[2])"
+        }
+        return "\(names) \(reasons.count == 1 ? "is" : "are") on, so Moliboos stay calm."
     }
 
     /// Runs a presentation or dismissal change in an animations-disabled
@@ -354,11 +361,13 @@ struct MolibooMotionFeelPolicy: Equatable, Sendable {
     /// toggle itself, otherwise from the stored choice.
     static func current(systemReduceMotion: Bool, playfulAnimations: Bool,
                         hapticsEnabled: Bool? = nil) -> MolibooMotionFeelPolicy {
-        MolibooMotionFeelPolicy(
+        let policy = ModulaMotionPolicy.current(systemReduceMotion: systemReduceMotion)
+        return MolibooMotionFeelPolicy(
             systemReduceMotion: systemReduceMotion,
-            extraMotionReduction: ModulaMotionPolicy.current(systemReduceMotion: systemReduceMotion).extraMotionReduction,
+            extraMotionReduction: policy.extraMotionReduction,
             playfulAnimations: playfulAnimations,
-            hapticsEnabled: hapticsEnabled ?? storedHapticsEnabled)
+            hapticsEnabled: hapticsEnabled ?? storedHapticsEnabled,
+            passengerCalm: policy.passengerCalm)
     }
 
     /// The stored haptics choice. Absent means the toggle's own default,
