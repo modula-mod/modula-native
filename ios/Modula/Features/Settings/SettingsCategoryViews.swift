@@ -1530,7 +1530,7 @@ struct AccessibilitySettingsHost: View {
             Label("Passenger Calm", systemImage: "car.fill")
         }
         .accessibilityIdentifier("settings.accessibility.passengerCalm")
-        Text("For passengers only; never use Modula while driving. Content rests further from the screen edges, Settings rows grow taller, decorative motion stills, and videos and audio previews stop starting on their own. You turn it on and off yourself: Modula senses no location, motion or journey.")
+        Text("For passengers only; never use modula while driving. The standard content margin is wider, Settings card rows grow taller, and motion that follows Extra motion reduction is calmed in the same way. Feed, Discover and module videos that would autoplay, and audio previews, stop starting on their own; videos you open still play. Passenger Calm itself uses no location, motion or journey detection: you turn it on and off yourself.")
             .font(.footnote).foregroundStyle(.secondary)
                     
     }

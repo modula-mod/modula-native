@@ -124,10 +124,22 @@ enum ModulaPreferences {
     }
     static var dataSaver: Bool { bool(Key.batteryDataSaver, false) }
     static var pauseAutoplayOnLowPower: Bool { bool(Key.batteryPauseAutoplayOnLowPower, true) }
-    static var extraMotionReduction: Bool { bool(Key.batteryReduceMotionExtra, false) }
+    /// The Extra motion reduction switch itself, exactly as the person
+    /// set it. Copy that names that switch reads this (or the raw
+    /// AppStorage key the Settings switches use), never the effective
+    /// value below, so Passenger Calm is never reported as that switch.
+    static var extraMotionReductionSetting: Bool { bool(Key.batteryReduceMotionExtra, false) }
+    /// Effective extra motion reduction for motion consumers: the switch
+    /// or Passenger Calm (find 516). This is the one central place, so
+    /// every reader calms the same way -- ModulaMotionPolicy surfaces and
+    /// the direct ones alike (hero sheen, radar scope, tap ripple,
+    /// reaction hearts, immersive cards, tab blob, camera flash, module
+    /// environment, debug overlay). Motion that follows only iOS Reduce
+    /// Motion, or no policy at all, is not claimed here.
+    static var extraMotionReduction: Bool { extraMotionReductionSetting || passengerCalm }
     /// Find 516: manual Passenger Calm only. A presentation preference on
-    /// this device; nothing senses location, motion or a journey, and it
-    /// never turns itself on.
+    /// this device; the feature itself uses no location, motion or
+    /// journey detection, and it never turns itself on.
     static var passengerCalm: Bool { bool(Key.passengerCalm, false) }
     static var preferWiFiForUploads: Bool { bool(Key.networkPreferWiFiUploads, true) }
     static var preloadMedia: Bool { bool(Key.networkPreloadMedia, true) }
@@ -379,7 +391,7 @@ enum ModulaTimeFormat {
 }
 
 /// Find 516, the layout half that is real today: content rests further
-/// from the screen edges and Settings rows grow. No sensor dots, no
+/// from the screen edges and Settings card rows grow. No sensor dots, no
 /// inferred travel, no claim of stable chrome or large Previous/Next,
 /// which need the shell itself. Pure, so the bounds are unit-tested.
 enum ModulaPassengerCalm {

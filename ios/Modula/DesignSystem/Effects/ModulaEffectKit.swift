@@ -22,9 +22,13 @@ import UIKit
 /// their finger) is not decorative and is not governed here.
 struct ModulaMotionPolicy: Equatable, Sendable {
     let systemReduceMotion: Bool
+    /// The Extra motion reduction switch itself, not the effective
+    /// preference, so copy can name the setting that actually won.
     let extraMotionReduction: Bool
+    /// Find 516: manual Passenger Calm, kept distinct for the same reason.
+    var passengerCalm = false
 
-    var isReduced: Bool { systemReduceMotion || extraMotionReduction }
+    var isReduced: Bool { systemReduceMotion || extraMotionReduction || passengerCalm }
     var allowsDecorativeMotion: Bool { !isReduced }
 
     /// The live policy: the view's system environment value plus the in-app
@@ -32,10 +36,12 @@ struct ModulaMotionPolicy: Equatable, Sendable {
     /// read every ModulaPreferences consumer makes).
     static func current(systemReduceMotion: Bool) -> ModulaMotionPolicy {
         ModulaMotionPolicy(systemReduceMotion: systemReduceMotion,
-                           // Find 516: Passenger Calm stills decorative
-                           // motion through this one policy, exactly as
-                           // Extra motion reduction does.
-                           extraMotionReduction: ModulaPreferences.extraMotionReduction || ModulaPreferences.passengerCalm)
+                           extraMotionReduction: ModulaPreferences.extraMotionReductionSetting,
+                           // Find 516: Passenger Calm calms policy motion
+                           // exactly as Extra motion reduction does, and
+                           // the effective preference in ModulaPreferences
+                           // does the same for the direct readers.
+                           passengerCalm: ModulaPreferences.passengerCalm)
     }
 
     /// A decorative state-change animation: none at all when reduced, so an

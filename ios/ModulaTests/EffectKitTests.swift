@@ -462,6 +462,24 @@ final class XFindsA2Tests: XCTestCase {
         XCTAssertEqual(ModulaPassengerCalm.settingsRowMinHeight(enabled: true), 62)
     }
 
+    func testPassengerCalmReducesMotionWithoutPretendingExtraIsOn() {
+        let policy = ModulaMotionPolicy(systemReduceMotion: false,
+                                        extraMotionReduction: false,
+                                        passengerCalm: true)
+        XCTAssertTrue(policy.isReduced)
+        XCTAssertFalse(policy.extraMotionReduction,
+                       "Passenger Calm is never reported as the Extra motion reduction switch")
+        XCTAssertFalse(policy.allowsDecorativeMotion)
+        XCTAssertFalse(policy.isActive(true))
+        let feel = MolibooMotionFeelPolicy(systemReduceMotion: false,
+                                           extraMotionReduction: false,
+                                           playfulAnimations: true,
+                                           hapticsEnabled: true,
+                                           passengerCalm: true)
+        XCTAssertEqual(feel.motion, .stillReduceMotion)
+        XCTAssertEqual(feel.calmFooter, "Passenger Calm is on, so Moliboos stay calm.")
+    }
+
     func testSettingsCardDropsStrayDividersOnly() {
         XCTAssertEqual(SettingsCardComposition.keptIndices(isDivider: []), [])
         XCTAssertEqual(SettingsCardComposition.keptIndices(isDivider: [true, true]), [])
