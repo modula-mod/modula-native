@@ -916,7 +916,7 @@ final class CallManager {
             try? await Task.sleep(for: .milliseconds(100))
         }
         guard let repository else {
-            await failCall(callID, message: "Sign in to Modula to answer calls.")
+            await failCall(callID, message: "Sign in to modula to answer calls.")
             return
         }
         do {
@@ -925,7 +925,7 @@ final class CallManager {
         } catch APIError.rejected(404, _) {
             await failCall(callID, message: "This call is no longer available.")
         } catch APIError.unauthenticated {
-            await failCall(callID, message: "Sign in to Modula to answer calls.")
+            await failCall(callID, message: "Sign in to modula to answer calls.")
         } catch {
             // Network blip: the watchdog tries again.
         }
