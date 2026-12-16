@@ -305,12 +305,22 @@ struct HomeView: View {
                     homeTabsAway = away
                 }
             }
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                // Quantised to 4 pt; the store publishes only when the
-                // bar actually flips, so this costs the scroll nothing.
-                ((geometry.contentOffset.y + geometry.contentInsets.top) / 4).rounded() * 4
-            } action: { _, offset in
-                FeedChromeScrollState.shared.update(offset: offset)
+            .onScrollGeometryChange(for: FeedChromeScrollSample.self) { geometry in
+                // Offset and its scrollable maximum together, quantised
+                // to 4 pt; the store publishes only when the bar actually
+                // flips, so this costs the scroll nothing. The maximum
+                // is what keeps rubber-band bounce at the feed end from
+                // reading as travel (2026-12-16 tab-bar QA).
+                func quantised(_ value: CGFloat) -> CGFloat { (value / 4).rounded() * 4 }
+                return FeedChromeScrollSample(
+                    offset: quantised(geometry.contentOffset.y + geometry.contentInsets.top),
+                    maximumOffset: quantised(FeedChromeHidePolicy.maximumOffset(
+                        contentHeight: geometry.contentSize.height,
+                        containerHeight: geometry.containerSize.height,
+                        topInset: geometry.contentInsets.top,
+                        bottomInset: geometry.contentInsets.bottom)))
+            } action: { _, sample in
+                FeedChromeScrollState.shared.update(sample)
             }
             .onScrollPhaseChange { _, phase in
                 if phase == .interacting { HomeMascotCompanion.noteActivity() }

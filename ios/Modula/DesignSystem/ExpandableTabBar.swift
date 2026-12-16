@@ -22,6 +22,12 @@ import SwiftUI
 /// navigation or a policy change; Suppressed restores Resting only.
 enum ExpandableBarState: Equatable, Sendable {
     case resting
+    /// The compact accessory tray, summoned on demand from the handle
+    /// above the capsule (2026-12-16). Temporary like every other
+    /// expansion: navigation, the keyboard, a spatial surface or the
+    /// action it was summoned for all put it away, and it reserves no
+    /// scroll height while it stands.
+    case tray
     /// The accessory bar grown into its blurred region, rising from
     /// where the bar was. Never open at the same time as
     /// the identity panel: one state means the expansions exclude each
@@ -43,7 +49,7 @@ enum ExpandableBarState: Equatable, Sendable {
     /// or tab changes hands. Accessories open already replaces the
     /// capsule with its blurred region, as before.
     var showsAccessoryCapsule: Bool {
-        self != .accessories && self != .spaces
+        self != .accessories && self != .spaces && self != .tray
     }
 }
 
@@ -79,47 +85,23 @@ enum SpacesPanelLayout {
     }
 }
 
-/// Find 411: the floating bar shrinks on scroll and never hides, and a
-/// long-press-drag scrubs the tabs under the finger. Pure rules, so the
-/// floors and the gesture arbitration are tested without a phone.
-///
-/// Honest scope of the shrink: the app has exactly one page-level scroll
-/// signal today, ModulaScrollActivity, and only Home's feed feeds it.
-/// So the bar shrinks while that feed scrolls and nowhere else -- no
-/// per-screen guessing, and a signal left raised by a tab switch can
-/// never shrink another tab's chrome (the bar also lowers it on every
-/// route change). RootView reserves the RESTING height as scroll
-/// content margin whatever this does, so shrinking the floating glass
-/// moves no content and jumps no scroll position; it only gives the
-/// feed eight points of air back, labels and badges still on.
-/// Reduce Transparency needs no branch here: the capsule, the identity
-/// circle and the scrub name bubble all draw through modulaGlass, whose
-/// opaque answer already covers it at identical geometry.
-enum TabBarShrinkScrub {
-    /// Eight points: plainly smaller, nowhere near a different bar.
-    static let shrinkAmount: CGFloat = 8
+/// Find 411's long-press-drag scrub, and only the scrub. The other
+/// half of that find -- the floating bar shrinking eight points while
+/// the Home feed scrolled -- is gone (Andrei, 2026-12-16: "the tab bar
+/// keeps shrinking and expanding slightly, and it's not nice"). It
+/// compounded with the shell's 0.96 hide-on-scroll scale and an
+/// unbounded bounce in the hide policy, so the whole bottom stack
+/// breathed at every scroll start, stop and rubber-band. Chrome
+/// geometry is now fixed whatever the feed does: hide-on-scroll is
+/// translation and opacity in RootView, bounded in
+/// `FeedChromeHidePolicy`, and nothing in this bar reads a scroll
+/// signal at all. The scrub stays because it is deliberate -- a
+/// long-press under the finger, never something scrolling does to
+/// the bar -- and its floors and arbitration are pure, tested rules.
+enum TabBarScrub {
     /// Shorter than Home's learned 0.45 s tools door, which is also why
     /// a scrub may not START on Home while that door exists (below).
     static let longPressDuration: Double = 0.35
-
-    /// Shrinks only at rest, only over the scrolling Home feed, and
-    /// never under Reduce Motion, VoiceOver or accessibility text
-    /// sizes -- chrome that moves under a person reading it, or text
-    /// that asked to be large, is not calm, it is hostile. A scrub in
-    /// progress (the feed can still be decelerating) restores full
-    /// height under the finger.
-    static func isShrunk(isScrolling: Bool, isHome: Bool, state: ExpandableBarState,
-                         reduceMotion: Bool, voiceOver: Bool,
-                         accessibilitySize: Bool, scrubbing: Bool) -> Bool {
-        isScrolling && isHome && state == .resting && !reduceMotion
-            && !voiceOver && !accessibilitySize && !scrubbing
-    }
-
-    /// The floor is a full touch target plus air: 52 pt at default
-    /// text, never hidden, never below 44 pt whatever the metrics do.
-    static func shrunkHeight(resting: CGFloat) -> CGFloat {
-        max(ModulaLayout.minimumTouch + 8, resting - shrinkAmount)
-    }
 
     /// Gesture arbitration, decided once at touch-down. A scrub starts
     /// only at rest (an open panel keeps plain taps), and never on Home
@@ -220,10 +202,29 @@ final class ExpandableTabBarStore {
 
     func toggleAccessories() {
         switch state {
-        case .resting: state = .accessories
+        case .resting, .tray: state = .accessories
         case .accessories: state = .resting
         case .panel, .menu, .spaces, .suppressed: break
         }
+    }
+
+    /// The handle and Home's long-press in On demand: the tray opens
+    /// only from rest and closes only itself, so it can never stand
+    /// under a panel, Spaces or the blurred region.
+    func toggleTray() {
+        switch state {
+        case .resting: state = .tray
+        case .tray: state = .resting
+        case .accessories, .panel, .menu, .spaces, .suppressed: break
+        }
+    }
+
+    func openTray() {
+        if state == .resting { state = .tray }
+    }
+
+    func closeTray() {
+        if state == .tray { state = .resting }
     }
 
     /// The accessory bar stays visible and interactive under the identity
@@ -238,7 +239,7 @@ final class ExpandableTabBarStore {
         // Accessories yields to the panel: the identity circle stays
         // visible and interactive under it, so its long-press, swipe-up and
         // VoiceOver action must work. One state still means never both.
-        guard state == .resting || state == .accessories || state == .spaces else { return }
+        guard state == .resting || state == .tray || state == .accessories || state == .spaces else { return }
         state = .panel
     }
 
@@ -261,7 +262,7 @@ final class ExpandableTabBarStore {
         switch state {
         case .spaces: state = .resting
         case .suppressed: break
-        case .resting, .accessories, .panel, .menu: state = .spaces
+        case .resting, .tray, .accessories, .panel, .menu: state = .spaces
         }
     }
 
@@ -280,7 +281,7 @@ final class ExpandableTabBarStore {
     func dismiss() {
         switch state {
         case .menu: state = .panel
-        case .panel, .accessories, .spaces: state = .resting
+        case .panel, .tray, .accessories, .spaces: state = .resting
         case .resting, .suppressed: break
         }
     }
@@ -319,14 +320,18 @@ private struct ExpandableBarMorphID: ViewModifier {
     }
 }
 
-/// Home's long-press, kept as an accelerator in v2 — no longer a door
-/// anyone needs, because the accessory bar is visible and its chevron
-/// expands it, but the gesture people learned still lands in the same
-/// place. Only while the accessory bar itself is showing: a bar the user
-/// turned off does not keep a hidden panel behind a long-press.
+/// Home's long-press, kept as an accelerator — never a door anyone
+/// needs, because Always show has the bar and its chevron and On
+/// demand has the handle, but the gesture people learned still lands
+/// in the same place: the blurred region in Always show, the tray in
+/// On demand. Only while the accessory layer itself exists: a layer
+/// the user turned off does not keep a hidden panel behind a
+/// long-press.
 private struct HomeAccessoriesDoor: ViewModifier {
     let enabled: Bool
     let isOpen: Bool
+    /// On demand names the tray; Always show keeps the learned words.
+    var isTray = false
     let longPress: () -> Void
     let toggle: () -> Void
 
@@ -337,8 +342,11 @@ private struct HomeAccessoriesDoor: ViewModifier {
                     LongPressGesture(minimumDuration: 0.45)
                         .onEnded { _ in longPress() }
                 )
-                .accessibilityAction(named: Text(isOpen ? "Hide tools" : "Show all tools")) { toggle() }
-                .accessibilityHint(isOpen ? "" : "Long-press for all tools")
+                .accessibilityAction(named: Text(
+                    isTray ? (isOpen ? "Hide accessory tray" : "Show accessory tray")
+                           : (isOpen ? "Hide tools" : "Show all tools"))) { toggle() }
+                .accessibilityHint(isOpen ? ""
+                    : isTray ? "Long-press for the accessory tray" : "Long-press for all tools")
         } else {
             content
         }
@@ -1030,7 +1038,6 @@ struct ExpandableTabBar: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.legibilityWeight) private var legibilityWeight
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.layoutDirection) private var layoutDirection
     /// The existing management surface, reached from the Spaces panel's
     /// footer — create, rename, export and the rest stay there, once.
@@ -1078,21 +1085,11 @@ struct ExpandableTabBar: View {
     private var effectiveFocus: ModulaFocusKind {
         ModulaFocus.dotKind(reachability: reachability, quietActive: quietActive)
     }
-    private var restingBarHeight: CGFloat { ShellTabBarMetrics.barHeight(for: dynamicTypeSize) }
-    /// Find 411: smaller while the Home feed scrolls, never gone
-    /// (TabBarShrinkScrub). Reading the shared observable here is what
-    /// re-renders the bar -- and only the bar -- as the feed starts
-    /// and stops.
-    private var chromeShrunk: Bool {
-        TabBarShrinkScrub.isShrunk(
-            isScrolling: ModulaScrollActivity.shared.isScrolling,
-            isHome: isHome, state: store.state, reduceMotion: reduceMotion,
-            voiceOver: voiceOver, accessibilitySize: dynamicTypeSize.isAccessibilitySize,
-            scrubbing: scrubbedTab != nil)
-    }
-    private var barHeight: CGFloat {
-        chromeShrunk ? TabBarShrinkScrub.shrunkHeight(resting: restingBarHeight) : restingBarHeight
-    }
+    /// Fixed at every moment (2026-12-16): Dynamic Type chooses it,
+    /// scrolling never does. The identity circle and the accessory
+    /// chrome read the same metrics, so the stack can only ever slide
+    /// as one object, never resize.
+    private var barHeight: CGFloat { ShellTabBarMetrics.barHeight(for: dynamicTypeSize) }
     /// The spaces glyph exists only when it can actually switch. A
     /// single-space account used to carry a disabled, inert grid in the
     /// scarcest row in the app; the space itself still lives in the
@@ -1191,31 +1188,8 @@ struct ExpandableTabBar: View {
                         .padding(.bottom, ShellTabBarMetrics.expansionGap)
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
                 }
-                if showsAccessory, store.state.showsAccessoryCapsule, let current = currentAccessoryContext {
-                    // The accessory layer, visible at rest (v2): a slim
-                    // capsule above the tab capsule. Open, it is not here
-                    // at all: the blurred region is hosted by the shell
-                    // (AccessoriesBlurLayer), because its frost bleeds to
-                    // the screen edges and behind this capsule, and the
-                    // chrome's margins would have cut it into a card.
-                    // The capsule below stays present in front of the
-                    // blur either way.
-                    AccessoryBarView(
-                        route: route, contexts: accessoryContexts, current: current,
-                        onSelect: { context in
-                            store.accessoryContext = context
-                            barHaptic(.selection)
-                        },
-                        onExpand: {
-                            store.openAccessories()
-                            barHaptic(.lightImpact)
-                        }
-                    )
-                    .modifier(ExpandableBarMorphID(id: "tab-bar-accessory",
-                                                   active: !reduceMotion, namespace: glassMorph))
-                    .frame(maxWidth: .infinity)
-                    .padding(.bottom, ShellTabBarMetrics.accessoryGap)
-                    .transition(.opacity)
+                if showsAccessory, let current = currentAccessoryContext {
+                    accessoryLayer(current)
                 }
                 bottomRow
             }
@@ -1227,8 +1201,6 @@ struct ExpandableTabBar: View {
                    value: store.state)
         .animation(ModulaMotion.animation(.selection, personality: app.appearance.motion, reduceMotion: reduceMotion),
                    value: navigation.selectedTab)
-        .animation(ModulaMotion.animation(.morph, personality: app.appearance.motion, reduceMotion: reduceMotion),
-                   value: chromeShrunk)
         .animation(ModulaMotion.animation(.selection, personality: app.appearance.motion, reduceMotion: reduceMotion),
                    value: scrubbedTab)
         .onChange(of: navigation.spatial.isDockOpen) { _, isOpen in
@@ -1242,18 +1214,22 @@ struct ExpandableTabBar: View {
         .onChange(of: route) { _, _ in
             // Order is the default: a new route rests on its first context.
             store.accessoryContext = nil
-            // A scroll signal raised on the old tab must not shrink
-            // this one, and no scrub survives navigation (find 411).
+            // A scroll signal raised on the old tab must not still
+            // be lowering frame rates here, and no scrub survives
+            // navigation (find 411).
             ModulaScrollActivity.shared.set(false)
             scrubbedTab = nil
         }
         .onChange(of: app.appearance.accessoryBar) { _, _ in
             store.accessoryContext = nil
+            // A standing changed in Settings: no tray summoned under
+            // the old one stays up under the new one.
+            store.closeTray()
         }
         .onChange(of: showsAccessory) { _, shows in
             // The bar the user just turned off (or policy just hid) does
             // not leave its panel standing.
-            if !shows, store.state == .accessories { store.collapse() }
+            if !shows, store.state == .accessories || store.state == .tray { store.collapse() }
         }
         .onChange(of: showsSpacesGlyph) { _, switchable in
             // A panel whose glyph just left (the second space was deleted
@@ -1350,6 +1326,105 @@ struct ExpandableTabBar: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Global navigation")
+    }
+
+    // MARK: Accessory layer -- bar, handle or tray
+
+    /// One bar by default (Andrei, 2026-12-16). Always show keeps the
+    /// permanent slim capsule whole; On demand stands only the small
+    /// handle at rest and melts the compact tray out of the bar when
+    /// it is summoned; Off draws nothing (and `showsAccessory` is
+    /// already false). The blurred region is never here: it is hosted
+    /// by the shell (AccessoriesBlurLayer), because its frost bleeds
+    /// to the screen edges and behind this capsule, and the chrome's
+    /// margins would have cut it into a card. No catcher and no scrim
+    /// in any standing -- the tray takes only its own capsule's
+    /// touches, the feed scrolls around it, and a tab tap, a panel, a
+    /// spatial surface, the keyboard or a navigation puts it away
+    /// through the state machine's own rules.
+    @ViewBuilder
+    private func accessoryLayer(_ current: AccessoryBarContext) -> some View {
+        switch app.appearance.accessoryBar.presentation {
+        case .off:
+            EmptyView()
+        case .always:
+            if store.state.showsAccessoryCapsule {
+                AccessoryBarView(
+                    route: route, contexts: accessoryContexts, current: current,
+                    onSelect: { context in
+                        store.accessoryContext = context
+                        barHaptic(.selection)
+                    },
+                    onExpand: {
+                        store.openAccessories()
+                        barHaptic(.lightImpact)
+                    }
+                )
+                .modifier(ExpandableBarMorphID(id: "tab-bar-accessory",
+                                               active: !reduceMotion, namespace: glassMorph))
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, ShellTabBarMetrics.accessoryGap)
+                .transition(.opacity)
+            }
+        case .onDemand:
+            if store.state == .tray {
+                VStack(spacing: 0) {
+                    trayHandle(isOpen: true)
+                    AccessoryBarView(
+                        route: route, contexts: accessoryContexts, current: current,
+                        onSelect: { context in
+                            store.accessoryContext = context
+                            barHaptic(.selection)
+                        },
+                        onExpand: {
+                            store.openAccessories()
+                            barHaptic(.lightImpact)
+                        },
+                        isTray: true,
+                        onDismiss: {
+                            store.closeTray()
+                            barHaptic(.lightImpact)
+                        },
+                        onAction: { store.closeTray() }
+                    )
+                    .modifier(ExpandableBarMorphID(id: "tab-bar-accessory",
+                                                   active: !reduceMotion, namespace: glassMorph))
+                    .padding(.horizontal, ShellTabBarMetrics.accessoryTrayInset)
+                    .frame(maxWidth: .infinity)
+                }
+                .padding(.bottom, ShellTabBarMetrics.accessoryGap)
+                // Out of the bar, at its final size: a short rise and a
+                // fade, never a scale. Reduce Motion is the fade alone.
+                .transition(reduceMotion ? .opacity
+                            : .opacity.combined(with: .offset(y: 12)))
+                .accessibilityAction(.escape) { store.closeTray() }
+            } else if store.state == .resting {
+                // At rest only: a panel, Spaces or the blurred region
+                // already owns the space above the capsule, and the
+                // handle never piles onto any of them.
+                trayHandle(isOpen: false)
+                    .padding(.bottom, ShellTabBarMetrics.accessoryGap)
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    private func trayHandle(isOpen: Bool) -> some View {
+        AccessoryTrayHandle(
+            isOpen: isOpen, contexts: accessoryContexts,
+            onToggle: {
+                store.toggleTray()
+                barHaptic(.lightImpact)
+            },
+            onOpen: {
+                store.openTray()
+                barHaptic(.lightImpact)
+            },
+            onClose: {
+                store.closeTray()
+                barHaptic(.lightImpact)
+            })
+        .frame(maxWidth: .infinity)
     }
 
     // MARK: Resting row — tab capsule + identity circle
@@ -1621,8 +1696,8 @@ struct ExpandableTabBar: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
                 .modulaGlass(in: Capsule(), interactive: false, neverClear: true)
-                .offset(x: TabBarShrinkScrub.bubbleOffsetX(
-                            visualIndex: TabBarShrinkScrub.visualIndex(
+                .offset(x: TabBarScrub.bubbleOffsetX(
+                            visualIndex: TabBarScrub.visualIndex(
                                 logical: logical, count: navigation.visibleTabs.count,
                                 rightToLeft: layoutDirection == .rightToLeft),
                             cellWidth: cellWidth, count: navigation.visibleTabs.count),
@@ -1637,11 +1712,11 @@ struct ExpandableTabBar: View {
     /// every tab exactly as before, and a quick touch never meets this
     /// gesture at all because the long-press has not recognised.
     /// Simultaneous, so the buttons and the capsule's Modules lift
-    /// keep their own arbitration; TabBarShrinkScrub decides once, at
+    /// keep their own arbitration; TabBarScrub decides once, at
     /// recognition, whether this touch is a scrub at all, and a clear
     /// upward drag hands the touch to the lift whole.
     private func tabScrubGesture(cellWidth: CGFloat) -> some Gesture {
-        LongPressGesture(minimumDuration: TabBarShrinkScrub.longPressDuration,
+        LongPressGesture(minimumDuration: TabBarScrub.longPressDuration,
                          maximumDistance: 10)
             .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
             .onChanged { value in
@@ -1649,11 +1724,11 @@ struct ExpandableTabBar: View {
                 let tabs = navigation.visibleTabs
                 if !scrubTouchDecided {
                     scrubTouchDecided = true
-                    guard let start = TabBarShrinkScrub.index(
+                    guard let start = TabBarScrub.index(
                               atX: drag.startLocation.x, cellWidth: cellWidth,
                               count: tabs.count,
                               rightToLeft: layoutDirection == .rightToLeft),
-                          TabBarShrinkScrub.canBeginScrub(start: tabs[start],
+                          TabBarScrub.canBeginScrub(start: tabs[start],
                                                           showsAccessory: showsAccessory,
                                                           state: store.state)
                     else {
@@ -1664,13 +1739,13 @@ struct ExpandableTabBar: View {
                     scrubSuppressionGeneration += 1
                 }
                 guard !scrubTouchCancelled else { return }
-                if TabBarShrinkScrub.yieldsToModulesLift(translation: drag.translation) {
+                if TabBarScrub.yieldsToModulesLift(translation: drag.translation) {
                     scrubTouchCancelled = true
                     scrubbedTab = nil
                     return
                 }
-                guard TabBarShrinkScrub.isInScrubBand(y: drag.location.y, height: barHeight),
-                      let index = TabBarShrinkScrub.index(
+                guard TabBarScrub.isInScrubBand(y: drag.location.y, height: barHeight),
+                      let index = TabBarScrub.index(
                           atX: drag.location.x, cellWidth: cellWidth, count: tabs.count,
                           rightToLeft: layoutDirection == .rightToLeft)
                 else {
@@ -1688,7 +1763,7 @@ struct ExpandableTabBar: View {
                 // the release translation by the same lift rule.
                 var cancelled = scrubTouchCancelled
                 if case .second(true, let drag?) = value,
-                   TabBarShrinkScrub.yieldsToModulesLift(translation: drag.translation) {
+                   TabBarScrub.yieldsToModulesLift(translation: drag.translation) {
                     cancelled = true
                 }
                 let target = cancelled ? nil : scrubbedTab
@@ -1696,7 +1771,7 @@ struct ExpandableTabBar: View {
                 scrubTouchDecided = false
                 scrubTouchCancelled = false
                 if let target,
-                   TabBarShrinkScrub.activates(scrubbed: target,
+                   TabBarScrub.activates(scrubbed: target,
                                                selected: navigation.selectedTab) {
                     if target == .accessories {
                         store.collapse()
@@ -1758,7 +1833,9 @@ struct ExpandableTabBar: View {
             .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
             .modifier(HomeAccessoriesDoor(
                 enabled: tab == .home && showsAccessory,
-                isOpen: store.state == .accessories,
+                isOpen: app.appearance.accessoryBar.presentation == .onDemand
+                    ? store.state == .tray : store.state == .accessories,
+                isTray: app.appearance.accessoryBar.presentation == .onDemand,
                 longPress: {
                     homeReleaseSuppressed = true
                     toggleAccessories()
@@ -1773,7 +1850,13 @@ struct ExpandableTabBar: View {
     }
 
     private func toggleAccessories() {
-        store.toggleAccessories()
+        // The learned Home long-press, landing in the standing the
+        // user chose: the tray on demand, the region in Always show.
+        if app.appearance.accessoryBar.presentation == .onDemand {
+            store.toggleTray()
+        } else {
+            store.toggleAccessories()
+        }
         barHaptic(.selection)
     }
 
@@ -1852,7 +1935,7 @@ struct ExpandableTabBar: View {
         .offset(y: -1)
         // Magnification is drawn, never laid out: the cell, its target
         // and its neighbours keep their exact frames (find 411).
-        .scaleEffect(TabBarShrinkScrub.magnification(distance: scrubDistance,
+        .scaleEffect(TabBarScrub.magnification(distance: scrubDistance,
                                                      reduceMotion: reduceMotion))
         .frame(width: cellWidth, height: barHeight)
         .background {
