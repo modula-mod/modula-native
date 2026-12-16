@@ -36,9 +36,17 @@ struct RootView: View {
         // One metrics value for the tab reservation and for every surface
         // that has to clear the resting chrome -- see where it is injected
         // below. The acting-as pill is in it, not added on by one caller.
+        let accessoryExists = accessoryVisible(policy: policy)
         let chromeMetrics = ShellChromeMetrics.resolve(
             policy: policy, dynamicTypeSize: dynamicTypeSize,
-            accessoryVisible: accessoryVisible(policy: policy),
+            // Only what stands at rest is reserved: the permanent bar
+            // in Always show, the small handle in On demand. The tray
+            // is temporary and reserves nothing, so summoning it can
+            // never move the scroll or its end.
+            accessoryVisible: accessoryExists
+                && app.appearance.accessoryBar.presentation == .always,
+            accessoryHandleVisible: accessoryExists
+                && app.appearance.accessoryBar.presentation == .onDemand,
             actingAsPillVisible: app.actingActor.actingIdentityName != nil)
         shell(navigation: navigation, policy: policy, chromeMetrics: chromeMetrics)
         .engagementPauseAlert()
@@ -268,7 +276,7 @@ struct RootView: View {
         // height and no empty scroll space.
         let chromeClearance = chromeMetrics.scrollBottomContentMargin(chromeVisible: chromeVisible)
         // Hide-on-scroll, Home feed only (Andrei, 2026-12-15): the tab
-        // capsule and the accessory strip above it melt away together
+        // capsule and the accessory chrome above it melt away together
         // while the feed scrolls down and return on scroll up or at
         // the top (`FeedChromeHidePolicy` holds the hysteresis). It
         // is a visual slide over a full-height scroll view, and the
@@ -335,9 +343,16 @@ struct RootView: View {
                                      showsAccessory: accessoryVisible(policy: policy),
                                      store: expandableBar)
                 ExpandableBottomChrome(route: navigation.currentRoute, showsAccessory: accessoryVisible(policy: policy), store: expandableBar)
-                    // Slide, a slight settle and a fade; Reduce Motion
-                    // keeps the fade alone, in place.
-                    .scaleEffect(feedChromeHidden && !reduceMotion ? 0.96 : 1, anchor: .bottom)
+                    // Translation and opacity only (Andrei, 2026-12-16:
+                    // "the tab bar keeps shrinking and expanding
+                    // slightly, and it's not nice"). This used to scale
+                    // the whole stack to 0.96 on top of the bar's own
+                    // scroll shrink, so every hide, return and bounce
+                    // breathed. The geometry is now fixed whatever the
+                    // feed does: the capsule, the accessory chrome and
+                    // the identity circle slide away together, at the
+                    // size they always are, or they are simply there.
+                    // Reduce Motion keeps the fade alone, in place.
                     .offset(y: feedChromeHidden && !reduceMotion ? chromeMetrics.reservedBottomHeight + 48 : 0)
                     .opacity(feedChromeHidden ? 0 : 1)
                     .allowsHitTesting(!feedChromeHidden)
