@@ -420,7 +420,7 @@ private struct ThoughtDetailView: View {
                     Text("Send reply").font(.subheadline.weight(.semibold))
                 }
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.modulaPrimary)
             .disabled(busy || replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             .accessibilityIdentifier("thought.reply.send")
         }
@@ -433,7 +433,7 @@ private struct ThoughtDetailView: View {
             } label: {
                 Label("Edit", systemImage: "pencil")
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.modulaPrimary)
             .disabled(busy)
             .accessibilityIdentifier("thought.edit")
 
