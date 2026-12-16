@@ -101,6 +101,12 @@ struct CreatorInsightsView: View {
         }
         .navigationTitle("Insights")
         .navigationBarTitleDisplayMode(.inline)
+        // A selection from another metric or period must not snap
+        // silently onto this one. These live at the root, not inside
+        // chart(): changing the period removes the chart subtree in
+        // the same update, so a handler in there may never fire.
+        .onChange(of: metric) { _, _ in selectedRawDay = nil }
+        .onChange(of: window) { _, _ in selectedRawDay = nil }
         .task(id: window) { await load() }
         .refreshable { await load() }
     }
@@ -225,8 +231,8 @@ struct CreatorInsightsView: View {
                 // CreatorInsightsResponse.Point); the rest are named
                 // server counts, so no definition is invented for them.
                 Text(shown == .engagement
-                     ? "Engagement counts likes, reactions, comments, shares and saves, by day. A day Modula did not send is absent, not zero."
-                     : "Daily \(shown.rawValue.lowercased()) as counted by Modula. A day Modula did not send is absent, not zero.")
+                     ? "Engagement counts likes, reactions, comments, shares and saves, by day. A day modula did not send is absent, not zero."
+                     : "Daily \(shown.rawValue.lowercased()) as counted by modula. A day modula did not send is absent, not zero.")
                     .font(.caption)
                     .foregroundStyle(palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -296,10 +302,6 @@ struct CreatorInsightsView: View {
                     dayInspector(realDays: realDays, selectedIndex: selectedIndex, shown: shown)
                 }
             }
-            // A selection from another metric or period must not snap
-            // silently onto this one.
-            .onChange(of: metric) { _, _ in selectedRawDay = nil }
-            .onChange(of: window) { _, _ in selectedRawDay = nil }
             .padding(.bottom, 8)
             // Metric and period changes settle, they do not replay a
             // grow-from-zero reveal over numbers already read.
@@ -347,7 +349,7 @@ struct CreatorInsightsView: View {
             Button("Inspect a day") { selectedRawDay = last.day }
                 .font(.subheadline.weight(.semibold))
                 .frame(minHeight: 44)
-                .accessibilityHint("Shows one day at a time, starting with the most recent day Modula sent. You can also scrub the chart.")
+                .accessibilityHint("Shows one day at a time, starting with the most recent day modula sent. You can also scrub the chart.")
                 .accessibilityInputLabels(["Inspect a day", "Inspect days"])
                 .accessibilityIdentifier("settings.insights.inspect")
         }
@@ -436,6 +438,10 @@ struct CreatorInsightsView: View {
             // A slower earlier period must never land over the chosen one.
             guard requested == window else { return }
             let decoded = try GreenfieldValueDecoder.decode(CreatorInsightsResponse.self, from: value)
+            // Accepted data replaces the records a selection pointed
+            // into, so clear it here too -- a new period or a refresh
+            // must never reopen the inspector on a day never picked.
+            selectedRawDay = nil
             insights = decoded
             if !availableMetrics(decoded).contains(metric) { metric = .engagement }
             loadedWindow = requested
