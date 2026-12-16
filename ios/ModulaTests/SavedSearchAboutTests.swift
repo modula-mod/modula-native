@@ -250,6 +250,9 @@ final class FindsBListToolsTests: XCTestCase {
 /// exact answers the per-call formatters gave. Written, not run in
 /// this batch (no Mac compile).
 final class BatchPFixedFormatterTests: XCTestCase {
+    // IdentitiesView is main-actor isolated; the fixed-formatter
+    // test below stays nonisolated on purpose.
+    @MainActor
     func testTransferDayLabelReadsBothISOSShapes() {
         // Midday UTC is the same local day for the plain and the
         // fractional spelling in every time zone.
