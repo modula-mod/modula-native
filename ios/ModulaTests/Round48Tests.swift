@@ -66,7 +66,7 @@ final class Round48Tests: XCTestCase {
         XCTAssertEqual(Set(SettingsChangedDefaults.changed(in: d).map(\.key)),
                        ["settings.gestures.pullToSearch", "messages.swipe.leading",
                         "settings.downloads.allowCellular"])
-        XCTAssertEqual(SettingsChangedDefaults.entries.count, 70)
+        XCTAssertEqual(SettingsChangedDefaults.entries.count, 72)
         XCTAssertTrue(SettingsChangedDefaults.resetAll(in: d).isEmpty)
         XCTAssertTrue(SettingsChangedDefaults.changed(in: d).isEmpty)
     }
