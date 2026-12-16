@@ -258,6 +258,7 @@ actor NodusConversationStore {
         let cleanTitle = normalized(title, fallback: "Prompt")
         let cleanBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanBody.isEmpty else { return library }
+        let previous = library
         if let id, let index = library.prompts.firstIndex(where: { $0.id == id }) {
             library.prompts[index].title = cleanTitle
             library.prompts[index].body = String(cleanBody.prefix(2_000))
@@ -265,14 +266,15 @@ actor NodusConversationStore {
         } else {
             library.prompts.append(NodusPrompt(title: cleanTitle, body: String(cleanBody.prefix(2_000)), projectID: projectID, createdAt: now))
         }
-        try persistLibrary()
+        do { try persistLibrary() } catch { library = previous; throw error }
         return library
     }
 
     @discardableResult
     func deletePrompt(id: UUID) throws -> NodusLibrarySnapshot {
+        let previous = library
         library.prompts.removeAll { $0.id == id }
-        try persistLibrary()
+        do { try persistLibrary() } catch { library = previous; throw error }
         return library
     }
 

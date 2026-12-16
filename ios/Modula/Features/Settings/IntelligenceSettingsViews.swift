@@ -30,6 +30,7 @@ struct IntelligenceSettingsRootView: View {
     @State private var providerLine = "Checking on-device providers"
     @State private var promptTitle = ""
     @State private var promptBody = ""
+    @State private var promptError: String?
 
     var body: some View {
         SettingsScrollCanvas {
@@ -67,17 +68,35 @@ struct IntelligenceSettingsRootView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contextMenu {
                             Button("Delete", role: .destructive) {
-                                Task { library = (try? await app.nodusConversationStore.deletePrompt(id: prompt.id)) ?? library }
+                                Task {
+                                    do {
+                                        library = try await app.nodusConversationStore.deletePrompt(id: prompt.id)
+                                        promptError = nil
+                                    } catch {
+                                        promptError = "That prompt could not be deleted, so it is still saved."
+                                    }
+                                }
                             }
                         }
+                    }
+                    if let promptError {
+                        Text(promptError).font(.footnote).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("settings.intelligence.prompt-error")
                     }
                     TextField("Title", text: $promptTitle).frame(minHeight: 44)
                     TextField("Prompt", text: $promptBody, axis: .vertical).lineLimit(2 ... 5)
                     Button("Save prompt") {
                         Task {
-                            library = (try? await app.nodusConversationStore.savePrompt(title: promptTitle, body: promptBody, projectID: nil)) ?? library
-                            promptTitle = ""
-                            promptBody = ""
+                            do {
+                                library = try await app.nodusConversationStore.savePrompt(title: promptTitle, body: promptBody, projectID: nil)
+                                // Cleared only once the prompt is actually
+                                // stored; a refused write keeps the typing.
+                                promptTitle = ""
+                                promptBody = ""
+                                promptError = nil
+                            } catch {
+                                promptError = "That prompt could not be saved on this iPhone. Your typing is still here."
+                            }
                         }
                     }
                     .disabled(promptBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
