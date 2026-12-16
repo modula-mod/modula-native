@@ -414,6 +414,9 @@ struct ModulaComposer: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(AppEnvironment.self) private var app
     @ModulaLivePalette private var palette
+    /// Set by a chat with a theme; nil everywhere else. Only the modula
+    /// keyboard's material reads it here, a few percent at a time.
+    @Environment(\.chatThemeAccent) private var chatThemeAccent
 
     private var state: ModulaComposerState {
         ModulaComposerState(text: text, isEnabled: enabled, isSending: sending, attachments: attachments, characterLimit: characterLimit, hasSendableStagedContent: hasSendableStagedContent)
@@ -855,6 +858,7 @@ struct ModulaComposer: View {
                     onSelectionChange: { scheduleQueries(text) },
                     keyboardIdentity: keyboardLearns ? ModulaRecordingIdentity.key(accountId: app.auth.account?.accountId, actingActorId: app.actingActor.actingActorId) : nil,
                     keyboardEligible: modulaKeyboardSurface,
+                    keyboardTint: chatThemeAccent,
                     writingTools: writingTools
                 )
                 .overlay(alignment: .topLeading) {
