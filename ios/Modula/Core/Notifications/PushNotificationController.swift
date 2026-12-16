@@ -598,7 +598,9 @@ final class PushNotificationController {
         ModulaToastCenter.shared.notify(
             title: note.title, body: note.body, symbol: note.symbol,
             dedupeKey: note.dedupeKey, eventID: note.eventID,
-            onTap: route.map { destination in { [weak environment] in environment?.openRouted(destination) } })
+            onTap: route.map { destination -> @MainActor () -> Void in
+                { [weak environment] in environment?.openRouted(destination) }
+            })
         return true
     }
 
