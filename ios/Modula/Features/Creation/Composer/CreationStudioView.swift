@@ -1130,10 +1130,10 @@ struct CreationStudioView: View {
         }
     }
 
-    /// The writing studio card: who this will be posted as, then the
-    /// words, on one Liquid Glass surface over the theme canvas —
-    /// never bare text floating in a black void (2026-12-14).
-    /// Company Pages §3.2: while acting as a saved identity the card
+    /// The writing area: who this will be posted as, then the words,
+    /// directly on the theme canvas (Andrei, 2026-12-16 phone QA:
+    /// still a border inside the composer -- no card, no background).
+    /// Company Pages §3.2: while acting as a saved identity this
     /// carries THAT identity's image and name, with the persistent
     /// "Acting as ..." label — nothing is ever posted under an identity
     /// the composer isn't showing. Pressing the identity picture (or
@@ -1182,19 +1182,21 @@ struct CreationStudioView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(ModulaSpacing.md)
+        // No card padding either: the scroll's own margin is the
+        // margin, so the identity and the words line up with the rest
+        // of the composer instead of floating a card's inset inside it.
+        .padding(.vertical, ModulaSpacing.xs)
         .frame(maxWidth: .infinity, alignment: .leading)
-        // Borderless (Andrei, 2026-12-15 21:06: "I don't want any
-        // border"): no explicit stroke, no specular rim. Regular
-        // (neverClear) glass carries its own luminosity over the
-        // pure-black OLED canvas; the shared kit still adds a real
-        // border for increased contrast / Show Borders, which is an
-        // accessibility setting doing its job, not a design border.
-        // OLED separation is a phone check, and the lever if it
-        // vanishes is tint in the kit, never a stroke back.
-        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous),
-                     interactive: false, neverClear: true, borderless: true)
-        .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
+        // No glass, fill, background, border, rim or shadow around
+        // the writing area, in any theme. What stood here was the
+        // shared glass kit with borderless set, and borderless only
+        // ever suppressed the edge -- the regular glass fill itself
+        // was the big grey card Andrei photographed on 2026-12-16,
+        // which is why "borderless" never removed it. The audience
+        // and replies pills keep their own surfaces; they are
+        // controls, and he did not object to them. The tap target is
+        // the whole area still, so tapping anywhere in it writes.
+        .contentShape(Rectangle())
         .onTapGesture { editorFocused = true }
         .confirmationDialog(
             "Post this draft as a different identity?",

@@ -132,12 +132,13 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
 
     /// Plain text tabs instead of a segmented capsule (Andrei,
     /// 2026-12-15, Home's feeds: "I don't want them to be segmented
-    /// controls"). No track, no thumb, no icons, no glass and no edge
-    /// fade: the selected title is bold in the palette's primary text
-    /// with a short accent underline travelling under it, the rest are
-    /// muted, and the caller draws the hairline the underline sits on
-    /// (the caller's row may hold buttons beside the tabs, and the line
-    /// belongs under the whole row). Selection is weight plus a shape,
+    /// controls"; 2026-12-16, on the glass capsules that replaced
+    /// them: "They shouldn't be buttons"). No track, no thumb, no
+    /// icons and no glass: the selected title is bold in the palette's
+    /// primary text with a short accent underline travelling under it,
+    /// the rest are muted, and a caller may draw a hairline under its
+    /// whole row (Channels does; Home, whose row holds a control beside
+    /// the tabs, deliberately does not). Selection is weight plus a shape,
     /// never colour alone. The row shares the width while every title
     /// fits and scrolls -- clipped to its own frame, so it can never
     /// run under a button beside it -- when one does not, through the
@@ -145,6 +146,17 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
     /// caller keeps the glass capsule.
     var isTextTabs = false
     func textTabs() -> Self { var copy = self; copy.isTextTabs = true; return copy }
+
+    /// A soft edge fade where text tabs are hidden, instead of the
+    /// circled chevrons. Opt-in for a text row sharing its line with a
+    /// control beside it (Home's shared Filters and + capsule,
+    /// 2026-12-16): the titles fade out before the control instead of
+    /// being clipped mid-word against it or covered by a chevron disc.
+    /// Only the side that actually hides tabs fades, through the same
+    /// scroll geometry the chevrons read. Every other caller keeps the
+    /// chevrons.
+    var usesTextEdgeFade = false
+    func textEdgeFade() -> Self { var copy = self; copy.usesTextEdgeFade = true; return copy }
 
     /// Individual Liquid Glass tab buttons (Andrei, 2026-12-15 21:06:
     /// "I want those buttons to be actually Liquid Glass in the home
@@ -262,15 +274,36 @@ struct ModulaSegmentedControl<ID: Hashable>: View {
             } action: { _, value in
                 if value != fade { fade = value }
             }
+            .mask { textScrollingMask }
             // Edge affordance only where tabs are actually hidden, so a
             // selection scrolled off-screen is never a silent mystery.
-            // Not hit-testable: the finger scrolling the tabs wins.
-            .overlay(alignment: .leading) { textTabEdgeChevron("chevron.left", shown: fade.leading && !isGlassTabs) }
-            .overlay(alignment: .trailing) { textTabEdgeChevron("chevron.right", shown: fade.trailing && !isGlassTabs) }
+            // Not hit-testable: the finger scrolling the tabs wins. A
+            // row that asked for the edge fade gets the fade alone.
+            .overlay(alignment: .leading) { textTabEdgeChevron("chevron.left", shown: fade.leading && !isGlassTabs && !usesTextEdgeFade) }
+            .overlay(alignment: .trailing) { textTabEdgeChevron("chevron.right", shown: fade.trailing && !isGlassTabs && !usesTextEdgeFade) }
             .onAppear { proxy.scrollTo(selection, anchor: .center) }
             .onChange(of: selection) { _, value in
                 withAnimation(reduceMotion || !animatesSelection ? nil : .snappy(duration: 0.3)) { proxy.scrollTo(value, anchor: .center) }
             }
+        }
+    }
+
+    /// The text row's mask: the directional fade when the caller asked
+    /// for it, otherwise a mask larger than the row, so glass capsules
+    /// sharing this scrolling row keep their rim and shadow unclipped.
+    @ViewBuilder
+    private var textScrollingMask: some View {
+        if usesTextEdgeFade {
+            HStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: fade.leading ? ModulaRailFade.width : 0)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: fade.trailing ? ModulaRailFade.width : 0)
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: fade)
+        } else {
+            Color.black.padding(-12)
         }
     }
 

@@ -61,7 +61,6 @@ struct HomeView: View {
     @AccessibilityFocusState private var feedPickerFocused: Bool
     @AccessibilityFocusState private var feedPillFocused: Bool
     @ScaledMetric(relativeTo: .body) private var feedPickerRowHeight: CGFloat = 50
-    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     /// Scroll offset, per feed (iOS 18 `ScrollPosition`): switching
     /// back to a feed restores where you left it; a new feed opens at the top.
     @State private var scrollPosition = ScrollPosition()
@@ -765,7 +764,7 @@ struct HomeView: View {
             ToolbarItem(placement: .principal) { homePrincipal }
         }
         // Search + Activity + Messages share one glass capsule (Create moved to the
-        // "What's on your mind?" composer card on the page).
+        // "What's on your mind?" composer row on the page).
         ToolbarItem(placement: .topBarTrailing) {
             ModulaHeaderActionGroup {
                 Button {
@@ -1140,19 +1139,25 @@ struct HomeView: View {
         .accessibilityIdentifier(identifier)
     }
 
-    /// Which feed, under the Home header: individual Liquid Glass
-    /// tab buttons (Andrei, 2026-12-15 21:06 -- actually glass, still
-    /// not segmented controls: no track, no thumb), with
-    /// the feed filter and the Feeds sheet beside them. The binding
-    /// reads the current feed id, so the tabs also follow the
-    /// edge-loop swipe and the Feeds sheet; tapping a tab selects
-    /// that feed in place (`.home(feedID)`), like the Feeds sheet
-    /// does. Tabs come from the pinned feeds, in pin order, never
-    /// hardcoded here, and scroll in their own frame so Filters and
-    /// + stay reachable on a narrow phone and at large text sizes.
+    /// Which feed, under the Home header: plain text tabs (Andrei,
+    /// 2026-12-16, on the glass capsules: "They shouldn't be
+    /// buttons" -- superseding the 2026-12-15 Liquid Glass tab
+    /// buttons). The titles sit directly on the page, X-like: no
+    /// capsules, cards, button backgrounds or borders, the selected
+    /// feed bold in the primary text colour with the shared control's
+    /// slim accent underline travelling under it, the rest muted. The
+    /// top bar's subtle progressive blur stays behind the row. The
+    /// binding reads the current feed id, so the tabs also follow the
+    /// edge-loop swipe and the Feeds sheet; tapping a tab selects that
+    /// feed in place, like the Feeds sheet does. Tabs come from the
+    /// pinned feeds, in pin order, never hardcoded here, and scroll in
+    /// their own frame with an edge fade where titles are hidden, so
+    /// no title is ever clipped mid-word against, or run under, the
+    /// shared controls beside them, and the selection scrolls itself
+    /// into view.
     private var homeFeedSwitcher: some View {
       ScrollViewReader { tabProxy in
-        HStack(alignment: .center, spacing: 6) {
+        HStack(alignment: .center, spacing: 8) {
             ModulaSegmentedControl(
                 "Home tabs",
                 selection: Binding(
@@ -1162,52 +1167,10 @@ struct HomeView: View {
                 options: tabSegments,
                 identifier: { "home.feed.\($0.id)" }
             ) { $0.title }
-            .glassTabs()
+            .textTabs()
+            .textEdgeFade()
             .frame(maxWidth: .infinity, alignment: .leading)
-            // The filter only filters the social timelines (a server
-            // feed's items never passed through it), so its button is
-            // only here where it does something.
-            if showsBoard || isServerFeed {
-                // Customise, up top: Home sections
-                // here, widgets from the Board's own add button and
-                // options in the navigation bar above.
-                Button {
-                    editingHome = true
-                    HapticEngine.shared.play(.selection)
-                } label: {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(palette.primary)
-                        .frame(width: 38, height: 38)
-                        .modulaGlass(in: Circle(), interactive: true, neverClear: true)
-                        .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Customise Home")
-                .accessibilityHint("Choose and order your Home sections")
-                .accessibilityIdentifier("home.board.customise")
-            } else if !isServerFeed {
-                feedFilterMenu
-            }
-            if !showsBoard {
-              Button {
-                PresentationCoordinator.present(.homeFeeds, in: app.navigation)
-                HapticEngine.shared.play(.navigation)
-            } label: {
-                Image(systemName: "plus")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(palette.primary)
-                    .frame(width: 38, height: 38)
-                    .modulaGlass(in: Circle(), interactive: true, neverClear: true)
-                    .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Add or pin feeds")
-            .accessibilityHint("Opens your feeds, where feeds can be pinned to these tabs")
-              .accessibilityIdentifier("home.feed.add")
-            }
+            homeFeedControls
         }
         .padding(.leading, ModulaLayout.contentInset + leadingInteractionInset)
         .padding(.trailing, trailingInteractionInset + 4)
@@ -1228,39 +1191,105 @@ struct HomeView: View {
       }
     }
 
-    /// The feed filter, up top beside the tabs (Andrei, 2026-12-15:
-    /// the lower filter bar lives up here as one button with a
-    /// dropdown). Every case filters the loaded feed by real post
-    /// fields, exactly as the bar did; the state is the same one
-    /// `feedFilter` for Home's social timelines, seeded from the
-    /// same saved default, and the bar's long-press actions (the
-    /// loaded count, make this the default, reset) live in the menu
-    /// so nothing the bar could do is lost. An active filter is
-    /// never hidden: the button names it and carries an accent dot,
-    /// and the collapsed feed pill names it too.
-    /// Filters glass, with the Menu caution: never glassEffect or a
-    /// GlassEffectContainer capture around a UIKit-backed Menu (the
-    /// yellow-placeholder family). On iOS 26, not opaque and not
-    /// Lighter effects, the system glass button style; otherwise the
-    /// shared kit, whose branches there are material/opaque only, at
-    /// the same geometry. The system style on a Menu is a device gate:
-    /// if it is ignored or mis-sized on Andrei's phone, the fallback
-    /// is a plain Button with a custom panel, not an opaque chip.
-    @ViewBuilder
-    private var feedFilterMenu: some View {
-        if #available(iOS 26.0, *),
-           !systemReduceTransparency,
-           app.appearance.contrastTransparency != .reduceTransparency,
-           !ModulaGlassSettings.shared.lighter {
-            feedFilterMenuRaw.buttonStyle(.glass)
-                .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
-        } else {
-            feedFilterMenuRaw.modulaGlass(in: Capsule(), interactive: true, neverClear: true)
-                .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
+    /// Filters (or Customise, where there is no filter to offer) and +
+    /// as ONE shared control (Andrei, 2026-12-16: the filter circle
+    /// and the + "aren't the same size, plus they needed to be shared
+    /// controls / Like top right controls or maybe just one button,
+    /// try something different"). The choice is the shared capsule,
+    /// not one button: choosing which posts a feed shows and adding or
+    /// pinning feeds are different jobs, and folding either into the
+    /// other's menu would hide a real function behind a glyph that
+    /// does not name it. So this is the top-right Search / Activity /
+    /// Messages group again, at its exact measure: the header group's
+    /// own cell size for every action, its spacing and its divider,
+    /// one glass capsule the cell's height, with a full touch target
+    /// above and below the glass. The one honest exception to equal
+    /// cells is an active filter, which still names itself in its cell
+    /// rather than shrinking to a dot nobody can read.
+    ///
+    /// The glass is a background shape only, never a glass effect or a
+    /// GlassEffectContainer capture around the actions: Filters is a
+    /// UIKit-backed Menu, and glass around a Menu is the
+    /// yellow-placeholder family. The system glass button style the
+    /// Menu carried before is gone too -- it is what inflated the
+    /// filter circle past the + on Andrei's phone. On the Board there
+    /// is no + (widgets are added from the Board itself), so the
+    /// capsule holds Customise alone, with no stray divider.
+    private var homeFeedControls: some View {
+        HStack(spacing: ModulaHeaderActionGroup.itemSpacing) {
+            // The filter only filters the social timelines (a server
+            // feed's items never passed through it), so Customise
+            // takes its cell where the filter would do nothing.
+            if showsBoard || isServerFeed {
+                customiseHomeButton
+            } else {
+                feedFilterMenu
+            }
+            if !showsBoard {
+                ModulaHeaderActionDivider()
+                addFeedButton
+            }
         }
+        .background {
+            Color.clear
+                .frame(height: ModulaHeaderActionGroup.cell)
+                .modulaGlass(in: Capsule(), interactive: false, neverClear: true)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home.feed.controls")
     }
 
-    private var feedFilterMenuRaw: some View {
+    /// Customise, up top: Home sections here, widgets from the Board's
+    /// own add button and options in the navigation bar above.
+    private var customiseHomeButton: some View {
+        Button {
+            editingHome = true
+            HapticEngine.shared.play(.selection)
+        } label: {
+            Image(systemName: "slider.horizontal.3")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(palette.primary)
+                .frame(width: ModulaHeaderActionGroup.cell, height: ModulaLayout.minimumTouch)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Customise Home")
+        .accessibilityHint("Choose and order your Home sections")
+        .accessibilityIdentifier("home.board.customise")
+    }
+
+    private var addFeedButton: some View {
+        Button {
+            PresentationCoordinator.present(.homeFeeds, in: app.navigation)
+            HapticEngine.shared.play(.navigation)
+        } label: {
+            Image(systemName: "plus")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(palette.primary)
+                .frame(width: ModulaHeaderActionGroup.cell, height: ModulaLayout.minimumTouch)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Add or pin feeds")
+        .accessibilityHint("Opens your feeds, where feeds can be pinned to these tabs")
+        .accessibilityIdentifier("home.feed.add")
+    }
+
+    /// The feed filter, up top beside the tabs (Andrei, 2026-12-15:
+    /// the lower filter bar lives up here as one button with a
+    /// dropdown), now one cell of the shared controls capsule above,
+    /// which draws the glass behind it. Every case filters the loaded
+    /// feed by real post fields, exactly as the bar did; the state is
+    /// the same one feedFilter for Home's social timelines, seeded
+    /// from the same saved default, and the bar's long-press actions
+    /// (the loaded count, make this the default, reset) live in the
+    /// menu so nothing the bar could do is lost. An active filter is
+    /// never hidden: its cell names it and carries an accent dot, and
+    /// the collapsed feed pill names it too. No glass style of its
+    /// own: a Menu under a glass effect is the yellow-placeholder
+    /// family, and the system glass button style inflated this circle
+    /// past the + (2026-12-16 phone QA).
+    private var feedFilterMenu: some View {
         Menu {
             Picker("Feed filter", selection: Binding(get: { feedFilter }, set: { filter in
                 withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) { feedFilter = filter }
@@ -1318,8 +1347,10 @@ struct HomeView: View {
                 }
             }
             .foregroundStyle(feedFilter == .all ? palette.primary : palette.accent)
-            .padding(.horizontal, 10)
-            .frame(minWidth: 38, minHeight: 38)
+            .padding(.horizontal, 8)
+            // One header-group cell, like the + beside it, growing
+            // only to name an active filter; a full touch target tall.
+            .frame(minWidth: ModulaHeaderActionGroup.cell, minHeight: ModulaLayout.minimumTouch)
             .overlay(alignment: .topTrailing) {
                 if feedFilter != .all {
                     Circle().fill(palette.accent).frame(width: 7, height: 7)
@@ -1329,6 +1360,7 @@ struct HomeView: View {
             }
             .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("Filters")
         .accessibilityValue(feedFilter.title)
         .accessibilityHint("Choose which posts this feed shows")
@@ -3203,10 +3235,9 @@ private struct HomeComposerPrompt: View {
     @Environment(\.colorSchemeContrast) private var systemContrast
     @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
     @Environment(\.accessibilityShowBorders) private var showBorders
-    @ModulaLivePalette private var palette
     @State private var showsArticleEditor = false
 
-    /// One hero source for the whole pill, shared by its text, photo and
+    /// One hero source for the whole row, shared by its text, photo and
     /// video taps. Home mounts this prompt once (the signed-in composer
     /// section of its one LazyVStack), and the scope still comes from the
     /// environment, exactly as every other hero caller does it.
@@ -3214,7 +3245,7 @@ private struct HomeComposerPrompt: View {
     private static let heroKey = "pill"
 
     /// The shared glass kit's accessibility answer, without the glass:
-    /// increased contrast from either source, or Show Borders for a pill
+    /// increased contrast from either source, or Show Borders for a row
     /// full of buttons. Normal appearance stays borderless.
     private var needsAccessibilityBorder: Bool {
         ModulaGlassAccessibility.resolve(systemReduceTransparency: systemReduceTransparency,
@@ -3258,17 +3289,18 @@ private struct HomeComposerPrompt: View {
             }
             createPickerIcon
         }
-        .padding(.leading, 10)
-        .padding(.trailing, 6)
         .padding(.vertical, 6)
-        // Borderless (Andrei, 2026-12-15: "I don't want any border",
-        // again 2026-12-16): the theme surface alone -- no stroke, no
-        // shadow, no glass in scrolling content. Elevated, not surface,
-        // so it still reads on a pure-black OLED canvas without an edge.
-        // The one exception is accessibility, never decoration: under
-        // increased contrast or Show Borders the shared kit's border
-        // returns, at the kit's own opacity and width.
-        .background(palette.elevated, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        // No card (Andrei, 2026-12-16: "The composer there, still has
+        // a border, it shouldn't have a card, no background"): no
+        // fill, no background, no border, rim or shadow in normal
+        // appearance, in any theme -- the avatar, the placeholder and
+        // the actions sit directly on the page, aligned with the
+        // content around them. The elevated fill this replaces was
+        // the card he circled; borderless had only ever removed the
+        // stroke. The one exception is accessibility, never
+        // decoration: under increased contrast or Show Borders the
+        // shared kit's border returns, at the kit's own opacity and
+        // width, so the row of buttons stays findable.
         .overlay {
             if needsAccessibilityBorder {
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -3278,12 +3310,14 @@ private struct HomeComposerPrompt: View {
             }
         }
         // Andrei, 2026-12-16: opening the composer should flow from
-        // here, not jump screens. The whole pill is the system zoom
-        // source, so the pushed composer grows out of the pill he
-        // tapped and shrinks back into it. This is the existing
-        // ModulaHeroMorph machinery RouteView already applies to every
-        // pushed route -- a whole-screen zoom, not an element-level
-        // glass melt, and Reduce Motion keeps the plain push.
+        // here, not jump screens. The whole row is the system zoom
+        // source, so the pushed composer grows out of the row he
+        // tapped and shrinks back into it -- kept exactly as it was,
+        // now without a card to grow from, which is a phone check.
+        // This is the existing ModulaHeroMorph machinery RouteView
+        // already applies to every pushed route -- a whole-screen
+        // zoom, not an element-level glass melt, and Reduce Motion
+        // keeps the plain push.
         .modulaHeroSource(Self.heroKind, key: Self.heroKey)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.composer")
