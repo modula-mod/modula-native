@@ -1715,9 +1715,19 @@ struct ProfileView: View {
             case .shelf, nil: return selected
             }
         }()
+        let viewMenu = contentShelf.flatMap { shelfMenu($0, profile: profile) }
         let stickTop = ProfileFullBleedMetrics.windowSafeAreaTop + 44
         let reduce = ModulaEffectGate.reduceMotion(systemReduceMotion)
-        return HStack(spacing: 8) {
+        // One line while the words fit one. At accessibility text
+        // sizes View and Edit would squeeze the tabs into a slot
+        // too narrow to read, so the actions take their own line
+        // under the full-width row; the measured height below is
+        // what the header backdrop and the shelf landing read, so
+        // the taller bar is accounted for, pinned or not.
+        let layout = profileTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
             // One row of words: the shelves, then the identity's
             // real custom tabs from the server DTO, exactly one
             // selected. The words scroll inside their own slot;
@@ -1746,41 +1756,35 @@ struct ProfileView: View {
                 .spatialGesturePriority()
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            if let contentShelf, let menu = shelfMenu(contentShelf, profile: profile) {
-                IdentityShelfViewButton(menu: menu, value: shelfViewValue(contentShelf))
-                    .fixedSize()
-            }
-
-            // The primary, as themselves, alone: visitor preview is
-            // what others see, so the editor door closes with it,
-            // and a managed identity never borrows the primary's
-            // tab writes.
-            if isShelfOwner {
-                Button {
-                    showsTabEditor = true
-                } label: {
-                    // A real button like View (Andrei, 2026-12-15);
-                    // the tabs themselves stay plain text.
-                    HStack(spacing: 4) {
-                        Image(systemName: "pencil")
-                            .font(.caption2.weight(.bold))
-                            .accessibilityHidden(true)
-                        Text("Edit")
+            // View and Edit as plain words beside the tabs, in
+            // their own reserved slot: the tab scroll view can
+            // never run under them, and they paint nothing, so the
+            // page and the pinned progressive blur show through
+            // (Andrei, 2026-12-16: "Don't use view and edit as
+            // buttons"). Absent altogether when neither applies,
+            // so a shelf with no options and no owner is the tabs alone.
+            if viewMenu != nil || isShelfOwner {
+                HStack(spacing: 4) {
+                    if let contentShelf, let viewMenu {
+                        IdentityShelfViewButton(menu: viewMenu, value: shelfViewValue(contentShelf))
                     }
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 14)
-                    .frame(minWidth: ModulaLayout.minimumTouch,
-                           minHeight: ModulaLayout.minimumTouch)
-                    .modulaGlass(in: Capsule(), interactive: true)
-                    .contentShape(Capsule())
+
+                    // The primary, as themselves, alone: visitor
+                    // preview is what others see, so the editor
+                    // door closes with it, and a managed identity
+                    // never borrows the primary's tab writes.
+                    if isShelfOwner {
+                        Button {
+                            showsTabEditor = true
+                        } label: {
+                            IdentityShelfTextActionLabel(title: "Edit")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Edit Tabs")
+                        .accessibilityHint("Add, reorder, hide or rename tabs")
+                        .accessibilityIdentifier("profile.tabs.edit")
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Edit Tabs")
-                .accessibilityHint("Add, reorder, hide or rename tabs")
-                .accessibilityIdentifier("profile.tabs.edit")
                 .fixedSize()
             }
         }
