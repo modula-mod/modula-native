@@ -64,7 +64,7 @@ struct ModulaSkeletonProfileHeader: View {
         }
         .modulaShimmer()
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Loading profile")
+        .accessibilityLabel("Loading identity")
         .accessibilityAddTraits(.updatesFrequently)
     }
 }

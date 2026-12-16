@@ -7,7 +7,7 @@ enum FirstRunStep: Int, CaseIterable, Hashable, Sendable {
 
     var title: String {
         switch self {
-        case .profile: "Your profile"
+        case .profile: "Your identity"
         case .modules: "Starter modules"
         case .notifications: "Stay in the loop"
         }
@@ -16,11 +16,11 @@ enum FirstRunStep: Int, CaseIterable, Hashable, Sendable {
     var body: String {
         switch self {
         case .profile:
-            "Choose how you appear. Email stays private and is never shown on your profile."
+            "Choose how you appear. Email stays private and is never shown on your identity."
         case .modules:
             "Install only real Product Hub modules. Nothing is added for decoration."
         case .notifications:
-            "Modula can notify you about people and modules. Permission is requested only after this explanation."
+            "modula can notify you about people and modules. Permission is requested only after this explanation."
         }
     }
 }

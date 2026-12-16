@@ -631,7 +631,7 @@ struct ShellSidebarView: View {
                   route: .module("digital.modula.vault-notes", localPath: nil), requiresSignIn: true, keywords: "vault notes"),
             .init(id: "board", title: "Board", symbol: "square.grid.2x2",
                   route: .board, requiresSignIn: false, keywords: "widgets console clock dashboard"),
-            .init(id: "connect", title: "Modula Connect", symbol: "antenna.radiowaves.left.and.right",
+            .init(id: "connect", title: "modula Connect", symbol: "antenna.radiowaves.left.and.right",
                   route: .module(ConnectPreview.moduleID, localPath: nil), requiresSignIn: true, keywords: "connect phone number sim uk"),
         ]
         return items
@@ -785,7 +785,7 @@ struct ShellSidebarView: View {
                 PresentationCoordinator.present(.commandCenter, in: app.navigation)
                 HapticEngine.shared.play(.selection)
             } label: {
-                rowLabel(symbol: "magnifyingglass", title: "Search all of Modula")
+                rowLabel(symbol: "magnifyingglass", title: "Search all of modula")
             }
             .buttonStyle(.panelRow)
             .accessibilityHint("Opens search and commands")
@@ -1085,7 +1085,7 @@ struct SpatialSheetCloseModifier: ViewModifier {
                         app.navigation.spatial.close(.profile)
                         HapticEngine.shared.play(.navigation)
                     }
-                        .accessibilityLabel("Close profile")
+                        .accessibilityLabel("Close identity")
                         .accessibilityIdentifier("spatial.profile.close")
                 }
             }

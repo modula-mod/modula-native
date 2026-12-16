@@ -1265,7 +1265,7 @@ struct MascotItemDetailSheet: View {
             } else if item.isPremium {
                 VStack(spacing: 6) {
                     Text("Part of the Premium wardrobe.").font(.subheadline).foregroundStyle(.secondary)
-                    Text("Premium unlocks with Modula Premium.").font(.caption).foregroundStyle(.secondary)
+                    Text("Premium unlocks with modula Premium.").font(.caption).foregroundStyle(.secondary)
                 }
             }
             Button("Close") { dismiss() }.font(.subheadline.weight(.semibold))
@@ -1690,12 +1690,12 @@ struct MascotProfileSettingsSection: View {
 
     var body: some View {
         Section {
-            Toggle("Show Moliboo on Profile", isOn: $show)
+            Toggle("Show Moliboo on Identity", isOn: $show)
             Toggle("Use Moliboo as avatar", isOn: $asAvatar)
         } header: {
-            Text("Profile Moliboo")
+            Text("Identity Moliboo")
         } footer: {
-            Text("Your Moliboo’s DNA figure appears on your Profile. Long-press it there to open the Studio and wardrobe.")
+            Text("Your Moliboo’s DNA figure appears on your identity. Long-press it there to open the Studio and wardrobe.")
         }
     }
 }

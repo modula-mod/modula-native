@@ -530,6 +530,9 @@ struct NewGroupView: View {
     @State private var selected: [DiscoverPerson] = []
     @State private var busy = false
     @State private var error: String?
+    @State private var peopleLoading = true
+    @State private var searchingPeople = false
+    @State private var peopleError: String?
 
     var body: some View {
         Form {
@@ -557,6 +560,22 @@ struct NewGroupView: View {
                         }
                     }
                     .modulaHorizontalRail()
+                }
+                if peopleLoading || searchingPeople {
+                    ProgressView(peopleLoading ? "Loading people…" : "Searching people…")
+                } else if let peopleError {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(peopleError).foregroundStyle(.red)
+                        Button("Try again") {
+                            let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                            Task { if q.isEmpty { await loadPeople() } else { await searchPeople(q) } }
+                        }
+                    }
+                } else if filtered.isEmpty {
+                    Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                         ? "No people to add yet."
+                         : "No people match that search.")
+                        .foregroundStyle(.secondary)
                 }
                 ForEach(filtered) { person in
                     Button {
@@ -590,25 +609,48 @@ struct NewGroupView: View {
                     .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
             }
         }
-        .task {
-            people = ((try? await GreenfieldDiscoverRepository(client: app.client).people(cursor: nil).items) ?? [])
-                .filter { !ActivitySuggestedPeople.isFixture($0) }
-        }
+        .task { await loadPeople() }
         .task(id: query) {
             let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !q.isEmpty else { return }
+            guard !q.isEmpty else { searchingPeople = false; return }
+            searchingPeople = true
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
-            let page = try? await GreenfieldDiscoverRepository(client: app.client).search(query: q, entityType: "profile", cursor: nil)
+            await searchPeople(q)
+            guard !Task.isCancelled else { return }
+            searchingPeople = false
+        }
+        .accessibilityIdentifier("messages.newGroup")
+    }
+
+    /// A failed load is not an empty address book: it says so and offers a
+    /// retry, instead of the old `try? … ?? []` blank People section.
+    private func loadPeople() async {
+        peopleLoading = true
+        do {
+            people = try await GreenfieldDiscoverRepository(client: app.client).people(cursor: nil).items
+                .filter { !ActivitySuggestedPeople.isFixture($0) }
+            peopleError = nil
+        } catch {
+            if !Task.isCancelled { peopleError = "Couldn't load people. Check your connection and try again." }
+        }
+        peopleLoading = false
+    }
+
+    private func searchPeople(_ q: String) async {
+        do {
+            let page = try await GreenfieldDiscoverRepository(client: app.client).search(query: q, entityType: "profile", cursor: nil)
             guard !Task.isCancelled else { return }
             let own = app.profile.ownProfile?.handle.lowercased()
-            let found = (page?.results.compactMap(\.person) ?? []).filter { $0.handle.lowercased() != own }
+            let found = page.results.compactMap(\.person).filter { $0.handle.lowercased() != own }
             // Merge search hits into the list so they can be selected.
             for person in found where !people.contains(where: { $0.id == person.id }) {
                 people.append(person)
             }
+            peopleError = nil
+        } catch {
+            if !Task.isCancelled { peopleError = "Couldn't search people. Check your connection and try again." }
         }
-        .accessibilityIdentifier("messages.newGroup")
     }
 
     private var filtered: [DiscoverPerson] {
@@ -643,18 +685,27 @@ struct GroupInfoView: View {
     @State private var description: String = ""
     @State private var addQuery = ""
     @State private var confirmLeave = false
+    @State private var loading = true
+    @State private var error: String?
 
     private var group: GroupDetail? { app.messaging.groups[conversationID] }
 
     var body: some View {
         List {
             if let group {
+                if let error {
+                    Section { Text(error).foregroundStyle(.red) }
+                }
                 if group.canAdmin {
                     Section("Group") {
                         TextField("Name", text: $title)
                         TextField("Description", text: $description, axis: .vertical)
                         Button("Save") {
-                            Task { _ = await app.messaging.renameGroup(conversationID, title: title, description: description.isEmpty ? nil : description) }
+                            let name = title
+                            let details = description.isEmpty ? nil : description
+                            perform("Couldn't update this group.") {
+                                await app.messaging.renameGroup(conversationID, title: name, description: details)
+                            }
                         }
                         .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
@@ -675,14 +726,16 @@ struct GroupInfoView: View {
                             Spacer()
                             if group.isOwner, !member.isMe {
                                 Menu("Role") {
-                                    Button("Member") { Task { _ = await app.messaging.setGroupRole(conversationID, actor: member.participant.id, role: .member) } }
-                                    Button("Admin") { Task { _ = await app.messaging.setGroupRole(conversationID, actor: member.participant.id, role: .admin) } }
-                                    Button("Make owner") { Task { _ = await app.messaging.setGroupRole(conversationID, actor: member.participant.id, role: .owner) } }
+                                    Button("Member") { perform("Couldn't change this role.") { await app.messaging.setGroupRole(conversationID, actor: member.participant.id, role: .member) } }
+                                    Button("Admin") { perform("Couldn't change this role.") { await app.messaging.setGroupRole(conversationID, actor: member.participant.id, role: .admin) } }
+                                    Button("Make owner") { perform("Couldn't change this role.") { await app.messaging.setGroupRole(conversationID, actor: member.participant.id, role: .owner) } }
                                 }
                             }
                             if group.canAdmin, !member.isMe, !(member.role == .owner), !(member.role == .admin && !group.isOwner) {
                                 Button("Remove", role: .destructive) {
-                                    Task { _ = await app.messaging.removeGroupMember(conversationID, actor: member.participant.id) }
+                                    perform("Couldn't remove this person.") {
+                                        await app.messaging.removeGroupMember(conversationID, actor: member.participant.id)
+                                    }
                                 }
                                 .font(.caption)
                             }
@@ -698,8 +751,10 @@ struct GroupInfoView: View {
                             Button("Add") {
                                 let handle = addQuery.trimmingCharacters(in: CharacterSet(charactersIn: "@"))
                                 guard !handle.isEmpty else { return }
-                                addQuery = ""
-                                Task { _ = await app.messaging.addGroupMembers(conversationID, handles: [handle]) }
+                                // The typed handle stays until the server accepts it.
+                                perform("Couldn't add people to this group.", onSuccess: { addQuery = "" }) {
+                                    await app.messaging.addGroupMembers(conversationID, handles: [handle])
+                                }
                             }
                         }
                     }
@@ -707,30 +762,67 @@ struct GroupInfoView: View {
                 Section {
                     Button("Leave group", role: .destructive) { confirmLeave = true }
                 }
+            } else if loading {
+                ProgressView("Loading group info…")
             } else {
-                ProgressView()
+                Section {
+                    Text(error ?? "This group isn't available right now.").foregroundStyle(.secondary)
+                    Button("Try again") { Task { await load() } }
+                }
             }
         }
         .navigationTitle("Group info")
         .navigationBarTitleDisplayMode(.inline)
-        .task {
-            await app.messaging.loadGroup(conversationID)
-            if let group = app.messaging.groups[conversationID] {
-                title = group.title
-                description = group.description ?? ""
-            }
-        }
+        .task { await load() }
         .confirmationDialog("Leave this group?", isPresented: $confirmLeave, titleVisibility: .visible) {
             Button("Leave", role: .destructive) {
                 Task {
+                    let before = app.messaging.actionError
                     if await app.messaging.leaveGroup(conversationID) {
                         dismiss()
                         app.navigation.open(.messages(.inbox))
+                    } else {
+                        error = message(after: before, fallback: "Couldn't leave this group.")
                     }
                 }
             }
         }
         .accessibilityIdentifier("messages.groupInfo")
+    }
+
+    private func load() async {
+        loading = true
+        let before = app.messaging.actionError
+        await app.messaging.loadGroup(conversationID)
+        loading = false
+        if let group = app.messaging.groups[conversationID] {
+            title = group.title
+            description = group.description ?? ""
+            error = nil
+        } else {
+            // loadGroup also returns without an error when groups are not on
+            // this server, so a failure must never spin forever.
+            error = message(after: before, fallback: "Couldn't load group info.")
+        }
+    }
+
+    /// The store's error from THIS call, never a stale one left by an
+    /// earlier chat: guard refusals return false without setting it.
+    private func message(after before: String?, fallback: String) -> String {
+        guard let current = app.messaging.actionError, current != before else { return fallback }
+        return current
+    }
+
+    private func perform(_ fallback: String, onSuccess: (@MainActor () -> Void)? = nil, _ operation: @escaping @MainActor () async -> Bool) {
+        Task {
+            let before = app.messaging.actionError
+            if await operation() {
+                error = nil
+                onSuccess?()
+            } else {
+                error = message(after: before, fallback: fallback)
+            }
+        }
     }
 }
 

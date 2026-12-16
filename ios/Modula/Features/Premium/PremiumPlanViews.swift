@@ -319,7 +319,7 @@ struct PremiumIntroView: View {
     /// Catalogue facts for Horizon, plus an honest coming-soon where the backend does not exist.
     private static let rows: [(symbol: String, title: String, detail: String)] = [
         ("envelope", "In-Mail to connect with anyone", "\(PremiumPlan.horizon.inMailCreditsPerMonth) credits a month on the Horizon catalogue. A live allowance isn’t available yet."),
-        ("chart.bar", "\(PremiumPlan.horizon.visitorHistoryDays)-day activity insights", "Coming soon. Profile visitors aren’t tracked."),
+        ("chart.bar", "\(PremiumPlan.horizon.visitorHistoryDays)-day activity insights", "Coming soon. Identity visitors aren’t tracked."),
         ("shippingbox", "Unlimited modules", "Planned. Modules you already installed stay, and no Premium cap is enforced today."),
         ("person.crop.rectangle", "Premium identity customisation", "Planned — the identity plate and QR card styles are not live yet."),
         ("headphones", "Priority support", "Coming soon.")

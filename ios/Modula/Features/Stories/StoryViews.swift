@@ -1394,23 +1394,38 @@ struct StoryViewer: View {
             // Round 14: your recent quick reactions lead the row.
             ForEach(reactionRowOrder ?? Self.quickEmoji, id: \.self) { emoji in
                 Button {
+                    let previousEmoji = LocalEmojiReactionStore.shared.emoji(for: "story:\(item.id)")
+                    let previousReacted = reactedLocally
                     LocalEmojiReactionStore.shared.set(emoji, for: "story:\(item.id)")
                     recentReactionsRaw = StoryQuickReactionOrder.recording(emoji, into: recentReactionsRaw)
                     reactedLocally = true
-                    if app.stories.capabilities.react, !item.isOwn {
-                        Task { _ = await app.stories.setReaction(itemID: item.id, emoji: emoji) }
-                    }
                     replyFocused = false
-                    // Instagram-style: a quick reaction is delivered to the author as a story reply.
-                    if canReply, !item.isOwn {
-                        Task {
-                            if await app.stories.reply(to: item.id, text: emoji) {
-                                showSentReceipt("Sent \(emoji)")
+                    // Instagram-style: a quick reaction is also delivered to
+                    // the author as a story reply. The burst is optimistic,
+                    // but if neither write lands it is taken back and said
+                    // out loud — the viewer never shows the store's
+                    // actionError, so a silent failure looked like success.
+                    Task {
+                        var delivered = false
+                        if app.stories.capabilities.react, !item.isOwn,
+                           await app.stories.setReaction(itemID: item.id, emoji: emoji) {
+                            delivered = true
+                        }
+                        if canReply, !item.isOwn, await app.stories.reply(to: item.id, text: emoji) {
+                            delivered = true
+                            showSentReceipt("Sent \(emoji)")
+                        }
+                        if !delivered {
+                            LocalEmojiReactionStore.shared.set(previousEmoji, for: "story:\(item.id)")
+                            if currentItem?.id == item.id {
+                                reactedLocally = previousReacted
+                                if burstEmoji == emoji { burstEmoji = nil }
                             }
+                            app.navigation.flash("Couldn’t send that reaction", symbol: "exclamationmark.triangle")
                         }
                     }
                     withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.6)) { burstEmoji = emoji }
-                    HapticEngine.shared.play(.success)
+                    HapticEngine.shared.play(.selection)
                     Task {
                         try? await Task.sleep(for: .seconds(1.1))
                         // Bug fix: a second quick reaction inside 1.1 s was cut short by the first one's timer.
@@ -1455,7 +1470,8 @@ struct StoryViewer: View {
             let reacted = reactedLocally
             Task {
                 if !(await app.stories.setReaction(itemID: item.id, emoji: reacted ? "❤️" : nil)) {
-                    reactedLocally = !reacted
+                    if currentItem?.id == item.id { reactedLocally = !reacted }
+                    app.navigation.flash("Couldn’t react to this story", symbol: "exclamationmark.triangle")
                 }
             }
         }

@@ -8,7 +8,7 @@ struct ProfileStrength: Equatable, Sendable {
 
         var title: String {
             switch self {
-            case .photo: "Add a profile photo"
+            case .photo: "Add an identity photo"
             case .cover: "Add a cover"
             case .bio: "Write a short bio"
             case .headline: "Add a headline"
