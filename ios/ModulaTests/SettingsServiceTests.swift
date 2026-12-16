@@ -463,3 +463,27 @@ final class SettingsServiceTests: XCTestCase {
         XCTAssertEqual(CameraSettingsHost.statusLabel(.notDetermined), "Not asked yet")
     }
 }
+
+/// Finds 368/260: chart inspection only ever lands on a day the server
+/// sent. Written, not run in this task (no Mac compile).
+final class XFindsEarlyInsightsTests: XCTestCase {
+    func testNearestIndexMatchesRealDaysOnly() {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let days = [start, start.addingTimeInterval(3 * 86_400), start.addingTimeInterval(10 * 86_400)]
+        XCTAssertNil(CreatorInsightsView.nearestIndex(days: [], to: start))
+        // A scrub into the gap snaps to a sent day, never invents one.
+        XCTAssertEqual(CreatorInsightsView.nearestIndex(days: days, to: start.addingTimeInterval(86_400)), 0)
+        XCTAssertEqual(CreatorInsightsView.nearestIndex(days: days, to: start.addingTimeInterval(2 * 86_400)), 1)
+        XCTAssertEqual(CreatorInsightsView.nearestIndex(days: days, to: start.addingTimeInterval(99 * 86_400)), 2)
+        // An exact tie keeps the earlier day, so the match is stable.
+        XCTAssertEqual(CreatorInsightsView.nearestIndex(days: days, to: start.addingTimeInterval(1.5 * 86_400)), 0)
+    }
+
+    func testSteppedIndexNeverWrapsOrLeavesTheRecords() {
+        XCTAssertNil(CreatorInsightsView.steppedIndex(count: 3, current: 0, step: -1))
+        XCTAssertEqual(CreatorInsightsView.steppedIndex(count: 3, current: 0, step: 1), 1)
+        XCTAssertEqual(CreatorInsightsView.steppedIndex(count: 3, current: 2, step: -1), 1)
+        XCTAssertNil(CreatorInsightsView.steppedIndex(count: 3, current: 2, step: 1))
+        XCTAssertNil(CreatorInsightsView.steppedIndex(count: 0, current: 0, step: 1))
+    }
+}
