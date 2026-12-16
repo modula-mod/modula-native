@@ -10,7 +10,7 @@ final class AuthErrorMappingTests: XCTestCase {
     }
 
     func testUnauthenticatedMapsToSignInCopy() {
-        XCTAssertEqual(APIError.rejected(401, "UNAUTHENTICATED").userFacingMessage, "Sign in to Modula to continue.")
+        XCTAssertEqual(APIError.rejected(401, "UNAUTHENTICATED").userFacingMessage, "Sign in to modula to continue.")
     }
 }
 

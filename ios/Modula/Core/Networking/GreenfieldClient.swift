@@ -59,13 +59,13 @@ enum APIError: Error, LocalizedError, Equatable {
     var userFacingMessage: String {
         switch self {
         case .unconfigured: "Greenfield is not configured."
-        case .unauthenticated: "Sign in to Modula to continue."
+        case .unauthenticated: "Sign in to modula to continue."
         case .secureStorage: "Secure session storage is unavailable."
         case .invalidResponse: "Greenfield returned an unsupported response."
         case .routeNotFound: "This isn’t available on this server yet."
         case .accountChanged: "The account changed. Open the module again."
         case .rejected(_, "INVALID_CREDENTIALS"): "Email or password is incorrect."
-        case .rejected(_, "UNAUTHENTICATED"): "Sign in to Modula to continue."
+        case .rejected(_, "UNAUTHENTICATED"): "Sign in to modula to continue."
         case .rejected(_, "ACCOUNT_INACTIVE"), .rejected(_, "ACCOUNT_DISABLED"):
             "This account is not active. Verify your email or contact support."
         case .rejected(_, "EMAIL_NOT_VERIFIED"), .rejected(_, "VERIFICATION_REQUIRED"), .rejected(_, "EMAIL_VERIFICATION_REQUIRED"):
@@ -88,9 +88,9 @@ enum APIError: Error, LocalizedError, Equatable {
         case .rejected(413, _), .rejected(_, "PAYLOAD_TOO_LARGE"):
             "That file is too large to upload. Try a smaller photo."
         case .rejected(_, "SERVER_UNAVAILABLE"):
-            "Modula is having trouble right now. Try again in a moment."
+            "modula is having trouble right now. Try again in a moment."
         case .rejected(let status, _) where status >= 500:
-            "Modula is having trouble right now. Try again in a moment."
+            "modula is having trouble right now. Try again in a moment."
         case .rejected: "Unable to complete the request. Try again."
         case .reasonRejected(let status, let code, _):
             // Live maps its own reasons; anything reaching here unmapped

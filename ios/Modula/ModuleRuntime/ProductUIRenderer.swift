@@ -53,9 +53,9 @@ struct ProductUIHostView: View {
         Group {
             if runtime.viewState == "capabilityUnavailable" {
                 ContentUnavailableView {
-                    Label("Update Modula to continue", systemImage: "arrow.down.app")
+                    Label("Update modula to continue", systemImage: "arrow.down.app")
                 } description: {
-                    Text("This screen needs a newer version of Modula.")
+                    Text("This screen needs a newer version of modula.")
                 }
                 .accessibilityIdentifier("module.host.capabilityUnavailable")
             } else if let view = runtime.currentView {
@@ -549,7 +549,7 @@ struct ProductUIHostView: View {
     private func performRecordWrite(_ mutation: ProductUIMutation) async {
         runtime.serverMutation = nil
         guard let accountID = app.auth.account?.accountId else {
-            runtime.lastError = "Sign in to Modula to save."
+            runtime.lastError = "Sign in to modula to save."
             return
         }
         guard let action = runtime.document.action(id: mutation.actionId) else {
@@ -607,7 +607,7 @@ struct ProductUIHostView: View {
         runtime.pendingFunctionInvoke = nil
         defer { runtime.functionInvokeInProgress = false }
         guard let accountID = app.auth.account?.accountId else {
-            runtime.lastError = "Sign in to Modula to run this."
+            runtime.lastError = "Sign in to modula to run this."
             return
         }
         guard session.manifest.id == runtime.document.productId,
@@ -635,7 +635,7 @@ struct ProductUIHostView: View {
         } catch let error as APIError {
             runtime.lastError = ProductUIFunctionInvokeContract.failureMessage(for: error)
         } catch {
-            runtime.lastError = "The connection dropped before Modula could confirm this. Nothing was queued; try again."
+            runtime.lastError = "The connection dropped before modula could confirm this. Nothing was queued; try again."
         }
     }
 
@@ -723,7 +723,7 @@ struct ProductUIHostView: View {
     private func submitCanvasDraft(_ submission: CanvasDraftSubmission) async {
         runtime.pendingCanvasDraft = nil
         guard let accountID = app.auth.account?.accountId else {
-            runtime.lastError = "Sign in to Modula to submit."
+            runtime.lastError = "Sign in to modula to submit."
             return
         }
         do {

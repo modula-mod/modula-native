@@ -437,7 +437,7 @@ final class ProductUIRuntime {
                 return
             }
             viewState = "capabilityUnavailable"
-            lastError = "This screen needs a newer version of Modula."
+            lastError = "This screen needs a newer version of modula."
             return
         }
         let target = record ?? boundRecord(action)

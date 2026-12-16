@@ -184,7 +184,7 @@ final class ModuleRuntimeController {
         lastSession = session
         if revokedKeys.contains(session.revocationKey) {
             return blocked(session, .unavailable,
-                           "This version was withdrawn, so Modula will not open it. Your data is untouched.")
+                           "This version was withdrawn, so modula will not open it. Your data is untouched.")
         }
         // Gate order: compatibility → installation → integrity → permissions → bundle/frontend.
         switch ModuleCompatibility.evaluate(manifest, hostVersions: ModuleCompatibility.advertisedHostVersions, bridgeVersion: Self.bridgeVersion) {
@@ -192,7 +192,7 @@ final class ModuleRuntimeController {
         case .unsupportedRuntime:
             return blocked(session, .unavailable, "\(manifest.name) uses a runtime this app doesn’t support.")
         case .updateRequired:
-            return blocked(session, .updateRequired, "\(manifest.name) needs a newer version of Modula. Update the app to open it.")
+            return blocked(session, .updateRequired, "\(manifest.name) needs a newer version of modula. Update the app to open it.")
         case .moduleOutdated:
             return blocked(session, .updateRequired, "This version of \(manifest.name) is too old for this app. Update it in Product Hub.")
         }
@@ -243,7 +243,7 @@ final class ModuleRuntimeController {
                 let frontend = try ProductUIDocument.parse(data: data, productId: cached.moduleId, version: cached.version)
                 guard SemverRange.satisfies(Self.productUIHostVersion, range: frontend.hostRuntimeRange),
                       frontend.requiredCapabilities.allSatisfy(ModuleCapabilityBroker.hostSupports) else {
-                    return blocked(session, .updateRequired, "\(manifest.name) needs a newer version of Modula. Update the app to open it.")
+                    return blocked(session, .updateRequired, "\(manifest.name) needs a newer version of modula. Update the app to open it.")
                 }
                 session.productUI = frontend
                 session.runtimeKind = .declarativeProductUI
@@ -259,7 +259,7 @@ final class ModuleRuntimeController {
             // bundled runtime or an older release.
             if contributionCircuitBreaker.isOpen(session.revocationKey, now: now()) {
                 return blocked(session, .failed,
-                               "\(manifest.name) kept failing, so Modula closed it for a few minutes. Your data is untouched.")
+                               "\(manifest.name) kept failing, so modula closed it for a few minutes. Your data is untouched.")
             }
             // The descriptor policy and the verifier approved must be
             // the descriptor for these exact cached bytes. The general
@@ -280,7 +280,7 @@ final class ModuleRuntimeController {
                 session.runtimeKind = .downloadedReactNative
             } catch RNContributionError.policyRefused {
                 return blocked(session, .unavailable,
-                               "\(manifest.name) is downloaded code, which this build of Modula does not run.")
+                               "\(manifest.name) is downloaded code, which this build of modula does not run.")
             } catch {
                 return blocked(session, .integrityFailed,
                                "\(manifest.name) didn’t pass its bundle integrity check, so it wasn’t opened.")
@@ -326,12 +326,12 @@ final class ModuleRuntimeController {
     /// Why `prepare` would refuse a module before creating a session (nil when it can try).
     nonisolated static func unavailableReason(for moduleID: String, in manifests: [ModuleManifest]) -> String? {
         guard let manifest = manifests.first(where: { $0.id == moduleID }) else {
-            return "This module isn’t included in this version of Modula."
+            return "This module isn’t included in this version of modula."
         }
         switch ModuleCompatibility.evaluate(manifest, hostVersions: ModuleCompatibility.advertisedHostVersions, bridgeVersion: bridgeVersion) {
         case .compatible: return nil
         case .unsupportedRuntime: return "\(manifest.name) uses a runtime this app doesn’t support."
-        case .updateRequired: return "\(manifest.name) needs a newer version of Modula. Update the app to open it."
+        case .updateRequired: return "\(manifest.name) needs a newer version of modula. Update the app to open it."
         case .moduleOutdated: return "This version of \(manifest.name) is too old for this app. Update it in Product Hub."
         }
     }
@@ -391,7 +391,7 @@ final class ModuleRuntimeController {
         // And it stays revoked: reopening must not undo a revocation.
         revokedKeys.insert(key)
         for session in Array(sessions.values) where session.revocationKey == key {
-            fail(session, message: "This version was withdrawn, so Modula closed it. Your data is untouched.")
+            fail(session, message: "This version was withdrawn, so modula closed it. Your data is untouched.")
             unmount(session)
         }
         contributionRuntimes.removeValue(forKey: key)

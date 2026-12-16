@@ -4468,7 +4468,7 @@ final class GreenfieldNonJSONErrorTests: XCTestCase {
                                                     method: "GET", path: "/v1/stories/rail") as JSONValue
             ) { error in
                 XCTAssertEqual(error as? APIError, .rejected(status, "SERVER_UNAVAILABLE"))
-                XCTAssertEqual((error as? APIError)?.userFacingMessage, "Modula is having trouble right now. Try again in a moment.")
+                XCTAssertEqual((error as? APIError)?.userFacingMessage, "modula is having trouble right now. Try again in a moment.")
             }
         }
     }
@@ -4492,7 +4492,7 @@ final class GreenfieldNonJSONErrorTests: XCTestCase {
         let json5xx = Data(#"{"ok":false,"error":{"code":"SERVER_ERROR"}}"#.utf8)
         XCTAssertEqual(
             APIError.rejected(500, "SERVER_ERROR").userFacingMessage,
-            "Modula is having trouble right now. Try again in a moment."
+            "modula is having trouble right now. Try again in a moment."
         )
         XCTAssertThrowsError(
             try GreenfieldClient.decodeEnvelope(json5xx, response: response(500, type: "application/json"),
@@ -5084,8 +5084,8 @@ final class ModuleHostAvailabilityTests: XCTestCase {
     func testUnavailableModulesExplainWhyInsteadOfABareState() throws {
         let manifests = [try manifest("vault"), try manifest("future", bridge: "0.9.0"), try manifest("expo", runtime: "expo")]
         XCTAssertNil(ModuleRuntimeController.unavailableReason(for: "vault", in: manifests))
-        XCTAssertEqual(ModuleRuntimeController.unavailableReason(for: "missing", in: manifests), "This module isn’t included in this version of Modula.")
-        XCTAssertEqual(ModuleRuntimeController.unavailableReason(for: "future", in: manifests), "Vault Notes needs a newer version of Modula. Update the app to open it.")
+        XCTAssertEqual(ModuleRuntimeController.unavailableReason(for: "missing", in: manifests), "This module isn’t included in this version of modula.")
+        XCTAssertEqual(ModuleRuntimeController.unavailableReason(for: "future", in: manifests), "Vault Notes needs a newer version of modula. Update the app to open it.")
         XCTAssertEqual(ModuleRuntimeController.unavailableReason(for: "expo", in: manifests), "Vault Notes uses a runtime this app doesn’t support.")
     }
 }
