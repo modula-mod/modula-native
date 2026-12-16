@@ -1479,3 +1479,27 @@ final class SettingsFlowFoundationTests: XCTestCase {
                        SettingsTopBlur.chromeHeight(safeTop: 59) + SettingsTopBlur.fade)
     }
 }
+
+/// Finds E: muted/blocked search filters only loaded rows, keeps server
+/// order, and its announcement is silent when not searching.
+final class RelationshipListSearchTests: XCTestCase {
+    private func item(_ id: String, _ name: String, _ handle: String) -> RelationshipListResponse.Item {
+        .init(profileId: id, actorId: id, handle: handle, displayName: name, avatarUrl: nil, since: "")
+    }
+
+    func testSearchMatchesNameHandleDiacriticsAndEveryTerm() {
+        let items = [item("1", "Ștefan Pop", "stefan"), item("2", "Ana Pop", "ana"), item("3", "Bob", "bob")]
+        XCTAssertEqual(RelationshipListSearch.filtered(items, query: "").map(\.id), ["1", "2", "3"])
+        XCTAssertEqual(RelationshipListSearch.filtered(items, query: "stefan").map(\.id), ["1"])
+        XCTAssertEqual(RelationshipListSearch.filtered(items, query: "@ana pop").map(\.id), ["2"])
+        XCTAssertTrue(RelationshipListSearch.filtered(items, query: "ana bob").isEmpty)
+        XCTAssertEqual(RelationshipListSearch.filtered(items, query: "pop").map(\.id), ["1", "2"], "server order kept")
+    }
+
+    func testAnnouncementOnlyWhileSearching() {
+        XCTAssertNil(RelationshipListSearch.announcement(matches: 3, total: 3, query: "  "))
+        XCTAssertEqual(RelationshipListSearch.announcement(matches: 0, total: 3, query: "x"), "No matches in this list")
+        XCTAssertEqual(RelationshipListSearch.announcement(matches: 1, total: 3, query: "x"), "1 of 3 accounts")
+        XCTAssertEqual(RelationshipListSearch.announcement(matches: 1, total: 1, query: "x"), "1 of 1 account")
+    }
+}
