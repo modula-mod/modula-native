@@ -3,6 +3,13 @@ import Foundation
 import SwiftUI
 import UIKit
 
+/// Whether the boot gate waits for the module catalogue. Only a
+/// pending deep link does; a plain launch opens the shell and the
+/// catalogue finishes behind it.
+enum LaunchCatalogueGate {
+    static func waitsForCatalogue(pendingDeepLink: Bool) -> Bool { pendingDeepLink }
+}
+
 /// The five file-backed Nodus stores, constructed on first use instead
 /// of during app construction (council 2026-12-14, native speed).
 ///
@@ -600,21 +607,16 @@ final class AppEnvironment {
         #endif
         if auth.isSignedIn {
             appLock.refreshColdLaunchLock()
-            // Loaded behind the boot gate: running it on the main actor after the shell
-            // appears competed with the first interactive frames. Cold launch no longer
-            // waits on every catalogue round trip, though: a deep link waits for the full
-            // load, otherwise the gate opens after at most 200 ms and the rest finishes behind it.
+            // Started behind the boot gate, finished behind the shell:
+            // RootView already tolerates the catalogue in flight, so a
+            // plain cold launch does not hold the gate for it at all
+            // (it used to wait up to 200 ms on every signed-in launch,
+            // 2026-12-16 freeze). A pending deep link still waits for
+            // the full load, because its destination may be a module.
             let catalogue = self.catalogue
             let load = Task { await catalogue.load() }
-            if gate.pendingDestination != nil {
+            if LaunchCatalogueGate.waitsForCatalogue(pendingDeepLink: gate.pendingDestination != nil) {
                 await load.value
-            } else {
-                await withTaskGroup(of: Void.self) { group in
-                    group.addTask { await load.value }
-                    group.addTask { try? await Task.sleep(for: .milliseconds(200)) }
-                    await group.next()
-                    group.cancelAll()
-                }
             }
         }
         refreshLaunchState()
