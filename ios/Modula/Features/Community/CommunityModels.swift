@@ -411,7 +411,7 @@ struct CommunitySettingsDraft: Equatable, Sendable {
 
 enum CommunityCopy {
     static let title = "Community"
-    static let subtitle = "Creators, builders and explorers. Together on Modula."
+    static let subtitle = "Creators, builders and explorers. Together on modula."
     static let comingSoon = "Coming soon"
     static let noRoutes = "Communities are not enabled in this build, so this is not a live member list, post, or event."
     static let searchPrompt = "Search communities"
@@ -462,7 +462,7 @@ struct CommunityLocalSettings: Codable, Equatable, Sendable {
 /// Copy for the local-first Community shell (matches main when the API flag is off).
 enum CommunityLocalCopy {
     static let title = "Community"
-    static let subtitle = "Creators, builders and explorers. Together on Modula."
+    static let subtitle = "Creators, builders and explorers. Together on modula."
     static let comingSoon = "Coming soon"
     static let preview = "Preview · off in Release"
     static let noRoutes = "Communities are not enabled in this build, so this is not a live member list, post, or event."
@@ -473,7 +473,7 @@ enum CommunityLocalCopy {
     static let settingsFootnote = "Saved on this device only. There is no community settings endpoint."
     static let pollFootnote = "Community polls aren’t a feed. If a post you name has a comment poll, voting uses that poll."
     static let eventFootnote = "No community event is scheduled. Interest stays on this device."
-    static let eventShareText = "Community events aren’t available on Modula yet."
+    static let eventShareText = "Community events aren’t available on modula yet."
     static let analyticsUnavailable = "Analytics aren’t available yet."
     static let postsEmpty = "No community posts to show."
     static let membersEmpty = "No member list. Communities aren’t enabled in this build."
