@@ -260,9 +260,10 @@ struct IdentitiesView: View {
     /// server sent no date (never a fabricated one).
     static func dayLabel(_ raw: String?) -> String? {
         guard let raw, !raw.isEmpty else { return nil }
-        let parser = ISO8601DateFormatter()
-        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let date = parser.date(from: raw) ?? ISO8601DateFormatter().date(from: raw)
+        // Batch P: fractional then plain is the shared cached pair;
+        // this allocated a formatter (two on a plain date) per
+        // transfer row per render.
+        let date = ModulaISODate.parse(raw)
         guard let date else { return nil }
         return date.formatted(date: .abbreviated, time: .omitted)
     }

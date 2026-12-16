@@ -866,9 +866,9 @@ struct PageHoursSurface: View {
 
     private func instant(_ raw: String?) -> Date? {
         guard let raw else { return nil }
-        let parser = ISO8601DateFormatter()
-        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return parser.date(from: raw) ?? ISO8601DateFormatter().date(from: raw)
+        // Batch P: fractional then plain is the shared cached pair,
+        // not a fresh formatter (two on a plain date) per render.
+        return ModulaISODate.parse(raw)
     }
 
     var body: some View {

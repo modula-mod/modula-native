@@ -108,20 +108,31 @@ enum MolibooBondingMath {
         return 1
     }
 
+    // Batch P: gregorian, UTC, POSIX and yyyy-MM-dd are all fixed,
+    // so one calendar and formatter answer exactly as a fresh pair
+    // did on every care and greeting check. Read-only after creation.
+    private static let utcCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC") ?? TimeZone(secondsFromGMT: 0) ?? .current
+        return calendar
+    }()
+    nonisolated(unsafe) private static let careDayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.calendar = utcCalendar
+        formatter.timeZone = utcCalendar.timeZone
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
     /// Whole UTC days between the last care day ("YYYY-MM-DD", a UTC
     /// calendar date by server contract) and today. Nil when there is no
     /// last care date or it cannot be parsed — callers treat nil as
     /// "no recent care", never as a guessed number.
     static func daysSinceLastCare(lastCareDate: String?, today: Date) -> Int? {
         guard let lastCareDate else { return nil }
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(identifier: "UTC") ?? TimeZone(secondsFromGMT: 0) ?? .current
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        guard let careDay = formatter.date(from: lastCareDate) else { return nil }
+        let calendar = utcCalendar
+        guard let careDay = careDayFormatter.date(from: lastCareDate) else { return nil }
         let startOfToday = calendar.startOfDay(for: today)
         let days = calendar.dateComponents([.day], from: careDay, to: startOfToday).day
         return days.map { max(0, $0) }

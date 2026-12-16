@@ -62,17 +62,27 @@ struct DraftsView: View {
     @State private var filter: DraftLibraryFilter = .all
     @State private var timeMachineDraftID: String?
 
-    private var items: [DraftLibraryItem] {
+    private func filteredItems(_ library: [DraftLibraryItem]) -> [DraftLibraryItem] {
         switch filter {
-        case .all: app.drafts.libraryItems
-        case .posts: app.drafts.libraryItems.filter { $0.kind == .post }
-        case .stories: app.drafts.libraryItems.filter { $0.kind == .story }
-        case .inMail: app.drafts.libraryItems.filter { $0.kind == .inMail }
+        case .all: library
+        case .posts: library.filter { $0.kind == .post }
+        case .stories: library.filter { $0.kind == .story }
+        case .inMail: library.filter { $0.kind == .inMail }
         case .reels: []
         }
     }
 
     var body: some View {
+        // Batch P: libraryItems maps posts, letters and stories and
+        // sorts the lot. With sync exceptions showing, the exceptions
+        // check and list, the empty check and list, and the filter bar
+        // built it five times per render. The bar always built it, so
+        // binding it here adds no build to any render; the rows, the
+        // exceptions and the counts now read the one copy.
+        let library = app.drafts.libraryItems
+        let items = filteredItems(library)
+        let syncExceptions = app.drafts.capabilities.anyServerDraftSync
+            ? self.syncExceptions(in: library) : []
         List {
             // P13: scheduled posts from GET /v1/me/scheduled-posts, filtered by
             // server state. They publish on the server at the scheduled time;
@@ -333,7 +343,7 @@ struct DraftsView: View {
         .navigationTitle("Drafts")
         // Inline like the rest of the app: an inherited large title stuck over the first row.
         .navigationBarTitleDisplayMode(.inline)
-        .modulaPinnedTopBar { draftsFilterBar }
+        .modulaPinnedTopBar { draftsFilterBar(library: library) }
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: filter)
         .accessibilityIdentifier("drafts.root")
         .confirmationDialog(
@@ -431,8 +441,8 @@ struct DraftsView: View {
         }
     }
 
-    private var syncExceptions: [String] {
-        let all = app.drafts.libraryItems.filter { syncEnabled(for: $0.kind) }
+    private func syncExceptions(in library: [DraftLibraryItem]) -> [String] {
+        let all = library.filter { syncEnabled(for: $0.kind) }
         func line(_ count: Int, _ one: String, _ many: String) -> String? {
             count == 0 ? nil : "\(count) \(count == 1 ? one : many)"
         }
@@ -514,13 +524,12 @@ struct DraftsView: View {
     /// change the segments' intrinsic widths, and the whole bar shifts. A width gate would
     /// not fix it: 402-440 pt phones (including the 440 pt iPhone 17 Pro Max) sit in the
     /// flip zone, so the bar stays scrolling on every width and the thumb does the moving.
-    private var draftsFilterBar: some View {
-        let items = app.drafts.libraryItems
+    private func draftsFilterBar(library: [DraftLibraryItem]) -> some View {
         let counts: [DraftLibraryFilter: Int] = [
-            .all: items.count,
-            .posts: items.filter { $0.kind == .post }.count,
-            .stories: items.filter { $0.kind == .story }.count,
-            .inMail: items.filter { $0.kind == .inMail }.count,
+            .all: library.count,
+            .posts: library.filter { $0.kind == .post }.count,
+            .stories: library.filter { $0.kind == .story }.count,
+            .inMail: library.filter { $0.kind == .inMail }.count,
             .reels: 0
         ]
         return ModulaSegmentedControl(
