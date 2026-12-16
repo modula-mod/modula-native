@@ -1291,6 +1291,21 @@ struct ProfileView: View {
                     .padding(.trailing, ModulaLayout.contentInset + trailingInteractionInset)
                     .padding(.top, 8)
                     .frame(maxWidth: .infinity, alignment: .leading)
+
+                // The Thought bubble, anchored above the identity
+                // picture and separate from Focus. It renders nothing
+                // at all until the server capabilities and thought
+                // reads succeed (draft server PR #559, not live), so
+                // this changes no identity today. Visitor preview is
+                // left out entirely: the authenticated read would show
+                // the owner their own private thought and call it what
+                // a visitor sees.
+                if !(app.profile.visitorPreviewActive && isOwnProfile) {
+                    ThoughtIdentityBubble(actorID: profile.actorID, isOwn: isOwnProfile)
+                        .padding(.leading, ModulaLayout.contentInset + 28)
+                        .offset(y: -124)
+                        .zIndex(2)
+                }
             }
             // The pull's morph, answered below the cover too: avatar and
             // name grow two and a half percent about their own corner as
