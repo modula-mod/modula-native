@@ -22,6 +22,7 @@ enum ModulaPreferences {
         static let batteryDataSaver = "settings.battery.dataSaver"
         static let batteryPauseAutoplayOnLowPower = "settings.battery.pauseAutoplayOnLowPower"
         static let batteryReduceMotionExtra = "settings.battery.reduceMotionExtra"
+        static let passengerCalm = "settings.accessibility.passengerCalm"
         static let cameraFormat = "settings.camera.format"
         static let cameraGrid = "settings.camera.grid"
         static let cameraMirrorFront = "settings.camera.mirrorFront"
@@ -115,7 +116,7 @@ enum ModulaPreferences {
     /// "Keep original file data": when off (default) photo uploads are re-encoded so
     /// location and camera metadata never leave the device.
     static var keepOriginalPhotoData: Bool { bool(Key.mediaSaveOriginals, false) }
-    static var audioAutoplayPreviews: Bool { bool(Key.audioAutoplayPreviews, false) }
+    static var audioAutoplayPreviews: Bool { bool(Key.audioAutoplayPreviews, false) && !passengerCalm }
     static var hapticOnPlay: Bool { bool(Key.audioHapticOnPlay, true) }
     static var raiseToListen: Bool { bool(Key.audioRaiseToListen, false) }
     static var voicePlaybackSpeed: Float {
@@ -124,6 +125,10 @@ enum ModulaPreferences {
     static var dataSaver: Bool { bool(Key.batteryDataSaver, false) }
     static var pauseAutoplayOnLowPower: Bool { bool(Key.batteryPauseAutoplayOnLowPower, true) }
     static var extraMotionReduction: Bool { bool(Key.batteryReduceMotionExtra, false) }
+    /// Find 516: manual Passenger Calm only. A presentation preference on
+    /// this device; nothing senses location, motion or a journey, and it
+    /// never turns itself on.
+    static var passengerCalm: Bool { bool(Key.passengerCalm, false) }
     static var preferWiFiForUploads: Bool { bool(Key.networkPreferWiFiUploads, true) }
     static var preloadMedia: Bool { bool(Key.networkPreloadMedia, true) }
 
@@ -138,6 +143,7 @@ enum ModulaPreferences {
         // Find 421: the master switch first. Before it, autoplay could
         // only be stopped per condition (cellular, Low Power, motion),
         // never simply turned off. Tapping still plays.
+        if passengerCalm { return false }
         if !autoplayVideos { return false }
         if systemReduceMotion || extraMotionReduction { return false }
         if lowPowerMode && pauseAutoplayOnLowPower { return false }
@@ -369,5 +375,18 @@ enum ModulaTimeFormat {
         let measurement = Measurement(value: value, unit: UnitTemperature.celsius)
         let unit: UnitTemperature = ModulaPreferences.celsius ? .celsius : .fahrenheit
         return measurement.converted(to: unit).formatted(.measurement(width: .abbreviated, usage: .asProvided, numberFormatStyle: .number.precision(.fractionLength(0))))
+    }
+}
+
+/// Find 516, the layout half that is real today: content rests further
+/// from the screen edges and Settings rows grow. No sensor dots, no
+/// inferred travel, no claim of stable chrome or large Previous/Next,
+/// which need the shell itself. Pure, so the bounds are unit-tested.
+enum ModulaPassengerCalm {
+    static func contentInset(base: Double, enabled: Bool) -> Double {
+        enabled ? base + 10 : base
+    }
+    static func settingsRowMinHeight(enabled: Bool) -> Double {
+        enabled ? 62 : 52
     }
 }

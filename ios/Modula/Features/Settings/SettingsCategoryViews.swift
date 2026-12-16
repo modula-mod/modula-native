@@ -1490,6 +1490,7 @@ struct AccessibilitySettingsHost: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.openURL) private var openURL
     @AppStorage(MediaDescriptionReminder.offStorageKey) private var mediaDescriptionReminderOff = false
+    @AppStorage("settings.accessibility.passengerCalm") private var passengerCalm = false
 
     // Psychology: "status, then explanation, then the one place to change it" lowers decision cost; every row
     // shows the live system value (visibility of system status) and nothing here overrides an iOS setting.
@@ -1524,6 +1525,13 @@ struct AccessibilitySettingsHost: View {
         Button { app.navigation.open(.settings(.accessibility(.contrast))) } label: {
             LabeledContent { Text(contrast == .increased ? "Increased" : "Standard") } label: { Label("Contrast", systemImage: "circle.lefthalf.filled") }
         }
+        // Find 516: manual only, passengers only, easy exit (this switch).
+        Toggle(isOn: $passengerCalm) {
+            Label("Passenger Calm", systemImage: "car.fill")
+        }
+        .accessibilityIdentifier("settings.accessibility.passengerCalm")
+        Text("For passengers only; never use Modula while driving. Content rests further from the screen edges, Settings rows grow taller, decorative motion stills, and videos and audio previews stop starting on their own. You turn it on and off yourself: Modula senses no location, motion or journey.")
+            .font(.footnote).foregroundStyle(.secondary)
                     
     }
 }

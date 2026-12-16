@@ -32,7 +32,10 @@ struct ModulaMotionPolicy: Equatable, Sendable {
     /// read every ModulaPreferences consumer makes).
     static func current(systemReduceMotion: Bool) -> ModulaMotionPolicy {
         ModulaMotionPolicy(systemReduceMotion: systemReduceMotion,
-                           extraMotionReduction: ModulaPreferences.extraMotionReduction)
+                           // Find 516: Passenger Calm stills decorative
+                           // motion through this one policy, exactly as
+                           // Extra motion reduction does.
+                           extraMotionReduction: ModulaPreferences.extraMotionReduction || ModulaPreferences.passengerCalm)
     }
 
     /// A decorative state-change animation: none at all when reduced, so an
