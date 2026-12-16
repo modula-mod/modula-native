@@ -70,11 +70,11 @@ struct ScheduledPost: Identifiable, Codable, Equatable, Hashable, Sendable {
         case "attachment-unavailable":
             "A photo or video is no longer available."
         case "attempts-exhausted":
-            "Modula couldn’t publish this after several tries."
+            "modula couldn’t publish this after several tries."
         case "author-unavailable":
             "The account that scheduled this wasn’t available when it was due."
         default:
-            "Modula couldn’t publish this post."
+            "modula couldn’t publish this post."
         }
     }
 
@@ -241,7 +241,7 @@ final class ScheduledPostsStore {
     /// is gone, or the pending cap is full. The wire message names which,
     /// but `APIError` keeps only the code, so this names both.
     static let retryRefusedMessage =
-        "Modula couldn’t queue this again. A photo or video may no longer be available, or you may already have 50 pending scheduled posts. You can copy the text to a new draft."
+        "modula couldn’t queue this again. A photo or video may no longer be available, or you may already have 50 pending scheduled posts. You can copy the text to a new draft."
 
     /// A failed row the server refused to discard while it was still
     /// failed at the exact version sent: that server only cancels pending
@@ -254,7 +254,7 @@ final class ScheduledPostsStore {
     /// The discard was refused and the row could not be refetched, so
     /// neither a change nor an old server can honestly be claimed.
     static let discardUncheckedMessage =
-        "Modula couldn’t discard this failed post or check whether it changed. Try again."
+        "modula couldn’t discard this failed post or check whether it changed. Try again."
 
     /// The Board's own read: pending and failed, fetched by state and
     /// kept apart from `items`/`filter` above. The Drafts list shows one
