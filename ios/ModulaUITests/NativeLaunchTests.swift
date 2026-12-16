@@ -2764,6 +2764,13 @@ final class MotionShelfWidthUITests: XCTestCase {
                        "Posts tab lost its name")
         XCTAssertTrue(hittableButton("profile.tab.media").waitForExistence(timeout: 10),
                       "Media tab missing from the text row")
+        // The dropdown stands on the tab itself (2026-12-16), and
+        // Media's chevron is there while Posts is the tab on show:
+        // a choice only inside View was a choice nobody saw.
+        XCTAssertTrue(hittableButton("profile.tab.posts.dropdown").waitForExistence(timeout: 5),
+                      "Posts chevron missing from the text row")
+        XCTAssertTrue(hittableButton("profile.tab.media.dropdown").waitForExistence(timeout: 5),
+                      "Media chevron missing while Media is unselected")
         XCTAssertFalse(app.buttons["profile.posts.layout.Grid"].firstMatch.exists,
                        "The layout segmented control is back in the row")
         XCTAssertTrue(hittableButton("profile.shelf.view").waitForExistence(timeout: 5),
