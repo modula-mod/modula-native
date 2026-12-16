@@ -32,6 +32,14 @@ final class ModuleSession: Identifiable {
     var runtimeKind: ModuleRuntimeKind = .bundledReactNative
     var productUI: ProductUIDocument?
     var webGameEntry: URL?
+    /// A downloaded RN contribution's verified, prelude-prepared bundle.
+    var rnPackage: RNContributionPackage?
+    var placement: RNContributionPlacement = .module
+    /// Revocation identity and the epoch this session was issued under.
+    /// A bump for the same contribution release ends the session even
+    /// mid-renewal, so a long-lived surface cannot outrun a revocation.
+    var revocationKey = ""
+    var revocationEpoch = 0
     var cachedRelease: ModuleCachedRelease?
     var state: State = .preparing
     var environment: ModuleEnvironment
@@ -62,6 +70,15 @@ final class ModuleSession: Identifiable {
     }
 
     func renew(now: Date) { expiresAt = now.addingTimeInterval(Self.timeToLive) }
+
+    /// Whether a placement may keep a React Native surface mounted.
+    /// One rule for the module route and the tab/panel host, so a
+    /// watchdog-failed, expired or gate-blocked session cannot stay
+    /// mounted -- and its realm running -- in one placement while the
+    /// other shows a host state.
+    var canMountReactNative: Bool {
+        isValid && [.preparing, .startingRuntime, .loadingModule, .ready, .suspended].contains(state)
+    }
 
     nonisolated static func randomToken() -> String {
         var bytes = [UInt8](repeating: 0, count: 32)

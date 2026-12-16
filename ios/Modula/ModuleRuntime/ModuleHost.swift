@@ -204,6 +204,12 @@ struct ModuleHost: View {
             }
         }
         .onChange(of: appearance) { _, value in if let session { app.runtime.update(value, session: session) } }
+        .task(id: session?.id) {
+            // `surface.close` asks; the module placement dismisses.
+            if let session {
+                app.runtime.registerSurfaceHandlers(session, close: { app.navigation.close() })
+            }
+        }
         // Hidden ≠ closed: suspend so tab switches and pushed routes keep the module alive.
         // Real teardown happens when the surface is dismantled (ReactNativeViewController.stop).
         .onDisappear {

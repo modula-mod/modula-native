@@ -1,0 +1,519 @@
+import Foundation
+import SwiftUI
+import UniformTypeIdentifiers
+
+#if DEBUG
+/// Debug-only local import harness for the downloaded RN host core
+/// (docs/architecture/rn-host-v1.md, "Downloaded host" section).
+///
+/// This is the one reachable ingestion lane, and it is deliberately not a
+/// product: nothing is downloaded, signed, listed in Product Hub or
+/// recorded on the server. A developer picks two files they already have
+/// on the device -- a production Metro iOS bundle and a small exact-key
+/// descriptor naming its SHA-256 -- and the bundle enters the same
+/// per-account verified cache, through the same `stageVerified` /
+/// `activate` gates, that a registry release would use. Opening it goes
+/// through the ordinary `ModuleRuntimeController.prepare`, so the policy
+/// gate, digest re-check, prelude, per-contribution realm, bridge quotas,
+/// circuit breaker and revocation all apply unchanged. The whole file is
+/// `#if DEBUG`: a release binary contains no import lane, and
+/// `RNContributionPolicy` would refuse a `local:` release there anyway.
+///
+/// Honest bounds, in code below rather than in a promise:
+/// - one bundle at a time, `RNContributionPackage.maximumBundleBytes`,
+///   production plain JS only (Hermes bytecode and `__DEV__` bundles are
+///   refused by the shared validator), digest-exact against the
+///   descriptor, iOS and bridge 0.1.0 only;
+/// - at most `maximumImports` local modules per account, so the harness
+///   cannot fill the device a bundle at a time;
+/// - permissions are a closed subset of the RN bridge vocabulary (plus
+///   `identity.userID`): no Finance-scoped action, no declarative
+///   capability, no media picker, biometrics, secure storage or
+///   background work, however the descriptor is written;
+/// - a local import can never shadow a bundled module id or overwrite a
+///   cached release that is not itself a local RN import;
+/// - records are the real bridge to the real server, account-checked.
+///   The server has never heard of a local module, so it may refuse
+///   them; that refusal is shown, never papered over with a local fake
+///   database. `settings.own` is the host-local store, namespaced by
+///   account and module, deleted on uninstall and on account purge;
+/// - uninstall removes the cached releases, the settings and the
+///   prelude-prepared bundle. An identity switch purges every account's
+///   module cache, settings and prepared bundles
+///   (`ModuleArtifactStore.purgeAllAccounts`), so nothing of a local
+///   import survives into the next identity.
+///
+/// What this does not prove: that any bundle runs. A bundle is device
+/// proof only once it has mounted `ModulaContributionRoot` in its own
+/// realm on a real phone, used records and settings, survived relaunch
+/// and uninstalled cleanly. Apple 4.7/4.7.2 and 2.5.2 are untouched by a
+/// Debug lane and still gate every downloaded release.
+
+enum RNLocalImportError: Error, Equatable, LocalizedError {
+    case descriptorTooLarge
+    case descriptorInvalid(String)
+    case bundledModuleID(String)
+    case permissionNotAllowed(String)
+    case existingReleaseNotLocal(String)
+    case tooManyImports
+    case notALocalImport(String)
+    case bundleRefused(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .descriptorTooLarge:
+            "The descriptor is larger than \(RNLocalImportHarness.maximumDescriptorBytes) bytes."
+        case .descriptorInvalid(let field):
+            "The descriptor is invalid: \(field)."
+        case .bundledModuleID(let id):
+            "\(id) ships in this app, so a local import can never use that id."
+        case .permissionNotAllowed(let permission):
+            "A local import may not declare \(permission)."
+        case .existingReleaseNotLocal(let id):
+            "\(id) already has a cached release that is not a local import, so it was not overwritten."
+        case .tooManyImports:
+            "At most \(RNLocalImportHarness.maximumImports) local RN modules per account. Remove one first."
+        case .notALocalImport(let id):
+            "\(id) is not a local RN import on this account."
+        case .bundleRefused(let reason):
+            "The bundle was refused: \(reason)."
+        }
+    }
+}
+
+/// The sidecar a developer writes next to a bundle. Exact keys, no
+/// defaults: a field the harness does not know is a refusal, not a field
+/// quietly ignored, because the next version of this contract must be a
+/// version, not an accretion.
+///
+/// ```json
+/// {
+///   "contract": "modula.rn-local-import",
+///   "contractVersion": "1",
+///   "id": "digital.modula.string-book",
+///   "name": "String Book",
+///   "version": "0.1.0",
+///   "platform": "ios",
+///   "bundleSha256": "<64 lowercase hex>",
+///   "bridgeVersion": "0.1.0",
+///   "permissions": ["diagnostics.ready", "settings.own"],
+///   "collections": ["racket", "string-job"]
+/// }
+/// ```
+struct RNLocalImportDescriptor: Equatable, Sendable {
+    static let contract = "modula.rn-local-import"
+    static let contractVersion = "1"
+    static let keys: Set<String> = [
+        "contract", "contractVersion", "id", "name", "version", "platform",
+        "bundleSha256", "bridgeVersion", "permissions", "collections",
+    ]
+
+    let id: String
+    let name: String
+    let version: String
+    let bundleSha256: String
+    let permissions: [String]
+    let collections: [String]
+
+    static func parse(_ data: Data) throws -> RNLocalImportDescriptor {
+        guard data.count <= RNLocalImportHarness.maximumDescriptorBytes else {
+            throw RNLocalImportError.descriptorTooLarge
+        }
+        guard case .object(let fields)? = try? JSONDecoder().decode(JSONValue.self, from: data),
+              Set(fields.keys) == keys
+        else { throw RNLocalImportError.descriptorInvalid("exact keys \(keys.sorted().joined(separator: ", "))") }
+        func string(_ key: String) throws -> String {
+            guard let value = fields[key]?.string else {
+                throw RNLocalImportError.descriptorInvalid("\(key) must be a string")
+            }
+            return value
+        }
+        func strings(_ key: String, maximum: Int) throws -> [String] {
+            guard let items = fields[key]?.array, items.count <= maximum else {
+                throw RNLocalImportError.descriptorInvalid("\(key) must be an array of at most \(maximum)")
+            }
+            let values = items.compactMap(\.string)
+            guard values.count == items.count, Set(values).count == values.count else {
+                throw RNLocalImportError.descriptorInvalid("\(key) must hold unique strings")
+            }
+            return values
+        }
+        guard try string("contract") == contract,
+              try string("contractVersion") == contractVersion
+        else { throw RNLocalImportError.descriptorInvalid("contract must be \(contract) version \(contractVersion)") }
+        // This host runs the iOS bundle on the 0.1.0 wire, exactly. A
+        // bundle for another platform or bridge is refused by name
+        // rather than mounted and left to fail inside Hermes.
+        guard try string("platform") == RNContributionPackage.platform else {
+            throw RNLocalImportError.descriptorInvalid("platform must be \(RNContributionPackage.platform)")
+        }
+        guard try string("bridgeVersion") == ModuleRuntimeController.bridgeVersion else {
+            throw RNLocalImportError.descriptorInvalid("bridgeVersion must be \(ModuleRuntimeController.bridgeVersion)")
+        }
+        let id = try string("id")
+        // Reverse-DNS shaped, bounded, and a single safe cache directory
+        // name: no slash, no dot segment, no leading or trailing dot.
+        let segments = id.split(separator: ".", omittingEmptySubsequences: false)
+        guard id.count <= 128, segments.count >= 2,
+              segments.allSatisfy({ segment in
+                  !segment.isEmpty && segment.count <= 63
+                      && segment.first.map({ $0.isASCII && ($0.isLowercase || $0.isNumber) }) == true
+                      && segment.allSatisfy({ $0.isASCII && ($0.isLowercase || $0.isNumber || $0 == "-") })
+                      && segment.last != "-"
+              })
+        else { throw RNLocalImportError.descriptorInvalid("id must be lowercase dotted segments") }
+        let name = try string("name")
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.count <= 80,
+              name.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) })
+        else { throw RNLocalImportError.descriptorInvalid("name must be 1-80 printable characters") }
+        let version = try string("version")
+        guard SemanticVersion(version) != nil else {
+            throw RNLocalImportError.descriptorInvalid("version must be MAJOR.MINOR.PATCH")
+        }
+        let sha256 = try string("bundleSha256")
+        guard InstallDescriptorVerifier.isHex64(sha256) else {
+            throw RNLocalImportError.descriptorInvalid("bundleSha256 must be 64 lowercase hex")
+        }
+        let permissions = try strings("permissions", maximum: 32)
+        for permission in permissions where !RNLocalImportHarness.allowedPermissions.contains(permission) {
+            throw RNLocalImportError.permissionNotAllowed(permission)
+        }
+        let collections = try strings("collections", maximum: 32)
+        guard collections.allSatisfy({ collection in
+            collection.count <= 64
+                && collection.first.map({ $0.isASCII && $0.isLowercase }) == true
+                && collection.allSatisfy({ $0.isASCII && ($0.isLowercase || $0.isNumber || $0 == "-") })
+                && collection.last != "-"
+        }) else { throw RNLocalImportError.descriptorInvalid("collections must be lowercase hyphenated ids") }
+        return RNLocalImportDescriptor(id: id, name: name, version: version,
+                                       bundleSha256: sha256, permissions: permissions,
+                                       collections: collections)
+    }
+}
+
+@MainActor
+enum RNLocalImportHarness {
+    static let maximumDescriptorBytes = 16_384
+    static let maximumImports = 8
+    /// The closed vocabulary a local import may declare: the RN bridge
+    /// actions this host really executes, minus the Finance-scoped ones,
+    /// plus the identity id the root props can carry. Declarative
+    /// capabilities are another runtime's words and are refused here,
+    /// not granted and then answered unsupported.
+    nonisolated static var allowedPermissions: Set<String> {
+        ModuleCapabilityBroker.rnBridgeActions
+            .filter { !FinanceBridge.isScoped($0) }
+            .union([ModulePolicy.identityUserID])
+    }
+
+    nonisolated static func isLocalRN(_ release: ModuleCachedRelease) -> Bool {
+        release.frontendMediaType == RNContributionPackage.mediaType
+            && release.releaseId.hasPrefix("local:")
+    }
+
+    /// This account's local imports, from the cache itself. There is no
+    /// harness index file to drift from the bytes, and no other
+    /// account's directory is ever read.
+    static func imports(accountID: String, store: ModuleArtifactStore) -> [ModuleCachedRelease] {
+        store.cachedModuleIDs(accountID: accountID)
+            .compactMap { store.release(in: .active, accountID: accountID, moduleId: $0) }
+            .filter(isLocalRN)
+            .sorted { $0.moduleId < $1.moduleId }
+    }
+
+    /// Imports one bundle into the account's verified cache and activates
+    /// it. Re-importing the same local module replaces its release
+    /// through the ordinary staged/previous-good path and keeps its
+    /// `settings.own`, which is what a relaunch-persistence proof needs.
+    @discardableResult
+    static func importBundle(descriptorData: Data, bundleData: Data, accountID: String,
+                             bundledIDs: Set<String>,
+                             activation: ModuleActivationController) throws -> ModuleCachedRelease {
+        let descriptor = try RNLocalImportDescriptor.parse(descriptorData)
+        guard !bundledIDs.contains(descriptor.id), descriptor.id != FinanceBridge.moduleID else {
+            throw RNLocalImportError.bundledModuleID(descriptor.id)
+        }
+        // The shared validator, before anything is written: bounded,
+        // digest-exact against the descriptor, plain JS, production.
+        do {
+            try RNContributionPreparer.validateBundle(data: bundleData, sha256: descriptor.bundleSha256)
+        } catch let error as RNContributionError {
+            throw RNLocalImportError.bundleRefused(describe(error))
+        }
+        let store = activation.store
+        let existing = [ModuleCacheSlot.active, .staged, .previousGood]
+            .compactMap { store.release(in: $0, accountID: accountID, moduleId: descriptor.id) }
+        guard existing.allSatisfy(isLocalRN) else {
+            throw RNLocalImportError.existingReleaseNotLocal(descriptor.id)
+        }
+        if existing.isEmpty,
+           imports(accountID: accountID, store: store).count >= maximumImports {
+            throw RNLocalImportError.tooManyImports
+        }
+        let manifest = ModuleManifest(
+            id: descriptor.id, name: descriptor.name, version: descriptor.version,
+            runtime: "react-native",
+            // Not a component name: the host always mounts
+            // ModulaContributionRoot, whatever a package calls its entry.
+            entry: "index",
+            permissions: descriptor.permissions,
+            minHostVersion: ModuleRuntimeController.hostVersion,
+            minBridgeVersion: ModuleRuntimeController.bridgeVersion,
+            collections: descriptor.collections)
+        // The release id is the bundle digest, so two different bundles
+        // can never share a realm, a revocation key or a circuit-breaker
+        // key, and re-importing identical bytes is the same release.
+        return try activation.installLocalPackage(
+            accountID: accountID, moduleId: descriptor.id, version: descriptor.version,
+            releaseId: "local:rn:\(descriptor.bundleSha256)",
+            frontend: bundleData, hostManifest: manifest,
+            mediaType: RNContributionPackage.mediaType, descriptor: nil)
+    }
+
+    /// Uninstall: cached releases, `settings.own` and the prepared
+    /// bundle, for this account and module only. A registry release is
+    /// never removable from the harness. Callers close any open surface
+    /// first, so no realm outlives its bytes.
+    static func remove(moduleID: String, accountID: String,
+                       activation: ModuleActivationController) throws {
+        let slots = [ModuleCacheSlot.active, .staged, .previousGood]
+            .compactMap { activation.store.release(in: $0, accountID: accountID, moduleId: moduleID) }
+        guard !slots.isEmpty, slots.allSatisfy(isLocalRN) else {
+            throw RNLocalImportError.notALocalImport(moduleID)
+        }
+        try activation.removeLocalModule(accountID: accountID, moduleId: moduleID)
+    }
+
+    nonisolated static func describe(_ error: RNContributionError) -> String {
+        switch error {
+        case .empty: "the bundle is empty"
+        case .tooLarge: "the bundle is over \(RNContributionPackage.maximumBundleBytes) bytes"
+        case .digestMismatch: "the bundle digest does not match bundleSha256"
+        case .notPlainJavaScript: "not plain JavaScript (Hermes bytecode is refused)"
+        case .developmentBundle: "a __DEV__ Metro bundle; build with dev=false"
+        case .policyRefused: "this build does not run local RN"
+        case .wrongMediaType: "wrong media type"
+        case .preludeUnavailable: "the host prelude is unavailable"
+        case .descriptorMismatch: "the descriptor does not bind these bytes"
+        case .incompatibleRelease: "the cached release is incompatible"
+        }
+    }
+}
+
+/// The harness screen, reached only from Debug runtime diagnostics.
+/// Plain on purpose: it is a developer tool, not a catalogue, and it
+/// says so on the page.
+struct RNLocalImportHarnessView: View {
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var showingImporter = false
+    @State private var status = ""
+    @State private var placement: RNContributionPlacement = .module
+    @State private var openModuleID: String?
+    @State private var refresh = 0
+
+    private var accountID: String? { app.runtime.accountID ?? app.auth.account?.accountId }
+    private var imports: [ModuleCachedRelease] {
+        _ = refresh
+        guard let accountID else { return [] }
+        return RNLocalImportHarness.imports(accountID: accountID, store: app.moduleActivation.store)
+    }
+
+    var body: some View {
+        List {
+            Section {
+                Text("Debug only. A local import is not a download, is not signed, is not in Product Hub and creates no server installation. Records go to the real server, which may refuse a module it has never heard of; nothing here fakes them locally.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                if accountID == nil {
+                    Text("Sign in first: imports live in one identity's cache and are purged when the identity changes.")
+                        .font(.footnote)
+                } else {
+                    Button("Import bundle and descriptor") { showingImporter = true }
+                        .accessibilityIdentifier("rn.local-import.pick")
+                    Text("Pick exactly two files: the production iOS bundle (.js or .jsbundle, dev=false) and its modula.rn-local-import descriptor (.json).")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Section("Placement") {
+                ModulaSegmentedControl(
+                    segments: [
+                        .init(id: RNContributionPlacement.module, title: "Module"),
+                        .init(id: .tab, title: "Tab"),
+                        .init(id: .panel, title: "Panel"),
+                    ],
+                    selection: $placement, accessibilityLabel: "Placement")
+                .accessibilityIdentifier("rn.local-import.placement")
+            }
+            Section("Local imports") {
+                if imports.isEmpty {
+                    Text("None on this identity.").foregroundStyle(.secondary)
+                }
+                ForEach(imports, id: \.moduleId) { release in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(release.hostManifest.name).font(.headline)
+                        Text("\(release.moduleId) \(release.version)")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Text("sha256 \(String(release.frontendSha256.prefix(16)))… · \(release.hostManifest.permissions.count) permissions · \((release.hostManifest.collections ?? []).joined(separator: ", "))")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        HStack {
+                            Button("Open") { openModuleID = release.moduleId }
+                                .accessibilityIdentifier("rn.local-import.open.\(release.moduleId)")
+                            Spacer()
+                            Button("Uninstall", role: .destructive) { uninstall(release.moduleId) }
+                                .accessibilityIdentifier("rn.local-import.remove.\(release.moduleId)")
+                        }
+                    }
+                }
+            }
+            if !status.isEmpty {
+                Section("Result") {
+                    Text(status).accessibilityIdentifier("rn.local-import.status")
+                }
+            }
+        }
+        .navigationTitle("Local RN import")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Done") { dismiss() }
+            }
+        }
+        .fileImporter(isPresented: $showingImporter, allowedContentTypes: [.data],
+                      allowsMultipleSelection: true) { result in
+            switch result {
+            case .success(let urls): importFiles(urls)
+            case .failure(let error): status = error.localizedDescription
+            }
+        }
+        .sheet(item: Binding(get: { openModuleID.map(OpenImport.init) },
+                             set: { openModuleID = $0?.id })) { open in
+            RNLocalImportSurfaceView(moduleID: open.id, placement: placement)
+        }
+        .accessibilityIdentifier("rn.local-import.harness")
+    }
+
+    private struct OpenImport: Identifiable { let id: String }
+
+    private func importFiles(_ urls: [URL]) {
+        guard let accountID else { status = "Sign in first."; return }
+        let descriptors = urls.filter { $0.pathExtension.lowercased() == "json" }
+        let bundles = urls.filter { ["js", "jsbundle"].contains($0.pathExtension.lowercased()) }
+        guard urls.count == 2, descriptors.count == 1, bundles.count == 1 else {
+            status = "Pick exactly one .json descriptor and one .js or .jsbundle bundle."
+            return
+        }
+        do {
+            let descriptorData = try read(descriptors[0],
+                                          maximum: RNLocalImportHarness.maximumDescriptorBytes)
+            let bundleData = try read(bundles[0],
+                                      maximum: RNContributionPackage.maximumBundleBytes)
+            let release = try RNLocalImportHarness.importBundle(
+                descriptorData: descriptorData, bundleData: bundleData,
+                accountID: accountID,
+                bundledIDs: Set(app.runtime.manifests.map(\.id)),
+                activation: app.moduleActivation)
+            status = "Imported \(release.hostManifest.name) \(release.version), sha256 \(String(release.frontendSha256.prefix(16)))…. Not proven until it mounts and works on this phone."
+        } catch {
+            status = error.localizedDescription
+        }
+        refresh += 1
+    }
+
+    /// Bounded before the bytes are in memory: a picked file is not
+    /// trusted to be the size its name suggests.
+    private func read(_ url: URL, maximum: Int) throws -> Data {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > maximum {
+            throw RNLocalImportError.bundleRefused("\(url.lastPathComponent) is \(size) bytes, over \(maximum)")
+        }
+        let data = try Data(contentsOf: url)
+        guard data.count <= maximum else {
+            throw RNLocalImportError.bundleRefused("\(url.lastPathComponent) is over \(maximum) bytes")
+        }
+        return data
+    }
+
+    private func uninstall(_ moduleID: String) {
+        guard let accountID else { return }
+        // No realm outlives its bytes.
+        for session in Array(app.runtime.sessions.values) where session.manifest.id == moduleID {
+            app.runtime.unmount(session)
+        }
+        do {
+            try RNLocalImportHarness.remove(moduleID: moduleID, accountID: accountID,
+                                            activation: app.moduleActivation)
+            status = "Uninstalled \(moduleID): cached releases, settings and the prepared bundle are gone. Server records, if any were accepted, are the server's and were not touched."
+        } catch {
+            status = error.localizedDescription
+        }
+        refresh += 1
+    }
+}
+
+/// One imported contribution, opened through the ordinary runtime gates
+/// in the chosen placement. A blocked session shows the host's own
+/// refusal; closing the sheet unmounts the surface and tears the realm
+/// down with its last surface.
+private struct RNLocalImportSurfaceView: View {
+    let moduleID: String
+    let placement: RNContributionPlacement
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric private var textScale: Double = 1
+    @State private var session: ModuleSession?
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let session {
+                    RNContributionSurfaceView(session: session, runtime: app.runtime,
+                                              onClose: { dismiss() })
+                } else {
+                    ContentUnavailableView {
+                        Label(moduleID, systemImage: "square.stack.3d.up.slash")
+                    } description: {
+                        Text("This local import could not be prepared.")
+                    }
+                }
+            }
+            .navigationTitle(session?.manifest.name ?? moduleID)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                }
+            }
+        }
+        .onAppear {
+            guard session == nil else { return }
+            session = app.runtime.prepare(moduleID: moduleID, environment: appearance,
+                                          placement: placement)
+        }
+        .onDisappear {
+            if let session { app.runtime.unmount(session) }
+            session = nil
+        }
+        .accessibilityIdentifier("rn.local-import.surface")
+    }
+
+    /// The same environment the module route hands a contribution, so a
+    /// local proof is not tested against a friendlier shell.
+    private var appearance: ModuleEnvironment {
+        ModuleEnvironment(colorScheme: scheme == .dark ? "dark" : "light", theme: app.appearance.theme.rawValue,
+                          darkStyle: app.appearance.darkStyle.rawValue, lightStyle: app.appearance.lightStyle.rawValue, oled: app.appearance.darkStyle == .oled && scheme == .dark,
+                          accent: app.appearance.liveAccentHex, fontFamily: app.appearance.fontFamily.rawValue,
+                          density: app.appearance.density.rawValue, motionPersonality: app.appearance.motion.rawValue,
+                          hapticIntensity: app.appearance.haptics.rawValue,
+                          contrastPreference: app.appearance.contrastTransparency == .higherContrast ? "higherContrast" : "standard",
+                          transparencyPreference: app.appearance.contrastTransparency == .reduceTransparency ? "reduceTransparency" : "standard",
+                          iconStyle: app.appearance.iconStyle.rawValue, interfaceShape: app.appearance.interfaceShape.rawValue,
+                          moduleBranding: app.appearance.moduleBranding.rawValue, reduceMotion: reduceMotion || ModulaPreferences.extraMotionReduction,
+                          textScale: textScale * app.appearance.textSize.scale)
+    }
+}
+#endif

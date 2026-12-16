@@ -1,10 +1,11 @@
 # RN host v1 — authoring, distribution and bridge contract
 
-Status: contract + bundled-iOS quota hardening, 2026-12-15. This document
-does **not** add downloaded-code execution, a new runtime, or a claim that
-any contribution is installable. `host-bridge.md` remains the implemented
-bridge 0.1.0 description; this file fixes the target vocabulary and the
-gates between here and there.
+Status: sections 1-6 are the pre-correction contract and quota hardening,
+kept for their reasoning; **section 7 governs** wherever they disagree
+(Andrei, 2026-12-15: contributions are React Native, never declarative as
+a destination, and the downloaded host is being built). Nothing here is a
+claim that any RN contribution is installable today. `host-bridge.md`
+remains the implemented bridge 0.1.0 description.
 
 ## 1. Decision and reality
 
@@ -180,7 +181,190 @@ Projection and their own named goes — RN does not unlock them.
 
 No slice merges, deploys, signs, publishes or installs itself.
 
-## 7. Declared gesture arbitration (find 564)
+## 7. Downloaded host core (built 2026-12-15, fail-closed)
+
+Andrei's correction stands over earlier sections: contributions are React
+Native, never declarative as a destination. The declarative renderer is
+existing installed reality, not the target.
+
+**The one bundle contract, every platform.** A contribution ships a
+**full Metro plain-JS bundle per platform**, carrying its own React and
+React Native JS runtime. There are **no host JS externals** -- no shared
+React, no host-provided `react-native`, no module federation -- because
+each contribution has its own realm and a shared JS copy would be the
+coupling that separation exists to avoid. The only host surface is the
+`NativeModulaHost` TurboModule behind the closed bridge. The bundle
+registers exactly one root, `ModulaContributionRoot`; a manifest entry
+is never a component name, and the manifest (runtime `react-native`)
+declares identity, permissions and collections because a bundle declares
+none of them. Native media type is exactly
+`application/vnd.modula.react-native+javascript` (ios/android); the separately built
+react-native-web bundle carries its own,
+`application/vnd.modula.react-native-web+javascript`, which this host refuses, as the web
+host refuses the native type. Hermes bytecode is
+refused. Pins: React 19.2.3, React Native 0.87.1, React Native Web
+0.22.0 (web only; this repo carries no RNW dependency).
+**Production Metro bundles only (dev=false), even for a local
+development package** -- the generator must build local proofs in
+production mode. A __DEV__ bundle installs developer tools, HMR and
+LogBox during environment setup and reaches dev-only native modules
+this host deliberately does not provide, so it would very likely die
+before root registration and is not a supported artifact in any lane.
+The host refuses the exact metro 0.87.0 development prelude marker
+(`__BUNDLE_START_TIME__=...Date.now(),__DEV__=true,`, checked against
+`getPreludeCode`; the prelude is the first prepended script and the
+serializer emits it verbatim) in the first 1,024 bytes, so a production
+bundle cannot trip it on later module text. The honest limit: that
+refuses real Metro development bundles, it does not prove an arbitrary
+file is a production Metro bundle, and no bundle has been device-proven
+yet. The 12,000,000 byte bound is measured, not guessed: the app's own full Metro Debug
+plain-JS bundle (React/RN runtime plus four first-party entries) was
+4,449,923 bytes on 2026-12-15, so the bound is about 2.7x a real full
+bundle. `settings.own` is `get` / `set{values}` / `clear`, 65,536 stored
+bytes, 64 keys. The same constants live in `RNContributionPackage` and
+`RN_CONTRIBUTION_CONTRACT` (module-contracts), with tests on both.
+
+Per-platform selection, honestly: this host runs the iOS bundle only and
+never guesses a platform from bytes or a ref. Preview and version-switch
+already send `platform: "ios"`, but the install descriptor carries one
+frontend digest and ref with **no platform and no media-type field**, the
+registry facts carry one frontend digest, the hosted-frontend reply is
+JSON, and the cache holds one frontend per release. So there is nothing
+safe for the host to select between yet, and the Product Hub registry
+flow still stages everything as declarative. The server must either
+answer a `platform=ios` install with the iOS bundle plus its media type
+in the descriptor or install plan, or grow per-platform artifacts; the
+host side (staging, activation, cache, preparation) already accepts an
+explicitly-typed RN bundle and refuses unknown media types. No descriptor
+field was invented client-side.
+
+Staging is RN-aware: a typed RN bundle is validated by the bundle rules
+(non-empty, bounded, digest-exact, plain JS, `react-native` manifest,
+no archive alongside it) instead of the declarative parser, and the
+declarative traversal scan does not run on it -- a Metro module map
+carries thousands of `../` strings (2,144 lines in the app's own bundle)
+and the host writes one host-owned filename. Staging bytes is not running
+them; execution stays policy-gated at open.
+
+What is now real code in `modula-native`:
+
+- A cached release whose media type is exactly
+  `application/vnd.modula.react-native+javascript` is a separate RN
+  bundle. It goes through the existing verified cache read, the
+  descriptor digest when a descriptor exists, a 12 MB bound and a
+  plain-JS rule (Hermes bytecode refused), then the host prepends
+  `RNContributionPrelude.js` and writes the prepared file under
+  digest-only path components. Refusal is a host state, never a fallback
+  to the bundled runtime or an older release.
+- **One factory per contribution release.** RN 0.87's installed pod
+  headers make `RCTReactNativeFactory` an instance whose delegate names
+  one `bundleURL()`, so a contribution gets its own Hermes runtime, JS
+  realm, React tree and bridge threads, dropped with its last surface.
+  The headers offer no process, no extension runtime and no CPU/memory
+  quota, so this is realm separation, **not a sandbox**: the code is
+  in-process, can burn CPU/memory until the 20 s watchdog and the
+  circuit breaker (3 failures in 10 minutes closes it for 5) act, and a
+  native RN/Hermes bug is an app bug.
+- The prelude locks `fetch`/`XMLHttpRequest`/`WebSocket`/`EventSource`/
+  `importScripts` as non-configurable `undefined` and throws if any is
+  not undefined afterwards (RN 0.87 `polyfillGlobal` refuses a
+  non-configurable property, so `setUpXHR` cannot install them), and
+  wraps `__turboModuleProxy` / `nativeModuleProxy`, throwing if a
+  wrapper cannot be installed (TurboModuleRegistry falls back to the
+  legacy proxy on null, so an unguarded one would undo the list).
+  Names and load behaviour were checked against the published
+  react-native 0.87.1 specs: Networking, WebSocket, Blob, FileReader,
+  Linking, Share, Clipboard, Settings, SegmentFetcher, image
+  editing/store, dev menus, PushNotificationManager (its real name) and
+  AlertManager are denied; SourceCode, DevSettings, ImageLoader,
+  StatusBarManager, Vibration and ExceptionsManager are inert JS stubs,
+  because they are getEnforcing modules ordinary production code
+  imports (null SourceCode would kill any bundle importing Image, and
+  the native ExceptionsManager can redbox, reload and ultimately
+  RCTFatal the app -- the price is that a fatal contribution JS error
+  is swallowed until the host has a per-factory exception surface).
+  UIManager is denied only when the runtime reports bridgeless, where
+  RN never touches it; on the Paper path it is getEnforcing at load, so
+  which path this app takes is device proof owed. Hostile fixtures run
+  the exact bundled bytes. It does **not** stop a native Fabric
+  component loading a remote image URI a bundle renders (the ImageLoader
+  stub does not govern the native image component); that needs a host
+  image component and an allowlisted component set, and is a named gap.
+- Revocation per contribution release: an epoch checked on every
+  authorisation including renewal, plus a revoked set prepare refuses
+  outright, so reopening cannot undo a revocation. A bump tears open
+  surfaces and their realm down and substitutes nothing. In-memory;
+  the durable check is the descriptor's revoked/quarantined flags, and
+  a push or poll that re-applies it after relaunch is server work owed.
+  The gate descriptor, never the cache copy, must bind the exact cached
+  release id, version and frontend digest before code runs, and a
+  failed contribution is invalidated and released in every placement,
+  so a watchdog failure cannot leave a tab/panel realm running.
+- Bridge v1, additive on the 0.1.0 wire, RN vocabulary split from
+  declarative: `records.query` (Governed Record Media v1 validator and
+  path builder, media ids stripped from replies), `function.invoke`
+  (governed-id rule, host mutation id, completed output only; server
+  #499 merged, undeployed), `settings.own` (host-local, namespaced,
+  64 KB / 64 keys, deleted on uninstall and account purge),
+  `surface.close`, `surface.resizeRequest` (placement decides),
+  `share.host` (text alone, host sheet), `diagnostics.log` (a code,
+  never free text). Exact keys, shared vectors, existing quotas plus
+  in-flight slots for the two backend actions.
+- Placements: the module route is real; `RNContributionSurfaceView` is
+  the tab/panel host (host size, lifecycle, dismissal). No navigation
+  surface mounts a downloadable tab or panel yet, because no registry
+  product or descriptor field names one.
+
+No downloadable RN ingestion exists: nothing in the app downloads or
+lists an RN bundle, the registry stores no RN release, and no bundle is
+device-proven. The one reachable lane is the Debug-only local import
+harness (`RNLocalImportHarness`, reached from Debug runtime
+diagnostics, absent from release binaries): a developer picks a
+production Metro iOS bundle and an exact-key `modula.rn-local-import`
+descriptor naming its SHA-256, platform `ios`, bridge `0.1.0`, a closed
+subset of the RN bridge permissions (no Finance-scoped action, no
+declarative capability) and its collections. The bundle is bounded,
+digest-exact, plain-JS and production-only through the shared
+validator, at most 8 local modules per account, never a bundled id and
+never over a non-local cached release; it enters the per-account
+verified cache as `local:rn:<sha256>` through the ordinary
+stage/activate gates and opens through the ordinary `prepare`, so
+policy, prelude, realm, quotas, breaker and revocation are unchanged.
+Only the catalogue installation gate is skipped, in Debug, for a
+`local:` RN release, and no descriptor is read for one. Records are the
+real account-checked bridge to the real server, which may refuse a
+module it has never heard of -- there is no local fake database;
+`settings.own` is host-local and namespaced. Uninstall removes the
+cached releases, settings and prepared bundle; an identity switch
+purges every account's module cache, settings and prepared bundles.
+The `local:` prefix is a cache label, not provenance -- acceptable only
+because the lane is Debug-only and the cache is app-private. This is
+the instrument for a device proof, not the proof: nothing has mounted
+on a phone yet.
+`records.query` cursors are digits-only and that format is unproven
+against the server; the shared bridge vectors are schema-checked in
+TypeScript, not executed against a TypeScript validator, because none
+exists.
+
+**Store gate in code** (`RNContributionPolicy`): release builds run no
+downloaded RN at all; Debug runs `local:` development packages and the
+first-party proof lane; third-party downloaded RN needs
+`appleDownloadedCodePermission`, which is `false` and changes only by a
+reviewed code change after Apple permission or counsel's written route
+plus the 4.7 obligations. No remote flag, no server switch, no renamed
+route. The descriptor carries no first-party provenance today, so every
+downloaded release classifies third-party and is refused.
+
+Server needs, named rather than faked: an RN frontend mode and media
+type in MPS/Forge and the registry; first-party provenance and placement
+on the install descriptor; a registry permission family for
+settings/surface/share/log; revocation push or poll that calls the epoch
+bump; per-capability quotas server-side; deployment of function.invoke.
+Native needs next: the Fabric governed-media host component and attach,
+an allowlisted component set (remote image URIs), a CPU/memory watchdog,
+and device proof of a local production bundle end to end (including which UIManager path the runtime takes and whether both module proxies can be guarded on device).
+
+## 8. Declared gesture arbitration (find 564)
 
 No gesture library is adopted by this section, and none may be added
 without its licence, exact version, native-module and store review
