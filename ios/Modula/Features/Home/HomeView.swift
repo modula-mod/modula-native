@@ -1175,25 +1175,42 @@ struct HomeView: View {
         .accessibilityIdentifier(identifier)
     }
 
-    /// Which feed, under the Home header: plain text tabs (Andrei,
-    /// 2026-12-16, on the glass capsules: "They shouldn't be
-    /// buttons" -- superseding the 2026-12-15 Liquid Glass tab
-    /// buttons). The titles sit directly on the page, X-like: no
-    /// capsules, cards, button backgrounds or borders, the selected
-    /// feed bold in the primary text colour with the shared control's
-    /// slim accent underline travelling under it, the rest muted. The
-    /// top bar's subtle progressive blur stays behind the row. The
-    /// binding reads the current feed id, so the tabs also follow the
-    /// edge-loop swipe and the Feeds sheet; tapping a tab selects that
-    /// feed in place, like the Feeds sheet does. Tabs come from the
-    /// pinned feeds, in pin order, never hardcoded here, and scroll in
-    /// their own frame with an edge fade where titles are hidden, so
-    /// no title is ever clipped mid-word against, or run under, the
-    /// shared controls beside them, and the selection scrolls itself
-    /// into view.
+    /// Which feed, under the Home header: the identity shelf's row,
+    /// at its exact measure (Andrei, 2026-12-16 08:56, circling
+    /// both rows: "Can you make the home the same like on profile"
+    /// -- Home's words stood larger, spread across the width, with a
+    /// glass Filters and + capsule beside them, where the identity
+    /// row is smaller words and plain View and Edit). The shared
+    /// control's quiet presentation carries that treatment:
+    /// subheadline titles 18 pt apart in a 48 pt row, the selected
+    /// feed bold primary over a static 3.5 pt accent underline, the
+    /// rest medium secondary, always scrolling inside its own slot
+    /// with the identity edge fade, so no title is ever clipped
+    /// mid-word against, or run under, the plain actions beside it
+    /// and the selection scrolls itself to the centre. The same
+    /// content inset and interaction insets as the identity bar, and
+    /// its one hairline under the words, behind the selected
+    /// underline so the accent stands whole; the bar itself paints
+    /// no capsule, glass or slab, so the page and the top bar's
+    /// progressive blur show through in every theme. One line while
+    /// the words fit one: at accessibility text sizes the actions
+    /// would squeeze the tabs into a slot too narrow to read, so they
+    /// take their own line under the full-width row, as View and Edit
+    /// do -- the measured height the tabs-away feed name reads is
+    /// this bar's real height either way, so the name in the top bar
+    /// still appears only once the whole bar has scrolled away.
+    ///
+    /// Nothing about what the row does changes. The binding reads the
+    /// current feed id, so the tabs also follow the edge-loop swipe
+    /// and the Feeds sheet; tapping a tab selects that feed in place,
+    /// like the Feeds sheet does. Tabs come from the pinned feeds, in
+    /// pin order, Board first, never hardcoded here.
     private var homeFeedSwitcher: some View {
       ScrollViewReader { tabProxy in
-        HStack(alignment: .center, spacing: 8) {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(spacing: ModulaQuietTextTabMetrics.rowSpacing))
+        return layout {
             ModulaSegmentedControl(
                 "Home tabs",
                 selection: Binding(
@@ -1203,18 +1220,24 @@ struct HomeView: View {
                 options: tabSegments,
                 identifier: { "home.feed.\($0.id)" }
             ) { $0.title }
-            .textTabs()
-            .textEdgeFade()
+            .quietTextTabs()
             .frame(maxWidth: .infinity, alignment: .leading)
             homeFeedControls
         }
-        .padding(.leading, ModulaLayout.contentInset + leadingInteractionInset)
-        .padding(.trailing, trailingInteractionInset + 4)
+        .padding(.horizontal, ModulaLayout.contentInset)
+        .padding(.leading, leadingInteractionInset)
+        .padding(.trailing, trailingInteractionInset)
         .frame(maxWidth: .infinity)
-        // No opaque slab and no hairline: the top bar's shared
-        // ModulaEdgeBlur is the background, settling into the active
-        // theme canvas (Standard / Dim / OLED alike) and fading out
-        // below the tabs, so content scrolls under with no hard edge.
+        // The identity bar's one hairline, behind the selected
+        // underline. No opaque slab with it: the top bar's shared
+        // edge treatment stays the background, settling into the
+        // active theme canvas (Standard / Dim / OLED alike).
+        .background(alignment: .bottom) {
+            Rectangle()
+                .fill(Color.primary.opacity(ModulaQuietTextTabMetrics.hairlineOpacity))
+                .frame(height: ModulaQuietTextTabMetrics.hairlineHeight)
+                .accessibilityHidden(true)
+        }
         .accessibilityIdentifier("home.feed.switcher")
         .onChange(of: feedFilter) { _, _ in
             // A filter change brings the selected tab back into view.
@@ -1227,50 +1250,40 @@ struct HomeView: View {
       }
     }
 
-    /// Filters (or Customise, where there is no filter to offer) and +
-    /// as ONE shared control (Andrei, 2026-12-16: the filter circle
-    /// and the + "aren't the same size, plus they needed to be shared
-    /// controls / Like top right controls or maybe just one button,
-    /// try something different"). The choice is the shared capsule,
-    /// not one button: choosing which posts a feed shows and adding or
-    /// pinning feeds are different jobs, and folding either into the
-    /// other's menu would hide a real function behind a glyph that
-    /// does not name it. So this is the top-right Search / Activity /
-    /// Messages group again, at its exact measure: the header group's
-    /// own cell size for every action, its spacing and its divider,
-    /// one glass capsule the cell's height, with a full touch target
-    /// above and below the glass. The one honest exception to equal
-    /// cells is an active filter, which still names itself in its cell
-    /// rather than shrinking to a dot nobody can read.
-    ///
-    /// The glass is a background shape only, never a glass effect or a
-    /// GlassEffectContainer capture around the actions: Filters is a
-    /// UIKit-backed Menu, and glass around a Menu is the
-    /// yellow-placeholder family. The system glass button style the
-    /// Menu carried before is gone too -- it is what inflated the
-    /// filter circle past the + on Andrei's phone. On the Board there
-    /// is no + (widgets are added from the Board itself), so the
-    /// capsule holds Customise alone, with no stray divider.
+    /// Filters (or Customise, where there is no filter to offer) and
+    /// + as plain actions on the page, where the identity row keeps
+    /// View and Edit (Andrei, 2026-12-16: Home the same like on
+    /// profile -- superseding the shared glass capsule of the same
+    /// morning, which still stood as a button beside plain words).
+    /// No capsule, card, background, fill, border, divider, rim,
+    /// shadow or glass: each action is the shared quiet label at the
+    /// tabs' own type size and 48-point height, 4 pt apart in their
+    /// own reserved slot, so the tab scroll view can never run under
+    /// them and they paint nothing of their own. Still two actions,
+    /// not one button: choosing which posts a feed shows and adding
+    /// or pinning feeds are different jobs, and folding either into
+    /// the other's menu would hide a real function behind a glyph
+    /// that does not name it. An active filter still names itself
+    /// beside its glyph, at every text size -- at accessibility
+    /// sizes the actions have their own line, so the name never has
+    /// to shrink to a dot nobody can read. On the Board there is no
+    /// + (widgets are added from the Board itself), so Customise
+    /// stands alone.
     private var homeFeedControls: some View {
-        HStack(spacing: ModulaHeaderActionGroup.itemSpacing) {
+        HStack(spacing: ModulaQuietTextTabMetrics.actionSpacing) {
             // The filter only filters the social timelines (a server
             // feed's items never passed through it), so Customise
-            // takes its cell where the filter would do nothing.
+            // takes its place where the filter would do nothing.
             if showsBoard || isServerFeed {
                 customiseHomeButton
             } else {
                 feedFilterMenu
             }
             if !showsBoard {
-                ModulaHeaderActionDivider()
                 addFeedButton
             }
         }
-        .background {
-            Color.clear
-                .frame(height: ModulaHeaderActionGroup.cell)
-                .modulaGlass(in: Capsule(), interactive: false, neverClear: true)
-        }
+        .fixedSize()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.feed.controls")
     }
@@ -1282,11 +1295,11 @@ struct HomeView: View {
             editingHome = true
             HapticEngine.shared.play(.selection)
         } label: {
-            Image(systemName: "slider.horizontal.3")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(palette.primary)
-                .frame(width: ModulaHeaderActionGroup.cell, height: ModulaLayout.minimumTouch)
-                .contentShape(Rectangle())
+            ModulaQuietTextTabActionLabel {
+                Image(systemName: "slider.horizontal.3")
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(Color.primary)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Customise Home")
@@ -1299,11 +1312,11 @@ struct HomeView: View {
             PresentationCoordinator.present(.homeFeeds, in: app.navigation)
             HapticEngine.shared.play(.navigation)
         } label: {
-            Image(systemName: "plus")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(palette.primary)
-                .frame(width: ModulaHeaderActionGroup.cell, height: ModulaLayout.minimumTouch)
-                .contentShape(Rectangle())
+            ModulaQuietTextTabActionLabel {
+                Image(systemName: "plus")
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(Color.primary)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Add or pin feeds")
@@ -1313,18 +1326,18 @@ struct HomeView: View {
 
     /// The feed filter, up top beside the tabs (Andrei, 2026-12-15:
     /// the lower filter bar lives up here as one button with a
-    /// dropdown), now one cell of the shared controls capsule above,
-    /// which draws the glass behind it. Every case filters the loaded
-    /// feed by real post fields, exactly as the bar did; the state is
-    /// the same one feedFilter for Home's social timelines, seeded
-    /// from the same saved default, and the bar's long-press actions
-    /// (the loaded count, make this the default, reset) live in the
-    /// menu so nothing the bar could do is lost. An active filter is
-    /// never hidden: its cell names it and carries an accent dot, and
-    /// the collapsed feed pill names it too. No glass style of its
-    /// own: a Menu under a glass effect is the yellow-placeholder
-    /// family, and the system glass button style inflated this circle
-    /// past the + (2026-12-16 phone QA).
+    /// dropdown), now a plain glyph on the page like the identity
+    /// row's View. Every case filters the loaded feed by real post
+    /// fields, exactly as the bar did; the state is the same one
+    /// feedFilter for Home's social timelines, seeded from the same
+    /// saved default, and the bar's long-press actions (the loaded
+    /// count, make this the default, reset) live in the menu so
+    /// nothing the bar could do is lost. An active filter is never
+    /// hidden: it names itself beside the glyph at every text size,
+    /// and the collapsed feed pill names it too. No glass anywhere
+    /// near it: a Menu under a glass effect is the
+    /// yellow-placeholder family, and the system glass button style
+    /// inflated this circle past the + (2026-12-16 phone QA).
     private var feedFilterMenu: some View {
         Menu {
             Picker("Feed filter", selection: Binding(get: { feedFilter }, set: { filter in
@@ -1369,32 +1382,22 @@ struct HomeView: View {
                 }
             }
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: "line.3.horizontal.decrease")
-                    .font(.body.weight(.semibold))
-                // The active filter by name, while there is room for a
-                // name: at accessibility sizes the dot and the
-                // accessibility value carry it and the tabs keep the
-                // width they need.
-                if feedFilter != .all, !dynamicTypeSize.isAccessibilitySize {
-                    Text(feedFilter.title)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                }
-            }
-            .foregroundStyle(feedFilter == .all ? palette.primary : palette.accent)
-            .padding(.horizontal, 8)
-            // One header-group cell, like the + beside it, growing
-            // only to name an active filter; a full touch target tall.
-            .frame(minWidth: ModulaHeaderActionGroup.cell, minHeight: ModulaLayout.minimumTouch)
-            .overlay(alignment: .topTrailing) {
-                if feedFilter != .all {
-                    Circle().fill(palette.accent).frame(width: 7, height: 7)
-                        .padding(.top, 7).padding(.trailing, 5)
+            ModulaQuietTextTabActionLabel {
+                HStack(spacing: ModulaQuietTextTabMetrics.actionContentSpacing) {
+                    Image(systemName: "line.3.horizontal.decrease")
                         .accessibilityHidden(true)
+                    // The active filter by name, at every text size:
+                    // the tabs scroll in the slot that is left, and
+                    // at accessibility sizes these actions have
+                    // their own line, so the name always has room.
+                    // The name itself is the signal, in the accent;
+                    // no dot and no capsule say it a second time.
+                    if feedFilter != .all {
+                        Text(feedFilter.title)
+                    }
                 }
             }
-            .contentShape(Rectangle())
+            .foregroundStyle(feedFilter == .all ? Color.primary : palette.accent)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Filters")
