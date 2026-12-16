@@ -93,6 +93,36 @@ struct LegalDocument: Identifiable, Hashable, Sendable {
     }
 }
 
+/// Find 548, narrow and manual: a reading place in a bundled legal
+/// document is a stable section identity plus the document version it
+/// was saved in, never a pixel offset. The person saves it deliberately
+/// with the bookmark beside a section; nothing tracks scrolling, and
+/// opening the page at the top can never overwrite a deeper place.
+/// A place from another version, or naming a section this version no
+/// longer has, is simply not offered. Local only, and the key family
+/// is in the central account purge, so it leaves on an identity switch.
+enum LegalReadingPlaceStore {
+    static let keyPrefix = "settings.legal.readingPlace.v1."
+
+    static func key(for kind: LegalDocument.Kind) -> String { keyPrefix + kind.rawValue }
+
+    static func load(document: LegalDocument, defaults: UserDefaults = .standard) -> LegalDocument.Section? {
+        guard let stored = defaults.stringArray(forKey: key(for: document.kind)),
+              stored.count == 2,
+              stored[0] == document.version else { return nil }
+        return document.sections.first { $0.id == stored[1] }
+    }
+
+    static func save(sectionID: String, document: LegalDocument, defaults: UserDefaults = .standard) {
+        guard document.sections.contains(where: { $0.id == sectionID }) else { return }
+        defaults.set([document.version, sectionID], forKey: key(for: document.kind))
+    }
+
+    static func clear(document: LegalDocument, defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: key(for: document.kind))
+    }
+}
+
 extension LegalDocument {
     // DRAFT — pending owner/legal review. Facts only; see file header.
     static let privacyPolicy = LegalDocument(

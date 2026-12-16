@@ -1503,3 +1503,44 @@ final class RelationshipListSearchTests: XCTestCase {
         XCTAssertEqual(RelationshipListSearch.announcement(matches: 1, total: 1, query: "x"), "1 of 1 account")
     }
 }
+
+/// Find 548: a legal reading place is a section identity in one exact
+/// document version, never an offset and never a stale section.
+final class LegalReadingPlaceTests: XCTestCase {
+    private func defaults() -> UserDefaults {
+        let suite = "legal-reading-place-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        return defaults
+    }
+
+    func testRoundTripAndClear() {
+        let defaults = defaults()
+        let document = LegalDocument.document(.privacy)
+        let section = document.sections[1]
+        LegalReadingPlaceStore.save(sectionID: section.id, document: document, defaults: defaults)
+        XCTAssertEqual(LegalReadingPlaceStore.load(document: document, defaults: defaults)?.id, section.id)
+        LegalReadingPlaceStore.clear(document: document, defaults: defaults)
+        XCTAssertNil(LegalReadingPlaceStore.load(document: document, defaults: defaults))
+    }
+
+    func testUnknownSectionIsNotSavedOrOffered() {
+        let defaults = defaults()
+        let document = LegalDocument.document(.terms)
+        LegalReadingPlaceStore.save(sectionID: "no-such-section", document: document, defaults: defaults)
+        XCTAssertNil(LegalReadingPlaceStore.load(document: document, defaults: defaults))
+        defaults.set([document.version, "removed"], forKey: LegalReadingPlaceStore.key(for: document.kind))
+        XCTAssertNil(LegalReadingPlaceStore.load(document: document, defaults: defaults))
+    }
+
+    func testAnotherVersionIsNotOffered() {
+        let defaults = defaults()
+        let document = LegalDocument.document(.privacy)
+        defaults.set(["0.0.0-old", document.sections[0].id], forKey: LegalReadingPlaceStore.key(for: document.kind))
+        XCTAssertNil(LegalReadingPlaceStore.load(document: document, defaults: defaults))
+    }
+
+    func testPurgeFamilyCoversTheKey() {
+        XCTAssertTrue(AccountScopedDefaultsPurge.accountKeyPrefixes.contains(LegalReadingPlaceStore.keyPrefix))
+    }
+}
