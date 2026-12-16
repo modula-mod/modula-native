@@ -273,6 +273,39 @@ enum RelationshipListKind: String, Sendable {
     }
 }
 
+/// Finds 637 (search-primary half only) and 534, this list only.
+/// The server response carries no cursor, but that alone does not prove
+/// an unpaginated complete set, so no system section index or
+/// alphabetical completeness is claimed: search filters exactly the
+/// authorised rows this page loaded, in the server's own order. The
+/// result count is announced once the typing settles; focus never moves.
+enum RelationshipListSearch {
+    static func terms(_ query: String) -> [String] {
+        query.split(whereSeparator: { $0.isWhitespace })
+            .map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: "@")) }
+            .filter { !$0.isEmpty }
+    }
+
+    static func filtered(_ items: [RelationshipListResponse.Item], query: String) -> [RelationshipListResponse.Item] {
+        let terms = terms(query)
+        guard !terms.isEmpty else { return items }
+        return items.filter { item in
+            terms.allSatisfy { term in
+                [item.displayName, item.handle].contains {
+                    $0.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+                }
+            }
+        }
+    }
+
+    /// Nil when not searching, so clearing never announces a stale count.
+    static func announcement(matches: Int, total: Int, query: String) -> String? {
+        guard !terms(query).isEmpty else { return nil }
+        if matches == 0 { return "No matches in this list" }
+        return "\(matches) of \(total) \(total == 1 ? "account" : "accounts")"
+    }
+}
+
 struct RelationshipListView: View {
     let kind: RelationshipListKind
     @Environment(AppEnvironment.self) private var app
@@ -282,6 +315,11 @@ struct RelationshipListView: View {
     @State private var error: String?
     @State private var working: Set<String> = []
     @State private var pendingUndo: RelationshipListResponse.Item?
+    @State private var query = ""
+
+    private var visibleItems: [RelationshipListResponse.Item] {
+        RelationshipListSearch.filtered(items, query: query)
+    }
 
     var body: some View {
         // Empty, signed out or failed centres; the skeleton and any
@@ -299,11 +337,46 @@ struct RelationshipListView: View {
                 ModulaEmptyState(title: kind == .muted ? "No muted accounts" : "No blocked accounts", message: kind.emptyMessage, symbol: kind.symbol, fillsHeight: false)
                     .frame(maxWidth: .infinity, minHeight: 240)
             } else if !items.isEmpty {
-                SettingsGroup(title: kind.title, subtitle: kind == .muted ? "Unmuting brings their posts back to your feeds." : "Unblocking lets them see your identity again. They aren’t notified.") {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                            row(item)
-                            if index < items.count - 1 { SettingsDivider() }
+                // Search stays primary and visible (find 637); it reads
+                // only the rows already loaded for this account.
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    TextField("Search name or @handle", text: $query)
+                        .textFieldStyle(.plain)
+                        .submitLabel(.search)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .accessibilityIdentifier("settings.relationships.search")
+                    if !query.isEmpty {
+                        Button("Clear") { query = "" }
+                            .font(.subheadline.weight(.semibold))
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("settings.relationships.search.clear")
+                    }
+                }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 48)
+                .background(Color.primary.opacity(0.06), in: Capsule())
+
+                if let count = RelationshipListSearch.announcement(matches: visibleItems.count, total: items.count, query: query) {
+                    Text(count)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("settings.relationships.search.count")
+                }
+
+                if visibleItems.isEmpty {
+                    ModulaEmptyState(title: "No matches in this list", message: "Try another name or handle, or clear the search.", symbol: "magnifyingglass", fillsHeight: false)
+                        .frame(maxWidth: .infinity, minHeight: 180)
+                } else {
+                    SettingsGroup(title: kind.title, subtitle: kind == .muted ? "Unmuting brings their posts back to your feeds." : "Unblocking lets them see your identity again. They aren’t notified.") {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(visibleItems.enumerated()), id: \.element.id) { index, item in
+                                row(item)
+                                if index < visibleItems.count - 1 { SettingsDivider() }
+                            }
                         }
                     }
                 }
@@ -316,6 +389,14 @@ struct RelationshipListView: View {
         .navigationTitle(kind.title)
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
+        // Find 534: announce the settled count, never move focus, and
+        // never speak on every keystroke (a new query cancels this task).
+        .task(id: "\(query)|\(visibleItems.count)|\(items.count)") {
+            guard let message = RelationshipListSearch.announcement(matches: visibleItems.count, total: items.count, query: query) else { return }
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            AccessibilityNotification.Announcement(message).post()
+        }
         .refreshable { await load() }
         .confirmationDialog("\(kind.actionTitle) @\(pendingUndo?.handle ?? "")?", isPresented: Binding(get: { pendingUndo != nil }, set: { if !$0 { pendingUndo = nil } }), titleVisibility: .visible) {
             if let item = pendingUndo {
