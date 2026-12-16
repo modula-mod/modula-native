@@ -13,7 +13,12 @@ struct ProfileEditView: View {
     @State private var confirmsDiscard = false
     @State private var confirmsLogOut = false
     @State private var mediaAction: ProfileMediaWorkspaceAction?
-    @State private var mediaViewer: ModulaMediaViewerItem?
+    @State private var mediaViewer: IdentityPictureViewerContext?
+    /// The same server-gated history the identity screen reads
+    /// (#558); unloaded while it is held, so this viewer is the
+    /// production-safe one alone.
+    @State private var identityMediaStore = IdentityMediaStore()
+    @State private var pendingMediaAction: ProfileMediaWorkspaceAction?
     @State private var showsAvatarOverlays = false
     @State private var mediaMenu: ProfileMediaKind?
     @FocusState private var focus: Field?
@@ -156,8 +161,20 @@ struct ProfileEditView: View {
         .profileMediaWorkspace(profile: liveProfile, action: $mediaAction) { kind in
             openViewer(kind)
         }
-        .fullScreenCover(item: $mediaViewer) { item in
-            ModulaMediaViewer(items: [item], initialID: item.id) {
+        .fullScreenCover(item: $mediaViewer, onDismiss: {
+            if let pending = pendingMediaAction {
+                pendingMediaAction = nil
+                mediaAction = pending
+            }
+        }) { context in
+            IdentityPictureViewer(
+                profile: context.profile, kind: context.kind,
+                standing: .primaryOwner, store: identityMediaStore,
+                onOwnerAction: { action in
+                    pendingMediaAction = action
+                    mediaViewer = nil
+                }
+            ) {
                 mediaViewer = nil
             }
         }
@@ -960,26 +977,9 @@ struct ProfileEditView: View {
     }
 
     private func openViewer(_ kind: ProfileMediaKind) {
-        guard let liveProfile else { return }
-        switch kind {
-        case .avatar:
-            mediaViewer = ModulaMediaViewerItem(
-                title: "Identity image",
-                url: liveProfile.avatarURL,
-                accessibilityDescription: "\(liveProfile.displayName)'s identity image",
-                shareGate: .established,
-                sharePayload: liveProfile.mediaSharePayload(title: "Identity image", imageURL: liveProfile.avatarURL)
-            )
-        case .cover:
-            guard liveProfile.coverURL != nil else { return }
-            mediaViewer = ModulaMediaViewerItem(
-                title: "Cover photo",
-                url: liveProfile.coverURL,
-                accessibilityDescription: "\(liveProfile.displayName)'s cover photo",
-                shareGate: .established,
-                sharePayload: liveProfile.mediaSharePayload(title: "Cover photo", imageURL: liveProfile.coverURL)
-            )
-        }
+        guard let liveProfile, hasMedia(kind) else { return }
+        mediaViewer = IdentityPictureViewerContext(
+            profile: liveProfile, kind: kind, standing: .primaryOwner)
     }
 
     private func attemptDismiss() {
