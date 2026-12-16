@@ -283,22 +283,35 @@ struct ModulaReactionPicker: View {
     }
 }
 
-/// Shared glass reaction summary: up to three stacked top emoji plus the total count.
+/// Shared reaction summary: up to three top emoji plus the total count.
+/// On media it keeps its glass backing so it stays readable over a
+/// picture; on the page it is plain -- Andrei, 2026-12-16: no
+/// background, no border in post -- so no capsule and no circle behind
+/// or around an emoji, and the emoji sit side by side instead of
+/// stacked over each other.
 struct ModulaReactionSummaryLabel: View {
     let emojis: [String]
     let count: Int
     var onMedia = false
-    @ModulaLivePalette private var palette
 
+    @ViewBuilder
     var body: some View {
+        if onMedia {
+            label.modulaGlass(in: Capsule(), interactive: true)
+        } else {
+            label
+        }
+    }
+
+    private var label: some View {
         HStack(spacing: 5) {
-            HStack(spacing: -6) {
+            HStack(spacing: onMedia ? -6 : 2) {
                 ForEach(Array(emojis.prefix(3).enumerated()), id: \.element) { index, emoji in
                     Text(emoji)
                         .font(.system(size: 12))
                         .frame(width: 20, height: 20)
-                        .background(Circle().fill(onMedia ? Color.black.opacity(0.4) : palette.surface))
-                        .overlay(Circle().strokeBorder(onMedia ? Color.white.opacity(0.18) : Color.primary.opacity(0.08), lineWidth: 0.5))
+                        .background(Circle().fill(onMedia ? Color.black.opacity(0.4) : Color.clear))
+                        .overlay(Circle().strokeBorder(onMedia ? Color.white.opacity(0.18) : Color.clear, lineWidth: 0.5))
                         .zIndex(Double(3 - index))
                 }
             }
@@ -313,7 +326,8 @@ struct ModulaReactionSummaryLabel: View {
         }
         .padding(.leading, ModulaSpacing.xxs)
         .padding(.trailing, ModulaSpacing.xs)
-        .frame(minHeight: 28)
-        .modulaGlass(in: Capsule(), interactive: true)
+        // Plain on the page, but still a real 44 pt target.
+        .frame(minHeight: onMedia ? 28 : 44)
+        .contentShape(Rectangle())
     }
 }
