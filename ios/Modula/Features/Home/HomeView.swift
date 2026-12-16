@@ -485,21 +485,10 @@ struct HomeView: View {
             feedPickerOpen.toggle()
             HapticEngine.shared.play(.selection)
         } label: {
-            HStack(spacing: 3) {
-                Text(showsBoard ? boardTab.title : currentSegment.title)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Image(systemName: "chevron.down")
-                    .font(.caption2.weight(.bold))
-                    .rotationEffect(.degrees(feedPickerOpen && !reduceMotion ? 180 : 0))
-            }
-            .foregroundStyle(palette.primary)
-            .padding(.horizontal, 10)
-            .frame(minHeight: 36)
-            .modulaGlass(in: Capsule(), interactive: true, neverClear: true)
-            .frame(maxWidth: 150, minHeight: ModulaLayout.minimumTouch)
-            .contentShape(Rectangle())
+            homeFeedPickerLabel
+                .modulaGlass(in: Capsule(), interactive: true, neverClear: true)
+                .frame(maxWidth: 150, minHeight: ModulaLayout.minimumTouch)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityFocused($feedPillFocused)
@@ -507,6 +496,26 @@ struct HomeView: View {
         .accessibilityValue(feedPickerOpen ? "Expanded" : "Collapsed")
         .accessibilityHint("Choose a feed")
         .accessibilityIdentifier("home.feed.picker")
+    }
+
+    /// The pill's label at its exact measure, glass aside. Drawn once
+    /// for the pill itself and once, hidden, as the space the pill
+    /// always reserves beside the wordmark (see homePrincipal), so
+    /// the reserve can never drift from the real pill: same title,
+    /// same type, same padding, same frames.
+    private var homeFeedPickerLabel: some View {
+        HStack(spacing: 3) {
+            Text(showsBoard ? boardTab.title : currentSegment.title)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Image(systemName: "chevron.down")
+                .font(.caption2.weight(.bold))
+                .rotationEffect(.degrees(feedPickerOpen && !reduceMotion ? 180 : 0))
+        }
+        .foregroundStyle(palette.primary)
+        .padding(.horizontal, 10)
+        .frame(minHeight: 36)
     }
 
     private var feedPickerEffectsOff: Bool {
@@ -815,9 +824,36 @@ struct HomeView: View {
         HStack(spacing: 8) {
             ModulaShellWordmark(brand: app.appearance.brandWordmark)
                 .accessibilityAddTraits(.isHeader)
-            if homeTabsAway {
-                homeFeedPicker
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92, anchor: .leading)))
+            // The pill's space is reserved whether the pill is showing
+            // or not (Andrei, 2026-12-16 01:12: "When scrolling down
+            // the logo glitches, it shouldn't"). The pill used to be
+            // inserted into this HStack when the tabs scrolled away
+            // and removed when they returned, inside the snappy
+            // animation on homeTabsAway -- so the principal toolbar
+            // item changed intrinsic width mid-scroll and the system
+            // animated the whole item, wordmark included, to its new
+            // frame: on his video the one wordmark (there is no second
+            // logo) jumped right as the Following pill appeared and
+            // was thrown left, partly off screen, as it left, settling
+            // back at the same place both times. Now the hidden label
+            // holds the pill's exact measure at all times and the real
+            // pill is only an overlay on that reserve, so the item is
+            // the same size in both states, there is no layout change
+            // for the animation to carry, and the wordmark cannot move
+            // -- only the pill fades (and, without Reduce Motion,
+            // settles from a slight leading scale) in space that was
+            // already its own. The reserve draws no glass and is hidden
+            // and accessibility-hidden, so nothing shows or is read
+            // out while the tabs are on screen.
+            ZStack(alignment: .leading) {
+                homeFeedPickerLabel
+                    .frame(maxWidth: 150, minHeight: ModulaLayout.minimumTouch)
+                    .hidden()
+                    .accessibilityHidden(true)
+                if homeTabsAway {
+                    homeFeedPicker
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92, anchor: .leading)))
+                }
             }
         }
     }
