@@ -15,15 +15,18 @@ struct MolibooCardCollectionView: View {
     private var families: [MolibooRegistryFamily] {
         (registry?.families ?? []).sorted { ($0.range.first ?? 0) < ($1.range.first ?? 0) }
     }
-    private var visible: [MolibooGalleryCard] {
-        cards.filter { familyFilter == nil || $0.familyId == familyFilter }
-    }
 
     private let columns = [
         GridItem(.adaptive(minimum: 148, maximum: 200), spacing: 14, alignment: .top)
     ]
 
     var body: some View {
+        // Batch P: cards sorts the registry and builds every card and
+        // theme. The grid, its count and the total each read a computed
+        // copy, so one render built the whole catalogue three times.
+        // Same cards, same filter, bound once for this render.
+        let cards = self.cards
+        let visible = cards.filter { familyFilter == nil || $0.familyId == familyFilter }
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 header

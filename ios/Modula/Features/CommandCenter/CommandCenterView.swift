@@ -155,6 +155,13 @@ struct CommandCenterView: View {
                 // section and re-matched every command: O(rows²) matcher passes per keystroke.
                 let sectionList = sections
                 let indexByID = Self.indexByID(sectionList)
+                // Batch P: each hit section read its computed list for
+                // the empty check and again for the rows, so modules
+                // scanned the catalogue twice per keystroke render.
+                // All three already answer empty for an empty query.
+                let people = self.people
+                let posts = self.posts
+                let modules = self.modules
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: sectionSpacing, pinnedViews: []) {
@@ -178,9 +185,14 @@ struct CommandCenterView: View {
                                     ProgressView().frame(maxWidth: .infinity)
                                 }
                             }
-                            if currentPage == nil, trimmed.isEmpty, !pages.isEmpty {
-                                CommandSectionView(title: "Pages") {
-                                    ForEach(pages) { page in pageRow(page) }
+                            if currentPage == nil, trimmed.isEmpty {
+                                // Batch P: the registry pages were built
+                                // for the empty check and again for the rows.
+                                let pages = self.pages
+                                if !pages.isEmpty {
+                                    CommandSectionView(title: "Pages") {
+                                        ForEach(pages) { page in pageRow(page) }
+                                    }
                                 }
                             }
                             if let page = currentPage, sectionList.isEmpty {
@@ -209,9 +221,13 @@ struct CommandCenterView: View {
                     }
                     .modulaSoftScrollEdge()
                     .onChange(of: selectedIndex) { _, index in
-                        guard index >= 0, index < flatCommands.count else { return }
+                        // Batch P: flatCommands rebuilds every section,
+                        // matcher included; the bounds check and the
+                        // row it scrolls to read one copy.
+                        let commands = flatCommands
+                        guard index >= 0, index < commands.count else { return }
                         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.12)) {
-                            proxy.scrollTo(flatCommands[index].id.rawValue, anchor: .center)
+                            proxy.scrollTo(commands[index].id.rawValue, anchor: .center)
                         }
                     }
                 }
@@ -274,14 +290,16 @@ struct CommandCenterView: View {
     }
 
     private func moveSelection(_ delta: Int) {
-        guard !flatCommands.isEmpty else { return }
-        selectedIndex = max(0, min(flatCommands.count - 1, selectedIndex + delta))
+        let commands = flatCommands
+        guard !commands.isEmpty else { return }
+        selectedIndex = max(0, min(commands.count - 1, selectedIndex + delta))
         HapticEngine.shared.play(.selection)
     }
 
     private func executeSelected() {
-        guard selectedIndex >= 0, selectedIndex < flatCommands.count else { return }
-        run(flatCommands[selectedIndex])
+        let commands = flatCommands
+        guard selectedIndex >= 0, selectedIndex < commands.count else { return }
+        run(commands[selectedIndex])
     }
 
     private func pageRow(_ page: CommandPage) -> some View {
