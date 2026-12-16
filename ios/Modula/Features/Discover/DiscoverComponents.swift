@@ -62,6 +62,9 @@ struct DiscoverTopicCard: View {
     var rank: Int?
     /// In a grid the card fills its column so gutters stay equal; in a rail it keeps its fixed 168 pt width.
     var fillsWidth: Bool = false
+    /// Find 519: set only by Search, so the matched terms are marked
+    /// in the label itself; nil everywhere else leaves the card plain.
+    var highlightQuery: String? = nil
     var action: () -> Void
     @Environment(AppEnvironment.self) private var app
     @Environment(\.modulaHeroScope) private var heroScope
@@ -81,7 +84,7 @@ struct DiscoverTopicCard: View {
                             .monospacedDigit()
                             .foregroundStyle(.white.opacity(0.72))
                     }
-                    Text(topic.label)
+                    Text(SearchHighlight.attributed(topic.label, query: highlightQuery ?? ""))
                         .font(.headline)
                         .foregroundStyle(.white)
                         .lineLimit(2)
@@ -169,6 +172,8 @@ struct DiscoverTopicArtwork: View {
 struct DiscoverPersonRow: View {
     let person: DiscoverPerson
     var followBusy: Bool
+    /// Find 519: set only by Search; nil elsewhere leaves the row plain.
+    var highlightQuery: String? = nil
     var onOpen: () -> Void
     var onFollow: () -> Void
     @Environment(AppEnvironment.self) private var app
@@ -205,7 +210,7 @@ struct DiscoverPersonRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Button(action: openPerson) {
-                        Text(person.displayName)
+                        Text(SearchHighlight.attributed(person.displayName, query: highlightQuery ?? ""))
                             .font(.body.weight(.semibold))
                             .lineLimit(2)
                     }
@@ -231,13 +236,13 @@ struct DiscoverPersonRow: View {
                     // search/people rows, only from DTO data.
                     AffiliationBylineBadge(affiliations: person.affiliations, size: 15)
                 }
-                Text("@\(person.handle)")
+                Text(SearchHighlight.attributed("@\(person.handle)", query: highlightQuery ?? ""))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                     .accessibilityHidden(true)
                 if let bio = person.bio {
-                    Text(bio)
+                    Text(SearchHighlight.attributed(bio, query: highlightQuery ?? ""))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)

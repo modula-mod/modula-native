@@ -258,8 +258,19 @@ struct ModulaRemoteImage<Content: View>: View {
         _phase = State(initialValue: cached.map { .success($0) } ?? .loading)
     }
 
+    private var showsRealImage: Bool {
+        if case .success = phase { return true }
+        return false
+    }
+
     var body: some View {
         content(phase)
+            // Find 545: Smart Invert must not recolour real media.
+            // Only a decoded image opts out — loading and failure
+            // states are chrome and text, and invert like the rest
+            // of the screen. Classic Invert still inverts all, by
+            // the system's design.
+            .accessibilityIgnoresInvertColors(showsRealImage)
             .task(id: TaskIdentity(cacheKey: cacheKey, url: url, retryID: retryID)) {
                 await load()
             }
@@ -324,12 +335,19 @@ enum ModulaImagePrefetcher {
     /// Round 11 speed: how many prefetches may run at once. Fast scrolls used to queue dozens,
     /// all competing with the images actually on screen; metered links / Low Power get fewer and
     /// Data Saver on a metered link gets none (on-screen images still load).
-    nonisolated static func budget(dataSaver: Bool, expensive: Bool, lowPower: Bool, preload: Bool = true) -> Int {
+    nonisolated static func budget(dataSaver: Bool, expensive: Bool, lowPower: Bool, preload: Bool = true,
+                                   thermal: ProcessInfo.ThermalState = .nominal) -> Int {
         // Find 421: the preload switch governed video and stories but
         // never image prefetch, so "off" still warmed the image cache.
         if !preload { return 0 }
         if dataSaver && expensive { return 0 }
-        if expensive || lowPower { return 2 }
+        // Find 546, speculative rung only: a hot phone sheds image
+        // prefetch before the system throttles the whole app. Fair
+        // narrows it, serious and critical stop it; on-screen images
+        // always load, and nothing the person asked for is delayed.
+        // No ambient-animation or autoplay rung is claimed here.
+        if thermal == .serious || thermal == .critical { return 0 }
+        if expensive || lowPower || thermal == .fair { return 2 }
         return 6
     }
 
@@ -341,7 +359,8 @@ enum ModulaImagePrefetcher {
         let limit = budget(dataSaver: ModulaPreferences.dataSaver,
                            expensive: NetworkConditions.shared.isExpensive,
                            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
-                           preload: ModulaPreferences.preloadMedia)
+                           preload: ModulaPreferences.preloadMedia,
+                           thermal: ProcessInfo.processInfo.thermalState)
         // Over budget: skip without marking it requested, so a later pass can still fetch it.
         guard inFlight < limit else { return }
         requested.insert(cacheKey)

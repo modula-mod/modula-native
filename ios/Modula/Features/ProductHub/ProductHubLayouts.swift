@@ -1253,7 +1253,11 @@ struct ProductHubKindRail: View {
                 Image(systemName: symbol).font(.caption.weight(.semibold))
                 Text(title).font(.subheadline.weight(.semibold))
                 if count > 0 {
+                    // Find 532: only the changed digits move when a
+                    // shelf count really changes; still under Reduce Motion.
                     Text("\(count)").font(.caption.weight(.bold).monospacedDigit()).opacity(0.7)
+                        .contentTransition(.numericText(value: Double(count)))
+                        .animation(reduceMotion ? nil : .snappy, value: count)
                 }
             }
             .foregroundStyle(isSelected ? Color.modulaOnPrimary : .primary)
