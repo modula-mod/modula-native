@@ -314,6 +314,7 @@ struct ModulaGlassSendButton: View {
     var size: CGFloat = 44
     var tint: Color = .accentColor
     var action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         // Visible disc is smaller than the 44pt touch target; no glow ring or scale-up.
@@ -331,7 +332,7 @@ struct ModulaGlassSendButton: View {
                     Image(systemName: systemImage)
                         .font(.system(size: disc * 0.46, weight: .bold))
                         .foregroundStyle(ink)
-                        .contentTransition(.symbolEffect(.replace))
+                        .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
                 }
             }
             .frame(width: size, height: size)

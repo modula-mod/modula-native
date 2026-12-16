@@ -37,6 +37,7 @@ struct ModulaInlineCamera: View {
     @State private var flash: AVCaptureDevice.FlashMode = .off
     @State private var flashPulse = false
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -240,7 +241,7 @@ struct ModulaInlineCamera: View {
             Image(systemName: symbol)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(.white)
-                .contentTransition(.symbolEffect(.replace))
+                .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
                 .frame(width: 36, height: 36)
                 .modulaGlass(in: Circle(), interactive: true)
         }
