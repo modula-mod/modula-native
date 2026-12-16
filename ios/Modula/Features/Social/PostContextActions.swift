@@ -78,7 +78,7 @@ enum PostOwnership: Equatable, Sendable {
             delete: canEditOrDelete && capabilities.deleteOwnPost,
             authorActions: self == .other,
             feedback: self == .other && !PostFeedbackTruth.actionIDs(isOwn: false, capabilities: capabilities).isEmpty,
-            report: self == .other)
+            report: self == .other && capabilities.reportPost)
     }
 }
 
@@ -170,7 +170,7 @@ enum PostContextActions {
         if capabilities.communityNotesCreate {
             items.append(.init(id: "community-note", title: "Add a Community Note", systemImage: "megaphone"))
         }
-        if rows.report, capabilities.reportPost {
+        if rows.report {
             items.append(.init(id: "report", title: "Report post", systemImage: "flag", role: .destructive))
             items.append(.init(id: "spam", title: "Mark as spam", systemImage: "exclamationmark.octagon", role: .destructive))
         }
@@ -342,13 +342,12 @@ struct PostOptionsMenuContent: View {
             if capabilities.communityNotesCreate {
                 Button("Add a Community Note", systemImage: "megaphone") { onSelect("community-note") }
             }
-            // Reports ride the author endpoint, so a payload with no
-            // author gets no row the executor would silently drop
-            // (PR 758 re-review menu audit).
-            // Combined: rows.report is the true-stranger
-            // standing (never a managed post), and the author
-            // gate above still applies.
-            if rows.report, post.author != nil {
+            // rows.report is the true-stranger standing (never a
+            // managed post) with the capability on. No author gate:
+            // the report targets the post itself, so a payload with
+            // no author is still reportable, and the executor says
+            // so out loud if the server refuses it.
+            if rows.report {
                 Section {
                     Menu {
                         Button("Report post", systemImage: "flag", role: .destructive) { onSelect("report") }
@@ -798,14 +797,12 @@ private struct PostMenuOverlay: View {
         .accessibilityElement(children: .combine)
     }
 
-    static let reportReasons: [(String, String)] = [
-        ("spam", "Spam"),
-        ("harassment", "Harassment or bullying"),
-        ("hate", "Hate speech"),
-        ("misinformation", "Misleading information"),
-        ("violence", "Violence or threats"),
-        ("other", "Something else"),
-    ]
+    /// Only categories the server accepts. This panel used to offer
+    /// hate / misinformation / violence, every one refused with
+    /// VALIDATION_FAILED; it is not mounted today, and it must not
+    /// come back carrying rows that cannot work.
+    static let reportReasons: [(String, String)] =
+        ModulaReportCategory.allCases.map { ($0.rawValue, $0.title) }
 
     private func row(_ id: String, _ title: String, _ symbol: String?, destructive: Bool = false, trailing: String? = nil, emphasized: Bool = false, panel: String = "main") -> some View {
         let key = "\(panel).\(id)"
@@ -1155,13 +1152,10 @@ enum PostMenuExecutor {
             // is only this in-memory hide, and the copy says so.
             hide(post, app: app)
             flashUndo(PostFeedbackTruth.postHiddenForNow, post: post, app: app)
-        case "report":
-            report(post, category: "other", details: "Post \(post.id)", app: app, done: "Thanks, report sent")
-        case "spam":
-            report(post, category: "spam", details: "Post \(post.id) marked as spam", app: app, done: "Marked as spam")
+        case "report", "spam":
+            reportAction(id, post: post, ownership: request.ownership, app: app)
         case let value where value.hasPrefix("report:"):
-            let category = String(value.dropFirst("report:".count))
-            report(post, category: category, details: "Post \(post.id)", app: app, done: "Thanks, report sent")
+            reportAction(value, post: post, ownership: request.ownership, app: app)
         case "follow-author":
             guard let author = post.author else { return }
             Task {
@@ -1222,13 +1216,46 @@ enum PostMenuExecutor {
         }
     }
 
-    /// Post reports ride the existing profile-report endpoint with the post id in details.
-    private static func report(_ post: SocialPost, category: String, details: String, app: AppEnvironment, done: String) {
-        guard let author = post.author else { return }
+    /// The one post-report route, for the live menu and for every
+    /// host handed a data-menu action (the standard card's VoiceOver
+    /// actions reach Home, the identity screen, post detail and the
+    /// shared feed card). Those hosts used to drop "spam" -- and post
+    /// detail dropped "report" too -- into `default`, so turning the
+    /// capability on would have drawn fake controls. Returns false
+    /// only when the id is not a report, so a host can fall through.
+    @discardableResult
+    static func reportAction(
+        _ id: String,
+        post: SocialPost,
+        ownership: PostOwnership,
+        app: AppEnvironment,
+        onSuccess: (@MainActor () -> Void)? = nil
+    ) -> Bool {
+        guard let category = ModulaReportCategory.postAction(id) else { return false }
+        report(post, category: category, ownership: ownership, app: app, onSuccess: onSuccess)
+        return true
+    }
+
+    /// Sends the report against the post itself, hides it here only
+    /// once the server has it, and says plainly when it could not be
+    /// sent. A managed post is refused here as well as in the rows,
+    /// so a stale or hand-built action can never report your own.
+    static func report(
+        _ post: SocialPost,
+        category: ModulaReportCategory,
+        ownership: PostOwnership,
+        app: AppEnvironment,
+        onSuccess: (@MainActor () -> Void)? = nil
+    ) {
+        guard ownership == .other, app.postActions.capabilities.reportPost else { return }
         Task {
-            if await app.profile.report(profileID: author.id, category: category, details: details) {
+            if await app.postActions.reportPost(post, category: category) {
                 hide(post, app: app)
-                app.navigation.flash(done, symbol: "checkmark.shield")
+                app.navigation.flash(category == .spam ? "Marked as spam" : "Thanks, report sent",
+                                     symbol: "checkmark.shield")
+                onSuccess?()
+            } else {
+                app.navigation.flash("That report could not be sent. Nothing was changed.", symbol: "flag")
             }
         }
     }

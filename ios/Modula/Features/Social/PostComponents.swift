@@ -1167,8 +1167,13 @@ struct SharedFeedPostCard: View {
                     app.navigation.flash("Muted @\(author.handle)", symbol: "speaker.slash")
                 }
             }
-        case "report", "block-author":
-            // Report/block flows live on the post page, which owns the confirmation UI.
+        case "report", "spam":
+            // Sent here, against the post itself. This used to open
+            // the post page for "report" -- whose handler dropped it
+            // -- and drop "spam" outright.
+            PostMenuExecutor.reportAction(action.id, post: post, ownership: app.postOwnership(for: post), app: app)
+        case "block-author":
+            // The block confirmation lives on the post page.
             open(post, .root)
         case "edit-post": app.navigation.push(.post(post.id, .edit))
         case "delete": Task { _ = await app.postActions.deletePost(post) }

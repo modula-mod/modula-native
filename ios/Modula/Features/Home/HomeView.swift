@@ -1878,16 +1878,13 @@ struct HomeView: View {
         HapticEngine.shared.play(.navigation)
     }
 
-    private func report(_ post: SocialPost, reason: String) {
+    private func report(_ post: SocialPost, reason: ModulaReportCategory) {
         reportTarget = nil
-        guard let author = post.author else { return }
-        Task {
-            if await app.profile.report(profileID: author.id, category: reason, details: "Post \(post.id)") {
-                app.postActions.hideLocally(post)
-                app.home.syncVisibleEngagement()
-                app.navigation.flash("Thanks, report sent", symbol: "checkmark.shield")
-            }
-        }
+        // Against the post itself, in a category the server accepts.
+        // This sent the dialog's display string ("Harassment or
+        // bullying") as the category, against the author, so
+        // Greenfield refused every Home report.
+        PostMenuExecutor.report(post, category: reason, ownership: app.postOwnership(for: post), app: app)
     }
 
     private func block(_ post: SocialPost) {
@@ -1931,6 +1928,8 @@ struct HomeView: View {
         case "report":
             reportTarget = post
             HapticEngine.shared.play(.warning)
+        case "spam":
+            PostMenuExecutor.reportAction(action.id, post: post, ownership: app.postOwnership(for: post), app: app)
         case "follow-author":
             if let author = post.author {
                 Task {
@@ -4406,7 +4405,7 @@ struct HomeQuoteCard: View {
 private struct HomeReportDialogs: ViewModifier {
     @Binding var reportTarget: SocialPost?
     @Binding var blockTarget: SocialPost?
-    var onReport: (SocialPost, String) -> Void
+    var onReport: (SocialPost, ModulaReportCategory) -> Void
     var onBlock: (SocialPost) -> Void
 
     func body(content: Content) -> some View {
@@ -4417,8 +4416,8 @@ private struct HomeReportDialogs: ViewModifier {
                 titleVisibility: .visible,
                 presenting: reportTarget
             ) { post in
-                ForEach(["Spam", "Harassment or bullying", "Inappropriate content", "Misinformation", "Something else"], id: \.self) { reason in
-                    Button(reason, role: .destructive) { onReport(post, reason) }
+                ForEach(ModulaReportCategory.allCases) { reason in
+                    Button(reason.title, role: .destructive) { onReport(post, reason) }
                 }
                 Button("Cancel", role: .cancel) { reportTarget = nil }
             } message: { post in

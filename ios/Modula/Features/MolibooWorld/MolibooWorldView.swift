@@ -400,7 +400,7 @@ struct MolibooWorldView: View {
         if let presented = celebrationStore?.presented { return .milestone(id: presented.idempotencyKey) }
         if let runID = chat?.activeRunID { return .working(runID: runID) }
         if let phase = chat?.phase {
-            if case .failed = phase { return .blocked }
+            if case .failed = phase { return .failed }
             if case .unavailable = phase { return .blocked }
         }
         return .none

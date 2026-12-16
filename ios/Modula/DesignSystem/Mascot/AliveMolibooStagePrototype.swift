@@ -436,10 +436,16 @@ struct AliveMolibooStagePrototypeView: View {
             // its subdued greeting rather than performing cheer.
             if ambientIndex == 0, spriteCapable {
                 settle()
-                if ![.sleepy, .shy].contains(fences.restingExpression) {
+                if [.sleepy, .shy, .neutral].contains(fences.restingExpression) {
+                    // Subdued means subdued: the old code skipped the
+                    // smile but still waved, so a tired or lonely
+                    // being performed cheer on open. Play the
+                    // scheduler's own quiet beat instead.
+                    applyAmbient(beat)
+                } else {
                     show(.smile, for: beat.expressionSeconds)
+                    react(.wave, sound: false)   // never a sound on load
                 }
-                react(.wave, sound: false)   // never a sound on load
             } else if let flourish = MolibooLife.flourish(index: ambientIndex, beat: beat,
                                                           spriteCapable: spriteCapable) {
                 settle()
@@ -516,10 +522,8 @@ struct AliveMolibooStagePrototypeView: View {
                         }
                         var effects = context
                         MolibooStageEffects.draw(
-                            state: signal.isReal || dozing ? nil
-                                : MolibooLife.drawnReaction(spriteReaction,
-                                                            spriteCapable: scene.sprite != nil),
-                            startedAt: spriteReactionStartedAt, until: spriteReactionUntil,
+                            state: scene.effectState,
+                            startedAt: scene.effectStartedAt, until: scene.effectUntil,
                             at: timeline.date, centreFraction: scene.centreFraction,
                             size: size, largeFigure: compact,
                             still: reduceMotion || lowPower, in: &effects)
@@ -551,6 +555,11 @@ struct AliveMolibooStagePrototypeView: View {
         /// names itself, so VoiceOver hears Dancing or Waking up rather
         /// than the resting plan underneath it.
         var statusLabel: String
+        /// Effects actually drawn: a standing reaction, or the real
+        /// milestone's own celebration sparkles.
+        var effectState: MolibooSpriteState?
+        var effectStartedAt: Date
+        var effectUntil: Date?
     }
 
     /// Clean sprite for a DNA v2 being, dressed or bare (2026-12-13).
@@ -568,11 +577,15 @@ struct AliveMolibooStagePrototypeView: View {
         let look = MolibooSpriteAdapter.look(identity)
         if let spriteReaction, let spriteReactionUntil, spriteReactionUntil > date,
            !signal.isReal, !dozing {
+            let chained = MolibooLife.chained(
+                spriteReaction,
+                elapsed: max(0, date.timeIntervalSince(spriteReactionStartedAt)),
+                tempo: personality.tempo, lowPower: lowPower)
             let still = plan.isStill || reduceMotion
-                || (lowPower && [.dance, .celebrate, .shakeDry, .wakeStretch].contains(spriteReaction))
+                || (lowPower && [.dance, .celebrate, .shakeDry, .wakeStretch].contains(chained.state))
             return (look, MolibooSpriteClips.pose(
-                state: spriteReaction, family: look.family,
-                at: max(0, date.timeIntervalSince(spriteReactionStartedAt)),
+                state: chained.state, family: look.family,
+                at: chained.elapsed,
                 facing: facing, tempo: personality.tempo,
                 reduceMotion: still, lowPower: lowPower), items)
         }
@@ -673,11 +686,23 @@ struct AliveMolibooStagePrototypeView: View {
                 enabled: !reduceMotion && signal != .quietHours),
             springOffsets: reduceMotion ? [:] : springOffsets(at: date)))
         let sprite = spriteScene(plan: plan, gaze: gaze, at: date)
-        let reactionLabel = (sprite != nil && !signal.isReal && !dozing
-            && (spriteReactionUntil.map { $0 > date } ?? false))
-            ? spriteReaction?.label : nil
+        let reactionStanding = sprite != nil && !signal.isReal && !dozing
+            && (spriteReactionUntil.map { $0 > date } ?? false)
+        let drawn = reactionStanding ? spriteReaction.map {
+            MolibooLife.chained($0, elapsed: max(0, date.timeIntervalSince(spriteReactionStartedAt)),
+                                tempo: personality.tempo, lowPower: lowPower).state
+        } : nil
+        let milestone = MolibooLife.milestoneEffect(
+            signal: signal, dozing: dozing,
+            elapsed: date.timeIntervalSince(expressionStartedAt))
         return Scene(plan: plan, frame: frame, centreFraction: centre, gaze: gaze,
-                     sprite: sprite, statusLabel: reactionLabel ?? plan.statusLabel)
+                     sprite: sprite, statusLabel: drawn?.label ?? plan.statusLabel,
+                     effectState: milestone ?? (signal.isReal || dozing ? nil
+                         : MolibooLife.drawnReaction(drawn ?? spriteReaction,
+                                                     spriteCapable: sprite != nil)),
+                     effectStartedAt: milestone != nil ? expressionStartedAt : spriteReactionStartedAt,
+                     effectUntil: milestone != nil
+                         ? expressionStartedAt.addingTimeInterval(1.7) : spriteReactionUntil)
     }
 
     private func smoothedGaze(at date: Date) -> MolibooRigPoint {
@@ -809,8 +834,8 @@ struct AliveMolibooStagePrototypeView: View {
         // the final drawing — never a fixed guess that cuts a slow
         // being off mid-gesture. Reduce Motion holds the still pose
         // for the same readable span.
-        let span = MolibooSpriteClips.wallDuration(state, tempo: personality.tempo,
-                                                   lowPower: lowPower, cycles: cycles) + 0.15
+        let span = MolibooLife.reactionSpan(state, cycles: cycles, tempo: personality.tempo,
+                                            lowPower: lowPower) + 0.15
         spriteReactionUntil = Date().addingTimeInterval(span)
         if spriteCapable { onReaction?(state.label, span) }
         if audible, let cue = MolibooLife.cue(for: state) { sound(cue, origin) }
