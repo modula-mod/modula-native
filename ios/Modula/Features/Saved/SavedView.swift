@@ -1,10 +1,66 @@
 import SwiftUI
 import UIKit
 
+/// Find 859: one mutually exclusive scope for this bounded, already-loaded
+/// list. Typed words stay the query; the scope only says where they may
+/// match. The full-body Search panel is untouched.
+enum SavedSearchScope: String, CaseIterable, Identifiable {
+    case all, text, people
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .all: "All"
+        case .text: "Text"
+        case .people: "People"
+        }
+    }
+}
+
+/// Pure list tools for finds 692, 698 and 859, so the rules are testable
+/// without a screen. Everything works on posts already loaded for this
+/// identity; nothing here fetches, ranks or invents a post.
+enum SavedListTools {
+    static func matches(query: String, scope: SavedSearchScope,
+                        text: String?, displayName: String?, handle: String?) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return true }
+        let inText = (text ?? "").localizedCaseInsensitiveContains(q)
+        let handleQuery = q.hasPrefix("@") ? String(q.dropFirst()) : q
+        let inPeople = (displayName ?? "").localizedCaseInsensitiveContains(q)
+            || (!handleQuery.isEmpty && (handle ?? "").localizedCaseInsensitiveContains(handleQuery))
+        switch scope {
+        case .all: return inText || inPeople
+        case .text: return inText
+        case .people: return inPeople
+        }
+    }
+
+    /// Find 692: filter first, then shuffle what is actually shown. The
+    /// caller supplies the random number; a reroll never hands back the
+    /// post already on screen while another shown post exists.
+    static func pick(from ids: [String], avoiding current: String?, random: Int) -> String? {
+        let pool = ids.count > 1 ? ids.filter { $0 != current } : ids
+        guard !pool.isEmpty else { return nil }
+        return pool[abs(random % pool.count)]
+    }
+
+    /// Find 698: a selection can only ever name posts still loaded.
+    static func reconciled(_ selection: Set<String>, loadedIDs: [String]) -> Set<String> {
+        selection.intersection(Set(loadedIDs))
+    }
+}
+
 struct SavedView: View {
     var section: SavedSection = .root
     @Environment(AppEnvironment.self) private var app
     @State private var query = ""
+    @State private var searchScope: SavedSearchScope = .all
+    /// Find 698: Set-based selection over stable post ids. Local folder
+    /// moves are the only bulk action — reversible, on this iPhone, and
+    /// never a bulk unsave.
+    @State private var isSelecting = false
+    @State private var selectedIDs: Set<String> = []
+    @State private var pickedPost: SocialPost?""
     @State private var folder: String?
     @State private var newFolderFor: String?? = nil
     @State private var newFolderName = ""
@@ -118,8 +174,33 @@ struct SavedView: View {
         }
         // Local filter over the loaded saved posts (text and author), no extra requests.
         .searchable(text: $query, prompt: "Search saved posts")
+        .searchScopes($searchScope) {
+            ForEach(SavedSearchScope.allCases) { scope in
+                Text(scope.title).tag(scope)
+            }
+        }
+        // Find 739: a search list gives the keyboard up as soon as it scrolls.
+        .scrollDismissesKeyboard(.immediately)
+        .onChange(of: app.saved.posts.map(\.id)) { _, loaded in
+            selectedIDs = SavedListTools.reconciled(selectedIDs, loadedIDs: loaded)
+        }
+        .safeAreaInset(edge: .bottom) {
+            if isSelecting { selectionBar }
+        }
+        .sheet(item: $pickedPost) { post in pickSheet(post) }
         .toolbar {
-            if showsPosts, app.saved.posts.count > 1 {
+            if showsPosts, !app.saved.posts.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(isSelecting ? "Done" : "Select") {
+                        withAnimation(snappy) {
+                            isSelecting.toggle()
+                            if !isSelecting { selectedIDs.removeAll() }
+                        }
+                    }
+                    .accessibilityIdentifier("saved.select")
+                }
+            }
+            if showsPosts, app.saved.posts.count > 1, !isSelecting {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Picker("Order", selection: Binding(get: { oldestFirst }, set: { v in withAnimation(snappy) { oldestFirst = v } })) {
@@ -301,11 +382,9 @@ struct SavedView: View {
         var resolved = base.map { app.posts.resolved($0) }
         if mediaOnly { resolved = resolved.filter { !$0.media.isEmpty } }
         guard !q.isEmpty else { return resolved }
-        let handleQuery = q.hasPrefix("@") ? String(q.dropFirst()) : q
         return resolved.filter { p in
-            (p.text ?? "").localizedCaseInsensitiveContains(q)
-                || (p.author?.displayName ?? "").localizedCaseInsensitiveContains(q)
-                || (!handleQuery.isEmpty && (p.author?.handle ?? "").localizedCaseInsensitiveContains(handleQuery))
+            SavedListTools.matches(query: q, scope: searchScope, text: p.text,
+                                   displayName: p.author?.displayName, handle: p.author?.handle)
         }
     }
 
@@ -339,8 +418,37 @@ struct SavedView: View {
                         }
                     }
                 }
+                if shown.count > 1, !isSelecting {
+                    Button {
+                        pickPost(from: shown, avoiding: nil)
+                    } label: {
+                        Label {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Pick for me").font(.subheadline.weight(.semibold))
+                                Text("One of the \(shown.count) posts shown here\(app.saved.hasMore ? ", from those loaded so far" : "")")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        } icon: {
+                            Image(systemName: "shuffle")
+                        }
+                        .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .hoverEffect(.highlight)
+                    .accessibilityHint("Chooses one saved post at random from the posts shown")
+                    .accessibilityIdentifier("saved.pickForMe")
+                }
                 ForEach(Array(shown.enumerated()), id: \.element.id) { index, post in
-                    SavedPostRow(post: post, folder: folders.folder(of: post.id), folders: folders.folders, onMove: { target in
+                    SavedPostRow(post: post, folder: folders.folder(of: post.id), folders: folders.folders,
+                                 isSelecting: isSelecting, isSelected: selectedIDs.contains(post.id),
+                                 onToggleSelection: {
+                                     withAnimation(snappy) {
+                                         if selectedIDs.contains(post.id) { selectedIDs.remove(post.id) }
+                                         else { selectedIDs.insert(post.id) }
+                                     }
+                                     HapticEngine.shared.play(.selection)
+                                 }, onMove: { target in
                         withAnimation(snappy) { folders.assign(post.id, to: target) }
                         HapticEngine.shared.play(.success)
                     }, onNewFolder: {
@@ -401,6 +509,102 @@ struct SavedView: View {
         return "Nothing in “\(folder ?? "")” yet. Long-press a saved post to move it here."
     }
 
+    private func pickPost(from shown: [SocialPost], avoiding current: String?) {
+        guard let id = SavedListTools.pick(from: shown.map(\.id), avoiding: current,
+                                           random: Int.random(in: 0..<Int.max)),
+              let post = shown.first(where: { $0.id == id }) else { return }
+        pickedPost = post
+        HapticEngine.shared.play(.selection)
+    }
+
+    /// Find 692: the picked post itself, with a reroll over the same shown
+    /// set. No paid placement can enter: the pool is the person's own
+    /// loaded, filtered saved posts and nothing else.
+    private func pickSheet(_ post: SocialPost) -> some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(post.author?.displayName ?? "Post")
+                    .font(.headline)
+                Text(ModulaRichText.attributed(
+                    (post.text?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+                        ?? (post.media.isEmpty ? "Saved post" : "Photo or video"),
+                    revealSpoilers: false))
+                    .font(.body)
+                Text(ActivityRelativeTime.string(from: post.createdAt))
+                    .font(.footnote).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Button("Open post") {
+                    pickedPost = nil
+                    app.postActions.ingest(post)
+                    app.navigation.open(.post(post.id, .root))
+                }
+                .font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .modulaPrimaryCTA()
+                .accessibilityIdentifier("saved.pick.open")
+                Button("Pick another") { pickPost(from: filteredPosts, avoiding: post.id) }
+                    .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
+                    .accessibilityIdentifier("saved.pick.another")
+            }
+            .padding(20)
+            .modulaCanvas()
+            .navigationTitle("Pick for me")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { pickedPost = nil }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    /// Find 698 + 754: the real selected count rolls in the direction it
+    /// moved (instant under Reduce Motion), and the one bulk action is a
+    /// reversible folder move on this iPhone.
+    private var selectionBar: some View {
+        HStack(spacing: 12) {
+            Text("\(selectedIDs.count) selected")
+                .font(.subheadline.weight(.semibold))
+                .monospacedDigit()
+                .contentTransition(reduceMotion ? .identity : .numericText(value: Double(selectedIDs.count)))
+                .accessibilityIdentifier("saved.selection.count")
+            Spacer()
+            if !selectedIDs.isEmpty {
+                Button("Clear") { withAnimation(snappy) { selectedIDs.removeAll() } }
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+            }
+            Menu {
+                ForEach(folders.folders, id: \.self) { name in
+                    Button(name, systemImage: "folder") { moveSelected(to: name) }
+                }
+                if folders.folders.isEmpty {
+                    Text("No folders yet")
+                }
+                Button("Remove from Folder", systemImage: "folder.badge.minus") { moveSelected(to: nil) }
+            } label: {
+                Label("Move", systemImage: "folder")
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+            }
+            .disabled(selectedIDs.isEmpty)
+            .accessibilityLabel("Move selected posts to a folder")
+            .accessibilityIdentifier("saved.selection.move")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    private func moveSelected(to target: String?) {
+        let ids = SavedListTools.reconciled(selectedIDs, loadedIDs: app.saved.posts.map(\.id))
+        withAnimation(snappy) {
+            for id in ids { folders.assign(id, to: target) }
+            selectedIDs.removeAll()
+            isSelecting = false
+        }
+        HapticEngine.shared.play(.success)
+    }
+
     /// Unsave, then offer Undo (puts the post back in the same spot, and in the same folder).
     private func unsaveWithUndo(_ post: SocialPost) {
         let index = app.saved.posts.firstIndex(where: { $0.id == post.id }) ?? 0
@@ -439,6 +643,9 @@ private struct SavedPostRow: View {
     let post: SocialPost
     var folder: String? = nil
     var folders: [String] = []
+    var isSelecting = false
+    var isSelected = false
+    var onToggleSelection: () -> Void = {}
     var onMove: (String?) -> Void = { _ in }
     var onNewFolder: () -> Void = {}
     var onUnsave: () -> Void
@@ -446,11 +653,21 @@ private struct SavedPostRow: View {
 
     var body: some View {
         Button {
-            app.postActions.ingest(post)
-            app.navigation.open(.post(post.id, .root))
-            HapticEngine.shared.play(.navigation)
+            if isSelecting {
+                onToggleSelection()
+            } else {
+                app.postActions.ingest(post)
+                app.navigation.open(.post(post.id, .root))
+                HapticEngine.shared.play(.navigation)
+            }
         } label: {
             HStack(alignment: .top, spacing: 12) {
+                if isSelecting {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.title3)
+                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                        .accessibilityHidden(true)
+                }
                 if let author = post.author {
                     ModulaAvatar(initials: author.initials, url: author.avatarURL, size: 40)
                 }
@@ -484,7 +701,11 @@ private struct SavedPostRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(.plain)
+        // Find 728: an interactive row answers a trackpad pointer; the
+        // text inside it is not separately interactive.
+        .hoverEffect(.highlight)
         .contextMenu {
+          if !isSelecting {
             Menu("Move to Folder", systemImage: "folder") {
                 ForEach(folders, id: \.self) { name in
                     Button(name, systemImage: name == folder ? "checkmark" : "folder") { onMove(name) }
@@ -502,13 +723,17 @@ private struct SavedPostRow: View {
                     excerpt: post.text, hasMedia: !post.media.isEmpty))
             }
             Button("Unsave", systemImage: "bookmark.slash", role: .destructive, action: onUnsave)
+          }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button("Unsave", systemImage: "bookmark.slash", role: .destructive, action: onUnsave)
-            .tint(ModulaSwipeTint.red.color)
+            if !isSelecting {
+                Button("Unsave", systemImage: "bookmark.slash", role: .destructive, action: onUnsave)
+                .tint(ModulaSwipeTint.red.color)
+            }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Opens the saved post")
+        .accessibilityAddTraits(isSelecting && isSelected ? .isSelected : [])
+        .accessibilityHint(isSelecting ? "Selects or deselects this saved post" : "Opens the saved post")
     }
 
     private var excerpt: String {

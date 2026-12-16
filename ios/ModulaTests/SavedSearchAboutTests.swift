@@ -149,3 +149,78 @@ final class SavedSearchAboutTests: XCTestCase {
         if let aboutIndex, let blockIndex { XCTAssertLessThan(aboutIndex, blockIndex) }
     }
 }
+
+/// X finds B (689–866 range), native list batch: the pure rules behind
+/// Saved scopes/pick/selection, the Collections filter and the scheduled
+/// countdown/gauge. Screens themselves need the Mac compile and Andrei's
+/// phone; these pin only what must never be guessed.
+final class FindsBListToolsTests: XCTestCase {
+    func testSavedScopesAreMutuallyExclusive() {
+        XCTAssertTrue(SavedListTools.matches(query: "comet", scope: .text, text: "A Comet",
+                                             displayName: "Ana", handle: "ana"))
+        XCTAssertFalse(SavedListTools.matches(query: "comet", scope: .people, text: "A Comet",
+                                              displayName: "Ana", handle: "ana"))
+        XCTAssertTrue(SavedListTools.matches(query: "@ana", scope: .people, text: "x",
+                                             displayName: "Ana", handle: "ana"))
+        XCTAssertFalse(SavedListTools.matches(query: "@ana", scope: .text, text: "x",
+                                              displayName: "Ana", handle: "ana"))
+        XCTAssertTrue(SavedListTools.matches(query: "  ", scope: .text, text: nil,
+                                             displayName: nil, handle: nil))
+    }
+
+    func testPickStaysInsideShownAndRerollAvoidsCurrent() {
+        XCTAssertNil(SavedListTools.pick(from: [], avoiding: nil, random: 3))
+        XCTAssertEqual(SavedListTools.pick(from: ["a"], avoiding: "a", random: 9), "a")
+        for random in 0..<20 {
+            let picked = SavedListTools.pick(from: ["a", "b", "c"], avoiding: "b", random: random)
+            XCTAssertNotNil(picked)
+            XCTAssertNotEqual(picked, "b")
+        }
+    }
+
+    func testSelectionReconcilesToLoadedOnly() {
+        XCTAssertEqual(SavedListTools.reconciled(["a", "ghost"], loadedIDs: ["a", "b"]), ["a"])
+    }
+
+    func testOnlyWithPostsNeverHidesDefaultSaved() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        func collection(_ id: String, items: [String], isDefault: Bool = false) -> ModulaCollection {
+            ModulaCollection(id: id, name: id, storage: .local, itemIDs: items,
+                             createdAt: now, updatedAt: now, isDefault: isDefault)
+        }
+        let visible = CollectionsListPresentation.visible(
+            [collection("saved", items: [], isDefault: true),
+             collection("empty", items: []),
+             collection("full", items: ["p1"])],
+            query: "", sort: .name, onlyWithPosts: true)
+        XCTAssertEqual(visible.map(\.id), ["saved", "full"])
+    }
+
+    func testCountdownGranularityAndDueIsNotPublished() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertEqual(ScheduledPostPresentation.countdown(publishAt: now.addingTimeInterval(-60), now: now),
+                       "Due now — waiting for the server")
+        XCTAssertEqual(ScheduledPostPresentation.countdown(publishAt: now.addingTimeInterval(30), now: now),
+                       "Publishes in under a minute")
+        XCTAssertEqual(ScheduledPostPresentation.countdown(publishAt: now.addingTimeInterval(90), now: now),
+                       "Publishes in 1 minute")
+        XCTAssertEqual(ScheduledPostPresentation.countdown(publishAt: now.addingTimeInterval(2 * 3600 + 14 * 60), now: now),
+                       "Publishes in 2h 14m")
+        XCTAssertEqual(ScheduledPostPresentation.countdown(publishAt: now.addingTimeInterval(3 * 86_400 + 2 * 3600), now: now),
+                       "Publishes in 3d 2h")
+    }
+
+    func testGaugeRefusesFallbackLimitAndPages() {
+        XCTAssertNil(ScheduledPostPresentation.pendingGauge(count: 3, limit: 50,
+                     limitIsServerProvided: false, hasMorePages: false))
+        XCTAssertNil(ScheduledPostPresentation.pendingGauge(count: 3, limit: 50,
+                     limitIsServerProvided: true, hasMorePages: true))
+        let gauge = ScheduledPostPresentation.pendingGauge(count: 3, limit: 50,
+                    limitIsServerProvided: true, hasMorePages: false)
+        XCTAssertEqual(gauge?.words, "3 of 50 pending")
+        let over = ScheduledPostPresentation.pendingGauge(count: 55, limit: 50,
+                   limitIsServerProvided: true, hasMorePages: false)
+        XCTAssertEqual(over?.value, 50)
+        XCTAssertEqual(over?.words, "55 pending, over the limit of 50")
+    }
+}

@@ -23,6 +23,43 @@ private enum DraftLibraryFilter: String, CaseIterable, Identifiable {
     }
 }
 
+/// Finds 694 and 696, pure so they can be tested without a screen.
+enum ScheduledPostPresentation {
+    /// How long until a pending post is due, at minute granularity — the
+    /// granularity the label's declared schedule actually redraws at. A
+    /// post past its time is "due", never claimed published: the server
+    /// state beside it is the truth.
+    static func countdown(publishAt: Date, now: Date) -> String {
+        let seconds = publishAt.timeIntervalSince(now)
+        guard seconds > 0 else { return "Due now — waiting for the server" }
+        let minutes = Int((seconds / 60).rounded(.down))
+        if minutes < 1 { return "Publishes in under a minute" }
+        if minutes < 60 { return "Publishes in \(minutes) \(minutes == 1 ? "minute" : "minutes")" }
+        let hours = minutes / 60
+        if hours < 24 {
+            let rest = minutes % 60
+            return rest == 0 ? "Publishes in \(hours) \(hours == 1 ? "hour" : "hours")"
+                             : "Publishes in \(hours)h \(rest)m"
+        }
+        let days = hours / 24
+        let rest = hours % 24
+        return rest == 0 ? "Publishes in \(days) \(days == 1 ? "day" : "days")"
+                         : "Publishes in \(days)d \(rest)h"
+    }
+
+    /// Find 696: a gauge only for a bounded measure whose limit the server
+    /// actually sent and whose count is the whole pending list, not a
+    /// page. Over the limit keeps the true count in words.
+    static func pendingGauge(count: Int, limit: Int, limitIsServerProvided: Bool,
+                             hasMorePages: Bool) -> (value: Int, limit: Int, words: String)? {
+        guard limitIsServerProvided, !hasMorePages, limit > 0, count >= 0 else { return nil }
+        let words = count > limit
+            ? "\(count) pending, over the limit of \(limit)"
+            : "\(count) of \(limit) pending"
+        return (min(count, limit), limit, words)
+    }
+}
+
 struct DraftsView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -58,6 +95,26 @@ struct DraftsView: View {
                         options: ScheduledPostState.allCases,
                         title: { $0.title }
                     )
+                    if app.scheduledPosts.filter == .pending, !app.scheduledPosts.isLoading,
+                       let gauge = ScheduledPostPresentation.pendingGauge(
+                           count: app.scheduledPosts.items.count,
+                           limit: app.creationCapabilities.schedulePolicy.maxPending,
+                           limitIsServerProvided: app.creationCapabilities.schedulePolicyIsServerProvided,
+                           hasMorePages: app.scheduledPosts.nextCursor != nil) {
+                        // Find 696: the range is the server's own pending
+                        // limit and the words carry it too — no decorative
+                        // ring, and no gauge at all from the fallback limit
+                        // or from one page of a longer list.
+                        Gauge(value: Double(gauge.value), in: 0...Double(gauge.limit)) {
+                            Text("Pending scheduled posts")
+                        } currentValueLabel: {
+                            Text(gauge.words)
+                        }
+                        .gaugeStyle(.linearCapacity)
+                        .accessibilityLabel("Pending scheduled posts")
+                        .accessibilityValue(gauge.words)
+                        .accessibilityIdentifier("drafts.scheduled.gauge")
+                    }
                     if app.scheduledPosts.filter == .failed && !app.scheduledPosts.items.isEmpty {
                         Label(
                             "Needs attention — these posts didn’t publish. Try again, pick a new time, copy the text to a draft, or discard them.",
@@ -89,6 +146,20 @@ struct DraftsView: View {
                                         Text(ScheduledPostTimeZone.line(for: item.publishAt))
                                             .font(.footnote)
                                             .foregroundStyle(.secondary)
+                                        if item.isPending {
+                                            // Find 694: only this label redraws,
+                                            // on the minute schedule its words
+                                            // actually need — not the list, and
+                                            // not every second.
+                                            TimelineView(.everyMinute) { context in
+                                                Text(ScheduledPostPresentation.countdown(
+                                                    publishAt: item.publishAt, now: context.date))
+                                                    .font(.footnote.weight(.semibold))
+                                                    .foregroundStyle(.secondary)
+                                                    .monospacedDigit()
+                                            }
+                                            .id(item.publishAt)
+                                        }
                                         if item.state == .failed {
                                             Text(item.plainFailureReason)
                                                 .font(.footnote)
