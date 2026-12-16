@@ -24,7 +24,6 @@ enum ModulaKeyboardLanguage: String, CaseIterable, Sendable {
 
     var title: String { self == .english ? "English" : "Română" }
     var shortTitle: String { self == .english ? "EN" : "RO" }
-    var spaceTitle: String { self == .english ? "space" : "spațiu" }
 }
 
 /// Pure keyboard maths/text rules, kept out of the view so they are testable
@@ -133,10 +132,54 @@ enum ModulaKeyboardLogic {
         return word
     }
 
+    /// Total input-view height, home-indicator safe area included. The
+    /// old 296pt phone height left only about 252pt above the safe area,
+    /// and an unconstrained stack gave most of the slack to the bottom
+    /// row -- squashed letters over a giant send block (Andrei's
+    /// 2026-12-16 screenshot). The view now pins all four key rows to
+    /// one equal height, so these numbers only choose how tall that
+    /// shared row is: roughly 48pt keys on a Face ID phone, more at
+    /// accessibility sizes, less in landscape.
     static func height(compact: Bool, pad: Bool, accessibilitySize: Bool) -> CGFloat {
-        if pad { return accessibilitySize ? 360 : 324 }
-        if compact { return accessibilitySize ? 252 : 224 }
-        return accessibilitySize ? 336 : 296
+        if pad { return accessibilitySize ? 384 : 344 }
+        if compact { return accessibilitySize ? 272 : 244 }
+        return accessibilitySize ? 360 : 318
+    }
+
+    /// What the suggestion strip offers when there is no word to
+    /// complete: real keys, never invented predictions. Romanian gets
+    /// its diacritics without a long press; English gets the punctuation
+    /// the letter page has no room for. Case follows shift.
+    static func quickKeys(language: ModulaKeyboardLanguage, uppercased: Bool) -> [String] {
+        let keys = language == .romanian ? ["ă", "â", "î", "ș", "ț"] : [",", "'", "?", "!", "-"]
+        return uppercased ? keys.map { $0.uppercased() } : keys
+    }
+
+    /// The caret after moving `characters` composed characters from
+    /// `start` (UTF-16), clamped to the text and never landing inside
+    /// an emoji or a combined diacritic. This is the space-bar trackpad's
+    /// whole maths, so a drag is absolute from where it began and can
+    /// never drift.
+    static func caretTarget(in text: String, start: Int, characters: Int) -> Int {
+        let ns = text as NSString
+        var location = min(max(start, 0), ns.length)
+        if location > 0, location < ns.length {
+            let range = ns.rangeOfComposedCharacterSequence(at: location)
+            if range.location < location { location = range.location }
+        }
+        var remaining = abs(characters)
+        while remaining > 0 {
+            if characters > 0 {
+                guard location < ns.length else { break }
+                let range = ns.rangeOfComposedCharacterSequence(at: location)
+                location = range.location + range.length
+            } else {
+                guard location > 0 else { break }
+                location = ns.rangeOfComposedCharacterSequence(at: location - 1).location
+            }
+            remaining -= 1
+        }
+        return location
     }
 }
 
@@ -210,6 +253,11 @@ struct ModulaKeyboardConfiguration {
     var identity: String?
     var returnSends = false
     var autoCapitalise = true
+    /// The surface's own colour when it has one (a chat theme accent).
+    /// It only ever tints the keyboard's material a few percent -- key
+    /// faces and ink stay the palette's, so no chat theme can wash out
+    /// the letters. Nil means the app accent.
+    var tint: Color?
     var onReturn: () -> Void = {}
 }
 
@@ -284,10 +332,31 @@ final class ModulaKeyboardHost {
     }
 }
 
+/// A key face: resting and pressed colours swapped the instant a finger
+/// lands, with no animation to wait for and no layout to move. Reduce
+/// Motion needs no special case because nothing here moves at all.
+@MainActor
+private final class ModulaKeyboardKey: UIButton {
+    var resting: UIColor = .clear { didSet { if !isHighlighted { backgroundColor = resting } } }
+    var pressed: UIColor = .clear
+    override var isHighlighted: Bool {
+        didSet { backgroundColor = isHighlighted ? pressed : resting }
+    }
+}
+
 @MainActor
 final class ModulaKeyboardView: UIInputView {
     weak var textView: UITextView?
-    var configuration = ModulaKeyboardConfiguration()
+    var configuration = ModulaKeyboardConfiguration() {
+        didSet {
+            // The host hands a fresh configuration on every editor update;
+            // only a change the person can see earns a rebuild, so typing
+            // never recreates the keys under their fingers.
+            if configuration.returnSends != oldValue.returnSends || configuration.tint != oldValue.tint {
+                rebuild()
+            }
+        }
+    }
     var onApple: () -> Void = {}
 
     private enum Page { case letters, numbers, symbols, emoji }
@@ -308,6 +377,12 @@ final class ModulaKeyboardView: UIInputView {
     private var deleteTouched = false
     private var preview: UILabel?
     private var lastSuggestionKey = ""
+    private let material = CAGradientLayer()
+    private let topHairline = UIView()
+    /// Space-bar trackpad: where the caret and the finger were when the
+    /// hold began, so the drag is absolute rather than accumulated.
+    private var trackpadStart: (caret: Int, point: CGPoint)?
+    private weak var spaceKey: ModulaKeyboardKey?
     /// The app's own live palette (themes, accent, downloaded theme),
     /// resolved against this view's traits on every rebuild. UIKit does
     /// not observe the store, so trait changes and host updates rebuild.
@@ -321,23 +396,92 @@ final class ModulaKeyboardView: UIInputView {
                                      accent: .accentColor, increasedContrast: contrast)
     }
 
+    /// Keyboard colours derived from the live palette, never a second
+    /// hard-coded theme. The old keyboard painted the app canvas flat and
+    /// used `elevated` for letters -- in light that is a grey key on a
+    /// near-white slab, the exact inversion of a real keyboard. Here the
+    /// material sits a step away from the canvas and carries a few
+    /// percent of the surface tint (a chat theme, else the app accent),
+    /// letters are the lightest thing in light and the most lifted in
+    /// dark, function keys recede, and ink is always the palette's own
+    /// primary. Everything is opaque, so Reduce Transparency is honoured
+    /// by construction and no message can bleed through the keys.
+    private struct Colours {
+        var materialTop: UIColor; var materialBottom: UIColor
+        var key: UIColor; var keyPressed: UIColor
+        var function: UIColor; var functionPressed: UIColor
+        var active: UIColor; var primaryKey: UIColor; var primaryPressed: UIColor; var primaryInk: UIColor
+        var ink: UIColor; var secondaryInk: UIColor; var accent: UIColor
+        var edge: UIColor; var hairline: UIColor
+    }
+
+    private var cachedColours: Colours?
+    private var colours: Colours {
+        if let cachedColours { return cachedColours }
+        let palette = palette
+        let dark = traitCollection.userInterfaceStyle == .dark
+        let contrast = traitCollection.accessibilityContrast == .high
+        func ui(_ color: Color) -> UIColor { UIColor(color).resolvedColor(with: traitCollection) }
+        func blend(_ base: UIColor, _ other: UIColor, _ amount: CGFloat) -> UIColor {
+            var br: CGFloat = 0, bg: CGFloat = 0, bb: CGFloat = 0, ba: CGFloat = 0
+            var or_: CGFloat = 0, og: CGFloat = 0, ob: CGFloat = 0, oa: CGFloat = 0
+            guard base.getRed(&br, green: &bg, blue: &bb, alpha: &ba),
+                  other.getRed(&or_, green: &og, blue: &ob, alpha: &oa) else { return base }
+            return UIColor(red: br + (or_ - br) * amount, green: bg + (og - bg) * amount,
+                           blue: bb + (ob - bb) * amount, alpha: 1)
+        }
+        let canvas = ui(palette.canvas), ink = ui(palette.primary)
+        let accent = ui(configuration.tint ?? palette.accent)
+        let tint: CGFloat = contrast ? 0.05 : (dark ? 0.15 : 0.12)
+        let material = dark
+            ? blend(blend(canvas, ink, 0.05), accent, tint)
+            : blend(blend(canvas, ink, 0.10), accent, tint)
+        let key = dark ? blend(ui(palette.elevated), ink, 0.13) : ui(palette.surface)
+        let function = dark ? blend(canvas, ink, 0.10) : blend(material, ink, 0.15)
+        let resolved = Colours(
+            materialTop: blend(material, dark ? ink : ui(palette.surface), 0.10),
+            materialBottom: material,
+            key: key,
+            keyPressed: blend(key, accent, dark ? 0.38 : 0.24),
+            function: function,
+            functionPressed: dark ? blend(function, ink, 0.18) : key,
+            active: blend(key, accent, dark ? 0.30 : 0.18),
+            primaryKey: ink,
+            primaryPressed: blend(ink, accent, 0.42),
+            primaryInk: canvas,
+            ink: ink,
+            secondaryInk: ui(palette.secondary),
+            accent: accent,
+            edge: ui(palette.separator),
+            hairline: blend(material, ink, contrast ? 0.35 : 0.16))
+        cachedColours = resolved
+        return resolved
+    }
+
     override init(frame: CGRect, inputViewStyle: UIInputView.Style) {
         super.init(frame: frame, inputViewStyle: inputViewStyle)
         allowsSelfSizing = true
+        layer.addSublayer(material)
+        topHairline.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(topHairline)
         root.axis = .vertical
-        root.spacing = 7
+        root.spacing = 9
         root.distribution = .fill
         root.translatesAutoresizingMaskIntoConstraints = false
         addSubview(root)
         NSLayoutConstraint.activate([
-            root.leadingAnchor.constraint(greaterThanOrEqualTo: safeAreaLayoutGuide.leadingAnchor, constant: 5),
-            root.trailingAnchor.constraint(lessThanOrEqualTo: safeAreaLayoutGuide.trailingAnchor, constant: -5),
+            topHairline.leadingAnchor.constraint(equalTo: leadingAnchor),
+            topHairline.trailingAnchor.constraint(equalTo: trailingAnchor),
+            topHairline.topAnchor.constraint(equalTo: topAnchor),
+            topHairline.heightAnchor.constraint(equalToConstant: 0.5),
+            root.leadingAnchor.constraint(greaterThanOrEqualTo: safeAreaLayoutGuide.leadingAnchor, constant: 4),
+            root.trailingAnchor.constraint(lessThanOrEqualTo: safeAreaLayoutGuide.trailingAnchor, constant: -4),
             root.centerXAnchor.constraint(equalTo: centerXAnchor),
             root.widthAnchor.constraint(lessThanOrEqualToConstant: 780),
-            root.topAnchor.constraint(equalTo: topAnchor, constant: 5),
-            root.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -5),
+            root.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            root.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -4),
         ])
-        let fill = root.widthAnchor.constraint(equalTo: safeAreaLayoutGuide.widthAnchor, constant: -10)
+        let fill = root.widthAnchor.constraint(equalTo: safeAreaLayoutGuide.widthAnchor, constant: -8)
         fill.priority = .defaultHigh
         fill.isActive = true
         rebuild()
@@ -359,27 +503,57 @@ final class ModulaKeyboardView: UIInputView {
         rebuild()
     }
 
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        material.frame = bounds
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // Opening on an empty field starts capitalised, as Apple's does.
+        // Only on arrival: re-deciding on every editor update would fight
+        // a person who deliberately turned shift off.
+        if window != nil { applyAutoCapitalise() }
+    }
+
     // MARK: Layout
 
     private func rebuild() {
-        backgroundColor = UIColor(palette.canvas)
+        cachedColours = nil
+        let colours = colours
+        backgroundColor = colours.materialBottom
+        material.colors = [colours.materialTop.cgColor, colours.materialBottom.cgColor]
+        topHairline.backgroundColor = colours.hairline
+        root.spacing = traitCollection.verticalSizeClass == .compact ? 6 : 9
+        preview?.removeFromSuperview(); preview = nil
         root.arrangedSubviews.forEach { $0.removeFromSuperview() }
         root.addArrangedSubview(toolbar())
+        var rows: [UIView] = []
         switch page {
         case .letters:
-            let rows = ModulaKeyboardLogic.letterRows
-            root.addArrangedSubview(keyRow(rows[0].map(displayed)))
-            root.addArrangedSubview(inset(keyRow(rows[1].map(displayed)), by: 18))
-            root.addArrangedSubview(thirdRow(rows[2].map(displayed)))
+            let letters = ModulaKeyboardLogic.letterRows
+            rows = [keyRow(letters[0].map(displayed)),
+                    inset(keyRow(letters[1].map(displayed)), by: 19),
+                    thirdRow(letters[2].map(displayed))]
         case .numbers, .symbols:
-            let rows = page == .numbers ? ModulaKeyboardLogic.numberRows : ModulaKeyboardLogic.symbolRows
-            root.addArrangedSubview(keyRow(rows[0]))
-            root.addArrangedSubview(keyRow(rows[1]))
-            root.addArrangedSubview(thirdRow(rows[2], pageKey: page == .numbers ? "#+=" : "123"))
+            let pageRows = page == .numbers ? ModulaKeyboardLogic.numberRows : ModulaKeyboardLogic.symbolRows
+            rows = [keyRow(pageRows[0]), keyRow(pageRows[1]),
+                    thirdRow(pageRows[2], pageKey: page == .numbers ? "#+=" : "123")]
         case .emoji:
-            for row in ModulaKeyboardLogic.emojiRows { root.addArrangedSubview(keyRow(row, emoji: true)) }
+            rows = ModulaKeyboardLogic.emojiRows.map { keyRow($0, emoji: true) }
         }
-        root.addArrangedSubview(bottomRow())
+        rows.append(bottomRow())
+        rows.forEach { root.addArrangedSubview($0) }
+        // One row height for every page and every row, bottom included.
+        // This is the fix for the oversized bottom row and the black send
+        // slab, and it is also why switching pages never jumps: the strip
+        // is fixed, the spacing is fixed, and the four rows share what is
+        // left exactly equally whatever the safe area turns out to be.
+        if let first = rows.first {
+            for row in rows.dropFirst() {
+                row.heightAnchor.constraint(equalTo: first.heightAnchor).isActive = true
+            }
+        }
         lastSuggestionKey = ""
         refreshSuggestions()
     }
@@ -388,33 +562,42 @@ final class ModulaKeyboardView: UIInputView {
         (shifted || capsLocked) ? key.uppercased() : key
     }
 
+    /// The strip above the keys: Apple and language as quiet pills on the
+    /// left, paste on the right, and everything between them belonging to
+    /// suggestions. Its height never changes with its contents, so the
+    /// keys below never move while a word is being typed.
     private func toolbar() -> UIView {
         let stack = UIStackView()
-        stack.spacing = 4
-        stack.alignment = .fill
-        let apple = smallButton("Apple", label: "Apple keyboard", id: "keyboard.showApple") { [weak self] in self?.onApple() }
-        let lang = smallButton(language.shortTitle, label: "Keyboard language, \(language.title)", id: "keyboard.language") { [weak self] in
+        stack.spacing = 6
+        stack.alignment = .center
+        let apple = stripButton(symbol: "apple.logo", title: nil, label: "Apple keyboard",
+                                id: "keyboard.showApple") { [weak self] in self?.onApple() }
+        apple.accessibilityHint = "Switches to the system keyboard"
+        let lang = stripButton(symbol: "globe", title: language.shortTitle,
+                               label: "Keyboard language, \(language.title)",
+                               id: "keyboard.language") { [weak self] in
             guard let self else { return }
             language = language == .english ? .romanian : .english
+            HapticEngine.shared.play(.selection)
             rebuild()
         }
-        suggestionStack.spacing = 4
+        lang.accessibilityHint = "Switches between English and Română"
+        suggestionStack.spacing = 0
         suggestionStack.distribution = .fillEqually
-        let emoji = iconButton(page == .emoji ? "keyboard" : "face.smiling",
-                               label: page == .emoji ? "Letters" : "Emoji", id: "keyboard.emoji") { [weak self] in
-            guard let self else { return }
-            page = page == .emoji ? .letters : .emoji
-            rebuild()
-        }
+        suggestionStack.alignment = .fill
         // Clipboard only on this explicit tap; it is never read to decide
         // whether the button shows.
-        let paste = iconButton("doc.on.clipboard", label: "Paste", id: "keyboard.paste") { [weak self] in
+        let paste = stripButton(symbol: "doc.on.clipboard", title: nil, label: "Paste",
+                                id: "keyboard.paste") { [weak self] in
             guard let self, let text = UIPasteboard.general.string, !text.isEmpty else { return }
             insert(text)
         }
-        [apple, lang, suggestionStack, emoji, paste].forEach { stack.addArrangedSubview($0) }
+        [apple, lang, suggestionStack, paste].forEach { stack.addArrangedSubview($0) }
         suggestionStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        stack.heightAnchor.constraint(equalToConstant: 42).isActive = true
+        suggestionStack.heightAnchor.constraint(equalTo: stack.heightAnchor).isActive = true
+        let height: CGFloat = traitCollection.verticalSizeClass == .compact ? 40
+            : (traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 54 : 46)
+        stack.heightAnchor.constraint(equalToConstant: height).isActive = true
         return stack
     }
 
@@ -433,14 +616,14 @@ final class ModulaKeyboardView: UIInputView {
 
     private func keyRow(_ keys: [String], emoji: Bool = false) -> UIStackView {
         let stack = UIStackView(arrangedSubviews: keys.map { keyButton($0, emoji: emoji) })
-        stack.spacing = 5
+        stack.spacing = 6
         stack.distribution = .fillEqually
         return stack
     }
 
     private func thirdRow(_ keys: [String], pageKey: String? = nil) -> UIStackView {
         let stack = UIStackView()
-        stack.spacing = 5
+        stack.spacing = 6
         if let pageKey {
             let button = functionButton(pageKey, label: pageKey == "123" ? "Numbers" : "Symbols") { [weak self] in
                 guard let self else { return }
@@ -464,6 +647,13 @@ final class ModulaKeyboardView: UIInputView {
                 lastShiftTap = now
                 rebuild()
             }
+            if shifted || capsLocked, let key = button as? ModulaKeyboardKey {
+                // Lit, not just a filled glyph: shift is a state the eye
+                // should catch without reading the letters.
+                key.resting = colours.active
+            }
+            button.accessibilityValue = capsLocked ? "Caps lock" : (shifted ? "On" : "Off")
+            button.accessibilityHint = "Tap twice for caps lock"
             stack.addArrangedSubview(button)
             button.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.13).isActive = true
         }
@@ -475,60 +665,143 @@ final class ModulaKeyboardView: UIInputView {
         return stack
     }
 
+    /// 123, emoji, a wide space bar naming the language, a full stop and
+    /// return -- the proportions fingers already know. The permanent
+    /// cursor arrows are gone: holding the space bar and dragging moves
+    /// the caret, and VoiceOver gets the same moves as custom actions.
     private func bottomRow() -> UIStackView {
         let stack = UIStackView()
-        stack.spacing = 5
-        let pageButton = functionButton(page == .letters || page == .emoji ? "123" : "ABC",
-                                        label: page == .letters || page == .emoji ? "Numbers and symbols" : "Letters",
+        stack.spacing = 6
+        let showsNumbers = page == .letters || page == .emoji
+        let pageButton = functionButton(showsNumbers ? "123" : "ABC",
+                                        label: showsNumbers ? "Numbers and symbols" : "Letters",
                                         id: "keyboard.page") { [weak self] in
             guard let self else { return }
-            page = (page == .letters || page == .emoji) ? .numbers : .letters
+            page = showsNumbers ? .numbers : .letters
             rebuild()
         }
-        let left = functionButton(nil, symbol: "chevron.left", label: "Move cursor left") { [weak self] in self?.moveCursor(-1) }
-        let right = functionButton(nil, symbol: "chevron.right", label: "Move cursor right") { [weak self] in self?.moveCursor(1) }
-        let space = keyButton(language.spaceTitle, space: true)
+        let emoji = functionButton(nil, symbol: page == .emoji ? "keyboard" : "face.smiling",
+                                   label: page == .emoji ? "Letters" : "Emoji",
+                                   id: "keyboard.emoji") { [weak self] in
+            guard let self else { return }
+            page = page == .emoji ? .letters : .emoji
+            rebuild()
+        }
+        let space = keyButton(language.title, space: true)
         space.accessibilityLabel = "Space"
+        space.accessibilityHint = "Touch and hold, then drag to move the cursor"
+        space.accessibilityCustomActions = [
+            UIAccessibilityCustomAction(name: "Move cursor left") { [weak self] _ in
+                self?.moveCursor(-1); return true
+            },
+            UIAccessibilityCustomAction(name: "Move cursor right") { [weak self] _ in
+                self?.moveCursor(1); return true
+            },
+        ]
+        if let key = space as? ModulaKeyboardKey {
+            spaceKey = key
+            let hold = UILongPressGestureRecognizer(target: self, action: #selector(trackpad(_:)))
+            hold.minimumPressDuration = 0.35
+            key.addGestureRecognizer(hold)
+        }
         let punctuation = keyButton(".")
         let ret = functionButton(nil, symbol: configuration.returnSends ? "paperplane.fill" : "return.left",
                                  label: configuration.returnSends ? "Send" : "Return", id: "keyboard.return") { [weak self] in
             self?.returnTapped()
         }
-        // House rule: primary actions are neutral, never the accent.
-        ret.backgroundColor = UIColor(palette.primary)
-        ret.tintColor = UIColor(palette.canvas)
-        [pageButton, left, right, space, punctuation, ret].forEach { stack.addArrangedSubview($0) }
-        pageButton.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.14).isActive = true
-        left.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.08).isActive = true
-        right.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.08).isActive = true
+        // House rule: primary actions are neutral, never the accent. It is
+        // one key among keys now -- same height, same corners, same edge.
+        if let key = ret as? ModulaKeyboardKey {
+            key.resting = colours.primaryKey
+            key.pressed = colours.primaryPressed
+        }
+        ret.tintColor = colours.primaryInk
+        [pageButton, emoji, space, punctuation, ret].forEach { stack.addArrangedSubview($0) }
+        pageButton.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.13).isActive = true
+        emoji.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.11).isActive = true
         punctuation.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.09).isActive = true
         ret.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.15).isActive = true
         return stack
     }
 
+    /// Hold the space bar, drag, and the caret follows -- about one
+    /// character per 9pt, absolute from where the hold began. Horizontal
+    /// only: a composer is a few lines, and pretending at Apple's full
+    /// two-dimensional trackpad would move the caret somewhere the finger
+    /// did not mean. The long press cancels the button's touch, so lifting
+    /// never also types a space.
+    @objc private func trackpad(_ gesture: UILongPressGestureRecognizer) {
+        guard let textView else { return }
+        switch gesture.state {
+        case .began:
+            preview?.removeFromSuperview(); preview = nil
+            trackpadStart = (textView.selectedRange.location, gesture.location(in: self))
+            spaceKey?.resting = colours.active
+            HapticEngine.shared.play(.selection)
+        case .changed:
+            guard let start = trackpadStart else { return }
+            let characters = Int(((gesture.location(in: self).x - start.point.x) / 9).rounded())
+            let target = ModulaKeyboardLogic.caretTarget(in: textView.text, start: start.caret,
+                                                         characters: characters)
+            if target != textView.selectedRange.location || textView.selectedRange.length > 0 {
+                textView.selectedRange = NSRange(location: target, length: 0)
+                HapticEngine.shared.play(.selectionChanged)
+            }
+        case .ended, .cancelled, .failed:
+            trackpadStart = nil
+            spaceKey?.resting = colours.key
+            refreshSuggestions(force: true)
+        default:
+            break
+        }
+    }
+
     // MARK: Buttons
 
-    private func styled(_ button: UIButton, function: Bool = false) -> UIButton {
-        button.backgroundColor = function ? UIColor(palette.surface) : UIColor(palette.elevated)
-        button.layer.cornerRadius = 8
+    /// One key treatment everywhere: continuous corners, a hairline edge
+    /// and a 1pt shadow under the face -- enough to lift it off the
+    /// material, never a card floating over it.
+    private func styled(function: Bool = false) -> ModulaKeyboardKey {
+        let button = ModulaKeyboardKey(frame: .zero)
+        let colours = colours
+        button.resting = function ? colours.function : colours.key
+        button.pressed = function ? colours.functionPressed : colours.keyPressed
+        button.layer.cornerRadius = 9
         button.layer.cornerCurve = .continuous
+        button.layer.borderWidth = traitCollection.accessibilityContrast == .high ? 1 : 0.5
+        button.layer.borderColor = colours.edge.cgColor
         button.layer.shadowColor = UIColor.black.cgColor
-        button.layer.shadowOpacity = 0.18
+        button.layer.shadowOpacity = traitCollection.userInterfaceStyle == .dark ? 0.35 : 0.16
         button.layer.shadowOffset = CGSize(width: 0, height: 1)
-        button.layer.shadowRadius = 0
+        button.layer.shadowRadius = 0.5
         button.titleLabel?.adjustsFontForContentSizeCategory = true
         button.titleLabel?.adjustsFontSizeToFitWidth = true
-        button.titleLabel?.minimumScaleFactor = 0.7
+        button.titleLabel?.minimumScaleFactor = 0.72
         button.setContentHuggingPriority(.defaultLow, for: .vertical)
         return button
     }
 
+    /// Keyboard type sizes, scaled by Dynamic Type but capped: a letter
+    /// that outgrows its key helps nobody, and the accessibility row
+    /// height is where the extra room really comes from.
+    private func font(_ size: CGFloat, weight: UIFont.Weight = .regular,
+                      style: UIFont.TextStyle = .title3, maximum: CGFloat) -> UIFont {
+        UIFontMetrics(forTextStyle: style).scaledFont(
+            for: .systemFont(ofSize: size, weight: weight), maximumPointSize: maximum)
+    }
+
+    private func symbol(_ name: String, size: CGFloat = 19, weight: UIImage.SymbolWeight = .regular) -> UIImage? {
+        UIImage(systemName: name,
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: weight))
+    }
+
     private func keyButton(_ key: String, emoji: Bool = false, space: Bool = false) -> UIButton {
-        let button = styled(UIButton(type: .system))
+        let button = styled()
         button.setTitle(key, for: .normal)
-        button.setTitleColor(UIColor(palette.primary), for: .normal)
-        button.titleLabel?.font = emoji ? .preferredFont(forTextStyle: .title2)
-            : .preferredFont(forTextStyle: space ? .subheadline : .title3)
+        button.setTitleColor(space ? colours.secondaryInk : colours.ink, for: .normal)
+        button.titleLabel?.font = emoji ? font(27, style: .title2, maximum: 34)
+            : space ? font(15, weight: .medium, style: .subheadline, maximum: 19)
+            : font(page == .letters ? 24 : 20, maximum: page == .letters ? 30 : 26)
         button.accessibilityLabel = key
         button.addAction(UIAction { [weak self] _ in
             guard let self else { return }
@@ -544,8 +817,10 @@ final class ModulaKeyboardView: UIInputView {
             }
             let options = ModulaKeyboardLogic.alternates(for: key, language: language)
             if !options.isEmpty {
+                button.accessibilityHint = "Touch and hold for accented letters"
                 button.addGestureRecognizer(ModulaKeyboardLongPress { [weak self] in
                     guard let self else { return }
+                    preview?.removeFromSuperview(); preview = nil
                     alternates = options
                     lastSuggestionKey = ""
                     refreshSuggestions()
@@ -556,48 +831,54 @@ final class ModulaKeyboardView: UIInputView {
         return button
     }
 
-    private func functionButton(_ title: String?, symbol: String? = nil, label: String,
+    private func functionButton(_ title: String?, symbol name: String? = nil, label: String,
                                 id: String? = nil, action: @escaping () -> Void) -> UIButton {
-        let button = styled(UIButton(type: .system), function: true)
+        let button = styled(function: true)
         button.setTitle(title, for: .normal)
-        button.setTitleColor(UIColor(palette.primary), for: .normal)
-        button.tintColor = UIColor(palette.primary)
-        if let symbol { button.setImage(UIImage(systemName: symbol), for: .normal) }
-        button.titleLabel?.font = .preferredFont(forTextStyle: .subheadline)
+        button.setTitleColor(colours.ink, for: .normal)
+        button.tintColor = colours.ink
+        if let name { button.setImage(symbol(name, size: 20), for: .normal) }
+        button.titleLabel?.font = font(16, weight: .medium, style: .subheadline, maximum: 20)
         button.accessibilityLabel = label
         button.accessibilityIdentifier = id
         button.addAction(UIAction { _ in HapticEngine.shared.play(.selection); action() }, for: .touchUpInside)
         return button
     }
 
-    private func smallButton(_ title: String, label: String, id: String, action: @escaping () -> Void) -> UIButton {
-        let button = UIButton(type: .system)
-        button.setTitle(title, for: .normal)
-        button.setTitleColor(UIColor(palette.primary), for: .normal)
-        button.titleLabel?.font = .preferredFont(forTextStyle: .footnote)
-        button.titleLabel?.adjustsFontForContentSizeCategory = true
+    /// A strip control: a small opaque pill on the material, at least
+    /// 38pt wide and the full strip tall to touch, whatever it draws.
+    private func stripButton(symbol name: String, title: String?, label: String,
+                             id: String, action: @escaping () -> Void) -> UIButton {
+        var config = UIButton.Configuration.plain()
+        config.image = symbol(name, size: 16, weight: .medium)
+        config.title = title
+        config.imagePadding = 5
+        config.baseForegroundColor = colours.ink
+        config.background.backgroundColor = colours.function
+        config.background.cornerRadius = 17
+        config.background.strokeColor = colours.edge
+        config.background.strokeWidth = 0.5
+        config.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 11, bottom: 7, trailing: 11)
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { [weak self] incoming in
+            var outgoing = incoming
+            outgoing.font = self?.font(13, weight: .semibold, style: .footnote, maximum: 17)
+            return outgoing
+        }
+        let button = UIButton(configuration: config)
         button.accessibilityLabel = label
         button.accessibilityIdentifier = id
         button.setContentHuggingPriority(.required, for: .horizontal)
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        button.widthAnchor.constraint(greaterThanOrEqualToConstant: 38).isActive = true
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: 34).isActive = true
         button.addAction(UIAction { _ in action() }, for: .touchUpInside)
         return button
     }
 
-    private func iconButton(_ symbol: String, label: String, id: String, action: @escaping () -> Void) -> UIButton {
-        let button = UIButton(type: .system)
-        button.setImage(UIImage(systemName: symbol), for: .normal)
-        button.tintColor = UIColor(palette.primary)
-        button.accessibilityLabel = label
-        button.accessibilityIdentifier = id
-        button.widthAnchor.constraint(equalToConstant: 38).isActive = true
-        button.addAction(UIAction { _ in HapticEngine.shared.play(.selection); action() }, for: .touchUpInside)
-        return button
-    }
-
     private func deleteButton() -> UIButton {
-        let button = styled(UIButton(type: .system), function: true)
-        button.setImage(UIImage(systemName: "delete.left"), for: .normal)
-        button.tintColor = UIColor(palette.primary)
+        let button = styled(function: true)
+        button.setImage(symbol("delete.left", size: 21), for: .normal)
+        button.tintColor = colours.ink
         button.accessibilityLabel = "Delete"
         button.accessibilityIdentifier = "keyboard.delete"
         button.addAction(UIAction { [weak self] _ in
@@ -633,16 +914,20 @@ final class ModulaKeyboardView: UIInputView {
         preview?.removeFromSuperview()
         let label = UILabel()
         label.text = key
-        label.font = .preferredFont(forTextStyle: .largeTitle)
+        label.font = font(34, style: .largeTitle, maximum: 42)
         label.textAlignment = .center
-        label.backgroundColor = UIColor(palette.elevated)
-        label.textColor = UIColor(palette.primary)
-        label.layer.cornerRadius = 10
+        label.backgroundColor = colours.key
+        label.textColor = colours.ink
+        label.layer.cornerRadius = 12
         label.layer.cornerCurve = .continuous
+        label.layer.borderWidth = 0.5
+        label.layer.borderColor = colours.hairline.cgColor
         label.clipsToBounds = true
         label.isAccessibilityElement = false
         let frame = button.convert(button.bounds, to: self)
-        label.frame = CGRect(x: frame.midX - 28, y: frame.minY - 58, width: 56, height: 58)
+        // Clamped inside the keyboard, so q and p preview whole.
+        let x = min(max(frame.midX - 29, 3), max(bounds.width - 61, 3))
+        label.frame = CGRect(x: x, y: max(frame.minY - 62, 2), width: 58, height: 60)
         addSubview(label)
         preview = label
     }
@@ -684,15 +969,9 @@ final class ModulaKeyboardView: UIInputView {
 
     private func moveCursor(_ delta: Int) {
         guard let textView else { return }
-        let length = (textView.text as NSString).length
         let selection = textView.selectedRange
         let base = delta < 0 ? selection.location : selection.location + selection.length
-        var target = min(max(base + delta, 0), length)
-        // Never land inside a composed character.
-        if target > 0 && target < length {
-            let range = (textView.text as NSString).rangeOfComposedCharacterSequence(at: target)
-            if range.location < target { target = delta < 0 ? range.location : range.location + range.length }
-        }
+        let target = ModulaKeyboardLogic.caretTarget(in: textView.text, start: base, characters: delta)
         textView.selectedRange = NSRange(location: target, length: 0)
         refreshSuggestions(force: true)
     }
@@ -719,21 +998,22 @@ final class ModulaKeyboardView: UIInputView {
 
     func refreshSuggestions(force: Bool = false) {
         let current = currentWord()
-        let key = "\(language.rawValue)|\(alternates.joined(separator: ","))|\(current?.word ?? "")|\(textView?.selectedRange.location ?? 0)"
+        let key = "\(language.rawValue)|\(page)|\(shifted)|\(capsLocked)|\(alternates.joined(separator: ","))|\(current?.word ?? "")|\(textView?.selectedRange.location ?? 0)"
         guard force || key != lastSuggestionKey else { return }
         lastSuggestionKey = key
         suggestionStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         if !alternates.isEmpty {
-            for option in alternates.prefix(6) {
-                suggestionStack.addArrangedSubview(suggestionButton(option) { [weak self] in
+            showStrip(alternates.prefix(8).map { option in
+                suggestionButton(option, large: true) { [weak self] in
                     guard let self else { return }
                     insert(option)
                     afterCharacter()
-                })
-            }
+                }
+            })
             return
         }
-        guard let current, let textView, page == .letters else { return }
+        guard page == .letters else { return }
+        guard let current, let textView else { showQuickKeys(); return }
         var seen = Set<String>()
         var options: [String] = []
         func add(_ values: [String]?) {
@@ -747,25 +1027,67 @@ final class ModulaKeyboardView: UIInputView {
         if options.count < 3 {
             add(checker.guesses(forWordRange: current.range, in: textView.text, language: code))
         }
-        for option in options.prefix(3) {
-            suggestionStack.addArrangedSubview(suggestionButton(option) { [weak self] in
+        guard !options.isEmpty else { showQuickKeys(); return }
+        showStrip(options.prefix(3).map { option in
+            suggestionButton(option) { [weak self] in
                 guard let self, let textView = self.textView,
                       let now = self.currentWord() else { return }
                 textView.selectedRange = now.range
                 self.learned.learn(option, identity: self.configuration.identity)
                 self.insert(option + " ")
                 self.applyAutoCapitalise()
-            })
+            }
+        })
+    }
+
+    /// No word to complete is not an empty strip: Romanian diacritics or
+    /// English punctuation, as real keys in the same place suggestions
+    /// will take, so nothing below ever moves.
+    private func showQuickKeys() {
+        showStrip(ModulaKeyboardLogic.quickKeys(language: language,
+                                                uppercased: shifted || capsLocked).map { option in
+            suggestionButton(option, large: true) { [weak self] in
+                guard let self else { return }
+                insert(option)
+                afterCharacter()
+            }
+        })
+    }
+
+    private func showStrip(_ buttons: [UIButton]) {
+        for (index, button) in buttons.enumerated() {
+            if index < buttons.count - 1 {
+                let divider = UIView()
+                divider.backgroundColor = colours.hairline
+                divider.isUserInteractionEnabled = false
+                divider.translatesAutoresizingMaskIntoConstraints = false
+                button.addSubview(divider)
+                NSLayoutConstraint.activate([
+                    divider.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+                    divider.widthAnchor.constraint(equalToConstant: 0.5),
+                    divider.topAnchor.constraint(equalTo: button.topAnchor, constant: 9),
+                    divider.bottomAnchor.constraint(equalTo: button.bottomAnchor, constant: -9),
+                ])
+            }
+            suggestionStack.addArrangedSubview(button)
         }
     }
 
-    private func suggestionButton(_ title: String, action: @escaping () -> Void) -> UIButton {
-        let button = UIButton(type: .system)
+    private func suggestionButton(_ title: String, large: Bool = false,
+                                  action: @escaping () -> Void) -> UIButton {
+        let button = ModulaKeyboardKey(frame: .zero)
+        button.resting = .clear
+        button.pressed = colours.active
+        button.layer.cornerRadius = 10
+        button.layer.cornerCurve = .continuous
         button.setTitle(title, for: .normal)
-        button.setTitleColor(UIColor(palette.primary), for: .normal)
-        button.titleLabel?.font = .preferredFont(forTextStyle: .body)
+        button.setTitleColor(colours.ink, for: .normal)
+        button.titleLabel?.font = large ? font(21, maximum: 27)
+            : font(17, style: .body, maximum: 22)
         button.titleLabel?.adjustsFontForContentSizeCategory = true
         button.titleLabel?.lineBreakMode = .byTruncatingTail
+        button.titleLabel?.adjustsFontSizeToFitWidth = true
+        button.titleLabel?.minimumScaleFactor = 0.78
         button.accessibilityLabel = title
         button.addAction(UIAction { _ in action() }, for: .touchUpInside)
         return button
