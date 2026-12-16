@@ -1295,3 +1295,109 @@ final class IdentityTextTabTests: XCTestCase {
         }, "The purge family must cover the real key, not a copy of it")
     }
 }
+
+/// Identity picture/cover (2026-12-16): the production-safe editor's
+/// pure facts, and the server-#558 contract decoded whole or not at
+/// all. No network: the gate itself is capability plus a succeeded
+/// list, and these pin what a succeeded list may contain.
+final class IdentityMediaTests: XCTestCase {
+    private func itemJSON(
+        _ overrides: [String: JSONValue] = [:], removing: [String] = []
+    ) -> JSONValue {
+        var object: [String: JSONValue] = [
+            "id": .string("11111111-1111-4111-8111-111111111111"),
+            "profileId": .string("profile-ada"),
+            "kind": .string("avatar"),
+            "attachmentId": .string("22222222-2222-4222-8222-222222222222"),
+            "mediaKind": .string("image"),
+            "mimeType": .string("image/gif"),
+            "url": .string("https://api.example/v1/attachments/a/content"),
+            "previewUrl": .string("https://api.example/v1/attachments/a/preview"),
+            "altText": .string("Ada waving"),
+            "isCurrent": .bool(true),
+            "createdAt": .string("2026-12-16T10:00:00.000Z"),
+            "reactionCount": .number(3),
+            "commentCount": .number(2),
+            "viewerReaction": .string("funny"),
+            "viewerSaved": .bool(true),
+            "canComment": .bool(true),
+        ]
+        for (key, value) in overrides { object[key] = value }
+        for key in removing { object.removeValue(forKey: key) }
+        return .object(object)
+    }
+
+    func testIdentityMediaItemDecodesWhole() {
+        let item = IdentityMediaItem.from(itemJSON())
+        XCTAssertEqual(item?.kind, .avatar)
+        XCTAssertEqual(item?.viewerReaction, .funny)
+        XCTAssertEqual(item?.reactionCount, 3)
+        XCTAssertEqual(item?.commentCount, 2)
+        XCTAssertEqual(item?.altText, "Ada waving")
+        XCTAssertEqual(item?.isGIF, true)
+        XCTAssertEqual(item?.stillURL?.path.hasSuffix("/preview"), true,
+                       "Motion off shows the server still, never the animation")
+    }
+
+    func testIdentityMediaItemRefusesAPartialContract() {
+        XCTAssertNil(IdentityMediaItem.from(itemJSON(removing: ["reactionCount"])),
+                     "A missing count is never rounded down to zero")
+        XCTAssertNil(IdentityMediaItem.from(itemJSON(removing: ["commentCount"])))
+        XCTAssertNil(IdentityMediaItem.from(itemJSON(["viewerReaction": .string("fire")])),
+                     "The post vocabulary is not this route's")
+        XCTAssertNil(IdentityMediaItem.from(itemJSON(["kind": .string("banner")])))
+        XCTAssertNil(IdentityMediaItem.from(itemJSON(["url": .string("http://api.example/a")])))
+        XCTAssertNil(IdentityMediaItem.from(itemJSON(["reactionCount": .number(-1)])))
+    }
+
+    func testVideoWithoutADerivativeHasNoStill() {
+        let item = IdentityMediaItem.from(itemJSON(
+            ["mediaKind": .string("video"), "mimeType": .string("video/mp4"),
+             "durationSeconds": .number(9), "viewerReaction": .null],
+            removing: ["previewUrl"]))
+        XCTAssertEqual(item?.isVideo, true)
+        XCTAssertNil(item?.stillURL, "A clip is never handed to an image decoder")
+        XCTAssertNil(item?.viewerReaction)
+    }
+
+    func testReactionVocabularyIsTheServersSix() {
+        XCTAssertEqual(IdentityMediaReaction.allCases.map(\.rawValue),
+                       ["like", "love", "celebrate", "insightful", "support", "funny"])
+    }
+
+    func testMotionStopsForReduceMotionLowPowerAndDataSaver() {
+        XCTAssertTrue(IdentityMediaMotion.allowsMotion(
+            reduceMotion: false, lowPower: false, dataSaver: false))
+        XCTAssertFalse(IdentityMediaMotion.allowsMotion(
+            reduceMotion: true, lowPower: false, dataSaver: false))
+        XCTAssertFalse(IdentityMediaMotion.allowsMotion(
+            reduceMotion: false, lowPower: true, dataSaver: false))
+        XCTAssertFalse(IdentityMediaMotion.allowsMotion(
+            reduceMotion: false, lowPower: false, dataSaver: true))
+    }
+
+    func testAdjustmentsIdentityAndPicturesNeverInTheCanonicalFallback() {
+        XCTAssertTrue(IdentityPhotoAdjustments().isIdentity)
+        XCTAssertFalse(IdentityPhotoAdjustments(quarterTurns: 1).isIdentity)
+        XCTAssertFalse(IdentityPhotoAdjustments(filter: .mono).isIdentity)
+        XCTAssertFalse(ModulaProfile.canonicalTabs.contains { $0.builtinKey == "pictures" },
+                       "An older server must never grow a Pictures tab")
+        XCTAssertFalse(ProfileShelfTab.visible(isOwnProfile: true).contains(.pictures))
+    }
+
+    func testCommentDecodesWholeOrNotAtAll() {
+        let json: JSONValue = .object([
+            "id": .string("33333333-3333-4333-8333-333333333333"),
+            "itemId": .string("11111111-1111-4111-8111-111111111111"),
+            "author": .object([
+                "id": .string("profile-bo"), "handle": .string("bo"),
+                "displayName": .string("Bo"),
+            ]),
+            "text": .string("Lovely."),
+            "createdAt": .string("2026-12-16T11:00:00.000Z"),
+            "canDelete": .bool(false),
+        ])
+        XCTAssertEqual(IdentityMediaComment.from(json)?.authorHandle, "bo")
+        XCTAssertNil(IdentityMediaComment.from(.object(["id": .string("x")])))
+    }
+}
