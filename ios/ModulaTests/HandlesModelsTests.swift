@@ -72,7 +72,7 @@ final class HandlesModelsTests: XCTestCase {
 
         let held = HandleResult.parse(value(
             #"{"handle":"modula","status":"reserved","reasonCode":"system"}"#))
-        XCTAssertEqual(held?.message, "Held by Modula.")
+        XCTAssertEqual(held?.message, "Held by modula.")
         let released = HandleResult.parse(value(
             #"{"handle":"nova","status":"reserved","reasonCode":"recently_released"}"#))
         XCTAssertEqual(released?.message, "Recently released — held for a while.")

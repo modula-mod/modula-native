@@ -198,9 +198,9 @@ struct HandlesView: View {
 
     private var signedOut: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.md) {
-            Text("Checking handles needs your Modula identity, so names can’t be swept up in bulk.")
+            Text("Checking handles needs your modula identity, so names can’t be swept up in bulk.")
                 .font(.subheadline).foregroundStyle(.secondary)
-            ModulaButton(title: "Sign in to Modula", symbol: "person.crop.circle") {
+            ModulaButton(title: "Sign in to modula", symbol: "person.crop.circle") {
                 app.navigation.open(.auth(.login))
             }
         }
@@ -218,7 +218,7 @@ struct HandlesView: View {
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
                 Text("Handles isn’t live on this server yet").font(.headline)
-                Text("When it arrives, you’ll be able to check an exact name here, see whether it’s available, claimed, reserved or blocked, read the working behind its rarity, and keep a watchlist. Nothing is graded on your phone in the meantime — a score Modula’s server didn’t give wouldn’t be worth showing you.")
+                Text("When it arrives, you’ll be able to check an exact name here, see whether it’s available, claimed, reserved or blocked, read the working behind its rarity, and keep a watchlist. Nothing is graded on your phone in the meantime — a score modula’s server didn’t give wouldn’t be worth showing you.")
                     .font(.subheadline).foregroundStyle(.secondary)
                 Button {
                     Task { notDeployed = false; watchlist = nil; await loadWatchlist() }
@@ -425,9 +425,9 @@ struct HandlesView: View {
                 }
                 ForEach([
                     "Your old handle stops working straight away, and links to it won’t redirect.",
-                    "Your Modula Mail address doesn’t change.",
-                    "Modula may ask you to confirm it’s you, and may not let you change again straight away.",
-                    "An available handle isn’t held for you — if someone else uses it first, Modula will say so.",
+                    "Your modula Mail address doesn’t change.",
+                    "modula may ask you to confirm it’s you, and may not let you change again straight away.",
+                    "An available handle isn’t held for you — if someone else uses it first, modula will say so.",
                 ], id: \.self) { line in
                     HStack(alignment: .firstTextBaseline, spacing: ModulaSpacing.xs) {
                         Text("•").accessibilityHidden(true)
@@ -463,7 +463,7 @@ struct HandlesView: View {
     private func watchlistSection(proxy: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             Text("Watchlist").font(.headline)
-            Text("Watching a handle gives you no claim, hold or priority on it. Statuses are checked fresh each time this page opens; Modula doesn’t notify you if one frees up.")
+            Text("Watching a handle gives you no claim, hold or priority on it. Statuses are checked fresh each time this page opens; modula doesn’t notify you if one frees up.")
                 .font(.footnote).foregroundStyle(.secondary)
             if let watchActionFailure {
                 Label(watchActionFailure.watchlistMessage, systemImage: "exclamationmark.circle.fill")
@@ -563,7 +563,7 @@ struct HandlesView: View {
             .id("handles.rarity.how")
             if rarityExpanded {
                 VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                    Text((notDeployed ? "When Handles arrives, Modula’s server will score the shape" : "Modula’s server scores the shape") + " of the name only — length, character mix and patterns. There is no dictionary in it, on purpose: a word list would call English words rarer than Romanian ones, and nobody could explain the result. So a beloved long word is Common, and any clean three letters are Legend, because there are only 17,576 of them. Rarity is never worth, demand or a price, and handles can’t be bought or sold.")
+                    Text((notDeployed ? "When Handles arrives, modula’s server will score the shape" : "modula’s server scores the shape") + " of the name only — length, character mix and patterns. There is no dictionary in it, on purpose: a word list would call English words rarer than Romanian ones, and nobody could explain the result. So a beloved long word is Common, and any clean three letters are Legend, because there are only 17,576 of them. Rarity is never worth, demand or a price, and handles can’t be bought or sold.")
                         .font(.subheadline).foregroundStyle(.secondary)
                     rarityTable("Tiers", [
                         ("Legend", "95 or more"), ("Epic", "72–94"),
@@ -587,7 +587,7 @@ struct HandlesView: View {
                         ("A repeated pattern, like abcabc", "+8"),
                         ("The other pattern points together", "at most +24"),
                     ])
-                    Text("Only available handles are graded. Modula doesn’t score other people’s names, and a name’s score never changes unless the rules themselves are versioned and announced.")
+                    Text("Only available handles are graded. modula doesn’t score other people’s names, and a name’s score never changes unless the rules themselves are versioned and announced.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 .accessibilityIdentifier("handles.rarity.explanation")
@@ -655,7 +655,7 @@ struct HandlesView: View {
     /// Settings' unconfirmed line points at its "Current" row; this
     /// screen labels the same truth "You are @x", so it says that.
     private static func unconfirmedMessage(_ submission: UsernameChangeSubmission) -> String {
-        "Modula didn’t confirm @\(submission.submittedHandle). Check the \"You are\" line above before trying again."
+        "modula didn’t confirm @\(submission.submittedHandle). Check the \"You are\" line above before trying again."
     }
 
     // MARK: Server
