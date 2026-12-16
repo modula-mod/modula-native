@@ -57,7 +57,7 @@ struct ReelSeekRipple: View {
                     VStack(spacing: 6) {
                         Image(systemName: side.symbol)
                             .font(.title2.weight(.bold))
-                            .symbolEffect(.bounce, options: .nonRepeating, value: trigger)
+                            .symbolEffect(.bounce, options: .nonRepeating, value: ModulaEffectGate.reduceMotion(reduceMotion) ? 0 : trigger)
                         Text("\(Int(ReelSeekZone.step))s")
                             .font(.footnote.weight(.bold).monospacedDigit())
                     }

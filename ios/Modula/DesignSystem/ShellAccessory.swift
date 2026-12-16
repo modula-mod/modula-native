@@ -151,6 +151,7 @@ struct ShellIntelligenceChatButton: View {
     var compact = false
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pulse = 0
 
     static var symbolName: String {
@@ -168,7 +169,7 @@ struct ShellIntelligenceChatButton: View {
             Image(systemName: Self.symbolName)
                 .font(.system(size: compact ? 15 : 17, weight: .semibold))
                 .foregroundStyle(.primary)
-                .symbolEffect(.bounce, value: pulse)
+                .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? 0 : pulse)
                 .frame(width: size, height: size)
                 .modifier(ShellIntelligenceChatChrome(compact: compact, opaque: opaque))
                 .modifier(ShellIntelligenceShimmer(isActive: !compact && !opaque))
@@ -252,6 +253,7 @@ struct ShellAccessoryDock: View {
 struct ShellAccessorySystemSlot: View {
     let route: AppRoute
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
@@ -283,8 +285,8 @@ struct ShellAccessorySystemSlot: View {
                 .foregroundStyle(.white)
                 .frame(width: 22, height: 22)
                 .background(app.appearance.liveAccent.gradient, in: Circle())
-                .symbolEffect(.bounce, value: config.symbol)
-                .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? "" : config.symbol)
+                .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
             if title == "Modula" {
                 ModulaWordmark(height: 14)
             } else {
@@ -1844,7 +1846,7 @@ struct ShellAccessoryHost: View {
             VStack(spacing: 3) {
                 Image(systemName: symbol)
                     .font(.system(size: 16, weight: .semibold))
-                    .symbolEffect(.bounce, value: pulse)
+                    .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? 0 : pulse)
                 Text(title)
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.secondary)
@@ -1856,7 +1858,7 @@ struct ShellAccessoryHost: View {
         } else {
             Image(systemName: symbol)
                 .font(.system(size: 15, weight: .semibold))
-                .symbolEffect(.bounce, value: pulse)
+                .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? 0 : pulse)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -1907,8 +1909,8 @@ struct ShellAccessoryHost: View {
                 .foregroundStyle(.primary)
                 .frame(width: 24, height: 24)
                 .background(app.appearance.liveAccent.opacity(0.12), in: Circle())
-                .symbolEffect(.bounce, value: config.symbol)
-                .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? "" : config.symbol)
+                .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
             if config.title == "Modula" {
                 ModulaWordmark(height: 13)
             } else {

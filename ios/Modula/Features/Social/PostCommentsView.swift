@@ -2068,7 +2068,7 @@ struct PostCommentsView: View {
                 Image(systemName: liked ? "heart.fill" : "heart")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(liked ? Color.red : Color.secondary)
-                    .symbolEffect(.bounce, value: liked)
+                    .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? false : liked)
                 Text(comment.likeCount > 0 ? "\(comment.likeCount)" : " ")
                     .font(.caption2.weight(.semibold).monospacedDigit())
                     .foregroundStyle(.secondary)
