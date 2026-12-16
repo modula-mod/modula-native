@@ -367,6 +367,9 @@ struct ActivitySummarySheet: View {
             }
         }
         .modulaSoftScrollEdge()
+        // Find 946: a short sheet that fits does not bounce; overflow at
+        // large Dynamic Type still gets end feedback. No pull-to-refresh here.
+        .scrollBounceBehavior(.basedOnSize)
         .navigationTitle("Activity Summary")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -417,6 +420,7 @@ struct ActivityFilterSheet: View {
             }
         }
         .modulaSoftScrollEdge()
+        .scrollBounceBehavior(.basedOnSize)
         .navigationTitle("Options")
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {

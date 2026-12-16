@@ -21,6 +21,10 @@ enum ProfileActivity {
             guard counts.indices.contains(week), counts[week].indices.contains(day) else { return 0 }
             return counts[week][day]
         }
+
+        /// Find 904: one ordered total per drawn week, for the truthful
+        /// accessibility representation. Derived only from the same counts.
+        var weekTotals: [Int] { counts.map { $0.reduce(0, +) } }
     }
 
     /// Builds the grid for the window ending today (the current week is the last column).
@@ -127,9 +131,24 @@ struct ProfileActivityGridView: View {
             guard !shown else { return }
             withAnimation(reduceMotion ? nil : .smooth(duration: 0.6)) { shown = true }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Posting activity: \(grid.total) posts on \(grid.activeDays) days in the last \(ProfileActivity.weeks) weeks")
+        // Find 904: the drawing borrows ordered text records on the same
+        // counts, instead of one combined label that hid when activity
+        // happened. Twelve week totals, never 84 day cells to swipe past.
+        .accessibilityRepresentation {
+            VStack(alignment: .leading) {
+                Text("Posting activity: \(grid.total) posts on \(grid.activeDays) days in the last \(ProfileActivity.weeks) weeks")
+                ForEach(Array(grid.weekTotals.enumerated()), id: \.offset) { week, total in
+                    Text(weekLabel(week: week, total: total))
+                }
+            }
+        }
         .accessibilityIdentifier("profile.activityGrid")
+    }
+
+    private func weekLabel(week: Int, total: Int) -> String {
+        let start = Calendar.current.date(byAdding: .day, value: week * 7, to: grid.start) ?? grid.start
+        let day = start.formatted(.dateTime.day().month(.abbreviated))
+        return "Week of \(day): \(total) post\(total == 1 ? "" : "s")"
     }
 
     private var subtitle: String {

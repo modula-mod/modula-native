@@ -180,3 +180,16 @@ final class HandlesModelsTests: XCTestCase {
         XCTAssertEqual(HandleRarityFactor(code: "vowel_balance", points: 3).label, "Vowel Balance")
     }
 }
+
+final class HandlePastePolicyTests: XCTestCase {
+    func testExactHandlesOnly() {
+        XCTAssertEqual(HandlePastePolicy.candidate(from: " @Nova-1\n"), "nova-1")
+        XCTAssertEqual(HandlePastePolicy.candidate(from: "nova"), "nova")
+        XCTAssertNil(HandlePastePolicy.candidate(from: "hello world"))
+        XCTAssertNil(HandlePastePolicy.candidate(from: "nova!"))
+        XCTAssertNil(HandlePastePolicy.candidate(from: "@@nova"))
+        XCTAssertNil(HandlePastePolicy.candidate(from: "ab"))
+        XCTAssertNil(HandlePastePolicy.candidate(from: String(repeating: "a", count: 65)))
+        XCTAssertNil(HandlePastePolicy.candidate(from: ""))
+    }
+}
