@@ -999,7 +999,7 @@ struct ImmersivePostCard: View {
         let emojis = topReactionEmojis
         if reactionCount > 0, !emojis.isEmpty {
             Button(action: openReactors) {
-                // Stacked top emoji + total, one glass element (the heart drops its own count).
+                // Top emoji + total, plain on the page (the heart drops its own count).
                 ModulaReactionSummaryLabel(emojis: emojis, count: reactionCount, onMedia: onMedia)
                     .animation(calm ? nil : .spring(response: 0.3, dampingFraction: 0.7), value: emojis)
             }
@@ -1585,11 +1585,15 @@ struct ImmersivePostCard: View {
         }
     }
 
-    /// One glass dock for every variant, in the sheet instead of a rail
-    /// floating over the picture: react with the real summary, comment,
-    /// repost, save and share. The comment button focuses the inline
-    /// composer below; counts are the server's, and an active action is
-    /// filled and backed, never colour alone.
+    /// One plain action row for every variant, in the sheet instead of a
+    /// rail floating over the picture: react with the real summary,
+    /// comment, repost, save and share. Andrei, 2026-12-16: no
+    /// background, no border in post -- so no glass, capsule, rim or
+    /// shadow behind the row, and no backing behind an active action
+    /// either. The comment button focuses the inline composer below;
+    /// counts are the server's, and an active action is filled where
+    /// the symbol has a fill, heavier, and carries the selected trait,
+    /// never colour alone.
     private var detailActionDock: some View {
         Group {
             if postTypeSize.isAccessibilitySize {
@@ -1612,10 +1616,7 @@ struct ImmersivePostCard: View {
                 }
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, specular: true)
         .animation(calm ? nil : .spring(response: 0.3, dampingFraction: 0.75), value: reactionCount)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Post actions")
@@ -1652,7 +1653,7 @@ struct ImmersivePostCard: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 17, weight: active ? .bold : .semibold))
                     .contentTransition(calm ? .identity : .symbolEffect(.replace))
                     .symbolEffect(.bounce, value: calm ? 0 : (symbol.contains("bookmark") ? saveBounce : active ? 1 : 0))
                 if let text = ModulaCountFormat.compact(count) {
@@ -1664,8 +1665,7 @@ struct ImmersivePostCard: View {
             .foregroundStyle(active ? Color.primary : Color.secondary)
             .padding(.horizontal, 10)
             .frame(minWidth: 44, minHeight: 44)
-            .background(active ? Color.primary.opacity(0.09) : .clear, in: Capsule())
-            .contentShape(Capsule())
+            .contentShape(Rectangle())
         }
         .buttonStyle(ModulaPressStyle(scale: 0.9, haptic: nil))
         .accessibilityLabel(title)

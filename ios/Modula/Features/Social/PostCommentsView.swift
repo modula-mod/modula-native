@@ -1808,7 +1808,6 @@ struct PostCommentsView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 36)
                 .padding(.horizontal, ModulaSpacing.md)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
                 .padding(.top, ModulaSpacing.xs)
                 .accessibilityLabel("Loading comments")
             } else if let loadError = store.loadError, store.items.isEmpty {
@@ -1840,7 +1839,6 @@ struct PostCommentsView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
                 .padding(.horizontal, ModulaSpacing.md)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
                 .padding(.top, ModulaSpacing.xs)
             } else if (!searchText.isEmpty || commentFilter != .everyone) && filteredRoots(store).isEmpty {
                 VStack(spacing: 10) {
@@ -1857,7 +1855,6 @@ struct PostCommentsView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
             } else {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     // Keyed on scene activity too: polling stops in the background / app switcher
