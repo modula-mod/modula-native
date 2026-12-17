@@ -178,6 +178,13 @@ struct RNLocalImportDescriptor: Equatable, Sendable {
         for permission in permissions where !RNLocalImportHarness.allowedPermissions.contains(permission) {
             throw RNLocalImportError.permissionNotAllowed(permission)
         }
+        // Without diagnostics.ready a surface can never leave
+        // loadingModule: it would mount, ask, be refused, and die on the
+        // 20 s watchdog with nothing naming the cause. Refuse it here.
+        guard permissions.contains("diagnostics.ready") else {
+            throw RNLocalImportError.descriptorInvalid(
+                "permissions must include diagnostics.ready, or the surface can never become ready")
+        }
         let collections = try strings("collections", maximum: 32)
         guard collections.allSatisfy({ collection in
             collection.count <= 64
@@ -309,6 +316,8 @@ enum RNLocalImportHarness {
         case .preludeUnavailable: "the host prelude is unavailable"
         case .descriptorMismatch: "the descriptor does not bind these bytes"
         case .incompatibleRelease: "the cached release is incompatible"
+        case .missingContributionRoot:
+            "the bundle never names \(RNContributionPackage.componentName), the one root this host mounts"
         }
     }
 }
