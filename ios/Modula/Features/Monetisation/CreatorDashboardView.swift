@@ -116,21 +116,24 @@ enum CreatorDashboardPresentation {
         return status.canAcceptPayments ? .offPaymentsAvailable : .offPaymentsUnavailable
     }
 
-    /// A balance card only when there is money in the ledger, or payments
-    /// that could put some there. Empty plus no way to pay is not a section;
-    /// real ledger rows show in every state.
+    /// A ledger card only when there are real ledger rows. A configured
+    /// provider alone gets no empty earnings section, and modula Money
+    /// never presents this internal ledger as held money (see MoneyGate).
     static func showsBalance(_ status: MonetisationStatus) -> Bool {
-        !status.balances.isEmpty || status.canAcceptPayments
+        !status.balances.isEmpty
     }
 
-    /// Same rule for subscribers: real rows always, an empty promise only
-    /// when somebody could actually subscribe.
+    /// Subscriptions are not modula Money v1. The section stays invisible
+    /// even if tips switch on and whatever rows an old server returns;
+    /// bringing subscriptions back is its own decision and slice.
     static func showsSubscribers(_ status: MonetisationStatus, liveCount: Int) -> Bool {
-        liveCount > 0 || status.canAcceptPayments
+        MoneyGate.subscriptionsVisibleInV1
     }
 
-    /// Priced tiers are a shop window; they appear when payments can.
-    static func showsTiers(_ status: MonetisationStatus) -> Bool { status.canAcceptPayments }
+    /// Tiers likewise: priced subscription tiers are not v1.
+    static func showsTiers(_ status: MonetisationStatus) -> Bool {
+        MoneyGate.subscriptionsVisibleInV1
+    }
 
     /// Daily bar heights as fractions of the busiest day. All-zero (or an
     /// empty series) returns zeros, and the view shows words instead of a

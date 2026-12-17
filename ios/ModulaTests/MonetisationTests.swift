@@ -395,8 +395,8 @@ final class CreatorDashboardTests: XCTestCase {
             XCTAssertFalse(CreatorDashboardPresentation.showsSubscribers(status, liveCount: 0))
             XCTAssertFalse(CreatorDashboardPresentation.showsTiers(status),
                            "Priced tiers never show without the full gate")
-            XCTAssertTrue(CreatorDashboardPresentation.showsSubscribers(status, liveCount: 2),
-                          "Real subscribers show in every state")
+            XCTAssertFalse(CreatorDashboardPresentation.showsSubscribers(status, liveCount: 2),
+                           "Subscriptions are not modula Money v1, whatever rows return")
         }
         let withLedger = try status(
             monetisationEnabled: false,
@@ -404,9 +404,12 @@ final class CreatorDashboardTests: XCTestCase {
         XCTAssertTrue(CreatorDashboardPresentation.showsBalance(withLedger),
                       "A real ledger balance is shown even when payments cannot be accepted")
         let ready = try status()
-        XCTAssertTrue(CreatorDashboardPresentation.showsBalance(ready))
-        XCTAssertTrue(CreatorDashboardPresentation.showsSubscribers(ready, liveCount: 0))
-        XCTAssertTrue(CreatorDashboardPresentation.showsTiers(ready))
+        XCTAssertFalse(CreatorDashboardPresentation.showsBalance(ready),
+                       "A configured provider alone gets no empty earnings card")
+        XCTAssertFalse(CreatorDashboardPresentation.showsSubscribers(ready, liveCount: 0),
+                       "Subscriptions stay invisible even when payments can be accepted")
+        XCTAssertFalse(CreatorDashboardPresentation.showsTiers(ready),
+                       "Tiers are not tips-only v1")
     }
 
     func testDailyBarsAreTheRealSeriesOrNothing() {

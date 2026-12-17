@@ -62,11 +62,14 @@ struct MonetisationStatus: Decodable, Sendable, Equatable {
     /// Absent until the server exposes it; payments cannot be confirmed
     /// in-app without it.
     let publishableKey: String?
+    /// modula Money v1 capability. Absent on today's server, which is
+    /// exactly why Money is invisible to a normal user; see MoneyGate.
+    let money: MoneyServerCapability?
 
     enum CodingKeys: String, CodingKey {
         case monetisationEnabled, provider, providerConfigured, payoutsEnabled, payoutsReason
         case creatorEnabled, payoutAccountConnected, currency, creatorShare, tipPlatformFee
-        case payoutThresholdMinor, tiers, balances, publishableKey
+        case payoutThresholdMinor, tiers, balances, publishableKey, money
     }
 
     init(from decoder: Decoder) throws {
@@ -85,6 +88,9 @@ struct MonetisationStatus: Decodable, Sendable, Equatable {
         tiers = try container.decode([CreatorSubscriptionTier].self, forKey: .tiers)
         balances = try container.decode([MonetisationBalance].self, forKey: .balances)
         publishableKey = try container.decodeIfPresent(String.self, forKey: .publishableKey)
+        // A malformed money object is no capability, never a failed
+        // status read and never permission.
+        money = (try? container.decodeIfPresent(MoneyServerCapability.self, forKey: .money)) ?? nil
     }
 
     /// The one gate for every payment CTA (audit 17). All three must hold:
@@ -184,6 +190,14 @@ struct Tip: Decodable, Sendable, Equatable {
     let providerReference: String?
     let createdAt: String
     let updatedAt: String
+    /// Receipt breakdown, only when a future server sends it. Today's
+    /// tip row has none of these, and the receipt invents none of them.
+    var providerFeeMinor: Int? = nil
+    var modulaFeeMinor: Int? = nil
+    var totalPaidMinor: Int? = nil
+    var amountReceivedMinor: Int? = nil
+    var counterpartyHandle: String? = nil
+    var counterpartyDisplayName: String? = nil
 }
 
 /// One sent gift, as the server returns it.

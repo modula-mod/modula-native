@@ -550,6 +550,11 @@ struct SettingsView: View {
                         SettingsTileRow(title: "Gestures, Typing and Sharing", symbol: "hand.draw.fill") { app.navigation.open(.settings(.gestures(.root))) }
                     }
 
+                    // modula Money: absent for a normal user until a fresh
+                    // server status says payments are real; a marked,
+                    // not-working preview in a developer build.
+                    MoneyPanelDoor()
+
                     SettingsGroup(title: "Modules & Intelligence") {
                         SettingsTileRow(title: "Modules", value: "\(app.catalogue.installedIDs.count)", symbol: "shippingbox.fill") { app.navigation.open(.settings(.modules(.root))) }
                         SettingsDivider()
