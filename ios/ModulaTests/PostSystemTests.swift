@@ -1173,6 +1173,52 @@ final class PostGestureArbitrationTests: XCTestCase {
         XCTAssertEqual(PostGestureArbitration.axis(translation: CGSize(width: -40, height: -6), current: .undecided), .horizontal)
     }
 
+    // MARK: Swipe cue layout (2026-12-17: Save / Share circles cut at the top)
+
+    func testSwipeCueStripAlwaysSpansTheFullCardHeight() {
+        // The regression: the mask strip took its height from the
+        // cue stack itself (~66 pt), so the armed circle was
+        // sliced where it crossed the strip's top edge. The strip
+        // must span the card's full height at every offset, both
+        // directions, short cards and tall ones alike.
+        for cardHeight in [110.0, 148.0, 220.0, 420.0] {
+            for offset in [-160.0, -92.0, -30.0, 30.0, 92.0, 160.0] {
+                let strip = PostSwipeCueMetrics.stripRect(
+                    cardSize: CGSize(width: 390, height: cardHeight), renderedOffset: offset)
+                XCTAssertEqual(strip.minY, 0, accuracy: 0.001)
+                XCTAssertEqual(strip.height, cardHeight, accuracy: 0.001)
+            }
+        }
+    }
+
+    func testSwipeCueStripHugsTheVacatedEdgeAndClamps() {
+        let size = CGSize(width: 390, height: 148)
+        XCTAssertEqual(PostSwipeCueMetrics.stripRect(cardSize: size, renderedOffset: 120),
+                       CGRect(x: 0, y: 0, width: 120, height: 148))
+        XCTAssertEqual(PostSwipeCueMetrics.stripRect(cardSize: size, renderedOffset: -120),
+                       CGRect(x: 270, y: 0, width: 120, height: 148))
+        // At rest the strip is the whole card: the cue is
+        // transparent there (reveal 0), as before the fix.
+        XCTAssertEqual(PostSwipeCueMetrics.stripRect(cardSize: size, renderedOffset: 0),
+                       CGRect(x: 0, y: 0, width: 390, height: 148))
+        // An offset past the card's own width can never widen
+        // the strip past the card.
+        XCTAssertEqual(PostSwipeCueMetrics.stripRect(cardSize: size, renderedOffset: 900).width, 390)
+        XCTAssertEqual(PostSwipeCueMetrics.stripRect(cardSize: size, renderedOffset: -900).minX, 0)
+    }
+
+    func testSwipeCueFitsInsideTheShortestSwipeableCards() {
+        // Circle + spacing + label, plus the armed shadow's reach
+        // above and below: every real post card clears it.
+        XCTAssertEqual(PostSwipeCueMetrics.contentHeight, 66, accuracy: 0.001)
+        XCTAssertEqual(PostSwipeCueMetrics.requiredCardHeight, 86, accuracy: 0.001)
+        for cardHeight in [110.0, 120.0, 148.0, 200.0] {
+            XCTAssertTrue(PostSwipeCueMetrics.fits(cardHeight: cardHeight),
+                          "the whole cue, shadow included, must fit a \(cardHeight) pt card")
+        }
+        XCTAssertFalse(PostSwipeCueMetrics.fits(cardHeight: 80))
+    }
+
     func testNoDecisionBeforeTheFingerClearlyMoves() {
         XCTAssertEqual(PostGestureArbitration.axis(translation: CGSize(width: 8, height: 0), current: .undecided), .undecided)
         XCTAssertEqual(PostGestureArbitration.axis(translation: .zero, current: .undecided), .undecided)

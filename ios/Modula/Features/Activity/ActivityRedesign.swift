@@ -50,11 +50,18 @@ struct ActivityChipBar: View {
                       badgeCount: chip == .all ? nil : (unread[chip].flatMap { $0 > 0 ? $0 : nil }))
             },
             selection: $selection,
+            compact: true,
             accessibilityLabel: "Activity filter",
             identifier: { "activity.chip.\($0.rawValue)" }
         )
-        .padding(.horizontal, ModulaLayout.contentInset)
-        .padding(.vertical, 6)
+        // The rail's own inset, as Calls and InMail use it: the content
+        // margins line the first and last chips up with the page margin,
+        // and a soft fade — never a hard cut — shows where more chips
+        // hide. The manual padding this replaced fought the rail's bleed
+        // measurement, so a chip could rest clipped mid-label at the
+        // screen edge (Andrei, 2026-12-17).
+        .scrollInset(ModulaLayout.contentInset)
+        .padding(.vertical, 4)
         .frame(maxWidth: .infinity)
         .accessibilityIdentifier("activity.chips")
     }
@@ -364,6 +371,38 @@ struct ActivityLikeBackButton: View {
     }
 }
 
+// MARK: - Compact layout metrics
+
+/// The compact Activity measures (Andrei, 2026-12-17: the screen wasted
+/// vertical space — a giant title, tall cards and pill headers meant four
+/// items filled the phone). One home for the numbers the views draw with,
+/// so tests pin the drawn values: a row's chrome is a smaller avatar plus
+/// two small paddings, the section header is a quiet text label, and the
+/// grouped-updates disclosure is a text button, not another pill.
+enum ActivityLayoutMetrics {
+    /// Row avatar (was 46), the headline row's spacing, and the text
+    /// column's indent (avatar + spacing) that expanded layers align to.
+    static let rowAvatarSize: CGFloat = 40
+    static let rowSpacing: CGFloat = 10
+    static let rowTextIndent: CGFloat = rowAvatarSize + rowSpacing
+    static let rowVerticalPadding: CGFloat = 6
+    /// Follow requests entry: a slim row, not a tall card.
+    static let requestsAvatarSize: CGFloat = 36
+    static let requestsRowVerticalPadding: CGFloat = 8
+    /// Section headers: quiet labels with a small fold target.
+    static let sectionHeaderMinHeight: CGFloat = 28
+    static let sectionHeaderTopSpacing: CGFloat = 14
+    static let sectionHeaderFirstTopSpacing: CGFloat = 2
+    /// The joined Unread / Group by type control's segment height.
+    static let toggleMinHeight: CGFloat = 30
+    /// "Show N updates": a compact text button, not a 44 pt glass pill.
+    static let expanderMinHeight: CGFloat = 32
+
+    /// Vertical chrome one row adds around its text: the avatar plus the
+    /// padding both sides (was 46 + 2 x 10 = 66 before any text).
+    static var rowChromeHeight: CGFloat { rowAvatarSize + rowVerticalPadding * 2 }
+}
+
 // MARK: - Row
 
 struct ActivityClusterCard: View {
@@ -384,10 +423,10 @@ struct ActivityClusterCard: View {
     private var isConversation: Bool { lead.kind == .mention || lead.kind == .comment }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 12) {
-                ActivityIdentityBlock(actors: cluster.actors, kind: lead.kind)
-                VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: ActivityLayoutMetrics.rowSpacing) {
+                ActivityIdentityBlock(actors: cluster.actors, kind: lead.kind, size: ActivityLayoutMetrics.rowAvatarSize)
+                VStack(alignment: .leading, spacing: 3) {
                     headline
                         .font(.subheadline)
                         .lineLimit(3)
@@ -433,11 +472,11 @@ struct ActivityClusterCard: View {
                 ActivityInlineReply(postID: postID, parentCommentID: lead.subject?.kind == .comment ? lead.subject?.id : nil,
                                     replyingTo: cluster.actors.first?.displayName ?? "them",
                                     onDone: { withAnimation(reduceMotion ? nil : .snappy) { replying = false } })
-                    .padding(.leading, 58)
+                    .padding(.leading, ActivityLayoutMetrics.rowTextIndent)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .padding(.vertical, 10)
+        .padding(.vertical, ActivityLayoutMetrics.rowVerticalPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
         // Round 34: soft wash behind unread rows.
         .background {
@@ -447,7 +486,7 @@ struct ActivityClusterCard: View {
         }
         .overlay(alignment: .topLeading) {
             if !cluster.isRead {
-                ActivityUnreadIndicator().offset(x: -12, y: 29)
+                ActivityUnreadIndicator().offset(x: -12, y: 26)
                     // Marking read (one or all) pops the dot away instead of it vanishing.
                     .transition(.scale(scale: 0.2).combined(with: .opacity))
             }
@@ -597,16 +636,16 @@ struct ActivityRequestsEntry: View {
         let actors = ActivityCluster(events: requests).actors
         let accent = app.appearance.liveAccent
         Button(action: action) {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 ZStack {
                     if actors.isEmpty {
-                        Image(systemName: "person.badge.plus").font(.title3.weight(.semibold)).foregroundStyle(accent)
-                            .frame(width: 46, height: 46).modulaGlass(in: Circle(), interactive: false, tint: nil)
+                        Image(systemName: "person.badge.plus").font(.body.weight(.semibold)).foregroundStyle(accent)
+                            .frame(width: ActivityLayoutMetrics.requestsAvatarSize, height: ActivityLayoutMetrics.requestsAvatarSize).modulaGlass(in: Circle(), interactive: false, tint: nil)
                     } else {
-                        ActivityIdentityBlock(actors: actors, kind: .followRequest)
+                        ActivityIdentityBlock(actors: actors, kind: .followRequest, size: ActivityLayoutMetrics.requestsAvatarSize)
                     }
                 }
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text("Follow requests").font(.subheadline.weight(.semibold))
                     Text(actors.isEmpty ? "Review who wants to follow you" : ActivityCluster(events: requests).who)
                         .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
@@ -618,8 +657,9 @@ struct ActivityRequestsEntry: View {
                     .background(Capsule().fill(accent))
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
             }
-            .padding(12)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+            .padding(.horizontal, 12)
+            .padding(.vertical, ActivityLayoutMetrics.requestsRowVerticalPadding)
+            .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: true)
         }
         .buttonStyle(ModulaPressStyle(scale: 0.98, haptic: .navigation))
         .accessibilityLabel("Follow requests, \(requests.count) pending")
@@ -721,22 +761,48 @@ struct ActivityClusterFeed: View {
     private var groupingToggle: some View {
         HStack(spacing: 8) {
             Spacer(minLength: 0)
-            ModulaChip(title: "Unread", selected: unreadOnly, symbol: unreadOnly ? "circle.inset.filled" : "circle", size: .small) {
-                unreadOnly.toggle()
-                HapticEngine.shared.play(.selection)
+            // One compact joined control on a single tidy row: Unread and
+            // Group by type used to float at the right edge as two loose
+            // full-height pills (Andrei, 2026-12-17).
+            HStack(spacing: 2) {
+                viewToggle(title: "Unread", symbol: unreadOnly ? "circle.inset.filled" : "circle",
+                           isOn: unreadOnly, identifier: "activity.unread-only",
+                           hint: "Shows only notifications you haven't read") {
+                    unreadOnly.toggle()
+                    HapticEngine.shared.play(.selection)
+                }
+                viewToggle(title: groupByType ? "Grouped by type" : "Group by type",
+                           symbol: groupByType ? "square.stack.3d.up.fill" : "square.stack.3d.up",
+                           isOn: groupByType, identifier: "activity.group-by-type") {
+                    groupByType.toggle()
+                }
             }
-            .accessibilityHint("Shows only notifications you haven't read")
-            .accessibilityIdentifier("activity.unread-only")
-            // Round 23: the shared ModulaChip (was a hand-built pill with an accent label).
-            ModulaChip(title: groupByType ? "Grouped by type" : "Group by type",
-                       selected: groupByType,
-                       symbol: groupByType ? "square.stack.3d.up.fill" : "square.stack.3d.up",
-                       size: .small) {
-                groupByType.toggle()
-            }
-            .accessibilityIdentifier("activity.group-by-type")
+            .padding(2)
+            .modulaGlass(in: Capsule(), interactive: false)
         }
-        .padding(.top, 4)
+        .padding(.top, 2)
+    }
+
+    /// One segment of the joined view control: quiet symbol and text, an
+    /// accent wash only while on, so the pair reads as one control.
+    private func viewToggle(title: String, symbol: String, isOn: Bool, identifier: String, hint: String? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol).font(.caption.weight(.semibold))
+                Text(title).font(.footnote.weight(isOn ? .semibold : .regular)).lineLimit(1)
+            }
+            .foregroundStyle(isOn ? .primary : .secondary)
+            .padding(.horizontal, 10)
+            .frame(minHeight: ActivityLayoutMetrics.toggleMinHeight)
+            .background {
+                if isOn { Capsule().fill(app.appearance.liveAccent.opacity(0.22)) }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .accessibilityHint(hint ?? "")
+        .accessibilityIdentifier(identifier)
     }
 
     /// Round 49 speed: memoised like the timeline sections (expanding a row or a busy spinner no
@@ -769,17 +835,19 @@ struct ActivityClusterFeed: View {
         let groups = typeGroups
         let firstChip = groups.first?.chip
         ForEach(groups) { group in
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Image(systemName: group.chip == .all ? "ellipsis.circle.fill" : group.chip.symbol)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text(group.chip == .all ? "Other" : group.chip.title)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                Text(group.chip == .all ? "Other" : group.chip.title).font(.headline)
+                    .foregroundStyle(.secondary)
                 Text("\(group.clusters.reduce(0) { $0 + $1.events.count })")
-                    .font(.caption.weight(.bold)).monospacedDigit().foregroundStyle(.secondary)
+                    .font(.caption.weight(.semibold)).monospacedDigit().foregroundStyle(.tertiary)
                 Spacer(minLength: 0)
             }
-            .padding(.top, group.chip == firstChip ? 6 : 22)
-            .padding(.bottom, 4)
+            .padding(.top, group.chip == firstChip ? ActivityLayoutMetrics.sectionHeaderFirstTopSpacing : ActivityLayoutMetrics.sectionHeaderTopSpacing)
+            .padding(.bottom, 2)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             ForEach(group.clusters) { cluster in
@@ -825,7 +893,7 @@ struct ActivityClusterFeed: View {
 
     private func sectionHeader(_ section: ActivityTimelineSection, clusters: [ActivityCluster], isFirst: Bool) -> some View {
         let unread = clusters.reduce(0) { total, cluster in cluster.events.reduce(total) { $0 + ($1.isRead ? 0 : 1) } }
-        return HStack(alignment: .center, spacing: 8) {
+        return HStack(alignment: .center, spacing: 6) {
             let folded = foldedSections.contains(section)
             Button {
                 withAnimation(calm ? nil : .snappy(duration: 0.28)) {
@@ -833,25 +901,27 @@ struct ActivityClusterFeed: View {
                 }
                 HapticEngine.shared.play(.selection)
             } label: {
-                HStack(spacing: 6) {
-                    Label(section.title, systemImage: section.glassSymbol)
-                        .labelStyle(.titleAndIcon)
-                    if folded {
-                        Text("\(clusters.count)").monospacedDigit().foregroundStyle(.secondary)
-                    }
+                // A small quiet text label with its count, not a glass
+                // dropdown pill (Andrei, 2026-12-17): the tap still folds
+                // the section, the context menu below keeps Mark Section
+                // as Read and Fold All, and the chevron is the only chrome.
+                HStack(spacing: 5) {
+                    Text(section.title)
+                    Text("\(clusters.reduce(0) { $0 + $1.events.count })")
+                        .monospacedDigit()
+                        .foregroundStyle(.tertiary)
                     Image(systemName: "chevron.down")
                         .font(.caption2.weight(.bold))
                         .rotationEffect(.degrees(folded ? -90 : 0))
                         .animation(calm ? nil : .spring(response: 0.3, dampingFraction: 0.75), value: folded)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.tertiary)
                 }
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 30)
-                .modulaGlass(in: Capsule(), interactive: true)
+                .foregroundStyle(.secondary)
+                .frame(minHeight: ActivityLayoutMetrics.sectionHeaderMinHeight)
+                .contentShape(Rectangle())
             }
-            .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
+            .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: nil))
             // Long-press a section: read it all, or fold/unfold every section at once.
             .contextMenu {
                 if unread > 0 {
@@ -880,18 +950,17 @@ struct ActivityClusterFeed: View {
             if section == .new, unread > 0, let onMarkAllRead {
                 Button(action: onMarkAllRead) {
                     Label("Mark all read", systemImage: "checkmark.circle.fill")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(.primary)
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 30)
-                        .modulaGlass(in: Capsule(), interactive: true, tint: nil)
+                        .frame(minHeight: ActivityLayoutMetrics.sectionHeaderMinHeight)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("activity.mark-all")
             }
         }
-        .padding(.top, isFirst ? 6 : 22)
-        .padding(.bottom, 4)
+        .padding(.top, isFirst ? ActivityLayoutMetrics.sectionHeaderFirstTopSpacing : ActivityLayoutMetrics.sectionHeaderTopSpacing)
+        .padding(.bottom, 2)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
@@ -935,21 +1004,23 @@ struct ActivityClusterFeed: View {
         // vertical is scroll and horizontal is the swipe row).
         if cluster.offersSecondLayer {
             Button { toggle(cluster) } label: {
-                HStack(spacing: 6) {
+                // A compact text button with a chevron, not a full glass
+                // pill: the disclosure is a footnote to the row above it
+                // (Andrei, 2026-12-17).
+                HStack(spacing: 4) {
                     Text(isOpen ? "Hide updates" : "Show \(cluster.events.count) updates")
                         .font(.footnote.weight(.semibold))
                     Image(systemName: "chevron.down")
                         .font(.caption2.weight(.bold))
                         .rotationEffect(.degrees(isOpen ? 180 : 0))
                 }
-                .padding(.horizontal, 12)
-                .frame(minHeight: GeneratedDesignContract.Layout.minimumTouchTarget)
-                .contentShape(Capsule())
-                .modulaGlass(in: Capsule(), interactive: true)
+                .foregroundStyle(.secondary)
+                .frame(minHeight: ActivityLayoutMetrics.expanderMinHeight)
+                .contentShape(Rectangle())
             }
-            .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))
-            .padding(.leading, 58)
-            .padding(.bottom, 6)
+            .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: nil))
+            .padding(.leading, ActivityLayoutMetrics.rowTextIndent)
+            .padding(.bottom, 2)
             .accessibilityLabel(isOpen ? "Hide updates" : "Show \(cluster.events.count) updates")
             .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
             .accessibilityIdentifier("activity.cluster-toggle.\(cluster.id)")
@@ -1018,7 +1089,7 @@ struct ActivityClusterFeed: View {
                     .padding(.vertical, 7)
             }
         }
-        .padding(.leading, 58)
+        .padding(.leading, ActivityLayoutMetrics.rowTextIndent)
         .padding(.bottom, 6)
     }
 
@@ -1129,7 +1200,7 @@ struct ActivityClusterFeed: View {
                 }
             }
         }
-        .padding(.leading, 58)
+        .padding(.leading, ActivityLayoutMetrics.rowTextIndent)
         .padding(.bottom, 6)
     }
 

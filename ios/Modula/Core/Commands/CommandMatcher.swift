@@ -43,33 +43,44 @@ enum CommandMatcher {
         let q = normalize(query)
         guard !q.isEmpty else { return 0 }
 
-        var best = 0
         let candidates = ([command.title, command.subtitle].compactMap { $0 } + command.aliases)
             .map(normalize)
             .filter { !$0.isEmpty }
 
+        var best = 0
         for candidate in candidates {
-            if candidate == q {
-                best = max(best, 100)
-                continue
-            }
-            if candidate.hasPrefix(q) {
-                best = max(best, 80)
-                continue
-            }
-            if wordPrefix(candidate, query: q) {
-                best = max(best, 65)
-                continue
-            }
-            if candidate.contains(q) {
-                best = max(best, 40)
-                continue
-            }
-            if simpleFuzzy(candidate, query: q) {
-                best = max(best, 20)
+            best = max(best, tierScore(candidate: candidate, query: q))
+        }
+
+        // Multi-word queries ("open saved", "notif settings"): the whole
+        // phrase rarely appears verbatim in one field, so score word by
+        // word against everything the command calls itself. Every word
+        // must hit somewhere; the weakest word caps the result.
+        if best == 0 {
+            let words = q.split(separator: " ").map(String.init)
+            if words.count > 1 {
+                let blob = candidates.joined(separator: " ")
+                var weakest = Int.max
+                for word in words {
+                    let wordBest = candidates.reduce(0) { max($0, tierScore(candidate: $1, query: word)) }
+                    let hit = max(wordBest, tierScore(candidate: blob, query: word))
+                    if hit == 0 { weakest = 0; break }
+                    weakest = min(weakest, hit)
+                }
+                if weakest > 0 { best = max(best, weakest) }
             }
         }
         return best
+    }
+
+    /// One candidate string against one query: exact, prefix, word
+    /// prefix, substring, then subsequence fuzzy — in that order.
+    private static func tierScore(candidate: String, query: String) -> Int {
+        if candidate == query { return 100 }
+        if candidate.hasPrefix(query) { return 80 }
+        if wordPrefix(candidate, query: query) { return 65 }
+        if candidate.contains(query) { return 40 }
+        return fuzzyScore(candidate, query: query)
     }
 
     static func normalize(_ value: String) -> String {
@@ -84,24 +95,29 @@ enum CommandMatcher {
         return words.contains { $0.hasPrefix(query) }
     }
 
-    /// Predictable single-gap fuzzy: query characters appear in order with at most one skip in candidate.
-    private static func simpleFuzzy(_ candidate: String, query: String) -> Bool {
-        guard query.count >= 2, candidate.count >= query.count else { return false }
+    /// Subsequence fuzzy: every query character appears in the candidate
+    /// in order ("crpst" finds "Create Post"). The score starts at 30 and
+    /// loses a point per skipped character after the match begins, so
+    /// tight matches outrank sprawling ones and any fuzzy hit stays
+    /// below a plain substring hit (40). Deterministic, no library.
+    private static func fuzzyScore(_ candidate: String, query: String) -> Int {
+        guard query.count >= 2, candidate.count >= query.count else { return 0 }
         let c = Array(candidate)
         let q = Array(query)
         var ci = 0
         var qi = 0
-        var skips = 0
+        var gaps = 0
+        var started = false
         while ci < c.count && qi < q.count {
             if c[ci] == q[qi] {
-                ci += 1
+                started = true
                 qi += 1
-            } else {
-                skips += 1
-                if skips > 1 { return false }
-                ci += 1
+            } else if started {
+                gaps += 1
             }
+            ci += 1
         }
-        return qi == q.count
+        guard qi == q.count else { return 0 }
+        return max(10, 30 - gaps)
     }
 }

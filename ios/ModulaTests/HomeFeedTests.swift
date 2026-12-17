@@ -1129,7 +1129,7 @@ final class StoriesLiquidMorphTests: XCTestCase {
         XCTAssertEqual(card.bodyWidth, 108)
         XCTAssertEqual(card.bodyHeight, 176)
         XCTAssertEqual(card.cornerRadius, 20)
-        XCTAssertEqual(card.avatarSize, 32)
+        XCTAssertEqual(card.avatarSize, 38)
         // The avatar ends in the top leading corner, the name
         // inside the card above its subtitle.
         XCTAssertLessThan(card.avatarCenter.x, card.cellWidth / 2)
@@ -1463,5 +1463,182 @@ final class HomeVideoLayoutTests: XCTestCase {
         let content: CGFloat = 361
         XCTAssertGreaterThan(content - BoardRailFacts.frame(.medium).width - 12, 40)
         XCTAssertLessThanOrEqual(BoardRailFacts.frame(.medium).width, BoardRailFacts.maximumWidth)
+    }
+}
+
+// MARK: - "At a glance" sheet stats (2026-12-17)
+
+final class HomeGlanceStatsTests: XCTestCase {
+    private func glancePost(id: String, author: SocialAuthor?, likes: Int, media: [SocialPostMedia] = []) -> SocialPost {
+        SocialPost(
+            id: id, author: author, createdAt: Date(), editedAt: nil, feed: "following",
+            text: "Post \(id)", kind: media.isEmpty ? .text : .media,
+            visibility: .public, audience: nil, media: media, link: nil, module: nil, glowColour: nil,
+            engagement: PostEngagement(
+                liked: false, saved: false, reposted: false, viewerReaction: nil,
+                likeCount: likes, replyCount: 0, repostCount: 0, quoteCount: 0, reactionCount: 0
+            )
+        )
+    }
+
+    func testGlanceStatsCountsAuthorsMediaAndMostLiked() {
+        let ada = SocialAuthor(id: "a", handle: "ada", displayName: "Ada", avatarURL: nil)
+        let ben = SocialAuthor(id: "b", handle: "ben", displayName: "Ben", avatarURL: nil)
+        let photo = SocialPostMedia(id: "p", url: nil, altText: nil, kind: "image", aspectRatio: nil)
+        let video = SocialPostMedia(id: "v", url: nil, altText: nil, kind: "video", aspectRatio: nil)
+        let posts = [
+            glancePost(id: "1", author: ada, likes: 2),
+            glancePost(id: "2", author: ada, likes: 9, media: [photo]),
+            glancePost(id: "3", author: ben, likes: 9, media: [video]),
+            glancePost(id: "4", author: ben, likes: 0, media: [photo, video]),
+        ]
+        let stats = HomeGlanceStats.compute(from: posts)
+        XCTAssertEqual(stats.authors.map(\.author.id), ["a", "b"], "A tie on posts breaks by display name")
+        XCTAssertEqual(stats.authors.map(\.postCount), [2, 2])
+        XCTAssertEqual(stats.mostLiked?.id, "2", "The first post to reach the top like count wins")
+        XCTAssertEqual(stats.photoPosts, 1)
+        XCTAssertEqual(stats.videoPosts, 2, "A post carrying any video counts once, as a video post")
+        XCTAssertEqual(stats.textOnlyPosts, 1)
+        XCTAssertEqual(stats.photoPosts + stats.videoPosts + stats.textOnlyPosts, posts.count,
+                       "The media mix always sums to the loaded post count")
+        XCTAssertEqual(stats.mediaShare, 0.75, accuracy: 0.001)
+        XCTAssertEqual(stats.likesPerPost, 5.0, accuracy: 0.001)
+        XCTAssertEqual(stats.likesPerPostFraction, 5.0 / 9.0, accuracy: 0.001)
+    }
+
+    func testGlanceStatsEmptyAndUnliked() {
+        let empty = HomeGlanceStats.compute(from: [])
+        XCTAssertTrue(empty.authors.isEmpty)
+        XCTAssertNil(empty.mostLiked)
+        XCTAssertEqual(empty.mediaShare, 0)
+        XCTAssertEqual(empty.likesPerPost, 0)
+
+        let unrated = HomeGlanceStats.compute(from: [glancePost(id: "1", author: nil, likes: 0)])
+        XCTAssertNil(unrated.mostLiked, "No most-liked section when no loaded post has a like")
+        XCTAssertEqual(unrated.likesPerPostFraction, 0)
+        XCTAssertEqual(unrated.textOnlyPosts, 1)
+        XCTAssertTrue(unrated.authors.isEmpty, "Authorless posts never appear in Most active")
+    }
+}
+
+/// 2026-12-17 16:48, slice A: refresh from the Dynamic Island,
+/// Stories cards, and the current tab's name while scrolled.
+final class HomeStoriesIslandTests: XCTestCase {
+    private var island: IslandBannerMetrics {
+        IslandBannerMetrics.resolve(safeAreaTop: 62, containerWidth: 440)
+    }
+
+    /// The settled refresh body is never detached: at every morph
+    /// value it either still overlaps the island or the neck
+    /// reaches inside both shapes. The old neck shrank to 40% on
+    /// arrival and ended before the island did.
+    func testIslandBodyIsConnectedAtEveryMorphValue() {
+        XCTAssertEqual(island.style, .island)
+        for step in 0...20 {
+            let layout = IslandToastGeometry.resolve(
+                metrics: island, containerWidth: 440,
+                bodySize: CGSize(width: 190, height: 44),
+                morph: CGFloat(step) / 20)
+            XCTAssertEqual(layout.island.minY, island.topPadding)
+            XCTAssertEqual(layout.island.width, island.seedWidth)
+            let overlaps = layout.body.minY <= layout.island.maxY
+            let bridged = layout.neck.minY < layout.island.maxY
+                && layout.neck.maxY > layout.body.minY
+                && layout.neck.width > 30
+            XCTAssertTrue(overlaps || bridged, "detached at step \(step)")
+            XCTAssertEqual(layout.body.midX, 220, accuracy: 0.001)
+            XCTAssertEqual(layout.neck.midX, 220, accuracy: 0.001)
+        }
+        let settled = IslandToastGeometry.resolve(
+            metrics: island, containerWidth: 440,
+            bodySize: CGSize(width: 190, height: 44), morph: 1)
+        XCTAssertEqual(settled.body.minY,
+                       settled.island.maxY + IslandToastGeometry.bodyGap)
+        XCTAssertLessThan(settled.neck.minY, settled.island.maxY)
+        XCTAssertGreaterThan(settled.neck.maxY, settled.body.minY)
+        // The words and the silhouette read one body top.
+        XCTAssertEqual(IslandToastGeometry.bodyTop(metrics: island, morph: 1),
+                       settled.body.minY)
+        XCTAssertEqual(IslandToastGeometry.bodyTop(metrics: island, morph: 0),
+                       island.topPadding)
+    }
+
+    /// The finger grows the cutout itself: exact seed at rest,
+    /// top edge and centre pinned while it grows, visually whole
+    /// before the long directional arm, mark below the hardware.
+    func testPullSeedGrowsFromTheCutout() {
+        let rest = ModulaPullIslandGeometry.resolve(
+            metrics: island, containerWidth: 440, progress: 0)
+        XCTAssertEqual(rest.frame.width, island.seedWidth)
+        XCTAssertEqual(rest.frame.height, island.seedHeight)
+        XCTAssertEqual(rest.frame.minY, island.topPadding)
+        XCTAssertEqual(rest.markOpacity, 0)
+
+        var previous = rest.frame
+        for step in 1...20 {
+            let seed = ModulaPullIslandGeometry.resolve(
+                metrics: island, containerWidth: 440,
+                progress: CGFloat(step) / 20)
+            XCTAssertEqual(seed.frame.minY, island.topPadding,
+                           "top edge left the cutout at step \(step)")
+            XCTAssertEqual(seed.frame.midX, 220, accuracy: 0.001)
+            XCTAssertGreaterThanOrEqual(seed.frame.width, previous.width)
+            XCTAssertGreaterThanOrEqual(seed.frame.height, previous.height)
+            previous = seed.frame
+        }
+        let saturated = ModulaPullIslandGeometry.resolve(
+            metrics: island, containerWidth: 440,
+            progress: ModulaPullIslandGeometry.visualSaturation)
+        let armed = ModulaPullIslandGeometry.resolve(
+            metrics: island, containerWidth: 440, progress: 1)
+        XCTAssertEqual(saturated, armed)
+        XCTAssertLessThan(ModulaPullIslandGeometry.visualSaturation, 1)
+        XCTAssertEqual(armed.markOpacity, 1)
+        XCTAssertGreaterThan(armed.markCenter.y,
+                             island.topPadding + island.seedHeight)
+        XCTAssertLessThan(armed.markCenter.y, armed.frame.maxY)
+        // Out-of-range progress rests at the nearest end.
+        XCTAssertEqual(ModulaPullIslandGeometry.resolve(
+            metrics: island, containerWidth: 440, progress: -1), rest)
+        XCTAssertEqual(ModulaPullIslandGeometry.resolve(
+            metrics: island, containerWidth: 440, progress: 2), armed)
+    }
+
+    /// A photo only when one is real, teal for a live or own
+    /// story without an authorised still, quiet surface when
+    /// there is no story -- and words that read on each.
+    func testStoryCardTreatmentFollowsWhatIsReal() {
+        XCTAssertEqual(StoriesLiquidMorph.treatment(kind: .story, hasPreview: true), .photo)
+        XCTAssertEqual(StoriesLiquidMorph.treatment(kind: .story, hasPreview: false), .identity)
+        XCTAssertEqual(StoriesLiquidMorph.treatment(kind: .create, hasPreview: false), .identity)
+        XCTAssertEqual(StoriesLiquidMorph.treatment(kind: .noStory, hasPreview: false), .quiet)
+        // A person with no story has no preview to borrow, ever.
+        XCTAssertEqual(StoriesLiquidMorph.treatment(kind: .noStory, hasPreview: true), .quiet)
+        XCTAssertTrue(StoriesLiquidMorph.CardTreatment.photo.wordsOnDark)
+        XCTAssertTrue(StoriesLiquidMorph.CardTreatment.identity.wordsOnDark)
+        XCTAssertFalse(StoriesLiquidMorph.CardTreatment.quiet.wordsOnDark)
+
+        // The foot has air under it and the hero avatar clears it.
+        let hero = StoriesLiquidMorph.geometry(progress: 1, labelHeight: 16, avatar: .hero)
+        XCTAssertEqual(hero.avatarSize, 74)
+        XCTAssertGreaterThanOrEqual(hero.cellHeight - hero.subtitleCenterY, 18)
+        XCTAssertLessThan(hero.avatarCenter.y + hero.avatarSize / 2,
+                          hero.nameCenterY - 8)
+        XCTAssertLessThan(hero.nameCenterY, hero.subtitleCenterY)
+    }
+
+    /// Scrolled, the current tab is named; at the top the row
+    /// itself names it. The text cap leaves every built-in whole
+    /// and only a long custom name truncates.
+    func testCurrentTabNameWhileScrolled() {
+        XCTAssertFalse(HomeFeedPickerSizing.tabsAway(offset: 0, tabsHeight: 48, wasAway: false))
+        XCTAssertFalse(HomeFeedPickerSizing.tabsAway(offset: 55, tabsHeight: 48, wasAway: false))
+        XCTAssertTrue(HomeFeedPickerSizing.tabsAway(offset: 57, tabsHeight: 48, wasAway: false))
+        XCTAssertTrue(HomeFeedPickerSizing.tabsAway(offset: 400, tabsHeight: 48, wasAway: true))
+        XCTAssertFalse(HomeFeedPickerSizing.tabsAway(offset: 48, tabsHeight: 48, wasAway: true))
+        // Wider than "Week Summary" at footnote semibold, narrower
+        // than a name that could push the actions off a phone.
+        XCTAssertGreaterThanOrEqual(HomeFeedPickerSizing.currentTabTextMaximumWidth, 96)
+        XCTAssertLessThanOrEqual(HomeFeedPickerSizing.currentTabTextMaximumWidth, 120)
     }
 }

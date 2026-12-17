@@ -42,7 +42,11 @@ struct ActivityScreen: View {
         .modulaCanvas()
         .modulaSoftScrollEdge()
         .navigationTitle("Activity")
-        .navigationBarTitleDisplayMode(.large)
+        // Compact header, consistent with the other tabs (Messages and the
+        // rest use the inline title): the large title block ate roughly a
+        // seventh of the screen before the first notification (Andrei,
+        // 2026-12-17: "too much wasted vertical space").
+        .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("activity.\(mode.rawValue)")
         .task(id: mode) {
             await app.activity.loadIfNeeded(mode, signedIn: app.auth.isSignedIn)

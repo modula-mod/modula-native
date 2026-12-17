@@ -934,3 +934,52 @@ final class AccentChannelStepTests: XCTestCase {
         XCTAssertEqual(AccentColourDraft.steppedChannel(4, by: -1), 254.0 / 255)
     }
 }
+
+// MARK: - App icon variants (alternate icons)
+//
+// The mapping between AppearanceStore.AppIcon and the system alternate
+// icon names is pure and testable; the picker itself talks to
+// UIApplication, which is not exercised here. Names must match
+// CFBundleAlternateIcons in Info.plist and the app icon sets in the
+// asset catalogue exactly — a drift in any of the three places makes
+// iOS refuse the change, and these tests pin the Swift side.
+
+@MainActor
+final class AppIconVariantTests: XCTestCase {
+    func testEveryVariantHasAUniqueSystemIdentity() {
+        let icons = AppearanceStore.AppIcon.allCases
+        XCTAssertEqual(icons.count, 5)
+        XCTAssertEqual(Set(icons.map { $0.rawValue }).count, icons.count)
+        let alternateNames = icons.compactMap { $0.alternateIconName }
+        XCTAssertEqual(alternateNames.count, icons.count - 1, "Only the primary icon has no alternate name")
+        XCTAssertEqual(Set(alternateNames).count, alternateNames.count)
+        XCTAssertNil(AppearanceStore.AppIcon.default.alternateIconName)
+    }
+
+    func testSystemNameRoundTripsToTheSameVariant() {
+        for icon in AppearanceStore.AppIcon.allCases {
+            XCTAssertEqual(AppearanceStore.AppIcon.fromAlternateIconName(icon.alternateIconName), icon)
+        }
+        XCTAssertEqual(AppearanceStore.AppIcon.fromAlternateIconName(nil), .default)
+        XCTAssertEqual(AppearanceStore.AppIcon.fromAlternateIconName("NoSuchIcon"), .default)
+    }
+
+    func testEveryVariantHasRealCopyAndPreviewArtwork() {
+        for icon in AppearanceStore.AppIcon.allCases {
+            XCTAssertFalse(icon.title.isEmpty, icon.rawValue)
+            XCTAssertFalse(icon.iconDescription.isEmpty, icon.rawValue)
+            XCTAssertFalse(icon.accessibilityDescription.isEmpty, icon.rawValue)
+            XCTAssertFalse(icon.previewImageName.isEmpty, icon.rawValue)
+        }
+        XCTAssertEqual(Set(AppearanceStore.AppIcon.allCases.map { $0.title }).count,
+                       AppearanceStore.AppIcon.allCases.count)
+        XCTAssertEqual(AppearanceStore.AppIcon.default.previewImageName, "ModulaAppIcon")
+    }
+
+    func testStoredValueStillDecodesTheLegacyDefault() throws {
+        // Saves written before the variants existed store "default"; they
+        // must keep decoding as the primary icon, never as a failure.
+        let decoded = try JSONDecoder().decode(AppearanceStore.AppIcon.self, from: Data("\"default\"".utf8))
+        XCTAssertEqual(decoded, .default)
+    }
+}
