@@ -8,6 +8,23 @@ import XCTest
 /// never claimed from here.
 final class MolibooRoomTests: XCTestCase {
 
+    // MARK: Finding it
+
+    func testTheRoomIsANamedSectionBesideHome() {
+        // 5410bd30: the room existed and Andrei could not see it,
+        // because its only door sat below the whole care section and
+        // the section switcher never named it. Room is now a section
+        // of its own, second only to Home, and the door itself sits
+        // directly under At home. A future tidy that drops the
+        // section, or buries it behind the others, fails here.
+        XCTAssertEqual(MolibooWorldView.Section.allCases.map(\.rawValue),
+                       ["home", "room", "studio", "inventory", "stickers"])
+        XCTAssertEqual(MolibooWorldView.Section.room.title, "Room")
+        XCTAssertEqual(MolibooWorldView.Section.room.symbol, "sofa")
+        XCTAssertTrue(MolibooWorldView.Section.room.accessibilityHint
+            .lowercased().contains("room"))
+    }
+
     // MARK: Catalogue
 
     func testEveryCategoryHasARealChoice() {
