@@ -2252,6 +2252,26 @@ struct PostSwipeActions: ViewModifier {
                             }
                         }
                         .padding(.horizontal, 22)
+                        // A plain post paints no card, so an unmasked
+                        // cue ghosted through the words themselves --
+                        // the orange Save circle standing inside the
+                        // post at small offsets (2026-12-17 video).
+                        // The cue exists only in the strip the card
+                        // has actually vacated. Reduce Motion moves
+                        // no card, so there the cue stands whole
+                        // beside the tint, as before.
+                        .mask {
+                            if renderedOffset == 0 {
+                                Rectangle()
+                            } else {
+                                GeometryReader { geo in
+                                    Rectangle()
+                                        .frame(width: abs(renderedOffset))
+                                        .offset(x: renderedOffset > 0
+                                                ? 0 : geo.size.width - abs(renderedOffset))
+                                }
+                            }
+                        }
                         .allowsHitTesting(false)
                     }
                     // Installed only in this branch, so `isEnabled`
@@ -2334,7 +2354,7 @@ struct PostSwipeActions: ViewModifier {
         }
         if touchY != touchYFromCenter { touchYFromCenter = touchY }
         let dx = translation.x
-        offset = abs(dx) > threshold ? (dx > 0 ? 1 : -1) * (threshold + (abs(dx) - threshold) * 0.3) : dx
+        offset = PostGestureThresholds.swipeRenderedOffset(translationX: dx, threshold: threshold)
         let now = abs(dx) > threshold
         if now != armed {
             armed = now
