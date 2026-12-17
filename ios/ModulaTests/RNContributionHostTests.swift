@@ -37,6 +37,14 @@ final class RNContributionHostTests: XCTestCase {
         FileManager.default.temporaryDirectory
             .appendingPathComponent("rn-host-\(UUID().uuidString)", isDirectory: true)
     }
+    /// A bundle that passes the production rule: the exact Metro
+    /// dev=false prelude at byte zero, then module text.
+    private func productionBundle(
+        _ body: String = "AppRegistry.registerComponent('ModulaContributionRoot', () => Root);"
+    ) -> Data {
+        Data(("var __BUNDLE_START_TIME__=globalThis.nativePerformanceNow?nativePerformanceNow():Date.now(),__DEV__=false,process=globalThis.process||{},__METRO_GLOBAL_PREFIX__='';"
+              + body).utf8)
+    }
 
     // MARK: - Store gate
 
@@ -57,7 +65,7 @@ final class RNContributionHostTests: XCTestCase {
     // MARK: - Bundle preparation
 
     func testPreludeIsPrependedToVerifiedBytesOnly() throws {
-        let bundle = Data("AppRegistry.registerComponent('ModulaContributionRoot', () => Root);".utf8)
+        let bundle = productionBundle()
         let prelude = Data("(function(){})();\n".utf8)
         let package = try RNContributionPreparer.prepare(
             data: bundle, moduleID: "../../escape", releaseID: "local:1", version: "1.0.0",
@@ -140,7 +148,7 @@ final class RNContributionHostTests: XCTestCase {
     func testWatchdogFailureStopsAContributionInEveryPlacement() throws {
         let runtime = ModuleRuntimeController(manifests: [manifest()])
         let session = runtime.prepare(moduleID: "digital.modula.example", environment: environment)!
-        let bundle = Data("AppRegistry.registerComponent('ModulaContributionRoot', () => Root);".utf8)
+        let bundle = productionBundle()
         session.rnPackage = try RNContributionPreparer.prepare(
             data: bundle, moduleID: "digital.modula.example", releaseID: "local:1",
             version: "1.0.0", sha256: RNContributionPreparer.digest(bundle),
@@ -186,7 +194,7 @@ final class RNContributionHostTests: XCTestCase {
     func testGateDescriptorNotCachedCopyDecidesPreparation() throws {
         guard RNContributionPolicy.isDebugBuild else { return }
         let controller = ModuleActivationController(store: ModuleArtifactStore(root: temporaryRoot()))
-        let bundle = Data("AppRegistry.registerComponent('ModulaContributionRoot', () => Root);".utf8)
+        let bundle = productionBundle()
         let release = try controller.installLocalPackage(
             accountID: "one", moduleId: "digital.modula.example", version: "1.0.0",
             releaseId: "local:1", frontend: bundle, hostManifest: manifest(),
@@ -226,6 +234,72 @@ final class RNContributionHostTests: XCTestCase {
         production += "var s='__BUNDLE_START_TIME__=globalThis.nativePerformanceNow?nativePerformanceNow():Date.now(),__DEV__=true,';"
         let data = Data(production.utf8)
         try RNContributionPreparer.validateBundle(data: data, sha256: RNContributionPreparer.digest(data))
+    }
+
+    func testArbitraryJavaScriptIsNotAProductionMetroBundle() {
+        // Refusing a dev bundle never proved a production one: a
+        // hand-written fragment, a banner in front of the prelude and a
+        // prelude buried in later text are all refused by name.
+        let prelude = "var __BUNDLE_START_TIME__=globalThis.nativePerformanceNow?nativePerformanceNow():Date.now(),__DEV__=false,"
+        for hostile in [
+            "AppRegistry.registerComponent('ModulaContributionRoot', () => Root);",
+            "// licence banner\n" + prelude + "process={};",
+            "var x=1;" + prelude + "process={};",
+            prelude.replacingOccurrences(of: "__DEV__=false", with: "__DEV__=0") + "process={};",
+        ] {
+            let data = Data(hostile.utf8)
+            XCTAssertThrowsError(try RNContributionPreparer.validateBundle(
+                data: data, sha256: RNContributionPreparer.digest(data)), hostile) {
+                XCTAssertEqual($0 as? RNContributionError, .notProductionMetroBundle)
+            }
+        }
+    }
+
+    func testAnotherSurfacesTokenResolvesToNothing() {
+        let other = ModuleManifest(
+            id: "digital.modula.other", name: "Other", version: "1.0.0",
+            runtime: "react-native", entry: "index", permissions: [],
+            minHostVersion: "0.1.0", minBridgeVersion: "0.1.0", collections: [])
+        let runtime = ModuleRuntimeController(manifests: [manifest(), other])
+        let session = runtime.prepare(moduleID: "digital.modula.example", environment: environment)!
+        _ = runtime.prepare(moduleID: "digital.modula.other", environment: environment)
+        XCTAssertTrue(runtime.session(forToken: session.surfaceToken,
+                                      moduleID: "digital.modula.example") === session)
+        XCTAssertNil(runtime.session(forToken: session.surfaceToken,
+                                     moduleID: "digital.modula.other"),
+                     "one contribution cannot speak as another")
+        XCTAssertNil(runtime.session(forToken: session.id, moduleID: "digital.modula.example"),
+                     "the native session id is never a token")
+        XCTAssertNil(runtime.session(forToken: "invented", moduleID: "digital.modula.example"))
+    }
+
+    func testSurfaceAsksAndThePlacementDecides() {
+        let runtime = ModuleRuntimeController(manifests: [manifest()])
+        let session = runtime.prepare(moduleID: "digital.modula.example", environment: environment)!
+        // No placement handler: close and resize are refused, not faked.
+        XCTAssertFalse(runtime.requestSurfaceClose(session))
+        XCTAssertNil(runtime.requestSurfaceResize(session, height: 320))
+        var closed = false
+        runtime.registerSurfaceHandlers(
+            session, close: { closed = true },
+            resize: { requested in min(max(requested, 180), 720) })
+        XCTAssertEqual(runtime.requestSurfaceResize(session, height: 1_200), 720,
+                       "the host clamp, whatever JavaScript asked for")
+        XCTAssertTrue(runtime.requestSurfaceClose(session))
+        XCTAssertTrue(closed)
+    }
+
+    func testTamperedSettingsFileReadsAsNothing() throws {
+        let root = temporaryRoot()
+        let file = RNContributionSettingsStore.file(accountID: "one", moduleID: "a.mod", root: root)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        let overCap = Dictionary(uniqueKeysWithValues: (0..<65).map { ("k\($0)", JSONValue.number(Double($0))) })
+        try JSONEncoder().encode(JSONValue.object(overCap)).write(to: file)
+        XCTAssertTrue(RNContributionSettingsStore.read(accountID: "one", moduleID: "a.mod", root: root).isEmpty,
+                      "65 keys on disk is not a settings object the bridge stored")
+        try JSONEncoder().encode(JSONValue.object(["__proto__": .string("x")])).write(to: file)
+        XCTAssertTrue(RNContributionSettingsStore.read(accountID: "one", moduleID: "a.mod", root: root).isEmpty)
     }
 
     func testShareAndLogHaveTheirOwnCaps() {
@@ -389,7 +463,7 @@ final class RNContributionHostTests: XCTestCase {
     func testRNStagingRefusesWrongManifestAndUnknownMedia() {
         let controller = ModuleActivationController(
             store: ModuleArtifactStore(root: temporaryRoot()))
-        let bundle = Data("AppRegistry.registerComponent('ModulaContributionRoot', () => Root);".utf8)
+        let bundle = productionBundle()
         let declarative = ModuleManifest(
             id: "digital.modula.example", name: "Example", version: "1.0.0",
             runtime: "declarative", entry: "product-ui", permissions: [],
@@ -535,6 +609,12 @@ final class RNLocalImportHarnessTests: XCTestCase {
                 try importBundle(controller, descriptorData: try descriptor(permissions: [permission]))
             ) { XCTAssertEqual($0 as? RNLocalImportError, .permissionNotAllowed(permission)) }
         }
+        // Arbitrary JavaScript is not a production Metro bundle.
+        let fragment = Data("AppRegistry.registerComponent('ModulaContributionRoot', () => Root);".utf8)
+        XCTAssertThrowsError(try importBundle(
+            controller,
+            descriptorData: try descriptor(sha256: RNContributionPreparer.digest(fragment)),
+            bundleData: fragment))
         // A bundled id and Finance itself can never be shadowed.
         XCTAssertThrowsError(try importBundle(
             controller, descriptorData: try descriptor(id: "digital.modula.vault-notes"))) {
@@ -616,6 +696,47 @@ final class RNLocalImportHarnessTests: XCTestCase {
         XCTAssertNil(runtime.prepare(moduleID: "digital.modula.string-book",
                                      environment: environment),
                      "nothing of it can be prepared after uninstall")
+    }
+
+    func testReplacementImportKeepsSettingsAndStagedBytesCount() throws {
+        let controller = activation()
+        try importBundle(controller)
+        RNContributionSettingsStore.write(["sort": .string("title")], accountID: "one",
+                                          moduleID: "digital.modula.string-book")
+        // A different production bundle for the same module: the release
+        // is replaced through the ordinary path and settings.own, which
+        // is the relaunch-persistence surface, is not wiped with it.
+        var replacement = bundle
+        replacement.append(Data("// second build".utf8))
+        let release = try importBundle(
+            controller,
+            descriptorData: try descriptor(sha256: RNContributionPreparer.digest(replacement)),
+            bundleData: replacement)
+        XCTAssertEqual(release.releaseId, "local:rn:\(RNContributionPreparer.digest(replacement))")
+        XCTAssertEqual(RNContributionSettingsStore.read(
+            accountID: "one", moduleID: "digital.modula.string-book"),
+            ["sort": .string("title")])
+        try RNLocalImportHarness.remove(moduleID: "digital.modula.string-book",
+                                        accountID: "one", activation: controller)
+
+        // Seven active imports plus one staged-only local release is the
+        // bound: staged bytes are still bytes on the device.
+        let bounded = activation()
+        for index in 0..<(RNLocalImportHarness.maximumImports - 1) {
+            try importBundle(bounded, descriptorData: try descriptor(id: "digital.example.book-\(index)"))
+        }
+        let stagedManifest = ModuleManifest(
+            id: "digital.example.staged", name: "Staged", version: "0.1.0",
+            runtime: "react-native", entry: "index", permissions: [],
+            minHostVersion: "0.1.0", minBridgeVersion: "0.1.0", collections: [])
+        _ = try bounded.installLocalPackage(
+            accountID: "one", moduleId: stagedManifest.id, version: "0.1.0",
+            releaseId: "local:rn:staged", frontend: bundle, hostManifest: stagedManifest,
+            mediaType: RNContributionPackage.mediaType, activate: false)
+        XCTAssertThrowsError(try importBundle(
+            bounded, descriptorData: try descriptor(id: "digital.example.one-more"))) {
+            XCTAssertEqual($0 as? RNLocalImportError, .tooManyImports)
+        }
     }
 
     func testIdentityPurgeLeavesNoLocalImportBehind() throws {
