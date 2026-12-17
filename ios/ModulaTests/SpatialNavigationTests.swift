@@ -469,6 +469,62 @@ final class HomeSectionLayoutTests: XCTestCase {
     }
 }
 
+final class HomeEditorPolicyTests: XCTestCase {
+    func testCollapseProgressPinsOverscrollAndCapsAtFull() {
+        XCTAssertEqual(HomeEditorPolicy.collapseProgress(offset: -40), 0)
+        XCTAssertEqual(HomeEditorPolicy.collapseProgress(offset: 0), 0)
+        XCTAssertEqual(HomeEditorPolicy.collapseProgress(offset: HomeEditorPolicy.collapseDistance / 2), 0.5, accuracy: 0.005)
+        XCTAssertEqual(HomeEditorPolicy.collapseProgress(offset: HomeEditorPolicy.collapseDistance), 1)
+        XCTAssertEqual(HomeEditorPolicy.collapseProgress(offset: 10_000), 1)
+    }
+
+    func testPreviewHeightShrinksFromCardToStrip() {
+        XCTAssertEqual(HomeEditorPolicy.previewHeight(progress: 0), HomeEditorPolicy.expandedPreviewHeight)
+        XCTAssertEqual(HomeEditorPolicy.previewHeight(progress: 1), HomeEditorPolicy.collapsedPreviewHeight)
+        XCTAssertEqual(HomeEditorPolicy.previewHeight(progress: 0.5), 134, accuracy: 0.001)
+        XCTAssertLessThan(HomeEditorPolicy.collapsedPreviewHeight, HomeEditorPolicy.expandedPreviewHeight)
+    }
+
+    func testPreviewSectionsFollowTheSavedLayout() {
+        let entries = HomeSectionLayout.decode(HomeSectionLayout.defaultRaw)
+        XCTAssertEqual(
+            HomeEditorPolicy.previewSections(current: entries, stagedPreset: nil, available: Set(HomeSection.allCases)),
+            HomeSectionLayout.visible(HomeSectionLayout.defaultRaw)
+        )
+    }
+
+    func testPreviewSectionsFollowAStagedPresetInstead() {
+        let entries = HomeSectionLayout.decode(HomePreset.minimal.raw)
+        XCTAssertEqual(
+            HomeEditorPolicy.previewSections(current: entries, stagedPreset: .social, available: Set(HomeSection.allCases)),
+            [.stories, .recentChats, .favourites, .composer, .reels, .moliboo]
+        )
+        XCTAssertEqual(
+            HomeEditorPolicy.previewSections(current: entries, stagedPreset: .minimal, available: Set(HomeSection.allCases)),
+            [.stories, .composer]
+        )
+    }
+
+    func testPreviewSectionsNeverShowUnavailableSections() {
+        let entries = HomeSectionLayout.decode(HomeSectionLayout.defaultRaw)
+        let available = Set(HomeSection.allCases).subtracting([.today])
+        XCTAssertEqual(
+            HomeEditorPolicy.previewSections(current: entries, stagedPreset: nil, available: available),
+            [.stories, .greeting, .quickActions, .composer, .modules, .moliboo, .board]
+        )
+    }
+
+    func testGallerySearchMatchesTitleAndBlurbCaseInsensitively() {
+        XCTAssertTrue(HomeEditorPolicy.matches(.stories, query: ""))
+        XCTAssertTrue(HomeEditorPolicy.matches(.stories, query: "  Stor "))
+        XCTAssertTrue(HomeEditorPolicy.matches(.stories, query: "REELS"))
+        XCTAssertTrue(HomeEditorPolicy.matches(.composer, query: "start a post"))
+        XCTAssertTrue(HomeEditorPolicy.matches(.today, query: "glance"))
+        XCTAssertFalse(HomeEditorPolicy.matches(.stories, query: "calendar"))
+        XCTAssertFalse(HomeEditorPolicy.matches(.reels, query: "widgets"))
+    }
+}
+
 final class ModulesDockFolderTests: XCTestCase {
     func testFoldersRoundTripAndBadInputIsEmpty() {
         let folders = [ModulesDockFolder(id: "f1", name: "Work", moduleIDs: ["a", "b"])]
