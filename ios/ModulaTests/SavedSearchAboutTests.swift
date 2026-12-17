@@ -141,7 +141,7 @@ final class SavedSearchAboutTests: XCTestCase {
         }
         let stranger = ProfileContextActions.moreMenu(relationship: .other)
         let layout = ProfileMoreMenuLayout(actions: stranger, isOwn: false)
-        let flat = layout.sections.flatMap { $0.map(\.id) }
+        let flat = layout.allActions.map(\.id)
         let aboutIndex = flat.firstIndex(of: "about-identity")
         let blockIndex = flat.firstIndex(of: "block")
         XCTAssertNotNil(aboutIndex)
@@ -357,11 +357,17 @@ final class IdentityMenuMuteTests: XCTestCase {
         XCTAssertFalse(ids.contains("shelf-not-a-shelf"))
         XCTAssertEqual(actions.first { $0.id == "follow-toggle" }?.title, "Unfollow")
         let layout = ProfileMoreMenuLayout(actions: actions, isOwn: false)
-        XCTAssertEqual(layout.row.map(\.id), ["message", "share", "modula-code"])
-        XCTAssertEqual(layout.sectionTitles.last, "Safety")
-        XCTAssertEqual(layout.sections.last?.map(\.id), ["block", "report"])
-        XCTAssertEqual(Set((layout.row + layout.sections.flatMap { $0 }).map(\.id)), ids,
+        // Plain groups, shelves behind Explore, safety last -- no
+        // tile row, no section cards (Andrei, 2026-12-17).
+        XCTAssertEqual(layout.groups.map { $0.map(\.id) },
+                       [["message", "follow-toggle"],
+                        ["share", "copy-link", "modula-code", "about-identity"]])
+        XCTAssertEqual(layout.explore.map(\.id),
+                       ["shelf-posts", "shelf-media", "shelf-followers", "view-photo", "copy-handle"])
+        XCTAssertEqual(layout.safety.map(\.id), ["mute", "block", "report"])
+        XCTAssertEqual(Set(layout.allActions.map(\.id)), ids,
                        "No action vanishes between menu and panel")
+        XCTAssertEqual(layout.allActions.count, ids.count, "Nothing appears twice")
     }
 
     func testOwnAndManagedIdentitiesNeverGetStrangerActions() {
@@ -387,6 +393,57 @@ final class IdentityMenuMuteTests: XCTestCase {
         XCTAssertFalse(team.contains("insights"))
         XCTAssertFalse(team.contains("dashboard"))
         XCTAssertTrue(team.contains("manage-identity"))
+    }
+
+    func testOwnMenuIsCompactGroupsWithShelvesBehindExplore() {
+        var options = ProfileContextActions.IdentityOptions()
+        options.shelves = ["posts", "media", "modules", "followers", "following", "connections", "links"]
+        options.hasPhoto = true
+        options.hasCover = true
+        options.canCopyHandle = true
+        options.canShowInsights = true
+        options.canShowDashboard = true
+        let actions = ProfileContextActions.moreMenu(relationship: .primary, options: options)
+        let layout = ProfileMoreMenuLayout(actions: actions, isOwn: true)
+        XCTAssertEqual(layout.groups.map { $0.map(\.id) },
+                       [["edit", "insights", "dashboard", "settings"],
+                        ["saved", "drafts", "profiles", "identities"],
+                        ["share", "copy-link", "modula-code", "preview-visitor", "about-identity"]])
+        XCTAssertEqual(layout.explore.count, 10)
+        XCTAssertTrue(layout.safety.isEmpty)
+        XCTAssertEqual(Set(layout.allActions.map(\.id)), Set(actions.map(\.id)))
+        XCTAssertEqual(layout.allActions.count, actions.count, "Nothing appears twice")
+        // Thirteen rows plus Explore at rest, not twenty-three down
+        // a clipped card; the estimate stands on a phone screen.
+        let rows = layout.groups.flatMap { $0 }.count + 1
+        XCTAssertEqual(rows, 14)
+        XCTAssertLessThan(IdentityMenuPanelLayout.estimatedListHeight(
+            rowCount: rows, separatorCount: 3), 700)
+        // Identity, not profile: the arrangements row says so.
+        XCTAssertEqual(actions.first { $0.id == "profiles" }?.title, "Arrangements")
+        XCTAssertTrue(actions.allSatisfy { !$0.title.contains("Profile") })
+    }
+
+    func testMenuGeometryKeepsMarginsAndNeverClaimsTheCap() {
+        // Menu-wide on a large phone, margins kept on a small one,
+        // the usable width at accessibility sizes.
+        XCTAssertEqual(IdentityMenuPanelLayout.width(availableWidth: 440, accessibilitySize: false), 312)
+        XCTAssertEqual(IdentityMenuPanelLayout.width(availableWidth: 320, accessibilitySize: false), 296)
+        XCTAssertEqual(IdentityMenuPanelLayout.width(availableWidth: 393, accessibilitySize: true), 369)
+        XCTAssertEqual(IdentityMenuPanelLayout.width(availableWidth: 10, accessibilitySize: false), 0)
+        // Measured rows stand; the cap only bounds scrolling.
+        XCTAssertEqual(IdentityMenuPanelLayout.listHeight(measured: 300, estimated: 400, cap: 700), 300)
+        XCTAssertEqual(IdentityMenuPanelLayout.listHeight(measured: 900, estimated: 400, cap: 700), 700)
+        XCTAssertEqual(IdentityMenuPanelLayout.listHeight(measured: 0, estimated: 400, cap: 700), 400)
+        XCTAssertEqual(IdentityMenuPanelLayout.listHeight(measured: 0, estimated: 400, cap: -5), 0)
+    }
+
+    func testUnnamedActionStillStandsBeforeSafety() {
+        let actions = ProfileContextActions.moreMenu(isOwn: false)
+            + [ModulaContextAction(id: "someday", title: "Someday", systemImage: "sparkles")]
+        let layout = ProfileMoreMenuLayout(actions: actions, isOwn: false)
+        XCTAssertTrue(layout.groups.flatMap { $0 }.contains { $0.id == "someday" })
+        XCTAssertEqual(layout.safety.map(\.id), ["mute", "block", "report"])
     }
 
     func testReportReasonsAreExactlyWhatProductionAccepts() {

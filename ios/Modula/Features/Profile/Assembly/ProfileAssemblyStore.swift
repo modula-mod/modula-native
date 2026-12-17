@@ -53,7 +53,7 @@ final class ProfileAssemblyStore {
             }
         } catch {
             guard generation == accountGeneration else { return }
-            lastError = Self.message(error, fallback: "Unable to load profiles.")
+            lastError = Self.message(error, fallback: "Unable to load arrangements.")
         }
     }
 
@@ -67,11 +67,11 @@ final class ProfileAssemblyStore {
     @discardableResult
     func importPackage(name: String, fileData: Data) async -> ProfileAssemblyDetail? {
         guard fileData.count <= 256 * 1024 else {
-            lastError = "That file is larger than the 256 KB profile-package limit."
+            lastError = "That file is larger than the 256 KB arrangement-package limit."
             return nil
         }
         guard let package = try? JSONDecoder().decode(JSONValue.self, from: fileData) else {
-            lastError = "That file is not a profile package."
+            lastError = "That file is not an arrangement package."
             return nil
         }
         return await mutate { try await client.importAssemblyProfile(name: name, package: package) }
@@ -110,7 +110,7 @@ final class ProfileAssemblyStore {
             }
             lastError = nil
         } catch {
-            lastError = Self.message(error, fallback: "Unable to delete that profile.")
+            lastError = Self.message(error, fallback: "Unable to delete that arrangement.")
         }
     }
 
@@ -131,7 +131,7 @@ final class ProfileAssemblyStore {
             await load()
             return detail
         } catch {
-            lastError = Self.message(error, fallback: "Unable to switch profiles.")
+            lastError = Self.message(error, fallback: "Unable to switch arrangements.")
             return nil
         }
     }
@@ -149,7 +149,7 @@ final class ProfileAssemblyStore {
             lastError = nil
             return url
         } catch {
-            lastError = Self.message(error, fallback: "Unable to export that profile.")
+            lastError = Self.message(error, fallback: "Unable to export that arrangement.")
             return nil
         }
     }
@@ -158,7 +158,7 @@ final class ProfileAssemblyStore {
         do {
             return try await client.publicAssemblies(handle: handle)
         } catch {
-            lastError = Self.message(error, fallback: "Unable to find public profiles for that handle.")
+            lastError = Self.message(error, fallback: "Unable to find public arrangements for that handle.")
             return []
         }
     }
@@ -194,7 +194,7 @@ final class ProfileAssemblyStore {
         do {
             return try await client.assemblyProfile(id: id)
         } catch {
-            lastError = Self.message(error, fallback: "Unable to load that profile.")
+            lastError = Self.message(error, fallback: "Unable to load that arrangement.")
             return nil
         }
     }
@@ -231,8 +231,8 @@ final class ProfileAssemblyStore {
         if case APIError.rejected(_, let code) = error {
             switch code {
             case "VALIDATION_FAILED": return "That didn't look right. Check it and try again."
-            case "CONFLICT": return "That profile changed elsewhere. Reload and try again."
-            case "NOT_FOUND": return "That profile isn't available."
+            case "CONFLICT": return "That arrangement changed elsewhere. Reload and try again."
+            case "NOT_FOUND": return "That arrangement isn't available."
             case "RATE_LIMITED": return "Too many attempts. Try again in a few minutes."
             case "UNAUTHENTICATED": return "Sign in again to continue."
             default: break
@@ -266,7 +266,7 @@ final class ProfileTabStore {
             tabs = try await client.listOwnProfileTabs()
             lastError = nil
         } catch {
-            lastError = ProfileAssemblyStore.message(error, fallback: "Unable to load profile tabs.")
+            lastError = ProfileAssemblyStore.message(error, fallback: "Unable to load identity tabs.")
         }
     }
 

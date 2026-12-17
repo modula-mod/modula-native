@@ -472,7 +472,7 @@ struct SettingsView: View {
 
                     SettingsGroup(title: "Account & Membership") {
                         SettingsTileRow(title: "Account", symbol: "person.fill") { app.navigation.open(.settings(.account(.root))) }
-                        SettingsTileRow(title: "Profiles", subtitle: "Arrangements you can switch, export and fork", symbol: "person.crop.rectangle.stack") { showsProfiles = true }
+                        SettingsTileRow(title: "Arrangements", subtitle: "Setups you can switch, export and fork", symbol: "square.grid.2x2") { showsProfiles = true }
                         SettingsTileRow(title: "Identities", subtitle: "Company identities you own and their transfers", value: app.identities.incomingPendingCount > 0 ? "\(app.identities.incomingPendingCount) incoming" : nil, symbol: "person.2.badge.gearshape") { showsIdentities = true }
                         SettingsDivider()
                         SettingsTileRow(title: "Insights", subtitle: "How your posts are doing", symbol: "chart.line.uptrend.xyaxis") {
