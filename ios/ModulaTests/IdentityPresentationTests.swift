@@ -288,6 +288,56 @@ final class IdentityPresentationTests: XCTestCase {
             .gatedPageBlock(block))
     }
 
+    func testUnknownWithFullPageBlockShowsNoPageFactsOrStandingMark() {
+        // The #903 passport and identity panel read the page block and
+        // the about route's page fields ungated, so an identity the
+        // resolver refused could still wear a company category,
+        // opening hours, a page About, a people count, page links and
+        // a verified-organisation claim. Every one of those reads now
+        // goes through these gates, and this is the block they gate.
+        let block = ProfilePageBlock(
+            category: "company", about: "About this company",
+            links: [PageLinkItem(label: "Site", url: "https://example.com")],
+            verifiedOrganisation: true, teamCount: 4, openNow: true)
+        let unknown = IdentityPresentation.resolve(
+            rawKind: "something-new", pageCategory: "company")
+        for presentation in [unknown, .unknown("person"), .unknown("service"),
+                             .organisation, .team, .personal] {
+            XCTAssertNil(presentation.gatedPageBlock(block), "\(presentation)")
+            XCTAssertNil(presentation.gatedAboutPageCategory("company"), "\(presentation)")
+            XCTAssertNil(presentation.gatedAboutVerifiedOrganisation(true), "\(presentation)")
+        }
+        // Neither the page claim nor the generic mark reaches the
+        // standing line of an identity that is not a page or a person.
+        for presentation in [unknown, .unknown("person"), .organisation, .team] {
+            XCTAssertNil(presentation.standingVerificationTitle(
+                pageBlock: block, isVerified: true), "\(presentation)")
+        }
+
+        let page = IdentityPresentation.page(kind: .organisation, category: .company)
+        XCTAssertEqual(page.gatedPageBlock(block), block)
+        XCTAssertEqual(page.gatedAboutPageCategory("company"), "company")
+        XCTAssertEqual(page.gatedAboutVerifiedOrganisation(true), true)
+        // A page the server said is not a verified organisation keeps
+        // that honest false, never a missing row.
+        XCTAssertEqual(page.gatedAboutVerifiedOrganisation(false), false)
+        XCTAssertEqual(page.standingVerificationTitle(pageBlock: block, isVerified: false),
+                       "Verified organisation")
+        // The generic mark is the owner's account verification: a page
+        // whose own claim is false wears nothing from it.
+        var unverified = block
+        unverified.verifiedOrganisation = false
+        XCTAssertNil(page.standingVerificationTitle(pageBlock: unverified, isVerified: true))
+
+        // A person wears the generic mark alone, block or no block.
+        XCTAssertEqual(IdentityPresentation.personal.standingVerificationTitle(
+            pageBlock: block, isVerified: true), "Verified")
+        XCTAssertNil(IdentityPresentation.personal.standingVerificationTitle(
+            pageBlock: block, isVerified: false))
+        XCTAssertNil(IdentityPresentation.personal.standingVerificationTitle(
+            pageBlock: nil, isVerified: false))
+    }
+
     func testSurfaceLinksCountOnlyWebLinks() {
         XCTAssertNotNil(IdentitySurfaceLinkPolicy.webURL("https://example.com"))
         XCTAssertNotNil(IdentitySurfaceLinkPolicy.webURL("HTTP://example.com"))

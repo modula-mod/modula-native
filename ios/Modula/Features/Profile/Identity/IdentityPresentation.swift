@@ -387,6 +387,38 @@ enum IdentityPresentation: Equatable, Sendable {
         return nil
     }
 
+    /// The about route's page category, under the same gate as the
+    /// profile DTO's page block: the transparency record is a second
+    /// read of the same page, so a category riding an identity that
+    /// did not resolve as a page must not reach its passport either.
+    func gatedAboutPageCategory(_ category: String?) -> String? {
+        if case .page = self { return category }
+        return nil
+    }
+
+    /// The about route's verified-organisation claim, gated likewise.
+    /// Optional in, optional out: a page the server said is not a
+    /// verified organisation keeps that honest false.
+    func gatedAboutVerifiedOrganisation(_ verified: Bool?) -> Bool? {
+        if case .page = self { return verified }
+        return nil
+    }
+
+    /// The verification words an identity panel's standing line may
+    /// carry. A page wears only its gated block's
+    /// verified-organisation claim; the generic mark is a person's
+    /// alone, because on every other actor it is the owner's account
+    /// verification projected onto them (see
+    /// showsVerifiedOrganisation). An unknown identity carrying a
+    /// full page block and a generic mark wears neither.
+    func standingVerificationTitle(pageBlock: ProfilePageBlock?, isVerified: Bool) -> String? {
+        if showsVerifiedOrganisation(
+            pageVerifiedOrganisation: gatedPageBlock(pageBlock)?.verifiedOrganisation ?? false) {
+            return "Verified organisation"
+        }
+        return isPersonal && isVerified ? "Verified" : nil
+    }
+
     /// Public communities only, fail-closed: the page-communities
     /// read has returned private rows to any caller, and a row whose
     /// visibility was not sent is not proven public. (The server

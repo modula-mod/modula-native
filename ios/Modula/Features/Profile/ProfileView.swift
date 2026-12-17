@@ -3626,11 +3626,11 @@ struct ProfileView: View {
     }
 
     private func identityStandingLine(_ profile: ModulaProfile) -> String {
-        var parts = [presentation(profile).kindLabel]
-        if profile.page?.verifiedOrganisation == true {
-            parts.append("Verified organisation")
-        } else if profile.isVerified {
-            parts.append("Verified")
+        let resolved = presentation(profile)
+        var parts = [resolved.kindLabel]
+        if let verification = resolved.standingVerificationTitle(
+            pageBlock: profile.page, isVerified: profile.isVerified) {
+            parts.append(verification)
         }
         switch relationship {
         case .primary, .owned: parts.append("Your identity")
