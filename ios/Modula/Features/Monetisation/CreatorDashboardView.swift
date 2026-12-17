@@ -411,6 +411,8 @@ struct CreatorDashboardView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Interactions a day: \(insights.totals.engagement.formatted()) in total, busiest day \((values.max() ?? 0).formatted())")
+        } else {
+            secondaryText("No interactions in this window yet.")
         }
     }
 
