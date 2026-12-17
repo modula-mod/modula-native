@@ -177,7 +177,7 @@ struct GoalsListView: View {
             }
         }
         .listStyle(.plain)
-        .refreshable { await store.load(filter: filter) }
+        .modulaRefreshable { await store.load(filter: filter) }
     }
 }
 

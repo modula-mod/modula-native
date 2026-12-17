@@ -218,7 +218,7 @@ struct DigestsSettingsView: View {
         .navigationTitle("Digests")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: app.auth.account?.accountId) { await load() }
-        .refreshable { await load() }
+        .modulaRefreshable { await load() }
         .onDisappear { Task { await model.flushNow() } }
     }
 
@@ -402,7 +402,7 @@ struct RelationshipListView: View {
             guard !Task.isCancelled else { return }
             AccessibilityNotification.Announcement(message).post()
         }
-        .refreshable { await load() }
+        .modulaRefreshable { await load() }
         .confirmationDialog("\(kind.actionTitle) @\(pendingUndo?.handle ?? "")?", isPresented: Binding(get: { pendingUndo != nil }, set: { if !$0 { pendingUndo = nil } }), titleVisibility: .visible) {
             if let item = pendingUndo {
                 Button(kind.actionTitle) { Task { await undo(item) } }

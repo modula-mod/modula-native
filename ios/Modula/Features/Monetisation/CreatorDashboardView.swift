@@ -48,7 +48,7 @@ struct CreatorDashboardView: View {
         .navigationTitle("Creator dashboard")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
-        .refreshable { await load() }
+        .modulaRefreshable { await load() }
         .confirmationDialog(
             "Cancel this subscription?",
             isPresented: Binding(

@@ -118,7 +118,7 @@ struct ReelFeedView: View {
                         primarySymbol: "play.rectangle.fill",
                         primaryAction: { feedTab = .forYou },
                         secondaryTitle: "Refresh",
-                        secondaryAction: { Task { await app.reels.refresh(scope: .following) } }
+                        secondaryAction: { Task { await ModulaToastCenter.shared.runRefresh { await app.reels.refresh(scope: .following) } } }
                     )
                 } else {
                     ModulaEmptyState(
@@ -132,11 +132,11 @@ struct ReelFeedView: View {
                                 app.navigation.composeOrigin = .reels
                                 app.navigation.open(.compose(.video))
                             } else {
-                                Task { await app.reels.refresh(scope: .forYou) }
+                                Task { await ModulaToastCenter.shared.runRefresh { await app.reels.refresh(scope: .forYou) } }
                             }
                         },
                         secondaryTitle: app.auth.isSignedIn ? "Refresh" : nil,
-                        secondaryAction: app.auth.isSignedIn ? { Task { await app.reels.refresh(scope: .forYou) } } : nil
+                        secondaryAction: app.auth.isSignedIn ? { Task { await ModulaToastCenter.shared.runRefresh { await app.reels.refresh(scope: .forYou) } } } : nil
                     )
                 }
             default:

@@ -71,7 +71,7 @@ struct CommunityStoriesFeedView: View {
         }
         .modulaCanvas()
         .modulaSoftScrollEdge()
-        .refreshable { await app.stories.refresh() }
+        .modulaRefreshable { await app.stories.refresh() }
         .navigationTitle("Stories")
         .navigationBarTitleDisplayMode(.inline)
         .task { await app.stories.loadIfNeeded() }

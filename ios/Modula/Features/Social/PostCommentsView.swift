@@ -1368,7 +1368,7 @@ struct PostCommentsView: View {
                 .modulaFreezesScrollDuringReactions()
                 .scrollBounceBehavior(.always)
                 .modulaSoftScrollEdge()
-                .refreshable {
+                .modulaRefreshable {
                     await store?.load()
                     HapticEngine.shared.play(.selection)
                 }

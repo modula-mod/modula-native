@@ -154,7 +154,7 @@ struct IntelligenceMissionsView: View {
                     }
                 }
                 .listStyle(.plain)
-                .refreshable { await store.refreshMissions() }
+                .modulaRefreshable { await store.refreshMissions() }
             }
         }
     }
@@ -252,7 +252,7 @@ struct IntelligenceMissionsView: View {
                     }
                 }
                 .listStyle(.plain)
-                .refreshable { await store.refreshQueue() }
+                .modulaRefreshable { await store.refreshQueue() }
             }
         }
     }

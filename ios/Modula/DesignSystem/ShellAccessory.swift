@@ -699,15 +699,17 @@ enum ShellAccessoryActions {
         case "refresh":
             if case .discover(let scope) = route {
                 Task {
-                    await app.discover.refresh(scope)
+                    await ModulaToastCenter.shared.runRefresh { await app.discover.refresh(scope) }
                     HapticEngine.shared.play(.confirmation)
                 }
             } else if case .home(let feedID) = route {
                 Task {
-                    if let mode = HomeMode(rawValue: feedID) {
-                        await app.home.refresh(mode, signedIn: app.auth.isSignedIn)
-                    } else {
-                        await app.feeds.refreshFeed(feedID)
+                    await ModulaToastCenter.shared.runRefresh {
+                        if let mode = HomeMode(rawValue: feedID) {
+                            await app.home.refresh(mode, signedIn: app.auth.isSignedIn)
+                        } else {
+                            await app.feeds.refreshFeed(feedID)
+                        }
                     }
                     HapticEngine.shared.play(.confirmation)
                 }

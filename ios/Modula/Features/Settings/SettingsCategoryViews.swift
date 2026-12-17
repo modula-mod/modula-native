@@ -1982,7 +1982,7 @@ struct ModulaStorageOverview: View {
             if PremiumFeatureFlags.premiumEnabled() { premiumCard }
             quickActions
         }
-        .refreshable { await refresh() }
+        .modulaRefreshable { await refresh() }
         .onAppear { appeared = true }
     }
 

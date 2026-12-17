@@ -806,7 +806,7 @@ private extension View {
     @ViewBuilder
     func refreshableIf(_ enabled: Bool, action: @escaping @Sendable () async -> Void) -> some View {
         if enabled {
-            self.refreshable(action: action)
+            self.modulaRefreshable(action)
         } else {
             self
         }

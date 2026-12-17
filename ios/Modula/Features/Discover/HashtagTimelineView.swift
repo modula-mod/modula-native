@@ -98,7 +98,7 @@ struct HashtagTimelineView: View {
             .padding(.top, 12)
             .padding(.bottom, 40)
         }
-        .refreshable {
+        .modulaRefreshable {
             await app.discover.refreshHashtag(normalized)
         }
     }
@@ -257,7 +257,7 @@ struct TopicFeedView: View {
             .padding(.top, 12)
             .padding(.bottom, 40)
         }
-        .refreshable {
+        .modulaRefreshable {
             await app.discover.refreshTopicFeed(slug)
         }
     }
