@@ -113,6 +113,33 @@ final class Round10Tests: XCTestCase {
         XCTAssertNil(ModulaCountBadge.label(for: 0))
     }
 
+    func testFind1000BadgeStyleIsChosenPerTabFromRealCountsOnly() {
+        // Only the three surfaces with a real count can be badged.
+        XCTAssertEqual(AppTab.badgedTabs, [.activity, .messages, .drafts])
+        for tab in AppTab.allCases where !AppTab.badgedTabs.contains(tab) {
+            XCTAssertFalse(tab.hasTabBadge, "\(tab) has no unread count to badge")
+            XCTAssertEqual(
+                TabBarCustomization.effectiveBadgeStyle(
+                    tab: tab, overrides: [tab.rawValue: "count"], fallback: .count),
+                .off, "a stale snapshot must not invent a badge for \(tab)")
+        }
+        // One tab's choice never moves another's.
+        let overrides = [AppTab.messages.rawValue: "off", AppTab.drafts.rawValue: "dot"]
+        XCTAssertEqual(TabBarCustomization.effectiveBadgeStyle(tab: .messages, overrides: overrides, fallback: .count), .off)
+        XCTAssertEqual(TabBarCustomization.effectiveBadgeStyle(tab: .drafts, overrides: overrides, fallback: .count), .dot)
+        XCTAssertEqual(TabBarCustomization.effectiveBadgeStyle(tab: .activity, overrides: overrides, fallback: .count), .count)
+        // The old whole-bar choice is the starting point, not discarded.
+        XCTAssertEqual(TabBarCustomization.effectiveBadgeStyle(tab: .activity, overrides: [:], fallback: .dot), .dot)
+        // An unrecognised stored style falls back instead of guessing,
+        // and a stale tab id beside a real one changes nothing.
+        XCTAssertEqual(
+            TabBarCustomization.effectiveBadgeStyle(
+                tab: .activity,
+                overrides: [AppTab.activity.rawValue: "sparkle", "gone-tab": "count"],
+                fallback: .off),
+            .off)
+    }
+
     func testTabBarBadgePulsesOnlyWhenTheCountGoesUp() {
         XCTAssertTrue(ModulaTabBarBadgeKind.shouldPulse(from: .none, to: .count(1)))
         XCTAssertTrue(ModulaTabBarBadgeKind.shouldPulse(from: .count(1), to: .count(2)))
