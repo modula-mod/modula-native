@@ -2,7 +2,7 @@ import XCTest
 @testable import Modula
 
 final class BuilderSigningTests: XCTestCase {
-    private let hash = String(repeating: "a", count: 64)
+    private let packageDigest = String(repeating: "a", count: 64)
     private let approval = String(repeating: "b", count: 64)
     private let product = BuilderProduct(id: "example.tools.notes", publisher: "tools", name: "Notes",
                                          visibility: "PUBLIC", state: "ACTIVE")
@@ -17,14 +17,14 @@ final class BuilderSigningTests: XCTestCase {
         let identity: JSONValue = .object(["moduleId": .string(product.id), "publisherId": .string(product.publisher)])
         let preview: JSONValue = .object([
             "identity": identity, "permissions": .array([]), "commit": .string("commit"),
-            "digests": .object(["package": .string(hash)]), "releaseTag": .string("notes-v1")
+            "digests": .object(["package": .string(packageDigest)]), "releaseTag": .string("notes-v1")
         ])
         return .object([
             "moduleId": .string(product.id), "publisherId": .string(product.publisher),
             "jobId": .string("prj_00000000-0000-0000-0000-000000000001"),
             "releaseTag": .string("notes-v1"), "sourceRepository": .string("publisher/notes"),
             "state": .string(state), "version": .string("1.0.0"), "sourceCommit": .string("commit"),
-            "artifactSha256": .string(hash), "preview": preview,
+            "artifactSha256": .string(packageDigest), "preview": preview,
             "validation": .object(["passed": .bool(true)]),
             "signature": .object(["state": .string("verified")]),
             "signing": .object([
@@ -116,7 +116,7 @@ final class BuilderSigningTests: XCTestCase {
             XCTAssertNil(BuilderJob(replacing(row, key, .null), for: product)?.next(for: product, grant: "grant"))
         }
         let signing = row["signing"] ?? .null
-        for (key, value) in [("approvalSha256", hash), ("provider", "DISPOSABLE_TEST")] {
+        for (key, value) in [("approvalSha256", packageDigest), ("provider", "DISPOSABLE_TEST")] {
             let receipt = replacing(signing["receipt"] ?? .null, key, .string(value))
             let changed = replacing(row, "signing", replacing(signing, "receipt", receipt))
             XCTAssertNil(BuilderJob(changed, for: product)?.next(for: product, grant: "grant"))
