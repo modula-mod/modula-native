@@ -2185,7 +2185,13 @@ enum SettingsRecents {
     static let key = "settings.recentRoutes"
 
     static func record(_ route: SettingsRoute) {
-        guard route != .root, SettingsRegistry.destination(for: route) != nil else { return }
+        // Gated Money routes are never recorded, in any build: recents
+        // cannot make the fresh gate read the host makes, so a recorded
+        // Monetisation or Payouts title would resurface Money by name to
+        // someone the gate hides (after one deep link, or an identity
+        // switch). Dashboard insights and commerce invoices stay.
+        guard route != .root, !MoneyGate.isGatedSettingsRoute(route),
+              SettingsRegistry.destination(for: route) != nil else { return }
         let path = RouteSerializer.serialize(.settings(route))
         var list = UserDefaults.standard.stringArray(forKey: key) ?? []
         list.removeAll { $0 == path }
@@ -2207,7 +2213,20 @@ enum SettingsRecents {
     }
 
     static func load() -> [SettingsDestination] {
-        (UserDefaults.standard.stringArray(forKey: key) ?? []).compactMap { path in
+        let stored = UserDefaults.standard.stringArray(forKey: key) ?? []
+        // Filter on load too, and prune what is stored: an earlier build
+        // recorded gated Money routes, and they must not be offered back
+        // by title or kept around to resurface later.
+        let kept = stored.filter { path in
+            guard case .settings(let route)? = RouteRegistry.parse(path) else { return true }
+            return !MoneyGate.isGatedSettingsRoute(route)
+        }
+        if kept != stored {
+            UserDefaults.standard.set(kept, forKey: key)
+            let times = UserDefaults.standard.dictionary(forKey: key + ".times") as? [String: Double] ?? [:]
+            UserDefaults.standard.set(times.filter { kept.contains($0.key) }, forKey: key + ".times")
+        }
+        return kept.compactMap { path in
             guard case .settings(let route)? = RouteRegistry.parse(path) else { return nil }
             return SettingsRegistry.destination(for: route)
         }

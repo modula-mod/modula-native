@@ -391,30 +391,104 @@ struct IntegrationsSettingsHost: View {
     }
 }
 
+/// The one host every monetisation settings route lands in, however it
+/// was reached: an incoming modula or modula.digital link, a link in a
+/// post or chat, the DEBUG previews row, search, commands or a door in
+/// the app. Routing grants nothing. Root, plans and payouts are gated
+/// here on a fresh MoneyGate.ownPanel read made on open (and again on an
+/// identity switch): hidden is a generic unavailable page with no money
+/// copy or amounts and no payouts fetch, DEBUG is only the marked
+/// not-working banner, and the ledger view exists only on the live
+/// payouts route. (Creator Studio's own payouts read is likewise
+/// live-only; no other surface fetches /v1/creator/payouts.)
+/// Dashboard insights and commerce invoices are the explicit exceptions
+/// in MoneyGate.settingsRoute.
 struct MonetisationSettingsHost: View {
     let route: MonetisationSettingsRoute
     @Environment(AppEnvironment.self) private var app
+    @State private var status: MonetisationStatus?
+    @State private var fetchedAt: Date?
+    @State private var loaded = false
+
+    private var isGated: Bool { MoneyGate.isGatedSettingsRoute(.monetisation(route)) }
+
+    private var decision: MoneySettingsRouteDecision {
+        MoneyGate.settingsRoute(
+            route, status: status, fetchedAt: fetchedAt,
+            developerMode: SettingsEligibility.currentDeveloperMode)
+    }
 
     var body: some View {
+        Group {
+            if isGated && !loaded {
+                // No money title or copy while the gate read is in flight.
+                SettingsScrollCanvas {
+                    ProgressView().padding(20)
+                }
+                .navigationTitle("Settings")
+                .navigationBarTitleDisplayMode(.inline)
+            } else {
+                switch decision {
+                case .dashboardInsights:
+                    CreatorDashboardView()
+                case .commerceInvoices:
+                    InvoicesListView()
+                case .hidden:
+                    SettingsCapabilityUnavailableView(
+                        title: "Settings",
+                        reason: "This page isn’t available.")
+                case .developerPreview:
+                    developerPreview
+                case .live:
+                    livePage
+                }
+            }
+        }
+        .task(id: "\(route.rawValue)|\(moneyIdentityKey(app))") {
+            guard isGated else { loaded = true; return }
+            loaded = false; status = nil; fetchedAt = nil
+            (status, fetchedAt) = await loadMoneyStatus(app)
+            loaded = true
+        }
+    }
+
+    /// DEBUG only, and only after a successful fresh non-minor read: the
+    /// marked banner and nothing else. No amounts, no ledger, no fetch
+    /// beyond the gate status, no teaser tiles.
+    private var developerPreview: some View {
+        SettingsScrollCanvas {
+            MoneyDeveloperBanner()
+            Text("Nothing on this page is fetched or shown until payments are real.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .navigationTitle(route == .payouts ? "Payouts" : "Monetisation")
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("settings.monetisation.developerPreview")
+    }
+
+    @ViewBuilder
+    private var livePage: some View {
         switch route {
+        case .payouts:
+            // The only instantiation of the ledger view in the app:
+            // live contract, fresh read, or it is never fetched here.
+            PayoutsLedgerView()
         case .root:
             SettingsScrollCanvas {
                 SettingsHeroBanner(
                     title: "Monetisation",
-                    subtitle: "Plans, payouts, and invoices.",
+                    subtitle: "Tips, payouts, and invoices.",
                     symbol: "creditcard", showsTitle: false)
                 SettingsSceneGraphic(style: .meter)
-                SettingsGroup(title: "Earning") {
+                SettingsGroup(title: "Money") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Creator dashboard", subtitle: "Subscriptions, tips and gifts", symbol: "heart.circle") {
+                        SettingsNavigationRow(title: "Creator dashboard", subtitle: "Insights and tips", symbol: "heart.circle") {
                             app.navigation.open(.settings(.monetisation(.dashboard)))
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Plans", subtitle: "Subscription tiers", symbol: "rectangle.stack") {
-                            app.navigation.open(.settings(.monetisation(.plans)))
-                        }
-                        SettingsDivider()
-                        SettingsNavigationRow(title: "Payouts", subtitle: "Creator balance", symbol: "banknote") {
+                        SettingsNavigationRow(title: "Payouts", subtitle: "Creator payouts", symbol: "banknote") {
                             app.navigation.open(.settings(.monetisation(.payouts)))
                         }
                         SettingsDivider()
@@ -423,37 +497,15 @@ struct MonetisationSettingsHost: View {
                         }
                     }
                 }
-                SettingsAPIFootnote(text: SettingsRegistry.destination(for: .monetisation(.root))?.unavailableReason
-                    ?? "Plans and pricing aren’t available yet.")
             }
             .navigationTitle("Monetisation")
             .navigationBarTitleDisplayMode(.inline)
-        case .plans:
-            SettingsDesignedUnavailableCanvas(
-                title: "Plans",
-                subtitle: "Choose a modula plan when billing is live.",
-                symbol: "rectangle.stack",
-                tiles: [
-                    ("Free", "Core social", "gift"),
-                    ("Plus", "Extras", "plus.circle"),
-                    ("Pro", "Creators", "star.circle"),
-                    ("Team", "Orgs", "person.3")
-                ],
-                previewRows: [
-                    ("Compare", "Feature matrix", "tablecells"),
-                    ("Restore", "App Store purchases", "arrow.clockwise")
-                ],
-                apiNote: "modula plans can’t be purchased in the app yet.",
-                alternatives: [
-                    ("Contact support", "Ask about plans for your team", "envelope", .help(.contact))
-                ]
-            )
-        case .dashboard:
-            CreatorDashboardView()
-        case .payouts:
-            PayoutsLedgerView()
-        case .invoices:
-            InvoicesListView()
+        case .plans, .dashboard, .invoices:
+            // Unreachable: plans has no live v1 page and the other two are
+            // their own decisions. Fail closed if that ever changes.
+            SettingsCapabilityUnavailableView(
+                title: "Settings",
+                reason: "This page isn’t available.")
         }
     }
 }

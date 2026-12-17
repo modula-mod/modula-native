@@ -283,6 +283,9 @@ enum AccountScopedDefaultsPurge {
         // Identity widget order and hidden set, one slot per account
         // handle and identity: the keys name the departing account.
         "identity.widgets.v1.",
+        // Identity layout and transparent mode, one slot per account
+        // handle and identity: the keys name the departing account.
+        "identity.surface.v1.",
         // Identity tab submenu choices, one slot per account
         // handle, identity and tab: the keys name the departing
         // account and every identity it arranged.

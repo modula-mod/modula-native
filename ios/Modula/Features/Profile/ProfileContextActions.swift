@@ -146,6 +146,15 @@ enum ProfileContextActions {
 
     static let production = Capabilities()
 
+    /// The own-identity dashboard door names what it opens, never
+    /// Money: the dashboard's money sections follow MoneyGate, so a
+    /// normal user (minor included) must see no row, hint or teaser
+    /// naming monetisation, subscriptions, tips or gifts until
+    /// payments are real. Shared by the menu item and its subtitle
+    /// so a test can pin both.
+    static let dashboardMenuTitle = "Creator dashboard"
+    static let dashboardMenuSubtitle = "Insights and creator tools"
+
     /// Message belongs to a personal stranger alone. Messaging a
     /// secondary actor (team, organisation, page, unknown) is
     /// unproven in production -- IdentitySurfaceActions deliberately
@@ -264,7 +273,7 @@ enum ProfileContextActions {
                 items.append(.init(id: "insights", title: "Creator insights", systemImage: "chart.line.uptrend.xyaxis"))
             }
             if options.canShowDashboard {
-                items.append(.init(id: "dashboard", title: "Monetisation", systemImage: "heart.circle"))
+                items.append(.init(id: "dashboard", title: dashboardMenuTitle, systemImage: "heart.circle"))
             }
             items += commonItems(options)
             return ModulaContextMenuOrder.normalized(items)

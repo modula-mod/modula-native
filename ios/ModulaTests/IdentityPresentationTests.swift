@@ -590,3 +590,160 @@ final class IdentityWidgetLayoutTests: XCTestCase {
         }, "the family leaves with the account")
     }
 }
+
+/// Expressive default, transparent mode and the real-data cards
+/// (2026-12-17). Pure values; tests are compiled, not run on a
+/// simulator, under Andrei's native rule.
+final class IdentitySurfaceTests: XCTestCase {
+
+    private func profile(handle: String = "ada",
+                         location: ProfileLocation? = nil,
+                         website: ProfileLink? = nil,
+                         focus: ProfileFocusStatus? = nil,
+                         joined: Date? = nil,
+                         languages: [String] = [],
+                         visibility: ProfileVisibility? = .public) -> ModulaProfile {
+        ModulaProfile(
+            id: "p1", handle: handle, displayName: "Ada", kind: "person",
+            avatarURL: nil, coverURL: nil, coverColour: nil, bio: "",
+            pronouns: nil, location: location, website: website,
+            languages: languages,
+            followerCount: 2, followingCount: 3, moduleCount: 0, postCount: 4,
+            joinedAt: joined, focusStatus: focus, identityClaims: [],
+            links: [], featuredModuleIds: [], isFollowing: false,
+            followsViewer: false, version: 1, visibility: visibility)
+    }
+
+    func testUnsetGetsExpressiveAndExplicitStandardIsNeverMigrated() {
+        XCTAssertNil(IdentitySurfaceChoice().layout)
+        XCTAssertEqual(IdentitySurfaceChoice().resolvedLayout, .expressive)
+        XCTAssertFalse(IdentitySurfaceChoice().wantsTransparent)
+        let explicit = IdentitySurfaceChoice(layout: .standard, transparent: false)
+        XCTAssertEqual(IdentitySurfaceChoice(encoded: explicit.encoded), explicit)
+        XCTAssertEqual(IdentitySurfaceChoice(encoded: explicit.encoded).resolvedLayout, .standard)
+        // Transparency alone never turns an unset layout into a choice.
+        let glassOnly = IdentitySurfaceChoice(encoded: IdentitySurfaceChoice(transparent: true).encoded)
+        XCTAssertNil(glassOnly.layout)
+        XCTAssertTrue(glassOnly.wantsTransparent)
+        XCTAssertEqual(IdentitySurfaceChoice(encoded: "nonsense|nonsense"), IdentitySurfaceChoice())
+    }
+
+    func testChoiceIsPerAccountAndIdentityAndPurgedWithTheAccount() {
+        let defaults = UserDefaults(suiteName: "identity-surface-tests")!
+        defaults.removePersistentDomain(forName: "identity-surface-tests")
+        let choice = IdentitySurfaceChoice(layout: .standard, transparent: true)
+        IdentitySurfaceStore.save(choice, account: "Me", handle: "Ada", defaults: defaults)
+        XCTAssertEqual(IdentitySurfaceStore.load(account: "me", handle: "ada", defaults: defaults), choice)
+        XCTAssertEqual(IdentitySurfaceStore.load(account: "me", handle: "bo", defaults: defaults),
+                       IdentitySurfaceChoice(), "switching identity never leaks a choice")
+        XCTAssertEqual(IdentitySurfaceStore.load(account: "other", handle: "ada", defaults: defaults),
+                       IdentitySurfaceChoice(), "no choice crosses accounts")
+        XCTAssertGreaterThan(defaults.integer(forKey: IdentitySurfaceStore.revisionKey), 0)
+        XCTAssertTrue(AccountScopedDefaultsPurge.accountKeyPrefixes.contains {
+            IdentitySurfaceStore.key(account: "me", handle: "ada").hasPrefix($0)
+        })
+    }
+
+    func testReduceTransparencyAlwaysWinsAndContrastThickensTheScrim() {
+        XCTAssertTrue(IdentityTransparentPolicy.isActive(
+            requested: true, systemReduceTransparency: false, inAppReduceTransparency: false))
+        XCTAssertFalse(IdentityTransparentPolicy.isActive(
+            requested: true, systemReduceTransparency: true, inAppReduceTransparency: false))
+        XCTAssertFalse(IdentityTransparentPolicy.isActive(
+            requested: true, systemReduceTransparency: false, inAppReduceTransparency: true))
+        XCTAssertFalse(IdentityTransparentPolicy.isActive(
+            requested: false, systemReduceTransparency: false, inAppReduceTransparency: false))
+        XCTAssertGreaterThan(IdentityTransparentPolicy.scrimOpacity(increasedContrast: true),
+                             IdentityTransparentPolicy.scrimOpacity(increasedContrast: false))
+        XCTAssertGreaterThan(IdentityTransparentPolicy.scrimOpacity(increasedContrast: false), 0.7,
+                             "never raw transparency under text")
+    }
+
+    func testCardsShowOnlyRealPublicFields() {
+        let empty = IdentityExpressiveContent.make(profile())
+        XCTAssertNil(empty.focus); XCTAssertNil(empty.place); XCTAssertFalse(empty.hasAbout)
+
+        let privatePlace = IdentityExpressiveContent.make(profile(
+            location: ProfileLocation(label: "Somewhere", visibility: .private),
+            website: ProfileLink(id: "w", label: "Site",
+                                 url: URL(string: "https://example.org"),
+                                 domain: "example.org", visibility: .followers),
+            focus: ProfileFocusStatus(id: "f", label: "Sharing publicly", message: nil)))
+        XCTAssertNil(privatePlace.place, "a non-public place never becomes a public card")
+        XCTAssertEqual(privatePlace.placeState, .missing,
+                       "to anyone but the owner, not even its existence shows")
+        XCTAssertNil(privatePlace.websiteLabel)
+        XCTAssertNil(privatePlace.focus, "a visibility message is not a Focus status")
+
+        let real = IdentityExpressiveContent.make(profile(
+            location: ProfileLocation(label: " King's Lynn ", visibility: .public),
+            focus: ProfileFocusStatus(id: "f", label: "Online Focus", message: "Building"),
+            joined: Date(timeIntervalSince1970: 0),
+            languages: ["English", "Romanian"],
+            visibility: .followers))
+        XCTAssertEqual(real.place, "King's Lynn")
+        XCTAssertEqual(real.placeState, .shared("King's Lynn"))
+        XCTAssertEqual(real.focus, "Building")
+        XCTAssertTrue(real.hasAbout)
+        XCTAssertEqual(real.restrictedTitle, "Followers only")
+    }
+
+    func testOwnerWithANonPublicPlaceIsNeverToldThereIsNoPlace() {
+        let ownPrivate = IdentityExpressiveContent.make(
+            profile(location: ProfileLocation(label: "  Somewhere  ", visibility: .private)),
+            isOwn: true)
+        XCTAssertEqual(ownPrivate.placeState, .ownerOnly(label: "Somewhere", visibility: .private))
+        XCTAssertEqual(ownPrivate.placeState.ownerVisibilityTitle, "Private")
+        XCTAssertNil(ownPrivate.place, "the owner's private words are still not the public place")
+
+        let ownFollowers = IdentityExpressiveContent.make(
+            profile(location: ProfileLocation(label: "Somewhere", visibility: .followers)),
+            isOwn: true)
+        XCTAssertEqual(ownFollowers.placeState, .ownerOnly(label: "Somewhere", visibility: .followers))
+        XCTAssertEqual(ownFollowers.placeState.ownerVisibilityTitle, "Followers only")
+
+        // Everyone else, and visitor preview (isOwn false), see missing.
+        for visibility in [ProfileVisibility.private, .followers] {
+            XCTAssertEqual(
+                IdentityPlaceState.make(
+                    location: ProfileLocation(label: "Somewhere", visibility: visibility),
+                    isOwn: false),
+                .missing)
+        }
+        XCTAssertEqual(IdentityPlaceState.make(location: nil, isOwn: true), .missing)
+        XCTAssertEqual(
+            IdentityPlaceState.make(
+                location: ProfileLocation(label: "   ", visibility: .private), isOwn: true),
+            .missing, "blank words are no place, even for the owner")
+        XCTAssertEqual(
+            IdentityPlaceState.make(
+                location: ProfileLocation(label: "Somewhere", visibility: .public), isOwn: false),
+            .shared("Somewhere"))
+    }
+
+    func testSuggestedPeopleRailOnlyMountsWhenItMayFetch() {
+        func mounts(isExpressive: Bool = true, isOwn: Bool = true, visitorPreview: Bool = false,
+                    isSignedIn: Bool = true, personalisationOn: Bool = true) -> Bool {
+            IdentitySuggestedPeopleGate.shouldMount(
+                isExpressive: isExpressive, isOwn: isOwn, visitorPreview: visitorPreview,
+                isSignedIn: isSignedIn, personalisationOn: personalisationOn)
+        }
+        XCTAssertTrue(mounts())
+        XCTAssertFalse(mounts(personalisationOn: false),
+                       "personalisation off means no mount, so the rail's load never runs")
+        XCTAssertFalse(mounts(isSignedIn: false), "signed out never fetches suggested people")
+        XCTAssertFalse(mounts(isOwn: false), "never on somebody else's identity")
+        XCTAssertFalse(mounts(visitorPreview: true))
+        XCTAssertFalse(mounts(isExpressive: false), "Standard keeps its standing surface")
+    }
+
+    func testIdentityCodeIsTheCanonicalLinkWithNoQueryOrToken() {
+        let subject = ModulaCodeSubject(profile: profile(handle: "ada"))
+        XCTAssertEqual(subject.url.absoluteString, "https://modula.digital/profile/ada")
+        let odd = ModulaShareLink.profile("ada lovelace?token=secret")
+        XCTAssertEqual(odd.scheme, "https")
+        XCTAssertEqual(odd.host, "modula.digital")
+        XCTAssertNil(odd.query, "an odd handle can never smuggle a query into the code")
+        XCTAssertFalse(odd.absoluteString.contains(" "))
+    }
+}
