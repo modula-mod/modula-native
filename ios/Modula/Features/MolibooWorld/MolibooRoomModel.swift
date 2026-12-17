@@ -261,7 +261,7 @@ struct MolibooRoomSelection: Codable, Equatable, Sendable {
 /// to be written back. Persistence happens inside `save` only.
 @MainActor @Observable
 final class MolibooRoomStore {
-    static let keyPrefix = "moliboo.room.v1."
+    nonisolated static let keyPrefix = "moliboo.room.v1."
 
     private let defaults: UserDefaults
     let accountID: String?
