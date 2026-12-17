@@ -82,12 +82,16 @@ final class AppGate {
         Self.persist(nil)
     }
 
-    func takePendingDestination() -> AppRoute? {
+    func takePendingDestination(now: Date = Date()) -> AppRoute? {
         guard state == .ready else { return nil }
-        let route = pendingDestination?.route
+        let pending = pendingDestination
         pendingDestination = nil
         Self.persist(nil)
-        return route
+        // Expiry here as well as on restore: a long-lived process must
+        // not open a destination that went stale in memory.
+        guard let pending, pending.capturedAt <= now,
+              now.timeIntervalSince(pending.capturedAt) < Self.pendingLifetime else { return nil }
+        return pending.route
     }
 
     // MARK: Pending link survives sign-in (and an app relaunch during sign-in)

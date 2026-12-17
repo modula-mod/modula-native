@@ -1544,7 +1544,9 @@ struct ModulaInAppBrowserView: View {
             Section {
                 Button { copyLink() } label: { Label("Copy link", systemImage: "link") }
                 Button { showModulaShare = true } label: { Label("Share", systemImage: "square.and.arrow.up") }
-                Button { UIApplication.shared.open(page.url) } label: { Label("Open in Safari", systemImage: "safari") }
+                if ModulaIncomingLink.isExternalWeb(page.url) {
+                    Button { UIApplication.shared.open(page.url) } label: { Label("Open in Safari", systemImage: "safari") }
+                }
                 Button { copyMarkdownLink() } label: { Label("Copy as Markdown", systemImage: "text.badge.plus") }
                 Button { addToReadingList() } label: { Label("Add to Reading List", systemImage: "eyeglasses") }
                 Button { printPage() } label: { Label("Print…", systemImage: "printer") }
@@ -2186,8 +2188,13 @@ enum ModulaBrowserHistory {
         guard ModulaBrowserRetention.isEnabled() else { cached = []; return [] }
         if let cached { return cached }
         let decoded = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
-        cached = decoded
-        return decoded
+        // History is external web pages only. Drop (and rewrite away)
+        // any modula or reserved address an older build recorded --
+        // a reserved one may carry a token in its query.
+        let external = decoded.filter { ModulaIncomingLink.isExternalWeb($0.url) }
+        cached = external
+        if external.count != decoded.count { store(external) }
+        return external
     }
 
     @MainActor private static func store(_ items: [Entry]) {
@@ -2201,8 +2208,11 @@ enum ModulaBrowserHistory {
     }
 
     @MainActor static func record(_ url: URL, title: String?) {
+        // Never a modula route, an unavailable modula address or a
+        // reserved flow: a tapped reset or verification link must not
+        // persist its full address, token query included, in history.
         guard ModulaBrowserRetention.isEnabled(),
-              ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
+              ModulaIncomingLink.isExternalWeb(url) else { return }
         var items = load().filter { $0.url != url }
         items.insert(Entry(url: url, title: title, visitedAt: .now), at: 0)
         store(Array(items.prefix(150)))
@@ -2360,7 +2370,9 @@ struct ModulaRichLinkCard: View {
                     // Long-press peek with link actions.
                     .contextMenu {
                         Button { openCard() } label: { Label("Open", systemImage: "arrow.up.forward.app") }
-                        Button { UIApplication.shared.open(url) } label: { Label("Open in Safari", systemImage: "safari") }
+                        if ModulaIncomingLink.isExternalWeb(url) {
+                            Button { UIApplication.shared.open(url) } label: { Label("Open in Safari", systemImage: "safari") }
+                        }
                         Button {
                             PostSharing.run(shareGate, app: app, otherwise: { _ in explainGate() }) {
                                 UIPasteboard.general.url = url

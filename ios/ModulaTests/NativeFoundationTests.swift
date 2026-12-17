@@ -840,6 +840,11 @@ final class NamedLooksTests: XCTestCase {
 // MARK: - Every modula link stays in the app (2026-12-16)
 
 @MainActor
+private final class LinkFetchCounter {
+    var count = 0
+}
+
+@MainActor
 final class ModulaInAppLinkTests: XCTestCase {
     private func classify(_ value: String) -> ModulaIncomingLink {
         ModulaIncomingLink.classify(URL(string: value)!)
@@ -965,6 +970,78 @@ final class ModulaInAppLinkTests: XCTestCase {
         gate.completeFirstRun(accountID: "links-next-account")
         gate.apply(signedIn: true, accountID: "links-next-account", appLockEnabled: false, appLockRequiresUnlock: false)
         XCTAssertNil(gate.takePendingDestination())
+    }
+
+    func testNonExternalLinksNeverReachTheLinkPreviewFetcher() async {
+        // B1: the rich card in posts, comments and profiles goes
+        // through this store, so a route, an unavailable address or a
+        // token-carrying reserved link appearing on screen must not be
+        // sent to the unfurl endpoint at all.
+        let store = ModulaLinkPreviewStore()
+        let fetches = LinkFetchCounter()
+        for value in ["https://modula.digital/post/p1",
+                      "https://app.modula.digital/#post/p1",
+                      "https://api.modula.digital/v1/starter-packs/sp1",
+                      "https://modula.digital/docs",
+                      "https://modula.digital/n/12345678",
+                      "https://modula.digital/reset-password?token=test",
+                      "https://modula.digital/verify-email?token=test",
+                      "modula://post/p1",
+                      "modula://oauth/atproto",
+                      "tel:+441234567890"] {
+            let url = URL(string: value)!
+            let result = await store.preview(for: url) {
+                fetches.count += 1
+                return ModulaLinkPreviewData(url: url, canonicalURL: url, domain: "example.com",
+                                             title: "Fetched", description: nil, imageURL: nil, siteName: nil)
+            }
+            XCTAssertNil(result, value)
+        }
+        XCTAssertEqual(fetches.count, 0, "non-external links must never reach the fetcher")
+        let external = URL(string: "https://example.com/page")!
+        let preview = await store.preview(for: external) {
+            fetches.count += 1
+            return ModulaLinkPreviewData(url: external, canonicalURL: external, domain: "example.com",
+                                         title: "Fetched", description: nil, imageURL: nil, siteName: nil)
+        }
+        XCTAssertEqual(preview?.title, "Fetched")
+        XCTAssertEqual(fetches.count, 1)
+    }
+
+    func testNonExternalLinksAreNeverRecordedInBrowserHistory() {
+        // B2: a tapped reserved link loads in the browser, but its
+        // full address (token query included) is not persisted.
+        ModulaBrowserHistory.clear()
+        UserDefaults.standard.set(true, forKey: ModulaBrowserRetention.defaultsKey)
+        defer {
+            ModulaBrowserHistory.clear()
+            UserDefaults.standard.removeObject(forKey: ModulaBrowserRetention.defaultsKey)
+        }
+        for value in ["https://modula.digital/reset-password?token=test",
+                      "https://modula.digital/verify-email?token=test",
+                      "https://modula.digital/post/p1",
+                      "https://modula.digital/docs",
+                      "modula://post/p1"] {
+            ModulaBrowserHistory.record(URL(string: value)!, title: "modula")
+        }
+        XCTAssertTrue(ModulaBrowserHistory.load().isEmpty)
+        XCTAssertNil(UserDefaults.standard.object(forKey: "browser.history.v1"),
+                     "nothing non-external may be written to defaults")
+        let external = URL(string: "https://example.com/page")!
+        ModulaBrowserHistory.record(external, title: "Example")
+        XCTAssertEqual(ModulaBrowserHistory.load().map(\.url), [external])
+    }
+
+    func testStalePendingDestinationExpiresInMemoryToo() {
+        let gate = AppGate()
+        gate.clearPendingDestination()
+        gate.completeFirstRun(accountID: "links-expiry-account")
+        gate.apply(signedIn: true, accountID: "links-expiry-account", appLockEnabled: false, appLockRequiresUnlock: false)
+        gate.enqueue(.post("p1", .root))
+        XCTAssertNil(gate.takePendingDestination(now: Date().addingTimeInterval(AppGate.pendingLifetime + 1)))
+        XCTAssertNil(gate.pendingDestination)
+        gate.enqueue(.post("p1", .root))
+        XCTAssertEqual(gate.takePendingDestination(), .post("p1", .root))
     }
 
     func testScannedModulaCodesStayInApp() {
