@@ -183,7 +183,7 @@ enum MolibooRoomCatalogue {
                         accent: c(0.60, 0.57, 0.53)),
         // Corner
         MolibooRoomItem(id: "corner.books", category: .corner, name: "Book shelf",
-                        line: "Books, a plant and one small clock", motif: "books",
+                        line: "Books on every shelf, and one small plant", motif: "books",
                         primary: c(0.62, 0.46, 0.32), secondary: c(0.50, 0.36, 0.24),
                         accent: c(0.52, 0.70, 0.66)),
         MolibooRoomItem(id: "corner.plants", category: .corner, name: "Plant corner",
@@ -308,13 +308,28 @@ final class MolibooRoomStore {
 /// periods the World stage already uses -- never a chosen mood and
 /// never a toggle that lies about the hour.
 enum MolibooRoomLight {
-    static func line(period: MolibooTimeOfDay) -> String {
+    /// The chip and its accessibility label, lamp-aware: a room with
+    /// "No lamp" chosen is never told its lamp is on, in the words
+    /// any more than in the painting (`lampLit`).
+    static func line(period: MolibooTimeOfDay, lamp: MolibooRoomItem) -> String {
         switch period {
         case .morning: "Morning light"
         case .afternoon: "Afternoon light"
-        case .evening: "Evening — the lamp is on"
-        case .night: "Night — the lamp is on"
+        case .evening:
+            lampLit(period: period, lamp: lamp) ? "Evening — the lamp is on"
+                                                  : "Evening — no lamp"
+        case .night:
+            lampLit(period: period, lamp: lamp) ? "Night — the lamp is on"
+                                                  : "Night — no lamp"
         }
+    }
+
+    /// The honest note under the editor, lamp-aware for the same
+    /// reason: it promises lamp light only to a room that has a lamp.
+    static func note(lamp: MolibooRoomItem) -> String {
+        lamp.motif == "none"
+            ? "The window and the clock follow the real time here. This room has no lamp, so the evening and night stay dim."
+            : "The window and the clock follow the real time here. In the evening and at night the lamp lights the room."
     }
 
     static func symbol(period: MolibooTimeOfDay) -> String {
@@ -334,9 +349,13 @@ enum MolibooRoomLight {
 }
 
 /// The room's tap answers, through the alive behaviour policy the
-/// stage already trusts: a tickle laughs, and the fourth in a burst
-/// is shy and still rather than louder. Lines are the room's own and
-/// claim nothing about the person, the server or a mood nobody read.
+/// stage already trusts: a tickle answers with a line and a hop, and
+/// the fourth in a burst asks for a breather and stays still rather
+/// than getting louder. Only what the room really paints is carried
+/// here -- the line and whether the figure hops -- never an
+/// expression the figure is not shown wearing. Lines are the room's
+/// own and claim nothing about the person, the server or a mood
+/// nobody read.
 enum MolibooRoomReaction {
     static let lines = [
         "This corner is my favourite.",
@@ -349,17 +368,18 @@ enum MolibooRoomReaction {
 
     struct Answer: Equatable, Sendable {
         var line: String
-        var expression: AliveMolibooExpression
-        /// Whether the figure hops. The shy answer never does.
+        /// Whether the figure hops (with its hearts). The breather
+        /// answer never does.
         var hops: Bool
     }
 
     static func answer(burstCount: Int, totalTaps: Int) -> Answer {
-        let response = AliveMolibooBehaviour.tickle(burstCount: burstCount)
-        if response.expression == .shy {
-            return Answer(line: enoughLine, expression: .shy, hops: false)
+        // The policy's shy verdict is the fence, read here and turned
+        // into what the room actually shows: the breather line, still.
+        if AliveMolibooBehaviour.tickle(burstCount: burstCount).expression == .shy {
+            return Answer(line: enoughLine, hops: false)
         }
         let index = ((totalTaps % lines.count) + lines.count) % lines.count
-        return Answer(line: lines[index], expression: response.expression, hops: true)
+        return Answer(line: lines[index], hops: true)
     }
 }

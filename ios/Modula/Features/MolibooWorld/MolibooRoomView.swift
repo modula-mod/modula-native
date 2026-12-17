@@ -163,7 +163,7 @@ struct MolibooRoomView: View {
 
     private var lightChip: some View {
         Label {
-            Text("\(MolibooRoomLight.line(period: period)) · \(now.formatted(date: .omitted, time: .shortened))")
+            Text("\(MolibooRoomLight.line(period: period, lamp: selection.item(.lamp))) · \(now.formatted(date: .omitted, time: .shortened))")
                 .font(.caption.weight(.semibold))
                 .lineLimit(1)
         } icon: {
@@ -176,7 +176,7 @@ struct MolibooRoomView: View {
         .background(reduceTransparency ? AnyShapeStyle(Color(uiColor: .systemBackground))
                                        : AnyShapeStyle(.ultraThinMaterial),
                     in: Capsule())
-        .accessibilityLabel("The light here now: \(MolibooRoomLight.line(period: period)), \(now.formatted(date: .omitted, time: .shortened))")
+        .accessibilityLabel("The light here now: \(MolibooRoomLight.line(period: period, lamp: selection.item(.lamp))), \(now.formatted(date: .omitted, time: .shortened))")
         .accessibilityIdentifier("world.room.light")
     }
 
@@ -469,10 +469,10 @@ struct MolibooRoomView: View {
     private var honestNotes: some View {
         VStack(alignment: .leading, spacing: 6) {
             Label(store.canSave
-                  ? "Saved on this iPhone, for this account. The room does not sync yet, and signing in as someone else starts their own room."
+                  ? "Saved only on this iPhone, for this account. The room does not sync, and switching account removes it from this iPhone — signing back in will not bring it back."
                   : "This visit has no account to save to, so the room lasts only while you are here.",
                   systemImage: "iphone")
-            Label("The window and the clock follow the real time here. At night the lamp lights the room.",
+            Label(MolibooRoomLight.note(lamp: selection.item(.lamp)),
                   systemImage: "clock")
             Label("Every starter piece is free. \(name) is yours and is never for sale.",
                   systemImage: "heart")

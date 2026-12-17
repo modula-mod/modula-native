@@ -165,14 +165,36 @@ final class MolibooRoomTests: XCTestCase {
         XCTAssertTrue(MolibooRoomLight.lampLit(period: .evening, lamp: lamp))
         XCTAssertTrue(MolibooRoomLight.lampLit(period: .night, lamp: lamp))
         for period in MolibooTimeOfDay.allCases {
-            XCTAssertFalse(MolibooRoomLight.line(period: period).isEmpty)
+            XCTAssertFalse(MolibooRoomLight.line(period: period, lamp: lamp).isEmpty)
             XCTAssertFalse(MolibooRoomLight.symbol(period: period).isEmpty)
         }
     }
 
-    func testTapAnswersLaughThenAskKindlyForABreather() {
+    func testALampFreeRoomIsNeverToldItsLampIsOn() {
+        // The words, not only lampLit: the chip and its accessibility
+        // label read this line, so night plus lamp.none must not
+        // claim a lamp that is not in the room.
+        let none = MolibooRoomCatalogue.item(id: "lamp.none")!
+        XCTAssertEqual(MolibooRoomLight.line(period: .night, lamp: none),
+                       "Night — no lamp")
+        XCTAssertEqual(MolibooRoomLight.line(period: .evening, lamp: none),
+                       "Evening — no lamp")
+        for period in MolibooTimeOfDay.allCases {
+            XCTAssertFalse(
+                MolibooRoomLight.line(period: period, lamp: none).contains("lamp is on"),
+                "a lamp-free room must never read as lamp-lit")
+        }
+        XCTAssertFalse(MolibooRoomLight.note(lamp: none).contains("the lamp lights"))
+        XCTAssertTrue(MolibooRoomLight.note(lamp: none).contains("no lamp"))
+        // And a room with a lamp still says so, both places.
+        let lamp = MolibooRoomCatalogue.starter(.lamp)
+        XCTAssertEqual(MolibooRoomLight.line(period: .night, lamp: lamp),
+                       "Night — the lamp is on")
+        XCTAssertTrue(MolibooRoomLight.note(lamp: lamp).contains("the lamp lights"))
+    }
+
+    func testTapAnswersWithAHopThenAsksKindlyForABreather() {
         let first = MolibooRoomReaction.answer(burstCount: 1, totalTaps: 0)
-        XCTAssertEqual(first.expression, .laugh)
         XCTAssertTrue(first.hops)
         XCTAssertEqual(first.line, MolibooRoomReaction.lines[0])
         // Lines cycle, never run off the end.
@@ -181,8 +203,7 @@ final class MolibooRoomTests: XCTestCase {
                                        totalTaps: MolibooRoomReaction.lines.count).line,
             MolibooRoomReaction.lines[0])
         let enough = MolibooRoomReaction.answer(burstCount: 4, totalTaps: 3)
-        XCTAssertEqual(enough.expression, .shy)
-        XCTAssertFalse(enough.hops, "the shy answer is still, never louder")
+        XCTAssertFalse(enough.hops, "the breather answer is still, never louder")
         XCTAssertEqual(enough.line, MolibooRoomReaction.enoughLine)
     }
 }
