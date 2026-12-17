@@ -57,6 +57,211 @@ struct ChatSendAttempt: Equatable, Sendable {
 }
 
 
+/// One person chosen for a new group, by the only identity the
+/// groups route accepts: the handle. `handle` is canonical (trimmed,
+/// no "@", lowercased) once it has been through
+/// `GroupCreationRules.candidates`, because production resolves a
+/// handle by exact lowercase match and one unresolved handle fails
+/// the whole request (Andrei's phone, 2026-12-16: "Chat group
+/// aren't working" — six 404s in the sanitized log).
+struct GroupCreationCandidate: Equatable, Hashable, Sendable {
+    let handle: String
+    let displayName: String
+}
+
+/// How a group creation ended. Typed, so the picker can tell "ask
+/// before leaving anyone out" from "nobody can be added" from a
+/// plain failure, instead of reading a global error string that a
+/// stale failure could be wearing.
+enum GroupCreationOutcome: Equatable {
+    /// The group exists. `notAdded` names everyone chosen who is
+    /// not in it (empty on a clean bulk create); `interrupted` is
+    /// true when a failure that is not about a person stopped the
+    /// one-by-one adds partway, so the words never claim those
+    /// people were refused.
+    case created(conversation: Conversation, notAdded: [GroupCreationCandidate], interrupted: Bool)
+    /// Someone chosen cannot be added and the server does not say
+    /// who. Nothing was created and nobody is dropped until the
+    /// person making the group says so.
+    case needsConfirmation
+    case nobodyAvailable([GroupCreationCandidate])
+    case failed(String)
+}
+
+enum GroupCreationRules {
+    static func canonicalHandle(_ raw: String) -> String {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while value.hasPrefix("@") { value.removeFirst() }
+        return value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    /// Selection order, one row per canonical handle. Suggested
+    /// people and search hits are two lists with two id spaces, so
+    /// the same person can arrive twice under different ids; the
+    /// handle is the identity. Empty handles and the person making
+    /// the group never go on the wire.
+    static func candidates(_ people: [GroupCreationCandidate], ownHandle: String?) -> [GroupCreationCandidate] {
+        let own = ownHandle.map(canonicalHandle)
+        var seen: Set<String> = []
+        var result: [GroupCreationCandidate] = []
+        for person in people {
+            let handle = canonicalHandle(person.handle)
+            guard !handle.isEmpty, handle != own, seen.insert(handle).inserted else { continue }
+            let name = person.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+            result.append(GroupCreationCandidate(handle: handle, displayName: name.isEmpty ? handle : name))
+        }
+        return result
+    }
+
+    static func cleanTitle(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A whitespace-only description is no description, not a
+    /// description made of spaces.
+    static func cleanDescription(_ raw: String?) -> String? {
+        guard let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+        return value
+    }
+
+    /// The two answers production gives for a person who cannot be
+    /// in the group: the handle does not resolve to an active
+    /// account (404 NOT_FOUND, all-or-nothing, offender unnamed),
+    /// or the pair is refused (403 FORBIDDEN). Both stay one
+    /// generic truth on screen — which one it was is the other
+    /// person's business, never disclosed.
+    static func isRecipientUnavailable(_ error: Error) -> Bool {
+        guard let api = error as? APIError else { return false }
+        switch api {
+        case .rejected(404, "NOT_FOUND"), .rejected(403, "FORBIDDEN"): return true
+        default: return false
+        }
+    }
+
+    /// Messaging words for a group failure. Never the global
+    /// FORBIDDEN copy, which is about module records and false
+    /// here. `creationMayHaveLanded` marks a create whose answer
+    /// never arrived: the group may exist, so the words say check
+    /// Chats rather than inviting a duplicate.
+    static func failureMessage(_ error: Error, creationMayHaveLanded: Bool = false,
+                               fallback: String = "Couldn't create the group.") -> String {
+        if isRecipientUnavailable(error) {
+            return "That person can't be added to a group right now."
+        }
+        let check = creationMayHaveLanded
+            ? " Check Chats before trying again, so you don't make the group twice."
+            : " Try again in a moment."
+        guard let api = error as? APIError else {
+            return "Couldn't reach modula.\(check)"
+        }
+        switch api {
+        case .unauthenticated:
+            return "Sign in to modula to continue."
+        case .accountChanged:
+            return "The account changed, so this group was not finished here."
+        case .routeNotFound:
+            return "Group chats aren't available on this server yet."
+        case .rejected(_, "VALIDATION_FAILED"):
+            return "Check the details, then try again."
+        case .rejected(429, _), .rejected(_, "RATE_LIMITED"), .rejected(_, "TOO_MANY_REQUESTS"):
+            return "Too many attempts. Try again shortly."
+        case .rejected(let status, _) where status >= 500:
+            return "modula is having trouble right now.\(check)"
+        default:
+            return "\(fallback)\(check)"
+        }
+    }
+
+    static func notAddedMessage(_ people: [GroupCreationCandidate], interrupted: Bool) -> String {
+        let names = people.map(\.displayName).joined(separator: ", ")
+        if interrupted {
+            return "Group created, but adding people was interrupted. Not added: \(names). You can add them from Group info."
+        }
+        return "Couldn't add \(names). Everyone else is in."
+    }
+
+    static func nobodyAvailableMessage(_ people: [GroupCreationCandidate]) -> String {
+        let names = people.map(\.displayName).joined(separator: ", ")
+        if people.count == 1 {
+            return "\(names) can't be added to a group right now, so no group was created."
+        }
+        return "None of the people you chose can be added to a group right now (\(names)), so no group was created."
+    }
+}
+
+/// Group creation against the production contract, with the two
+/// server calls injected so every ending is testable without a
+/// server. Bulk first and atomic: one request with everyone, and
+/// a recipient refusal creates nothing and drops nobody. The
+/// one-by-one recovery runs only after the person making the
+/// group agrees to it.
+@MainActor
+enum GroupCreationFlow {
+    typealias Create = @MainActor ([String]) async throws -> Conversation
+    typealias Add = @MainActor (ConversationID, String) async throws -> Void
+
+    static func bulk(candidates: [GroupCreationCandidate], create: Create) async -> GroupCreationOutcome {
+        guard !candidates.isEmpty else { return .failed("Choose at least one person.") }
+        do {
+            let conversation = try await create(candidates.map(\.handle))
+            return .created(conversation: conversation, notAdded: [], interrupted: false)
+        } catch {
+            guard GroupCreationRules.isRecipientUnavailable(error) else {
+                return .failed(GroupCreationRules.failureMessage(error, creationMayHaveLanded: true))
+            }
+            // One person chosen: there is no partial group to ask
+            // about, and who it was is not a guess.
+            return candidates.count == 1 ? .nobodyAvailable(candidates) : .needsConfirmation
+        }
+    }
+
+    /// With consent: candidates in selection order, one seed
+    /// member until a create lands, then the rest one by one. A
+    /// recipient refusal skips that person and no one else; any
+    /// other failure stops where it stands. Once the group exists
+    /// it is never created again, however the adds end, so an
+    /// interruption can never make a duplicate.
+    static func withAvailable(candidates: [GroupCreationCandidate],
+                              create: Create, add: Add) async -> GroupCreationOutcome {
+        guard !candidates.isEmpty else { return .failed("Choose at least one person.") }
+        var notAdded: Set<String> = []
+        var seed: (index: Int, conversation: Conversation)?
+        for (index, candidate) in candidates.enumerated() {
+            do {
+                seed = (index, try await create([candidate.handle]))
+                break
+            } catch {
+                guard GroupCreationRules.isRecipientUnavailable(error) else {
+                    return .failed(GroupCreationRules.failureMessage(error, creationMayHaveLanded: true))
+                }
+                notAdded.insert(candidate.handle)
+            }
+        }
+        guard let seed else { return .nobodyAvailable(candidates) }
+        var interrupted = false
+        let rest = Array(candidates.dropFirst(seed.index + 1))
+        for (index, candidate) in rest.enumerated() {
+            do {
+                try await add(seed.conversation.id, candidate.handle)
+            } catch {
+                if GroupCreationRules.isRecipientUnavailable(error) {
+                    notAdded.insert(candidate.handle)
+                } else {
+                    // The group exists; this person and everyone
+                    // after them were not reached, and the words
+                    // say interrupted, not refused.
+                    interrupted = true
+                    for unreached in rest.dropFirst(index) { notAdded.insert(unreached.handle) }
+                    break
+                }
+            }
+        }
+        return .created(conversation: seed.conversation,
+                        notAdded: candidates.filter { notAdded.contains($0.handle) },
+                        interrupted: interrupted)
+    }
+}
+
 /// One thread load's identity. The sequence is per conversation and
 /// only ever moves forward (it survives an account reset on purpose,
 /// so a repository cache write can always tell a newer load from an
@@ -4043,27 +4248,94 @@ extension MessagingStore {
 
     // MARK: Groups
 
-    func createGroup(title: String, description: String?, handles: [String]) async -> Conversation? {
+    /// Bulk-first group creation (chat group P0, 2026-12-16).
+    /// Discover offers people production cannot message — its
+    /// suggested list checks the profile only, while the groups
+    /// route needs an active account behind the exact lowercase
+    /// handle — and one such handle used to fail the whole group
+    /// behind a generic error. The typed outcome lets the picker
+    /// ask before anyone is left out; see `GroupCreationFlow`.
+    func createGroup(title: String, description: String?,
+                     candidates: [GroupCreationCandidate], ownHandle: String?) async -> GroupCreationOutcome {
+        await runGroupCreation(title: title, description: description,
+                               candidates: candidates, ownHandle: ownHandle, sequential: false)
+    }
+
+    /// The consented recovery: create with everyone who can be
+    /// added, name everyone who could not. Only the picker's
+    /// explicit confirmation calls this.
+    func createGroupWithAvailable(title: String, description: String?,
+                                  candidates: [GroupCreationCandidate], ownHandle: String?) async -> GroupCreationOutcome {
+        await runGroupCreation(title: title, description: description,
+                               candidates: candidates, ownHandle: ownHandle, sequential: true)
+    }
+
+    private func runGroupCreation(title: String, description: String?,
+                                  candidates raw: [GroupCreationCandidate],
+                                  ownHandle: String?, sequential: Bool) async -> GroupCreationOutcome {
         guard capabilities.groups else {
-            actionError = "Group chats aren't available on this server yet."
-            return nil
+            return .failed("Group chats aren't available on this server yet.")
         }
-        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return nil }
+        let clean = GroupCreationRules.cleanTitle(title)
+        guard !clean.isEmpty else { return .failed("Add a group name.") }
+        let details = GroupCreationRules.cleanDescription(description)
+        let candidates = GroupCreationRules.candidates(raw, ownHandle: ownHandle)
+        guard !candidates.isEmpty else { return .failed("Choose at least one person.") }
+        // Every leg belongs to the account that started it: a
+        // switch partway stops the next request and keeps the
+        // result, and its error, off the next account.
+        let generation = accountGeneration
         let startedAt = encryptionSwitchRevisions
-        do {
-            let fetched = try await repository.createGroup(title: clean, description: description, handles: handles)
-            let conversation = adoptFreshEncryption([fetched], startedAt: startedAt).first ?? fetched
-            conversations.removeAll { $0.id == conversation.id }
-            conversations.insert(conversation, at: 0)
-            conversationState = .loaded
-            HapticEngine.shared.play(.success)
-            return conversation
-        } catch {
-            actionError = (error as? APIError)?.userFacingMessage ?? "Couldn't create the group."
-            HapticEngine.shared.play(.failure)
-            return nil
+        let create: GroupCreationFlow.Create = { handles in
+            guard self.isCurrentAccountGeneration(generation) else { throw APIError.accountChanged }
+            return try await self.repository.createGroup(title: clean, description: details, handles: handles)
         }
+        let add: GroupCreationFlow.Add = { id, handle in
+            guard self.isCurrentAccountGeneration(generation) else { throw APIError.accountChanged }
+            let result = try await self.repository.addGroupMembers(id, handles: [handle])
+            guard self.isCurrentAccountGeneration(generation) else { throw APIError.accountChanged }
+            self.groups[id] = result.group
+        }
+        let outcome = sequential
+            ? await GroupCreationFlow.withAvailable(candidates: candidates, create: create, add: add)
+            : await GroupCreationFlow.bulk(candidates: candidates, create: create)
+        guard case .created(let fetched, let notAdded, let interrupted) = outcome else {
+            if case .needsConfirmation = outcome {} else { HapticEngine.shared.play(.failure) }
+            return outcome
+        }
+        guard isCurrentAccountGeneration(generation) else {
+            return .failed("The account changed, so this group was not finished here.")
+        }
+        var conversation = adoptFreshEncryption([fetched], startedAt: startedAt).first ?? fetched
+        conversations.removeAll { $0.id == conversation.id }
+        conversations.insert(conversation, at: 0)
+        conversationState = .loaded
+        if sequential {
+            // The seed response knows one member; the list and the
+            // header should open with everyone who was added. A
+            // refresh that fails or pages the group out never loses
+            // the group the server just made.
+            await refreshInbox()
+            guard isCurrentAccountGeneration(generation) else {
+                return .failed("The account changed, so this group was not finished here.")
+            }
+            if let fresh = conversations.first(where: { $0.id == conversation.id }) {
+                conversation = fresh
+            } else {
+                conversations.insert(conversation, at: 0)
+                conversationState = .loaded
+            }
+        }
+        // A stale unscoped error must not greet the new group; who
+        // was left out rides the existing scoped banner in the
+        // thread itself, named, until dismissed.
+        clearActionError()
+        if !notAdded.isEmpty {
+            setActionError(GroupCreationRules.notAddedMessage(notAdded, interrupted: interrupted),
+                           conversationID: conversation.id)
+        }
+        HapticEngine.shared.play(.success)
+        return .created(conversation: conversation, notAdded: notAdded, interrupted: interrupted)
     }
 
     /// How a group load ended, so a caller already holding a cached
@@ -4116,7 +4388,9 @@ extension MessagingStore {
             HapticEngine.shared.play(.success)
             return true
         } catch {
-            actionError = (error as? APIError)?.userFacingMessage ?? "Couldn't add people to this group."
+            // Messaging words, never the global module FORBIDDEN
+            // copy, and never which side of the refusal it was.
+            actionError = GroupCreationRules.failureMessage(error, fallback: "Couldn't add people to this group.")
             return false
         }
     }

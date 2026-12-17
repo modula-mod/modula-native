@@ -837,6 +837,304 @@ final class NamedLooksTests: XCTestCase {
     }
 }
 
+// MARK: - Every modula link stays in the app (2026-12-16)
+
+@MainActor
+private final class LinkFetchCounter {
+    var count = 0
+}
+
+@MainActor
+final class ModulaInAppLinkTests: XCTestCase {
+    private func classify(_ value: String) -> ModulaIncomingLink {
+        ModulaIncomingLink.classify(URL(string: value)!)
+    }
+
+    func testTheDMPostLinkAndEveryNativeShapeRouteNatively() {
+        // The exact shape from Andrei's video.
+        XCTAssertEqual(classify("https://modula.digital/post/d42b743e-a22e-469a-b314-0ec1ff81e37f"),
+                       .route(.post("d42b743e-a22e-469a-b314-0ec1ff81e37f", .root)))
+        let cases: [(String, AppRoute)] = [
+            ("https://modula.digital/post/p1/comments", .post("p1", .comments)),
+            ("https://app.modula.digital/post/p1", .post("p1", .root)),
+            ("https://modula.digital/profile/andrei.modula", .profile("andrei.modula", .overview)),
+            ("https://modula.digital/@andrei.modula", .profile("andrei.modula", .overview)),
+            ("https://modula.digital/messages/c1", .messages(.conversation("c1"))),
+            ("https://modula.digital/messages/in-mail/t1", .messages(.inMail(.thread("t1")))),
+            ("https://modula.digital/stories/s1", .stories(.story("s1"))),
+            ("https://modula.digital/reels/r1", .reels(.reel("r1"))),
+            ("https://modula.digital/feeds/f1", .feeds(.feed("f1"))),
+            ("https://modula.digital/starter-packs/sp1", .starterPack(.detail("sp1"))),
+            ("https://api.modula.digital/v1/starter-packs/sp1", .starterPack(.detail("sp1"))),
+            ("https://modula.digital/product-hub/module/digital.modula.vault-notes", .productHub(.module("digital.modula.vault-notes", .overview))),
+            ("https://modula.digital/module/digital.modula.crm/deals", .module("digital.modula.crm", localPath: "/deals")),
+            ("https://modula.digital/products/gubic", .productHub(.gubic)),
+            ("https://modula.digital/products/moliboo", .settings(.moliboo)),
+            ("https://modula.digital/products/vault-notes", .productHub(.module("digital.modula.vault-notes", .overview))),
+            ("https://modula.digital/builders", .community(.builders)),
+            ("https://modula.digital/channels/ch1", .channel(.channel("ch1"))),
+            ("https://modula.digital/settings", .settings(.root)),
+            ("https://modula.digital/settings/account", .settings(.account(.root))),
+            ("https://modula.digital/settings/security", .settings(.privacy(.security))),
+            ("https://modula.digital/settings/account/modula-mail", .messages(.inMail(.preferences))),
+            ("https://modula.digital/settings/verification", .settings(.verification)),
+            ("https://modula.digital/developer/studio", .developer(.studio)),
+            ("https://modula.digital/sign-in", .auth(.login)),
+            ("https://modula.digital/notifications/n1", .notification("n1")),
+            ("modula://post/p1/comments", .post("p1", .comments)),
+            ("modula://messages/c1", .messages(.conversation("c1"))),
+            ("modula://profile/alice", .profile("alice", .overview)),
+            ("modula://stories/s1", .stories(.story("s1"))),
+            ("modula://notifications/n1", .notification("n1")),
+            ("modula://activity/requests", .activity(.requests)),
+            ("modula://module/digital.modula.crm/deals", .module("digital.modula.crm", localPath: "/deals")),
+            ("modula://board", .board),
+            ("https://app.modula.digital/#post/p1", .post("p1", .root)),
+            ("https://app.modula.digital/#identity/alice", .profile("alice", .overview)),
+            ("https://app.modula.digital/#chats/c1", .messages(.conversation("c1"))),
+            ("https://app.modula.digital/#reels/r1", .reels(.reel("r1"))),
+            ("https://app.modula.digital/#stories/s1", .stories(.story("s1"))),
+            ("https://app.modula.digital/#feeds/f1", .feeds(.feed("f1"))),
+            ("https://app.modula.digital/#packs/sp1", .starterPack(.detail("sp1"))),
+            ("https://app.modula.digital/#channels/ch1", .channel(.channel("ch1"))),
+            ("https://app.modula.digital/#in-mail/t1", .messages(.inMail(.thread("t1")))),
+            ("https://app.modula.digital/#hashtag/swift", .hashtag("swift")),
+        ]
+        for (value, route) in cases {
+            XCTAssertEqual(classify(value), .route(route), value)
+        }
+    }
+
+    func testUnknownModulaShapesAreUnavailableNeverBrowser() {
+        for value in [
+            "https://modula.digital/docs",
+            "https://modula.digital/n/12345678",
+            "https://modula.digital/post/p1/extra/deep",
+            "https://modula.digital/unknown/thing",
+            "modula://live/stream-1",
+            "modula://acct1/app.modula.post/rec1",
+            "https://app.modula.digital/#communities/c1",
+        ] {
+            XCTAssertEqual(classify(value), .unavailable, value)
+            XCTAssertFalse(ModulaIncomingLink.isExternalWeb(URL(string: value)!), value)
+        }
+    }
+
+    func testForeignLookalikeAndReservedStayOutOfTheRouter() {
+        for value in [
+            "https://evil.example/post/p1",
+            "https://modula.digital.evil.example/post/p1",
+            "https://modula.digital@evil.example/post/p1",
+            "https://user@modula.digital/post/p1",
+            "https://modula.digital:8443/post/p1",
+            "https://api.modula.digital/v1/posts/p1",
+            "tel:+441234567890",
+            "mailto:someone@example.com",
+        ] {
+            XCTAssertEqual(classify(value), .external, value)
+        }
+        // Existing flows keep their own handling; the router never
+        // reinterprets, stores or speculatively fetches them.
+        XCTAssertEqual(classify("https://modula.digital/reset-password"), .reserved)
+        XCTAssertEqual(classify("https://modula.digital/verify-email"), .reserved)
+        XCTAssertEqual(classify("modula://oauth/atproto"), .reserved)
+        XCTAssertEqual(classify("modula://stripe-redirect"), .reserved)
+        XCTAssertEqual(classify("modula://miniapp/app1"), .reserved)
+        XCTAssertFalse(ModulaIncomingLink.isExternalWeb(URL(string: "https://modula.digital/reset-password")!))
+        XCTAssertTrue(ModulaIncomingLink.isExternalWeb(URL(string: "https://example.com/page")!))
+    }
+
+    func testCanonicalBuilderRoundTrips() {
+        XCTAssertEqual(ModulaIncomingLink.classify(ModulaShareLink.post("p1")), .route(.post("p1", .root)))
+        XCTAssertEqual(ModulaIncomingLink.classify(ModulaShareLink.profile("alice")), .route(.profile("alice", .overview)))
+        XCTAssertEqual(ModulaIncomingLink.classify(ModulaShareLink.story("s1")), .route(.stories(.story("s1"))))
+        XCTAssertEqual(ModulaIncomingLink.classify(ModulaShareLink.reel("r1")), .route(.reels(.reel("r1"))))
+        XCTAssertEqual(ModulaIncomingLink.classify(ModulaShareLink.feed("f1")), .route(.feeds(.feed("f1"))))
+        XCTAssertEqual(ModulaIncomingLink.classify(ModulaShareLink.starterPack("sp1")), .route(.starterPack(.detail("sp1"))))
+        XCTAssertEqual(ModulaIncomingLink.classify(ModulaShareLink.module("digital.modula.crm")),
+                       .route(.productHub(.module("digital.modula.crm", .overview))))
+        XCTAssertEqual(ModulaIncomingLink.classify(ModulaShareLink.route(.settings(.verification))),
+                       .route(.settings(.verification)))
+    }
+
+    func testSignedOutDestinationSurvivesButAccountExitClearsIt() {
+        let gate = AppGate()
+        gate.clearPendingDestination()
+        gate.enqueue(.messages(.conversation("c1")))
+        gate.apply(signedIn: false, accountID: nil, appLockEnabled: false, appLockRequiresUnlock: false)
+        XCTAssertEqual(gate.pendingDestination?.route, .messages(.conversation("c1")))
+        XCTAssertNil(gate.takePendingDestination())
+        // The exit path calls this, so the next account never inherits it.
+        gate.clearPendingDestination()
+        XCTAssertNil(gate.pendingDestination)
+        gate.completeFirstRun(accountID: "links-next-account")
+        gate.apply(signedIn: true, accountID: "links-next-account", appLockEnabled: false, appLockRequiresUnlock: false)
+        XCTAssertNil(gate.takePendingDestination())
+    }
+
+    func testNonExternalLinksNeverReachTheLinkPreviewFetcher() async {
+        // B1: the rich card in posts, comments and profiles goes
+        // through this store, so a route, an unavailable address or a
+        // token-carrying reserved link appearing on screen must not be
+        // sent to the unfurl endpoint at all.
+        let store = ModulaLinkPreviewStore()
+        let fetches = LinkFetchCounter()
+        for value in ["https://modula.digital/post/p1",
+                      "https://app.modula.digital/#post/p1",
+                      "https://api.modula.digital/v1/starter-packs/sp1",
+                      "https://modula.digital/docs",
+                      "https://modula.digital/n/12345678",
+                      "https://modula.digital/reset-password?token=test",
+                      "https://modula.digital/verify-email?token=test",
+                      "modula://post/p1",
+                      "modula://oauth/atproto",
+                      "tel:+441234567890"] {
+            let url = URL(string: value)!
+            let result = await store.preview(for: url) {
+                fetches.count += 1
+                return ModulaLinkPreviewData(url: url, canonicalURL: url, domain: "example.com",
+                                             title: "Fetched", description: nil, imageURL: nil, siteName: nil)
+            }
+            XCTAssertNil(result, value)
+        }
+        XCTAssertEqual(fetches.count, 0, "non-external links must never reach the fetcher")
+        let external = URL(string: "https://example.com/page")!
+        let preview = await store.preview(for: external) {
+            fetches.count += 1
+            return ModulaLinkPreviewData(url: external, canonicalURL: external, domain: "example.com",
+                                         title: "Fetched", description: nil, imageURL: nil, siteName: nil)
+        }
+        XCTAssertEqual(preview?.title, "Fetched")
+        XCTAssertEqual(fetches.count, 1)
+    }
+
+    func testNonExternalLinksAreNeverRecordedInBrowserHistory() {
+        // B2: a tapped reserved link loads in the browser, but its
+        // full address (token query included) is not persisted.
+        ModulaBrowserHistory.clear()
+        UserDefaults.standard.set(true, forKey: ModulaBrowserRetention.defaultsKey)
+        defer {
+            ModulaBrowserHistory.clear()
+            UserDefaults.standard.removeObject(forKey: ModulaBrowserRetention.defaultsKey)
+        }
+        for value in ["https://modula.digital/reset-password?token=test",
+                      "https://modula.digital/verify-email?token=test",
+                      "https://modula.digital/post/p1",
+                      "https://modula.digital/docs",
+                      "modula://post/p1"] {
+            ModulaBrowserHistory.record(URL(string: value)!, title: "modula")
+        }
+        XCTAssertTrue(ModulaBrowserHistory.load().isEmpty)
+        XCTAssertNil(UserDefaults.standard.object(forKey: "browser.history.v1"),
+                     "nothing non-external may be written to defaults")
+        let external = URL(string: "https://example.com/page")!
+        ModulaBrowserHistory.record(external, title: "Example")
+        XCTAssertEqual(ModulaBrowserHistory.load().map(\.url), [external])
+    }
+
+    func testNonExternalLinksNeverPersistAReadingPositionAndOldOnesArePurged() throws {
+        // B2a: close() saves the reading position, and the page key
+        // includes the query, so a reserved page scrolled past the
+        // minimum must write nothing -- and a position an older
+        // build stored for one must be rewritten away on load.
+        let defaults = UserDefaults(suiteName: "links.reading.\(UUID().uuidString)")!
+        defaults.set(true, forKey: ModulaBrowserRetention.defaultsKey)
+        let reserved = ["https://modula.digital/reset-password?token=dummy-token-123",
+                        "https://modula.digital/verify-email?token=dummy-token-123",
+                        "https://modula.digital/oauth/callback?code=dummy-code&state=dummy-state",
+                        "https://app.modula.digital/reset-password?token=dummy-token-123",
+                        "https://modula.digital/post/p1",
+                        "https://modula.digital/docs",
+                        "https://api.modula.digital/v1/starter-packs/sp1"]
+        for value in reserved {
+            let url = URL(string: value)!
+            ModulaBrowserReadingPosition.save(url, offset: 2_400, contentHeight: 8_000, defaults)
+            XCTAssertNil(ModulaBrowserReadingPosition.entry(for: url, defaults), value)
+        }
+        XCTAssertNil(defaults.object(forKey: ModulaBrowserReadingPosition.key),
+                     "nothing non-external may be written to defaults")
+        // Stored keys are host plus path plus query, no scheme.
+        let external = ModulaBrowserReadingPosition.Entry(page: "example.com/long-read?page=2", offset: 2_400, fraction: 0.3)
+        defaults.set(try JSONEncoder().encode([
+            ModulaBrowserReadingPosition.Entry(page: "modula.digital/reset-password?token=dummy-token-123", offset: 2_400, fraction: 0.3),
+            external,
+            ModulaBrowserReadingPosition.Entry(page: "app.modula.digital/verify-email?token=dummy-token-123", offset: 900, fraction: 0.2),
+            ModulaBrowserReadingPosition.Entry(page: "api.modula.digital/v1/starter-packs/sp1", offset: 900, fraction: 0.2),
+            ModulaBrowserReadingPosition.Entry(page: "modula.digital/docs", offset: 900, fraction: 0.2),
+        ]), forKey: ModulaBrowserReadingPosition.key)
+        XCTAssertEqual(ModulaBrowserReadingPosition.load(defaults), [external])
+        let rewritten = try XCTUnwrap(defaults.data(forKey: ModulaBrowserReadingPosition.key))
+        XCTAssertFalse(String(decoding: rewritten, as: UTF8.self).contains("dummy-token-123"),
+                       "the purge rewrites defaults, it does not just filter in memory")
+        // An external page still resumes.
+        let page = URL(string: "https://example.com/other")!
+        ModulaBrowserReadingPosition.save(page, offset: 1_200, contentHeight: 4_000, defaults)
+        XCTAssertEqual(ModulaBrowserReadingPosition.entry(for: page, defaults)?.offset, 1_200)
+        // The hashed Reader position is external-only too.
+        ModulaReaderExactPosition.clearAll(defaults)
+        let reset = URL(string: "https://modula.digital/reset-password?token=dummy-token-123")!
+        ModulaReaderExactPosition.save(1_234, for: reset, defaults)
+        XCTAssertNil(ModulaReaderExactPosition.offset(for: reset, defaults))
+        XCTAssertNil(defaults.object(forKey: ModulaReaderExactPosition.key))
+        ModulaReaderExactPosition.save(1_234, for: page, defaults)
+        XCTAssertEqual(ModulaReaderExactPosition.offset(for: page, defaults), 1_234)
+        ModulaReaderExactPosition.clearAll(defaults)
+    }
+
+    func testNonExternalLinksNeverReachTheLinkSafetyFetcher() async {
+        // B2b: the browser checks safety on open and the preload
+        // checks it before loading, both through this seam, so a
+        // tapped reserved link is never duplicated into a
+        // link-safety request URL.
+        let fetches = LinkFetchCounter()
+        for value in ["https://modula.digital/reset-password?token=dummy-token-123",
+                      "https://modula.digital/verify-email?token=dummy-token-123",
+                      "https://modula.digital/oauth/callback?code=dummy-code&state=dummy-state",
+                      "https://modula.digital/post/p1",
+                      "https://modula.digital/docs",
+                      "https://api.modula.digital/v1/starter-packs/sp1",
+                      "modula://post/p1",
+                      "tel:+441234567890"] {
+            let verdict = await ModulaLinkSafety.verdict(for: URL(string: value)!, fallbackDomain: "modula.digital") { _ in
+                fetches.count += 1
+                return .object(["level": .string("ok")])
+            }
+            XCTAssertNil(verdict, value)
+        }
+        XCTAssertEqual(fetches.count, 0, "non-external links must never reach the fetcher")
+        var requestedPath = ""
+        let verdict = await ModulaLinkSafety.verdict(for: URL(string: "https://example.com/page")!, fallbackDomain: "example.com") { path in
+            fetches.count += 1
+            requestedPath = path
+            return .object(["level": .string("warning"), "domain": .string("example.com")])
+        }
+        XCTAssertEqual(verdict?.level, .warning)
+        XCTAssertEqual(fetches.count, 1)
+        XCTAssertTrue(requestedPath.hasPrefix("/v1/link-safety?url="), requestedPath)
+        // No verdict on a failed check, so the preload stays off.
+        let failed = await ModulaLinkSafety.verdict(for: URL(string: "https://example.com/page")!, fallbackDomain: "example.com") { _ in nil }
+        XCTAssertNil(failed)
+    }
+
+    func testStalePendingDestinationExpiresInMemoryToo() {
+        let gate = AppGate()
+        gate.clearPendingDestination()
+        gate.completeFirstRun(accountID: "links-expiry-account")
+        gate.apply(signedIn: true, accountID: "links-expiry-account", appLockEnabled: false, appLockRequiresUnlock: false)
+        gate.enqueue(.post("p1", .root))
+        XCTAssertNil(gate.takePendingDestination(now: Date().addingTimeInterval(AppGate.pendingLifetime + 1)))
+        XCTAssertNil(gate.pendingDestination)
+        gate.enqueue(.post("p1", .root))
+        XCTAssertEqual(gate.takePendingDestination(), .post("p1", .root))
+    }
+
+    func testScannedModulaCodesStayInApp() {
+        XCTAssertEqual(ModulaScannedCode.classify("https://modula.digital/post/p1"),
+                       .modula(URL(string: "https://modula.digital/post/p1")!))
+        XCTAssertEqual(ModulaScannedCode.classify("https://modula.digital/docs"),
+                       .modula(URL(string: "https://modula.digital/docs")!))
+    }
+}
 
 /// Dynamic Island notifications (2026-12-16): lanes, sessions, held
 /// errors, bursts, resets -- the decisions under the presenters.

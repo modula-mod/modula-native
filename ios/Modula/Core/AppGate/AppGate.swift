@@ -74,12 +74,24 @@ final class AppGate {
         Self.persist(pending)
     }
 
-    func takePendingDestination() -> AppRoute? {
-        guard state == .ready else { return nil }
-        let route = pendingDestination?.route
+    /// Account exit: a destination remembered for one account (a chat, a
+    /// private post) must never open under the next. A link followed
+    /// while signed out is untouched -- no account has exited.
+    func clearPendingDestination() {
         pendingDestination = nil
         Self.persist(nil)
-        return route
+    }
+
+    func takePendingDestination(now: Date = Date()) -> AppRoute? {
+        guard state == .ready else { return nil }
+        let pending = pendingDestination
+        pendingDestination = nil
+        Self.persist(nil)
+        // Expiry here as well as on restore: a long-lived process must
+        // not open a destination that went stale in memory.
+        guard let pending, pending.capturedAt <= now,
+              now.timeIntervalSince(pending.capturedAt) < Self.pendingLifetime else { return nil }
+        return pending.route
     }
 
     // MARK: Pending link survives sign-in (and an app relaunch during sign-in)

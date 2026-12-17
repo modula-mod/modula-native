@@ -576,6 +576,20 @@ enum RouteParser {
             if p[1] == "create" { return .channel(.create) }
             guard validID(p[1]) else { return nil }
             return .channel(.channel(p[1]))
+        case "sign-in":
+            return p.count == 1 ? .auth(.login) : nil
+        case "builders":
+            // Server seed / web shape; the real native screen is the
+            // builders community, never a marketing page in a browser.
+            return p.count == 1 ? .community(.builders) : nil
+        case "products":
+            guard p.count == 2 else { return nil }
+            switch p[1] {
+            case "gubic": return .productHub(.gubic)
+            case "moliboo": return .settings(.moliboo)
+            case "vault-notes": return .productHub(.module("digital.modula.vault-notes", .overview))
+            default: return nil
+            }
         default: return nil
         }
     }
@@ -633,6 +647,9 @@ enum RouteParser {
 
     private static func parseSettings(_ p: [String]) -> AppRoute? {
         if p.count == 1 { return .settings(.root) }
+        // Mail templates emit these two shapes; both have real screens.
+        if p == ["settings", "security"] { return .settings(.privacy(.security)) }
+        if p == ["settings", "account", "modula-mail"] { return .messages(.inMail(.preferences)) }
         let tail = p.count > 2 ? p[2] : "root"
         switch p[1] {
         case "account": return AccountSettingsRoute(rawValue: tail).map { .settings(.account($0)) }
@@ -711,10 +728,16 @@ enum RouteParser {
         let components: URLComponents?
         if value.contains("://") {
             guard let url = URLComponents(string: value), let scheme = url.scheme?.lowercased() else { return nil }
-            if scheme == "https" {
-                guard url.host?.lowercased() == "modula.digital" else { return nil }
+            if scheme == "https" || scheme == "http" {
+                // Exact app hosts only, and no userinfo or port tricks:
+                // a lookalike, an API host, or modula.digital@evil.example
+                // is never a native route. http routes natively without
+                // any network load, so it is never downgraded to a page.
+                guard let host = url.host?.lowercased(), ModulaIncomingLink.hosts.contains(host),
+                      url.user == nil, url.password == nil, url.port == nil else { return nil }
                 components = url
             } else if scheme == "modula" {
+                guard url.user == nil, url.password == nil, url.port == nil else { return nil }
                 var rebuilt = URLComponents()
                 rebuilt.path = (url.host.map { "/" + $0 } ?? "") + url.path
                 rebuilt.queryItems = url.queryItems
@@ -723,9 +746,33 @@ enum RouteParser {
         } else { components = URLComponents(string: value.hasPrefix("/") ? value : "/" + value) }
         guard let components else { return nil }
         guard !components.percentEncodedPath.contains("//") else { return nil }
-        let parts = components.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
-        guard parts.allSatisfy(validSegment) else { return nil }
+        var parts = components.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        // The server and older native builds emit /@handle; the canonical
+        // builder emits /profile/<handle>. Both land on the same identity.
+        if let first = parts.first, first.hasPrefix("@"), first.count > 1 {
+            parts = ["profile", String(first.dropFirst())] + Array(parts.dropFirst())
+        }
         var query: [String: String] = [:]
+        // Web app hash routes (app.modula.digital/#post/<id> and friends):
+        // translated to the canonical parts, then validated by the same
+        // parser. Shapes with no native screen (a community by id) stay
+        // unparsed and become the honest unavailable state.
+        if parts.isEmpty, let fragment = components.fragment, !fragment.isEmpty {
+            let f = fragment.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+            switch f.first {
+            case "post", "reels", "stories", "feeds", "channels", "profile", "settings", "messages", "search", "discover", "home", "notifications", "activity":
+                parts = f
+            case "identity" where f.count >= 2: parts = ["profile"] + Array(f.dropFirst())
+            case "chats": parts = f.count >= 2 ? ["messages", f[1]] : ["messages", "inbox"]
+            case "packs": parts = ["starter-packs"] + Array(f.dropFirst())
+            case "in-mail": parts = ["messages", "in-mail"] + Array(f.dropFirst())
+            case "hashtag" where f.count == 2:
+                parts = ["hashtag"]; query["q"] = f[1]
+            case "communities" where f.count == 1: parts = ["community"]
+            default: return nil
+            }
+        }
+        guard parts.allSatisfy(validSegment) else { return nil }
         for item in components.queryItems ?? [] where item.name == "q" {
             if let value = item.value, value.count <= 256 { query[item.name] = value }
         }
@@ -739,6 +786,67 @@ enum RouteParser {
     private static func validSegment(_ value: String) -> Bool {
         !value.isEmpty && value.count <= 160 && value != "." && value != ".." &&
         value.range(of: "^[A-Za-z0-9._~:-]+$", options: .regularExpression) != nil
+    }
+}
+
+// MARK: - One classification for every link that reaches the app
+
+/// What a tapped or incoming URL is. This is the single decision behind
+/// DMs, posts, comments, bios, notifications, search, QR, the in-app
+/// browser, custom-scheme opens and Universal Links, so no surface can
+/// quietly send a modula address to Safari or a web view.
+///
+/// - `route`: a real native screen (the API still gates private, deleted
+///   or missing content on that screen; a link never grants access).
+/// - `unavailable`: a modula address with no native screen (marketing
+///   pages, /n/<number> with no resolver, live streams with no route,
+///   unknown shapes). Shown as an honest in-app state, never a browser.
+/// - `reserved`: flows that already own their handling and must not be
+///   reinterpreted here -- password reset and email verification (their
+///   existing flow, never logged or stored by the router), OAuth, the
+///   Stripe return, mini-app cards and internal placeholders.
+/// - `external`: everything else, including the API host and lookalikes.
+enum ModulaIncomingLink: Equatable {
+    case route(AppRoute)
+    case unavailable
+    case reserved
+    case external
+
+    static let hosts: Set<String> = ["modula.digital", "app.modula.digital"]
+    private static let reservedWebPaths: Set<String> = ["reset-password", "verify-email", "oauth"]
+    private static let reservedSchemeHosts: Set<String> = [
+        "stripe-redirect", "oauth", "miniapp", "comment-media", "avatar", "local-export",
+    ]
+
+    static func classify(_ url: URL) -> ModulaIncomingLink {
+        let scheme = url.scheme?.lowercased() ?? ""
+        if scheme == "modula" {
+            if let host = url.host?.lowercased(), reservedSchemeHosts.contains(host) { return .reserved }
+            return RouteParser.parse(url.absoluteString).map(ModulaIncomingLink.route) ?? .unavailable
+        }
+        guard scheme == "https" || scheme == "http",
+              let host = url.host?.lowercased(),
+              url.user == nil, url.password == nil, url.port == nil else { return .external }
+        // The one API-host address the server hands people to share. Every
+        // other api.modula.digital URL (including tokenised reads) stays
+        // external to this router and keeps its existing flow.
+        if host == "api.modula.digital" {
+            let p = url.path.split(separator: "/").map(String.init)
+            if p.count == 3, p[0] == "v1", p[1] == "starter-packs", RouteParser.validID(p[2]) {
+                return .route(.starterPack(.detail(p[2])))
+            }
+            return .external
+        }
+        guard hosts.contains(host) else { return .external }
+        if let first = url.path.split(separator: "/").first, reservedWebPaths.contains(String(first).lowercased()) {
+            return .reserved
+        }
+        return RouteParser.parse(url.absoluteString).map(ModulaIncomingLink.route) ?? .unavailable
+    }
+
+    /// True only for a link a browser may load or speculatively fetch.
+    static func isExternalWeb(_ url: URL) -> Bool {
+        classify(url) == .external && ["http", "https"].contains(url.scheme?.lowercased() ?? "")
     }
 }
 

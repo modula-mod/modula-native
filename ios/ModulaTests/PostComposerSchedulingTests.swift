@@ -1293,13 +1293,27 @@ final class ComposerLinkGateTests: XCTestCase {
 
     func testDisabledPreviewPerformsZeroFetches() async throws {
         let counter = ScheduleCallCounter()
-        let disabled = try await ComposerLinkDetector.loadPreview(enabled: false) {
+        let external = try XCTUnwrap(URL(string: "https://example.com/page"))
+        let disabled = try await ComposerLinkDetector.loadPreview(enabled: false, url: external) {
             counter.increment()
             return "fetched"
         }
         XCTAssertNil(disabled)
         XCTAssertEqual(counter.count, 0, "capability off must not call the fetcher at all")
-        let enabled = try await ComposerLinkDetector.loadPreview(enabled: true) {
+        // Enabled is not enough: a modula or reserved link typed into
+        // the composer is never fetched as web metadata.
+        for value in ["https://modula.digital/post/p1",
+                      "https://modula.digital/docs",
+                      "https://modula.digital/reset-password?token=test",
+                      "https://modula.digital/verify-email?token=test"] {
+            let skipped = try await ComposerLinkDetector.loadPreview(enabled: true, url: XCTUnwrap(URL(string: value))) {
+                counter.increment()
+                return "fetched"
+            }
+            XCTAssertNil(skipped, value)
+        }
+        XCTAssertEqual(counter.count, 0, "non-external links must not call the fetcher at all")
+        let enabled = try await ComposerLinkDetector.loadPreview(enabled: true, url: external) {
             counter.increment()
             return "fetched"
         }
