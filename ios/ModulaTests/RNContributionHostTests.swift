@@ -526,6 +526,167 @@ final class RNContributionHostTests: XCTestCase {
         XCTAssertTrue(ModulePolicy.registryAllows("function.invoke", granted: ["functions:register"]))
         XCTAssertFalse(ModulePolicy.registryAllows("function.invoke", granted: ["storage:records"]))
     }
+
+    // MARK: - records.own@1 governed expansion
+
+    func testRecordsOwnCapabilityIsSupportedButNeverAnAction() {
+        XCTAssertTrue(ModuleCapabilityBroker.supported.contains(RecordsOwn.capability))
+        XCTAssertFalse(ModuleCapabilityBroker.rnBridgeActions.contains(RecordsOwn.capability),
+                       "records.own@1 is a capability, not a bridge action JS can call")
+        XCTAssertEqual(RecordsOwn.actions, [
+            "backend.records.list", "records.query", "backend.records.get",
+            "backend.records.create", "backend.records.update", "backend.records.delete",
+        ])
+    }
+
+    func testRecordsOwnExpansionIsExactPerCollection() {
+        let product = "digital.modula.example"
+        let grants = RecordsOwn.expansion(
+            productId: product, declaredCollections: ["note", "chapter"],
+            grantedPermissions: [
+                RecordsOwn.permission(productId: product, collection: "note", access: .read),
+                RecordsOwn.permission(productId: product, collection: "chapter", access: .write),
+                RecordsOwn.permission(productId: product, collection: "chapter", access: .delete),
+                // None of these may expand: loose forms, the legacy
+                // storage grant, another product, an undeclared
+                // collection, an unreviewed access.
+                "records:note:read", "storage:records", "records:*",
+                "records:module.digital.modula.other.note:read",
+                "records:module.digital.modula.example.secret:read",
+                "records:module.digital.modula.example.note:restore",
+                "records:module.digital.modula.example.note.extra:read",
+            ])
+        XCTAssertEqual(grants["note"], ["backend.records.list", "records.query", "backend.records.get"],
+                       "read expands to list/query/get only -- no create, update or delete")
+        XCTAssertEqual(grants["chapter"], ["backend.records.create", "backend.records.update",
+                                           "backend.records.delete"],
+                       "write and delete are separate reviewed permissions, neither implies read")
+        XCTAssertNil(grants["secret"])
+        XCTAssertTrue(RecordsOwn.allows(action: "backend.records.get", collection: "note", grants: grants))
+        XCTAssertFalse(RecordsOwn.allows(action: "backend.records.delete", collection: "note", grants: grants),
+                       "a read-only collection cannot delete through the capability")
+        XCTAssertFalse(RecordsOwn.allows(action: "backend.records.list", collection: "chapter", grants: grants),
+                       "write does not imply list")
+        XCTAssertFalse(RecordsOwn.allows(action: "backend.records.list", collection: nil, grants: grants))
+    }
+
+    func testRecordsOwnPermissionParsingIsClosed() {
+        let product = "digital.modula.example"
+        XCTAssertEqual(
+            RecordsOwn.parsePermission("records:module.digital.modula.example.note:read",
+                                       productId: product)?.collection, "note")
+        for hostile in [
+            "records:module.digital.modula.example.note:read:extra",
+            "records:module.digital.modula.example.NOTE:read",
+            "records:module.digital.modula.example.note_book:read",
+            "records:module.digital.modula.example.:read",
+            "records:module.digital.modula.example.note:READ",
+            "records:module.digital.modula.example.note:*",
+            "records:module.digital.modula.example.note:purge",
+            "records:digital.modula.example.note:read",
+        ] {
+            XCTAssertNil(RecordsOwn.parsePermission(hostile, productId: product), hostile)
+        }
+        XCTAssertEqual(RecordsOwn.permission(productId: product, collection: "note", access: .delete),
+                       "records:module.digital.modula.example.note:delete")
+    }
+
+    func testRecordsOwnQueryRefusesMediaRolesAndContinueWatching() {
+        let grants = RecordsOwn.expansion(
+            productId: "digital.modula.example", declaredCollections: ["note", "chapter"],
+            grantedPermissions: ["records:module.digital.modula.example.note:read"])
+        let plain = RecordsOwn.queryRequest(
+            params: ["collection": "note", "limit": 10], manifest: manifest(), grants: grants)
+        XCTAssertEqual(plain?.method, "GET")
+        for refused: [String: Any] in [
+            ["collection": "note", "mediaRoles": ["poster"]],
+            ["collection": "note", "continueWatching": true],
+            ["collection": "chapter"],
+            ["collection": "note", "recordState": "deleted"],
+        ] {
+            XCTAssertNil(RecordsOwn.queryRequest(params: refused, manifest: manifest(), grants: grants),
+                         "\(refused)")
+        }
+    }
+
+    func testRecordsOwnCanonicalNormalisation() {
+        let row = JSONValue.object([
+            "record_id": .string("rec-1"), "collection": .string("note"),
+            "schema_ref": .string("digital.modula.example/note@1.0.0"),
+            "revision": .number(3), "data": .object(["title": .string("Hi")]),
+            "created_at": .string("2026-12-17T10:00:00Z"),
+            "updated_at": .string("2026-12-17T11:00:00Z"), "deleted_at": .null,
+            "account_id": .string("never-forwarded"), "search_text": .string("hi"),
+        ])
+        let record = RecordsOwn.normalizedRecord(row, collection: "note")
+        XCTAssertEqual(record?["id"]?.string, "rec-1")
+        XCTAssertEqual(record?["collection"]?.string, "note")
+        XCTAssertEqual(record?["schemaVersion"]?.string, "1.0.0")
+        XCTAssertEqual(record?["revision"]?.number, 3)
+        XCTAssertEqual(record?["data"]?["title"]?.string, "Hi")
+        XCTAssertEqual(record?["createdAt"]?.string, "2026-12-17T10:00:00Z")
+        XCTAssertEqual(record?["updatedAt"]?.string, "2026-12-17T11:00:00Z")
+        XCTAssertEqual(record?["deletedAt"], .null)
+        XCTAssertNil(record?["account_id"], "server-internal row fields never reach JavaScript")
+        XCTAssertNil(record?["search_text"])
+        // A row for another collection, or one missing an essential
+        // field, fails closed instead of being partially rewritten.
+        XCTAssertNil(RecordsOwn.normalizedRecord(row, collection: "chapter"))
+        var broken = row
+        if case .object(var fields) = broken { fields.removeValue(forKey: "revision"); broken = .object(fields) }
+        XCTAssertNil(RecordsOwn.normalizedRecord(broken, collection: "note"))
+
+        let page = RecordsOwn.normalizedReply(action: RecordsOwn.list, collection: "note",
+            value: .object(["items": .array([row]), "nextCursor": .string("50"), "limit": .number(50)]))
+        XCTAssertEqual(page?["items"]?.array?.count, 1)
+        XCTAssertEqual(page?["items"]?.array?.first?["id"]?.string, "rec-1")
+        XCTAssertEqual(page?["nextCursor"]?.string, "50")
+        XCTAssertEqual(page?["limit"]?.number, 50)
+
+        let ack = RecordsOwn.normalizedReply(action: RecordsOwn.delete, collection: "note",
+            value: .object(["deleted": .bool(true), "recordId": .string("rec-1"), "revision": .number(4)]))
+        XCTAssertEqual(ack?["id"]?.string, "rec-1")
+        XCTAssertEqual(ack?["deleted"]?.bool, true)
+        XCTAssertNil(ack?["deletedAt"], "the delete ack never fabricates a deletion timestamp")
+    }
+
+    func testRecordsOwnAbsentCapabilityGrantsNothing() {
+        // No records.own@1 declaration: the session carries no
+        // expansion at all, an expansion from no reviewed permissions
+        // is empty, and no records action is allowed through it.
+        let plain = manifest(permissions: ["diagnostics.ready"])
+        let session = ModuleSession(manifest: plain, environment: environment,
+                                    granted: ["diagnostics.ready"])
+        XCTAssertFalse(session.declaresRecordsOwn)
+        XCTAssertTrue(session.recordsOwnGrants.isEmpty)
+        XCTAssertTrue(RecordsOwn.expansion(
+            productId: plain.id, declaredCollections: plain.collections ?? [],
+            grantedPermissions: []).isEmpty)
+        XCTAssertFalse(RecordsOwn.allows(action: "backend.records.list", collection: "note",
+                                         grants: session.recordsOwnGrants))
+    }
+
+    func testRecordsOwnGrantKeepsCapabilityAndExpandsActions() {
+        let ownManifest = ModuleManifest(
+            id: "digital.modula.example", name: "Example", version: "1.0.0",
+            runtime: "react-native", entry: "index",
+            permissions: [RecordsOwn.capability,
+                          "records:module.digital.modula.example.note:read"],
+            minHostVersion: "0.1.0", minBridgeVersion: "0.1.0", collections: ["note", "chapter"])
+        let grant = ModulePolicy.grant(manifest: ownManifest, descriptor: nil,
+                                       supported: ModuleCapabilityBroker.supported)
+        XCTAssertTrue(grant.granted.contains(RecordsOwn.capability),
+                      "the capability itself is host-supported; the expansion is the grant")
+        let session = ModuleSession(manifest: ownManifest, environment: environment, granted: grant.granted)
+        XCTAssertTrue(session.declaresRecordsOwn)
+        session.recordsOwnGrants = RecordsOwn.expansion(
+            productId: ownManifest.id, declaredCollections: ownManifest.collections ?? [],
+            grantedPermissions: ownManifest.permissions)
+        XCTAssertTrue(RecordsOwn.allows(action: "records.query", collection: "note",
+                                        grants: session.recordsOwnGrants))
+        XCTAssertFalse(RecordsOwn.allows(action: "records.query", collection: "chapter",
+                                         grants: session.recordsOwnGrants))
+    }
 }
 
 #if DEBUG

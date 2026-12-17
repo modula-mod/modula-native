@@ -67,11 +67,33 @@ import UIKit
                 runtime.reject("INVALID_BACKEND_REQUEST")
                 completion(Self.reply(error: .invalidBackendRequest)); return
             }
+            // records.own@1 sessions: the action-level grant is not
+            // enough -- the exact per-collection expansion decides,
+            // and the reply is normalised to the canonical contract.
+            if session.declaresRecordsOwn {
+                guard let collection = params["collection"] as? String,
+                      RecordsOwn.allows(action: action, collection: collection,
+                                        grants: session.recordsOwnGrants) else {
+                    runtime.reject("PERMISSION_DENIED")
+                    if !session.deniedCapabilities.contains(action) { session.deniedCapabilities.append(action) }
+                    completion(Self.reply(error: .permissionDenied)); return
+                }
+            }
             Task {
                 do {
                     let value = try await client.moduleRequest(method: operation.method, path: operation.path, body: operation.body, expectedAccountID: accountID)
                     guard runtime.authorize(session, renew: false) else { completion(Self.reply(error: .sessionRevoked)); return }
-                    completion(Self.reply(data: value.foundation))
+                    if session.declaresRecordsOwn {
+                        guard let collection = params["collection"] as? String,
+                              let normalized = RecordsOwn.normalizedReply(
+                                action: action, collection: collection,
+                                value: RNBridgeV1.sanitizedForJavaScript(value)) else {
+                            completion(Self.reply(error: .backendRequestFailed)); return
+                        }
+                        completion(Self.reply(data: normalized.foundation))
+                    } else {
+                        completion(Self.reply(data: value.foundation))
+                    }
                 } catch {
                     let code = HostErrorCode(error)
                     if code == .backendUnauthenticated { await self.shellAuthenticationCheck(client) }
@@ -121,8 +143,14 @@ import UIKit
         }
         switch action {
         case RNBridgeV1.recordsQuery, RNBridgeV1.functionInvoke:
+            // records.own@1 sessions take the governed expansion for
+            // the query too: mediaRoles/continueWatching refuse in v1
+            // and the collection must carry the exact read grant.
             let operation = action == RNBridgeV1.recordsQuery
-                ? RNBridgeV1.recordsQueryRequest(params: params, manifest: session.manifest)
+                ? (session.declaresRecordsOwn
+                    ? RecordsOwn.queryRequest(params: params, manifest: session.manifest,
+                                              grants: session.recordsOwnGrants)
+                    : RNBridgeV1.recordsQueryRequest(params: params, manifest: session.manifest))
                 : RNBridgeV1.functionInvokeRequest(params: params, manifest: session.manifest)
             guard let operation, let accountID = session.accountID, let client else {
                 runtime.reject("INVALID_BACKEND_REQUEST")
@@ -138,6 +166,14 @@ import UIKit
                         guard case .completed(let output) = ProductUIFunctionInvokeContract.outcome(of: value)
                         else { completion(Self.reply(error: .backendRequestFailed)); return }
                         completion(Self.reply(data: output.foundation))
+                    } else if session.declaresRecordsOwn {
+                        guard let collection = params["collection"] as? String,
+                              let normalized = RecordsOwn.normalizedReply(
+                                action: action, collection: collection,
+                                value: RNBridgeV1.sanitizedForJavaScript(value)) else {
+                            completion(Self.reply(error: .backendRequestFailed)); return
+                        }
+                        completion(Self.reply(data: normalized.foundation))
                     } else {
                         completion(Self.reply(data: RNBridgeV1.sanitizedForJavaScript(value).foundation))
                     }

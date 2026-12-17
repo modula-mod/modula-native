@@ -172,10 +172,32 @@ final class ModuleRuntimeController {
         // happens to contain it.
         let granted = cached?.frontendMediaType == RNContributionPackage.mediaType
             ? policy.granted.intersection(
-                ModuleCapabilityBroker.rnBridgeActions.union([ModulePolicy.identityUserID]))
+                ModuleCapabilityBroker.rnBridgeActions.union(
+                    [ModulePolicy.identityUserID, RecordsOwn.capability]))
             : policy.granted
         let session = ModuleSession(manifest: manifest, environment: environment, accountID: accountID,
                                     initialLocalPath: initialLocalPath, granted: granted, now: now())
+        // records.own@1: declaring the capability grants nothing. The
+        // session's per-collection expansion comes only from the exact
+        // reviewed permissions -- the install descriptor's granted
+        // permissions for an installed release, or, for a
+        // descriptor-less bundled / Debug local session, the host
+        // manifest's own declared permissions -- and only for
+        // collections the manifest declares. The bridge enforces this
+        // map per action and per collection on every records call.
+        if session.declaresRecordsOwn {
+            session.recordsOwnGrants = RecordsOwn.expansion(
+                productId: manifest.id,
+                declaredCollections: manifest.collections ?? [],
+                grantedPermissions: descriptor?.grantedPermissions ?? manifest.permissions)
+            // The expanded actions join the session grant so the
+            // bridge's action check can pass; the per-collection map
+            // above stays the deciding gate for every records call.
+            if manifest.runtime == "react-native" {
+                session.grantedCapabilities.formUnion(
+                    session.recordsOwnGrants.values.reduce(into: Set<String>()) { $0.formUnion($1) })
+            }
+        }
         session.deniedCapabilities = Set(manifest.permissions).subtracting(granted).sorted()
         session.cachedRelease = cached
         session.placement = placement
