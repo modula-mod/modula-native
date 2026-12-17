@@ -472,6 +472,60 @@ final class ModulaPullOverlayCenter {
     }
 }
 
+/// The pull's island seed, as pure measures.
+///
+/// One black capsule whose top edge and centre never leave the
+/// hardware cutout: it starts at the cutout's exact size and the
+/// finger grows it downwards and outwards, so there is no frame
+/// in which a separate pill exists below the island. The visual
+/// stretch saturates well before the arm distance -- the arm is
+/// deliberately long so a sideways slide can choose Command,
+/// Search or AI, and a seed that only finished growing at the
+/// arm looked like nothing happening for most of a real pull
+/// (Andrei, 2026-12-17). Thresholds, destinations and commit
+/// are untouched; only what the finger sees arrives sooner.
+///
+/// No Live Activity and no claim of one: Apple gives an app no
+/// drawing inside the hardware island, so this is the app's own
+/// black seed aligned on the cutout (see IslandToastGeometry).
+enum ModulaPullIslandGeometry {
+    /// Pull progress at which the seed is visually whole. The
+    /// finger may travel on to the arm; the island has already
+    /// answered.
+    static let visualSaturation: CGFloat = 0.62
+    static let grownExtraWidth: CGFloat = 78
+    static let grownExtraHeight: CGFloat = 54
+
+    struct Layout: Equatable {
+        var frame: CGRect
+        var stretch: CGFloat
+        /// Centre of the destination mark: inside the grown part
+        /// below the cutout, never under the hardware itself.
+        var markCenter: CGPoint
+        var markOpacity: CGFloat
+    }
+
+    static func resolve(metrics: IslandBannerMetrics, containerWidth: CGFloat,
+                        progress: CGFloat) -> Layout {
+        let raw = min(max(progress, 0), 1)
+        let t = min(raw / visualSaturation, 1)
+        let stretch = t * t * (3 - 2 * t)
+        let width = metrics.seedWidth + grownExtraWidth * stretch
+        let height = metrics.seedHeight + grownExtraHeight * stretch
+        let frame = CGRect(x: (containerWidth - width) / 2, y: metrics.topPadding,
+                           width: width, height: height)
+        // The mark lives in the part the finger grew, centred
+        // between the cutout's foot and the seed's foot.
+        let cutoutBottom = metrics.topPadding + metrics.seedHeight
+        return Layout(
+            frame: frame,
+            stretch: stretch,
+            markCenter: CGPoint(x: containerWidth / 2,
+                                y: (cutoutBottom + frame.maxY) / 2),
+            markOpacity: min(max((stretch - 0.25) / 0.45, 0), 1))
+    }
+}
+
 /// Full-screen frost + pull chooser, mounted at the app root above all chrome.
 struct ModulaPullOverlayHost: View {
     @Environment(AppEnvironment.self) private var app
@@ -508,37 +562,46 @@ struct ModulaPullOverlayHost: View {
                 .accessibilityLabel("Dismiss")
                 .accessibilityAddTraits(.isButton)
 
-                // The island itself answers the finger (2026-12-17):
-                // #901 only changed what happened after commit, so the
-                // pull Andrei actually watches was identical to before.
-                // While Refresh is the destination the Dynamic Island
-                // seed stretches down with the pull and carries the
-                // refresh mark once armed; on commit the toast session
-                // takes over in the same place. No system spinner.
-                if state.destination == .refresh, !ModulaEffectGate.reduceMotion(reduceMotion) {
-                    let metrics = IslandBannerMetrics.resolve(
-                        safeAreaTop: ModulaToastWindow.effectiveSafeAreaTop(0),
-                        containerWidth: UIScreen.main.bounds.width)
-                    if metrics.style == .island {
-                        let stretch = min(max(state.progress, 0), 1)
-                        ZStack {
-                            Capsule(style: .continuous).fill(.black)
-                            if stretch > 0.45 {
-                                Image(systemName: "arrow.clockwise")
-                                    .font(.subheadline.weight(.bold))
-                                    .foregroundStyle(.white)
-                                    .rotationEffect(.degrees(Double(stretch) * 180))
-                                    .opacity(Double(min((stretch - 0.45) / 0.3, 1)))
-                                    .offset(y: 14 * stretch)
-                            }
+                // The island itself answers the finger. One black
+                // capsule anchored on the cutout (see
+                // ModulaPullIslandGeometry): the finger grows the
+                // island, the current destination's mark sits in
+                // the grown part below the hardware, and on a
+                // refresh commit the toast session takes over the
+                // same silhouette. It shows for every destination,
+                // not only Refresh -- sliding sideways used to
+                // make the island vanish mid-pull -- and it is not
+                // gated on decorative-motion policy, because a
+                // shape under the person's own finger is direct
+                // manipulation, not decoration; Reduce Motion only
+                // stills the mark's turn. No system spinner.
+                let islandMetrics = IslandBannerMetrics.resolve(
+                    safeAreaTop: ModulaToastWindow.effectiveSafeAreaTop(0),
+                    containerWidth: UIScreen.main.bounds.width)
+                if islandMetrics.style == .island {
+                    let seed = ModulaPullIslandGeometry.resolve(
+                        metrics: islandMetrics,
+                        containerWidth: UIScreen.main.bounds.width,
+                        progress: state.progress)
+                    ZStack(alignment: .topLeading) {
+                        Capsule(style: .continuous).fill(.black)
+                            .frame(width: seed.frame.width, height: seed.frame.height)
+                            .position(x: seed.frame.midX, y: seed.frame.midY)
+                        if seed.markOpacity > 0 {
+                            Image(systemName: state.destination.symbol)
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(.white)
+                                .rotationEffect(.degrees(
+                                    state.destination == .refresh
+                                        && !ModulaEffectGate.reduceMotion(reduceMotion)
+                                        ? Double(seed.stretch) * 180 : 0))
+                                .opacity(Double(seed.markOpacity))
+                                .position(seed.markCenter)
                         }
-                        .frame(width: metrics.seedWidth + 54 * stretch,
-                               height: metrics.seedHeight + 46 * stretch)
-                        .padding(.top, metrics.topPadding)
-                        .frame(maxWidth: .infinity, alignment: .top)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
 
                 if state.chooserVisible {

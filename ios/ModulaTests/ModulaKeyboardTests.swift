@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Modula
 
@@ -104,12 +105,95 @@ final class ModulaKeyboardTests: XCTestCase {
         XCTAssertEqual(ModulaKeyboardLogic.caretTarget(in: "", start: 0, characters: 4), 0)
     }
 
-    func testPhoneHeightLeavesRealKeysAboveTheSafeArea() {
-        // 318 total, less a 34pt home-indicator safe area, the 46pt strip,
-        // four 9pt gaps and 8pt of padding, shared by four equal rows.
+    func testPhonePanelLeavesRealKeys() {
+        // The 292pt shared panel, less 16pt of padding, the 44pt strip
+        // and four 8pt gaps, shared by four equal rows: 50pt keys, with
+        // the safe area outside the panel rather than eating into it.
         let height = ModulaKeyboardLogic.height(compact: false, pad: false, accessibilitySize: false)
-        XCTAssertEqual(height, 318)
-        XCTAssertGreaterThanOrEqual((height - 34 - 46 - 36 - 8) / 4, 48)
+        XCTAssertEqual(height, 292)
+        XCTAssertEqual((height - 16 - 44 - 32) / 4, 50)
+        // Landscape keys stay tappable; accessibility keys really grow.
+        let compact = ModulaKeyboardLogic.height(compact: true, pad: false, accessibilitySize: false)
+        XCTAssertGreaterThanOrEqual((compact - 16 - 40 - 24) / 4, 42)
+        let accessibility = ModulaKeyboardLogic.height(compact: false, pad: false, accessibilitySize: true)
+        XCTAssertGreaterThan((accessibility - 16 - 54 - 32) / 4, 50)
+    }
+
+    func testKeyboardEmojiAndTrayShareOnePanelInEveryTraits() {
+        // Andrei, 2026-12-17: one footprint, so switching panels never
+        // moves the field. The keyboard has no height of its own, and
+        // the SwiftUI panels read the same traits the same way.
+        for compact in [false, true] {
+            for pad in [false, true] {
+                for accessibility in [false, true] {
+                    XCTAssertEqual(
+                        ModulaKeyboardLogic.height(compact: compact, pad: pad, accessibilitySize: accessibility),
+                        ComposerDockPanelLayout.height(compact: compact, pad: pad, accessibilitySize: accessibility))
+                }
+            }
+        }
+        XCTAssertEqual(ComposerDockPanelLayout.height(verticalSizeClass: .regular, horizontalSizeClass: .compact,
+                                                      accessibilitySize: false), 292)
+        XCTAssertEqual(ComposerDockPanelLayout.height(verticalSizeClass: .compact, horizontalSizeClass: .regular,
+                                                      accessibilitySize: false),
+                       ComposerDockPanelLayout.height(compact: true, pad: false, accessibilitySize: false))
+        XCTAssertEqual(ComposerDockPanelLayout.height(verticalSizeClass: .regular, horizontalSizeClass: .regular,
+                                                      accessibilitySize: false),
+                       ComposerDockPanelLayout.height(compact: false, pad: true, accessibilitySize: false))
+        // A split-view iPad is compact across: the phone panel, everywhere.
+        XCTAssertEqual(ComposerDockPanelLayout.height(verticalSizeClass: .regular, horizontalSizeClass: .compact,
+                                                      accessibilitySize: true),
+                       ComposerDockPanelLayout.height(compact: false, pad: false, accessibilitySize: true))
+        XCTAssertEqual(ComposerDockPanelLayout.cornerRadius, 28)
+        XCTAssertEqual(ComposerDockPanelLayout.gap, 8)
+        XCTAssertEqual(ComposerDockPanelLayout.horizontalInset, CGFloat(ModulaLayout.contentInset))
+        // The tray's tallest measured grid fits the panel it now sits in.
+        XCTAssertLessThanOrEqual(ComposerTrayLayout.height(optionCount: 8), 292)
+        XCTAssertLessThanOrEqual(ComposerTrayLayout.height(optionCount: 8, accessibilitySize: true),
+                                 ComposerDockPanelLayout.height(compact: false, pad: false, accessibilitySize: true))
+    }
+
+    func testInputViewIsThePanelItsAirAndTheRealSafeArea() {
+        // Face ID, a home button, and a safe area nobody should trust.
+        XCTAssertEqual(ModulaKeyboardLogic.inputHeight(compact: false, pad: false, accessibilitySize: false,
+                                                       safeAreaBottom: 34), 292 + 16 + 34)
+        XCTAssertEqual(ModulaKeyboardLogic.inputHeight(compact: false, pad: false, accessibilitySize: false,
+                                                       safeAreaBottom: 0), 292 + 16)
+        XCTAssertEqual(ModulaKeyboardLogic.inputHeight(compact: false, pad: false, accessibilitySize: false,
+                                                       safeAreaBottom: -10), 292 + 16)
+    }
+
+    func testFormattingBelongsToTheKeyboardOnlyWhileItShows() {
+        // Up and showing: the keyboard owns the "Aa", the field has none.
+        XCTAssertTrue(ModulaKeyboardFormattingPolicy.ownsFormatting(surface: true, enabled: true, showing: true))
+        // Not reported yet: the host starts on modula, so nothing flashes.
+        XCTAssertTrue(ModulaKeyboardFormattingPolicy.ownsFormatting(surface: true, enabled: true, showing: nil))
+        // Switched to Apple, setting off, or a plain surface: the field's
+        // tools come straight back, never unreachable.
+        XCTAssertFalse(ModulaKeyboardFormattingPolicy.ownsFormatting(surface: true, enabled: true, showing: false))
+        XCTAssertFalse(ModulaKeyboardFormattingPolicy.ownsFormatting(surface: true, enabled: false, showing: true))
+        XCTAssertFalse(ModulaKeyboardFormattingPolicy.ownsFormatting(surface: false, enabled: true, showing: true))
+    }
+
+    func testKeyboardFormattingIsTheBarsExactTools() {
+        // The strip reads barGroups itself; this pins what that means, so
+        // a tool added to the bar cannot silently miss the keyboard and
+        // the HTML group the bar withholds stays withheld.
+        let tools = ModulaFormatTool.barGroups.flatMap { $0.1 }
+        XCTAssertEqual(tools.count, Set(tools).count, "no tool twice in the strip")
+        for tool in [ModulaFormatTool.bold, .italic, .underline, .strike, .highlight,
+                     .heading, .quote, .bullet, .numbered, .checklist, .code, .codeBlock,
+                     .color, .mention, .hashtag, .divider, .link, .clear] {
+            XCTAssertTrue(tools.contains(tool), tool.rawValue)
+        }
+        for tool in [ModulaFormatTool.kbd, .mark, .sub, .htmlSup, .details, .abbr] {
+            XCTAssertFalse(tools.contains(tool), tool.rawValue)
+        }
+        // Every colour the menu offers is a colour the editor renders.
+        for name in ModulaFormatTool.colourNames {
+            XCTAssertNotNil(ModulaMarkup.colorUI[name], name)
+            XCTAssertNotNil(ModulaMarkup.colors[name], name)
+        }
     }
 
     func testKeyboardIsOffByDefaultAndPurgedWithAccount() {

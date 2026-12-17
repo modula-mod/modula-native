@@ -52,6 +52,42 @@ enum ComposerTrayLayout {
     }
 }
 
+/// The one dock panel under the composer (Andrei, 2026-12-17: the modula
+/// keyboard the same size as the emoji panel, much better than the
+/// full-bleed slab in his screenshot). The keyboard, the emoji/GIF panel
+/// and the "+" tray all read their height, side inset and corners from
+/// here, so swapping one for another never moves the field: the keyboard
+/// is an inset rounded panel inside its input view, the media panel's
+/// scrolling content takes what the shared height leaves it, and the tray
+/// is at least this tall (it may still grow for an unavailable-reason
+/// line rather than clip it). 292pt on a phone leaves the keyboard a 44pt
+/// strip and four 50pt key rows; accessibility sizes and iPad get more,
+/// landscape less, but every panel in the same traits gets the same.
+enum ComposerDockPanelLayout {
+    static let cornerRadius: CGFloat = 28
+    /// Air between the field and the panel, and under the panel.
+    static let gap: CGFloat = 8
+    static var horizontalInset: CGFloat { CGFloat(ModulaLayout.contentInset) }
+
+    static func height(compact: Bool, pad: Bool, accessibilitySize: Bool) -> CGFloat {
+        if pad { return accessibilitySize ? 384 : 336 }
+        if compact { return accessibilitySize ? 288 : 252 }
+        return accessibilitySize ? 348 : 292
+    }
+
+    /// The SwiftUI panels' reading of the same traits the keyboard's
+    /// `UITraitCollection` reports. A split-view iPad is compact across,
+    /// so it honestly gets the phone panel its width can hold, in every
+    /// panel alike.
+    static func height(verticalSizeClass: UserInterfaceSizeClass?,
+                       horizontalSizeClass: UserInterfaceSizeClass?,
+                       accessibilitySize: Bool) -> CGFloat {
+        height(compact: verticalSizeClass == .compact,
+               pad: verticalSizeClass == .regular && horizontalSizeClass == .regular,
+               accessibilitySize: accessibilitySize)
+    }
+}
+
 /// Continuous tray scroll progress, kept out of the composer's state so a
 /// scroll frame invalidates only the small indicator, never the field, the
 /// tiles, or the dock (the foundation's tab-bar discipline).
@@ -397,6 +433,12 @@ struct ModulaComposer: View {
     /// Formatting tools are opt-in: the "Aa" button in the field toggles them.
     @State private var formatBarRequested = false
     @State private var formatBarHide: Task<Void, Never>?
+    /// Which keyboard the editor is really showing, reported by the
+    /// keyboard host. Nil until it first reports: the host always starts
+    /// on the modula keyboard, so an enabled surface never flashes the
+    /// field's "Aa" for a frame. Switching to Apple's keyboard reports
+    /// false and the field's tools come straight back.
+    @State private var modulaKeyboardShowing: Bool?
     /// Non-observed scratch for the debounced mention/hashtag lookups (no re-render per keystroke).
     @State private var queries = ComposerQueryBox()
     @State private var attachAppeared = false
@@ -412,6 +454,8 @@ struct ModulaComposer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(AppEnvironment.self) private var app
     @ModulaLivePalette private var palette
     /// Set by a chat with a theme; nil everywhere else. Only the modula
@@ -491,16 +535,26 @@ struct ModulaComposer: View {
     /// Quick ease, no bounce, for the card growing/shrinking around the formatting bar.
     private var barMotion: Animation { .easeOut(duration: reduceMotion ? 0.12 : 0.2) }
 
+    /// Andrei, 2026-12-17: with the modula keyboard up, formatting lives
+    /// inside the keyboard itself, so the field carries no "Aa" and no
+    /// bar of its own. Apple's keyboard (or the setting off) hands both
+    /// straight back to the field, so the tools are never unreachable.
+    private var formattingInKeyboard: Bool {
+        showsFormatting && ModulaKeyboardFormattingPolicy.ownsFormatting(
+            surface: modulaKeyboardSurface, enabled: ModulaPreferences.modulaKeyboard,
+            showing: modulaKeyboardShowing)
+    }
+
     /// The formatting bar is for text editing only: hidden while the tray, media panel or a recording owns the dock.
     private var wantsFormatBar: Bool {
-        showsFormatting && formatBarRequested && focused && !recorder.isRecording && !attachMenuOpen && mediaPanelActive?.wrappedValue != true
+        showsFormatting && !formattingInKeyboard && formatBarRequested && focused && !recorder.isRecording && !attachMenuOpen && mediaPanelActive?.wrappedValue != true
     }
 
     private func syncFormatBar(_ wants: Bool) {
         formatBarHide?.cancel()
         if wants {
             if !formatBarShown { withAnimation(barMotion) { formatBarShown = true } }
-        } else if !formatBarRequested || attachMenuOpen || recorder.isRecording || mediaPanelActive?.wrappedValue == true {
+        } else if formattingInKeyboard || !formatBarRequested || attachMenuOpen || recorder.isRecording || mediaPanelActive?.wrappedValue == true {
             if formatBarShown { withAnimation(barMotion) { formatBarShown = false } }
         } else {
             // Focus loss only: wait a beat so a tool tap that refocuses keeps the bar steady.
@@ -859,6 +913,15 @@ struct ModulaComposer: View {
                     keyboardIdentity: keyboardLearns ? ModulaRecordingIdentity.key(accountId: app.auth.account?.accountId, actingActorId: app.actingActor.actingActorId) : nil,
                     keyboardEligible: modulaKeyboardSurface,
                     keyboardTint: chatThemeAccent,
+                    // The same real tools, controller, link sheet and
+                    // translation the field's bar offers, handed to the
+                    // keyboard so its own "Aa" is never a second,
+                    // lesser formatting path.
+                    keyboardFormatting: showsFormatting ? ModulaKeyboardFormatting(
+                        controller: rich,
+                        onLink: { linkSheet = .link },
+                        onTranslate: state.trimmed.isEmpty ? nil : { showTranslate = true }) : nil,
+                    onModulaKeyboardChange: { modulaKeyboardShowing = $0 },
                     writingTools: writingTools
                 )
                 .overlay(alignment: .topLeading) {
@@ -878,8 +941,10 @@ struct ModulaComposer: View {
                     .padding(.bottom, 11)
                     .transition(.opacity)
             }
-            // "Aa" only while typing (or with the bar open), not in the resting pill.
-            if showsFormatting && !recorder.isRecording && (focused || formatBarRequested) {
+            // "Aa" only while typing (or with the bar open), not in the
+            // resting pill, and never while the modula keyboard is up:
+            // its "Aa" is inside the keyboard then.
+            if showsFormatting && !formattingInKeyboard && !recorder.isRecording && (focused || formatBarRequested) {
                 Button {
                     formatBarHide?.cancel()
                     withAnimation(barMotion) {
@@ -1297,10 +1362,17 @@ struct ModulaComposer: View {
             }
         }
         .padding(.vertical, 8)
+        // The shared dock panel: as tall as the keyboard and the emoji
+        // panel, tiles centred in it, so the field never jumps between
+        // them. A minimum, not a cap -- an unavailable-reason line at an
+        // accessibility size grows the tray rather than being clipped.
+        .frame(minHeight: ComposerDockPanelLayout.height(
+            verticalSizeClass: verticalSizeClass, horizontalSizeClass: horizontalSizeClass,
+            accessibilitySize: dynamicTypeSize.isAccessibilitySize))
         // Solid enough that the list behind never shows through the tray.
         .background(reduceTransparency ? AnyShapeStyle(palette.surface) : AnyShapeStyle(.regularMaterial),
-                    in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false, specular: true)
+                    in: RoundedRectangle(cornerRadius: ComposerDockPanelLayout.cornerRadius, style: .continuous))
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ComposerDockPanelLayout.cornerRadius, style: .continuous), interactive: false, specular: true)
         // Own glass ID: sharing the "+" button's ID made the tray morph out of (and stay fused
         // to) the button as a notched blob.
         .modulaGlassID("composer.tray", in: glass)
