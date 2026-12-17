@@ -368,7 +368,7 @@ enum SettingsRegistry {
             item(.appearance(.typography), "Typography", "Font family and text size", "textformat", .implemented, terms: ["font", "type"], anchor: "appearance.typography"),
             item(.appearance(.fontFamily), "Font Family", "System, rounded, mono and more", "textformat", .implemented, terms: ["font family"], anchor: "appearance.fontFamily"),
             item(.appearance(.textSize), "Text Size", "Compact, standard or large", "textformat.size", .implemented, terms: ["text size", "font size"], anchor: "appearance.textSize"),
-            item(.appearance(.appIcon), "App Icon", "Approved production icon", "app.badge", .implemented, terms: ["icon"]),
+            item(.appearance(.appIcon), "App Icon", "Original, Ember, Porcelain, Neon or Mono", "app.badge", .implemented, terms: ["icon"]),
             item(.appearance(.density), "Density", "Spacing scale", "arrow.up.left.and.arrow.down.right", .implemented, terms: ["density", "compact"], anchor: "appearance.density"),
             item(.appearance(.motion), "Motion Personality", "Calm, standard or expressive", "waveform.path", .implemented, terms: ["motion", "reduce motion"], anchor: "appearance.motion"),
             item(.appearance(.haptics), "Haptic Intensity", "Off through strong", "hand.tap", .implemented, terms: ["haptics"], anchor: "appearance.haptics"),

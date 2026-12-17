@@ -672,7 +672,7 @@ struct AppearanceSettingsView: View {
             VStack(spacing: 0) {
                 AppearanceMenuRow(title: "Module Branding", symbol: "paintbrush", selection: $store.moduleBranding, options: AppearanceStore.ModuleBranding.allCases, label: display).settingsAnchor("appearance.moduleBranding")
                 SettingsDivider()
-                SettingsNavigationRow(title: "App Icon", subtitle: "Only the approved production icon is available", symbol: "app.badge") {
+                SettingsNavigationRow(title: "App Icon", subtitle: "Current: \(store.appIcon.title)", symbol: "app.badge") {
                     app.navigation.open(.settings(.appearance(.appIcon)))
                 }
                 SettingsDivider()
