@@ -131,7 +131,7 @@ struct LiveNowView: View {
                 }
             }
         }
-        .refreshable { await store.refresh() }
+        .modulaRefreshable { await store.refresh() }
     }
 }
 

@@ -178,7 +178,8 @@ final class AttachmentDownloadModel {
         _ attachment: ModulaAttachment,
         downloadsRemote: Bool,
         shareGate: ShareGate = .blocked,
-        manager: AttachmentDownloadManager? = nil
+        manager: AttachmentDownloadManager? = nil,
+        announce: Bool = false
     ) {
         if let manager { self.manager = manager }
         let activeManager = self.manager
@@ -196,10 +197,19 @@ final class AttachmentDownloadModel {
             state = .downloading
             do {
                 state = .downloaded(try await activeManager.download(attachment, provenance: provenance))
+                // Completion only, and only for a download the person
+                // asked for: there is no byte fraction, and automatic
+                // rendering downloads never toast (2026-12-16).
+                if announce {
+                    ModulaToastCenter.shared.show("Downloaded", symbol: "arrow.down.circle.fill", tone: .success)
+                }
             } catch is CancellationError {
                 state = .notDownloaded
             } catch {
                 state = .failed(error.localizedDescription)
+                if announce {
+                    ModulaToastCenter.shared.show("Download failed", symbol: "exclamationmark.triangle", tone: .error)
+                }
             }
         }
     }
@@ -209,7 +219,7 @@ final class AttachmentDownloadModel {
         shareGate: ShareGate = .blocked,
         manager: AttachmentDownloadManager? = nil
     ) {
-        prepare(attachment, downloadsRemote: true, shareGate: shareGate, manager: manager)
+        prepare(attachment, downloadsRemote: true, shareGate: shareGate, manager: manager, announce: true)
     }
 
     func cancel(_ attachmentID: AttachmentID) {

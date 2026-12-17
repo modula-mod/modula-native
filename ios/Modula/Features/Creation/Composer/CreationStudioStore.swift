@@ -19,7 +19,14 @@ final class CreationStudioStore {
     var showExitPrompt = false
     var publishError: String?
     var preparingMedia = false
-    var uploadFraction: Double?
+    var uploadFraction: Double? {
+        didSet {
+            guard oldValue != uploadFraction else { return }
+            // The real aggregate, in the island (2026-12-16); a no-op
+            // when no publish session is up.
+            ModulaToastCenter.shared.updateSession(id: "composer.publish", fraction: .some(uploadFraction))
+        }
+    }
     var altTextMediaID: String?
     var pasteLinkSuggestion: URL?
     var mentionSuggestions: [ModulaComposerMention] = []
@@ -954,6 +961,13 @@ final class CreationStudioStore {
             persist(debounce: false)
             return nil
         }
+        // Publishing in the island: the real aggregate upload fraction
+        // while media uploads, indeterminate for the publish itself.
+        let islandToken = ModulaToastCenter.shared.beginSession(
+            id: "composer.publish",
+            title: draft.media.isEmpty ? "Publishing" : "Uploading",
+            symbol: "paperplane")
+        defer { ModulaToastCenter.shared.endSession(id: "composer.publish", token: islandToken) }
         do {
             HapticEngine.shared.play(.confirmation)
             // P6: the server requires post text unless media is attached, and the poll
@@ -969,6 +983,7 @@ final class CreationStudioStore {
             }
             guard stillBound(bound, scheduled: false) else { return nil }
             draft.state = .publishing
+            ModulaToastCenter.shared.updateSession(id: "composer.publish", title: "Publishing")
             uploadFraction = nil
             persist(debounce: false)
             var toPublish = draft

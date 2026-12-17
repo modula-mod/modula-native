@@ -1949,18 +1949,8 @@ struct CustomNavigationSettingsView: View {
         }
     }
 
-    @ViewBuilder private var toast: some View {
-        if let notice {
-            Text(notice)
-                .font(.footnote.weight(.semibold))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .modulaGlass(in: Capsule(), interactive: false)
-                .padding(.bottom, 16)
-                .transition(motionPolicy.transition(.move(edge: .bottom).combined(with: .opacity)))
-        }
-    }
+    // The notice itself is the island's (2026-12-16); nothing drawn here.
+    @ViewBuilder private var toast: some View { EmptyView() }
 
     private func presetGrid(bar: [AppTab]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -2314,8 +2304,8 @@ struct CustomNavigationSettingsView: View {
         if custom.haptics { HapticEngine.shared.play(.warning) }
         noticeToken += 1
         let token = noticeToken
-        withAnimation(motionPolicy.animation(.snappy)) { notice = message }
-        UIAccessibility.post(notification: .announcement, argument: message)
+        notice = message
+        ModulaToastCenter.shared.show(message, symbol: "exclamationmark.triangle", tone: .warning)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
             guard token == noticeToken else { return }
             // The automatic dismissal follows the same policy as the

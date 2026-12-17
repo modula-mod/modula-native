@@ -309,7 +309,7 @@ struct PostQuotesView: View {
             }
             .padding(ModulaSpacing.md)
         }
-        .refreshable { await load() }
+        .modulaRefreshable { await load() }
         .modulaSoftScrollEdge()
         .navigationTitle("Quotes")
         .task { if items.isEmpty { await load() } }

@@ -102,7 +102,7 @@ struct CommunityDetailRedesignView: View {
             .padding(.bottom, 28)
         }
         .modulaSoftScrollEdge()
-        .refreshable { await app.communities.refreshSelected(signedIn: app.auth.isSignedIn) }
+        .modulaRefreshable { await app.communities.refreshSelected(signedIn: app.auth.isSignedIn) }
         .task { await app.communities.loadBuildersIfNeeded(signedIn: app.auth.isSignedIn) }
         .toolbar { detailToolbar }
         .confirmationDialog("Leave \(community?.summary.name ?? CommunityCopy.buildersTitle)?", isPresented: $confirmLeave, titleVisibility: .visible) {

@@ -317,14 +317,9 @@ struct ProfileView: View {
         }
         .overlay(alignment: .bottom) {
             if let message = app.profile.actionError {
-                Label(message, systemImage: "exclamationmark.triangle")
-                    .font(.footnote.weight(.semibold))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .modulaGlass(in: Capsule(), interactive: false)
-                    .padding(.bottom, 12)
-                    .onTapGesture { app.profile.clearActionError() }
-                    .accessibilityIdentifier("profile.banner")
+                ModulaErrorBanner(message: message, identifier: "profile.banner") {
+                    app.profile.clearActionError()
+                }
             }
         }
         .confirmationDialog("Block this identity?", isPresented: $confirmsBlock, titleVisibility: .visible) {

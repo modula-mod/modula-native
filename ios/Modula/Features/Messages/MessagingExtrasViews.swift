@@ -343,23 +343,6 @@ struct MessagingScheduleDispatcher: ViewModifier {
 extension View {
     func messagingScheduleDispatcher() -> some View { modifier(MessagingScheduleDispatcher()) }
 
-    /// Small glass toast for local chat tools (pinned, reminder set, scheduled).
-    func messagingExtrasToast() -> some View { modifier(MessagingExtrasToastModifier()) }
-}
-
-private struct MessagingExtrasToastModifier: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func body(content: Content) -> some View {
-        content.overlay(alignment: .top) {
-            if let toast = MessagingExtras.shared.toast {
-                ModulaInlineToast(text: toast, font: .subheadline.weight(.semibold), minHeight: 40)
-                    .padding(.top, ModulaSpacing.xs)
-                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-            }
-        }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: MessagingExtras.shared.toast)
-    }
 }
 
 // MARK: - Quick replies

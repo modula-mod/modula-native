@@ -108,7 +108,7 @@ struct CreatorInsightsView: View {
         .onChange(of: metric) { _, _ in selectedRawDay = nil }
         .onChange(of: window) { _, _ in selectedRawDay = nil }
         .task(id: window) { await load() }
-        .refreshable { await load() }
+        .modulaRefreshable { await load() }
     }
 
     private var identityLine: String {
@@ -532,7 +532,7 @@ struct PayoutsLedgerView: View {
         .navigationTitle("Payouts")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
-        .refreshable { await load() }
+        .modulaRefreshable { await load() }
     }
 
     private func load() async {
@@ -591,7 +591,7 @@ struct InvoicesListView: View {
         .navigationTitle("Invoices")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
-        .refreshable { await load() }
+        .modulaRefreshable { await load() }
     }
 
     private func load() async {

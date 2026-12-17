@@ -209,6 +209,7 @@ struct PushNotificationSettingsView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var model = PushPreferencesModel.shared
+    @AppStorage(ModulaToastCenter.inAppBannersKey) private var inAppBanners = true
     #if DEBUG
     @AppStorage(PushFeatureFlags.debugOverrideKey) private var debugPushEnabled = false
     #endif
@@ -220,6 +221,7 @@ struct PushNotificationSettingsView: View {
                 subtitle: "Replies, messages and requests, even when Modula is closed.",
                 symbol: "bell.badge", showsTitle: false)
             permissionCard
+            inAppGroup
             #if DEBUG
             // Signing-profile and registration facts are developer
             // diagnostics; a release build shows permission and choices.
@@ -384,6 +386,21 @@ struct PushNotificationSettingsView: View {
     }
 
     // MARK: Groups
+
+    /// Device-local, and said so: this iPhone's island only. Errors,
+    /// refresh and confirmations are the app answering you, so the
+    /// switch gates notifications alone.
+    private var inAppGroup: some View {
+        SettingsGroup(title: "In modula", subtitle: "Saved on this iPhone only, never synced.") {
+            SettingsToggleCard {
+                Toggle(isOn: $inAppBanners) {
+                    rowLabel("Notification banners", "Messages and alerts from the Dynamic Island while you are in modula", "bell")
+                }
+                .accessibilityIdentifier("settings.push.inAppBanners")
+            }
+        }
+    }
+
 
     private func deliveryGroup(_ prefs: PushPreferences) -> some View {
         SettingsGroup(title: "Delivery") {
