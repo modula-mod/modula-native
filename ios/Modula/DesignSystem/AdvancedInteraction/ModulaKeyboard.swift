@@ -132,18 +132,25 @@ enum ModulaKeyboardLogic {
         return word
     }
 
-    /// Total input-view height, home-indicator safe area included. The
-    /// old 296pt phone height left only about 252pt above the safe area,
-    /// and an unconstrained stack gave most of the slack to the bottom
-    /// row -- squashed letters over a giant send block (Andrei's
-    /// 2026-12-16 screenshot). The view now pins all four key rows to
-    /// one equal height, so these numbers only choose how tall that
-    /// shared row is: roughly 48pt keys on a Face ID phone, more at
-    /// accessibility sizes, less in landscape.
+    /// The visible panel's height: the shared dock panel the emoji
+    /// panel and the "+" tray also take (Andrei, 2026-12-17), never a
+    /// keyboard-only number again. The view pins all four key rows to
+    /// one equal height, so this only chooses how tall that shared row
+    /// is: 50pt keys on a phone, more at accessibility sizes, less in
+    /// landscape, and switching panels never moves the field.
     static func height(compact: Bool, pad: Bool, accessibilitySize: Bool) -> CGFloat {
-        if pad { return accessibilitySize ? 384 : 344 }
-        if compact { return accessibilitySize ? 272 : 244 }
-        return accessibilitySize ? 360 : 318
+        ComposerDockPanelLayout.height(compact: compact, pad: pad, accessibilitySize: accessibilitySize)
+    }
+
+    /// The whole input view around that panel: the same air above and
+    /// below it the other panels sit in, plus whatever home-indicator
+    /// safe area the system really gives this device -- read live, not
+    /// assumed at 34pt, so a home-button phone gets no phantom slab.
+    static func inputHeight(compact: Bool, pad: Bool, accessibilitySize: Bool,
+                            safeAreaBottom: CGFloat) -> CGFloat {
+        ComposerDockPanelLayout.gap * 2
+            + height(compact: compact, pad: pad, accessibilitySize: accessibilitySize)
+            + max(safeAreaBottom, 0)
     }
 
     /// What the suggestion strip offers when there is no word to
@@ -247,6 +254,30 @@ final class ModulaKeyboardLearnedWords {
     }
 }
 
+/// The real formatting a rich surface hands the keyboard (Andrei,
+/// 2026-12-17: formatting inside the actual keyboard). The same
+/// controller, tool groups, link sheet and translation the field's bar
+/// uses -- the keyboard's "Aa" is that bar moved, never a second set of
+/// tools that could drift from it. The controller is weak: the editor
+/// owns it, and a keyboard outliving its field offers nothing.
+struct ModulaKeyboardFormatting {
+    weak var controller: ModulaRichEditorController?
+    var onLink: () -> Void
+    /// Nil while there is nothing to translate, exactly as in the bar.
+    var onTranslate: (() -> Void)?
+}
+
+/// Who owns the "Aa" right now. Pure, so the Apple-switch rule is
+/// testable: the modula keyboard owns formatting only on an eligible
+/// surface, with the setting on, while it is really the keyboard
+/// showing. `showing` nil is "the host has not reported yet", and the
+/// host always starts on the modula keyboard, so nothing flashes.
+enum ModulaKeyboardFormattingPolicy {
+    static func ownsFormatting(surface: Bool, enabled: Bool, showing: Bool?) -> Bool {
+        surface && enabled && (showing ?? true)
+    }
+}
+
 /// What an editor hands the keyboard. `identity` nil means suggestions
 /// still work but nothing is learned.
 struct ModulaKeyboardConfiguration {
@@ -258,6 +289,11 @@ struct ModulaKeyboardConfiguration {
     /// faces and ink stay the palette's, so no chat theme can wash out
     /// the letters. Nil means the app accent.
     var tint: Color?
+    /// Rich surfaces only; nil is a plain keyboard with no "Aa".
+    var formatting: ModulaKeyboardFormatting?
+    /// Reports which keyboard is really showing, so the host's field
+    /// tools return the moment Apple's keyboard takes over.
+    var onKeyboardChange: ((Bool) -> Void)?
     var onReturn: () -> Void = {}
 }
 
@@ -270,9 +306,12 @@ final class ModulaKeyboardHost {
     private var accessory: UIView?
     private var showingModula = true
     private var installed = false
+    private var reported: Bool?
+    private var onKeyboardChange: ((Bool) -> Void)?
 
     func update(_ textView: UITextView, enabled: Bool, configuration: ModulaKeyboardConfiguration) {
         self.textView = textView
+        onKeyboardChange = configuration.onKeyboardChange
         guard enabled, !textView.isSecureTextEntry else {
             if installed {
                 textView.inputView = nil
@@ -280,9 +319,13 @@ final class ModulaKeyboardHost {
                 installed = false
                 if textView.isFirstResponder { textView.reloadInputViews() }
             }
+            report(false)
             return
         }
-        let keyboard = keyboard ?? ModulaKeyboardView(frame: CGRect(x: 0, y: 0, width: 390, height: 296), inputViewStyle: .keyboard)
+        // .default, not .keyboard: the system keyboard style paints its
+        // own full-bleed slab behind the view, and this keyboard is an
+        // inset rounded panel floating in a clear input view now.
+        let keyboard = keyboard ?? ModulaKeyboardView(frame: CGRect(x: 0, y: 0, width: 390, height: 308), inputViewStyle: .default)
         self.keyboard = keyboard
         keyboard.textView = textView
         keyboard.configuration = configuration
@@ -290,12 +333,29 @@ final class ModulaKeyboardHost {
         if accessory == nil { accessory = makeAccessory() }
         installed = true
         apply()
+        report(showingModula)
         keyboard.refreshSuggestions()
+    }
+
+    /// The caret moved without a keystroke (a tap in the text): the
+    /// strip follows it, suggestions or lit formatting tools alike.
+    func selectionChanged() {
+        if showingModula { keyboard?.refreshSuggestions() }
+    }
+
+    /// One report per real change, never during the SwiftUI update that
+    /// handed us the configuration: the host writes state from this.
+    private func report(_ showing: Bool) {
+        guard reported != showing else { return }
+        reported = showing
+        guard let onKeyboardChange else { return }
+        DispatchQueue.main.async { onKeyboardChange(showing) }
     }
 
     private func show(modula: Bool) {
         showingModula = modula
         apply()
+        report(modula)
         if textView?.isFirstResponder == true { textView?.reloadInputViews() }
         HapticEngine.shared.play(.selection)
     }
@@ -352,7 +412,11 @@ final class ModulaKeyboardView: UIInputView {
             // The host hands a fresh configuration on every editor update;
             // only a change the person can see earns a rebuild, so typing
             // never recreates the keys under their fingers.
-            if configuration.returnSends != oldValue.returnSends || configuration.tint != oldValue.tint {
+            let formattingChanged = (configuration.formatting == nil) != (oldValue.formatting == nil)
+                || (formattingShown
+                    && (configuration.formatting?.onTranslate == nil) != (oldValue.formatting?.onTranslate == nil))
+            if configuration.returnSends != oldValue.returnSends || configuration.tint != oldValue.tint
+                || formattingChanged {
                 rebuild()
             }
         }
@@ -378,7 +442,17 @@ final class ModulaKeyboardView: UIInputView {
     private var preview: UILabel?
     private var lastSuggestionKey = ""
     private let material = CAGradientLayer()
-    private let topHairline = UIView()
+    /// The keyboard itself: one inset, rounded, opaque panel in a clear
+    /// input view, at the shared dock geometry -- never the full-bleed
+    /// slab of Andrei's 2026-12-17 screenshot.
+    private let panel = UIView()
+    /// The "Aa" strip is up in place of suggestions. The keys never
+    /// move for it: the strip is the same height either way.
+    private var formattingShown = false
+    private var formattingButtons: [ModulaFormatTool: ModulaKeyboardKey] = [:]
+    private weak var formattingScroll: UIScrollView?
+    private var formattingOffset: CGFloat = 0
+    private var pendingFormattingOffset: CGFloat?
     /// Space-bar trackpad: where the caret and the finger were when the
     /// hold began, so the drag is absolute rather than accumulated.
     private var trackpadStart: (caret: Int, point: CGPoint)?
@@ -461,40 +535,62 @@ final class ModulaKeyboardView: UIInputView {
     override init(frame: CGRect, inputViewStyle: UIInputView.Style) {
         super.init(frame: frame, inputViewStyle: inputViewStyle)
         allowsSelfSizing = true
-        layer.addSublayer(material)
-        topHairline.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(topHairline)
+        // Clear around the panel, so the thread or comments show in the
+        // air the other panels float in. The panel itself stays opaque:
+        // no message ever bleeds through the keys, and Reduce
+        // Transparency is honoured by construction.
+        backgroundColor = .clear
+        isOpaque = false
+        panel.layer.cornerRadius = ComposerDockPanelLayout.cornerRadius
+        panel.layer.cornerCurve = .continuous
+        panel.layer.borderWidth = 0.5
+        panel.clipsToBounds = true
+        panel.layer.addSublayer(material)
+        addSubview(panel)
         root.axis = .vertical
-        root.spacing = 9
+        root.spacing = 8
         root.distribution = .fill
         root.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(root)
+        panel.addSubview(root)
         NSLayoutConstraint.activate([
-            topHairline.leadingAnchor.constraint(equalTo: leadingAnchor),
-            topHairline.trailingAnchor.constraint(equalTo: trailingAnchor),
-            topHairline.topAnchor.constraint(equalTo: topAnchor),
-            topHairline.heightAnchor.constraint(equalToConstant: 0.5),
-            root.leadingAnchor.constraint(greaterThanOrEqualTo: safeAreaLayoutGuide.leadingAnchor, constant: 4),
-            root.trailingAnchor.constraint(lessThanOrEqualTo: safeAreaLayoutGuide.trailingAnchor, constant: -4),
-            root.centerXAnchor.constraint(equalTo: centerXAnchor),
-            root.widthAnchor.constraint(lessThanOrEqualToConstant: 780),
-            root.topAnchor.constraint(equalTo: topAnchor, constant: 4),
-            root.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -4),
+            // 7pt at the sides: the panel already took the shared inset,
+            // so the keys keep every point of width that is left.
+            root.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 7),
+            root.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -7),
+            root.topAnchor.constraint(equalTo: panel.topAnchor, constant: 8),
+            root.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -8),
         ])
-        let fill = root.widthAnchor.constraint(equalTo: safeAreaLayoutGuide.widthAnchor, constant: -8)
-        fill.priority = .defaultHigh
-        fill.isActive = true
         rebuild()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    /// This view's safe area once the system has placed it, the editor's
+    /// window before that, so the first presentation is already the
+    /// right height instead of growing into place.
+    private var safeAreaBottom: CGFloat {
+        safeAreaInsets.bottom > 0 ? safeAreaInsets.bottom
+            : (textView?.window?.safeAreaInsets.bottom ?? 0)
+    }
+
     override var intrinsicContentSize: CGSize {
         CGSize(width: UIView.noIntrinsicMetric,
-               height: ModulaKeyboardLogic.height(
+               height: ModulaKeyboardLogic.inputHeight(
                    compact: traitCollection.verticalSizeClass == .compact,
-                   pad: traitCollection.userInterfaceIdiom == .pad,
-                   accessibilitySize: traitCollection.preferredContentSizeCategory.isAccessibilityCategory))
+                   // Size classes, not the idiom: a split-view iPad gets
+                   // the panel its width can hold, exactly as the SwiftUI
+                   // panels read the same traits.
+                   pad: traitCollection.verticalSizeClass == .regular
+                       && traitCollection.horizontalSizeClass == .regular,
+                   accessibilitySize: traitCollection.preferredContentSizeCategory.isAccessibilityCategory,
+                   safeAreaBottom: safeAreaBottom))
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        // The panel is a fixed shared height; the input view around it
+        // is only as tall as this device's real safe area asks.
+        invalidateIntrinsicContentSize()
     }
 
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {
@@ -505,7 +601,27 @@ final class ModulaKeyboardView: UIInputView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        material.frame = bounds
+        // The shared footprint, measured live: the panels' side inset
+        // inside the safe area, the same air above and below, capped and
+        // centred on a wide iPad so the keys stay keys. A frame, not
+        // constraints, because the inset is a preference that can change
+        // under a keyboard the host keeps.
+        let safe = safeAreaInsets
+        let available = bounds.width - safe.left - safe.right
+            - ComposerDockPanelLayout.horizontalInset * 2
+        let width = min(max(available, 0), 780)
+        panel.frame = CGRect(
+            x: (bounds.width - width) / 2,
+            y: ComposerDockPanelLayout.gap,
+            width: width,
+            height: max(bounds.height - safeAreaBottom - ComposerDockPanelLayout.gap * 2, 0))
+        material.frame = panel.bounds
+        if let pending = pendingFormattingOffset, let scroll = formattingScroll {
+            scroll.layoutIfNeeded()
+            let furthest = max(scroll.contentSize.width - scroll.bounds.width, 0)
+            scroll.contentOffset.x = min(max(pending, 0), furthest)
+            pendingFormattingOffset = nil
+        }
     }
 
     override func didMoveToWindow() {
@@ -521,10 +637,17 @@ final class ModulaKeyboardView: UIInputView {
     private func rebuild() {
         cachedColours = nil
         let colours = colours
-        backgroundColor = colours.materialBottom
+        backgroundColor = .clear
+        panel.backgroundColor = colours.materialBottom
+        panel.layer.borderColor = colours.hairline.cgColor
+        panel.layer.borderWidth = traitCollection.accessibilityContrast == .high ? 1 : 0.5
         material.colors = [colours.materialTop.cgColor, colours.materialBottom.cgColor]
-        topHairline.backgroundColor = colours.hairline
-        root.spacing = traitCollection.verticalSizeClass == .compact ? 6 : 9
+        root.spacing = traitCollection.verticalSizeClass == .compact ? 6 : 8
+        // A rebuild under the formatting strip (shift coming off, a page
+        // change) keeps the tools where the person scrolled them.
+        if let formattingScroll { formattingOffset = formattingScroll.contentOffset.x }
+        formattingButtons = [:]
+        if configuration.formatting == nil { formattingShown = false }
         preview?.removeFromSuperview(); preview = nil
         root.arrangedSubviews.forEach { $0.removeFromSuperview() }
         root.addArrangedSubview(toolbar())
@@ -562,11 +685,21 @@ final class ModulaKeyboardView: UIInputView {
         (shifted || capsLocked) ? key.uppercased() : key
     }
 
+    /// One strip height whatever it holds, so the keys below never move
+    /// while a word is being typed or formatting comes and goes.
+    private var stripHeight: CGFloat {
+        traitCollection.verticalSizeClass == .compact ? 40
+            : (traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 54 : 44)
+    }
+
     /// The strip above the keys: Apple and language as quiet pills on the
     /// left, paste on the right, and everything between them belonging to
-    /// suggestions. Its height never changes with its contents, so the
-    /// keys below never move while a word is being typed.
+    /// suggestions -- or, on a rich surface, the keyboard's own "Aa"
+    /// swapping that same strip for the real formatting tools.
     private func toolbar() -> UIView {
+        if formattingShown, let formatting = configuration.formatting {
+            return formattingToolbar(formatting)
+        }
         let stack = UIStackView()
         stack.spacing = 6
         stack.alignment = .center
@@ -592,13 +725,138 @@ final class ModulaKeyboardView: UIInputView {
             guard let self, let text = UIPasteboard.general.string, !text.isEmpty else { return }
             insert(text)
         }
-        [apple, lang, suggestionStack, paste].forEach { stack.addArrangedSubview($0) }
+        var controls = [apple, lang, suggestionStack]
+        if configuration.formatting != nil {
+            let format = stripButton(symbol: "textformat", title: nil, label: "Show formatting",
+                                     id: "keyboard.formatting.toggle") { [weak self] in
+                guard let self else { return }
+                formattingShown = true
+                HapticEngine.shared.play(.selection)
+                rebuild()
+            }
+            format.accessibilityHint = "Shows the formatting tools in the keyboard"
+            controls.append(format)
+        }
+        controls.append(paste)
+        controls.forEach { stack.addArrangedSubview($0) }
         suggestionStack.setContentHuggingPriority(.defaultLow, for: .horizontal)
         suggestionStack.heightAnchor.constraint(equalTo: stack.heightAnchor).isActive = true
-        let height: CGFloat = traitCollection.verticalSizeClass == .compact ? 40
-            : (traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 54 : 46)
-        stack.heightAnchor.constraint(equalToConstant: height).isActive = true
+        stack.heightAnchor.constraint(equalToConstant: stripHeight).isActive = true
         return stack
+    }
+
+    /// Formatting inside the actual keyboard (Andrei, 2026-12-17): the
+    /// lit "Aa" that puts suggestions back, then the field bar's exact
+    /// tool groups scrolling in the strip the suggestions just left, and
+    /// translation pinned at the end while there is text to translate.
+    /// The keys stay up and stay put, so a person can bold a word and
+    /// keep typing it; Romanian diacritics are one "Aa" tap away in the
+    /// strip and never leave the long press.
+    private func formattingToolbar(_ formatting: ModulaKeyboardFormatting) -> UIView {
+        let stack = UIStackView()
+        stack.spacing = 6
+        stack.alignment = .center
+        let close = stripButton(symbol: "textformat", title: nil, label: "Hide formatting",
+                                id: "keyboard.formatting.toggle", selected: true) { [weak self] in
+            guard let self else { return }
+            formattingShown = false
+            HapticEngine.shared.play(.selection)
+            rebuild()
+        }
+        close.accessibilityHint = "Shows suggestions again"
+        let scroll = UIScrollView()
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.accessibilityIdentifier = "keyboard.formatting"
+        let tools = UIStackView()
+        tools.spacing = 4
+        tools.alignment = .center
+        tools.translatesAutoresizingMaskIntoConstraints = false
+        for (index, group) in ModulaFormatTool.barGroups.enumerated() {
+            if index > 0 {
+                let divider = UIView()
+                divider.backgroundColor = colours.hairline
+                divider.isUserInteractionEnabled = false
+                divider.widthAnchor.constraint(equalToConstant: 0.5).isActive = true
+                divider.heightAnchor.constraint(equalToConstant: 20).isActive = true
+                tools.addArrangedSubview(divider)
+            }
+            for tool in group.1 { tools.addArrangedSubview(formattingButton(tool, formatting)) }
+        }
+        scroll.addSubview(tools)
+        NSLayoutConstraint.activate([
+            tools.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            tools.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            tools.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            tools.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            tools.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
+        ])
+        formattingScroll = scroll
+        pendingFormattingOffset = formattingOffset
+        stack.addArrangedSubview(close)
+        stack.addArrangedSubview(scroll)
+        scroll.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        scroll.heightAnchor.constraint(equalTo: stack.heightAnchor).isActive = true
+        if formatting.onTranslate != nil {
+            let translate = stripButton(symbol: "translate", title: nil, label: "Translate",
+                                        id: "keyboard.translate") { [weak self] in
+                self?.configuration.formatting?.onTranslate?()
+            }
+            stack.addArrangedSubview(translate)
+        }
+        stack.heightAnchor.constraint(equalToConstant: stripHeight).isActive = true
+        syncFormattingButtons()
+        return stack
+    }
+
+    /// One real tool as a key in the strip: the bar's own symbol, title
+    /// and controller, its colour menu and link sheet included. Nothing
+    /// here inserts a marker by hand, so the keyboard cannot format in
+    /// a way the editor does not already understand.
+    private func formattingButton(_ tool: ModulaFormatTool,
+                                  _ formatting: ModulaKeyboardFormatting) -> UIButton {
+        let button = ModulaKeyboardKey(frame: .zero)
+        button.pressed = colours.active
+        button.layer.cornerRadius = 12
+        button.layer.cornerCurve = .continuous
+        button.setImage(symbol(tool.systemImage, size: 17, weight: .semibold), for: .normal)
+        button.accessibilityLabel = tool.title
+        button.accessibilityIdentifier = "keyboard.format.\(tool.rawValue)"
+        let accessibility = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        button.widthAnchor.constraint(equalToConstant: accessibility ? 50 : 42).isActive = true
+        button.heightAnchor.constraint(equalToConstant: accessibility ? 48 : 40).isActive = true
+        if tool == .color {
+            button.menu = UIMenu(title: tool.title, children: ModulaFormatTool.colourNames.map { name in
+                UIAction(title: name.capitalized,
+                         image: UIImage(systemName: "circle.fill")?
+                             .withTintColor(ModulaMarkup.colorUI[name] ?? .label,
+                                            renderingMode: .alwaysOriginal)) { [weak self] _ in
+                    formatting.controller?.apply(.color, value: name)
+                    self?.syncFormattingButtons()
+                }
+            })
+            button.showsMenuAsPrimaryAction = true
+        } else {
+            button.addAction(UIAction { [weak self] _ in
+                if tool == .link { formatting.onLink() } else { formatting.controller?.apply(tool) }
+                self?.syncFormattingButtons()
+            }, for: .touchUpInside)
+        }
+        formattingButtons[tool] = button
+        return button
+    }
+
+    /// The tools the caret is really inside, lit and said as selected --
+    /// never colour alone. Read from the controller on every keystroke,
+    /// caret move and tool tap, so the strip cannot go stale.
+    private func syncFormattingButtons() {
+        let active = configuration.formatting?.controller?.active ?? []
+        for (tool, button) in formattingButtons {
+            let on = active.contains(tool)
+            button.resting = on ? colours.active : .clear
+            button.tintColor = on ? colours.accent : colours.ink
+            if on { button.accessibilityTraits.insert(.selected) }
+            else { button.accessibilityTraits.remove(.selected) }
+        }
     }
 
     private func inset(_ view: UIView, by amount: CGFloat) -> UIView {
@@ -616,7 +874,7 @@ final class ModulaKeyboardView: UIInputView {
 
     private func keyRow(_ keys: [String], emoji: Bool = false) -> UIStackView {
         let stack = UIStackView(arrangedSubviews: keys.map { keyButton($0, emoji: emoji) })
-        stack.spacing = 6
+        stack.spacing = 5
         stack.distribution = .fillEqually
         return stack
     }
@@ -822,8 +1080,16 @@ final class ModulaKeyboardView: UIInputView {
                     guard let self else { return }
                     preview?.removeFromSuperview(); preview = nil
                     alternates = options
-                    lastSuggestionKey = ""
-                    refreshSuggestions()
+                    // A long press is asking for these letters now, so
+                    // they take the strip back from formatting rather
+                    // than arriving underneath it, unseen.
+                    if formattingShown {
+                        formattingShown = false
+                        rebuild()
+                    } else {
+                        lastSuggestionKey = ""
+                        refreshSuggestions()
+                    }
                     HapticEngine.shared.play(.selection)
                 })
             }
@@ -848,13 +1114,14 @@ final class ModulaKeyboardView: UIInputView {
     /// A strip control: a small opaque pill on the material, at least
     /// 38pt wide and the full strip tall to touch, whatever it draws.
     private func stripButton(symbol name: String, title: String?, label: String,
-                             id: String, action: @escaping () -> Void) -> UIButton {
+                             id: String, selected: Bool = false,
+                             action: @escaping () -> Void) -> UIButton {
         var config = UIButton.Configuration.plain()
         config.image = symbol(name, size: 16, weight: .medium)
         config.title = title
         config.imagePadding = 5
-        config.baseForegroundColor = colours.ink
-        config.background.backgroundColor = colours.function
+        config.baseForegroundColor = selected ? colours.accent : colours.ink
+        config.background.backgroundColor = selected ? colours.active : colours.function
         config.background.cornerRadius = 17
         config.background.strokeColor = colours.edge
         config.background.strokeWidth = 0.5
@@ -868,6 +1135,7 @@ final class ModulaKeyboardView: UIInputView {
         let button = UIButton(configuration: config)
         button.accessibilityLabel = label
         button.accessibilityIdentifier = id
+        if selected { button.accessibilityTraits.insert(.selected) }
         button.setContentHuggingPriority(.required, for: .horizontal)
         button.setContentCompressionResistancePriority(.required, for: .horizontal)
         button.widthAnchor.constraint(greaterThanOrEqualToConstant: 38).isActive = true
@@ -998,6 +1266,9 @@ final class ModulaKeyboardView: UIInputView {
     // MARK: Suggestions
 
     func refreshSuggestions(force: Bool = false) {
+        // Formatting owns the strip: a keystroke or caret move only
+        // re-lights the tools the caret is really inside.
+        if formattingShown { syncFormattingButtons(); return }
         let current = currentWord()
         let key = "\(language.rawValue)|\(page)|\(shifted)|\(capsLocked)|\(alternates.joined(separator: ","))|\(current?.word ?? "")|\(textView?.selectedRange.location ?? 0)"
         guard force || key != lastSuggestionKey else { return }

@@ -471,6 +471,10 @@ private struct UncheckedBox<T>: @unchecked Sendable { let value: T; init(_ v: T)
 final class StoryARController: ObservableObject {
     weak var view: ARSCNView?
     @Published var placed = 0
+    /// The last tap found no surface to stand a sticker on, so
+    /// the tray says that instead of a haptic pretending the
+    /// tap worked. Cleared by the next sticker that lands.
+    @Published var lastTapMissed = false
     var sticker = "✨"
 
     static var isSupported: Bool { ARWorldTrackingConfiguration.isSupported }
@@ -480,12 +484,17 @@ final class StoryARController: ObservableObject {
     func clear() {
         view?.scene.rootNode.childNodes.filter { $0.name == "sticker" }.forEach { $0.removeFromParentNode() }
         placed = 0
+        lastTapMissed = false
     }
 
-    func place(at point: CGPoint) {
+    @discardableResult
+    func place(at point: CGPoint) -> Bool {
         guard let view,
               let query = view.raycastQuery(from: point, allowing: .estimatedPlane, alignment: .any),
-              let hit = view.session.raycast(query).first else { return }
+              let hit = view.session.raycast(query).first else {
+            lastTapMissed = true
+            return false
+        }
         let image = Self.render(sticker)
         let plane = SCNPlane(width: 0.14, height: 0.14)
         plane.firstMaterial?.diffuse.contents = image
@@ -500,6 +509,8 @@ final class StoryARController: ObservableObject {
         node.constraints = [billboard]
         view.scene.rootNode.addChildNode(node)
         placed += 1
+        lastTapMissed = false
+        return true
     }
 
     private static func render(_ emoji: String) -> UIImage {
@@ -539,8 +550,9 @@ struct StoryARView: UIViewRepresentable {
         init(controller: StoryARController) { self.controller = controller }
         @objc func tapped(_ gesture: UITapGestureRecognizer) {
             guard let view = gesture.view else { return }
-            controller.place(at: gesture.location(in: view))
-            HapticEngine.shared.play(.selection)
+            if controller.place(at: gesture.location(in: view)) {
+                HapticEngine.shared.play(.selection)
+            }
         }
     }
 }

@@ -653,10 +653,20 @@ final class IdentitySurfaceTests: XCTestCase {
             requested: true, systemReduceTransparency: false, inAppReduceTransparency: true))
         XCTAssertFalse(IdentityTransparentPolicy.isActive(
             requested: false, systemReduceTransparency: false, inAppReduceTransparency: false))
-        XCTAssertGreaterThan(IdentityTransparentPolicy.scrimOpacity(increasedContrast: true),
-                             IdentityTransparentPolicy.scrimOpacity(increasedContrast: false))
-        XCTAssertGreaterThan(IdentityTransparentPolicy.scrimOpacity(increasedContrast: false), 0.7,
-                             "never raw transparency under text")
+        // A gradient, not the flat wash that bleached the page:
+        // the cover keeps colour at the top, the name's band is
+        // already four-fifths canvas, and the ground only thickens
+        // under the cards and posts below.
+        let stops = IdentityTransparentPolicy.scrimStops(increasedContrast: false)
+        XCTAssertEqual(stops.map(\.location), [0, 0.34, 1])
+        XCTAssertGreaterThan(stops[0].opacity, 0.5, "never raw transparency, even at the top")
+        XCTAssertLessThan(stops[0].opacity, stops[1].opacity)
+        XCTAssertGreaterThanOrEqual(stops[1].opacity, 0.78,
+                                    "text keeps a real ground from the name down")
+        XCTAssertLessThan(stops[1].opacity, stops[2].opacity)
+        XCTAssertTrue(IdentityTransparentPolicy.scrimStops(increasedContrast: true)
+            .allSatisfy { $0.opacity >= 0.93 },
+            "increased contrast brings the whole ground nearly to opaque")
     }
 
     func testCardsShowOnlyRealPublicFields() {
