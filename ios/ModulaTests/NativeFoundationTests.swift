@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import XCTest
 @testable import Modula
 
@@ -1153,6 +1154,64 @@ final class ModulaIslandNotificationTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(600))
         XCTAssertEqual(center.visible?.message, "Saved",
                        "no duplicate chat was queued ahead of it")
+    }
+
+    /// Review 6383334654, the exact sequence: a plain confirmation
+    /// is paused by the long-press, so a chat's first message queues
+    /// instead of preempting; the person releases and the second
+    /// message preempts. The preempt path used to present it with
+    /// count 1 and leave the first message queued behind the
+    /// confirmation, replaying the stale words afterwards. One item,
+    /// the real count, the latest words, and no replay.
+    func testPreemptAfterPausedConfirmationAbsorbsQueuedBurst() async throws {
+        let center = ModulaToastCenter()
+        center.show("Saved", symbol: "checkmark.circle", tone: .success)
+        center.setPaused(true)
+        center.notify(title: "Ada", body: "one", dedupeKey: "chat.1", onTap: {})
+        XCTAssertEqual(center.visible?.message, "Saved",
+                       "paused: the first message queues, it does not preempt")
+        center.setPaused(false)
+        center.notify(title: "Ada", body: "two", dedupeKey: "chat.1", onTap: {})
+        XCTAssertEqual(center.visible?.lane, .notification)
+        XCTAssertEqual(center.visible?.count, 2, "the queued message is in the real count")
+        XCTAssertEqual(center.visible?.body, "two", "the latest words")
+        center.dismiss()
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.message, "Saved",
+                       "the preempted confirmation still resumes")
+        center.dismiss()
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertNil(center.visible, "no stale first message replays behind it")
+    }
+
+    /// The same shape in advance()'s gap: the chat's first message is
+    /// queued behind a pending recovery (a notification never jumps
+    /// a reachable Undo in the queue), and the second message
+    /// preempts that pending item. It must absorb the queued burst
+    /// the same way, and the recovery must still follow.
+    func testPreemptInAdvanceGapAbsorbsBurstQueuedBehindRecovery() async throws {
+        try XCTSkipIf(UIAccessibility.isVoiceOverRunning
+                        || UIAccessibility.isSwitchControlRunning,
+                      "an assistive-held recovery is never preempted at all")
+        let center = ModulaToastCenter()
+        center.showHeldError(key: "error.home", message: "First")
+        center.show("Hidden", symbol: "eye.slash", tone: .info, actionTitle: "Undo") {}
+        center.notify(title: "Ada", body: "one", dedupeKey: "chat.1", onTap: {})
+        center.dismiss()
+        // The recovery is captured by the sleeping advance and the
+        // chat's first message is queued behind it; the second
+        // message arrives inside the 260 ms gap and preempts.
+        center.notify(title: "Ada", body: "two", dedupeKey: "chat.1", onTap: {})
+        XCTAssertEqual(center.visible?.lane, .notification)
+        XCTAssertEqual(center.visible?.count, 2, "one item, the real count")
+        XCTAssertEqual(center.visible?.body, "two", "the latest words")
+        center.dismiss()
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.message, "Hidden",
+                       "the displaced pending recovery kept its place")
+        center.dismiss()
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertNil(center.visible, "no stale first message replays behind it")
     }
 
     /// Channels list/detail and InMail inbox/thread share one key and

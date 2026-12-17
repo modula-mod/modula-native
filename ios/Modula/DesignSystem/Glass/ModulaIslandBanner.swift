@@ -1076,6 +1076,30 @@ final class ModulaToastCenter {
         return shown
     }
 
+    /// A preempting arrival must not jump over its own burst (review
+    /// 6383334654). `admit` coalesces against the shown or pending
+    /// item, and `enqueue` merges a waiting same-key item, but the
+    /// preempt paths did neither for the queue: a chat whose first
+    /// message queued behind a paused confirmation (or behind a
+    /// pending recovery) showed the second message with count 1,
+    /// then replayed the stale first one afterwards. Take every
+    /// queued item under the same key and lane out of the queue
+    /// before presenting, and for a notification carry its real
+    /// count into the latest words. A held error keeps the incoming
+    /// item as it is, exactly as its in-place updates do -- errors
+    /// are not a burst count.
+    private func absorbingQueuedSameKey(_ toast: ModulaToast) -> ModulaToast {
+        guard let key = toast.dedupeKey else { return toast }
+        let queued = queue.filter { $0.dedupeKey == key && $0.lane == toast.lane }
+        guard !queued.isEmpty else { return toast }
+        queue.removeAll { $0.dedupeKey == key && $0.lane == toast.lane }
+        var merged = toast
+        if toast.lane == .notification {
+            merged.count += queued.reduce(0) { $0 + $1.count }
+        }
+        return merged
+    }
+
     private func admit(_ toast: ModulaToast) {
         if let shown = current, shown.generation == generation,
            ModulaToastPolicy.shouldCoalesce(current: shown, incoming: toast,
@@ -1089,8 +1113,9 @@ final class ModulaToastCenter {
             if !paused, ModulaToastPolicy.shouldPreempt(
                 current: shown, incoming: toast, assistiveTechRunning: assistiveTechRunning) {
                 timer?.cancel()
+                let arrival = absorbingQueuedSameKey(toast)
                 queue.insert(shown, at: 0)
-                present(toast)
+                present(arrival)
                 return
             }
             queue = ModulaToastPolicy.enqueue(toast, into: queue,
@@ -1125,8 +1150,9 @@ final class ModulaToastCenter {
                 advanceTask?.cancel()
                 advanceTask = nil
                 pendingAdvance = nil
+                let arrival = absorbingQueuedSameKey(toast)
                 queue.insert(pending, at: 0)
-                present(toast)
+                present(arrival)
                 return
             }
             queue = ModulaToastPolicy.enqueue(toast, into: queue,
