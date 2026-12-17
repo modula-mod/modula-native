@@ -35,9 +35,13 @@ import SwiftUI
 //   API flag is on, so a Debug build never opens the local shell from here.
 // - Money: GET /v1/creator/monetisation, /subscribers, /subscriptions.
 //   Balances are real ledger sums, so a non-empty balance is shown even
-//   with no provider; an empty balance with no provider gets no card at
-//   all, because "no balance yet" under a shop with no till is noise.
-//   Subscribers and tiers follow the same rule. No payment provider is
+//   when payments cannot be accepted; an empty balance then gets no card
+//   at all, because "no balance yet" under a shop with no till is noise.
+//   Subscribers, priced tiers and every can-subscribe claim use the full
+//   canAcceptPayments gate (server-enabled, provider configured and a
+//   publishable key), never providerConfigured alone. When the server has
+//   monetisation disabled there is no enable button at all: the enable
+//   route would only answer CAPABILITY_DISABLED. No payment provider is
 //   connected by this screen and nothing here invents earnings.
 // - Forge has no door: there is no Forge screen in the app (Product Hub
 //   reserves the name for the real submission pipeline). Developer Studio
@@ -83,20 +87,50 @@ enum CreatorDashboardWindow: Int, CaseIterable, Equatable, Sendable {
 /// Pure presentation rules, kept out of the view so the honesty gates are
 /// tested rather than eyeballed.
 enum CreatorDashboardPresentation {
-    /// A balance card only when there is money in the ledger, or a provider
-    /// that could put some there. Empty plus no provider is not a section.
-    static func showsBalance(providerConfigured: Bool, balanceCount: Int) -> Bool {
-        balanceCount > 0 || providerConfigured
+    /// What the monetisation card may honestly offer. The server switch
+    /// comes first: with monetisation disabled server-side the enable
+    /// route answers CAPABILITY_DISABLED, so that state has no button and
+    /// saves no choice, whatever the stored creator flag says. Payments
+    /// being available is always the full canAcceptPayments gate
+    /// (enabled, provider configured and a publishable key), so a
+    /// configured but disabled or keyless server never reads as a shop.
+    enum MonetisationState: Equatable {
+        case notEnabledOnServer
+        case onPaymentsAvailable
+        case onPaymentsUnavailable
+        case offPaymentsAvailable
+        case offPaymentsUnavailable
+
+        /// Only an enabled server with monetisation still off can be
+        /// asked to turn it on.
+        var showsEnableButton: Bool {
+            self == .offPaymentsAvailable || self == .offPaymentsUnavailable
+        }
+    }
+
+    static func monetisationState(_ status: MonetisationStatus) -> MonetisationState {
+        guard status.monetisationEnabled else { return .notEnabledOnServer }
+        if status.creatorEnabled {
+            return status.canAcceptPayments ? .onPaymentsAvailable : .onPaymentsUnavailable
+        }
+        return status.canAcceptPayments ? .offPaymentsAvailable : .offPaymentsUnavailable
+    }
+
+    /// A balance card only when there is money in the ledger, or payments
+    /// that could put some there. Empty plus no way to pay is not a section;
+    /// real ledger rows show in every state.
+    static func showsBalance(_ status: MonetisationStatus) -> Bool {
+        !status.balances.isEmpty || status.canAcceptPayments
     }
 
     /// Same rule for subscribers: real rows always, an empty promise only
     /// when somebody could actually subscribe.
-    static func showsSubscribers(providerConfigured: Bool, liveCount: Int) -> Bool {
-        liveCount > 0 || providerConfigured
+    static func showsSubscribers(_ status: MonetisationStatus, liveCount: Int) -> Bool {
+        liveCount > 0 || status.canAcceptPayments
     }
 
     /// Priced tiers are a shop window; they appear when payments can.
-    static func showsTiers(providerConfigured: Bool) -> Bool { providerConfigured }
+    static func showsTiers(_ status: MonetisationStatus) -> Bool { status.canAcceptPayments }
 
     /// Daily bar heights as fractions of the busiest day. All-zero (or an
     /// empty series) returns zeros, and the view shows words instead of a
@@ -106,11 +140,22 @@ enum CreatorDashboardPresentation {
         return values.map { Double(max(0, $0)) / Double(peak) }
     }
 
+    /// Equal-length ends of the window, named in days. The shared trend
+    /// helper compares the first half with everything after it, which on
+    /// a 7-day window is 3 days against 4 and flatters the later side;
+    /// here an odd window leaves its middle day out of both sides, and
+    /// the label says exactly how many days were compared. Nil when
+    /// there is no baseline to compare against.
     static func trendLabel(_ values: [Int]) -> String? {
-        guard let change = CreatorInsightsResponse.trend(values) else { return nil }
-        let percent = Int((change * 100).rounded())
-        if percent == 0 { return "Flat vs first half" }
-        return "\(percent > 0 ? "Up" : "Down") \(abs(percent))% vs first half"
+        let days = values.count / 2
+        guard days > 0 else { return nil }
+        let before = values.prefix(days).reduce(0, +)
+        let after = values.suffix(days).reduce(0, +)
+        guard before > 0 else { return nil }
+        let percent = Int((Double(after - before) / Double(before) * 100).rounded())
+        let span = days == 1 ? "day" : "\(days) days"
+        if percent == 0 { return "Flat in last \(span) vs first \(span)" }
+        return "\(percent > 0 ? "Up" : "Down") \(abs(percent))% in last \(span) vs first \(span)"
     }
 
     /// What view tracking honestly covers, in one line. Nil tracking start
@@ -135,7 +180,8 @@ enum CreatorDashboardPresentation {
             count > 0 ? "\(count.formatted()) \(count == 1 ? one : many)" : nil
         }
         let parts = [
-            part(post.likes + post.reactions, "like", "likes"),
+            part(post.likes, "like", "likes"),
+            part(post.reactions, "reaction", "reactions"),
             part(post.replies, "reply", "replies"),
             part(post.shares, "share", "shares"),
             part(post.saves, "save", "saves"),
@@ -161,8 +207,15 @@ enum CreatorDashboardPresentation {
         return followers > 0 ? "\(channels) · \(followers.formatted()) followers" : channels
     }
 
+    /// Only the first comments and mentions pages are read, so zero with
+    /// a cursor left is a lower bound too: older unread replies may exist
+    /// beyond those pages, and "none waiting" would be a false zero.
     static func repliesSubtitle(waiting: Int, hasMore: Bool) -> String {
-        if waiting == 0 { return "No comments or mentions waiting" }
+        if waiting == 0 {
+            return hasMore
+                ? "None unread in the latest replies; older ones may be waiting"
+                : "No comments or mentions waiting"
+        }
         return "\(waiting)\(hasMore ? "+" : "") \(waiting == 1 && !hasMore ? "reply" : "replies") waiting"
     }
 }
@@ -732,51 +785,37 @@ struct CreatorDashboardView: View {
     }
 
     private func monetisationSection(_ status: MonetisationStatus) -> some View {
-        SettingsGroup(title: "Creator monetisation") {
+        let state = CreatorDashboardPresentation.monetisationState(status)
+        return SettingsGroup(title: "Creator monetisation") {
             padded {
                 VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                    if status.creatorEnabled {
+                    switch state {
+                    case .notEnabledOnServer:
+                        Label("Monetisation isn’t enabled yet", systemImage: "heart.slash")
+                            .font(.subheadline.weight(.semibold))
+                        secondaryText("Creator monetisation isn’t enabled on this server yet, so people can’t subscribe, tip or send gifts, and there’s nothing to turn on yet.")
+                    case .onPaymentsAvailable:
                         Label("Monetisation is on", systemImage: "checkmark.seal.fill")
                             .font(.subheadline.weight(.semibold))
-                        if status.providerConfigured {
-                            secondaryText("Payments are handled by \(status.provider). People can subscribe, tip and send gifts.")
-                            secondaryText("You keep \(Int(status.creatorShare * 100))% of subscriptions and gifts. Tips are yours in full.")
-                        } else {
-                            secondaryText("No payment provider is connected yet, so nothing can be sold, earned or paid out. Your choice is saved for when one is.")
-                        }
-                        if !status.payoutsEnabled, let reason = status.payoutsReason, status.providerConfigured {
-                            secondaryText(reason)
-                        }
-                    } else {
+                        secondaryText("Payments are handled by \(status.provider). People can subscribe, tip and send gifts.")
+                        secondaryText("You keep \(Int(status.creatorShare * 100))% of subscriptions and gifts. Tips are yours in full.")
+                        payoutsReason(status)
+                    case .onPaymentsUnavailable:
+                        Label("Monetisation is on", systemImage: "checkmark.seal.fill")
+                            .font(.subheadline.weight(.semibold))
+                        secondaryText("Payments aren’t available in the app yet, so people can’t subscribe, tip or send gifts. Your choice is saved for when they are.")
+                        payoutsReason(status)
+                    case .offPaymentsAvailable:
                         Label("Monetisation is off", systemImage: "heart.slash")
                             .font(.subheadline.weight(.semibold))
-                        secondaryText(status.providerConfigured
-                            ? "Turn it on so people can subscribe, tip and send gifts. You keep \(Int(status.creatorShare * 100))% of subscriptions and gifts; tips are yours in full."
-                            : "No payment provider is connected yet, so nothing can be sold, earned or paid out. Turning monetisation on now only saves your choice for when one is.")
-                        // The CTA modifier draws the fill and no padding, so
-                        // the label brings its own: the old button's text sat
-                        // on the capsule's edge and clipped into the card.
-                        Button {
-                            Task { await enable() }
-                        } label: {
-                            Group {
-                                if isEnabling {
-                                    ProgressView().tint(Color.modulaOnPrimary)
-                                } else {
-                                    Text("Turn on creator monetisation")
-                                        .font(.subheadline.weight(.semibold))
-                                        .multilineTextAlignment(.center)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 14)
-                            .frame(maxWidth: .infinity, minHeight: 52)
-                            .contentShape(Capsule())
-                        }
-                        .modulaPrimaryCTA()
-                        .disabled(isEnabling)
-                        .accessibilityIdentifier("monetisation.enable")
+                        secondaryText("Turn it on so people can subscribe, tip and send gifts. You keep \(Int(status.creatorShare * 100))% of subscriptions and gifts; tips are yours in full.")
+                    case .offPaymentsUnavailable:
+                        Label("Monetisation is off", systemImage: "heart.slash")
+                            .font(.subheadline.weight(.semibold))
+                        secondaryText("Payments aren’t available in the app yet, so people can’t subscribe, tip or send gifts. Turning monetisation on now only saves your choice for when they are.")
+                    }
+                    if state.showsEnableButton {
+                        enableButton
                     }
                 }
             }
@@ -784,9 +823,42 @@ struct CreatorDashboardView: View {
     }
 
     @ViewBuilder
+    private func payoutsReason(_ status: MonetisationStatus) -> some View {
+        if !status.payoutsEnabled, let reason = status.payoutsReason {
+            secondaryText(reason)
+        }
+    }
+
+    private var enableButton: some View {
+        // The CTA modifier draws the fill and no padding, so the label
+        // brings its own: the old button's text sat on the capsule's
+        // edge and clipped into the card.
+        Button {
+            Task { await enable() }
+        } label: {
+            Group {
+                if isEnabling {
+                    ProgressView().tint(Color.modulaOnPrimary)
+                } else {
+                    Text("Turn on creator monetisation")
+                        .font(.subheadline.weight(.semibold))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .contentShape(Capsule())
+        }
+        .modulaPrimaryCTA()
+        .disabled(isEnabling)
+        .accessibilityIdentifier("monetisation.enable")
+    }
+
+    @ViewBuilder
     private func balanceSection(_ status: MonetisationStatus) -> some View {
-        if CreatorDashboardPresentation.showsBalance(
-            providerConfigured: status.providerConfigured, balanceCount: status.balances.count) {
+        if CreatorDashboardPresentation.showsBalance(status) {
             SettingsGroup(title: "Balance") {
                 padded {
                     VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
@@ -816,7 +888,7 @@ struct CreatorDashboardView: View {
 
     @ViewBuilder
     private func tiersSection(_ status: MonetisationStatus) -> some View {
-        if CreatorDashboardPresentation.showsTiers(providerConfigured: status.providerConfigured) {
+        if CreatorDashboardPresentation.showsTiers(status) {
             SettingsGroup(title: "Subscription tiers", subtitle: "Tiers are set by modula. People pay monthly for a tier.") {
                 padded {
                     if status.tiers.isEmpty {
@@ -852,8 +924,7 @@ struct CreatorDashboardView: View {
     private func subscribersSection(_ status: MonetisationStatus) -> some View {
         let live = (subscribers ?? []).filter(\.isLive)
         if subscribers != nil,
-           CreatorDashboardPresentation.showsSubscribers(
-               providerConfigured: status.providerConfigured, liveCount: live.count) {
+           CreatorDashboardPresentation.showsSubscribers(status, liveCount: live.count) {
             SettingsGroup(title: "Subscribers") {
                 padded {
                     if live.isEmpty {
