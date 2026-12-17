@@ -1058,22 +1058,29 @@ final class ModulaToastCenter {
         if value { offlineToastID = UUID(); ModulaToastWindow.installIfNeeded() }
     }
 
+    /// One burst item with the real count and the latest words, whether
+    /// it is on the island now or captured by a sleeping advance.
+    private func coalesced(_ existing: ModulaToast, with toast: ModulaToast) -> ModulaToast {
+        var shown = existing
+        shown.count += 1
+        shown.bump += 1
+        if toast.hasReachableAction { shown.action = toast.action; shown.actionTitle = toast.actionTitle }
+        if toast.lane == .notification {
+            shown.title = toast.title
+            shown.body = toast.body
+            shown.message = toast.message
+            shown.onTap = toast.onTap
+            shown.avatarURL = toast.avatarURL
+            shown.avatarInitials = toast.avatarInitials
+        }
+        return shown
+    }
+
     private func admit(_ toast: ModulaToast) {
-        if var shown = current, shown.generation == generation,
+        if let shown = current, shown.generation == generation,
            ModulaToastPolicy.shouldCoalesce(current: shown, incoming: toast,
                                             assistiveTechRunning: assistiveTechRunning) {
-            shown.count += 1
-            shown.bump += 1
-            if toast.hasReachableAction { shown.action = toast.action; shown.actionTitle = toast.actionTitle }
-            if toast.lane == .notification {
-                shown.title = toast.title
-                shown.body = toast.body
-                shown.message = toast.message
-                shown.onTap = toast.onTap
-                shown.avatarURL = toast.avatarURL
-                shown.avatarInitials = toast.avatarInitials
-            }
-            current = shown
+            current = coalesced(shown, with: toast)
             HapticEngine.shared.play(.selection)
             restartTimer()
             return
@@ -1083,6 +1090,42 @@ final class ModulaToastCenter {
                 current: shown, incoming: toast, assistiveTechRunning: assistiveTechRunning) {
                 timer?.cancel()
                 queue.insert(shown, at: 0)
+                present(toast)
+                return
+            }
+            queue = ModulaToastPolicy.enqueue(toast, into: queue,
+                                               assistiveTechRunning: assistiveTechRunning)
+            return
+        }
+        if let pending = pendingAdvance {
+            // The 260 ms gap is not an empty island (review 6382664191):
+            // the pending item already owns it, so an arrival here is
+            // laned against that item exactly as it would be against a
+            // shown one. Presenting it merely because `current` is nil
+            // let a dismissal inside the gap run advance() a second
+            // time and overwrite the single pending slot, losing a held
+            // error outright -- neither shown, queued, nor dismissed.
+            if pending.generation == generation,
+               ModulaToastPolicy.shouldCoalesce(current: pending, incoming: toast,
+                                                assistiveTechRunning: assistiveTechRunning) {
+                // A burst continuing into the gap stays one item with
+                // the real count; the sleeping task presents the
+                // tracked value, so the latest words are what shows.
+                pendingAdvance = coalesced(pending, with: toast)
+                return
+            }
+            if !paused, ModulaToastPolicy.shouldPreempt(
+                current: pending, incoming: toast, assistiveTechRunning: assistiveTechRunning) {
+                // A higher lane in the gap -- a held error over a pending
+                // confirmation -- takes the island now, and the pending
+                // item goes back to the head of the queue, never dropped.
+                // shouldPreempt already refuses an assistive-held
+                // recovery, and a paused island is not preempted either,
+                // so both keep their place and the arrival queues below.
+                advanceTask?.cancel()
+                advanceTask = nil
+                pendingAdvance = nil
+                queue.insert(pending, at: 0)
                 present(toast)
                 return
             }
@@ -1158,6 +1201,12 @@ final class ModulaToastCenter {
     }
 
     private func advance() {
+        // One pending slot, one owner (review 6382664191): until the
+        // sleeping task presents its item, or a clear or reset cancels
+        // it, no second advance may remove the next queued item and
+        // overwrite the slot -- the first task would wake to a different
+        // id, return, and its item would be gone without a dismissal.
+        guard pendingAdvance == nil else { return }
         queue.removeAll { $0.generation != generation }
         queue = ModulaToastPolicy.pruneStale(queue, now: Date())
         guard !queue.isEmpty else { return }

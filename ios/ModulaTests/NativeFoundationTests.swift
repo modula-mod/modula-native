@@ -1055,6 +1055,106 @@ final class ModulaIslandNotificationTests: XCTestCase {
         XCTAssertEqual(cleared, 0, "a programmatic clear is not the person's tap")
     }
 
+    /// Review 6382664191, the exact sequence: dismiss with a held
+    /// error and a notification queued, admit a confirmation inside
+    /// advance()'s 260 ms gap, then dismiss again before the gap ends.
+    /// The confirmation used to present because `current` was nil, the
+    /// second dismissal overwrote the single pending slot with the
+    /// notification, and the held error vanished without its dismissal
+    /// ever running. The gap belongs to the pending item: the
+    /// confirmation queues, the error presents, and everything behind
+    /// it is retained in lane order.
+    func testAdmitInAdvanceGapThenDismissAgainKeepsHeldError() async throws {
+        let center = ModulaToastCenter()
+        var cleared = 0
+        center.showHeldError(key: "error.home", message: "First")
+        center.showHeldError(key: "error.channels", message: "Could not follow") { cleared += 1 }
+        center.notify(title: "Ada", body: "hi", dedupeKey: "chat.1", onTap: {})
+        center.dismiss()
+        // The held error is captured by the sleeping advance and the
+        // notification is behind it; a confirmation arrives in the gap.
+        center.show("Saved", symbol: "checkmark.circle", tone: .success)
+        XCTAssertNil(center.visible,
+                     "a confirmation cannot take the gap from a pending held error")
+        center.dismiss()
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.message, "Could not follow",
+                       "the held error still presents")
+        XCTAssertEqual(cleared, 0, "and was never dismissed behind the scenes")
+        center.dismiss()
+        XCTAssertEqual(cleared, 1, "its store clearing runs exactly once, by the person")
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.lane, .notification,
+                       "the item behind the error was retained")
+        XCTAssertEqual(center.visible?.title, "Ada")
+        center.dismiss()
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.message, "Saved",
+                       "the gap arrival was queued, not dropped")
+    }
+
+    /// The other direction of the same gap: a held error arriving while
+    /// a plain confirmation is pending takes the island at once, and
+    /// the confirmation it displaced -- and what was behind that --
+    /// still follow.
+    func testHeldErrorInAdvanceGapPreemptsPendingConfirmation() async throws {
+        let center = ModulaToastCenter()
+        var cleared = 0
+        center.showHeldError(key: "error.home", message: "First")
+        center.show("Saved", symbol: "checkmark.circle", tone: .success)
+        center.show("Done", symbol: "checkmark.circle", tone: .success)
+        center.dismiss()
+        center.showHeldError(key: "error.channels", message: "Could not follow") { cleared += 1 }
+        XCTAssertEqual(center.visible?.message, "Could not follow",
+                       "a higher lane in the gap is not made to wait, or lost")
+        center.dismiss()
+        XCTAssertEqual(cleared, 1)
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.message, "Saved",
+                       "the displaced pending item kept its place at the head")
+        center.dismiss()
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.message, "Done", "and the item behind it too")
+    }
+
+    /// A paused island is not preempted in the gap either: the pending
+    /// confirmation presents first and the held error behind it is
+    /// retained, exactly as if the confirmation had been shown.
+    func testHeldErrorInPausedAdvanceGapQueuesBehindPending() async throws {
+        let center = ModulaToastCenter()
+        center.showHeldError(key: "error.home", message: "First")
+        center.show("Saved", symbol: "checkmark.circle", tone: .success)
+        center.setPaused(true)
+        center.dismiss()
+        center.showHeldError(key: "error.channels", message: "Could not follow")
+        XCTAssertNil(center.visible, "paused: nothing preempts the pending item")
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.message, "Saved")
+        center.dismiss()
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.message, "Could not follow",
+                       "the held error queued behind it, never lost")
+    }
+
+    /// A burst continuing into the gap coalesces into the pending item
+    /// rather than queueing a second copy of the same chat behind it.
+    func testBurstInAdvanceGapCoalescesIntoPendingItem() async throws {
+        let center = ModulaToastCenter()
+        center.showHeldError(key: "error.home", message: "First")
+        center.notify(title: "Ada", body: "one", dedupeKey: "chat.1", onTap: {})
+        center.show("Saved", symbol: "checkmark.circle", tone: .success)
+        center.dismiss()
+        center.notify(title: "Ada", body: "two", dedupeKey: "chat.1", onTap: {})
+        XCTAssertNil(center.visible)
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.count, 2, "one item, the real count")
+        XCTAssertEqual(center.visible?.body, "two", "the latest words")
+        center.dismiss()
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.message, "Saved",
+                       "no duplicate chat was queued ahead of it")
+    }
+
     /// Channels list/detail and InMail inbox/thread share one key and
     /// store: the held item belongs to every live instance and leaves
     /// only with the last, whatever order SwiftUI appears/disappears in.
