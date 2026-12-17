@@ -133,8 +133,84 @@ enum ModulaPlural {
 
 // MARK: - Summary
 
+/// Everything the "at a glance" sheet shows beyond the four headline
+/// counts, computed from the posts actually loaded — nothing here is
+/// estimated, fetched, or carried over from another feed.
+struct HomeGlanceStats: Equatable {
+    struct AuthorActivity: Identifiable, Equatable {
+        let author: SocialAuthor
+        let postCount: Int
+        var id: String { author.id }
+    }
+
+    /// Most active authors, most posts first (display name breaks
+    /// ties), top 3.
+    let authors: [AuthorActivity]
+    /// The loaded post with the most likes; nil when none has any.
+    let mostLiked: SocialPost?
+    /// Per-post media mix: every loaded post counted exactly once —
+    /// a video post if it carries any video, else a photo post if it
+    /// carries any other media, else text only. Sums to the loaded
+    /// post count.
+    let photoPosts: Int
+    let videoPosts: Int
+    let textOnlyPosts: Int
+    /// Mean likes per loaded post.
+    let likesPerPost: Double
+    /// `likesPerPost` as a fraction of the most-liked post's count —
+    /// the likes bar's scale, so a bar is always a real proportion.
+    let likesPerPostFraction: Double
+    /// Posts with media as a fraction of all loaded posts.
+    let mediaShare: Double
+
+    static func compute(from posts: [SocialPost]) -> HomeGlanceStats {
+        var byAuthor: [String: (author: SocialAuthor, count: Int)] = [:]
+        var photo = 0
+        var video = 0
+        var textOnly = 0
+        var mostLiked: SocialPost?
+        for post in posts {
+            if let author = post.author {
+                let entry = byAuthor[author.id] ?? (author: author, count: 0)
+                byAuthor[author.id] = (author: entry.author, count: entry.count + 1)
+            }
+            if post.media.contains(where: \.isVideo) {
+                video += 1
+            } else if post.hasMedia {
+                photo += 1
+            } else {
+                textOnly += 1
+            }
+            if post.likeCount > 0, post.likeCount > (mostLiked?.likeCount ?? 0) {
+                mostLiked = post
+            }
+        }
+        let authors = byAuthor.values
+            .map { AuthorActivity(author: $0.author, postCount: $0.count) }
+            .sorted { lhs, rhs in
+                if lhs.postCount != rhs.postCount { return lhs.postCount > rhs.postCount }
+                return lhs.author.displayName.localizedCaseInsensitiveCompare(rhs.author.displayName) == .orderedAscending
+            }
+            .prefix(3)
+        let likes = posts.reduce(0) { $0 + $1.likeCount }
+        let perPost = posts.isEmpty ? 0 : Double(likes) / Double(posts.count)
+        let best = Double(mostLiked?.likeCount ?? 0)
+        return HomeGlanceStats(
+            authors: Array(authors),
+            mostLiked: mostLiked,
+            photoPosts: photo,
+            videoPosts: video,
+            textOnlyPosts: textOnly,
+            likesPerPost: perPost,
+            likesPerPostFraction: best > 0 ? perPost / best : 0,
+            mediaShare: posts.isEmpty ? 0 : Double(posts.filter(\.hasMedia).count) / Double(posts.count)
+        )
+    }
+}
+
 struct HomeSummarySheet: View {
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
 
     private var feedID: String {
         if case .home(let feedID) = app.navigation.currentRoute { return feedID }
@@ -153,19 +229,28 @@ struct HomeSummarySheet: View {
         return HomeFeedSegment.unloaded(id: feedID).title
     }
 
-    private var summary: FeedSummary {
+    /// The posts this sheet may describe: the ones loaded for this feed
+    /// right now, from the same source the headline summary reads.
+    private var loadedPosts: [SocialPost] {
         if isServerFeed {
-            let posts = app.feeds.detailState(for: feedID).items.compactMap { item -> SocialPost? in
+            return app.feeds.detailState(for: feedID).items.compactMap { item -> SocialPost? in
                 if case .post(let post) = item.payload { return post }
                 return nil
             }
-            return FeedSummary.aggregate(from: posts, rankingVersion: nil)
+        }
+        return app.home.visiblePosts(for: mode)
+    }
+
+    private var summary: FeedSummary {
+        if isServerFeed {
+            return FeedSummary.aggregate(from: loadedPosts, rankingVersion: nil)
         }
         return app.home.summary(for: mode)
     }
 
     var body: some View {
         let summary = self.summary
+        let glance = HomeGlanceStats.compute(from: loadedPosts)
         ModulaGlassSheetScaffold(
             title: "\(feedTitle) at a glance",
             subtitle: summary.postCount == 0 ? nil : "Across the \(ModulaPlural.count(summary.postCount, "post")) loaded right now.",
@@ -181,44 +266,226 @@ struct HomeSummarySheet: View {
                 .frame(maxWidth: .infinity).padding(.vertical, 28)
                 .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
             } else {
-                ModulaGlassGroup(spacing: 10) {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                        stat("Posts", summary.postCount, "text.alignleft")
-                        stat("Likes", summary.likeCount, "heart.fill")
-                        stat("Replies", summary.replyCount, "bubble.left.and.bubble.right.fill")
-                        stat("With media", summary.mediaCount, "photo.fill")
-                        if summary.moduleCount > 0 { stat("Module posts", summary.moduleCount, "shippingbox.fill") }
+                statStrip(summary: summary, glance: glance)
+                if let mostLiked = glance.mostLiked {
+                    ModulaGlassSheetSection(title: "Most liked post") {
+                        mostLikedRow(mostLiked)
                     }
                 }
-                if !summary.authorNames.isEmpty {
+                if !glance.authors.isEmpty {
                     ModulaGlassSheetSection(title: "Most active") {
-                        ForEach(Array(summary.authorNames.enumerated()), id: \.offset) { i, name in
+                        ForEach(Array(glance.authors.enumerated()), id: \.element.id) { i, activity in
                             if i > 0 { ModulaGlassRowDivider() }
-                            HStack(spacing: 12) {
-                                ModulaAvatar(initials: String(name.prefix(2)).uppercased(), size: 32, name: name)
-                                Text(name).font(.body.weight(.medium)).lineLimit(2)
-                                Spacer()
-                                if i == 0 { Image(systemName: "crown.fill").foregroundStyle(.yellow).accessibilityLabel("Most posts") }
-                            }
-                            .padding(.horizontal, 16).padding(.vertical, 10)
+                            authorRow(activity, topCount: glance.authors.first?.postCount ?? 1)
                         }
                     }
+                }
+                ModulaGlassSheetSection(title: "Media mix") {
+                    mediaMix(summary: summary, glance: glance)
                 }
             }
         }
     }
 
-    private func stat(_ title: String, _ value: Int, _ symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ModulaGlassSheetIcon(symbol: symbol)
-            Text(value.formatted()).font(.title2.weight(.bold)).monospacedDigit().contentTransition(.numericText())
-            Text(title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+    // MARK: Compact stat strip
+
+    /// The four headline counts in one compact card — a quarter of the
+    /// old 2x2 grid's height — with two proportional bars underneath.
+    private func statStrip(summary: FeedSummary, glance: HomeGlanceStats) -> some View {
+        ModulaGlassSheetSection {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 8) {
+                    miniStat("Posts", summary.postCount, "text.alignleft")
+                    miniStat("Likes", summary.likeCount, "heart.fill")
+                    miniStat("Replies", summary.replyCount, "bubble.left.and.bubble.right.fill")
+                    miniStat("With media", summary.mediaCount, "photo.fill")
+                }
+                Divider()
+                microBar(
+                    label: "Likes per post",
+                    detail: "\(glance.likesPerPost.formatted(.number.precision(.fractionLength(1)))) on average",
+                    fraction: glance.likesPerPostFraction
+                )
+                microBar(
+                    label: "Media share",
+                    detail: "\(summary.mediaCount) of \(summary.postCount)",
+                    fraction: glance.mediaShare
+                )
+                if summary.moduleCount > 0 {
+                    Text("Including \(ModulaPlural.count(summary.moduleCount, "module post")).")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
+    }
+
+    private func miniStat(_ title: String, _ value: Int, _ symbol: String) -> some View {
+        VStack(spacing: 3) {
+            Image(systemName: symbol)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(value.formatted())
+                .font(.title3.weight(.bold))
+                .monospacedDigit()
+                .contentTransition(.numericText())
+            Text(title)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(title), \(value)")
+    }
+
+    private func microBar(label: String, detail: String, fraction: Double) -> some View {
+        HStack(spacing: 10) {
+            Text(label)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 76, alignment: .leading)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.secondary.opacity(0.18))
+                    Capsule().fill(Color.primary.opacity(0.55))
+                        .frame(width: max(0, min(1, fraction)) * geo.size.width)
+                }
+            }
+            .frame(height: 4)
+            Text(detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(label), \(detail)")
+    }
+
+    // MARK: Most liked post
+
+    /// Opens the post itself: the feed has no scroll-to-post mechanism,
+    /// so the row goes to the post's own page rather than pretending
+    /// to jump within the feed.
+    private func mostLikedRow(_ post: SocialPost) -> some View {
+        Button {
+            dismiss()
+            app.navigation.open(.post(post.id, .root))
+        } label: {
+            HStack(spacing: 12) {
+                if let author = post.author {
+                    ModulaAvatar(
+                        initials: String(author.displayName.prefix(2)).uppercased(),
+                        url: author.avatarURL, size: 32, name: author.displayName
+                    )
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    if let author = post.author {
+                        Text(author.displayName).font(.body.weight(.medium)).lineLimit(1)
+                    }
+                    if let text = post.text, !text.isEmpty {
+                        Text(text).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    } else if post.hasMedia {
+                        Text("Media post").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                Label(post.likeCount.formatted(), systemImage: "heart.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.98, haptic: .navigation))
+        .accessibilityLabel("Most liked post by \(post.author?.displayName ?? "an unknown author"), \(ModulaPlural.count(post.likeCount, "like"))")
+        .accessibilityHint("Opens the post")
+        .accessibilityIdentifier("home.summary.most-liked")
+    }
+
+    // MARK: Most active
+
+    private func authorRow(_ activity: HomeGlanceStats.AuthorActivity, topCount: Int) -> some View {
+        Button {
+            dismiss()
+            app.navigation.open(.profile(activity.author.routeID, .overview))
+        } label: {
+            HStack(spacing: 12) {
+                ModulaAvatar(
+                    initials: String(activity.author.displayName.prefix(2)).uppercased(),
+                    url: activity.author.avatarURL, size: 32, name: activity.author.displayName
+                )
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(activity.author.displayName)
+                        .font(.body.weight(.medium))
+                        .lineLimit(1)
+                        .foregroundStyle(.primary)
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.secondary.opacity(0.18)).frame(width: 72, height: 4)
+                        Capsule().fill(Color.primary.opacity(0.55))
+                            .frame(width: 72 * (topCount > 0 ? Double(activity.postCount) / Double(topCount) : 0), height: 4)
+                    }
+                }
+                Spacer(minLength: 0)
+                Text(ModulaPlural.count(activity.postCount, "post"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.98, haptic: .navigation))
+        .accessibilityLabel("\(activity.author.displayName), \(ModulaPlural.count(activity.postCount, "post"))")
+        .accessibilityHint("Opens their identity")
+        .accessibilityIdentifier("home.summary.author.\(activity.author.id)")
+    }
+
+    // MARK: Media mix
+
+    /// One segmented bar, segments exactly proportional to the loaded
+    /// posts in each bucket, with the counts beside it.
+    private func mediaMix(summary: FeedSummary, glance: HomeGlanceStats) -> some View {
+        let total = Double(max(1, summary.postCount))
+        return VStack(alignment: .leading, spacing: 10) {
+            GeometryReader { geo in
+                HStack(spacing: 2) {
+                    if glance.videoPosts > 0 {
+                        Capsule().fill(Color.primary.opacity(0.85))
+                            .frame(width: geo.size.width * Double(glance.videoPosts) / total)
+                    }
+                    if glance.photoPosts > 0 {
+                        Capsule().fill(Color.primary.opacity(0.5))
+                            .frame(width: geo.size.width * Double(glance.photoPosts) / total)
+                    }
+                    if glance.textOnlyPosts > 0 {
+                        Capsule().fill(Color.secondary.opacity(0.3))
+                            .frame(width: geo.size.width * Double(glance.textOnlyPosts) / total)
+                    }
+                }
+            }
+            .frame(height: 8)
+            HStack(spacing: 14) {
+                mixLegend(symbol: "video.fill", label: "Videos", count: glance.videoPosts)
+                mixLegend(symbol: "photo.fill", label: "Photos", count: glance.photoPosts)
+                mixLegend(symbol: "text.alignleft", label: "Text only", count: glance.textOnlyPosts)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Media mix: \(glance.videoPosts) videos, \(glance.photoPosts) with photos, \(glance.textOnlyPosts) text only")
+    }
+
+    private func mixLegend(symbol: String, label: String, count: Int) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbol).font(.caption2).foregroundStyle(.secondary)
+            Text(label).font(.caption.weight(.medium))
+            Text(count.formatted()).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+        }
     }
 }
 
