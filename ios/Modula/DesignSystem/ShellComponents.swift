@@ -859,6 +859,9 @@ struct Lab30RichLinkCard: View {
         .task(id: url) { await load() }
     }
     private func load() async {
+        // External web pages only: never speculatively fetch a modula
+        // or reserved link (which may carry a token).
+        guard ModulaIncomingLink.isExternalWeb(url) else { return }
         // On-device metadata fetch of the public page (no Modula backend involved).
         let provider = LPMetadataProvider()
         guard let meta = try? await provider.startFetchingMetadata(for: url) else { return }

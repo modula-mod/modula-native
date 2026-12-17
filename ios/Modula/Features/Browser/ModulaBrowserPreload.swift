@@ -91,6 +91,9 @@ enum ModulaBrowserPreload {
     /// for the same URL while one is pending/loading/ready is a no-op (it does
     /// not restart the clock); any other URL replaces the held preload.
     static func request(_ url: URL, safetyCheck: @escaping () async -> Bool) {
+        // modula links open natively and reserved flows are never fetched
+        // speculatively.
+        guard ModulaIncomingLink.isExternalWeb(url) else { return }
         ensureObservers()
         ensurePathMonitor()
         if let current, normalized(current.url) == normalized(url), current.state != .failed, !isStale(current) {
@@ -209,10 +212,13 @@ enum ModulaBrowserPreload {
     /// returns false — no preload — and the tap still runs the browser's own
     /// check on open.
     static func safetyAllows(url: URL, client: GreenfieldClient) async -> Bool {
-        let encoded = url.absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
-        guard let value = try? await client.authenticatedJSON("GET", path: "/v1/link-safety?url=\(encoded)") else { return false }
-        let level = ModulaLinkSafety.Level(rawValue: value["level"]?.string ?? "ok") ?? .ok
-        return level != .blocked
+        // Through the guarded seam, not just the guarded request()
+        // above: a non-external link never reaches the fetcher, and
+        // no verdict (failed check included) means no preload.
+        guard let verdict = await ModulaLinkSafety.verdict(for: url, fallbackDomain: url.host ?? "", fetch: { path in
+            try? await client.authenticatedJSON("GET", path: path)
+        }) else { return false }
+        return verdict.level != .blocked
     }
 
     // MARK: - Gates ("slowly" mechanism)

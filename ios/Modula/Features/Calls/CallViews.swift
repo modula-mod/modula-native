@@ -2180,7 +2180,7 @@ struct CallsMyCard: View {
 
     private var handle: String { app.auth.account?.primaryHandle ?? "" }
     private var name: String { app.profile.ownProfile?.displayName ?? app.auth.account?.displayName ?? "@\(handle)" }
-    private var link: URL? { handle.isEmpty ? nil : URL(string: "https://modula.digital/@\(handle)") }
+    private var link: URL? { handle.isEmpty ? nil : ModulaShareLink.profile(handle) }
     private var numberText: String {
         let store = ModulaNumberStore.shared
         guard store.enabled else { return "Modula Number off" }
@@ -2583,7 +2583,7 @@ struct CallsDeviceContactsSheet: View {
     @State private var phase: Phase = .intro
     @State private var onModula: [CallsContact] = []
     @State private var others: [String] = []
-    private static let invite = URL(string: "https://modula.digital")!
+    private static let invite = ModulaShareLink.base
 
     var body: some View {
         NavigationStack {
@@ -4391,9 +4391,7 @@ final class ModulaNumberStore {
     var shareLink: URL { Self.shareLink(for: state.number) }
 
     nonisolated static func shareLink(for number: String) -> URL {
-        let cleaned = String(number.filter { $0.isASCII && ($0.isNumber || $0 == "+") })
-        let base = URL(string: "https://modula.digital/n/")!
-        return cleaned.isEmpty ? base : base.appendingPathComponent(cleaned)
+        ModulaShareLink.modulaNumber(number)
     }
 
     func regenerate() {
