@@ -58,6 +58,35 @@ struct StoryItem: Identifiable, Hashable, Sendable {
     }
 }
 
+/// Additive rail preview from server PR #624 (PR-only when this was
+/// written, so every field stays optional at the wire): the one real
+/// live item the server chose for an expanded card. Absent or null on
+/// older servers, the add-story entry, muted owners and groups with
+/// nothing ready -- never a stand-in.
+struct StoryRailPreview: Hashable, Sendable {
+    let itemID: String
+    let mediaKind: StoryKind
+    let mediaURL: URL?
+    let thumbnailURL: URL?
+    let previewURL: URL?
+    let viewed: Bool
+    let createdAt: Date?
+    let expiresAt: Date?
+
+    /// The still a card may draw. An image prefers its generated
+    /// preview, then thumbnail, then the original; a video may only
+    /// ever show a generated poster, so an inline video with no
+    /// poster keeps the neutral card instead of handing a film file
+    /// to the image pipeline.
+    var cardImageURL: URL? {
+        switch mediaKind {
+        case .image: previewURL ?? thumbnailURL ?? mediaURL
+        case .video: previewURL ?? thumbnailURL
+        case .text, .unknown: nil
+        }
+    }
+}
+
 struct StoryGroup: Identifiable, Hashable, Sendable {
     let id: String
     let author: ConversationParticipant
@@ -68,6 +97,8 @@ struct StoryGroup: Identifiable, Hashable, Sendable {
     /// (`items` stay empty until the group is hydrated), so this is how a rail entry
     /// says "this author has live stories".
     var itemCount: Int? = nil
+    /// Server-chosen rail preview (#624), when the rail carried one.
+    var railPreview: StoryRailPreview? = nil
 
     var ring: StoryRingState {
         if let reportedRing { return reportedRing }
@@ -304,7 +335,27 @@ enum StoryPayloadDecoder {
             items: [],
             isOwn: isOwn,
             reportedRing: ringState(value["ringState"]?.string, isOwn: isOwn),
-            itemCount: value["itemCount"]?.int
+            itemCount: value["itemCount"]?.int,
+            railPreview: railPreview(from: value["preview"])
+        )
+    }
+
+    /// Optional and fail-soft: a missing, null or malformed preview
+    /// (an older server, an unknown kind, no item id) simply means no
+    /// preview -- the rail entry itself always survives.
+    private static func railPreview(from value: JSONValue?) -> StoryRailPreview? {
+        guard let value, let itemID = value["itemId"]?.string, !itemID.isEmpty else { return nil }
+        let kind = StoryKind(parsing: value["mediaKind"]?.string)
+        guard kind == .image || kind == .video else { return nil }
+        return StoryRailPreview(
+            itemID: itemID,
+            mediaKind: kind,
+            mediaURL: url(value["mediaUrl"]?.string),
+            thumbnailURL: url(value["thumbnailUrl"]?.string),
+            previewURL: url(value["previewUrl"]?.string),
+            viewed: value["viewed"]?.bool ?? false,
+            createdAt: MessagingPayloadDecoder.decodeDate(value["createdAt"]?.string),
+            expiresAt: MessagingPayloadDecoder.decodeDate(value["expiresAt"]?.string)
         )
     }
 

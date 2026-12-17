@@ -1292,6 +1292,66 @@ final class StoriesLiquidMorphTests: XCTestCase {
         XCTAssertEqual(StoriesLiquidMorph.previewText(for: words), "Morning")
         XCTAssertNil(StoriesLiquidMorph.previewText(for: group(kind: .text, media: nil, text: "   ")))
     }
+
+    /// Server #624's additive rail preview: decoded when present,
+    /// invisible on older payloads, and a video without a poster
+    /// never becomes an image.
+    func testRailPreviewDecodingIsOptionalAndHonest() {
+        func entry(_ preview: JSONValue?) -> StoryGroup? {
+            var object: [String: JSONValue] = [
+                "groupId": .string("g"), "ownerActorId": .string("a"),
+                "displayName": .string("Ada"), "handle": .string("ada"),
+                "ringState": .string("unviewed"), "itemCount": .number(2),
+                "isOwner": .bool(false),
+            ]
+            if let preview { object["preview"] = preview }
+            return StoryPayloadDecoder.rail(from: .object(["items": .array([.object(object)])])).first
+        }
+        func preview(kind: String, media: String?, thumb: String? = nil,
+                     still: String? = nil) -> JSONValue {
+            var object: [String: JSONValue] = [
+                "itemId": .string("i1"), "mediaKind": .string(kind),
+                "mediaUrl": media.map(JSONValue.string) ?? .null,
+                "viewed": .bool(false),
+                "createdAt": .string("2026-12-17T10:00:00.000Z"),
+                "expiresAt": .string("2026-12-18T10:00:00.000Z"),
+            ]
+            if let thumb { object["thumbnailUrl"] = .string(thumb) }
+            if let still { object["previewUrl"] = .string(still) }
+            return .object(object)
+        }
+        // Older server (no key) and explicit null: entry intact, no preview.
+        XCTAssertEqual(entry(nil)?.id, "g")
+        XCTAssertNil(entry(nil)?.railPreview)
+        XCTAssertNil(entry(.null)?.railPreview)
+        // Image: preview, then thumbnail, then the original.
+        let full = entry(preview(kind: "image", media: "https://example.com/o.jpg",
+                                 thumb: "https://example.com/t.jpg",
+                                 still: "https://example.com/p.jpg"))
+        XCTAssertEqual(full?.railPreview?.itemID, "i1")
+        XCTAssertNotNil(full?.railPreview?.expiresAt)
+        XCTAssertEqual(full.flatMap(StoriesLiquidMorph.previewURL)?.absoluteString,
+                       "https://example.com/p.jpg")
+        XCTAssertEqual(entry(preview(kind: "image", media: "https://example.com/o.jpg",
+                                     thumb: "https://example.com/t.jpg"))
+                        .flatMap(StoriesLiquidMorph.previewURL)?.absoluteString,
+                       "https://example.com/t.jpg")
+        XCTAssertEqual(entry(preview(kind: "image", media: "https://example.com/o.jpg"))
+                        .flatMap(StoriesLiquidMorph.previewURL)?.absoluteString,
+                       "https://example.com/o.jpg")
+        // Video: poster only; an inline film keeps the neutral card.
+        XCTAssertEqual(entry(preview(kind: "video", media: "https://example.com/v.mp4",
+                                     thumb: "https://example.com/poster.jpg"))
+                        .flatMap(StoriesLiquidMorph.previewURL)?.absoluteString,
+                       "https://example.com/poster.jpg")
+        let posterless = entry(preview(kind: "video", media: "https://example.com/v.mp4"))
+        XCTAssertNotNil(posterless?.railPreview)
+        XCTAssertNil(posterless.flatMap(StoriesLiquidMorph.previewURL))
+        // Malformed or unknown previews drop the preview, never the entry.
+        XCTAssertEqual(entry(preview(kind: "text", media: nil))?.id, "g")
+        XCTAssertNil(entry(preview(kind: "text", media: nil))?.railPreview)
+        XCTAssertNil(entry(.object(["mediaKind": .string("image")]))?.railPreview)
+    }
 }
 
 /// 2026-12-17 Home video: bottom clearance, composer placeholder,

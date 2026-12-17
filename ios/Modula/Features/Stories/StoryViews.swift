@@ -135,9 +135,10 @@ struct StoryAvatar: View {
 // shows its real words, and everything else makes the one avatar
 // itself the subject on a clean gradient -- never a blurred copy
 // or a giant monogram behind it (Andrei's 2026-12-17 video), and
-// never dressed up as the story. The server gap, for when server work
-// resumes: a preview (poster URL and kind, or the text) for the
-// representative item on the rail summary itself. The dashed
+// never dressed up as the story. Server PR #624 (PR-only, not yet
+// merged or deployed) adds an optional real preview to the rail
+// summary; when a rail carries one the card shows that still, and
+// when it does not nothing here changes. The dashed
 // circles in Andrei's screenshot are not stories at all -- they are
 // identities from the feed shown while the row is short -- so their
 // cards stay dashed, say "No story yet", and keep their exact tap.
@@ -319,19 +320,25 @@ enum StoriesLiquidMorph {
         )
     }
 
-    /// The only media a card may show as a preview: a hydrated
-    /// item's poster, or its own image. A video file is never handed
-    /// to the image pipeline, a text story has no photo, and a rail
-    /// summary (no items) has no preview at all.
+    /// The only media a card may show as a preview: the server's
+    /// rail preview when the rail carried one (#624 -- its chosen
+    /// item wins, and a posterless video stays neutral rather than
+    /// borrowing another item's still), otherwise a hydrated item's
+    /// poster, or its own image. A video file is never handed to the
+    /// image pipeline, a text story has no photo, and a summary from
+    /// a server without previews has no preview at all.
     static func previewURL(for group: StoryGroup) -> URL? {
+        if let railPreview = group.railPreview { return railPreview.cardImageURL }
         guard let item = group.representative, item.kind != .text else { return nil }
         if let poster = item.media?.posterURL { return poster }
         return item.kind == .image ? item.media?.url : nil
     }
 
-    /// The real words of a hydrated text story, when there are any.
+    /// The real words of a hydrated text story, when there are any
+    /// and no rail preview item owns the card.
     static func previewText(for group: StoryGroup) -> String? {
-        guard let item = group.representative, item.kind == .text,
+        guard group.railPreview == nil,
+              let item = group.representative, item.kind == .text,
               let text = item.text?.trimmingCharacters(in: .whitespacesAndNewlines),
               !text.isEmpty else { return nil }
         return text
@@ -685,7 +692,7 @@ struct StoriesLiquidCell: View {
     private var backdrop: some View {
         if let previewURL, let group {
             ModulaRemoteImage(url: previewURL,
-                              cacheKey: "story-cover:\(group.representative?.id ?? group.id)",
+                              cacheKey: "story-cover:\(group.railPreview?.itemID ?? group.representative?.id ?? group.id)",
                               maximumPixelSize: 432) { phase in
                 switch phase {
                 case .success(let image): Image(uiImage: image).resizable().scaledToFill()
