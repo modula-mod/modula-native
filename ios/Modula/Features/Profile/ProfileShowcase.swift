@@ -619,11 +619,30 @@ enum IdentityTransparentPolicy {
         requested && !systemReduceTransparency && !inAppReduceTransparency
     }
 
-    /// The canvas scrim over the blurred cover. Never raw
-    /// transparency: text keeps a ground in both schemes, and
-    /// increased contrast brings that ground nearly to opaque.
-    static func scrimOpacity(increasedContrast: Bool) -> Double {
-        increasedContrast ? 0.93 : 0.78
+    /// One stop of the canvas scrim over the ambient cover.
+    struct ScrimStop: Equatable, Sendable {
+        var location: Double
+        var opacity: Double
+    }
+
+    /// The scrim is a gradient, not a flat wash. A flat 0.78 of
+    /// light canvas over a light cover is what Andrei filmed on
+    /// 2026-12-17: the whole identity bleached pale, the cover's
+    /// colour gone and nothing to show for the mode. The cover
+    /// keeps its colour at the top, where the hero's own cover
+    /// stands over it; by the name's band the ground is already
+    /// four-fifths canvas, and the cards and posts below rest on
+    /// nearly the canvas itself, tinted rather than exposed.
+    /// Never raw transparency in any band, and increased contrast
+    /// brings the whole ground nearly to opaque.
+    static func scrimStops(increasedContrast: Bool) -> [ScrimStop] {
+        if increasedContrast {
+            return [ScrimStop(location: 0, opacity: 0.95),
+                    ScrimStop(location: 1, opacity: 0.95)]
+        }
+        return [ScrimStop(location: 0, opacity: 0.62),
+                ScrimStop(location: 0.34, opacity: 0.80),
+                ScrimStop(location: 1, opacity: 0.90)]
     }
 }
 
@@ -719,10 +738,21 @@ struct IdentityExpressiveContent: Equatable, Sendable {
     }
 }
 
-/// Transparent mode's ground: this identity's own cover, blurred,
-/// under a canvas scrim. No cover means its own aurora colours, not
-/// somebody else's picture. Identity page only; sheets, posts and
-/// the rest of modula keep their own surfaces.
+/// Transparent mode's ground: this identity's own cover as
+/// ambience, under the canvas gradient above. No cover means its
+/// own aurora colours, not somebody else's picture. Identity page
+/// only; sheets, posts and the rest of modula keep their own
+/// surfaces.
+///
+/// This view may never take part in the page's layout. It first
+/// stood as a child of the page ZStack, an unframed
+/// `scaledToFill` image: a wide cover filled the screen's height
+/// by running far past its width, the ZStack grew to the picture,
+/// and the identity itself was carried off with it -- the huge
+/// faded cover and the blank page Andrei filmed. The caller puts
+/// it in `.background`, and in here the picture is framed to the
+/// exact container and clipped, so whatever the cover's shape,
+/// the layout is the opaque page's layout, point for point.
 struct IdentityTransparentBackground: View {
     let profile: ModulaProfile
     let tint: Color
@@ -735,27 +765,41 @@ struct IdentityTransparentBackground: View {
     }
 
     var body: some View {
-        ZStack {
-            if let url = profile.coverURL {
-                ModulaRemoteImage(url: url, cacheKey: "cover:\(url.path)",
-                                  maximumPixelSize: 900) { phase in
-                    switch phase {
-                    case .success(let image):
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFill()
-                            .scaleEffect(1.18)
-                            .blur(radius: 38, opaque: true)
-                    default:
-                        aurora
+        GeometryReader { geo in
+            ZStack {
+                if let url = profile.coverURL {
+                    ModulaRemoteImage(url: url, cacheKey: "cover:\(url.path)",
+                                      maximumPixelSize: 900) { phase in
+                        switch phase {
+                        case .success(let image):
+                            Image(uiImage: image)
+                                .resizable()
+                                .scaledToFill()
+                                // Blur takes the picture's detail, not
+                                // its colour: a little saturation back,
+                                // so the ambience is the cover's own
+                                // rather than a grey memory of it.
+                                .saturation(1.25)
+                                .contrast(1.05)
+                                .scaleEffect(1.12)
+                                .blur(radius: 30, opaque: true)
+                        default:
+                            aurora
+                        }
                     }
+                } else {
+                    aurora
                 }
-            } else {
-                aurora
+                let canvas = ModulaPalette.resolve(app.appearance, scheme: scheme).canvas
+                LinearGradient(
+                    stops: IdentityTransparentPolicy.scrimStops(
+                        increasedContrast: increasedContrast)
+                        .map { Gradient.Stop(color: canvas.opacity($0.opacity),
+                                             location: $0.location) },
+                    startPoint: .top, endPoint: .bottom)
             }
-            ModulaPalette.resolve(app.appearance, scheme: scheme).canvas
-                .opacity(IdentityTransparentPolicy.scrimOpacity(
-                    increasedContrast: increasedContrast))
+            .frame(width: geo.size.width, height: geo.size.height)
+            .clipped()
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
@@ -781,6 +825,11 @@ struct IdentityExpressiveCards: View {
     let tint: Color
     let canOpenPosts: Bool
     let canOpenModules: Bool
+    /// The ambient cover is under these cards: their glass is
+    /// regular whatever the chosen intensity, and the tinted
+    /// place card carries a surface ground, so no card's words
+    /// ever fight the picture behind them.
+    var transparent = false
     var onPosts: () -> Void
     var onFollowers: () -> Void
     var onFollowing: () -> Void
@@ -789,6 +838,7 @@ struct IdentityExpressiveCards: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openURL) private var openURL
+    @ModulaLivePalette private var palette
 
     private var content: IdentityExpressiveContent { .make(profile, isOwn: isOwn) }
 
@@ -806,7 +856,7 @@ struct IdentityExpressiveCards: View {
                 .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 12)
                 .frame(minHeight: 36)
-                .modulaGlass(in: Capsule(), interactive: false)
+                .modulaGlass(in: Capsule(), interactive: false, neverClear: transparent)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("Focus, \(focus)")
                 .accessibilityIdentifier("profile.expressive.focus")
@@ -840,7 +890,7 @@ struct IdentityExpressiveCards: View {
                 }
                 .buttonStyle(.plain)
                 .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous),
-                             interactive: true)
+                             interactive: true, neverClear: transparent)
                 .accessibilityIdentifier("profile.expressive.addPlace")
             }
             LazyVGrid(
@@ -879,6 +929,10 @@ struct IdentityExpressiveCards: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             ZStack(alignment: .trailing) {
+                // A tint wash alone was a ground only while the
+                // canvas stood behind it; over the ambient cover
+                // the card carries its own.
+                if transparent { palette.surface.opacity(0.85) }
                 LinearGradient(colors: [tint.opacity(0.20), tint.opacity(0.05)],
                                startPoint: .topLeading, endPoint: .bottomTrailing)
                 Circle().strokeBorder(tint.opacity(0.22), lineWidth: 1.5)
@@ -921,7 +975,7 @@ struct IdentityExpressiveCards: View {
         }
         .buttonStyle(.plain)
         .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous),
-                     interactive: true)
+                     interactive: true, neverClear: transparent)
         .accessibilityLabel("Your place, \(label), \(title)")
         .accessibilityHint("Opens Edit Identity")
         .accessibilityIdentifier("profile.expressive.ownerPlace")
@@ -961,7 +1015,7 @@ struct IdentityExpressiveCards: View {
         .padding(12)
         .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
         .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous),
-                     interactive: false)
+                     interactive: false, neverClear: transparent)
     }
 
     @ViewBuilder
@@ -1032,7 +1086,7 @@ struct IdentityExpressiveCards: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous),
-                     interactive: false)
+                     interactive: false, neverClear: transparent)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("profile.expressive.about")
     }
