@@ -711,4 +711,72 @@ final class StoryCameraPolicyTests: XCTestCase {
         assertPoint(StoryCameraFocusPoint.devicePoint(tap: CGPoint(x: 20, y: 40), previewSize: preview, frameSize: frame, position: .front),
                     0.8, 0.8)
     }
+
+    // MARK: - Camera truth (2026-12-17 video pass)
+
+    func testModeWindowNeverRestsOnAClippedLabel() {
+        let modes = StoryCaptureMode.allCases
+        XCTAssertEqual(StoryCameraModeWindow.visible(modes: modes, selected: .photo), [.text, .photo, .video])
+        XCTAssertEqual(StoryCameraModeWindow.visible(modes: modes, selected: .boomerang), [.video, .boomerang, .handsFree])
+        XCTAssertEqual(StoryCameraModeWindow.visible(modes: modes, selected: .ar), [.handsFree, .ar, .layout])
+        XCTAssertEqual(StoryCameraModeWindow.visible(modes: [.photo, .video], selected: .video), [.photo, .video])
+        // Full words, always.
+        XCTAssertEqual(StoryCaptureMode.boomerang.rawValue, "Boomerang")
+        XCTAssertEqual(StoryCaptureMode.handsFree.rawValue, "Hands-free")
+    }
+
+    func testFiltersAndEffectsOnlyWhereCaptureCarriesThem() {
+        XCTAssertTrue(StoryCameraAvailability.offersFiltersAndEffects(mode: .photo))
+        for mode in [StoryCaptureMode.video, .boomerang, .handsFree, .ar, .text, .layout] {
+            XCTAssertFalse(StoryCameraAvailability.offersFiltersAndEffects(mode: mode), "\(mode)")
+        }
+        XCTAssertFalse(StoryCameraAvailability.captureReady(mode: .photo, isReady: true, hasFrame: false, usesAREffect: false))
+        XCTAssertFalse(StoryCameraAvailability.captureReady(mode: .photo, isReady: false, hasFrame: true, usesAREffect: false))
+        XCTAssertTrue(StoryCameraAvailability.captureReady(mode: .photo, isReady: true, hasFrame: true, usesAREffect: false))
+    }
+
+    func testFaceEffectSaysWhenNoFaceIsInFrame() {
+        XCTAssertNotNil(StoryCameraAvailability.faceHint(effect: .glasses, faceCount: 0))
+        XCTAssertNil(StoryCameraAvailability.faceHint(effect: .glasses, faceCount: 1))
+        XCTAssertNil(StoryCameraAvailability.faceHint(effect: .portrait, faceCount: 0))
+        XCTAssertNil(StoryCameraAvailability.faceHint(effect: .none, faceCount: 0))
+    }
+
+    func testOnlyRenderableEffectsAreOffered() {
+        XCTAssertTrue(CameraEffect.builtInPack().allSatisfy { $0.rendersInCamera })
+        let lutOnly = CameraEffect(
+            id: "lut-only-2", title: "LUT", kind: .filter, category: .colour, source: .forge,
+            systemImage: "wand.and.stars",
+            spec: CameraEffectSpec(steps: [CameraEffectSpecStep(op: .lut, assetUrl: "https://example.com/g.cube")]))
+        XCTAssertFalse(lutOnly.rendersInCamera)
+        XCTAssertFalse(CameraDeviceCapabilities.canRun(lutOnly))
+        let mixed = CameraEffect(
+            id: "mixed", title: "Mixed", kind: .filter, category: .colour, source: .forge,
+            systemImage: "wand.and.stars",
+            spec: CameraEffectSpec(steps: [
+                CameraEffectSpecStep(op: .saturation, value: CameraEffectSpecValue(0.2)),
+                CameraEffectSpecStep(op: .overlay, assetUrl: "https://example.com/d.png"),
+            ]))
+        XCTAssertFalse(mixed.rendersInCamera, "a declared overlay with no renderer is still a promise not kept")
+        let empty = CameraEffect(
+            id: "empty", title: "Empty", kind: .filter, category: .colour, source: .forge,
+            systemImage: "wand.and.stars", spec: CameraEffectSpec(steps: []))
+        XCTAssertFalse(empty.rendersInCamera)
+    }
+
+    func testEmptyLayoutCannotShare() {
+        XCTAssertTrue(StoryLayoutSharePolicy.isEmptyLayout(hasLayout: true, imageCount: 0))
+        XCTAssertFalse(StoryLayoutSharePolicy.canShare(hasLayout: true, imageCount: 0, hasPrepared: true))
+        XCTAssertTrue(StoryLayoutSharePolicy.canShare(hasLayout: true, imageCount: 1, hasPrepared: true))
+        XCTAssertFalse(StoryLayoutSharePolicy.canShare(hasLayout: true, imageCount: 1, hasPrepared: false))
+        XCTAssertTrue(StoryLayoutSharePolicy.canShare(hasLayout: false, imageCount: 0, hasPrepared: true))
+    }
+
+    func testLibrarySingleSelectReplacesItsPick() {
+        XCTAssertEqual(ModulaPhotoPickerRules.toggled(selection: [], id: "a", maxSelection: 1), ["a"])
+        XCTAssertEqual(ModulaPhotoPickerRules.toggled(selection: ["a"], id: "b", maxSelection: 1), ["b"])
+        XCTAssertEqual(ModulaPhotoPickerRules.toggled(selection: ["a"], id: "a", maxSelection: 1), [])
+        XCTAssertEqual(ModulaPhotoPickerRules.toggled(selection: ["a"], id: "b", maxSelection: 2), ["a", "b"])
+        XCTAssertNil(ModulaPhotoPickerRules.toggled(selection: ["a", "b"], id: "c", maxSelection: 2))
+    }
 }
