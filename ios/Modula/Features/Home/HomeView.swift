@@ -3903,15 +3903,391 @@ enum HomePreset: String, CaseIterable, Identifiable {
     }
 }
 
-/// Edit Home as a visual editor (Andrei, 2026-12-15: "make it
-/// better, much better"): a live miniature of the Home being built,
-/// presets as cards, the sections on Home as a drag-to-reorder list
-/// with a remove on each, the rest as a gallery to add from, the
-/// person's real Board widgets with the real widget gallery, undo
-/// for every change in the sheet, and Reset. It was one settings
-/// list of toggles. Persists immediately through the same keys as
-/// before, which the account purge already clears on an identity
-/// switch, so one identity's Home never reaches the next.
+/// Pure maths and rules for the Customise Home editor, kept out of
+/// the view so they can be tested without a screen.
+enum HomeEditorPolicy {
+    /// Scroll distance over which the sticky preview collapses.
+    static let collapseDistance: CGFloat = 120
+    static let expandedPreviewHeight: CGFloat = 224
+    static let collapsedPreviewHeight: CGFloat = 44
+
+    /// 0 expanded, 1 collapsed, quantised to 1/240 so sub-pixel
+    /// scroll noise does not re-render the preview. Overscroll
+    /// pins at 0: the preview never collapses before the list
+    /// has really moved.
+    static func collapseProgress(offset: CGFloat) -> Double {
+        let raw = min(1, max(0, Double(offset / collapseDistance)))
+        return (raw * 240).rounded() / 240
+    }
+
+    static func previewHeight(progress: Double) -> CGFloat {
+        expandedPreviewHeight - (expandedPreviewHeight - collapsedPreviewHeight) * CGFloat(progress)
+    }
+
+    /// The sections the preview shows: the staged preset's while
+    /// one is being previewed, otherwise the saved layout's.
+    /// Visible and available only, in order.
+    static func previewSections(current: [HomeSectionLayout.Entry],
+                                stagedPreset: HomePreset?,
+                                available: Set<HomeSection>) -> [HomeSection] {
+        let source = stagedPreset.map { HomeSectionLayout.decode($0.raw) } ?? current
+        return source.filter { $0.visible && available.contains($0.section) }.map(\.section)
+    }
+
+    /// Gallery search: title or blurb, case-insensitive, leading
+    /// and trailing space ignored. An empty query matches all.
+    static func matches(_ section: HomeSection, query: String) -> Bool {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !needle.isEmpty else { return true }
+        return section.title.lowercased().contains(needle)
+            || section.blurb.lowercased().contains(needle)
+    }
+}
+
+/// Scroll progress for the sticky preview, owned apart from the
+/// editor so a scroll frame never re-renders the list under it.
+@MainActor @Observable
+final class HomePreviewCollapseState {
+    private(set) var progress: Double = 0
+
+    func update(offset: CGFloat) {
+        let next = HomeEditorPolicy.collapseProgress(offset: offset)
+        if next != progress { progress = next }
+    }
+}
+
+extension View {
+    /// Feed one list's own geometry to the Customise Home preview.
+    /// Attach to the list itself; the sample is quantised so the
+    /// action runs only when the offset really moves.
+    func customiseHomePreviewScroll(state: HomePreviewCollapseState) -> some View {
+        onScrollGeometryChange(for: CGFloat.self) { geometry in
+            ((geometry.contentOffset.y + geometry.contentInsets.top) * 2).rounded() / 2
+        } action: { _, offset in
+            state.update(offset: offset)
+        }
+    }
+}
+
+/// A pocket drawing of a Home section: its own shapes and symbols
+/// at miniature scale. The section's layout, never invented
+/// content — no names, no numbers, nothing the section would not
+/// really show.
+private struct SectionMiniature: View {
+    let section: HomeSection
+    @ModulaLivePalette private var palette
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(palette.canvas)
+            content
+                .padding(6)
+        }
+        .frame(width: 62, height: 44)
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .strokeBorder(palette.separator, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch section {
+        case .stories:
+            HStack(spacing: 4) {
+                ForEach(0..<4, id: \.self) { index in
+                    Circle()
+                        .strokeBorder(index == 0 ? palette.accent : Color.primary.opacity(0.3), lineWidth: 1.5)
+                        .frame(width: 11, height: 11)
+                }
+            }
+        case .greeting:
+            HStack(spacing: 5) {
+                Image(systemName: "sun.max")
+                    .font(.system(size: 13))
+                    .foregroundStyle(palette.accent)
+                VStack(alignment: .leading, spacing: 3) {
+                    line(24)
+                    line(16)
+                }
+            }
+        case .quickActions:
+            VStack(spacing: 3) {
+                HStack(spacing: 3) {
+                    block(13, 10, accent: true)
+                    block(13, 10)
+                }
+                HStack(spacing: 3) {
+                    block(13, 10)
+                    block(13, 10)
+                }
+            }
+        case .composer:
+            HStack(spacing: 4) {
+                dot(11)
+                line(30)
+            }
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, minHeight: 20)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(palette.surface))
+        case .modules:
+            HStack(spacing: 3) {
+                block(14, 18, accent: true)
+                block(14, 18)
+                block(14, 18)
+            }
+        case .today:
+            VStack(alignment: .leading, spacing: 3) {
+                Capsule().fill(palette.accent).frame(width: 30, height: 4)
+                HStack(spacing: 3) {
+                    dot(5)
+                    dot(5)
+                    dot(5)
+                    dot(5)
+                }
+                line(26)
+            }
+        case .moliboo:
+            Image(systemName: "sparkles")
+                .font(.system(size: 15))
+                .foregroundStyle(palette.accent)
+        case .board:
+            HStack(spacing: 3) {
+                block(22, 26, accent: true)
+                VStack(spacing: 3) {
+                    block(14, 12)
+                    block(14, 12)
+                }
+            }
+        case .pinnedModules:
+            HStack(spacing: 3) {
+                block(12, 18)
+                block(12, 18, accent: true)
+                block(12, 18)
+            }
+        case .connect:
+            Image(systemName: "antenna.radiowaves.left.and.right")
+                .font(.system(size: 14))
+                .foregroundStyle(palette.accent)
+        case .favourites:
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 4) {
+                    star
+                    line(22)
+                }
+                HStack(spacing: 4) {
+                    star
+                    line(22)
+                }
+            }
+        case .recentChats:
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 4) {
+                    dot(9)
+                    line(28)
+                }
+                HStack(spacing: 4) {
+                    dot(9)
+                    line(28)
+                }
+            }
+        case .reels:
+            ZStack {
+                block(32, 24)
+                Image(systemName: "play.fill")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.white)
+            }
+        case .quote:
+            HStack(alignment: .top, spacing: 4) {
+                Image(systemName: "quote.opening")
+                    .font(.system(size: 10))
+                    .foregroundStyle(palette.accent)
+                VStack(alignment: .leading, spacing: 3) {
+                    line(26)
+                    line(18)
+                }
+            }
+        }
+    }
+
+    private var star: some View {
+        Image(systemName: "star.fill")
+            .font(.system(size: 8))
+            .foregroundStyle(palette.accent)
+    }
+
+    private func dot(_ size: CGFloat) -> some View {
+        Circle()
+            .fill(Color.primary.opacity(0.25))
+            .frame(width: size, height: size)
+    }
+
+    private func line(_ width: CGFloat) -> some View {
+        Capsule()
+            .fill(Color.primary.opacity(0.22))
+            .frame(width: width, height: 3)
+    }
+
+    private func block(_ width: CGFloat, _ height: CGFloat, accent: Bool = false) -> some View {
+        RoundedRectangle(cornerRadius: 3, style: .continuous)
+            .fill(accent ? palette.accent.opacity(0.45) : palette.surface)
+            .frame(width: width, height: height)
+    }
+}
+
+/// The sticky preview at the top of Customise Home: the Home being
+/// built, named section by section under the same text tabs,
+/// melting into a slim strip as the list scrolls. A miniature, and
+/// it says so by being one: the sections are the real order and
+/// names, never invented content inside them. Its collapse
+/// progress lives in its own state object, so a scroll frame
+/// re-renders only this card.
+private struct HomePreviewCard: View {
+    let collapse: HomePreviewCollapseState
+    let sections: [HomeSection]
+    let totalCount: Int
+    let presetTitle: String
+    let presetSymbol: String
+    let isStaged: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ModulaLivePalette private var palette
+
+    var body: some View {
+        let progress = collapse.progress
+        ZStack(alignment: .top) {
+            expanded
+                .opacity(1 - progress)
+            collapsed
+                .opacity(progress)
+        }
+        .frame(height: HomeEditorPolicy.previewHeight(progress: progress))
+        .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
+            .strokeBorder(palette.separator, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8), value: sections)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
+    }
+
+    private var accessibilityText: String {
+        let names = sections.map(\.title).joined(separator: ", ")
+        let list = names.isEmpty ? "just your feed" : names + ", then your feed"
+        return isStaged
+            ? "Previewing the \(presetTitle) preset: \(list). Nothing is saved until you apply it."
+            : "Preview: \(list)"
+    }
+
+    private var expanded: some View {
+        HStack(alignment: .top, spacing: 16) {
+            miniHome
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Your Home").font(.headline)
+                Text("\(sections.count) of \(totalCount) sections on")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
+                if isStaged {
+                    Label("Previewing \(presetTitle)", systemImage: "eye")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(palette.accent)
+                } else {
+                    Label(presetTitle, systemImage: presetSymbol)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(presetTitle == "Custom" ? palette.secondary : palette.accent)
+                }
+                Text(isStaged
+                     ? "Not saved yet — apply it below, or tap the preset again to put it away."
+                     : "Every change you make below shows up here as you make it.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(height: HomeEditorPolicy.expandedPreviewHeight)
+    }
+
+    private var miniHome: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 8) {
+                Text("Board").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                VStack(spacing: 2) {
+                    Text("Following").font(.system(size: 9, weight: .bold))
+                    Capsule().fill(palette.accent).frame(height: 2)
+                }
+                Text("For You").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+            }
+            Rectangle().fill(palette.separator).frame(height: 1)
+            ForEach(sections.prefix(7)) { section in
+                HStack(spacing: 5) {
+                    Image(systemName: section.symbol).font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(palette.accent)
+                    Text(section.title).font(.system(size: 8, weight: .semibold)).lineLimit(1)
+                }
+                .padding(.horizontal, 6)
+                .frame(maxWidth: .infinity, minHeight: 17, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(palette.surface))
+                .transition(.opacity)
+            }
+            if sections.count > 7 {
+                Text("+\(sections.count - 7) more").font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.primary.opacity(0.06))
+                .frame(height: 24)
+                .overlay(Text("Your feed").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary))
+        }
+        .padding(8)
+        .frame(width: 148, height: HomeEditorPolicy.expandedPreviewHeight - 28, alignment: .top)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(palette.canvas))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
+            .strokeBorder(Color.primary.opacity(0.25), lineWidth: 1.5))
+        .clipped()
+    }
+
+    private var collapsed: some View {
+        HStack(spacing: 8) {
+            Text("Your Home").font(.subheadline.weight(.bold))
+            HStack(spacing: 5) {
+                ForEach(sections.prefix(6)) { section in
+                    Image(systemName: section.symbol)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 8)
+            if isStaged {
+                Image(systemName: "eye")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(palette.accent)
+            }
+            Text("\(sections.count) of \(totalCount) · \(presetTitle)")
+                .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: HomeEditorPolicy.collapsedPreviewHeight)
+    }
+}
+
+/// Edit Home as a visual editor. The 2026-12-17 overhaul (Andrei:
+/// "fully overhaul. Nice UI, Nicer flow and more") replaced the
+/// first visual editor of 2026-12-15: a sticky live preview that
+/// renders the real section order and melts into a slim strip as
+/// you scroll; one continuous surface under it — presets as
+/// compact chips that preview in the card before they apply, the
+/// sections on Home as a drag-to-reorder list, then one gallery
+/// holding every section with a miniature of itself and its state
+/// in place, the person's real Board widgets as a group of their
+/// own, and a plain statement of where the layout lives. Undo and
+/// redo cover every change in the sheet, Reset included. It
+/// persists immediately through the same keys as before, which
+/// the account purge already clears on an identity switch, so one
+/// identity's Home never reaches the next.
 /// A section is only offered while it can actually show something:
 /// Today stays out until its game-systems routes exist, instead of
 /// a toggle that changes nothing on Home.
@@ -3926,6 +4302,10 @@ struct HomeSectionEditor: View {
     @State private var expanded: HomeSection?
     @State private var showsWidgetGallery = false
     @State private var history: [Snapshot] = []
+    @State private var redoStack: [Snapshot] = []
+    @State private var stagedPreset: HomePreset?
+    @State private var galleryQuery = ""
+    @State private var previewCollapse = HomePreviewCollapseState()
 
     private struct Snapshot {
         var entries: [HomeSectionLayout.Entry]
@@ -3937,20 +4317,35 @@ struct HomeSectionEditor: View {
     }
     private var availableEntries: [HomeSectionLayout.Entry] { entries.filter { isAvailable($0.section) } }
     private var onHome: [HomeSectionLayout.Entry] { availableEntries.filter(\.visible) }
-    private var offHome: [HomeSectionLayout.Entry] { availableEntries.filter { !$0.visible } }
-    private var visibleSections: [HomeSection] { onHome.map(\.section) }
     private var activePreset: HomePreset? { HomePreset.allCases.first { HomeSectionLayout.encode(entries) == $0.raw } }
+    private var availableSections: Set<HomeSection> { Set(HomeSection.allCases.filter(isAvailable)) }
+    private var previewSections: [HomeSection] {
+        HomeEditorPolicy.previewSections(current: entries, stagedPreset: stagedPreset, available: availableSections)
+    }
+    private var galleryEntries: [HomeSectionLayout.Entry] {
+        availableEntries.filter { HomeEditorPolicy.matches($0.section, query: galleryQuery) }
+    }
 
     /// Every change remembers the Home before it, so Undo is always
-    /// one tap and a preset or Reset is never a trap.
-    private func change(_ work: () -> Void) {
+    /// one tap and a preset or Reset is never a trap. A fresh change
+    /// clears the redo stack and any staged preset preview: what
+    /// you see is what is saved.
+    private func recordSnapshot() {
         history.append(Snapshot(entries: entries, optionsRaw: optionsRaw))
         if history.count > 30 { history.removeFirst() }
+        redoStack.removeAll()
+        stagedPreset = nil
+    }
+
+    private func change(_ work: () -> Void) {
+        recordSnapshot()
         withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.82)) { work() }
     }
 
     private func undo() {
         guard let last = history.popLast() else { return }
+        redoStack.append(Snapshot(entries: entries, optionsRaw: optionsRaw))
+        stagedPreset = nil
         withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.82)) {
             entries = last.entries
             optionsRaw = last.optionsRaw
@@ -3958,72 +4353,76 @@ struct HomeSectionEditor: View {
         HapticEngine.shared.play(.selection)
     }
 
+    private func redo() {
+        guard let next = redoStack.popLast() else { return }
+        history.append(Snapshot(entries: entries, optionsRaw: optionsRaw))
+        stagedPreset = nil
+        withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.82)) {
+            entries = next.entries
+            optionsRaw = next.optionsRaw
+        }
+        HapticEngine.shared.play(.selection)
+    }
+
+    private func announce(_ message: String) {
+        UIAccessibility.post(notification: .announcement, argument: message)
+    }
+
+    /// Tapping a preset stages it in the preview only — nothing is
+    /// saved until Apply. Tapping the staged preset again, or the
+    /// one already applied, puts the preview away.
+    private func stage(_ preset: HomePreset) {
+        if stagedPreset == preset || (stagedPreset == nil && activePreset == preset) {
+            stagedPreset = nil
+        } else {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85)) {
+                stagedPreset = preset
+            }
+        }
+        HapticEngine.shared.play(.selection)
+    }
+
+    private func applyStagedPreset() {
+        guard let preset = stagedPreset else { return }
+        change { entries = HomeSectionLayout.decode(preset.raw) }
+        HapticEngine.shared.play(.success)
+        announce("\(preset.title) preset applied")
+    }
+
+    private func toggle(_ section: HomeSection) {
+        guard let entry = entries.first(where: { $0.section == section }) else { return }
+        let on = entry.visible
+        change {
+            guard let index = entries.firstIndex(where: { $0.section == section }) else { return }
+            if on {
+                entries[index].visible = false
+                if expanded == section { expanded = nil }
+            } else {
+                var moved = entries.remove(at: index)
+                moved.visible = true
+                entries.append(moved)
+            }
+        }
+        HapticEngine.shared.play(on ? .selection : .success)
+        announce(on ? "\(section.title) removed from Home" : "\(section.title) added to Home")
+    }
+
     var body: some View {
-        let active = activePreset
         NavigationStack {
-            List {
-                Section {
-                    preview(active: active)
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                }
-                Section("Presets") {
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 10) {
-                            ForEach(HomePreset.allCases) { preset in
-                                presetCard(preset, on: active == preset)
-                            }
-                        }
-                        .padding(.vertical, 2)
+            VStack(spacing: 0) {
+                previewHeader
+                ScrollViewReader { proxy in
+                    List {
+                        presetsSection
+                        onHomeSection(proxy: proxy)
+                        gallerySection
+                        widgetsSection
+                        savedSection
                     }
-                    .scrollIndicators(.hidden)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                }
-                Section {
-                    ForEach(onHome) { entry in
-                        sectionRow(entry)
-                    }
-                    .onMove { from, to in
-                        change {
-                            var visible = onHome
-                            visible.move(fromOffsets: from, toOffset: to)
-                            let visibleIDs = Set(visible.map(\.id))
-                            entries = visible + entries.filter { !visibleIDs.contains($0.id) }
-                        }
-                        HapticEngine.shared.play(.success)
-                    }
-                    if onHome.isEmpty {
-                        Text("Just your feed. Add a section below whenever you like.")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
-                } header: {
-                    Text("On your Home")
-                } footer: {
-                    Text("Drag to reorder. Your feed always stays at the bottom, and Following stays chronological.")
-                }
-                if !offHome.isEmpty {
-                    Section("Add to Home") {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 10)], spacing: 10) {
-                            ForEach(offHome) { entry in
-                                addCard(entry.section)
-                            }
-                        }
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                    }
-                }
-                Section {
-                    widgets
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                } header: {
-                    Text("Board widgets")
-                } footer: {
-                    Text("Your real widgets, at their real sizes. Placement and size are edited on the Board itself.")
+                    .environment(\.editMode, .constant(.active))
+                    .customiseHomePreviewScroll(state: previewCollapse)
                 }
             }
-            .environment(\.editMode, .constant(.active))
             .navigationTitle("Customise Home")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -4035,16 +4434,27 @@ struct HomeSectionEditor: View {
                         }
                         HapticEngine.shared.play(.warning)
                     }
+                    .accessibilityIdentifier("home.edit.reset")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        undo()
-                    } label: {
-                        Image(systemName: "arrow.uturn.backward")
+                    HStack(spacing: 4) {
+                        Button {
+                            undo()
+                        } label: {
+                            Image(systemName: "arrow.uturn.backward")
+                        }
+                        .disabled(history.isEmpty)
+                        .accessibilityLabel("Undo")
+                        .accessibilityIdentifier("home.edit.undo")
+                        Button {
+                            redo()
+                        } label: {
+                            Image(systemName: "arrow.uturn.forward")
+                        }
+                        .disabled(redoStack.isEmpty)
+                        .accessibilityLabel("Redo")
+                        .accessibilityIdentifier("home.edit.redo")
                     }
-                    .disabled(history.isEmpty)
-                    .accessibilityLabel("Undo")
-                    .accessibilityIdentifier("home.edit.undo")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     MessagesDoneButton { dismiss() }
@@ -4066,36 +4476,246 @@ struct HomeSectionEditor: View {
         .accessibilityIdentifier("home.edit.sheet")
     }
 
-    private func presetCard(_ preset: HomePreset, on: Bool) -> some View {
+    /// The sticky zone: the preview card, and — while a preset is
+    /// staged — the bar that applies or puts it away. It never
+    /// scrolls; the card itself melts as the list moves.
+    private var previewHeader: some View {
+        VStack(spacing: 8) {
+            HomePreviewCard(collapse: previewCollapse,
+                            sections: previewSections,
+                            totalCount: availableEntries.count,
+                            presetTitle: stagedPreset?.title ?? activePreset?.title ?? "Custom",
+                            presetSymbol: stagedPreset?.symbol ?? activePreset?.symbol ?? "slider.horizontal.3",
+                            isStaged: stagedPreset != nil)
+            if let stagedPreset {
+                stagedBar(stagedPreset)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+        .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.85), value: stagedPreset)
+    }
+
+    private func stagedBar(_ preset: HomePreset) -> some View {
+        HStack(spacing: 10) {
+            Label("Previewing \(preset.title)", systemImage: "eye")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(palette.accent)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Button("Discard") {
+                stagedPreset = nil
+                HapticEngine.shared.play(.selection)
+            }
+            .font(.subheadline.weight(.semibold))
+            .accessibilityIdentifier("home.edit.preset.discard")
+            Button {
+                applyStagedPreset()
+            } label: {
+                Text("Apply")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+            }
+            .buttonStyle(.plain)
+            .modulaPrimaryCTA()
+            .accessibilityIdentifier("home.edit.preset.apply")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(palette.surface))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
+            .strokeBorder(palette.accent.opacity(0.5), lineWidth: 1))
+        .transition(.opacity)
+    }
+
+    @ViewBuilder
+    private var presetsSection: some View {
+        Section("Presets") {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(HomePreset.allCases) { preset in
+                        presetChip(preset)
+                    }
+                }
+                .scrollTargetLayout()
+                .padding(.vertical, 2)
+                .padding(.trailing, 28)
+            }
+            .scrollTargetBehavior(.viewAligned)
+            .overlay(alignment: .trailing) {
+                LinearGradient(colors: [.clear, palette.canvas],
+                               startPoint: .leading, endPoint: .trailing)
+                    .frame(width: 28)
+                    .allowsHitTesting(false)
+            }
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+        }
+    }
+
+    /// One compact chip per preset: symbol, name and section count,
+    /// always whole at rest — the row snaps chip to chip and fades
+    /// at the edge instead of slicing a word in half. A chip
+    /// previews; it never applies on its own.
+    private func presetChip(_ preset: HomePreset) -> some View {
+        let applied = stagedPreset == nil && activePreset == preset
+        let staged = stagedPreset == preset
         let count = preset.sections.filter(isAvailable).count
         return Button {
-            change { entries = HomeSectionLayout.decode(preset.raw) }
-            HapticEngine.shared.play(.success)
+            stage(preset)
         } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                Image(systemName: preset.symbol)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(on ? palette.accent : palette.secondary)
-                Text(preset.title).font(.subheadline.weight(.bold)).foregroundStyle(.primary)
-                Text("\(count) sections").font(.caption).foregroundStyle(.secondary)
-                // The preset's own sections, named, so a card is a
-                // choice someone can read rather than a word.
-                Text(preset.sections.filter(isAvailable).prefix(3).map(\.title).joined(separator: " · "))
-                    .font(.caption2).foregroundStyle(.secondary)
-                    .lineLimit(2).multilineTextAlignment(.leading)
+            HStack(spacing: 7) {
+                Image(systemName: staged ? "eye" : preset.symbol)
+                    .font(.subheadline.weight(.semibold))
+                Text(preset.title).font(.subheadline.weight(.bold))
+                Text("\(count) sections")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            .frame(width: 132, alignment: .topLeading)
-            .frame(minHeight: 104, alignment: .topLeading)
-            .padding(12)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(palette.surface))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(on ? palette.accent : palette.separator, lineWidth: on ? 2 : 1))
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .foregroundStyle(AnyShapeStyle(applied || staged ? palette.accent : Color.primary))
+            .padding(.horizontal, 13)
+            .frame(minHeight: 40)
+            .background(Capsule(style: .continuous).fill(palette.surface))
+            .overlay(Capsule(style: .continuous)
+                .strokeBorder(applied || staged ? palette.accent : palette.separator,
+                              lineWidth: applied || staged ? 2 : 1))
+            .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))
-        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityLabel(applied ? "\(preset.title) preset, applied"
+                            : staged ? "\(preset.title) preset, previewing"
+                            : "Preview \(preset.title) preset")
+        .accessibilityHint(staged ? "Tap again to stop previewing" : "Shows in the preview above; apply to use it")
+        .accessibilityAddTraits(applied || staged ? .isSelected : [])
         .accessibilityIdentifier("home.edit.preset.\(preset.rawValue)")
+    }
+
+    @ViewBuilder
+    private func onHomeSection(proxy: ScrollViewProxy) -> some View {
+        Section {
+            ForEach(onHome) { entry in
+                sectionRow(entry)
+            }
+            .onMove { from, to in
+                change {
+                    var visible = onHome
+                    visible.move(fromOffsets: from, toOffset: to)
+                    let visibleIDs = Set(visible.map(\.id))
+                    entries = visible + entries.filter { !visibleIDs.contains($0.id) }
+                }
+                HapticEngine.shared.play(.success)
+                announce("Sections reordered")
+            }
+            if onHome.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Just your feed for now. Add a section from the gallery and it lands here, ready to drag into place.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    Button("Browse the gallery") {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) {
+                            proxy.scrollTo("home.edit.gallery", anchor: .top)
+                        }
+                        HapticEngine.shared.play(.selection)
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .accessibilityIdentifier("home.edit.browseGallery")
+                }
+                .padding(.vertical, 4)
+            }
+        } header: {
+            Text("On your Home")
+        } footer: {
+            Text("Drag to reorder. Your feed always stays at the bottom, and Following stays chronological.")
+        }
+    }
+
+    @ViewBuilder
+    private var gallerySection: some View {
+        Section {
+            searchRow
+            if galleryEntries.isEmpty {
+                Text("No sections match “\(galleryQuery)”")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            } else {
+                ForEach(galleryEntries) { entry in
+                    galleryRow(entry)
+                }
+            }
+        } header: {
+            Text("Gallery")
+        } footer: {
+            Text("Every section Home can show, each with its state in place. Adding one puts it at the end of your Home; drag to move it.")
+        }
+    }
+
+    private var searchRow: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("Search sections", text: $galleryQuery)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            if !galleryQuery.isEmpty {
+                Button {
+                    galleryQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .id("home.edit.gallery")
+        .accessibilityIdentifier("home.edit.gallery.search")
+    }
+
+    /// One gallery row: a miniature of the section, its name and
+    /// blurb, and its state where it stands — Add, or On Home.
+    /// Tapping toggles; nothing jumps between lists.
+    private func galleryRow(_ entry: HomeSectionLayout.Entry) -> some View {
+        let section = entry.section
+        let on = entry.visible
+        return Button {
+            toggle(section)
+        } label: {
+            HStack(spacing: 12) {
+                SectionMiniature(section: section)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(section.title).font(.body.weight(.medium)).foregroundStyle(.primary)
+                    Text(section.blurb).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                if on {
+                    HStack(spacing: 5) {
+                        Image(systemName: "checkmark").font(.caption2.weight(.bold))
+                        Text("On Home").font(.caption.weight(.bold))
+                    }
+                    .foregroundStyle(palette.accent)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(Capsule(style: .continuous).fill(palette.accent.opacity(0.14)))
+                } else {
+                    HStack(spacing: 5) {
+                        Image(systemName: "plus").font(.caption2.weight(.bold))
+                        Text("Add").font(.caption.weight(.bold))
+                    }
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(Capsule(style: .continuous).fill(palette.surface))
+                    .overlay(Capsule(style: .continuous).strokeBorder(palette.separator, lineWidth: 1))
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(on ? "Remove \(section.title) from Home" : "Add \(section.title) to Home")
+        .accessibilityHint(section.blurb)
+        .accessibilityIdentifier("home.edit.\(section.rawValue).gallery")
     }
 
     private func sectionRow(_ entry: HomeSectionLayout.Entry) -> some View {
@@ -4129,13 +4749,7 @@ struct HomeSectionEditor: View {
                     .accessibilityLabel("\(entry.section.title) options")
                 }
                 Button {
-                    change {
-                        if let index = entries.firstIndex(where: { $0.section == entry.section }) {
-                            entries[index].visible = false
-                        }
-                        if expanded == entry.section { expanded = nil }
-                    }
-                    HapticEngine.shared.play(.selection)
+                    toggle(entry.section)
                 } label: {
                     Image(systemName: "minus.circle.fill")
                         .font(.title3)
@@ -4155,42 +4769,27 @@ struct HomeSectionEditor: View {
         .accessibilityIdentifier("home.edit.\(entry.section.rawValue)")
     }
 
-    private func addCard(_ section: HomeSection) -> some View {
-        Button {
-            change {
-                guard let index = entries.firstIndex(where: { $0.section == section }) else { return }
-                var entry = entries.remove(at: index)
-                entry.visible = true
-                entries.append(entry)
-            }
-            HapticEngine.shared.play(.success)
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Image(systemName: section.symbol)
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(palette.accent)
-                    Spacer()
-                    Image(systemName: "plus.circle.fill")
-                        .font(.title3)
-                        .foregroundStyle(palette.accent)
-                }
-                Text(section.title).font(.subheadline.weight(.bold)).foregroundStyle(.primary)
-                    .multilineTextAlignment(.leading)
-                Text(section.blurb).font(.caption).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.leading)
-            }
-            .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
-            .padding(12)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(palette.surface))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(palette.separator, lineWidth: 1))
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+    @ViewBuilder
+    private var widgetsSection: some View {
+        Section {
+            widgets
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+        } header: {
+            Text("Board widgets")
+        } footer: {
+            Text("Your real widgets, at their real sizes. Placement and size are edited on the Board itself.")
         }
-        .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))
-        .accessibilityLabel("Add \(section.title) to Home")
-        .accessibilityHint(section.blurb)
-        .accessibilityIdentifier("home.edit.\(section.rawValue).add")
+    }
+
+    /// Where the layout lives, said plainly: this iPhone, this
+    /// identity, nowhere else.
+    @ViewBuilder
+    private var savedSection: some View {
+        Section {
+            Text("Your Home is saved on this iPhone, for the identity you are using. It is not uploaded or synced, and switching identity clears it.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
     }
 
     /// The person's actual Board widgets, rendered by the Board's own
@@ -4242,80 +4841,12 @@ struct HomeSectionEditor: View {
         }
     }
 
-    /// The Home being built, named section by section under the same
-    /// text tabs, updating as it is edited. A miniature, and it says
-    /// so by being one: the sections are the real order and names,
-    /// never invented content inside them.
-    private func preview(active activePreset: HomePreset?) -> some View {
-        HStack(alignment: .top, spacing: 16) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 8) {
-                    Text("Board").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
-                    VStack(spacing: 2) {
-                        Text("Following").font(.system(size: 9, weight: .bold))
-                        Capsule().fill(palette.accent).frame(height: 2)
-                    }
-                    Text("For You").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
-                }
-                Rectangle().fill(palette.separator).frame(height: 1)
-                ForEach(visibleSections.prefix(8)) { section in
-                    HStack(spacing: 5) {
-                        Image(systemName: section.symbol).font(.system(size: 8, weight: .bold))
-                            .foregroundStyle(palette.accent)
-                        Text(section.title).font(.system(size: 8, weight: .semibold)).lineLimit(1)
-                    }
-                    .padding(.horizontal, 6)
-                    .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(palette.surface))
-                    .transition(.opacity)
-                }
-                if visibleSections.count > 8 {
-                    Text("+\(visibleSections.count - 8) more").font(.system(size: 8, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                }
-                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(0.06)).frame(height: 30)
-                    .overlay(Text("Your feed").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary))
-                Spacer(minLength: 0)
-            }
-            .padding(9)
-            .frame(width: 154, height: 252, alignment: .top)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(palette.canvas))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.25), lineWidth: 1.5))
-            .clipped()
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Your Home").font(.headline)
-                Text("\(visibleSections.count) of \(availableEntries.count) sections on")
-                    .font(.subheadline).foregroundStyle(.secondary)
-                    .contentTransition(.numericText())
-                if let activePreset {
-                    Label(activePreset.title, systemImage: activePreset.symbol)
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(palette.accent)
-                } else {
-                    Text("Custom").font(.caption.weight(.bold)).foregroundStyle(.secondary)
-                }
-                Text("Drag sections into the order you want, remove what you do not, and add from the gallery below. Undo brings any of it back.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(palette.surface))
-        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous)
-            .strokeBorder(palette.separator, lineWidth: 1))
-        .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8), value: entries)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Preview: \(visibleSections.map(\.title).joined(separator: ", ")), then your feed")
-    }
-
     @ViewBuilder
     private func options(for section: HomeSection) -> some View {
         let binding = Binding<HomeSectionOptions.Value>(
             get: { HomeSectionOptions.value(section, in: optionsRaw) },
             set: { value in
-                history.append(Snapshot(entries: entries, optionsRaw: optionsRaw))
+                recordSnapshot()
                 var map = HomeSectionOptions.decode(optionsRaw)
                 map[section] = value
                 optionsRaw = HomeSectionOptions.encode(map)
