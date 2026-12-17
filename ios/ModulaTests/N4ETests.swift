@@ -900,3 +900,53 @@ final class PasskeyTruthTests: XCTestCase {
         }
     }
 }
+
+// MARK: - Command Centre enhancement (2026-12-17): grouped results, earned Suggested
+
+final class CommandGroupedSearchTests: XCTestCase {
+    private let caps = CommandCapabilitySnapshot(
+        signedIn: true,
+        storyCreate: true,
+        messagingSend: true,
+        inMailCompose: true,
+        installedModuleIDs: ["digital.modula.vault-notes"]
+    )
+
+    func testSearchSectionsGroupByKindBestGroupFirst() {
+        let visible = CommandRegistry.visible(capabilities: caps)
+        let create = try! XCTUnwrap(visible.first { $0.category == .create })
+        let manage = try! XCTUnwrap(visible.first { $0.category == .manage })
+        let nav = try! XCTUnwrap(visible.first { $0.category == .navigate })
+        let module = try! XCTUnwrap(visible.first { $0.id.rawValue == "module.vault-notes.open" })
+        let sections = CommandRegistry.searchSections(matches: [
+            CommandMatch(command: manage, score: 30),
+            CommandMatch(command: create, score: 90),
+            CommandMatch(command: module, score: 50),
+            CommandMatch(command: nav, score: 10),
+        ])
+        XCTAssertEqual(sections.map(\.id),
+                       ["results.create", "results.modules", "results.settings", "results.go"])
+        XCTAssertEqual(sections.first?.commands.first?.id, create.id)
+        XCTAssertEqual(sections.map(\.title), ["Create", "Modules", "Settings", "Go to"])
+    }
+
+    func testSuggestedLeadsWithMostUsedCommand() {
+        let sections = CommandRegistry.emptyQuerySections(
+            context: .global, capabilities: caps, recentIDs: [],
+            useCounts: ["open.saved": 5])
+        let suggested = sections.first { $0.id == "suggested" }
+        XCTAssertEqual(suggested?.commands.first?.id.rawValue, "open.saved",
+                       "Suggested is ordered by real on-device use before the contextual list")
+    }
+
+    func testPinnedCommandsDoNotRepeatInSections() {
+        let sections = CommandRegistry.emptyQuerySections(
+            context: .global, capabilities: caps, recentIDs: ["create.post"],
+            pinnedIDs: ["create.post"])
+        let ids = sections.flatMap(\.commands).map(\.id.rawValue)
+        XCTAssertFalse(ids.contains("create.post"),
+                       "Pinned commands live in the Favourites strip, not again in the list")
+        XCTAssertFalse(sections.contains { $0.id == "recent" },
+                       "A Recent section whose only entry is pinned is not shown empty")
+    }
+}
