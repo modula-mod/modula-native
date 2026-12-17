@@ -2205,15 +2205,35 @@ struct CustomNavigationSettingsView: View {
             // compact-on-scroll exists nowhere), so the row is gone rather
             // than lying. The stored field stays for a slice that builds
             // size with its metrics; labels, tint and haptics are live.
-            optionRow("Badges") {
-                ModulaSegmentedControl(segments: TabBadgeStyle.allCases.map { .init(id: $0, title: $0.title) }, selection: animated($custom.badgeStyle))
+            // Find 1000: each pinned tab that has something real to
+            // count chooses for itself, in bar order. A tab the bar
+            // has no count for gets no row and no invented dot.
+            let badged = app.appearance.tabBar.filter(\.hasTabBadge)
+            if badged.isEmpty {
+                Text("No tab in your bar has a badge. Activity, Chats and Drafts are the tabs that can.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .listRowBackground(CustomNavigationRowGlass())
+                    .accessibilityIdentifier("custom-navigation.badges.none")
+            } else {
+                ForEach(badged) { tab in
+                    optionRow("\(tab.title) badge") {
+                        ModulaSegmentedControl(
+                            segments: TabBadgeStyle.allCases.map { .init(id: $0, title: $0.title) },
+                            selection: animated(Binding(
+                                get: { custom.badgeStyle(for: tab) },
+                                set: { custom.setBadgeStyle($0, for: tab) })))
+                        .accessibilityIdentifier("custom-navigation.badge.\(tab.rawValue)")
+                    }
+                }
             }
             Toggle("Show labels", isOn: animated($custom.showLabels))
                 .listRowBackground(CustomNavigationRowGlass())
         } header: {
             Text("Look")
         } footer: {
-            Text("Labels off keeps the same bar and the same touch targets, icons only.")
+            Text("A badge choice changes that tab only, not notifications or the app icon. Activity and Chats count unread items; Drafts counts unsent drafts on this iPhone. Labels off keeps the same bar and the same touch targets, icons only.")
         }
     }
 

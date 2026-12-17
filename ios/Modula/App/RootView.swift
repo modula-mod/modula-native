@@ -505,13 +505,14 @@ struct RootView: View {
         !ShellChromePolicy.policy(for: route, isTabRoot: false).bottomBarVisible
     }
 
-    /// Badge per Custom navigation › Badges (count / dot / off).
+    /// Badge per Custom navigation, each badged tab's own choice
+    /// (find 1000: count / dot / off, tab only — never push).
     /// Counts are computed once per body pass by the caller (speed audit #11),
     /// not re-scanned for every tab.
     private func badgeText(for tab: AppTab, activity: Int, drafts: Int, chats: Int) -> Text? {
         let count = Self.badgeCount(for: tab, activity: activity, drafts: drafts, chats: chats)
         guard count > 0 else { return nil }
-        switch TabBarCustomization.shared.badgeStyle {
+        switch TabBarCustomization.shared.badgeStyle(for: tab) {
         case .count: return Text(count > 99 ? "99+" : "\(count)")
         case .dot: return Text(" ")
         case .off: return nil
