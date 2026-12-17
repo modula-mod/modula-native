@@ -40,3 +40,51 @@ final class Round18Tests: XCTestCase {
         XCTAssertEqual(rows.map(\.text), ["Your Moliboo will be born with your account"], "A0: a catalogue name is never your Moliboo")
     }
 }
+
+
+final class ActivityCompactLayoutTests: XCTestCase {
+    /// Andrei, 2026-12-17: Activity wasted vertical space — four items
+    /// filled the phone. These pin the compact measures the views draw
+    /// with, so the screen cannot quietly grow back: the old row chrome
+    /// was a 46 pt avatar in 10 pt padding (66 pt before any text), the
+    /// section header a 30 pt glass pill under 22 pt of top spacing, and
+    /// the grouped-updates disclosure a full 44 pt glass pill.
+    func testRowChromeIsCompact() {
+        XCTAssertEqual(ActivityLayoutMetrics.rowAvatarSize, 40)
+        XCTAssertEqual(ActivityLayoutMetrics.rowVerticalPadding, 6)
+        XCTAssertEqual(ActivityLayoutMetrics.rowChromeHeight, 52)
+        XCTAssertLessThan(ActivityLayoutMetrics.rowChromeHeight, 46 + 10 * 2,
+                          "a row's chrome must stay under the old 66 pt")
+    }
+
+    func testTextIndentAlignsWithAvatarPlusSpacing() {
+        XCTAssertEqual(ActivityLayoutMetrics.rowTextIndent,
+                       ActivityLayoutMetrics.rowAvatarSize + ActivityLayoutMetrics.rowSpacing)
+        XCTAssertEqual(ActivityLayoutMetrics.rowTextIndent, 50)
+    }
+
+    func testRequestsRowIsSlimmerThanTheOldCard() {
+        XCTAssertEqual(ActivityLayoutMetrics.requestsAvatarSize, 36)
+        XCTAssertEqual(ActivityLayoutMetrics.requestsRowVerticalPadding, 8)
+        XCTAssertLessThan(ActivityLayoutMetrics.requestsAvatarSize + ActivityLayoutMetrics.requestsRowVerticalPadding * 2,
+                          46 + 12 * 2, "the entry is a slim row now, not the tall card")
+    }
+
+    func testSectionHeaderAndDisclosureAreTextSized() {
+        XCTAssertEqual(ActivityLayoutMetrics.sectionHeaderMinHeight, 28)
+        XCTAssertLessThan(ActivityLayoutMetrics.sectionHeaderTopSpacing, 22)
+        XCTAssertEqual(ActivityLayoutMetrics.expanderMinHeight, 32)
+        XCTAssertLessThan(ActivityLayoutMetrics.expanderMinHeight,
+                          GeneratedDesignContract.Layout.minimumTouchTarget,
+                          "the disclosure is a text button, not a full-height pill")
+        XCTAssertEqual(ActivityLayoutMetrics.toggleMinHeight, 30)
+    }
+
+    func testChipBarCompactHeightAndEveryFilterSurvives() {
+        XCTAssertEqual(ModulaSegmentedControl<ActivityChip>.minimumHeight(compact: true, accessibilitySize: false), 32)
+        XCTAssertEqual(ModulaSegmentedControl<ActivityChip>.minimumHeight(compact: false, accessibilitySize: false), 36)
+        XCTAssertEqual(ActivityChip.allCases.map(\.title),
+                       ["All", "Mentions", "Replies", "Follows", "Reactions", "Reposts", "Modules", "Moliboos"],
+                       "compacting the bar must not drop a filter")
+    }
+}
