@@ -1162,6 +1162,93 @@ final class StoriesLiquidMorphTests: XCTestCase {
         XCTAssertEqual(StoriesLiquidMorph.geometry(progress: -1, labelHeight: 16), circle)
     }
 
+    /// Andrei, 2026-12-17: "The plus must go in the middle when
+    /// expanding." Exact centre of the expanded card body at
+    /// progress 1, the circle's corner badge at 0, and a
+    /// continuous path between -- at accessibility label heights
+    /// too, because the card is taller there.
+    func testPlusTravelsFromCornerToExactCardCentre() {
+        for label: CGFloat in [16, 30] {
+            let circle = StoriesLiquidMorph.geometry(progress: 0, labelHeight: label)
+            XCTAssertEqual(circle.plusCenter, CGPoint(x: 57, y: 57))
+            let card = StoriesLiquidMorph.geometry(progress: 1, labelHeight: label)
+            XCTAssertEqual(card.plusCenter, card.bodyCenter)
+            XCTAssertEqual(card.plusCenter.x, card.cellWidth / 2)
+            XCTAssertEqual(card.plusCenter.y, card.cellHeight / 2)
+            // The badge clears the name at the foot.
+            XCTAssertLessThan(card.plusCenter.y + card.plusSize / 2, card.nameCenterY - label / 2)
+            var previous = circle.plusCenter
+            for step in 1...20 {
+                let g = StoriesLiquidMorph.geometry(progress: CGFloat(step) / 20, labelHeight: label)
+                // Never a jump: each twentieth moves a few points.
+                XCTAssertLessThan(abs(g.plusCenter.x - previous.x), 4)
+                XCTAssertLessThan(abs(g.plusCenter.y - previous.y), 6)
+                // The body never outgrows the row that reserves it.
+                XCTAssertLessThanOrEqual(g.bodyHeight, g.cellHeight)
+                previous = g.plusCenter
+            }
+            XCTAssertEqual(previous, card.plusCenter)
+        }
+    }
+
+    /// A previewless card makes the avatar the subject instead of
+    /// drawing it twice; your own card keeps the centre for the
+    /// plus. Both placements share the resting circle exactly.
+    func testHeroAvatarIsTheOneCentredMark() {
+        let heroCircle = StoriesLiquidMorph.geometry(progress: 0, labelHeight: 16, avatar: .hero)
+        let cornerCircle = StoriesLiquidMorph.geometry(progress: 0, labelHeight: 16)
+        XCTAssertEqual(heroCircle.avatarCenter, cornerCircle.avatarCenter)
+        XCTAssertEqual(heroCircle.avatarSize, cornerCircle.avatarSize)
+        let hero = StoriesLiquidMorph.geometry(progress: 1, labelHeight: 16, avatar: .hero)
+        XCTAssertEqual(hero.avatarCenter.x, hero.cellWidth / 2)
+        XCTAssertGreaterThan(hero.avatarSize, cornerCircle.avatarSize)
+        XCTAssertLessThan(hero.avatarCenter.y + hero.avatarSize / 2, hero.nameCenterY - 8)
+        // Placement never changes the row's height or the plus.
+        let corner = StoriesLiquidMorph.geometry(progress: 1, labelHeight: 16)
+        XCTAssertEqual(hero.cellHeight, corner.cellHeight)
+        XCTAssertEqual(hero.plusCenter, corner.plusCenter)
+    }
+
+    /// "Your story" over "Your story" is gone: the second line is
+    /// a real state, and a rail summary claims no time it was
+    /// never told.
+    func testSubtitleNeverRepeatsTheTitleOrInventsTime() {
+        let author = ConversationParticipant(id: "me", handle: "ada", displayName: "Ada", avatarURL: nil)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func item(expires: Date?) -> StoryItem {
+            StoryItem(id: "i", author: author, createdAt: now, expiresAt: expires,
+                      kind: .image, media: nil, text: nil, background: nil,
+                      seen: false, isOwn: true, viewerCount: nil)
+        }
+        let summary = StoryGroup(id: "g", author: author, items: [], isOwn: true,
+                                 reportedRing: .own, itemCount: 1)
+        XCTAssertEqual(StoriesLiquidMorph.subtitle(for: summary, now: now), "Add to your story")
+        let many = StoryGroup(id: "g", author: author, items: [], isOwn: true,
+                              reportedRing: .own, itemCount: 3)
+        XCTAssertEqual(StoriesLiquidMorph.subtitle(for: many, now: now), "3 stories")
+        let hydrated = StoryGroup(id: "g", author: author,
+                                  items: [item(expires: now.addingTimeInterval(5 * 3600 + 60))],
+                                  isOwn: true, reportedRing: .own, itemCount: 1)
+        XCTAssertEqual(StoriesLiquidMorph.subtitle(for: hydrated, now: now), "5h left")
+        let soon = StoryGroup(id: "g", author: author,
+                              items: [item(expires: now.addingTimeInterval(20 * 60))],
+                              isOwn: true, reportedRing: .own, itemCount: 1)
+        XCTAssertEqual(StoriesLiquidMorph.subtitle(for: soon, now: now), "20m left")
+        // No expiry told, or only part of the group loaded: no time.
+        let untold = StoryGroup(id: "g", author: author, items: [item(expires: nil)],
+                                isOwn: true, reportedRing: .own, itemCount: 1)
+        XCTAssertEqual(StoriesLiquidMorph.subtitle(for: untold, now: now), "Add to your story")
+        let partial = StoryGroup(id: "g", author: author,
+                                 items: [item(expires: now.addingTimeInterval(5 * 3600))],
+                                 isOwn: true, reportedRing: .own, itemCount: 3)
+        XCTAssertEqual(StoriesLiquidMorph.subtitle(for: partial, now: now), "3 stories")
+        let empty = StoryGroup(id: "add:me", author: author, items: [], isOwn: true, reportedRing: .own)
+        XCTAssertEqual(StoriesLiquidMorph.subtitle(for: empty, now: now), "Create story")
+        let unseen = StoryGroup(id: "o", author: author, items: [], isOwn: false,
+                                reportedRing: .unseen, itemCount: 1)
+        XCTAssertEqual(StoriesLiquidMorph.subtitle(for: unseen, now: now), "Unseen")
+    }
+
     func testFadesLiveInsideTheMorph() {
         XCTAssertEqual(StoriesLiquidMorph.fade(0, from: 0.3, to: 0.75), 0)
         XCTAssertEqual(StoriesLiquidMorph.fade(0.3, from: 0.3, to: 0.75), 0)

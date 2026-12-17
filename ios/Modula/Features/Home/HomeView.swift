@@ -909,6 +909,12 @@ struct HomeView: View {
                                                 .font(.caption.weight(.bold))
                                                 .foregroundStyle(.primary)
                                                 .rotationEffect(.degrees(storiesCardsExpanded ? 180 : 0))
+                                                // One glyph, one clean turn, on the morph's own
+                                                // critically damped curve: the overshooting spring
+                                                // on the whole glass button swung it past upside
+                                                // down and back through odd angles (2026-12-17 video).
+                                                .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 1.0),
+                                                           value: storiesCardsExpanded)
                                                 .frame(width: 28, height: 28)
                                                 .modulaGlass(in: Circle(), interactive: true)
                                                 .frame(width: 44, height: 44)
@@ -916,8 +922,6 @@ struct HomeView: View {
                                         }
                                         .buttonStyle(.plain)
                                         .padding(.leading, -6)
-                                        .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86),
-                                                   value: storiesCardsExpanded)
                                         .accessibilityLabel(storiesCardsExpanded ? "Collapse stories into circles" : "Expand stories into cards")
                                         .accessibilityValue(storiesCardsExpanded ? "Cards" : "Circles")
                                         .accessibilityIdentifier("home.story.morph.toggle")
