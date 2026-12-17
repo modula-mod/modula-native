@@ -218,7 +218,6 @@ enum RNBridgeV1 {
 
     /// A request, not a decision: the placement clamps or refuses it.
     static func resizeHeight(params: [String: Any]) -> Double? {
-
         guard Set(params.keys) == ["height"],
               let number = params["height"] as? NSNumber,
               CFGetTypeID(number) != CFBooleanGetTypeID(),

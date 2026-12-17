@@ -650,6 +650,22 @@ final class RNContributionHostTests: XCTestCase {
         XCTAssertNil(ack?["deletedAt"], "the delete ack never fabricates a deletion timestamp")
     }
 
+    func testRecordsOwnAbsentCapabilityGrantsNothing() {
+        // No records.own@1 declaration: the session carries no
+        // expansion at all, an expansion from no reviewed permissions
+        // is empty, and no records action is allowed through it.
+        let plain = manifest(permissions: ["diagnostics.ready"])
+        let session = ModuleSession(manifest: plain, environment: environment,
+                                    granted: ["diagnostics.ready"])
+        XCTAssertFalse(session.declaresRecordsOwn)
+        XCTAssertTrue(session.recordsOwnGrants.isEmpty)
+        XCTAssertTrue(RecordsOwn.expansion(
+            productId: plain.id, declaredCollections: plain.collections ?? [],
+            grantedPermissions: []).isEmpty)
+        XCTAssertFalse(RecordsOwn.allows(action: "backend.records.list", collection: "note",
+                                         grants: session.recordsOwnGrants))
+    }
+
     func testRecordsOwnGrantKeepsCapabilityAndExpandsActions() {
         let ownManifest = ModuleManifest(
             id: "digital.modula.example", name: "Example", version: "1.0.0",
