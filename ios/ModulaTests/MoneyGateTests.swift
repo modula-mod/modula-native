@@ -23,6 +23,7 @@ final class MoneyGateTests: XCTestCase {
         providerConfigured: Bool = true,
         publishableKey: String? = "pk_test_fixture",
         tipPlatformFee: String = "0",
+        viewerIsDeveloper: String? = nil,
         money: String? = """
         {"tipsEnabled":true,"subscriptionsEnabled":true,"giftsEnabled":true,
          "quoteEnabled":true,"viewerEligibility":"eligible_adult",
@@ -34,6 +35,7 @@ final class MoneyGateTests: XCTestCase {
         var extra = ""
         if let publishableKey { extra += ",\"publishableKey\":\"\(publishableKey)\"" }
         if let money { extra += ",\"money\":\(money)" }
+        if let viewerIsDeveloper { extra += ",\"viewerIsDeveloper\":\(viewerIsDeveloper)" }
         let text = """
         {"monetisationEnabled":\(monetisationEnabled),"provider":"stripe",
          "providerConfigured":\(providerConfigured),
@@ -48,10 +50,10 @@ final class MoneyGateTests: XCTestCase {
     }
 
     /// Today's real server shape: no key, no money object, switch off.
-    private func todaysStatus() throws -> MonetisationStatus {
+    private func todaysStatus(viewerIsDeveloper: String? = nil) throws -> MonetisationStatus {
         try status(
             monetisationEnabled: false, providerConfigured: false,
-            publishableKey: nil, money: nil)
+            publishableKey: nil, viewerIsDeveloper: viewerIsDeveloper, money: nil)
     }
 
     private func own(
@@ -454,5 +456,104 @@ final class MoneyGateTests: XCTestCase {
                 XCTAssertFalse(copy.contains(word), "\(route) \(word): \(copy)")
             }
         }
+    }
+    // MARK: Server developer signal (viewerIsDeveloper)
+
+    func testServerDeveloperTrueIsTheMarkedPreviewInRelease() throws {
+        // Release is developerMode false throughout. Today's production
+        // shape plus the one new field: no money object and so no age
+        // assurance, which per #912 is exactly the non-minor read a
+        // developer may look at, marked not working.
+        let developer = try todaysStatus(viewerIsDeveloper: "true")
+        XCTAssertEqual(developer.viewerIsDeveloper, true)
+        XCTAssertEqual(own(developer), .developerPreview)
+        XCTAssertEqual(entry(developer), .developerPreview)
+        XCTAssertEqual(entry(developer, recipient: .eligible), .developerPreview,
+                       "A developer signal is never live and never makes a creator tippable")
+        XCTAssertEqual(
+            CreatorDashboardPresentation.moneyVisibility(
+                status: developer, fetchedAt: now, developerMode: false, now: now),
+            .developerPreview)
+        for route in [MonetisationSettingsRoute.root, .plans, .payouts] {
+            XCTAssertEqual(
+                MoneyGate.settingsRoute(route, status: developer, fetchedAt: now,
+                                        developerMode: false, now: now),
+                .developerPreview, "\(route): deep link gets the banner, no ledger")
+        }
+        // The preview pays nothing and drags nothing else in.
+        XCTAssertFalse(MoneyGate.canConfirm(
+            visibility: own(developer),
+            quote: MoneyTipQuote(currency: "GBP", tipMinor: 200, providerFeeMinor: 23,
+                                 modulaFeeMinor: 0, totalPaidMinor: 223,
+                                 amountReceivedMinor: 200,
+                                 expiresAt: now.addingTimeInterval(120)),
+            now: now))
+        XCTAssertEqual(MoneyGate.subscriptions(status: developer, fetchedAt: now,
+                                               developerMode: false, now: now), .hidden)
+        XCTAssertEqual(MoneyGate.gifts(status: developer, fetchedAt: now,
+                                       developerMode: false, now: now), .hidden)
+        // An explicit eligible adult with payments still off: same preview.
+        let adult = try status(
+            monetisationEnabled: false, providerConfigured: false,
+            publishableKey: nil, viewerIsDeveloper: "true",
+            money: #"{"viewerEligibility":"eligible_adult"}"#)
+        XCTAssertEqual(own(adult), .developerPreview)
+    }
+
+    func testServerDeveloperFalseAbsentNullOrMalformedIsANormalUser() throws {
+        // Absent is current production: it must decode, and hide.
+        let absent = try todaysStatus()
+        XCTAssertNil(absent.viewerIsDeveloper)
+        XCTAssertEqual(own(absent), .hidden)
+        for raw in ["false", "null", "\"true\"", "1", "{}"] {
+            let st = try todaysStatus(viewerIsDeveloper: raw)
+            XCTAssertNotEqual(st.viewerIsDeveloper, true, raw)
+            XCTAssertEqual(own(st), .hidden, raw)
+            XCTAssertEqual(entry(st, recipient: .eligible), .hidden, raw)
+            XCTAssertEqual(
+                MoneyGate.settingsRoute(.payouts, status: st, fetchedAt: now,
+                                        developerMode: false, now: now),
+                .hidden, raw)
+        }
+    }
+
+    func testServerDeveloperStaleMinorOrFailedSeesNothing() throws {
+        let developer = try todaysStatus(viewerIsDeveloper: "true")
+        XCTAssertEqual(own(developer, fetchedAt: now.addingTimeInterval(-301)), .hidden,
+                       "No cached developer status beyond the 300s freshness window")
+        XCTAssertEqual(
+            MoneyGate.ownPanel(status: developer, fetchedAt: nil,
+                               developerMode: false, now: now),
+            .hidden, "Undated is no preview")
+        XCTAssertEqual(own(developer, fetchedAt: now.addingTimeInterval(-300)),
+                       .developerPreview, "The window itself, no more")
+        // Failed or not-yet read is nil, whatever the last identity was:
+        // surfaces clear on a switch and a landed-after-switch read is
+        // dropped in loadMoneyStatus, so nil is the only carry-over.
+        XCTAssertEqual(own(nil), .hidden)
+        XCTAssertEqual(entry(nil), .hidden)
+        let minor = try status(
+            viewerIsDeveloper: "true",
+            money: #"{"tipsEnabled":true,"quoteEnabled":true,"viewerEligibility":"minor","countrySupported":true}"#)
+        XCTAssertEqual(own(minor), .hidden, "An explicit minor outranks the server signal")
+        XCTAssertEqual(own(minor, developer: true), .hidden)
+        XCTAssertEqual(entry(minor, recipient: .eligible), .hidden)
+        XCTAssertEqual(
+            MoneyGate.settingsRoute(.root, status: minor, fetchedAt: now,
+                                    developerMode: false, now: now),
+            .hidden)
+    }
+
+    func testServerDeveloperNeverChangesLiveOrDebug() throws {
+        // The whole fresh contract is live with or without the signal;
+        // the signal alone never completes a broken contract.
+        XCTAssertEqual(own(try status(viewerIsDeveloper: "true")), .live)
+        XCTAssertEqual(own(try status(viewerIsDeveloper: "false")), .live)
+        let broken = try status(providerConfigured: false, viewerIsDeveloper: "true")
+        XCTAssertEqual(own(broken), .developerPreview, "Preview, not live")
+        // DEBUG behaviour preserved when the field is absent or false.
+        XCTAssertEqual(own(try todaysStatus(), developer: true), .developerPreview)
+        XCTAssertEqual(own(try todaysStatus(viewerIsDeveloper: "false"), developer: true),
+                       .developerPreview)
     }
 }

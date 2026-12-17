@@ -397,7 +397,8 @@ struct IntegrationsSettingsHost: View {
 /// the app. Routing grants nothing. Root, plans and payouts are gated
 /// here on a fresh MoneyGate.ownPanel read made on open (and again on an
 /// identity switch): hidden is a generic unavailable page with no money
-/// copy or amounts and no payouts fetch, DEBUG is only the marked
+/// copy or amounts and no payouts fetch, a developer (DEBUG, or a
+/// fresh viewerIsDeveloper true) is only the marked
 /// not-working banner, and the ledger view exists only on the live
 /// payouts route. (Creator Studio's own payouts read is likewise
 /// live-only; no other surface fetches /v1/creator/payouts.)
@@ -452,7 +453,7 @@ struct MonetisationSettingsHost: View {
         }
     }
 
-    /// DEBUG only, and only after a successful fresh non-minor read: the
+    /// Developer preview only, after a successful fresh non-minor read: the
     /// marked banner and nothing else. No amounts, no ledger, no fetch
     /// beyond the gate status, no teaser tiles.
     private var developerPreview: some View {
