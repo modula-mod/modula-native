@@ -41,7 +41,72 @@ final class AppearanceStore {
     }
     enum FontFamily: String, CaseIterable, Codable, Identifiable { case system, rounded, humanist, geometric, editorial, mono; var id: Self { self } }
     enum TextSize: String, CaseIterable, Codable, Identifiable { case compact, standard, large; var id: Self { self }; var scale: Double { switch self { case .compact: 0.94; case .standard: 1; case .large: 1.12 } } }
-    enum AppIcon: String, CaseIterable, Codable, Identifiable { case `default`; var id: Self { self } }
+    /// The Home Screen icon. Cases map one-to-one onto the alternate
+    /// icons declared in Info.plist (CFBundleAlternateIcons) and the app
+    /// icon sets in the asset catalogue, every one drawn from the real
+    /// modula flower. `AppIconService` is the only door to the system
+    /// alternate-icon API, and the system value is the truth the picker
+    /// reconciles against — this stored value is a cache, never proof.
+    enum AppIcon: String, CaseIterable, Codable, Identifiable {
+        case `default`, ember, porcelain, neon, mono
+        var id: Self { self }
+
+        /// The name iOS knows this icon by; nil is the primary icon.
+        var alternateIconName: String? {
+            switch self {
+            case .default: nil
+            case .ember: "AppIconEmber"
+            case .porcelain: "AppIconPorcelain"
+            case .neon: "AppIconNeon"
+            case .mono: "AppIconMono"
+            }
+        }
+
+        static func fromAlternateIconName(_ name: String?) -> AppIcon {
+            allCases.first { $0.alternateIconName == name } ?? .default
+        }
+
+        var title: String {
+            switch self {
+            case .default: "Original"
+            case .ember: "Ember"
+            case .porcelain: "Porcelain"
+            case .neon: "Neon"
+            case .mono: "Mono"
+            }
+        }
+
+        var iconDescription: String {
+            switch self {
+            case .default: "The classic modula flower on its teal gradient."
+            case .ember: "The white flower over deep charcoal and a warm ember glow."
+            case .porcelain: "The teal flower on a clean, bright porcelain white."
+            case .neon: "A bright flower with a neon teal glow on near-black."
+            case .mono: "The flower in chalk white on a soft charcoal ground."
+            }
+        }
+
+        /// Asset-catalogue preview image; the same artwork as the icon set.
+        var previewImageName: String {
+            switch self {
+            case .default: "ModulaAppIcon"
+            case .ember: "AppIconEmberPreview"
+            case .porcelain: "AppIconPorcelainPreview"
+            case .neon: "AppIconNeonPreview"
+            case .mono: "AppIconMonoPreview"
+            }
+        }
+
+        var accessibilityDescription: String {
+            switch self {
+            case .default: "White modula flower on a teal gradient"
+            case .ember: "Warm white modula flower on deep charcoal with an orange glow"
+            case .porcelain: "Teal modula flower on bright white"
+            case .neon: "Bright white modula flower with a teal glow on near-black"
+            case .mono: "Chalk white modula flower on charcoal grey"
+            }
+        }
+    }
     enum Density: String, CaseIterable, Codable, Identifiable { case compact, standard, comfortable; var id: Self { self }; var spacingScale: Double { switch self { case .compact: 0.84; case .standard: 1; case .comfortable: 1.18 } } }
     enum MotionPersonality: String, CaseIterable, Codable, Identifiable { case calm, standard, expressive; var id: Self { self } }
     enum HapticIntensity: String, CaseIterable, Codable, Identifiable { case off, light, standard, strong; var id: Self { self } }
