@@ -1234,3 +1234,95 @@ final class ShareAttemptLedgerTests: XCTestCase {
         )
     }
 }
+
+// MARK: - Command Centre enhancement (2026-12-17): fuzzy, usage, pins
+
+final class CommandMatcherEnhancementTests: XCTestCase {
+    private func command(_ id: String, _ title: String, aliases: [String] = []) -> ModulaCommand {
+        ModulaCommand(id: CommandID(rawValue: id), title: title, icon: .init("star"), category: .navigate,
+                      action: .routeOpen(.home("following")), aliases: aliases)
+    }
+
+    func testSubsequenceFuzzyFindsCreatePost() {
+        // "crpst" is not a substring of anything; the old single-gap
+        // fuzzy refused it. Subsequence matching must find Create Post.
+        let create = command("create.post", "Create Post")
+        XCTAssertGreaterThan(CommandMatcher.score(command: create, query: "crpst"), 0)
+        let matches = CommandMatcher.match(query: "crpst", in: [create])
+        XCTAssertEqual(matches.first?.command.id.rawValue, "create.post")
+    }
+
+    func testMultiWordQueryMatchesWordByWord() {
+        let settings = command("open.notifications.settings", "Notification Settings")
+        XCTAssertGreaterThan(CommandMatcher.score(command: settings, query: "notif settings"), 0)
+        // A word that hits nothing sinks the whole query.
+        XCTAssertEqual(CommandMatcher.score(command: settings, query: "notif zzz"), 0)
+    }
+
+    func testFuzzyRanksBelowSubstring() {
+        let exact = command("a", "Post")
+        let fuzzyOnly = command("b", "Create Post")
+        let substring = CommandMatcher.score(command: exact, query: "post")
+        let fuzzy = CommandMatcher.score(command: fuzzyOnly, query: "pst")
+        XCTAssertGreaterThan(fuzzy, 0)
+        XCTAssertGreaterThan(substring, fuzzy)
+    }
+}
+
+@MainActor
+final class CommandUsageAndPinsTests: XCTestCase {
+    private func command(_ id: String) -> ModulaCommand {
+        ModulaCommand(id: CommandID(rawValue: id), title: "Command \(id)", icon: .init("star"),
+                      category: .navigate, action: .routeOpen(.home("following")))
+    }
+
+    func testUseCountsAndFrequentOrder() {
+        let store = CommandRecentsStore(limit: 16, store: PrivateFileStore(domain: .commands))
+        store.clear()
+        let a = command("use.a")
+        let b = command("use.b")
+        store.record(a); store.record(b); store.record(b); store.record(b)
+        XCTAssertEqual(store.useCount(for: a.id), 1)
+        XCTAssertEqual(store.useCount(for: b.id), 3)
+        XCTAssertEqual(store.frequentIDs().first, b.id)
+        store.clear()
+        XCTAssertTrue(store.frequentIDs().isEmpty)
+        XCTAssertEqual(store.useCount(for: b.id), 0)
+    }
+
+    func testPinsPersistAndClearRecentsKeepsThem() {
+        let fileStore = PrivateFileStore(domain: .commands)
+        let store = CommandRecentsStore(limit: 16, store: fileStore)
+        store.clear()
+        let a = command("pin.a")
+        store.record(a)
+        store.pin(a)
+        XCTAssertTrue(store.isPinned(a.id))
+        let reloaded = CommandRecentsStore(limit: 16, store: fileStore)
+        XCTAssertEqual(reloaded.pinnedIDs, [a.id])
+        XCTAssertEqual(reloaded.useCount(for: a.id), 1)
+        reloaded.clearRecents()
+        XCTAssertTrue(reloaded.recentIDs.isEmpty)
+        XCTAssertTrue(reloaded.isPinned(a.id), "Clearing history must not unpin deliberate favourites")
+        reloaded.clear()
+        XCTAssertFalse(reloaded.isPinned(a.id), "The account-change wipe takes pins too")
+    }
+
+    func testPinLimitAndPrivacyFilter() {
+        let store = CommandRecentsStore(limit: 16, store: PrivateFileStore(domain: .commands))
+        store.clear()
+        for i in 0..<10 { store.pin(command("pin.\(i)")) }
+        XCTAssertEqual(store.pinnedIDs.count, 8, "The strip is capped at eight pins")
+        store.unpin(store.pinnedIDs[0])
+        let bad = ModulaCommand(
+            id: "pin.bad",
+            title: "Send message: \"secret\"",
+            icon: .init("bubble.left"),
+            category: .create,
+            action: .shareStart(.post("x"))
+        )
+        store.pin(bad)
+        XCTAssertFalse(store.isPinned(bad.id), "Commands that must not be remembered must not be pinnable")
+        store.clear()
+    }
+}
