@@ -364,9 +364,9 @@ enum RecordsOwn {
         guard case .object(let dataFields)? = row["data"] else { return nil }
         let data: JSONValue = .object(dataFields)
         if let rowCollection = row["collection"]?.string, rowCollection != collection { return nil }
+        let schemaRef = (row["schemaRef"] ?? row["schema_ref"])?.string
         let schemaVersion = row["schemaVersion"]?.string
-            ?? (row["schemaRef"] ?? row["schema_ref"])?.string
-                .split(separator: "@").last.map(String.init)
+            ?? schemaRef?.split(separator: "@").last.map(String.init)
         guard let schemaVersion, !schemaVersion.isEmpty else { return nil }
         let deletedAt: JSONValue
         if case .string(let stamp)? = row["deletedAt"] ?? row["deleted_at"] {
