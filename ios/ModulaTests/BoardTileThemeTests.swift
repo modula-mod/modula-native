@@ -6,6 +6,7 @@ import XCTest
 /// to a tile theme, the per-tile gradient variation, and BoardStore's
 /// theme persistence -- a saved Board must survive the change with its
 /// widgets exactly as saved.
+@MainActor
 final class BoardTileThemeTests: XCTestCase {
 
     // MARK: Migration from wallpaper names
