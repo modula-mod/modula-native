@@ -218,11 +218,207 @@ enum RNBridgeV1 {
 
     /// A request, not a decision: the placement clamps or refuses it.
     static func resizeHeight(params: [String: Any]) -> Double? {
+
         guard Set(params.keys) == ["height"],
               let number = params["height"] as? NSNumber,
               CFGetTypeID(number) != CFBooleanGetTypeID(),
               number.doubleValue.isFinite, (80...1_200).contains(number.doubleValue)
         else { return nil }
         return number.doubleValue
+    }
+}
+
+// MARK: - records.own@1
+
+/// The governed expansion of the MPS 1.1 capability `records.own@1`
+/// (modula-product-standard `REACT_NATIVE_RECORDS_OWN`, MPS #22):
+/// private, personal-account-only, online-only own records over the
+/// existing bridge actions -- no new CRUD wire, no durable RN records
+/// cache and no queued writes are created anywhere in this slice.
+///
+/// Declaring the capability grants nothing. The expansion below is
+/// the whole grant: an action reaches a session only when the exact
+/// per-collection permission the server already uses,
+/// `records:module.<productId>.<collection>:read|write|delete`, was
+/// granted for the exact installed release (the install descriptor's
+/// reviewed permissions; for a descriptor-less bundled or Debug local
+/// session, the host manifest's own declared permissions) AND the
+/// collection is one the manifest declares. A loose `records:*`
+/// grant, `storage:records`, another product's permission, or a
+/// permission for an undeclared collection expands to nothing --
+/// the `records.own@1` analogue of the loose-prefix bypass the MPS
+/// review closed must not reopen here.
+///
+/// Replies on a records.own session are normalised to the canonical
+/// contract -- record `{id, collection, schemaVersion, revision,
+/// data, createdAt, updatedAt, deletedAt}` and page `{items,
+/// nextCursor, limit}` -- from the server's existing rows, without
+/// changing what declarative clients receive. A row that cannot be
+/// normalised fails the reply closed; nothing is fabricated.
+enum RecordsOwn {
+    static let capability = "records.own@1"
+
+    static let list = "backend.records.list"
+    static let query = RNBridgeV1.recordsQuery
+    static let get = "backend.records.get"
+    static let create = "backend.records.create"
+    static let update = "backend.records.update"
+    static let delete = "backend.records.delete"
+    /// The MPS action list, in contract order.
+    static let actions: Set<String> = [list, query, get, create, update, delete]
+
+    enum Access: String, CaseIterable {
+        case read, write, delete
+
+        /// Read also covers the governed query; delete is its own
+        /// reviewed permission, never collapsed into write (a soft
+        /// delete with its own revision check).
+        var actions: Set<String> {
+            switch self {
+            case .read: return [RecordsOwn.list, RecordsOwn.query, RecordsOwn.get]
+            case .write: return [RecordsOwn.create, RecordsOwn.update]
+            case .delete: return [RecordsOwn.delete]
+            }
+        }
+    }
+
+    /// The exact per-collection permission id, MPS
+    /// `reactNativeRecordPermission`.
+    static func permission(productId: String, collection: String, access: Access) -> String {
+        "records:module.\(productId).\(collection):\(access.rawValue)"
+    }
+
+    /// Parses ONLY the exact form above for this product. The
+    /// collection pattern is the MPS one (local, never dotted, never
+    /// `module.*`), so a parsed permission can never be ambiguous
+    /// about which product or collection it names.
+    static func parsePermission(_ permission: String, productId: String)
+        -> (collection: String, access: Access)?
+    {
+        for access in Access.allCases {
+            let suffix = ":\(access.rawValue)"
+            guard permission.hasSuffix(suffix) else { continue }
+            let prefix = "records:module.\(productId)."
+            let body = permission.dropLast(suffix.count)
+            guard body.hasPrefix(prefix) else { return nil }
+            let collection = String(body.dropFirst(prefix.count))
+            guard collection.range(of: "^[a-z][a-z0-9-]{0,63}$", options: .regularExpression) != nil
+            else { return nil }
+            return (collection, access)
+        }
+        return nil
+    }
+
+    /// Collection -> exact bridge actions the review granted.
+    /// Anything not in this map is denied for a records.own session,
+    /// however the action-level grant set was populated.
+    static func expansion(productId: String, declaredCollections: [String],
+                          grantedPermissions: [String]) -> [String: Set<String>] {
+        var grants: [String: Set<String>] = [:]
+        for permission in grantedPermissions {
+            guard let parsed = parsePermission(permission, productId: productId),
+                  declaredCollections.contains(parsed.collection) else { continue }
+            grants[parsed.collection, default: []].formUnion(parsed.access.actions)
+        }
+        return grants
+    }
+
+    static func allows(action: String, collection: String?, grants: [String: Set<String>]) -> Bool {
+        guard actions.contains(action) else { return true }
+        guard let collection, let granted = grants[collection] else { return false }
+        return granted.contains(action)
+    }
+
+    /// records.query under records.own@1: v1 refuses `mediaRoles` and
+    /// `continueWatching` outright (the server does not reserve them
+    /// for this contract) and any record state other than active, and
+    /// the collection must carry the read grant. Everything else
+    /// reuses the one governed query builder.
+    static func queryRequest(params: [String: Any], manifest: ModuleManifest,
+                             grants: [String: Set<String>]) -> ModuleBackendRequest? {
+        guard params["mediaRoles"] == nil, params["continueWatching"] == nil,
+              params["recordState"] == nil || (params["recordState"] as? String) == "active",
+              let collection = params["collection"] as? String,
+              grants[collection]?.contains(query) == true
+        else { return nil }
+        return RNBridgeV1.recordsQueryRequest(params: params, manifest: manifest)
+    }
+
+    // MARK: Canonical response normalisation
+
+    /// One server row -> the canonical record. Accepts the row's
+    /// camelCase and snake_case spellings and derives `schemaVersion`
+    /// from `schemaRef` (`<productId>/<collection>@<version>`) when
+    /// the row carries the ref instead of the version. A row naming a
+    /// different collection than the host resolved, or missing an
+    /// essential field, normalises to nothing: the reply fails closed
+    /// rather than inventing a value.
+    static func normalizedRecord(_ value: JSONValue, collection: String) -> JSONValue? {
+        guard case .object(let row) = value,
+              let id = (row["id"] ?? row["recordId"] ?? row["record_id"])?.string,
+              let revision = row["revision"]?.number,
+              let createdAt = (row["createdAt"] ?? row["created_at"])?.string,
+              let updatedAt = (row["updatedAt"] ?? row["updated_at"])?.string
+        else { return nil }
+        // Record data is an object by contract; a scalar or array
+        // payload is a server contract break, not a record.
+        guard case .object(let dataFields)? = row["data"] else { return nil }
+        let data: JSONValue = .object(dataFields)
+        if let rowCollection = row["collection"]?.string, rowCollection != collection { return nil }
+        let schemaVersion = row["schemaVersion"]?.string
+            ?? (row["schemaRef"] ?? row["schema_ref"])?.string
+                .split(separator: "@").last.map(String.init)
+        guard let schemaVersion, !schemaVersion.isEmpty else { return nil }
+        let deletedAt: JSONValue
+        if case .string(let stamp)? = row["deletedAt"] ?? row["deleted_at"] {
+            deletedAt = .string(stamp)
+        } else {
+            deletedAt = .null
+        }
+        return .object([
+            "id": .string(id), "collection": .string(collection),
+            "schemaVersion": .string(schemaVersion), "revision": .number(revision),
+            "data": data, "createdAt": .string(createdAt), "updatedAt": .string(updatedAt),
+            "deletedAt": deletedAt,
+        ])
+    }
+
+    /// One server page -> `{items, nextCursor, limit}`. Every item
+    /// must normalise; a page is never partially rewritten.
+    static func normalizedPage(_ value: JSONValue, collection: String) -> JSONValue? {
+        guard case .object(let page) = value, let items = page["items"]?.array else { return nil }
+        var normalized: [JSONValue] = []
+        for item in items {
+            guard let record = normalizedRecord(item, collection: collection) else { return nil }
+            normalized.append(record)
+        }
+        return .object([
+            "items": .array(normalized),
+            "nextCursor": page["nextCursor"]?.string.map(JSONValue.string) ?? .null,
+            "limit": .number(page["limit"]?.number ?? Double(normalized.count)),
+        ])
+    }
+
+    /// The reply a records.own action returns to JavaScript. Delete's
+    /// server acknowledgement (`{deleted, recordId, revision}`) maps
+    /// to a tombstone acknowledgement with the same facts; no
+    /// `deletedAt` timestamp is fabricated for it.
+    static func normalizedReply(action: String, collection: String, value: JSONValue) -> JSONValue? {
+        switch action {
+        case list, query:
+            return normalizedPage(value, collection: collection)
+        case get, create, update:
+            return normalizedRecord(value, collection: collection)
+        case delete:
+            guard case .object(let ack) = value, ack["deleted"]?.bool == true,
+                  let id = (ack["recordId"] ?? ack["id"])?.string,
+                  let revision = ack["revision"]?.number else { return nil }
+            return .object([
+                "id": .string(id), "collection": .string(collection),
+                "revision": .number(revision), "deleted": .bool(true),
+            ])
+        default:
+            return value
+        }
     }
 }

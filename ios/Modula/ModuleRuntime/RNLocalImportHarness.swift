@@ -175,7 +175,9 @@ struct RNLocalImportDescriptor: Equatable, Sendable {
             throw RNLocalImportError.descriptorInvalid("bundleSha256 must be 64 lowercase hex")
         }
         let permissions = try strings("permissions", maximum: 32)
-        for permission in permissions where !RNLocalImportHarness.allowedPermissions.contains(permission) {
+        for permission in permissions
+        where !RNLocalImportHarness.allowedPermissions.contains(permission)
+            && !RNLocalImportHarness.isOwnRecordsPermission(permission, productId: id) {
             throw RNLocalImportError.permissionNotAllowed(permission)
         }
         // Without diagnostics.ready a surface can never leave
@@ -210,7 +212,18 @@ enum RNLocalImportHarness {
     nonisolated static var allowedPermissions: Set<String> {
         ModuleCapabilityBroker.rnBridgeActions
             .filter { !FinanceBridge.isScoped($0) }
-            .union([ModulePolicy.identityUserID])
+            .union([ModulePolicy.identityUserID, RecordsOwn.capability])
+    }
+
+    /// A local import may also declare the exact records.own@1
+    /// per-collection permissions for its OWN product id (the Debug
+    /// local proof lane for the governed expansion). Loose
+    /// `records:*` forms and another product's permissions are
+    /// refused by the descriptor check that calls this; a permission
+    /// for a collection the import does not declare parses here but
+    /// expands to nothing in `RecordsOwn.expansion`.
+    nonisolated static func isOwnRecordsPermission(_ permission: String, productId: String) -> Bool {
+        RecordsOwn.parsePermission(permission, productId: productId) != nil
     }
 
     nonisolated static func isLocalRN(_ release: ModuleCachedRelease) -> Bool {

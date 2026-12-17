@@ -48,6 +48,16 @@ final class ModuleSession: Identifiable {
     var deniedCapabilities: [String] = []
     /// Effective grant: manifest ∩ install-descriptor grant ∩ host-supported.
     var grantedCapabilities: Set<String>
+    /// The records.own@1 expansion for this session: collection ->
+    /// the exact bridge actions the permission review granted for
+    /// that collection (see `RecordsOwn.expansion`). Empty unless the
+    /// manifest declares `records.own@1`; on a session that declares
+    /// it, this map -- not the action-level grant set alone -- decides
+    /// every records action, per collection.
+    var recordsOwnGrants: [String: Set<String>] = [:]
+    /// Whether this session's manifest declares the MPS 1.1
+    /// `records.own@1` capability. Declaring is never itself a grant.
+    var declaresRecordsOwn: Bool { manifest.permissions.contains(RecordsOwn.capability) }
     let startedAt = ContinuousClock.now
     var loadMilliseconds: Double?
     var dataReadyMilliseconds: Double?

@@ -61,7 +61,7 @@ enum ModuleCapabilityBroker {
     ])
 
     static let supported: Set<String> = declarativeSupported
-        .union(rnBridgeActions).union([ModulePolicy.identityUserID])
+        .union(rnBridgeActions).union([ModulePolicy.identityUserID, RecordsOwn.capability])
 
     /// Frontend files use dotted capability ids. The host implements the same
     /// abilities under the names it already grants.
