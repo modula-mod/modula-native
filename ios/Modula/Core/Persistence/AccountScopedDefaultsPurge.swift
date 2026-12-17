@@ -251,6 +251,9 @@ enum AccountScopedDefaultsPurge {
         // Resident wardrobe look, one slot per account ID: the key carries
         // the departed identity, so account-keying alone is not a purge.
         "moliboo.resident.wearables.v1.",
+        // The Moliboo Room, one slot per account ID: the departing
+        // account's room goes with them, like the look above.
+        "moliboo.room.v1.",
         // Moliboo voice volume and off, one slot per account ID.
         "moliboo.voice.settings.v1.",
         // Outfit-of-the-day, one slot per day/kind (A0 review blocker 8)
