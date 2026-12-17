@@ -4,12 +4,20 @@ import UIKit
 /// Following, For You, and Modules use the Feeds sheet. Other routes still scrub the Edge Picker.
 /// The open accessories panel puts a clear outside-tap catcher up; close
 /// it before touching content (scrubs, segments), or the first tap only
-/// dismisses. The resting accessory bar itself is visible chrome and
-/// needs no closing.
+/// dismisses. A summoned on-demand tray (2026-12-16) traps nothing,
+/// but tests that summoned it put it away the same way, through its
+/// handle; the permanent bar in Always show has no handle and needs
+/// no closing.
 @MainActor
 func closeToolsTray(_ app: XCUIApplication) {
     let panel = app.descendants(matching: .any)["tab.accessory.panel"].firstMatch
-    guard panel.exists else { return }
+    guard panel.exists else {
+        let handle = app.descendants(matching: .any)["tab.accessory.handle"].firstMatch
+        if handle.exists, app.descendants(matching: .any)["tab.accessory"].firstMatch.exists {
+            handle.tap()
+        }
+        return
+    }
     let close = app.buttons["tab.accessory.panel.close"].firstMatch
     if close.exists {
         close.tap()
@@ -2472,16 +2480,22 @@ final class POST03CatalogUITests: XCTestCase {
     }
 }
 
-/// Tab bar v2: the accessory bar is visible on Home and rests on its
-/// first context (Tools by default). If a saved order rests elsewhere,
-/// tap the labelled context button to cycle until Feeds is on screen —
-/// the visible door, not a hidden long-press.
+/// On demand by default (2026-12-16): Home stands one bar and the
+/// small handle above it, so summon the tray through the handle first
+/// -- in Always show the bar is already there and no handle exists.
+/// It rests on its first context (Tools by default); if a saved order
+/// rests elsewhere, tap the labelled context button to cycle until
+/// Feeds is on screen. Visible doors, not a hidden long-press.
 @MainActor
 func showAccessoryToolsPage(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
     closeToolsTray(app)
     let accessory = app.descendants(matching: .any)["tab.accessory"].firstMatch
+    if !accessory.exists {
+        let handle = app.descendants(matching: .any)["tab.accessory.handle"].firstMatch
+        if handle.waitForExistence(timeout: 5) { handle.tap() }
+    }
     guard accessory.waitForExistence(timeout: 5) else {
-        XCTFail("Missing shell accessory bar", file: file, line: line)
+        XCTFail("Missing shell accessory tray", file: file, line: line)
         return
     }
     let feeds = app.descendants(matching: .any)["accessory.feeds"].firstMatch
@@ -2757,20 +2771,22 @@ final class MotionShelfWidthUITests: XCTestCase {
         }
         XCTAssertTrue(hittableButton("profile.tab.posts").waitForExistence(timeout: 10),
                       "Posts tab missing")
-        hittableButton("profile.tab.posts").tap()
+        // No tap here: Posts is the tab on show, and the whole word
+        // now opens its dropdown (2026-12-16), which would cover
+        // the row this test is reading.
         // Words, always: the tab carries its name, and no layout segment
         // stands beside it until the View menu is opened.
         XCTAssertFalse(hittableButton("profile.tab.posts").label.isEmpty,
                        "Posts tab lost its name")
         XCTAssertTrue(hittableButton("profile.tab.media").waitForExistence(timeout: 10),
                       "Media tab missing from the text row")
-        // The dropdown stands on the tab itself (2026-12-16), and
-        // Media's chevron is there while Posts is the tab on show:
-        // a choice only inside View was a choice nobody saw.
-        XCTAssertTrue(hittableButton("profile.tab.posts.dropdown").waitForExistence(timeout: 5),
-                      "Posts chevron missing from the text row")
-        XCTAssertTrue(hittableButton("profile.tab.media.dropdown").waitForExistence(timeout: 5),
-                      "Media chevron missing while Media is unselected")
+        // The dropdown stands on the tab itself, and the word and
+        // its chevron are one control (2026-12-16): no separate
+        // arrow-only target stands beside either word.
+        XCTAssertFalse(app.buttons["profile.tab.posts.dropdown"].firstMatch.exists,
+                       "A separate Posts arrow target is back")
+        XCTAssertFalse(app.buttons["profile.tab.media.dropdown"].firstMatch.exists,
+                       "A separate Media arrow target is back")
         XCTAssertFalse(app.buttons["profile.posts.layout.Grid"].firstMatch.exists,
                        "The layout segmented control is back in the row")
         XCTAssertTrue(hittableButton("profile.shelf.view").waitForExistence(timeout: 5),

@@ -251,7 +251,11 @@ enum ModulaReaderExactPosition {
     /// A hash, never the address: the stored value cannot be read back as
     /// a list of pages.
     static func pageID(_ url: URL) -> String? {
-        guard let page = ModulaBrowserReadingPosition.pageKey(url) else { return nil }
+        // External web pages only, hashed or not: a reserved flow
+        // read in Reader leaves no position behind, in the session
+        // or on disk.
+        guard ModulaIncomingLink.isExternalWeb(url),
+              let page = ModulaBrowserReadingPosition.pageKey(url) else { return nil }
         return SHA256.hash(data: Data(page.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 

@@ -193,7 +193,9 @@ struct ModulaPullActionsModifier: ViewModifier {
     private let sideThreshold: CGFloat = 88
 
     private var progress: CGFloat {
-        refreshing ? 1 : min(max(pull / armDistance, 0), 1)
+        // The finger's pull only: once committed the island owns the
+        // state and the content rests at full size again.
+        min(max(pull / armDistance, 0), 1)
     }
 
     func body(content: Content) -> some View {
@@ -253,7 +255,10 @@ struct ModulaPullActionsModifier: ViewModifier {
     }
 
     private var overlayState: ModulaPullOverlayState? {
-        guard progress > 0.05 || refreshing else { return nil }
+        // On commit the chooser collapses and the island session owns
+        // refreshing (2026-12-16): no frost, no detached spinner under
+        // the Dynamic Island. Scroll geometry and arming are untouched.
+        guard !refreshing, progress > 0.05 else { return nil }
         return ModulaPullOverlayState(
             progress: progress,
             chooserVisible: pull >= revealDistance || refreshing,
@@ -330,8 +335,9 @@ struct ModulaPullActionsModifier: ViewModifier {
     private func runRefresh() async {
         refreshing = true
         destination = .refresh
+        pull = 0
         HapticEngine.shared.play(.confirmation)
-        await onRefresh()
+        await ModulaToastCenter.shared.runRefresh { await onRefresh() }
         refreshing = false
         reset()
     }
@@ -501,6 +507,39 @@ struct ModulaPullOverlayHost: View {
                 .onTapGesture { center.dismiss() }
                 .accessibilityLabel("Dismiss")
                 .accessibilityAddTraits(.isButton)
+
+                // The island itself answers the finger (2026-12-17):
+                // #901 only changed what happened after commit, so the
+                // pull Andrei actually watches was identical to before.
+                // While Refresh is the destination the Dynamic Island
+                // seed stretches down with the pull and carries the
+                // refresh mark once armed; on commit the toast session
+                // takes over in the same place. No system spinner.
+                if state.destination == .refresh, !ModulaEffectGate.reduceMotion(reduceMotion) {
+                    let metrics = IslandBannerMetrics.resolve(
+                        safeAreaTop: ModulaToastWindow.effectiveSafeAreaTop(0),
+                        containerWidth: UIScreen.main.bounds.width)
+                    if metrics.style == .island {
+                        let stretch = min(max(state.progress, 0), 1)
+                        ZStack {
+                            Capsule(style: .continuous).fill(.black)
+                            if stretch > 0.45 {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .rotationEffect(.degrees(Double(stretch) * 180))
+                                    .opacity(Double(min((stretch - 0.45) / 0.3, 1)))
+                                    .offset(y: 14 * stretch)
+                            }
+                        }
+                        .frame(width: metrics.seedWidth + 54 * stretch,
+                               height: metrics.seedHeight + 46 * stretch)
+                        .padding(.top, metrics.topPadding)
+                        .frame(maxWidth: .infinity, alignment: .top)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                }
 
                 if state.chooserVisible {
                     ModulaPullActionsChooser(

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import Modula
 
@@ -69,8 +70,8 @@ final class IdentityPresentationTests: XCTestCase {
     // MARK: Sections
 
     private var full: IdentitySurfaceFacts {
-        IdentitySurfaceFacts(hasAbout: true, hasLinks: true, teamCount: 12,
-                             hasPublicCommunitiesOrChannels: true)
+        IdentitySurfaceFacts(hasDetails: true, hasAbout: true, hasLinks: true, teamCount: 12,
+                             hasAffiliations: true, hasPublicCommunitiesOrChannels: true)
     }
 
     func testCategoryOrders() {
@@ -78,12 +79,12 @@ final class IdentityPresentationTests: XCTestCase {
             IdentityPresentation.page(kind: .organisation, category: category)
                 .sections(facts: full, standing: .visitor)
         }
-        XCTAssertEqual(sections(.company), [.about, .links, .people, .communities, .posts])
-        XCTAssertEqual(sections(.brand), [.posts, .about, .links, .people, .communities])
-        XCTAssertEqual(sections(.publication), [.posts, .about, .links, .communities, .people])
-        XCTAssertEqual(sections(.community), [.communities, .people, .about, .links, .posts])
-        XCTAssertEqual(sections(.creator), [.posts, .about, .links, .communities, .people])
-        XCTAssertEqual(sections(nil), [.about, .links, .people, .communities, .posts])
+        XCTAssertEqual(sections(.company), [.about, .details, .links, .people, .affiliations, .communities, .posts])
+        XCTAssertEqual(sections(.brand), [.posts, .about, .details, .links, .people, .affiliations, .communities])
+        XCTAssertEqual(sections(.publication), [.posts, .about, .details, .links, .communities, .people, .affiliations])
+        XCTAssertEqual(sections(.community), [.communities, .people, .affiliations, .about, .details, .links, .posts])
+        XCTAssertEqual(sections(.creator), [.posts, .about, .details, .links, .communities, .people, .affiliations])
+        XCTAssertEqual(sections(nil), [.about, .details, .links, .people, .affiliations, .communities, .posts])
     }
 
     func testEmptyFactsOmitSectionsAndPostsAlwaysStands() {
@@ -103,11 +104,17 @@ final class IdentityPresentationTests: XCTestCase {
 
     func testSetupCardIsTheOwnersAlone() {
         for presentation in [IdentityPresentation.organisation, .team] {
-            XCTAssertEqual(presentation.sections(facts: full, standing: .owner), [.setup, .posts])
-            XCTAssertEqual(presentation.sections(facts: full, standing: .visitor), [.posts])
-            XCTAssertEqual(presentation.sections(facts: full, standing: .editor), [.posts])
+            // No page is not an empty identity: DTO details, public
+            // links and server-gated affiliations still stand, and
+            // the setup card remains the owner's alone.
+            XCTAssertEqual(presentation.sections(facts: full, standing: .owner),
+                           [.setup, .details, .links, .affiliations, .posts])
+            XCTAssertEqual(presentation.sections(facts: full, standing: .visitor),
+                           [.details, .links, .affiliations, .posts])
+            XCTAssertEqual(presentation.sections(facts: full, standing: .editor),
+                           [.details, .links, .affiliations, .posts])
         }
-        XCTAssertEqual(IdentityPresentation.unknown("x").sections(facts: full, standing: .owner), [.posts])
+        XCTAssertEqual(IdentityPresentation.unknown("x").sections(facts: full, standing: .owner), [.details, .links, .posts])
         XCTAssertEqual(IdentityPresentation.personal.sections(facts: full, standing: .primary), [])
     }
 
@@ -202,11 +209,13 @@ final class IdentityPresentationTests: XCTestCase {
         let page = IdentityPresentation.page(kind: .organisation, category: .company)
 
         let visitor = page.actions(standing: .visitor, isActing: false)
-        XCTAssertTrue(visitor.follow && visitor.share)
-        XCTAssertFalse(visitor.actAs || visitor.editPage || visitor.manageIdentity || visitor.createPage)
+        XCTAssertTrue(visitor.follow && visitor.share && visitor.requestAffiliation && visitor.aboutIdentity)
+        XCTAssertFalse(visitor.actAs || visitor.editPage || visitor.manageIdentity || visitor.createPage || visitor.pageTeam)
+        // No page, no affiliation to request.
+        XCTAssertFalse(IdentityPresentation.team.actions(standing: .visitor, isActing: false).requestAffiliation)
 
         let owner = page.actions(standing: .owner, isActing: false)
-        XCTAssertTrue(owner.actAs && owner.editPage && owner.manageIdentity)
+        XCTAssertTrue(owner.actAs && owner.editPage && owner.manageIdentity && owner.pageTeam)
         XCTAssertFalse(owner.follow || owner.createPage)
 
         let actingOwner = page.actions(standing: .owner, isActing: true)
@@ -220,7 +229,7 @@ final class IdentityPresentationTests: XCTestCase {
         // An Editor acts, and that is all: page fields are owner/Admin.
         let editor = page.actions(standing: .editor, isActing: false)
         XCTAssertTrue(editor.actAs && editor.share)
-        XCTAssertFalse(editor.editPage || editor.pageTeam || editor.manageIdentity || editor.follow)
+        XCTAssertFalse(editor.editPage || editor.pageTeam || editor.manageIdentity || editor.follow || editor.requestAffiliation)
 
         let unnamed = page.actions(standing: .roleHeld, isActing: false)
         XCTAssertTrue(unnamed.actAs)
@@ -233,8 +242,140 @@ final class IdentityPresentationTests: XCTestCase {
         // Unknown presumes nothing, whoever is looking.
         for standing in [IdentityStanding.visitor, .owner, .admin, .editor] {
             let actions = IdentityPresentation.unknown("x").actions(standing: standing, isActing: false)
-            XCTAssertEqual(actions, IdentitySurfaceActions(share: true))
+            XCTAssertEqual(actions, IdentitySurfaceActions(share: true, aboutIdentity: true))
         }
+    }
+
+    func testCirclesNeverFiltersThePostsShelf() {
+        // Builders, 2026-12-16: one text post, Posts selected.
+        XCTAssertEqual(ProfileCirclesPolicy.content(mediaCount: 0, otherCount: 1), .gridOnly)
+        XCTAssertEqual(ProfileCirclesPolicy.content(mediaCount: 2, otherCount: 1), .canvasAndGrid)
+        XCTAssertEqual(ProfileCirclesPolicy.content(mediaCount: 2, otherCount: 0), .canvas)
+        XCTAssertEqual(ProfileCirclesPolicy.content(mediaCount: 0, otherCount: 0), .empty)
+    }
+
+    func testCirclesEndSentinelIsIndependentOfTheSplit() {
+        // Media-only had no grid tile to reach the end from, and a
+        // mixed shelf stalled when a page added only media.
+        XCTAssertTrue(ProfileCirclesPolicy.showsEndSentinel(mediaCount: 4, otherCount: 0, hasMore: true))
+        XCTAssertTrue(ProfileCirclesPolicy.showsEndSentinel(mediaCount: 4, otherCount: 2, hasMore: true))
+        XCTAssertTrue(ProfileCirclesPolicy.showsEndSentinel(mediaCount: 0, otherCount: 2, hasMore: true))
+        XCTAssertFalse(ProfileCirclesPolicy.showsEndSentinel(mediaCount: 4, otherCount: 2, hasMore: false))
+        XCTAssertFalse(ProfileCirclesPolicy.showsEndSentinel(mediaCount: 0, otherCount: 0, hasMore: true),
+                       "An empty shelf keeps its own load-more, never a bare spinner")
+        // A page that adds posts is a new sentinel, so one already on
+        // screen asks again rather than sitting spent.
+        XCTAssertNotEqual(ProfileCirclesPolicy.endKey(postCount: 6, lastPostID: "a"),
+                          ProfileCirclesPolicy.endKey(postCount: 9, lastPostID: "b"))
+        XCTAssertNotEqual(ProfileCirclesPolicy.endKey(postCount: 6, lastPostID: "a"),
+                          ProfileCirclesPolicy.endKey(postCount: 9, lastPostID: "a"))
+    }
+
+    func testPageBlockIsGatedToAPageAlone() {
+        let block = ProfilePageBlock(
+            category: "company", about: "About",
+            links: [PageLinkItem(label: "Site", url: "https://example.com")],
+            verifiedOrganisation: true, teamCount: 4)
+        XCTAssertEqual(IdentityPresentation.page(kind: .organisation, category: .company)
+            .gatedPageBlock(block), block)
+        // The contract breaks the resolver refused, and every plain
+        // architecture: no category, no verified claim, no page links.
+        for presentation in [IdentityPresentation.unknown("person"), .unknown("service"),
+                             .unknown("something-new"), .organisation, .team, .personal] {
+            XCTAssertNil(presentation.gatedPageBlock(block), "\(presentation)")
+        }
+        XCTAssertNil(IdentityPresentation.resolve(rawKind: "person", pageCategory: "company")
+            .gatedPageBlock(block))
+    }
+
+    func testUnknownWithFullPageBlockShowsNoPageFactsOrStandingMark() {
+        // The #903 passport and identity panel read the page block and
+        // the about route's page fields ungated, so an identity the
+        // resolver refused could still wear a company category,
+        // opening hours, a page About, a people count, page links and
+        // a verified-organisation claim. Every one of those reads now
+        // goes through these gates, and this is the block they gate.
+        let block = ProfilePageBlock(
+            category: "company", about: "About this company",
+            links: [PageLinkItem(label: "Site", url: "https://example.com")],
+            verifiedOrganisation: true, teamCount: 4, openNow: true)
+        let unknown = IdentityPresentation.resolve(
+            rawKind: "something-new", pageCategory: "company")
+        for presentation in [unknown, .unknown("person"), .unknown("service"),
+                             .organisation, .team, .personal] {
+            XCTAssertNil(presentation.gatedPageBlock(block), "\(presentation)")
+            XCTAssertNil(presentation.gatedAboutPageCategory("company"), "\(presentation)")
+            XCTAssertNil(presentation.gatedAboutVerifiedOrganisation(true), "\(presentation)")
+        }
+        // Neither the page claim nor the generic mark reaches the
+        // standing line of an identity that is not a page or a person.
+        for presentation in [unknown, .unknown("person"), .organisation, .team] {
+            XCTAssertNil(presentation.standingVerificationTitle(
+                pageBlock: block, isVerified: true), "\(presentation)")
+        }
+
+        let page = IdentityPresentation.page(kind: .organisation, category: .company)
+        XCTAssertEqual(page.gatedPageBlock(block), block)
+        XCTAssertEqual(page.gatedAboutPageCategory("company"), "company")
+        XCTAssertEqual(page.gatedAboutVerifiedOrganisation(true), true)
+        // A page the server said is not a verified organisation keeps
+        // that honest false, never a missing row.
+        XCTAssertEqual(page.gatedAboutVerifiedOrganisation(false), false)
+        XCTAssertEqual(page.standingVerificationTitle(pageBlock: block, isVerified: false),
+                       "Verified organisation")
+        // The generic mark is the owner's account verification: a page
+        // whose own claim is false wears nothing from it.
+        var unverified = block
+        unverified.verifiedOrganisation = false
+        XCTAssertNil(page.standingVerificationTitle(pageBlock: unverified, isVerified: true))
+
+        // A person wears the generic mark alone, block or no block.
+        XCTAssertEqual(IdentityPresentation.personal.standingVerificationTitle(
+            pageBlock: block, isVerified: true), "Verified")
+        XCTAssertNil(IdentityPresentation.personal.standingVerificationTitle(
+            pageBlock: block, isVerified: false))
+        XCTAssertNil(IdentityPresentation.personal.standingVerificationTitle(
+            pageBlock: nil, isVerified: false))
+    }
+
+    func testSurfaceLinksCountOnlyWebLinks() {
+        XCTAssertNotNil(IdentitySurfaceLinkPolicy.webURL("https://example.com"))
+        XCTAssertNotNil(IdentitySurfaceLinkPolicy.webURL("HTTP://example.com"))
+        for raw in ["mailto:someone@example.com", "tel:+441234", "example.com",
+                    "/relative", "javascript:alert(1)", ""] {
+            XCTAssertNil(IdentitySurfaceLinkPolicy.webURL(raw), raw)
+        }
+    }
+
+    func testMonogramInkNeverVanishes() {
+        // Pale and bright choices, the extremes, and seeded art in
+        // both schemes: the weakest point of the ground still carries
+        // the ink at 4.5:1, where white ink used to vanish.
+        let chosen: [Color] = [.white, .black, .yellow, .gray,
+                               Color(red: 0.98, green: 0.92, blue: 0.55),
+                               Color(red: 0.55, green: 0.85, blue: 0.95),
+                               Color(red: 0.2, green: 0.6, blue: 0.3)]
+        for colour in chosen {
+            for dark in [false, true] {
+                XCTAssertGreaterThanOrEqual(
+                    identityMarkPalette(chosen: colour, handle: "acme", name: "Acme", dark: dark)
+                        .minimumContrast, 4.5)
+            }
+        }
+        for index in 0..<60 {
+            for dark in [false, true] {
+                XCTAssertGreaterThanOrEqual(
+                    identityMarkPalette(chosen: nil, handle: "identity-\(index)",
+                                        name: "Identity \(index)", dark: dark).minimumContrast,
+                    4.5, "identity-\(index) dark=\(dark)")
+            }
+        }
+    }
+
+    func testArtSeedIsStableAndHandleKeyed() {
+        XCTAssertEqual(IdentityArtSeed.hue(handle: "builders.modula", name: "Builders"),
+                       IdentityArtSeed.hue(handle: " Builders.Modula ", name: "Renamed"))
+        XCTAssertTrue((0..<1).contains(IdentityArtSeed.hue(handle: "design.modula")))
     }
 
     func testMonogram() {

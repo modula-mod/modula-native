@@ -3,6 +3,13 @@ import Foundation
 import SwiftUI
 import UIKit
 
+/// Whether the boot gate waits for the module catalogue. Only a
+/// pending deep link does; a plain launch opens the shell and the
+/// catalogue finishes behind it.
+enum LaunchCatalogueGate {
+    static func waitsForCatalogue(pendingDeepLink: Bool) -> Bool { pendingDeepLink }
+}
+
 /// The five file-backed Nodus stores, constructed on first use instead
 /// of during app construction (council 2026-12-14, native speed).
 ///
@@ -373,6 +380,7 @@ final class AppEnvironment {
                     // this path exactly once is the only application.
                     self.appLock.resetAfterSignOut()
                     self.navigation.resetAllForSignOut()
+                    self.gate.clearPendingDestination()
                     ModulaIntentInbox.clear()
                     Task { await ModulaBrowserWarmup.clearBrowsingDataForAccountChange() }
                     self.accountScopeWasReset = true
@@ -460,6 +468,24 @@ final class AppEnvironment {
         ModulaBridge.shared.navigation = navigation
         let appearanceStore = appearance
         HapticEngine.shared.intensityProvider = { [weak appearanceStore] in appearanceStore?.haptics ?? .standard }
+        // Island notifications (2026-12-16): the messaging store vets an
+        // incoming message, this shell says what only it knows and opens
+        // the chat on tap. Weak both ways; no retain cycle.
+        messaging.islandHostContext = { [weak self] id in
+            guard let self else {
+                return .init(gateReady: false, isOpenConversation: false, quiet: true)
+            }
+            return .init(gateReady: gate.state == .ready && !appLock.requiresUnlock,
+                         isOpenConversation: openConversationID == id,
+                         quiet: islandNotificationsQuiet)
+        }
+        messaging.onIncomingMessageNotification = { [weak self] note in
+            ModulaToastCenter.shared.notify(
+                title: note.title, body: note.body, symbol: "paperplane.fill",
+                avatarURL: note.avatarURL, avatarInitials: note.avatarInitials,
+                dedupeKey: "chat.\(note.conversationID)", eventID: note.messageID.isEmpty ? nil : note.messageID,
+                onTap: { self?.openRouted(.messages(.conversation(note.conversationID))) })
+        }
         #if DEBUG
         if launchArguments.contains("--nodus-02a1-physical-acceptance") {
             let configuredSearchKey = try? nodusSearchCredentials.loadKey()
@@ -582,21 +608,16 @@ final class AppEnvironment {
         #endif
         if auth.isSignedIn {
             appLock.refreshColdLaunchLock()
-            // Loaded behind the boot gate: running it on the main actor after the shell
-            // appears competed with the first interactive frames. Cold launch no longer
-            // waits on every catalogue round trip, though: a deep link waits for the full
-            // load, otherwise the gate opens after at most 200 ms and the rest finishes behind it.
+            // Started behind the boot gate, finished behind the shell:
+            // RootView already tolerates the catalogue in flight, so a
+            // plain cold launch does not hold the gate for it at all
+            // (it used to wait up to 200 ms on every signed-in launch,
+            // 2026-12-16 freeze). A pending deep link still waits for
+            // the full load, because its destination may be a module.
             let catalogue = self.catalogue
             let load = Task { await catalogue.load() }
-            if gate.pendingDestination != nil {
+            if LaunchCatalogueGate.waitsForCatalogue(pendingDeepLink: gate.pendingDestination != nil) {
                 await load.value
-            } else {
-                await withTaskGroup(of: Void.self) { group in
-                    group.addTask { await load.value }
-                    group.addTask { try? await Task.sleep(for: .milliseconds(200)) }
-                    await group.next()
-                    group.cancelAll()
-                }
             }
         }
         refreshLaunchState()
@@ -692,8 +713,19 @@ final class AppEnvironment {
         if path.isEmpty { navigation.open(.auth(.verify)) }
     }
 
+    /// Custom scheme and Universal Links, cold or warm: the same
+    /// classification as an in-app tap. Reserved flows are left to their
+    /// owners; a modula address with no screen says so in-app.
     func handleIncomingURL(_ url: URL) {
-        guard let route = RouteParser.parse(url.absoluteString) else { return }
+        let route: AppRoute
+        switch ModulaIncomingLink.classify(url) {
+        case .route(let parsed): route = parsed
+        case .unavailable:
+            ModulaBrowserPresenter.shared.presentUnavailableLink()
+            return
+        case .reserved, .external:
+            return
+        }
         // Find 919: an external link arrives settled instead of replaying
         // tab and stack motion. The transaction wraps only this route
         // mutation; authorisation, gate queueing and Back are unchanged,
@@ -701,6 +733,19 @@ final class AppEnvironment {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) { openRouted(route) }
+    }
+
+    /// The chat on screen right now, if any (a sheet over it still
+    /// counts: the thread is open underneath).
+    var openConversationID: String? {
+        if case .messages(.conversation(let id)) = navigation.currentRoute { return id }
+        return nil
+    }
+
+    /// Quiet hours / manual Do Not Disturb from the one canonical mirror,
+    /// or an iOS Focus filter that dims Activity.
+    var islandNotificationsQuiet: Bool {
+        QuietHoursWindow.stored().isQuiet(at: Date()) || ModulaPreferences.dimsActivityNow
     }
 
     func openRouted(_ route: AppRoute) {

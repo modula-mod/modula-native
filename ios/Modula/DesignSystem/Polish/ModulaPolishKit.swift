@@ -419,9 +419,10 @@ extension View {
 // MARK: - Refresh with feedback
 
 extension View {
-    /// `refreshable` plus closure: a soft success haptic and a VoiceOver "Updated"
-    /// announcement when the pull finishes (goal-gradient: the gesture visibly completes).
-    func modulaRefreshable(_ action: @escaping @Sendable () async -> Void) -> some View {
+    /// `refreshable` with the island owning the state: a Dynamic Island
+    /// session while the real work runs, ending neutrally (never an
+    /// unproved "Updated").
+    func modulaRefreshable(_ action: @escaping @MainActor @Sendable () async -> Void) -> some View {
         // Round 8: a soft sparkle drops in at the top when the refresh lands (ModulaRefreshEffect).
         modifier(ModulaRefreshEffect(action: action))
     }

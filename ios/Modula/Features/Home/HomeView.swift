@@ -58,6 +58,11 @@ struct HomeView: View {
     @State private var homeTabsHeight: CGFloat = 48
     /// The liquid header expanded into the feed picker, in place.
     @State private var feedPickerOpen = false
+    /// Stories as tall cards instead of circles (Andrei,
+    /// 2026-12-16 21:03). Circles are the default every launch,
+    /// because vertical space matters; the row's own vertical drag
+    /// and the small control beside the heading both write this.
+    @State private var storiesCardsExpanded = false
     @AccessibilityFocusState private var feedPickerFocused: Bool
     @AccessibilityFocusState private var feedPillFocused: Bool
     @ScaledMetric(relativeTo: .body) private var feedPickerRowHeight: CGFloat = 50
@@ -305,12 +310,22 @@ struct HomeView: View {
                     homeTabsAway = away
                 }
             }
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                // Quantised to 4 pt; the store publishes only when the
-                // bar actually flips, so this costs the scroll nothing.
-                ((geometry.contentOffset.y + geometry.contentInsets.top) / 4).rounded() * 4
-            } action: { _, offset in
-                FeedChromeScrollState.shared.update(offset: offset)
+            .onScrollGeometryChange(for: FeedChromeScrollSample.self) { geometry in
+                // Offset and its scrollable maximum together, quantised
+                // to 4 pt; the store publishes only when the bar actually
+                // flips, so this costs the scroll nothing. The maximum
+                // is what keeps rubber-band bounce at the feed end from
+                // reading as travel (2026-12-16 tab-bar QA).
+                func quantised(_ value: CGFloat) -> CGFloat { (value / 4).rounded() * 4 }
+                return FeedChromeScrollSample(
+                    offset: quantised(geometry.contentOffset.y + geometry.contentInsets.top),
+                    maximumOffset: quantised(FeedChromeHidePolicy.maximumOffset(
+                        contentHeight: geometry.contentSize.height,
+                        containerHeight: geometry.containerSize.height,
+                        topInset: geometry.contentInsets.top,
+                        bottomInset: geometry.contentInsets.bottom)))
+            } action: { _, sample in
+                FeedChromeScrollState.shared.update(sample)
             }
             .onScrollPhaseChange { _, phase in
                 if phase == .interacting { HomeMascotCompanion.noteActivity() }
@@ -881,6 +896,31 @@ struct HomeView: View {
                                         // name the feed, and a third copy here was duplicate chrome.
                                         Text("Stories")
                                             .font(.headline)
+                                        // The morph without the gesture: one
+                                        // quiet chevron beside the heading,
+                                        // for VoiceOver, Reduce Motion and
+                                        // anyone who would rather tap. Reels
+                                        // keeps its own place opposite.
+                                        Button {
+                                            storiesCardsExpanded.toggle()
+                                            HapticEngine.shared.play(.selection)
+                                        } label: {
+                                            Image(systemName: "chevron.down")
+                                                .font(.caption.weight(.bold))
+                                                .foregroundStyle(.primary)
+                                                .rotationEffect(.degrees(storiesCardsExpanded ? 180 : 0))
+                                                .frame(width: 28, height: 28)
+                                                .modulaGlass(in: Circle(), interactive: true)
+                                                .frame(width: 44, height: 44)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .padding(.leading, -6)
+                                        .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86),
+                                                   value: storiesCardsExpanded)
+                                        .accessibilityLabel(storiesCardsExpanded ? "Collapse stories into circles" : "Expand stories into cards")
+                                        .accessibilityValue(storiesCardsExpanded ? "Cards" : "Circles")
+                                        .accessibilityIdentifier("home.story.morph.toggle")
                                         Spacer(minLength: 8)
                                         Button {
                                             app.navigation.push(.reels(.feed))
@@ -909,7 +949,8 @@ struct HomeView: View {
                                         onCreate: {
                                             app.navigation.push(.stories(.create))
                                             HapticEngine.shared.play(.navigation)
-                                        }
+                                        },
+                                        cardsExpanded: $storiesCardsExpanded
                                     )
                                     // Edge to edge: bleed past both content insets so rings scroll off-screen
                                     // under the trailing fade instead of being clipped mid-ring.
@@ -1651,7 +1692,7 @@ struct HomeView: View {
                 if state.loadState == .loaded, !state.hasMore, state.nextCursor == nil,
                    state.loadMoreError == nil, visiblePosts.count >= 3 {
                     HomeCaughtUpMarker(updated: state.lastRefresh) {
-                        Task { await app.home.refresh(mode, signedIn: app.auth.isSignedIn) }
+                        Task { await ModulaToastCenter.shared.runRefresh { await app.home.refresh(mode, signedIn: app.auth.isSignedIn) } }
                     }
                     .padding(.horizontal, ModulaLayout.contentInset)
                     .padding(.top, 20)

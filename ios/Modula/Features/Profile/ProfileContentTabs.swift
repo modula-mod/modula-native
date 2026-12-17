@@ -276,7 +276,7 @@ struct ProfilePostTile: View {
                 }
             }
             .overlay(alignment: .bottomLeading) {
-                if post.likeCount > 0 {
+                if mediaURL != nil, post.likeCount > 0 {
                     Label("\(post.likeCount)", systemImage: post.liked ? "heart.fill" : "heart")
                         .font(.caption2.weight(.semibold))
                         .labelStyle(.titleAndIcon)
@@ -293,29 +293,49 @@ struct ProfilePostTile: View {
             .accessibilityAddTraits(.isButton)
     }
 
+    /// Plain and readable (Andrei, 2026-12-16: a text post was a
+    /// huge grey slab with three lines lost in it). The page's own
+    /// surface, one quiet identity-colour rule, the words at reading
+    /// size, and the real date and engagement the DTO sent -- a zero
+    /// count is not printed as furniture.
     private var textTile: some View {
-        ZStack(alignment: .topLeading) {
-            LinearGradient(
-                colors: [tint.opacity(scheme == .dark ? 0.42 : 0.28), tint.modulaAdjusted(hue: 0.1).opacity(scheme == .dark ? 0.16 : 0.1)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                if let module = post.module {
-                    Label(module.name ?? "Module", systemImage: "shippingbox.fill")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(tint)
-                        .lineLimit(1)
-                }
-                Text(post.text?.isEmpty == false ? post.text! : (post.link?.title ?? "Post"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(5)
-                    .multilineTextAlignment(.leading)
+        VStack(alignment: .leading, spacing: 8) {
+            Rectangle().fill(tint).frame(width: 28, height: 3)
+                .accessibilityHidden(true)
+            if let module = post.module {
+                Label(module.name ?? "Module", systemImage: "shippingbox.fill")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(tint)
+                    .lineLimit(1)
             }
-            .padding(9)
+            Text(post.text?.isEmpty == false ? post.text! : (post.link?.title ?? "Post"))
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+                .lineLimit(7)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Spacer(minLength: 0)
+            HStack(spacing: 10) {
+                Text(post.createdAt.formatted(.dateTime.day().month(.abbreviated).year()))
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 0)
+                if post.likeCount > 0 {
+                    Label("\(post.likeCount)", systemImage: post.liked ? "heart.fill" : "heart")
+                }
+                if post.replyCount > 0 {
+                    Label("\(post.replyCount)", systemImage: "bubble.right")
+                }
+                if post.repostCount > 0 {
+                    Label("\(post.repostCount)", systemImage: "arrow.2.squarepath")
+                }
+            }
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
         }
-        .modulaScrollSpecular(strength: 0.7)
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color.primary.opacity(scheme == .dark ? 0.08 : 0.045))
     }
 
     private func isVisual(_ media: SocialPostMedia) -> Bool {
@@ -478,6 +498,7 @@ extension ProfileTabDto {
         case "video": return "Reels"
         case "modules": return "Modules"
         case "saved": return "Saved"
+        case "pictures": return "Pictures"
         default: return title
         }
     }
@@ -561,12 +582,18 @@ struct ProfileTabsEditorView: View {
     /// No built-in governs them, so they are shown, not edited:
     /// the editor must still account for every word in the row.
     var peopleTitles: [String] = []
+    /// Whose tabs these are, for the device-local submenu choices.
+    /// Nil where a caller has no identity to name: no submenu entry
+    /// stands then, rather than a choice saved against nobody.
+    var account: String? = nil
+    var handle: String? = nil
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var editMode: EditMode = .active
     @State private var showsCreate = false
     @State private var renameTarget: ProfileTabDto?
     @State private var renameText = ""
+    @State private var openSubmenu: ProfileShelfTab?
 
     private var store: ProfileTabStore { app.profileTabs }
 
@@ -634,6 +661,11 @@ struct ProfileTabsEditorView: View {
                 }
             }
             .task { await store.load() }
+            .navigationDestination(item: $openSubmenu) { shelf in
+                if let handle {
+                    IdentityTabSubmenuEditorView(account: account, handle: handle, shelf: shelf)
+                }
+            }
             .sheet(isPresented: $showsCreate) {
                 ProfileTabCreateView()
             }
@@ -673,6 +705,11 @@ struct ProfileTabsEditorView: View {
                         renameTarget = tab
                     }
                 }
+                if handle != nil, let shelf = submenuShelf(tab) {
+                    Button("Submenu", systemImage: "list.bullet") {
+                        openSubmenu = shelf
+                    }
+                }
                 Button(tab.hidden ? "Show Tab" : "Hide Tab", systemImage: tab.hidden ? "eye" : "eye.slash") {
                     Task { await store.setHidden(tab, hidden: !tab.hidden) }
                 }
@@ -693,6 +730,18 @@ struct ProfileTabsEditorView: View {
         }
         .opacity(tab.hidden ? 0.55 : 1)
         .accessibilityIdentifier("profile.tabs.editor.\(tab.id)")
+    }
+
+    /// The shelf whose real dropdown this tab carries, nil for
+    /// every tab without one: Reels, Modules, Saved, Pictures and
+    /// custom tabs get no submenu entry, because none stands
+    /// behind them.
+    private func submenuShelf(_ tab: ProfileTabDto) -> ProfileShelfTab? {
+        guard tab.isBuiltin, let key = tab.builtinKey,
+              let shelf = ProfileShelfTab(rawValue: key),
+              !IdentityTabDropdownPolicy.views(for: shelf).isEmpty
+        else { return nil }
+        return shelf
     }
 
     private func subtitle(_ tab: ProfileTabDto) -> String {
@@ -1078,6 +1127,290 @@ enum IdentityTabDropdownPolicy {
     }
 }
 
+
+/// One tab's submenu, as its owner arranged it (Andrei,
+/// 2026-12-16: "add like sub menus customisation"). Only the tabs
+/// that really have a dropdown -- Posts and Media, through
+/// `IdentityTabDropdownPolicy` -- and only the items that really
+/// stand in it: the tab's views and the named sorts, each section
+/// reordered, shown or hidden, with one default. No Highlights,
+/// no Replies, nothing without data behind it, and no submenu
+/// invented for Reels, Modules, Saved or a custom tab.
+///
+/// The guard rails live here, not in the editor: a section can
+/// never hide its last visible item, a default is always a visible
+/// item (hiding the default moves it to the first item still on
+/// show), and decoding is forgiving -- unknown ids drop, duplicates
+/// keep their first place, an item added since the choice was saved
+/// appears shown at the end of its section.
+struct IdentityTabSubmenuCustomisation: Equatable, Sendable {
+    let shelf: ProfileShelfTab
+    private(set) var viewOrder: [IdentityPostView]
+    private(set) var hiddenViews: Set<IdentityPostView>
+    private(set) var defaultView: IdentityPostView
+    private(set) var sortOrder: [IdentityPostSort]
+    private(set) var hiddenSorts: Set<IdentityPostSort>
+    private(set) var defaultSort: IdentityPostSort
+
+    init(shelf: ProfileShelfTab) {
+        self.shelf = shelf
+        viewOrder = IdentityTabDropdownPolicy.views(for: shelf)
+        hiddenViews = []
+        defaultView = viewOrder.first ?? .all
+        sortOrder = IdentityTabDropdownPolicy.sorts(for: shelf)
+        hiddenSorts = []
+        defaultSort = sortOrder.first ?? .recent
+    }
+
+    init(shelf: ProfileShelfTab, encoded: String?) {
+        self.init(shelf: shelf)
+        let parts = (encoded ?? "").split(separator: "|", omittingEmptySubsequences: false)
+        func field(_ index: Int) -> [String] {
+            parts.indices.contains(index)
+                ? parts[index].split(separator: ",").map(String.init) : []
+        }
+        func ordered<T: Hashable>(_ saved: [T], standing: [T]) -> [T] {
+            var seen: Set<T> = []
+            let kept = saved.filter { standing.contains($0) && seen.insert($0).inserted }
+            return kept + standing.filter { !kept.contains($0) }
+        }
+        viewOrder = ordered(field(0).compactMap(IdentityPostView.init(rawValue:)),
+                            standing: viewOrder)
+        hiddenViews = Set(field(1).compactMap(IdentityPostView.init(rawValue:)))
+            .intersection(viewOrder)
+        sortOrder = ordered(field(3).compactMap(IdentityPostSort.init(rawValue:)),
+                            standing: sortOrder)
+        hiddenSorts = Set(field(4).compactMap(IdentityPostSort.init(rawValue:)))
+            .intersection(sortOrder)
+        if visibleViews.isEmpty { hiddenViews = [] }
+        if visibleSorts.isEmpty { hiddenSorts = [] }
+        defaultView = field(2).first.flatMap(IdentityPostView.init(rawValue:))
+            .flatMap { visibleViews.contains($0) ? $0 : nil } ?? visibleViews.first ?? defaultView
+        defaultSort = field(5).first.flatMap(IdentityPostSort.init(rawValue:))
+            .flatMap { visibleSorts.contains($0) ? $0 : nil } ?? visibleSorts.first ?? defaultSort
+    }
+
+    var encoded: String {
+        [viewOrder.map(\.rawValue).joined(separator: ","),
+         viewOrder.filter { hiddenViews.contains($0) }.map(\.rawValue).joined(separator: ","),
+         defaultView.rawValue,
+         sortOrder.map(\.rawValue).joined(separator: ","),
+         sortOrder.filter { hiddenSorts.contains($0) }.map(\.rawValue).joined(separator: ","),
+         defaultSort.rawValue].joined(separator: "|")
+    }
+
+    var visibleViews: [IdentityPostView] { viewOrder.filter { !hiddenViews.contains($0) } }
+    var visibleSorts: [IdentityPostSort] { sortOrder.filter { !hiddenSorts.contains($0) } }
+
+    mutating func setViewVisible(_ view: IdentityPostView, _ visible: Bool) {
+        guard viewOrder.contains(view) else { return }
+        if visible {
+            hiddenViews.remove(view)
+        } else {
+            guard visibleViews.count > 1 else { return }
+            hiddenViews.insert(view)
+            if defaultView == view { defaultView = visibleViews.first ?? view }
+        }
+    }
+
+    mutating func setSortVisible(_ sort: IdentityPostSort, _ visible: Bool) {
+        guard sortOrder.contains(sort) else { return }
+        if visible {
+            hiddenSorts.remove(sort)
+        } else {
+            guard visibleSorts.count > 1 else { return }
+            hiddenSorts.insert(sort)
+            if defaultSort == sort { defaultSort = visibleSorts.first ?? sort }
+        }
+    }
+
+    /// A default is a visible item, always: a hidden one is refused
+    /// rather than quietly shown again.
+    mutating func makeDefault(view: IdentityPostView) {
+        if visibleViews.contains(view) { defaultView = view }
+    }
+
+    mutating func makeDefault(sort: IdentityPostSort) {
+        if visibleSorts.contains(sort) { defaultSort = sort }
+    }
+
+    mutating func moveViews(fromOffsets: IndexSet, toOffset: Int) {
+        viewOrder.move(fromOffsets: fromOffsets, toOffset: toOffset)
+    }
+
+    mutating func moveSorts(fromOffsets: IndexSet, toOffset: Int) {
+        sortOrder.move(fromOffsets: fromOffsets, toOffset: toOffset)
+    }
+}
+
+extension IdentityShelfChoice {
+    /// This choice as the two submenus still name it. The views
+    /// are independent, so a hidden view on either tab falls back
+    /// to that tab's default. The sort is one shared value, so it
+    /// can only answer to the tab on show: checking Posts and
+    /// then Media let the tab out of sight overwrite the one on
+    /// show, and with opposite hidden sorts (Posts only Most
+    /// liked, Media only Recent first) Posts stood ordered by a
+    /// sort its own dropdown hides, with no sort item selected.
+    /// A shelf that carries no shared sort leaves it alone;
+    /// landing on Posts or Media reconciles it then. Pure, so
+    /// the opposite-hidden case is tested in both directions.
+    func reconciled(posts: IdentityTabSubmenuCustomisation,
+                    media: IdentityTabSubmenuCustomisation,
+                    active: ProfileShelfTab) -> IdentityShelfChoice {
+        var next = self
+        if !posts.visibleViews.contains(next.posts) { next.posts = posts.defaultView }
+        if !media.visibleViews.contains(next.media) { next.media = media.defaultView }
+        switch active {
+        case .posts:
+            if !posts.visibleSorts.contains(next.sort) { next.sort = posts.defaultSort }
+        case .media:
+            if !media.visibleSorts.contains(next.sort) { next.sort = media.defaultSort }
+        default:
+            break
+        }
+        return next
+    }
+}
+
+/// The server tab DTO carries the tab set alone -- id, kind,
+/// built-in key, title, icon, target, position, hidden -- with no
+/// submenu field, and server merging is held, so this choice is
+/// saved on this device, one slot per account, identity and tab,
+/// the same shape as the identity widgets and shelf choices. It
+/// never leaks to another identity or account, its prefix is in
+/// the account purge, and the editor says plainly that it stays on
+/// this device. Never a fake sync.
+enum IdentityTabSubmenuStore {
+    static let revisionKey = "identity.tab-submenu.revision.v1"
+
+    static func key(account: String?, handle: String, shelf: ProfileShelfTab) -> String {
+        "identity.tab-submenu.v1.\((account ?? "signed-out").lowercased()).\(handle.lowercased()).\(shelf.rawValue)"
+    }
+
+    static func load(account: String?, handle: String, shelf: ProfileShelfTab,
+                     defaults: UserDefaults = .standard) -> IdentityTabSubmenuCustomisation {
+        IdentityTabSubmenuCustomisation(
+            shelf: shelf,
+            encoded: defaults.string(forKey: key(account: account, handle: handle, shelf: shelf)))
+    }
+
+    static func save(_ customisation: IdentityTabSubmenuCustomisation,
+                     account: String?, handle: String,
+                     defaults: UserDefaults = .standard) {
+        defaults.set(customisation.encoded,
+                     forKey: key(account: account, handle: handle, shelf: customisation.shelf))
+        defaults.set(defaults.integer(forKey: revisionKey) + 1, forKey: revisionKey)
+    }
+}
+
+/// One tab's submenu editor, pushed from the Identity tabs editor:
+/// drag to reorder exactly as the tabs themselves reorder, a real
+/// switch per item, and the default named in words. Changes apply
+/// straight away and the live dropdown reads the same choice, so
+/// there is no second save to forget.
+struct IdentityTabSubmenuEditorView: View {
+    let account: String?
+    let handle: String
+    let shelf: ProfileShelfTab
+    @State private var customisation: IdentityTabSubmenuCustomisation
+    @State private var editMode: EditMode = .active
+
+    init(account: String?, handle: String, shelf: ProfileShelfTab) {
+        self.account = account
+        self.handle = handle
+        self.shelf = shelf
+        _customisation = State(initialValue: IdentityTabSubmenuStore.load(
+            account: account, handle: handle, shelf: shelf))
+    }
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(customisation.viewOrder) { view in
+                    row(title: view.menuTitle, symbol: view.symbol,
+                        isDefault: customisation.defaultView == view,
+                        visible: !customisation.hiddenViews.contains(view),
+                        soleVisible: customisation.visibleViews == [view],
+                        identifier: "profile.tabs.submenu.\(shelf.rawValue).\(view.rawValue)",
+                        setVisible: { customisation.setViewVisible(view, $0); save() },
+                        makeDefault: { customisation.makeDefault(view: view); save() })
+                }
+                .onMove { source, destination in
+                    customisation.moveViews(fromOffsets: source, toOffset: destination)
+                    save()
+                }
+            } header: {
+                Text("Show")
+            }
+            Section {
+                ForEach(customisation.sortOrder) { sort in
+                    row(title: sort.title, symbol: sort.symbol,
+                        isDefault: customisation.defaultSort == sort,
+                        visible: !customisation.hiddenSorts.contains(sort),
+                        soleVisible: customisation.visibleSorts == [sort],
+                        identifier: "profile.tabs.submenu.\(shelf.rawValue).\(sort.rawValue)",
+                        setVisible: { customisation.setSortVisible(sort, $0); save() },
+                        makeDefault: { customisation.makeDefault(sort: sort); save() })
+                }
+                .onMove { source, destination in
+                    customisation.moveSorts(fromOffsets: source, toOffset: destination)
+                    save()
+                }
+            } header: {
+                Text("Sort by")
+            } footer: {
+                Text("Drag to reorder. At least one item in each section stays on show. The default is what \(shelf.title) shows when you tap it. Submenu choices stay on this device for this identity — other people and your other devices still see the standing menu.")
+            }
+        }
+        .environment(\.editMode, $editMode)
+        .navigationTitle("\(shelf.title) submenu")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func save() {
+        IdentityTabSubmenuStore.save(customisation, account: account, handle: handle)
+    }
+
+    private func row(title: String, symbol: String, isDefault: Bool, visible: Bool,
+                     soleVisible: Bool, identifier: String,
+                     setVisible: @escaping (Bool) -> Void,
+                     makeDefault: @escaping () -> Void) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).lineLimit(1)
+                if isDefault {
+                    Text("Default")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if visible, !isDefault {
+                Button("Make default") { makeDefault() }
+                    .buttonStyle(.borderless)
+                    .font(.caption.weight(.semibold))
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                    .accessibilityLabel("Make \(title) the default")
+            }
+            Toggle(title, isOn: Binding(get: { visible }, set: setVisible))
+                .labelsHidden()
+                .disabled(soleVisible)
+                .frame(minWidth: ModulaLayout.minimumTouch,
+                       minHeight: ModulaLayout.minimumTouch)
+                .accessibilityLabel("Show \(title)")
+                .accessibilityHint(soleVisible
+                    ? "At least one item stays on show" : "")
+        }
+        .frame(minHeight: ModulaLayout.minimumTouch)
+        .opacity(visible ? 1 : 0.55)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
 /// The anchored View dropdown a shelf offers, as plain data. Every
 /// option is named in words; a symbol beside it is decoration, never
 /// the only truth.
@@ -1235,12 +1568,15 @@ enum IdentityTextTabs {
 /// one mark a word may carry is a chevron, and only where the tab
 /// has a real dropdown behind it (Posts and Media, 2026-12-16):
 /// it stands whether or not the tab is selected, because a choice
-/// nobody can see is a choice nobody makes, and choosing from it
-/// lands on that tab in the chosen view.
+/// nobody can see is a choice nobody makes. The word and its
+/// chevron are one control (Andrei, 2026-12-16: the dropdown must
+/// work "even when pressing on posts & media, not to only open it
+/// when pressing on the arrow"): a tap anywhere on an unselected
+/// tab selects it, and a tap anywhere on the selected tab opens
+/// its dropdown.
 /// Words stay at least 44 points wide in a 48-point row that grows
-/// with Dynamic Type, and the chevron -- a separate control beside
-/// its word -- keeps at least that same 44 by 48 target with no
-/// background of its own. VoiceOver hears the name and the
+/// with Dynamic Type, with no background of their own. VoiceOver
+/// hears the name and the
 /// selection, the order follows the layout direction, and Reduce Motion lands the
 /// change at once. Tabs switch by tap alone: horizontal gestures
 /// over the content belong to post carousels.
@@ -1254,15 +1590,6 @@ struct IdentityShelfTabBar: View {
     var dropdown: (ProfileShelfTab) -> IdentityShelfMenu? = { _ in nil }
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
-    @Environment(\.colorSchemeContrast) private var systemContrast
-    @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
-    @Environment(\.layoutDirection) private var layoutDirection
-    @AppStorage(ModulaEffectsIntensity.storageKey) private var intensityRaw = ModulaEffectsIntensity.fallback.rawValue
-    /// Which edges still hide tabs, from the scroll geometry alone.
-    /// Booleans only, so the state changes when an edge starts or
-    /// stops hiding tabs, never per scroll frame.
-    @State private var fade = ModulaRailFade()
 
     private var reduce: Bool { ModulaEffectGate.reduceMotion(systemReduceMotion) }
 
@@ -1276,28 +1603,13 @@ struct IdentityShelfTabBar: View {
                 }
             }
             .modulaHorizontalRail()
-            .onScrollGeometryChange(for: ModulaRailFade.self) { geometry in
-                ModulaScrollEdgeFadeMetrics.hidden(
-                    contentOffsetX: geometry.contentOffset.x,
-                    containerWidth: geometry.containerSize.width,
-                    contentWidth: geometry.contentSize.width,
-                    insetLeading: geometry.contentInsets.leading,
-                    insetTrailing: geometry.contentInsets.trailing)
-            } action: { _, value in
-                if value != fade { fade = value }
-            }
-            // A title with more tabs beyond it fades out inside this
-            // row's own slot, before the View and Edit words beside
-            // it; it is never clipped mid-word against them and
-            // never runs under them, because the scroll view keeps
-            // its own frame in the row. An edge hiding nothing is
-            // never faded, so the first and last tab stand whole at
-            // rest, and the selected tab is scrolled to the centre
-            // below, clear of both bands. A mask, not a canvas
-            // wash: the pinned copy rests on the progressive blur,
-            // where a painted band would smear solid colour over it
-            // in every theme.
-            .mask { edgeMask }
+            // The shared tab-row progressive edge blur, inside this
+            // row's own slot: a title with more tabs beyond it melts
+            // before the View and Edit words beside it, never runs
+            // under them and never covers them, and an edge hiding
+            // nothing is never blurred. The same modifier Home's
+            // tabs use; its bands take no touch.
+            .modulaTabRowEdgeBlur()
             .onChange(of: selected) { _, value in
                 scrollSelected(value, proxy: proxy, animated: true)
             }
@@ -1312,60 +1624,6 @@ struct IdentityShelfTabBar: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Identity tabs")
-    }
-
-    /// The shared edge-fade gates, answered exactly as the shared
-    /// scroll-edge-fade modifier answers them. Contrast and
-    /// transparency resolve through ModulaGlassAccessibility, so
-    /// modula's own Appearance choice counts beside the system
-    /// settings, not the system settings alone. This is a text
-    /// row, so it is plainer than a media rail: resolved opaque
-    /// or increased contrast keeps the plain clipped row at full
-    /// strength rather than the rail's solid fade, and tab titles
-    /// are never attenuated. Everything else is the shared
-    /// treatment itself, never a copy of its rules: Reduce Motion
-    /// is plain scroll, and a non-animated effects budget --
-    /// Effects Off or Low Power -- removes the cue.
-    private var edgeTreatment: ModulaScrollEdgeFadeMetrics.Treatment {
-        let accessibility = ModulaGlassAccessibility.resolve(
-            systemReduceTransparency: systemReduceTransparency,
-            systemContrast: systemContrast, inApp: inAppContrastTransparency)
-        if accessibility.opaque || accessibility.increasedContrast {
-            return .plain
-        }
-        return ModulaScrollEdgeFadeMetrics.treatment(
-            reduceMotion: reduce, reduceTransparency: accessibility.opaque,
-            budget: ModulaEffectsBudget.resolve(intensity: .stored(intensityRaw),
-                                                reduceMotion: reduce,
-                                                lowPower: ModulaPowerMonitor.shared.lowPower))
-    }
-
-    /// The fade itself, only where the treatment above allows one
-    /// (so the band animation below can never run under Reduce
-    /// Motion, Effects Off or Low Power). The gradient points
-    /// come from the shared metrics, because an HStack flips in
-    /// right-to-left and a LinearGradient does not.
-    @ViewBuilder
-    private var edgeMask: some View {
-        if edgeTreatment == .plain {
-            Color.black
-        } else {
-            HStack(spacing: 0) {
-                fadeBand(.leading, shown: fade.leading)
-                Color.black
-                fadeBand(.trailing, shown: fade.trailing)
-            }
-            .animation(.easeOut(duration: 0.18), value: fade)
-        }
-    }
-
-    private func fadeBand(_ edge: ModulaScrollEdgeFadeMetrics.Edge,
-                          shown: Bool) -> some View {
-        let points = ModulaScrollEdgeFadeMetrics.gradientPoints(
-            edge: edge, layoutDirection: layoutDirection)
-        return LinearGradient(colors: [.clear, .black],
-                              startPoint: points.start, endPoint: points.end)
-            .frame(width: shown ? ModulaRailFade.width : 0)
     }
 
     private func scrollSelected(_ value: IdentityTextTabSelection?,
@@ -1386,49 +1644,33 @@ struct IdentityShelfTabBar: View {
                   let menu = dropdown(shelf) else { return nil }
             return (shelf, menu)
         }()
-        return HStack(spacing: 0) {
-            Button {
-                if !isSelected { onSelect(entry.selection) }
-            } label: {
-                HStack(spacing: 3) {
-                    Text(entry.title)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                    if entry.isLink {
-                        Text("↗")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .font(.subheadline.weight(isSelected ? .bold : .medium))
-                .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                .frame(minWidth: ModulaLayout.minimumTouch, minHeight: 48)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(entry.isLink ? "\(entry.title), link" : entry.title)
-            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-            .accessibilityIdentifier(entry.accessibilityIdentifier)
-
-            if let shelfMenu {
-                // The tab's own dropdown, anchored to its chevron
-                // by the system, so it opens beside the word that
-                // owns it and scrolls itself at any text size. The
-                // standing choice carries the checkmark; a Toggle
-                // in a menu is how the system draws one, and its
-                // setter runs even for the choice already standing,
-                // so picking it from an unselected tab still lands
-                // on that tab.
+        return Group {
+            if let shelfMenu, isSelected {
+                // The selected tab's own dropdown, opened by the
+                // whole word and chevron together. Real Buttons,
+                // never Toggles: the old menu's items were Toggles
+                // whose binding read an immutable snapshot of the
+                // option, and a Toggle keeps a system menu
+                // presented -- so on Andrei's phone a tap neither
+                // moved the checkmark nor dismissed the menu, and
+                // the dropdown read as dead (2026-12-16: "the
+                // dropdowns on both media and posts, I cannot press
+                // anything on them"). A Button runs the same real
+                // action and the system dismisses the menu; tapping
+                // outside dismisses it too. The standing choice
+                // carries the checkmark in place of its symbol; its
+                // title still names it in words.
                 Menu {
                     ForEach(shelfMenu.menu.sections) { section in
                         Section {
                             ForEach(section.options) { option in
-                                Toggle(isOn: Binding(
-                                    get: { option.selected },
-                                    set: { _ in option.action() })) {
-                                    Label(option.title, systemImage: option.symbol)
+                                Button {
+                                    option.action()
+                                } label: {
+                                    Label(option.title,
+                                          systemImage: option.selected ? "checkmark" : option.symbol)
                                 }
+                                .accessibilityAddTraits(option.selected ? .isSelected : [])
                                 .accessibilityIdentifier(
                                     option.identifier
                                         ?? "profile.tab.\(shelfMenu.shelf.rawValue).dropdown.\(option.id)")
@@ -1438,20 +1680,26 @@ struct IdentityShelfTabBar: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
-                        // The glyph stays small; the target does
-                        // not. This Menu is its own control, so it
-                        // needs the full minimum width itself --
-                        // plain, no capsule or button background.
-                        .frame(minWidth: ModulaLayout.minimumTouch, minHeight: 48)
-                        .contentShape(Rectangle())
+                    tabLabel(entry, isSelected: true, showsChevron: true)
                 }
-                .accessibilityLabel("\(entry.title) options")
+                .accessibilityLabel(entry.title)
                 .accessibilityValue(shelfMenu.menu.accessibilityValue ?? "")
                 .accessibilityHint("Choose what this tab shows")
-                .accessibilityIdentifier("profile.tab.\(shelfMenu.shelf.rawValue).dropdown")
+                .accessibilityAddTraits([.isButton, .isSelected])
+                .accessibilityIdentifier(entry.accessibilityIdentifier)
+            } else {
+                Button {
+                    if !isSelected { onSelect(entry.selection) }
+                } label: {
+                    tabLabel(entry, isSelected: isSelected,
+                             showsChevron: shelfMenu != nil)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(entry.isLink ? "\(entry.title), link" : entry.title)
+                .accessibilityHint(shelfMenu == nil ? ""
+                    : "Shows this tab. Tap it again for its options.")
+                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+                .accessibilityIdentifier(entry.accessibilityIdentifier)
             }
         }
         .overlay(alignment: .bottom) {
@@ -1467,6 +1715,37 @@ struct IdentityShelfTabBar: View {
                     .allowsHitTesting(false)
             }
         }
+    }
+
+    /// One word and, where the tab has a dropdown, its chevron
+    /// beside it at the row's own 3-point air -- one label, so the
+    /// one control above covers label through chevron with no dead
+    /// gap and no separate arrow target. Plain text, no capsule or
+    /// background; at least the minimum touch width in the
+    /// 48-point row, growing with Dynamic Type.
+    private func tabLabel(_ entry: IdentityTextTabEntry, isSelected: Bool,
+                          showsChevron: Bool) -> some View {
+        HStack(spacing: 3) {
+            Text(entry.title)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            if entry.isLink {
+                Text("↗")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            if showsChevron {
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .font(.subheadline.weight(isSelected ? .bold : .medium))
+        .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+        .frame(minWidth: ModulaLayout.minimumTouch, minHeight: 48)
+        .contentShape(Rectangle())
     }
 }
 
@@ -1689,11 +1968,52 @@ enum CircleMediaCanvasLayout {
 /// most `CircleMediaCanvasLayout.cap` visual media posts and says so
 /// when it is holding fewer than the identity has loaded. Only posts
 /// the identity page already loaded (and was allowed to load) appear;
-/// nothing is fetched, invented or reordered here.
+/// nothing is invented or reordered here; paging is the
+/// caller's store, reached only from the end sentinel below.
+/// What Circles may show. The layout is a way of looking at the
+/// Posts shelf, never a filter on it: Andrei's Builders team had
+/// one real text post and Posts answered "No media to explore"
+/// (2026-12-16). Media empty belongs to the Media tab alone.
+enum ProfileCirclesPolicy: Equatable {
+    case empty
+    case gridOnly
+    case canvas
+    case canvasAndGrid
+
+    static func content(mediaCount: Int, otherCount: Int) -> ProfileCirclesPolicy {
+        switch (mediaCount > 0, otherCount > 0) {
+        case (false, false): .empty
+        case (false, true): .gridOnly
+        case (true, false): .canvas
+        case (true, true): .canvasAndGrid
+        }
+    }
+
+    /// The end sentinel is the shelf's, not either half's: a
+    /// media-only canvas has no grid tile to reach the end from, and
+    /// a mixed shelf stalls when a new page adds only media, because
+    /// the grid's last tile never moves. Whenever the caller says
+    /// more posts exist and something is on show, the footer stands.
+    static func showsEndSentinel(mediaCount: Int, otherCount: Int, hasMore: Bool) -> Bool {
+        hasMore && (mediaCount > 0 || otherCount > 0)
+    }
+
+    /// A new page is a new sentinel, even when it changed neither
+    /// the canvas's height nor the grid's last tile, so a footer
+    /// already on screen asks again instead of sitting spent.
+    static func endKey(postCount: Int, lastPostID: String?) -> String {
+        "\(postCount)|\(lastPostID ?? "")"
+    }
+}
+
 struct ProfileCircleMediaCanvas: View {
     let posts: [SocialPost]
     var tint: Color
     var onOpen: (SocialPost) -> Void
+    /// The caller's word that another page exists; the store's own
+    /// in-flight and cursor guards still decide the fetch.
+    var hasMore: Bool = false
+    var onReachEnd: (() -> Void)? = nil
 
     @State private var exploring = false
     /// A post tapped inside Explore, opened once the cover has actually
@@ -1701,6 +2021,7 @@ struct ProfileCircleMediaCanvas: View {
     @State private var pendingPost: SocialPost?
 
     private var mediaPosts: [SocialPost] { posts.filter(Self.hasVisualMedia) }
+    private var otherPosts: [SocialPost] { posts.filter { !Self.hasVisualMedia($0) } }
 
     /// The same visual test the grid tile makes: a thumbnail or preview,
     /// or an image-like original. Audio and files keep the grid and list.
@@ -1713,45 +2034,95 @@ struct ProfileCircleMediaCanvas: View {
 
     var body: some View {
         let media = mediaPosts
-        if media.isEmpty {
+        let other = otherPosts
+        VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+            content(media: media, other: other)
+            if ProfileCirclesPolicy.showsEndSentinel(
+                mediaCount: media.count, otherCount: other.count, hasMore: hasMore),
+               onReachEnd != nil {
+                endSentinel
+            }
+        }
+    }
+
+    /// One footer for every split, after canvas and grid alike. Lazy,
+    /// so it is reached by scrolling rather than by opening the
+    /// shelf, and re-identified by the loaded tail so a page that
+    /// adds only media re-arms it while it is still on screen.
+    private var endSentinel: some View {
+        LazyVStack {
+            ProgressView()
+                .controlSize(.small)
+                .frame(maxWidth: .infinity, minHeight: 32)
+                .onAppear { onReachEnd?() }
+                .onScrollVisibilityChange(threshold: 0.01) { visible in
+                    if visible { onReachEnd?() }
+                }
+                .accessibilityHidden(true)
+        }
+        .id(ProfileCirclesPolicy.endKey(postCount: posts.count, lastPostID: posts.last?.id))
+        .accessibilityIdentifier("profile.circles.end")
+    }
+
+    @ViewBuilder
+    private func content(media: [SocialPost], other: [SocialPost]) -> some View {
+        switch ProfileCirclesPolicy.content(mediaCount: media.count, otherCount: other.count) {
+        case .empty:
             ModulaEmptyState(
-                title: "No media to explore",
-                message: "Circles show this identity's photo and video posts. The grid and list show every post.",
+                title: "No posts yet",
+                message: "Posts from this identity will appear here.",
                 symbol: "circles.hexagongrid"
             )
             .padding(.vertical, 8)
             .accessibilityIdentifier("profile.circles.empty")
-        } else {
-            let shown = Array(media.prefix(CircleMediaCanvasLayout.cap))
-            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                preview(shown)
-                HStack(spacing: ModulaSpacing.sm) {
-                    Text(caption(total: media.count, exploring: false))
-                        .font(.footnote)
+        case .gridOnly:
+            // Every post is text, audio or a file: Posts shows them,
+            // in the grid, rather than claiming there is no media.
+            ProfilePostGrid(posts: other, tint: tint, onOpen: onOpen)
+                .accessibilityIdentifier("profile.circles.textGrid")
+        case .canvas, .canvasAndGrid:
+            VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+                canvas(media)
+                if !other.isEmpty {
+                    Text("More posts")
+                        .font(.caption.weight(.bold)).tracking(1.2)
                         .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    Button("Explore") { exploring = true }
-                        .font(.footnote.weight(.semibold))
-                        .frame(minHeight: ModulaLayout.minimumTouch)
-                        .accessibilityIdentifier("profile.circles.explore")
+                    ProfilePostGrid(posts: other, tint: tint, onOpen: onOpen)
                 }
             }
-            .accessibilityIdentifier("profile.circles")
-            .fullScreenCover(isPresented: $exploring, onDismiss: {
-                if let post = pendingPost {
-                    pendingPost = nil
-                    onOpen(post)
-                }
-            }) {
-                ProfileCircleMediaExplore(
-                    shown: shown,
-                    caption: caption(total: media.count, exploring: true),
-                    tint: tint
-                ) { post in
-                    pendingPost = post
-                    exploring = false
-                }
+        }
+    }
+
+    private func canvas(_ media: [SocialPost]) -> some View {
+        let shown = Array(media.prefix(CircleMediaCanvasLayout.cap))
+        return VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            preview(shown)
+            HStack(spacing: ModulaSpacing.sm) {
+                Text(caption(total: media.count, exploring: false))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button("Explore") { exploring = true }
+                    .font(.footnote.weight(.semibold))
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                    .accessibilityIdentifier("profile.circles.explore")
+            }
+        }
+        .accessibilityIdentifier("profile.circles")
+        .fullScreenCover(isPresented: $exploring, onDismiss: {
+            if let post = pendingPost {
+                pendingPost = nil
+                onOpen(post)
+            }
+        }) {
+            ProfileCircleMediaExplore(
+                shown: shown,
+                caption: caption(total: media.count, exploring: true),
+                tint: tint
+            ) { post in
+                pendingPost = post
+                exploring = false
             }
         }
     }

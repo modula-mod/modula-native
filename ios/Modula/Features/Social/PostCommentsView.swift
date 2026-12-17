@@ -1368,7 +1368,7 @@ struct PostCommentsView: View {
                 .modulaFreezesScrollDuringReactions()
                 .scrollBounceBehavior(.always)
                 .modulaSoftScrollEdge()
-                .refreshable {
+                .modulaRefreshable {
                     await store?.load()
                     HapticEngine.shared.play(.selection)
                 }
@@ -1675,81 +1675,88 @@ struct PostCommentsView: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 4)
-            // Sort is a compact glass menu picker; "Collapse all replies" lives in it too
-            // (no stray floating button in the header).
-            Menu {
-                Picker("Sort comments", selection: Binding(get: { sort }, set: {
-                    sort = $0
-                    CommentSortPreference.save($0, actingActorId: sortActingActorId)
-                    HapticEngine.shared.play(.selection)
-                })) {
-                    ForEach(CommentSort.allCases) { option in
-                        VStack(alignment: .leading) {
-                            Text(option.title)
-                            Text(option.explanation)
-                        }
-                        .tag(option)
-                    }
-                }
-                Picker("Show comments from", selection: Binding(get: { commentFilter }, set: { value in
-                    withAnimation(reduceMotion ? nil : .snappy) { commentFilter = value }
-                    HapticEngine.shared.play(.selection)
-                })) {
-                    ForEach(CommentFilter.allCases) { option in
-                        Label(option.title, systemImage: option.symbol).tag(option)
-                    }
-                }
-                if let store, store.expandedReplies.count > 1 {
-                    Divider()
-                    Button("Collapse all replies", systemImage: "arrow.up.and.line.horizontal.and.arrow.down") {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { store.collapseAllReplies() }
+            // Sort and search share one glass control (Andrei,
+            // 2026-12-16: "can you make them an shared control") --
+            // the same ModulaHeaderActionGroup capsule, divider and
+            // glass as the top-right search, bell and chat pill,
+            // standalone here because no toolbar draws it. One
+            // height for both halves, each a full 44-point target;
+            // the close X stays its own separate circle beside it.
+            // "Collapse all replies" still lives in the sort menu
+            // (no stray floating button in the header), and search
+            // still opens the same field under the header.
+            ModulaHeaderActionGroup(standalone: true) {
+                Menu {
+                    Picker("Sort comments", selection: Binding(get: { sort }, set: {
+                        sort = $0
+                        CommentSortPreference.save($0, actingActorId: sortActingActorId)
                         HapticEngine.shared.play(.selection)
+                    })) {
+                        ForEach(CommentSort.allCases) { option in
+                            VStack(alignment: .leading) {
+                                Text(option.title)
+                                Text(option.explanation)
+                            }
+                            .tag(option)
+                        }
                     }
+                    Picker("Show comments from", selection: Binding(get: { commentFilter }, set: { value in
+                        withAnimation(reduceMotion ? nil : .snappy) { commentFilter = value }
+                        HapticEngine.shared.play(.selection)
+                    })) {
+                        ForEach(CommentFilter.allCases) { option in
+                            Label(option.title, systemImage: option.symbol).tag(option)
+                        }
+                    }
+                    if let store, store.expandedReplies.count > 1 {
+                        Divider()
+                        Button("Collapse all replies", systemImage: "arrow.up.and.line.horizontal.and.arrow.down") {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { store.collapseAllReplies() }
+                            HapticEngine.shared.play(.selection)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: ModulaSpacing.xxs) {
+                        Text(sort.title)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, ModulaSpacing.sm)
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                    .contentShape(Rectangle())
                 }
-            } label: {
-                HStack(spacing: ModulaSpacing.xxs) {
-                    Text(sort.title)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.secondary)
+                .accessibilityLabel("Sort comments")
+                .accessibilityValue(sort.title)
+                .accessibilityHint(sort.explanation)
+                .accessibilityIdentifier("comments.sort.menu")
+                Button {
+                    withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.22)) {
+                        showsSearch.toggle()
+                        if !showsSearch { searchText = "" }
+                    }
+                    HapticEngine.shared.play(.selection)
+                } label: {
+                    Image(systemName: showsSearch ? "xmark.circle.fill" : "magnifyingglass")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.primary.opacity(0.75))
+                        .frame(width: ModulaLayout.minimumTouch,
+                               height: ModulaLayout.minimumTouch)
+                        .contentShape(Rectangle())
                 }
-                .foregroundStyle(.primary)
-                .padding(.horizontal, ModulaSpacing.sm)
-                .frame(height: 36)
-                .contentShape(Capsule())
-                .modulaGlass(in: Capsule(), interactive: true)
-                .frame(minHeight: 44)
+                .buttonStyle(.plain)
+                .accessibilityLabel(showsSearch ? "Close search" : "Search comments")
             }
             .fixedSize()
-            .accessibilityLabel("Sort comments")
-            .accessibilityValue(sort.title)
-            .accessibilityHint(sort.explanation)
-            .accessibilityIdentifier("comments.sort.menu")
-            Button {
-                withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.22)) {
-                    showsSearch.toggle()
-                    if !showsSearch { searchText = "" }
-                }
-                HapticEngine.shared.play(.selection)
-            } label: {
-                Image(systemName: showsSearch ? "xmark.circle.fill" : "magnifyingglass")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.primary.opacity(0.75))
-                    .frame(width: 40, height: 40)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .modulaGlass(in: Circle(), interactive: true)
-            .frame(width: 44, height: 44)
-            .accessibilityLabel(showsSearch ? "Close search" : "Search comments")
             if let onClose {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(.primary.opacity(0.75))
-                        .frame(width: 40, height: 40)
+                        .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -2800,14 +2807,14 @@ struct PostCommentsView: View {
 
     private func muteAuthor(_ comment: SocialComment, store: PostCommentsStore) {
         guard let author = comment.author else { return }
-        do {
-            Task {
-                do {
-                    try await GreenfieldProfileRepository(client: app.client).mute(profileID: author.id)
-                    HapticEngine.shared.play(.confirmation)
-                } catch {
-                    store.composerError = (error as? APIError)?.userFacingMessage ?? "Couldn’t mute this author."
-                }
+        Task {
+            // Through ProfileStore, never the repository directly: the
+            // store owns the shared mute cache, and a write around it
+            // left the identity screen saying Mute after a comment
+            // mute had landed (review 6382779046). The store plays
+            // the haptic and rolls its cache back on refusal.
+            if !(await app.profile.setMuted(true, profileID: author.id)) {
+                store.composerError = app.profile.actionError ?? "Couldn’t mute this author."
             }
         }
     }

@@ -220,7 +220,6 @@ struct MascotAssistantDraftSheet: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            ModulaSheetHandle(bottomPadding: 0)
             HStack(spacing: 10) {
                 mascotFace
                     .frame(width: 64, height: 56)
@@ -279,6 +278,8 @@ struct MascotAssistantDraftSheet: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, ModulaLayout.contentInset)
+        // Clear of the system drag indicator, the sheet's only grabber.
+        .padding(.top, ModulaSheetMetrics.dragIndicatorAllowance + ModulaSpacing.xs)
         .onAppear {
             text = draft.draftText
             brain.react(.curious)

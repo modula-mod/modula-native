@@ -614,18 +614,20 @@ final class VideoFaults1213Tests: XCTestCase {
 
     func testOneIdentityMenuKeepsEveryRealAction() {
         let other = ProfileMoreMenuLayout(actions: ProfileContextActions.moreMenu(isOwn: false), isOwn: false)
-        XCTAssertEqual((other.row + other.sections.flatMap { $0 }).map(\.id),
-                       ["share", "copy-link", "mute", "about-identity", "block", "report"])
-        XCTAssertTrue((other.row + other.sections.flatMap { $0 }).allSatisfy { !$0.title.contains("Profile") })
+        XCTAssertEqual(other.allActions.map(\.id),
+                       ["share", "copy-link", "about-identity", "mute", "block", "report"])
+        XCTAssertTrue(other.allActions.allSatisfy { !$0.title.contains("Profile") })
     }
 }
 
 
 final class IdentityFlow1214Tests: XCTestCase {
     private func set(_ content: [ProfileShelfTab], personal: Bool = true, links: Bool = false,
-                     owner: Bool = false, modules: Bool = false) -> ProfileShelfSet {
+                     owner: Bool = false, modules: Bool = false,
+                     following: Int = 0) -> ProfileShelfSet {
         ProfileIdentityFlow.shelfSet(content: content, isPersonal: personal, hasLinks: links,
-                                     isOwner: owner, hasRealModules: modules)
+                                     isOwner: owner, hasRealModules: modules,
+                                     followingCount: following)
     }
 
     // MARK: Shelf set and hidden built-ins
@@ -687,11 +689,24 @@ final class IdentityFlow1214Tests: XCTestCase {
     }
 
     func testNonPersonGainsOnlyTheReadItReallyHas() {
+        // No write path fills a secondary's following, so its count is
+        // structurally zero and zero is no shelf; a real count, if one
+        // ever arrives, carries the actor-keyed read it points at.
+        // Modules join only from featured ids in the content set.
         XCTAssertEqual(set([.posts, .media], personal: false, links: true, modules: true).bar,
                        [.posts, .media, .followers])
         XCTAssertEqual(set([.posts], personal: false).bar, [.posts, .followers])
+        XCTAssertEqual(set([.posts, .media, .modules], personal: false, modules: true).bar,
+                       [.posts, .media, .modules, .followers])
+        XCTAssertEqual(set([.posts, .media], personal: false, following: 3).bar,
+                       [.posts, .media, .followers, .following])
+        XCTAssertFalse(set([.posts, .following], personal: false).bar.contains(.following),
+                       "Even if a payload carried it, a zero following is no shelf")
+        // A person's Following is theirs at zero too.
+        XCTAssertTrue(set([.posts]).bar.contains(.following))
         let page = set([.posts, .media], personal: false, links: true)
         XCTAssertFalse(page.canOpen(.following))
+        XCTAssertTrue(set([.posts, .media], personal: false, following: 3).canOpen(.following))
         XCTAssertFalse(page.canOpen(.modules))
         XCTAssertFalse(page.canOpen(.connections))
         XCTAssertTrue(page.canOpen(.posts))
@@ -724,12 +739,16 @@ final class IdentityFlow1214Tests: XCTestCase {
         }
         XCTAssertNil(ProfileIdentityFlow.initialLanding(
             section: .overview, set: person, loadState: .loaded, hasProfile: true))
-        // A kind surface lands on its followers and invents no following.
+        // A kind surface lands on its followers and invents no
+        // following at a structural zero; a real count lands there.
         let page = set([.posts, .media], personal: false)
         XCTAssertEqual(ProfileIdentityFlow.initialLanding(
             section: .followers, set: page, loadState: .loaded, hasProfile: true), .followers)
         XCTAssertNil(ProfileIdentityFlow.initialLanding(
             section: .following, set: page, loadState: .loaded, hasProfile: true))
+        XCTAssertEqual(ProfileIdentityFlow.initialLanding(
+            section: .following, set: set([.posts, .media], personal: false, following: 3),
+            loadState: .loaded, hasProfile: true), .following)
         // A hidden built-in's route un-hides nothing for a visitor;
         // the owner lands on it transiently.
         XCTAssertNil(ProfileIdentityFlow.initialLanding(
@@ -1069,6 +1088,118 @@ final class IdentityShelfViewTests: XCTestCase {
                        "Recent first in the Media dropdown is the way back")
     }
 
+    func testSubmenuCustomisationGuardsVisibilityAndDefault() {
+        var media = IdentityTabSubmenuCustomisation(shelf: .media)
+        XCTAssertEqual(media.visibleViews, [.media, .photos, .videos])
+        XCTAssertEqual(media.defaultView, .media)
+        media.makeDefault(view: .photos)
+        media.setViewVisible(.photos, false)
+        XCTAssertEqual(media.defaultView, .media,
+                       "Hiding the default moves it to the first item still on show")
+        media.makeDefault(view: .photos)
+        XCTAssertEqual(media.defaultView, .media, "A hidden item never becomes the default")
+        media.setViewVisible(.media, false)
+        media.setViewVisible(.videos, false)
+        XCTAssertEqual(media.visibleViews, [.videos],
+                       "The last visible item in a section can never be hidden")
+        XCTAssertEqual(media.defaultView, .videos)
+        var posts = IdentityTabSubmenuCustomisation(shelf: .posts)
+        posts.setSortVisible(.recent, false)
+        posts.setSortVisible(.mostLiked, false)
+        XCTAssertEqual(posts.visibleSorts, [.mostLiked])
+        XCTAssertEqual(posts.defaultSort, .mostLiked)
+        // Tabs without a real dropdown carry no items to arrange.
+        for shelf in [ProfileShelfTab.reels, .modules, .saved, .pictures] {
+            let none = IdentityTabSubmenuCustomisation(shelf: shelf)
+            XCTAssertTrue(none.viewOrder.isEmpty && none.sortOrder.isEmpty)
+        }
+    }
+
+    func testSharedSortReconcilesAgainstTheTabOnShowWithOppositeHiddenSorts() {
+        // Posts shows only Most liked, Media only Recent first.
+        // Checking Posts and then Media let Media, out of sight,
+        // overwrite the Posts tab on show with a sort its own
+        // dropdown hides and no sort item selected.
+        var posts = IdentityTabSubmenuCustomisation(shelf: .posts)
+        posts.setSortVisible(.recent, false)
+        posts.setViewVisible(.text, false)
+        var media = IdentityTabSubmenuCustomisation(shelf: .media)
+        media.setSortVisible(.mostLiked, false)
+        media.setViewVisible(.photos, false)
+        var choice = IdentityShelfChoice()
+        choice.posts = .text
+        choice.media = .photos
+        choice.sort = .recent
+        let onPosts = choice.reconciled(posts: posts, media: media, active: .posts)
+        XCTAssertEqual(onPosts.sort, .mostLiked,
+                       "The Posts tab on show keeps a sort its dropdown names")
+        XCTAssertTrue(posts.visibleSorts.contains(onPosts.sort))
+        XCTAssertEqual(onPosts.posts, .all, "A hidden view still falls back to its default")
+        XCTAssertEqual(onPosts.media, .media, "The independent views reconcile on both tabs")
+        choice.sort = .mostLiked
+        let onMedia = choice.reconciled(posts: posts, media: media, active: .media)
+        XCTAssertEqual(onMedia.sort, .recent,
+                       "The Media tab on show keeps a sort its dropdown names")
+        XCTAssertTrue(media.visibleSorts.contains(onMedia.sort))
+
+        // The same trap swapped: Posts only Recent first, Media
+        // only Most liked, in both directions again.
+        posts = IdentityTabSubmenuCustomisation(shelf: .posts)
+        posts.setSortVisible(.mostLiked, false)
+        media = IdentityTabSubmenuCustomisation(shelf: .media)
+        media.setSortVisible(.recent, false)
+        choice = IdentityShelfChoice()
+        choice.sort = .mostLiked
+        XCTAssertEqual(choice.reconciled(posts: posts, media: media, active: .posts).sort,
+                       .recent)
+        choice.sort = .recent
+        XCTAssertEqual(choice.reconciled(posts: posts, media: media, active: .media).sort,
+                       .mostLiked)
+        XCTAssertEqual(choice.reconciled(posts: posts, media: media, active: .posts).sort,
+                       .recent, "A sort the tab on show names is never moved")
+        XCTAssertEqual(choice.reconciled(posts: posts, media: media, active: .followers).sort,
+                       .recent,
+                       "A shelf with no shared sort leaves it; landing on a tab reconciles it")
+    }
+
+    func testSubmenuOrderAndChoicesArePerAccountIdentityAndTab() {
+        let defaults = UserDefaults(suiteName: "identity-tab-submenu-tests")!
+        defaults.removePersistentDomain(forName: "identity-tab-submenu-tests")
+        var media = IdentityTabSubmenuCustomisation(shelf: .media)
+        media.moveViews(fromOffsets: IndexSet(integer: 2), toOffset: 0)
+        media.setViewVisible(.photos, false)
+        media.makeDefault(view: .videos)
+        media.moveSorts(fromOffsets: IndexSet(integer: 1), toOffset: 0)
+        IdentityTabSubmenuStore.save(media, account: "Me", handle: "Ada", defaults: defaults)
+        let loaded = IdentityTabSubmenuStore.load(
+            account: "me", handle: "ada", shelf: .media, defaults: defaults)
+        XCTAssertEqual(loaded, media)
+        XCTAssertEqual(loaded.visibleViews, [.videos, .media])
+        XCTAssertEqual(loaded.defaultView, .videos)
+        XCTAssertEqual(loaded.visibleSorts, [.mostLiked, .recent])
+        // Another identity, another account and the other tab all
+        // keep the standing menu.
+        XCTAssertEqual(IdentityTabSubmenuStore.load(account: "me", handle: "bea",
+                                                    shelf: .media, defaults: defaults),
+                       IdentityTabSubmenuCustomisation(shelf: .media))
+        XCTAssertEqual(IdentityTabSubmenuStore.load(account: "you", handle: "ada",
+                                                    shelf: .media, defaults: defaults),
+                       IdentityTabSubmenuCustomisation(shelf: .media))
+        XCTAssertEqual(IdentityTabSubmenuStore.load(account: "me", handle: "ada",
+                                                    shelf: .posts, defaults: defaults),
+                       IdentityTabSubmenuCustomisation(shelf: .posts))
+        XCTAssertTrue(AccountScopedDefaultsPurge.accountKeyPrefixes
+            .contains("identity.tab-submenu.v1."))
+        // A saved choice naming items that no longer stand, or
+        // hiding everything, decodes to a menu that still works.
+        let broken = IdentityTabSubmenuCustomisation(
+            shelf: .media, encoded: "gone,photos|media,photos,videos|gone|recent|recent,most-liked|gone")
+        XCTAssertEqual(broken.viewOrder, [.photos, .media, .videos])
+        XCTAssertFalse(broken.visibleViews.isEmpty)
+        XCTAssertFalse(broken.visibleSorts.isEmpty)
+        XCTAssertTrue(broken.visibleViews.contains(broken.defaultView))
+    }
+
     func testChoiceIsRememberedPerAccountAndIdentityOnly() {
         let defaults = UserDefaults(suiteName: "identity-shelf-choice-tests")!
         defaults.removePersistentDomain(forName: "identity-shelf-choice-tests")
@@ -1293,5 +1424,111 @@ final class IdentityTextTabTests: XCTestCase {
         XCTAssertTrue(AccountScopedDefaultsPurge.accountKeyPrefixes.contains {
             IdentityTabLayoutStore.key(account: "me", handle: "ada", tab: .posts).hasPrefix($0)
         }, "The purge family must cover the real key, not a copy of it")
+    }
+}
+
+/// Identity picture/cover (2026-12-16): the production-safe editor's
+/// pure facts, and the server-#558 contract decoded whole or not at
+/// all. No network: the gate itself is capability plus a succeeded
+/// list, and these pin what a succeeded list may contain.
+final class IdentityMediaTests: XCTestCase {
+    private func itemJSON(
+        _ overrides: [String: JSONValue] = [:], removing: [String] = []
+    ) -> JSONValue {
+        var object: [String: JSONValue] = [
+            "id": .string("11111111-1111-4111-8111-111111111111"),
+            "profileId": .string("profile-ada"),
+            "kind": .string("avatar"),
+            "attachmentId": .string("22222222-2222-4222-8222-222222222222"),
+            "mediaKind": .string("image"),
+            "mimeType": .string("image/gif"),
+            "url": .string("https://api.example/v1/attachments/a/content"),
+            "previewUrl": .string("https://api.example/v1/attachments/a/preview"),
+            "altText": .string("Ada waving"),
+            "isCurrent": .bool(true),
+            "createdAt": .string("2026-12-16T10:00:00.000Z"),
+            "reactionCount": .number(3),
+            "commentCount": .number(2),
+            "viewerReaction": .string("funny"),
+            "viewerSaved": .bool(true),
+            "canComment": .bool(true),
+        ]
+        for (key, value) in overrides { object[key] = value }
+        for key in removing { object.removeValue(forKey: key) }
+        return .object(object)
+    }
+
+    func testIdentityMediaItemDecodesWhole() {
+        let item = IdentityMediaItem.from(itemJSON())
+        XCTAssertEqual(item?.kind, .avatar)
+        XCTAssertEqual(item?.viewerReaction, .funny)
+        XCTAssertEqual(item?.reactionCount, 3)
+        XCTAssertEqual(item?.commentCount, 2)
+        XCTAssertEqual(item?.altText, "Ada waving")
+        XCTAssertEqual(item?.isGIF, true)
+        XCTAssertEqual(item?.stillURL?.path.hasSuffix("/preview"), true,
+                       "Motion off shows the server still, never the animation")
+    }
+
+    func testIdentityMediaItemRefusesAPartialContract() {
+        XCTAssertNil(IdentityMediaItem.from(itemJSON(removing: ["reactionCount"])),
+                     "A missing count is never rounded down to zero")
+        XCTAssertNil(IdentityMediaItem.from(itemJSON(removing: ["commentCount"])))
+        XCTAssertNil(IdentityMediaItem.from(itemJSON(["viewerReaction": .string("fire")])),
+                     "The post vocabulary is not this route's")
+        XCTAssertNil(IdentityMediaItem.from(itemJSON(["kind": .string("banner")])))
+        XCTAssertNil(IdentityMediaItem.from(itemJSON(["url": .string("http://api.example/a")])))
+        XCTAssertNil(IdentityMediaItem.from(itemJSON(["reactionCount": .number(-1)])))
+    }
+
+    func testVideoWithoutADerivativeHasNoStill() {
+        let item = IdentityMediaItem.from(itemJSON(
+            ["mediaKind": .string("video"), "mimeType": .string("video/mp4"),
+             "durationSeconds": .number(9), "viewerReaction": .null],
+            removing: ["previewUrl"]))
+        XCTAssertEqual(item?.isVideo, true)
+        XCTAssertNil(item?.stillURL, "A clip is never handed to an image decoder")
+        XCTAssertNil(item?.viewerReaction)
+    }
+
+    func testReactionVocabularyIsTheServersSix() {
+        XCTAssertEqual(IdentityMediaReaction.allCases.map(\.rawValue),
+                       ["like", "love", "celebrate", "insightful", "support", "funny"])
+    }
+
+    func testMotionStopsForReduceMotionLowPowerAndDataSaver() {
+        XCTAssertTrue(IdentityMediaMotion.allowsMotion(
+            reduceMotion: false, lowPower: false, dataSaver: false))
+        XCTAssertFalse(IdentityMediaMotion.allowsMotion(
+            reduceMotion: true, lowPower: false, dataSaver: false))
+        XCTAssertFalse(IdentityMediaMotion.allowsMotion(
+            reduceMotion: false, lowPower: true, dataSaver: false))
+        XCTAssertFalse(IdentityMediaMotion.allowsMotion(
+            reduceMotion: false, lowPower: false, dataSaver: true))
+    }
+
+    func testAdjustmentsIdentityAndPicturesNeverInTheCanonicalFallback() {
+        XCTAssertTrue(IdentityPhotoAdjustments().isIdentity)
+        XCTAssertFalse(IdentityPhotoAdjustments(quarterTurns: 1).isIdentity)
+        XCTAssertFalse(IdentityPhotoAdjustments(filter: .mono).isIdentity)
+        XCTAssertFalse(ModulaProfile.canonicalTabs.contains { $0.builtinKey == "pictures" },
+                       "An older server must never grow a Pictures tab")
+        XCTAssertFalse(ProfileShelfTab.visible(isOwnProfile: true).contains(.pictures))
+    }
+
+    func testCommentDecodesWholeOrNotAtAll() {
+        let json: JSONValue = .object([
+            "id": .string("33333333-3333-4333-8333-333333333333"),
+            "itemId": .string("11111111-1111-4111-8111-111111111111"),
+            "author": .object([
+                "id": .string("profile-bo"), "handle": .string("bo"),
+                "displayName": .string("Bo"),
+            ]),
+            "text": .string("Lovely."),
+            "createdAt": .string("2026-12-16T11:00:00.000Z"),
+            "canDelete": .bool(false),
+        ])
+        XCTAssertEqual(IdentityMediaComment.from(json)?.authorHandle, "bo")
+        XCTAssertNil(IdentityMediaComment.from(.object(["id": .string("x")])))
     }
 }

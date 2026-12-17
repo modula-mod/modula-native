@@ -699,15 +699,17 @@ enum ShellAccessoryActions {
         case "refresh":
             if case .discover(let scope) = route {
                 Task {
-                    await app.discover.refresh(scope)
+                    await ModulaToastCenter.shared.runRefresh { await app.discover.refresh(scope) }
                     HapticEngine.shared.play(.confirmation)
                 }
             } else if case .home(let feedID) = route {
                 Task {
-                    if let mode = HomeMode(rawValue: feedID) {
-                        await app.home.refresh(mode, signedIn: app.auth.isSignedIn)
-                    } else {
-                        await app.feeds.refreshFeed(feedID)
+                    await ModulaToastCenter.shared.runRefresh {
+                        if let mode = HomeMode(rawValue: feedID) {
+                            await app.home.refresh(mode, signedIn: app.auth.isSignedIn)
+                        } else {
+                            await app.feeds.refreshFeed(feedID)
+                        }
                     }
                     HapticEngine.shared.play(.confirmation)
                 }
@@ -734,13 +736,22 @@ enum ShellAccessoryActions {
 /// One recogniser's arbitration for the accessory bar, pure so it is
 /// tested rather than hoped at: a drag's owner is decided by dominant
 /// axis (the shared vertical-dominance ratio), upward opens the panel,
-/// sideways steps one context, downward at rest is nobody's. Commit is
-/// 40 pt of travel or a clear flick in the same direction; anything
-/// less returns to resting with no action.
+/// sideways steps one context, downward at rest is nobody's -- and on
+/// the summoned tray, downward puts it away. Commit is 40 pt of travel
+/// or a clear flick in the same direction; anything less returns to
+/// resting with no action.
 enum AccessoryBarGesture {
     enum Outcome: Equatable, Sendable {
         case switchContext(step: Int)
         case expand
+        case dismiss
+    }
+
+    /// What a finished touch on the tray handle means. One recogniser
+    /// judges tap and drag together, so a swipe can never also land as
+    /// the tap that undoes it.
+    enum HandleOutcome: Equatable, Sendable {
+        case toggle, open, close
     }
 
     static let recognitionDistance: CGFloat = 14
@@ -754,15 +765,34 @@ enum AccessoryBarGesture {
                 && (travel < 0) == (velocity < 0))
     }
 
-    static func outcome(translation: CGSize, velocity: CGSize) -> Outcome? {
+    static func outcome(translation: CGSize, velocity: CGSize,
+                        allowsDismiss: Bool = false) -> Outcome? {
         let dx = translation.width, dy = translation.height
         if abs(dy) > abs(dx) * PostGestureThresholds.verticalDominanceRatio {
-            guard dy < 0, commits(travel: dy, velocity: velocity.height) else { return nil }
-            return .expand
+            guard commits(travel: dy, velocity: velocity.height) else { return nil }
+            if dy < 0 { return .expand }
+            return allowsDismiss ? .dismiss : nil
         }
         guard abs(dx) > abs(dy), commits(travel: dx, velocity: velocity.width) else { return nil }
         // Swipe left for the next context, right for the previous.
         return .switchContext(step: dx < 0 ? 1 : -1)
+    }
+
+    /// The handle's own touch (2026-12-16). Origin is what keeps it
+    /// conflict-free: the handle is a disjoint view above the capsule,
+    /// so a drag that begins here is never the capsule's Modules lift,
+    /// the identity circle's panel swipe, a tab scrub or the feed's
+    /// scroll. A still touch is the tap, a clear pull up summons the
+    /// tray, a clear push down puts it away, and anything sideways or
+    /// under commit does nothing rather than guessing.
+    static func handleOutcome(translation: CGSize, velocity: CGSize,
+                              isOpen: Bool) -> HandleOutcome? {
+        let dx = translation.width, dy = translation.height
+        if abs(dx) < 10, abs(dy) < 10 { return .toggle }
+        guard abs(dy) > abs(dx) * PostGestureThresholds.verticalDominanceRatio,
+              commits(travel: dy, velocity: velocity.height) else { return nil }
+        if dy < 0 { return isOpen ? nil : .open }
+        return isOpen ? .close : nil
     }
 
     /// Swipe down on an open panel's header closes it. The header only:
@@ -793,16 +823,29 @@ private struct AccessoryChrome {
     }
 }
 
-/// The resting accessory bar: labelled context button, that context's
-/// real actions, and the expand chevron. Every gesture on it has a
-/// visible door — the context button cycles, the chevron expands, Quick
-/// holds Command Center — and a VoiceOver action by name.
+/// The accessory capsule: labelled context button, that context's
+/// real actions, and the expand chevron. One view for both standings
+/// -- the permanent bar in Always show, and the compact tray summoned
+/// on demand -- so the contexts, actions, customisation and gestures
+/// cannot drift between them. The tray is only smaller, dismissible
+/// downward, and put away by the action it was summoned for. Every
+/// gesture on it has a visible door — the context button cycles, the
+/// chevron expands, Quick holds Command Center — and a VoiceOver
+/// action by name.
 struct AccessoryBarView: View {
     let route: AppRoute
     let contexts: [AccessoryBarContext]
     let current: AccessoryBarContext
     let onSelect: (AccessoryBarContext) -> Void
     let onExpand: () -> Void
+    /// The summoned tray rather than the permanent bar.
+    var isTray = false
+    /// Swipe down on the tray. Nil on the permanent bar, where
+    /// downward stays nobody's.
+    var onDismiss: (() -> Void)? = nil
+    /// Run before a tray action lands, so the tray is never left
+    /// standing over the destination (or over a refreshed feed).
+    var onAction: (() -> Void)? = nil
 
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -812,7 +855,10 @@ struct AccessoryBarView: View {
     @Environment(\.legibilityWeight) private var legibilityWeight
 
     private var chrome: AccessoryChrome { AccessoryChrome(scheme: scheme, contrast: contrast) }
-    private var height: CGFloat { ShellTabBarMetrics.accessoryBarHeight(for: dynamicTypeSize) }
+    private var height: CGFloat {
+        isTray ? ShellTabBarMetrics.accessoryTrayHeight(for: dynamicTypeSize)
+               : ShellTabBarMetrics.accessoryBarHeight(for: dynamicTypeSize)
+    }
     private var labelSize: CGFloat { ShellTabBarMetrics.labelSize(for: dynamicTypeSize) }
     /// Labels off (the user's choice, honoured live) or accessibility
     /// sizes: icons centred in the same cells, heights unchanged — a
@@ -833,6 +879,7 @@ struct AccessoryBarView: View {
             HStack(spacing: 0) {
                 ForEach(ShellAccessoryActions.items(context: current, route: route, app: app)) { item in
                     Button {
+                        onAction?()
                         item.run()
                     } label: {
                         actionCell(item)
@@ -849,7 +896,8 @@ struct AccessoryBarView: View {
             .transition(.opacity)
             expandButton
         }
-        .frame(maxWidth: ShellTabBarMetrics.accessoryMaximumWidth)
+        .frame(maxWidth: isTray ? ShellTabBarMetrics.accessoryTrayMaximumWidth
+                                : ShellTabBarMetrics.accessoryMaximumWidth)
         .frame(height: height)
         .contentShape(Capsule())
         // Origin decides owner: this drag begins on the accessory bar, so
@@ -877,15 +925,19 @@ struct AccessoryBarView: View {
                     // The tray's long-press, kept — but only while Quick is
                     // enabled, so the gesture always has its visible door.
                     guard contexts.contains(.quick) else { return }
+                    onAction?()
                     PresentationCoordinator.present(.commandCenter, in: app.navigation)
                 }
                 .exclusively(before:
                     DragGesture(minimumDistance: AccessoryBarGesture.recognitionDistance)
                         .onEnded { value in
                             switch AccessoryBarGesture.outcome(translation: value.translation,
-                                                               velocity: value.velocity) {
+                                                               velocity: value.velocity,
+                                                               allowsDismiss: onDismiss != nil) {
                             case .expand:
                                 onExpand()
+                            case .dismiss:
+                                onDismiss?()
                             case .switchContext(let step):
                                 if let next = AccessoryBarCustomization.neighbour(
                                     of: current, step: step, in: contexts) {
@@ -941,6 +993,7 @@ struct AccessoryBarView: View {
             }
             if contexts.contains(.quick) {
                 Button("Command Centre") {
+                    onAction?()
                     PresentationCoordinator.present(.commandCenter, in: app.navigation)
                 }
             }
@@ -983,6 +1036,70 @@ struct AccessoryBarView: View {
         .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
         .accessibilityLabel("Show all tools")
         .accessibilityIdentifier("tab.accessory.expand")
+    }
+}
+
+/// The on-demand handle (Andrei, 2026-12-16): one small liquid pill
+/// above the tab capsule, where the permanent second bar used to
+/// stand. Tap it, or pull it up, and the compact tray melts out of
+/// the bar; while the tray is open the same pill rides above it,
+/// chevron down, and a tap or a push down puts it away. It is a
+/// disjoint view with its own hit area -- the capsule's Modules lift,
+/// the tab scrub, the Spaces glyph, the identity circle's swipe and
+/// long-press, and the feed's scroll all keep their touches whole,
+/// because none of them begins here. The glass is the shared kit's,
+/// so Reduce Transparency is the opaque answer at identical geometry
+/// and Clear intensity never washes the chevron out over media.
+struct AccessoryTrayHandle: View {
+    let isOpen: Bool
+    /// The contexts actually enabled on this route, for the hint:
+    /// the handle never promises a context that is not there.
+    let contexts: [AccessoryBarContext]
+    let onToggle: () -> Void
+    let onOpen: () -> Void
+    let onClose: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var chrome: AccessoryChrome { AccessoryChrome(scheme: scheme, contrast: contrast) }
+
+    var body: some View {
+        Image(systemName: isOpen ? "chevron.down" : "chevron.up")
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(chrome.unselected)
+            .frame(width: ShellTabBarMetrics.accessoryHandleWidth,
+                   height: ShellTabBarMetrics.accessoryHandleHeight)
+            .modulaGlass(in: Capsule(), interactive: true, neverClear: true)
+            // A full touch target around a small pill, bottom-aligned:
+            // the glass sits one accessory gap above what it summons
+            // from, and the clear air above it is the only extra room
+            // the handle ever takes.
+            .frame(width: ShellTabBarMetrics.accessoryHandleTouchWidth,
+                   height: ModulaLayout.minimumTouch, alignment: .bottom)
+            .contentShape(Rectangle())
+            // One recogniser for tap and drag (AccessoryBarGesture):
+            // a swipe up can never also land as the tap that closes
+            // what it just opened.
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onEnded { value in
+                        switch AccessoryBarGesture.handleOutcome(
+                            translation: value.translation, velocity: value.velocity,
+                            isOpen: isOpen) {
+                        case .toggle: onToggle()
+                        case .open: onOpen()
+                        case .close: onClose()
+                        case nil: break
+                        }
+                    }
+            )
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(isOpen ? "Hide accessory tray" : "Show accessory tray")
+            .accessibilityHint(isOpen ? "" : contexts.map(\.title).joined(separator: ", "))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { onToggle() }
+            .accessibilityIdentifier("tab.accessory.handle")
     }
 }
 

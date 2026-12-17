@@ -85,11 +85,28 @@ enum ModulaLinkRouter {
 
     /// The one entry point for web links (posts, chats, bios, comments, notifications, Discover).
     static func open(_ url: URL, source: ModulaBrowserSource?, chat: ModulaChatLinkContext? = nil) {
-        // Links to Modula itself open natively.
-        if let navigation = ModulaBrowserPresenter.shared.environment?.navigation,
-           navigation.open(path: url.absoluteString) {
-            HapticEngine.shared.play(.navigation)
+        // Links to modula itself never reach a browser, whatever surface
+        // they were tapped on and whatever the Links setting says. A real
+        // screen opens through the gate (signed out or locked, the
+        // destination is remembered and opened after sign-in); a modula
+        // address with no screen says so in-app. Reserved flows (reset,
+        // verification, OAuth) keep their existing handling below.
+        switch ModulaIncomingLink.classify(url) {
+        case .route(let route):
+            ModulaBrowserPresenter.shared.dismissBrowser {
+                ModulaBrowserPresenter.shared.environment?.openRouted(route)
+                HapticEngine.shared.play(.navigation)
+            }
             return
+        case .unavailable:
+            ModulaBrowserPresenter.shared.dismissBrowser {
+                ModulaBrowserPresenter.shared.presentUnavailableLink()
+            }
+            return
+        case .reserved where url.scheme?.lowercased() == "modula":
+            return
+        case .reserved, .external:
+            break
         }
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
             UIApplication.shared.open(url)
@@ -119,6 +136,31 @@ enum ModulaLinkRouter {
 final class ModulaBrowserPresenter {
     static let shared = ModulaBrowserPresenter()
     weak var environment: AppEnvironment?
+    private weak var browserController: UIViewController?
+
+    /// A modula link tapped inside the web view must not open behind it.
+    func dismissBrowser(then action: @escaping @MainActor () -> Void) {
+        guard let browserController, browserController.presentingViewController != nil else {
+            self.browserController = nil
+            action()
+            return
+        }
+        self.browserController = nil
+        browserController.dismiss(animated: false) { Task { @MainActor in action() } }
+    }
+
+    /// Honest state for a modula address with no native screen. The URL is
+    /// deliberately not shown or logged: it may carry material that is
+    /// nobody's business on a shared screen.
+    func presentUnavailableLink() {
+        guard let top = Self.topViewController() else { return }
+        var host: UIViewController?
+        let root = ModulaUnavailableLinkView { host?.dismiss(animated: true) }
+        let controller = UIHostingController(rootView: environment.map { AnyView(root.environment($0)) } ?? AnyView(root))
+        controller.modalPresentationStyle = .pageSheet
+        host = controller
+        top.present(controller, animated: true)
+    }
 
     func present(_ url: URL, source: ModulaBrowserSource?, chat: ModulaChatLinkContext? = nil) {
         guard let environment, let top = Self.topViewController() else {
@@ -148,6 +190,7 @@ final class ModulaBrowserPresenter {
         // Menus are UIKit: without this they pick up the coral AccentColor (black/white rule).
         controller.view.tintColor = .label
         host = controller
+        browserController = controller
         top.present(controller, animated: false)
         HapticEngine.shared.play(.navigation)
     }
@@ -159,6 +202,36 @@ final class ModulaBrowserPresenter {
         var top = scene?.windows.first(where: \.isKeyWindow)?.rootViewController ?? scene?.windows.first?.rootViewController
         while let presented = top?.presentedViewController, !presented.isBeingDismissed { top = presented }
         return top
+    }
+}
+
+struct ModulaUnavailableLinkView: View {
+    let onBack: () -> Void
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 14) {
+                Image(systemName: "link.badge.plus")
+                    .font(.system(size: 34, weight: .light))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text("This modula link doesn't open a screen yet")
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                Text("It may point at something that has moved, something only on the web, or something this version of modula doesn't know. Nothing was opened in a browser.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button("Back", action: onBack)
+                    .font(.headline)
+                    .padding(.top, 6)
+                    .accessibilityIdentifier("links.unavailable.back")
+            }
+            .padding(28)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .navigationTitle("Link")
+            .navigationBarTitleDisplayMode(.inline)
+            .accessibilityIdentifier("links.unavailable")
+        }
     }
 }
 
@@ -511,6 +584,19 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
         guard let target = navigationAction.request.url, let scheme = target.scheme?.lowercased() else {
             decisionHandler(.cancel)
             return
+        }
+        // A page linking (or redirecting) to modula leaves the web view:
+        // the router dismisses this browser and opens the real screen, or
+        // the honest unavailable state. Reserved flows load as before.
+        if navigationAction.targetFrame?.isMainFrame == true {
+            switch ModulaIncomingLink.classify(target) {
+            case .route, .unavailable:
+                decisionHandler(.cancel)
+                ModulaLinkRouter.open(target, source: nil)
+                return
+            case .reserved, .external:
+                break
+            }
         }
         if ["http", "https", "about", "blob", "data"].contains(scheme) {
             // Extensions are per site: rebuild rules/CSS before a main-frame load to a new host.
@@ -1458,7 +1544,9 @@ struct ModulaInAppBrowserView: View {
             Section {
                 Button { copyLink() } label: { Label("Copy link", systemImage: "link") }
                 Button { showModulaShare = true } label: { Label("Share", systemImage: "square.and.arrow.up") }
-                Button { UIApplication.shared.open(page.url) } label: { Label("Open in Safari", systemImage: "safari") }
+                if ModulaIncomingLink.isExternalWeb(page.url) {
+                    Button { UIApplication.shared.open(page.url) } label: { Label("Open in Safari", systemImage: "safari") }
+                }
                 Button { copyMarkdownLink() } label: { Label("Copy as Markdown", systemImage: "text.badge.plus") }
                 Button { addToReadingList() } label: { Label("Add to Reading List", systemImage: "eyeglasses") }
                 Button { printPage() } label: { Label("Print…", systemImage: "printer") }
@@ -1509,7 +1597,11 @@ struct ModulaInAppBrowserView: View {
                     }
                 }
                 Button { showHistory = true } label: { Label("History", systemImage: "clock.arrow.circlepath") }
-                Button(role: .destructive) { showReport = true } label: { Label("Report link", systemImage: "exclamationmark.bubble") }
+                // External only: reporting modula's own reserved flow
+                // would send its full address, token query included.
+                if ModulaIncomingLink.isExternalWeb(page.url) {
+                    Button(role: .destructive) { showReport = true } label: { Label("Report link", systemImage: "exclamationmark.bubble") }
+                }
             }
         } label: {
             Image(systemName: "ellipsis")
@@ -1670,13 +1762,14 @@ struct ModulaInAppBrowserView: View {
     }
 
     private func checkSafety() async {
-        let encoded = initialURL.absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
-        if let value = try? await app.client.authenticatedJSON("GET", path: "/v1/link-safety?url=\(encoded)") {
-            let verdict = ModulaLinkSafety(
-                level: ModulaLinkSafety.Level(rawValue: value["level"]?.string ?? "ok") ?? .ok,
-                reasons: value["reasons"]?.array?.compactMap(\.string) ?? [],
-                domain: value["domain"]?.string ?? page.domain
-            )
+        // External web pages only (see ModulaLinkSafety.verdict): a
+        // reserved flow this browser still loads -- a reset or
+        // verification page -- is never duplicated into a link-safety
+        // request URL, token query and all. The not-secure note below
+        // still applies to any plain-http page.
+        if let verdict = await ModulaLinkSafety.verdict(for: initialURL, fallbackDomain: page.domain, fetch: { path in
+            try? await app.client.authenticatedJSON("GET", path: path)
+        }) {
             safety = verdict
             if verdict.level == .blocked {
                 page.webView.stopLoading()
@@ -1689,6 +1782,7 @@ struct ModulaInAppBrowserView: View {
     }
 
     private func report(_ category: String, details: String?) async {
+        guard ModulaIncomingLink.isExternalWeb(page.url) else { return }
         var body: [String: JSONValue] = [
             "targetType": .string("other"),
             "targetId": .string(String(page.url.absoluteString.prefix(500))),
@@ -1714,6 +1808,27 @@ struct ModulaLinkSafety: Equatable {
     var level: Level
     var reasons: [String]
     var domain: String
+
+    /// Central guard, and the test seam, for every link-safety check
+    /// (the browser on open and the speculative preload): only an
+    /// external web link is ever checked. A modula route, an
+    /// unavailable modula address or a reserved flow never reaches
+    /// the fetcher, so a reset, verification or OAuth token is never
+    /// duplicated into a GET /v1/link-safety request URL, with its
+    /// log exposure -- whatever the call site did. The request path
+    /// is built here, after the guard, for the same reason.
+    @MainActor
+    static func verdict(for url: URL, fallbackDomain: String,
+                        fetch: @MainActor (String) async -> JSONValue?) async -> ModulaLinkSafety? {
+        guard ModulaIncomingLink.isExternalWeb(url) else { return nil }
+        let encoded = url.absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        guard let value = await fetch("/v1/link-safety?url=\(encoded)") else { return nil }
+        return ModulaLinkSafety(
+            level: Level(rawValue: value["level"]?.string ?? "ok") ?? .ok,
+            reasons: value["reasons"]?.array?.compactMap(\.string) ?? [],
+            domain: value["domain"]?.string ?? fallbackDomain
+        )
+    }
 }
 
 struct ModulaReaderArticle: Equatable {
@@ -2100,8 +2215,13 @@ enum ModulaBrowserHistory {
         guard ModulaBrowserRetention.isEnabled() else { cached = []; return [] }
         if let cached { return cached }
         let decoded = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
-        cached = decoded
-        return decoded
+        // History is external web pages only. Drop (and rewrite away)
+        // any modula or reserved address an older build recorded --
+        // a reserved one may carry a token in its query.
+        let external = decoded.filter { ModulaIncomingLink.isExternalWeb($0.url) }
+        cached = external
+        if external.count != decoded.count { store(external) }
+        return external
     }
 
     @MainActor private static func store(_ items: [Entry]) {
@@ -2115,8 +2235,11 @@ enum ModulaBrowserHistory {
     }
 
     @MainActor static func record(_ url: URL, title: String?) {
+        // Never a modula route, an unavailable modula address or a
+        // reserved flow: a tapped reset or verification link must not
+        // persist its full address, token query included, in history.
         guard ModulaBrowserRetention.isEnabled(),
-              ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
+              ModulaIncomingLink.isExternalWeb(url) else { return }
         var items = load().filter { $0.url != url }
         items.insert(Entry(url: url, title: title, visitedAt: .now), at: 0)
         store(Array(items.prefix(150)))
@@ -2274,7 +2397,9 @@ struct ModulaRichLinkCard: View {
                     // Long-press peek with link actions.
                     .contextMenu {
                         Button { openCard() } label: { Label("Open", systemImage: "arrow.up.forward.app") }
-                        Button { UIApplication.shared.open(url) } label: { Label("Open in Safari", systemImage: "safari") }
+                        if ModulaIncomingLink.isExternalWeb(url) {
+                            Button { UIApplication.shared.open(url) } label: { Label("Open in Safari", systemImage: "safari") }
+                        }
                         Button {
                             PostSharing.run(shareGate, app: app, otherwise: { _ in explainGate() }) {
                                 UIPasteboard.general.url = url
@@ -2698,19 +2823,46 @@ enum ModulaBrowserReadingPosition {
         return Array(list.prefix(capacity))
     }
 
+    /// A stored key is host plus path plus query -- pageKey drops the
+    /// scheme, port and userinfo -- so classify one by putting https
+    /// back. That is deliberately stricter than the live URL was: a
+    /// key that now reads as a modula or reserved address (say one
+    /// saved from a port or www variant) is dropped, never kept.
+    static func isExternalStoredPage(_ page: String) -> Bool {
+        URL(string: "https://" + page).map(ModulaIncomingLink.isExternalWeb) ?? false
+    }
+
     static func load(_ defaults: UserDefaults = .standard) -> [Entry] {
         guard ModulaBrowserRetention.isEnabled(defaults),
               let data = defaults.data(forKey: key) else { return [] }
-        return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
+        let decoded = (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
+        // Reading positions are external web pages only. Drop (and
+        // rewrite away) any modula or reserved page an older build
+        // stored -- its key includes the query, so a reserved one
+        // may carry a token, code or state.
+        let external = decoded.filter { isExternalStoredPage($0.page) }
+        if external.count != decoded.count {
+            if external.isEmpty {
+                defaults.removeObject(forKey: key)
+            } else {
+                defaults.set(try? JSONEncoder().encode(external), forKey: key)
+            }
+        }
+        return external
     }
 
     static func entry(for url: URL, _ defaults: UserDefaults = .standard) -> Entry? {
-        guard let page = pageKey(url) else { return nil }
+        guard ModulaIncomingLink.isExternalWeb(url), let page = pageKey(url) else { return nil }
         return load(defaults).first { $0.page == page }
     }
 
     static func save(_ url: URL, offset: Double, contentHeight: Double, _ defaults: UserDefaults = .standard) {
-        guard ModulaBrowserRetention.isEnabled(defaults), let page = pageKey(url) else { return }
+        // Never a modula route, an unavailable modula address or a
+        // reserved flow: closing a scrolled reset, verification or
+        // OAuth page must not persist its page key, token query
+        // included, in defaults.
+        guard ModulaBrowserRetention.isEnabled(defaults),
+              ModulaIncomingLink.isExternalWeb(url), let page = pageKey(url) else { return }
         let next = updated(load(defaults), page: page, offset: offset, contentHeight: contentHeight)
         defaults.set(try? JSONEncoder().encode(next), forKey: key)
     }

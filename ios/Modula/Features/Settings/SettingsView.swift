@@ -472,7 +472,7 @@ struct SettingsView: View {
 
                     SettingsGroup(title: "Account & Membership") {
                         SettingsTileRow(title: "Account", symbol: "person.fill") { app.navigation.open(.settings(.account(.root))) }
-                        SettingsTileRow(title: "Profiles", subtitle: "Arrangements you can switch, export and fork", symbol: "person.crop.rectangle.stack") { showsProfiles = true }
+                        SettingsTileRow(title: "Arrangements", subtitle: "Setups you can switch, export and fork", symbol: "square.grid.2x2") { showsProfiles = true }
                         SettingsTileRow(title: "Identities", subtitle: "Company identities you own and their transfers", value: app.identities.incomingPendingCount > 0 ? "\(app.identities.incomingPendingCount) incoming" : nil, symbol: "person.2.badge.gearshape") { showsIdentities = true }
                         SettingsDivider()
                         SettingsTileRow(title: "Insights", subtitle: "How your posts are doing", symbol: "chart.line.uptrend.xyaxis") {
@@ -1949,18 +1949,8 @@ struct CustomNavigationSettingsView: View {
         }
     }
 
-    @ViewBuilder private var toast: some View {
-        if let notice {
-            Text(notice)
-                .font(.footnote.weight(.semibold))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .modulaGlass(in: Capsule(), interactive: false)
-                .padding(.bottom, 16)
-                .transition(motionPolicy.transition(.move(edge: .bottom).combined(with: .opacity)))
-        }
-    }
+    // The notice itself is the island's (2026-12-16); nothing drawn here.
+    @ViewBuilder private var toast: some View { EmptyView() }
 
     private func presetGrid(bar: [AppTab]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -2105,12 +2095,22 @@ struct CustomNavigationSettingsView: View {
         // reorderable list edits order and enablement together.
         let display = bar.contexts + AccessoryBarContext.allCases.filter { !bar.contexts.contains($0) }
         Section {
-            optionRow("Accessory bar") {
+            optionRow("Accessory tray") {
                 ModulaSegmentedControl(
-                    segments: AccessoryBarVisibility.allCases.map { .init(id: $0, title: $0.title) },
+                    segments: AccessoryBarPresentation.allCases.map { .init(id: $0, title: $0.title) },
                     selection: animated(Binding(
-                        get: { app.appearance.accessoryBar.visibility },
-                        set: { app.appearance.accessoryBar.visibility = $0 })))
+                        get: { app.appearance.accessoryBar.presentation },
+                        set: { app.appearance.accessoryBar.presentation = $0 })))
+            }
+            .accessibilityIdentifier("custom-navigation.accessory.presentation")
+            if bar.presentation != .off {
+                optionRow("Where") {
+                    ModulaSegmentedControl(
+                        segments: AccessoryBarVisibility.scopes.map { .init(id: $0, title: $0.title) },
+                        selection: animated(Binding(
+                            get: { app.appearance.accessoryBar.visibility },
+                            set: { app.appearance.accessoryBar.visibility = $0 })))
+                }
             }
             ForEach(display) { context in
                 accessoryContextRow(context, bar: bar)
@@ -2130,7 +2130,7 @@ struct CustomNavigationSettingsView: View {
         } header: {
             Text("Accessory bar & panels")
         } footer: {
-            Text("The first context is the one the bar rests on. Drag to reorder. On the bar you can swipe sideways to change context and up to show everything — or always tap the context name and the chevron. Tools lives on Home; other tabs show Modules and Quick. Swipe up on your identity for its panel, hold it for the choice above, and swipe a panel's header down to close it — you can always tap outside instead.")
+            Text("On demand keeps one bar: tap the small handle above it, or pull it up, and the tray appears with the same contexts and actions, smaller. Swipe it down, tap the handle again, or choose an action to put it away; holding Home opens it too. Always show is the permanent bar, exactly as it was. The first context is the one the tray opens on. Drag to reorder. Swipe sideways to change context and up to show everything — or always tap the context name and the chevron. Tools lives on Home; other tabs show Modules and Quick. Swipe up on your identity for its panel, hold it for the choice above, and swipe a panel's header down to close it — you can always tap outside instead.")
         }
     }
 
@@ -2175,7 +2175,7 @@ struct CustomNavigationSettingsView: View {
             contexts.append(context)
         } else {
             guard contexts.count > 1 else {
-                flash("Keep at least one context, or turn the accessory bar off")
+                flash("Keep at least one context, or turn the accessory tray off")
                 return
             }
             contexts.removeAll { $0 == context }
@@ -2304,8 +2304,8 @@ struct CustomNavigationSettingsView: View {
         if custom.haptics { HapticEngine.shared.play(.warning) }
         noticeToken += 1
         let token = noticeToken
-        withAnimation(motionPolicy.animation(.snappy)) { notice = message }
-        UIAccessibility.post(notification: .announcement, argument: message)
+        notice = message
+        ModulaToastCenter.shared.show(message, symbol: "exclamationmark.triangle", tone: .warning)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
             guard token == noticeToken else { return }
             // The automatic dismissal follows the same policy as the

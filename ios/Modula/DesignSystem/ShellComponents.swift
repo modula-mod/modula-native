@@ -59,17 +59,34 @@ final class ModulaScrollActivity {
 // MARK: - Feed chrome hide-on-scroll (Andrei, 2026-12-15)
 
 /// Pure direction-and-hysteresis policy for hiding the tab capsule and
-/// the accessory strip above it while the Home feed scrolls down.
-/// Travel accumulates only while the direction holds, so jitter at a
-/// boundary can never flicker the bar: hiding needs 64 pt of sustained
+/// whatever accessory chrome stands above it while the Home feed scrolls
+/// down. Travel accumulates only while the direction holds, so jitter at
+/// a boundary can never flicker the bar: hiding needs 64 pt of sustained
 /// downward travel past 140 pt, returning needs 36 pt back up, and the
 /// top of the feed always shows the bar. The first sample only seeds,
 /// so a feed restored deep in its scroll never starts stranded.
+///
+/// Bounds are part of the policy, not an afterthought (Andrei,
+/// 2026-12-16: the bottom stack kept shrinking, fading and expanding
+/// back near the feed end). The old policy saw an offset alone, so
+/// rubber-band overscroll past the end read as sustained downward
+/// travel and the spring back read as a scroll up -- one bounce could
+/// hide and return the chrome, and repeated bounces flickered it.
+/// Samples now carry the scrollable maximum and are clamped into
+/// `0...maximum` before any travel is counted, so bounce at either end
+/// contributes no travel at all. A feed too short to hide over never
+/// hides, and a maximum that changes at the end (a page landed
+/// there, the feed shrank under the person) only re-seeds that
+/// sample: content-height changes can never cause a flip, and growth
+/// below a person mid-feed never steals the travel they really made
+/// -- a lazy feed measures rows as it goes, so resetting on every
+/// change would quietly switch hide-on-scroll off.
 enum FeedChromeHidePolicy {
     struct State: Equatable, Sendable {
         var hidden = false
         var lastOffset: CGFloat?
         var travel: CGFloat = 0
+        var lastMaximumOffset: CGFloat?
     }
 
     static let topZone: CGFloat = 32
@@ -77,23 +94,53 @@ enum FeedChromeHidePolicy {
     static let hideTravel: CGFloat = 64
     static let showTravel: CGFloat = 36
 
-    nonisolated static func next(_ state: State, offset: CGFloat, keepVisible: Bool) -> State {
-        if keepVisible || offset <= topZone {
-            return State(hidden: false, lastOffset: max(offset, 0), travel: 0)
+    /// The largest normalised offset (`contentOffset.y + top inset`) a
+    /// scroll view can rest at. Zero when the content fits, never
+    /// negative, so a short feed clamps to its top.
+    nonisolated static func maximumOffset(contentHeight: CGFloat, containerHeight: CGFloat,
+                                          topInset: CGFloat, bottomInset: CGFloat) -> CGFloat {
+        max(0, contentHeight + topInset + bottomInset - containerHeight)
+    }
+
+    nonisolated static func next(_ state: State, offset: CGFloat,
+                                 maximumOffset: CGFloat? = nil,
+                                 keepVisible: Bool) -> State {
+        let maximum = maximumOffset.map { max(0, $0) }
+        // Bounce is not travel: overscroll past either end clamps to
+        // the end itself, so it can neither hide the chrome nor
+        // return it on the spring back.
+        let clamped = maximum.map { min(max(offset, 0), $0) } ?? max(offset, 0)
+        if keepVisible || clamped <= topZone
+            || (maximum.map { $0 <= minimumOffset + hideTravel } ?? false) {
+            return State(hidden: false, lastOffset: clamped, travel: 0,
+                         lastMaximumOffset: maximum)
         }
         guard let last = state.lastOffset else {
-            return State(hidden: false, lastOffset: offset, travel: 0)
+            return State(hidden: false, lastOffset: clamped, travel: 0,
+                         lastMaximumOffset: maximum)
+        }
+        if let maximum, let lastMaximum = state.lastMaximumOffset,
+           abs(maximum - lastMaximum) > 0.5,
+           offset > maximum || last >= lastMaximum || clamped >= maximum {
+            // The content changed height at the end the person is
+            // standing on. Whatever delta that produced is the feed
+            // moving, not the person, so this sample only re-seeds at
+            // the current verdict. A change below someone mid-feed
+            // falls through: their offset is still their travel.
+            return State(hidden: state.hidden, lastOffset: clamped, travel: 0,
+                         lastMaximumOffset: maximum)
         }
         var next = state
-        next.lastOffset = offset
-        let delta = offset - last
+        next.lastOffset = clamped
+        next.lastMaximumOffset = maximum ?? state.lastMaximumOffset
+        let delta = clamped - last
         guard delta != 0 else { return next }
         if next.travel != 0, (next.travel > 0) != (delta > 0) {
             next.travel = delta
         } else {
             next.travel += delta
         }
-        if !next.hidden, offset >= minimumOffset, next.travel >= hideTravel {
+        if !next.hidden, clamped >= minimumOffset, next.travel >= hideTravel {
             next.hidden = true
             next.travel = 0
         } else if next.hidden, next.travel <= -showTravel {
@@ -102,6 +149,14 @@ enum FeedChromeHidePolicy {
         }
         return next
     }
+}
+
+/// One quantised Home scroll sample: where the feed is and how far it
+/// can actually go, together, so the policy above never judges an
+/// offset without its bounds.
+struct FeedChromeScrollSample: Equatable, Sendable {
+    var offset: CGFloat
+    var maximumOffset: CGFloat
 }
 
 /// The Home feed's scroll verdict, read only by the shell. Samples land
@@ -113,10 +168,12 @@ final class FeedChromeScrollState {
     private(set) var hidden = false
     @ObservationIgnored private var policy = FeedChromeHidePolicy.State()
 
-    func update(offset: CGFloat) {
+    func update(_ sample: FeedChromeScrollSample) {
         // VoiceOver and Switch Control navigation is never hidden away.
         let keepVisible = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
-        policy = FeedChromeHidePolicy.next(policy, offset: offset, keepVisible: keepVisible)
+        policy = FeedChromeHidePolicy.next(policy, offset: sample.offset,
+                                           maximumOffset: sample.maximumOffset,
+                                           keepVisible: keepVisible)
         if hidden != policy.hidden { hidden = policy.hidden }
     }
 
@@ -209,40 +266,39 @@ extension View {
 }
 
 
-/// Dismissible action-error banner shared by Home / Discover / Activity.
-/// Has a real 44pt close button and is announced to VoiceOver on appear.
+/// A store action failure, held in the island (2026-12-16). This view
+/// draws nothing: while the owning screen has an error it keeps one
+/// held island item up under a stable key, and the person's dismissal
+/// clears the owning store exactly. Leaving the screen drops the item
+/// without clearing the store, so returning shows the still-real error
+/// again. In-flow form and section errors stay in flow; this is only
+/// the overlay banner Home / Discover / Activity / Search / Channels /
+/// Feeds / Starter Packs / composer / story already shared. No retry
+/// button: these are action failures (a like, a follow) with no real
+/// retry at the banner, and a refresh dressed as one would be a fake.
 struct ModulaErrorBanner: View {
     let message: String
     var identifier: String
     var onDismiss: () -> Void
+    /// This instance's ownership token: screens sharing one identifier
+    /// and store (Channels list/detail, InMail inbox/thread) each own
+    /// the held item separately, and it leaves only with the last one.
+    @State private var owner = UUID()
 
     var body: some View {
-        HStack(spacing: ModulaSpacing.xs) {
-            Label(message, systemImage: "exclamationmark.triangle")
-                .font(.footnote.weight(.semibold))
-                .fixedSize(horizontal: false, vertical: true)
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.footnote.weight(.bold))
-                    .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Dismiss")
-        }
-        .padding(.leading, 14)
-        .padding(.trailing, ModulaSpacing.hairline)
-        // Enhancements-50: Modula glass (solid under Reduce Transparency) + a warning tick.
-        .modulaGlass(in: Capsule(), interactive: false)
-        .padding(.horizontal, ModulaSpacing.md)
-        .padding(.bottom, ModulaSpacing.sm)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(identifier)
-        .onAppear {
-            AccessibilityNotification.Announcement(message).post()
-            HapticEngine.shared.play(.warning)
-        }
-        .onChange(of: message) { _, next in AccessibilityNotification.Announcement(next).post() }
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onAppear { present() }
+            .onChange(of: message) { _, _ in present() }
+            .onDisappear { ModulaToastCenter.shared.clearHeldError(key: "error.\(identifier)", owner: owner) }
+    }
+
+    private func present() {
+        let dismiss = onDismiss
+        ModulaToastCenter.shared.showHeldError(
+            key: "error.\(identifier)", message: message,
+            accessibilityID: identifier, owner: owner, onDismiss: { dismiss() })
     }
 }
 
@@ -310,42 +366,29 @@ final class Lab30Connectivity {
     }
 }
 
+/// Offline is the island's persistent compact floor (2026-12-16): it
+/// shows when nothing higher is up, can be swiped away for the episode,
+/// and a short "Back online" marks the return. This view draws nothing
+/// and keeps the connectivity-restored post screens retry on. The full
+/// in-flow empty state stays where it was.
 struct Lab30OfflineBanner: View {
     @State private var net = Lab30Connectivity.shared
-    @State private var showBackOnline = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var bannerAnimation: Animation? {
-        ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .spring(response: 0.35, dampingFraction: 0.8)
-    }
+
     var body: some View {
-        Group {
-            if !net.isOnline {
-                Label("You're offline. Showing saved content", systemImage: "wifi.slash")
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .modulaGlass(in: Capsule(), tint: .orange)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            } else if showBackOnline {
-                Label("Back online", systemImage: "wifi")
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .modulaGlass(in: Capsule(), tint: .green)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onAppear { ModulaToastCenter.shared.setOffline(!net.isOnline) }
+            .onChange(of: net.isOnline) { was, now in
+                ModulaToastCenter.shared.setOffline(!now)
+                // VoiceOver hears connectivity changes; a soft haptic marks them.
+                UIAccessibility.post(notification: .announcement, argument: now ? "Back online" : "You're offline. Showing saved content")
+                HapticEngine.shared.play(now ? .success : .warning)
+                guard !was, now else { return }
+                // Screens that failed while offline retry on their own (no pull needed).
+                NotificationCenter.default.post(name: .modulaConnectivityRestored, object: nil)
+                ModulaToastCenter.shared.show("Back online", symbol: "wifi", tone: .success)
             }
-        }
-        .font(.footnote.weight(.semibold))
-        .padding(.top, 6)
-        .animation(bannerAnimation, value: net.isOnline)
-        .animation(bannerAnimation, value: showBackOnline)
-        .onChange(of: net.isOnline) { was, now in
-            // Enhancements-50: VoiceOver hears connectivity changes; a soft haptic marks them.
-            UIAccessibility.post(notification: .announcement, argument: now ? "Back online" : "You're offline. Showing saved content")
-            HapticEngine.shared.play(now ? .success : .warning)
-            guard !was, now else { return }
-            // Screens that failed while offline retry on their own (no pull needed).
-            NotificationCenter.default.post(name: .modulaConnectivityRestored, object: nil)
-            showBackOnline = true
-            Task { try? await Task.sleep(for: .seconds(2)); showBackOnline = false }
-        }
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -816,6 +859,9 @@ struct Lab30RichLinkCard: View {
         .task(id: url) { await load() }
     }
     private func load() async {
+        // External web pages only: never speculatively fetch a modula
+        // or reserved link (which may carry a token).
+        guard ModulaIncomingLink.isExternalWeb(url) else { return }
         // On-device metadata fetch of the public page (no Modula backend involved).
         let provider = LPMetadataProvider()
         guard let meta = try? await provider.startFetchingMetadata(for: url) else { return }

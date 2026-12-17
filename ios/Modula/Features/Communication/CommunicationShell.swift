@@ -238,9 +238,36 @@ final class CommunicationDockState {
 // route's own content (a conversation, a thread, compose). The dock floats above list roots; the
 // switcher menu sits above the dock; the adaptive create button is in the top-right toolbar.
 
+/// The hub's create-button toolbar, created only for the hub
+/// screen. A conversation's shell gets no toolbar modifier at all,
+/// so the chat header is the one toolbar on its screen.
+private struct CommunicationCreateToolbar: ViewModifier {
+    let enabled: Bool
+    let visible: Bool
+    let dockState: CommunicationDockState
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.toolbar {
+                if visible {
+                    ToolbarItem(placement: .primaryAction) {
+                        CommunicationCreateButton(dockState: dockState)
+                    }
+                }
+            }
+        } else {
+            content
+        }
+    }
+}
+
 struct CommunicationShell<Content: View>: View {
-    /// The route this shell's screen was opened with; a list route makes it the hub.
+    /// The route this shell's screen was opened with; a list route
+    /// makes it the hub, unless the split view hosts it (iPad), where
+    /// the list screen keeps the dock and create button but the
+    /// sidebar, not the hub pages, draws the lists.
     let route: AppRoute?
+    let usesSplit: Bool
     let content: Content
 
     @State private var dockState = CommunicationDockState()
@@ -256,15 +283,24 @@ struct CommunicationShell<Content: View>: View {
     /// silently bypassed here.
     private var reducedMotion: Bool { ModulaEffectGate.reduceMotion(reduceMotion) }
 
-    init(route: AppRoute? = nil, @ViewBuilder content: () -> Content) {
+    init(route: AppRoute? = nil, usesSplit: Bool = false, @ViewBuilder content: () -> Content) {
         self.route = route
+        self.usesSplit = usesSplit
         self.content = content()
     }
 
-    private var isHub: Bool { route.map { CommunicationDockState.isListRoute($0) } ?? false }
+    private var isListScreen: Bool { route.map { CommunicationDockState.isListRoute($0) } ?? false }
+    private var isHub: Bool { isListScreen && !usesSplit }
 
+    /// Route-local, never the global current route (2026-12-16
+    /// freeze): this shell is one screen in the stack, and reading
+    /// where navigation has moved to mutated the hub's dock and
+    /// toolbar in the middle of the push transition — the previous
+    /// screen's pill left standing over a chat with no header. A
+    /// pushed screen covers the hub; the hub does not need to empty
+    /// itself because another screen exists.
     private var dockVisible: Bool {
-        CommunicationDockState.isListRoute(app.navigation.currentRoute)
+        isListScreen
             && !dockState.keyboardVisible
             && !dockState.selectingChats
             && app.calls.session == nil
@@ -275,10 +311,11 @@ struct CommunicationShell<Content: View>: View {
     /// Chats included — and stays while the keyboard is up, so the pill is
     /// identical on every hub screen (the Contacts search lost it before,
     /// because it was gated on `dockVisible`, which the keyboard hides).
-    /// It still hides on pushed screens, during chat selection, and in a call.
+    /// It belongs to the hub screen alone (a pushed chat's shell
+    /// creates no toolbar at all), and hides during chat selection
+    /// and in a call.
     private var createButtonVisible: Bool {
-        CommunicationDockState.isListRoute(app.navigation.currentRoute)
-            && !dockState.selectingChats
+        !dockState.selectingChats
             && app.calls.session == nil
     }
 
@@ -316,13 +353,8 @@ struct CommunicationShell<Content: View>: View {
         .environment(dockState)
         .animation(reducedMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.22), value: dockVisible)
         .animation(reducedMotion ? .easeOut(duration: 0.15) : .snappy(duration: 0.22), value: dockState.switcherOpen)
-        .toolbar {
-            if createButtonVisible {
-                ToolbarItem(placement: .primaryAction) {
-                    CommunicationCreateButton(dockState: dockState)
-                }
-            }
-        }
+        .modifier(CommunicationCreateToolbar(enabled: isListScreen, visible: createButtonVisible,
+                                              dockState: dockState))
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             dockState.keyboardVisible = true
         }

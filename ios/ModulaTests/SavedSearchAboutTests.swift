@@ -108,7 +108,7 @@ final class SavedSearchAboutTests: XCTestCase {
         let about = try XCTUnwrap(IdentityAbout(value: value))
         XCTAssertEqual(about.kindTitle, "Person")
         XCTAssertEqual(IdentityAbout.monthTitle(about.joinedMonth), "March 2026")
-        XCTAssertEqual(about.verificationTitle, "Verified from an application Modula reviewed")
+        XCTAssertEqual(about.verificationTitle, "Verified from an application modula reviewed")
         XCTAssertEqual(about.affiliations.first?.title, "Founder")
         XCTAssertEqual(about.handleChanges, 1)
         XCTAssertNil(about.pageCategory)
@@ -141,7 +141,7 @@ final class SavedSearchAboutTests: XCTestCase {
         }
         let stranger = ProfileContextActions.moreMenu(relationship: .other)
         let layout = ProfileMoreMenuLayout(actions: stranger, isOwn: false)
-        let flat = layout.sections.flatMap { $0.map(\.id) }
+        let flat = layout.allActions.map(\.id)
         let aboutIndex = flat.firstIndex(of: "about-identity")
         let blockIndex = flat.firstIndex(of: "block")
         XCTAssertNotNil(aboutIndex)
@@ -276,5 +276,328 @@ final class BatchPFixedFormatterTests: XCTestCase {
             XCTAssertNotNil(document.lastUpdatedDate)
             XCTAssertEqual(document.lastUpdatedDate, document.lastUpdatedDate)
         }
+    }
+}
+
+/// Andrei, 2026-12-16: Mute did nothing on screen, the dropdown was
+/// the stock menu, About was a grey form. These pin the facts the new
+/// panel is allowed to show -- a server mute state with a way back,
+/// real doors only, safety in its own room, and only the report
+/// categories production accepts.
+@MainActor
+final class IdentityMenuMuteTests: XCTestCase {
+    private func list(_ ids: [String], hasMore: Bool? = nil) throws -> IdentityMuteList {
+        var value: [String: JSONValue] = [
+            "items": .array(ids.map { .object(["profileId": .string($0)]) })
+        ]
+        if let hasMore { value["hasMore"] = .bool(hasMore) }
+        return try IdentityMuteList.decode(.object(value))
+    }
+
+    func testMuteStateComesFromTheServerListAndSurvivesRelaunch() throws {
+        // A fresh launch has no memory of the tap: the same server
+        // list is the whole persistence story, and it must answer
+        // muted again.
+        let read = try list(["profile-team", "profile-person"])
+        XCTAssertEqual(read.state(profileID: "profile-team"), .muted)
+        XCTAssertEqual(read.state(profileID: "profile-person"), .muted)
+        XCTAssertEqual(read.state(profileID: "profile-other"), .unmuted)
+        XCTAssertEqual(try list(["profile-team"]).state(profileID: "profile-team"), .muted)
+    }
+
+    func testTruncatedListNeverCallsAnAbsentIdentityUnmuted() throws {
+        let full = try list((0..<IdentityMuteList.productionLimit).map { "p\($0)" })
+        XCTAssertTrue(full.truncated)
+        XCTAssertEqual(full.state(profileID: "p1"), .muted)
+        XCTAssertEqual(full.state(profileID: "absent"), .unconfirmed)
+        // Server #543's additive signal, when it lands.
+        XCTAssertTrue(try list(["a"], hasMore: true).truncated)
+        XCTAssertFalse(try list(["a"], hasMore: false).truncated)
+        // Idempotent mute is still offerable; a failed read is not.
+        XCTAssertEqual(IdentityMuteState.unconfirmed.requestedMuted, true)
+        XCTAssertEqual(IdentityMuteState.muted.requestedMuted, false)
+        XCTAssertNil(IdentityMuteState.failed.requestedMuted)
+        XCTAssertNil(IdentityMuteState.loading.requestedMuted)
+    }
+
+    func testMenuSaysUnmuteOnlyWhenMutedAndRetryWhenUnknown() {
+        func muteRow(_ state: IdentityMuteState, busy: Bool = false) -> ModulaContextAction? {
+            var options = ProfileContextActions.IdentityOptions()
+            options.muteState = state
+            options.muteBusy = busy
+            return ProfileContextActions.moreMenu(relationship: .other, options: options)
+                .first { $0.id == "mute" || $0.id == "mute-retry" }
+        }
+        XCTAssertEqual(muteRow(.unmuted)?.title, "Mute")
+        XCTAssertEqual(muteRow(.muted)?.title, "Unmute")
+        XCTAssertEqual(muteRow(.failed)?.id, "mute-retry")
+        XCTAssertEqual(muteRow(.loading)?.role, .loading)
+        XCTAssertEqual(muteRow(.muted, busy: true)?.role, .loading)
+    }
+
+    func testStrangerPanelOffersOnlyRealDoorsAndSafetyLast() {
+        var options = ProfileContextActions.IdentityOptions()
+        options.muteState = .muted
+        options.isFollowing = true
+        options.canFollow = true
+        options.messageTitle = "Message"
+        options.shelves = ["posts", "media", "followers", "not-a-shelf"]
+        options.hasPhoto = true
+        options.canCopyHandle = true
+        options.canShowCode = true
+        let actions = ProfileContextActions.moreMenu(relationship: .other, options: options)
+        let ids = Set(actions.map(\.id))
+        XCTAssertTrue(ids.isSuperset(of: [
+            "message", "follow-toggle", "mute", "shelf-posts", "shelf-media",
+            "shelf-followers", "view-photo", "copy-handle", "modula-code",
+            "about-identity", "block", "report"]))
+        // No cover, no following shelf for a team, no invented doors.
+        XCTAssertFalse(ids.contains("view-cover"))
+        XCTAssertFalse(ids.contains("shelf-following"))
+        XCTAssertFalse(ids.contains("shelf-not-a-shelf"))
+        XCTAssertEqual(actions.first { $0.id == "follow-toggle" }?.title, "Unfollow")
+        let layout = ProfileMoreMenuLayout(actions: actions, isOwn: false)
+        // Plain groups, shelves behind Explore, safety last -- no
+        // tile row, no section cards (Andrei, 2026-12-17).
+        XCTAssertEqual(layout.groups.map { $0.map(\.id) },
+                       [["message", "follow-toggle"],
+                        ["share", "copy-link", "modula-code", "about-identity"]])
+        XCTAssertEqual(layout.explore.map(\.id),
+                       ["shelf-posts", "shelf-media", "shelf-followers", "view-photo", "copy-handle"])
+        XCTAssertEqual(layout.safety.map(\.id), ["mute", "block", "report"])
+        XCTAssertEqual(Set(layout.allActions.map(\.id)), ids,
+                       "No action vanishes between menu and panel")
+        XCTAssertEqual(layout.allActions.count, ids.count, "Nothing appears twice")
+    }
+
+    func testOwnAndManagedIdentitiesNeverGetStrangerActions() {
+        var options = ProfileContextActions.IdentityOptions()
+        options.shelves = ["posts", "followers"]
+        options.canCopyHandle = true
+        options.canShowInsights = true
+        options.canShowDashboard = true
+        let primary = Set(ProfileContextActions.moreMenu(
+            relationship: .primary, options: options).map(\.id))
+        XCTAssertTrue(primary.isSuperset(of: ["edit", "insights", "dashboard", "saved", "drafts"]))
+        for relationship in [ProfileViewerRelationship.primary, .acting, .owned, .pageRole] {
+            let ids = Set(ProfileContextActions.moreMenu(
+                relationship: relationship, canManageIdentity: true,
+                canActAs: true, options: options).map(\.id))
+            XCTAssertTrue(ids.isDisjoint(with: ["mute", "block", "report", "message", "follow-toggle"]),
+                          "\(relationship)")
+            XCTAssertTrue(ids.contains("about-identity"))
+        }
+        // Insights and monetisation are the primary's account surfaces.
+        let team = Set(ProfileContextActions.moreMenu(
+            relationship: .owned, canManageIdentity: true, options: options).map(\.id))
+        XCTAssertFalse(team.contains("insights"))
+        XCTAssertFalse(team.contains("dashboard"))
+        XCTAssertTrue(team.contains("manage-identity"))
+    }
+
+    func testOwnMenuIsCompactGroupsWithShelvesBehindExplore() {
+        var options = ProfileContextActions.IdentityOptions()
+        options.shelves = ["posts", "media", "modules", "followers", "following", "connections", "links"]
+        options.hasPhoto = true
+        options.hasCover = true
+        options.canCopyHandle = true
+        options.canShowInsights = true
+        options.canShowDashboard = true
+        let actions = ProfileContextActions.moreMenu(relationship: .primary, options: options)
+        let layout = ProfileMoreMenuLayout(actions: actions, isOwn: true)
+        XCTAssertEqual(layout.groups.map { $0.map(\.id) },
+                       [["edit", "insights", "dashboard", "settings"],
+                        ["saved", "drafts", "profiles", "identities"],
+                        ["share", "copy-link", "modula-code", "preview-visitor", "about-identity"]])
+        XCTAssertEqual(layout.explore.count, 10)
+        XCTAssertTrue(layout.safety.isEmpty)
+        XCTAssertEqual(Set(layout.allActions.map(\.id)), Set(actions.map(\.id)))
+        XCTAssertEqual(layout.allActions.count, actions.count, "Nothing appears twice")
+        // Thirteen rows plus Explore at rest, not twenty-three down
+        // a clipped card; the estimate stands on a phone screen.
+        let rows = layout.groups.flatMap { $0 }.count + 1
+        XCTAssertEqual(rows, 14)
+        XCTAssertLessThan(IdentityMenuPanelLayout.estimatedListHeight(
+            rowCount: rows, separatorCount: 3), 700)
+        // Identity, not profile: the arrangements row says so.
+        XCTAssertEqual(actions.first { $0.id == "profiles" }?.title, "Arrangements")
+        XCTAssertTrue(actions.allSatisfy { !$0.title.contains("Profile") })
+    }
+
+    func testMenuGeometryKeepsMarginsAndNeverClaimsTheCap() {
+        // Menu-wide on a large phone, margins kept on a small one,
+        // the usable width at accessibility sizes.
+        XCTAssertEqual(IdentityMenuPanelLayout.width(availableWidth: 440, accessibilitySize: false), 312)
+        XCTAssertEqual(IdentityMenuPanelLayout.width(availableWidth: 320, accessibilitySize: false), 296)
+        XCTAssertEqual(IdentityMenuPanelLayout.width(availableWidth: 393, accessibilitySize: true), 369)
+        XCTAssertEqual(IdentityMenuPanelLayout.width(availableWidth: 10, accessibilitySize: false), 0)
+        // Measured rows stand; the cap only bounds scrolling.
+        XCTAssertEqual(IdentityMenuPanelLayout.listHeight(measured: 300, estimated: 400, cap: 700), 300)
+        XCTAssertEqual(IdentityMenuPanelLayout.listHeight(measured: 900, estimated: 400, cap: 700), 700)
+        XCTAssertEqual(IdentityMenuPanelLayout.listHeight(measured: 0, estimated: 400, cap: 700), 400)
+        XCTAssertEqual(IdentityMenuPanelLayout.listHeight(measured: 0, estimated: 400, cap: -5), 0)
+    }
+
+    func testUnnamedActionStillStandsBeforeSafety() {
+        let actions = ProfileContextActions.moreMenu(isOwn: false)
+            + [ModulaContextAction(id: "someday", title: "Someday", systemImage: "sparkles")]
+        let layout = ProfileMoreMenuLayout(actions: actions, isOwn: false)
+        XCTAssertTrue(layout.groups.flatMap { $0 }.contains { $0.id == "someday" })
+        XCTAssertEqual(layout.safety.map(\.id), ["mute", "block", "report"])
+    }
+
+    func testReportReasonsAreExactlyWhatProductionAccepts() {
+        XCTAssertEqual(Set(IdentityReportReason.all.map(\.id)),
+                       ["spam", "harassment", "impersonation", "illegal-content", "privacy", "other"])
+    }
+
+    func testAccountChangeDropsMuteState() {
+        let store = ProfileStore(client: GreenfieldClient(baseURL: nil))
+        XCTAssertEqual(store.muteState(profileID: "anyone"), .loading)
+        store.resetForAccountChange()
+        XCTAssertNil(store.muteList)
+        XCTAssertFalse(store.muteListLoaded)
+        XCTAssertTrue(store.muteBusyIDs.isEmpty)
+    }
+
+    func testKindsStayDistinctInThePassport() {
+        XCTAssertEqual(IdentityPresentation.resolve(rawKind: "person", pageCategory: nil), .personal)
+        XCTAssertEqual(IdentityPresentation.resolve(rawKind: "team", pageCategory: nil), .team)
+        XCTAssertEqual(IdentityPresentation.resolve(rawKind: "organisation", pageCategory: nil), .organisation)
+        XCTAssertNotEqual(IdentityPresentation.resolve(rawKind: "team", pageCategory: "community"), .team)
+    }
+
+    func testMalformedMutesResponseFailsInsteadOfGuessingUnmuted() throws {
+        // A real empty list is a fact; a malformed one is not.
+        let empty = try IdentityMuteList.decode(.object(["items": .array([])]))
+        XCTAssertFalse(empty.truncated)
+        XCTAssertEqual(empty.state(profileID: "anyone"), .unmuted)
+        let malformed: [JSONValue] = [
+            .object([:]),
+            .object(["items": .null]),
+            .object(["items": .object([:])]),
+            .object(["items": .array([.object([:])])]),
+            .object(["items": .array([.object(["profileId": .string("")])])]),
+            .object(["items": .array([.object(["profileId": .string("  ")])])]),
+            .object(["items": .array([.object(["profileId": .number(7)])])]),
+            .object(["items": .array([
+                .object(["profileId": .string("real")]),
+                .object(["handle": .string("no-id")])])]),
+            .object(["items": .array([]), "hasMore": .string("yes")]),
+            .array([]),
+        ]
+        for value in malformed {
+            XCTAssertThrowsError(try IdentityMuteList.decode(value), "\(value)") { error in
+                XCTAssertEqual(error as? IdentityMuteList.DecodeError, .malformed)
+            }
+        }
+    }
+
+    func testMalformedMutesReadLandsInRetryStateNotUnmuted() async {
+        let service = FakeIdentityMuteService(
+            list: IdentityMuteList(profileIDs: [], truncated: false),
+            readError: IdentityMuteList.DecodeError.malformed)
+        let store = ProfileStore(client: GreenfieldClient(baseURL: nil), muteService: service)
+        await store.loadMuteStateIfNeeded()
+        XCTAssertEqual(store.muteState(profileID: "anyone"), .failed)
+        XCTAssertFalse(store.muteListLoaded)
+    }
+
+    /// Review 6382779046: Settings unmute and the comment mute used to
+    /// write around ProfileStore, so its once-per-account cache lied
+    /// until relaunch. Both callers now call setMuted; this pins that
+    /// the shared cache moves with those exact writes, with no reload
+    /// (loadMuteStateIfNeeded returns once loaded), and rolls back
+    /// when the server refuses.
+    func testSettingsUnmuteAndCommentMuteUpdateTheSharedCache() async {
+        let service = FakeIdentityMuteService(
+            list: IdentityMuteList(profileIDs: ["settings-person"], truncated: false))
+        let store = ProfileStore(client: GreenfieldClient(baseURL: nil), muteService: service)
+        await store.loadMuteStateIfNeeded()
+        XCTAssertEqual(store.muteState(profileID: "settings-person"), .muted)
+        XCTAssertEqual(store.muteState(profileID: "comment-author"), .unmuted)
+
+        // The Settings RelationshipListView undo write.
+        let unmuted = await store.setMuted(false, profileID: "settings-person")
+        XCTAssertTrue(unmuted)
+        await store.loadMuteStateIfNeeded()
+        XCTAssertEqual(store.muteState(profileID: "settings-person"), .unmuted)
+
+        // The PostCommentsView muteAuthor write.
+        let muted = await store.setMuted(true, profileID: "comment-author")
+        XCTAssertTrue(muted)
+        await store.loadMuteStateIfNeeded()
+        XCTAssertEqual(store.muteState(profileID: "comment-author"), .muted)
+        let writes = await service.writes
+        XCTAssertEqual(writes, ["unmute:settings-person", "mute:comment-author"])
+
+        // A refused write puts the previous fact back.
+        await service.setFailWrites(true)
+        let refused = await store.setMuted(false, profileID: "comment-author")
+        XCTAssertFalse(refused)
+        XCTAssertEqual(store.muteState(profileID: "comment-author"), .muted)
+    }
+
+    func testMessageIsPersonalStrangersOnly() {
+        func title(_ relationship: ProfileViewerRelationship,
+                   _ presentation: IdentityPresentation) -> String? {
+            ProfileContextActions.identityMessageTitle(
+                relationship: relationship, presentation: presentation,
+                availableTitle: "Message")
+        }
+        XCTAssertEqual(title(.other, .personal), "Message")
+        // Secondary actors: messaging them is unproven in production.
+        XCTAssertNil(title(.other, .team))
+        XCTAssertNil(title(.other, .organisation))
+        XCTAssertNil(title(.other, IdentityPresentation.resolve(rawKind: "team", pageCategory: "community")))
+        XCTAssertNil(title(.other, IdentityPresentation.resolve(rawKind: "organisation", pageCategory: "company")))
+        XCTAssertNil(title(.other, .unknown("service")))
+        for relationship in [ProfileViewerRelationship.primary, .acting, .owned, .pageRole] {
+            XCTAssertNil(title(relationship, .personal), "\(relationship)")
+        }
+        // No send capability, no door, even for a person.
+        XCTAssertNil(ProfileContextActions.identityMessageTitle(
+            relationship: .other, presentation: .personal, availableTitle: nil))
+
+        // The panel itself: a team stranger keeps Follow, gets no Message.
+        var options = ProfileContextActions.IdentityOptions()
+        options.canFollow = true
+        options.messageTitle = title(.other, .team)
+        let ids = Set(ProfileContextActions.moreMenu(relationship: .other, options: options).map(\.id))
+        XCTAssertTrue(ids.contains("follow-toggle"))
+        XCTAssertFalse(ids.contains("message"))
+    }
+}
+
+/// In-memory mute service: the store tests above must never touch a
+/// network or a real identity.
+private actor FakeIdentityMuteService: IdentityMuteService {
+    private var list: IdentityMuteList
+    private let readError: IdentityMuteList.DecodeError?
+    private var failWrites = false
+    private(set) var writes: [String] = []
+
+    init(list: IdentityMuteList, readError: IdentityMuteList.DecodeError? = nil) {
+        self.list = list
+        self.readError = readError
+    }
+
+    func setFailWrites(_ value: Bool) { failWrites = value }
+
+    func mutedIdentities() async throws -> IdentityMuteList {
+        if let readError { throw readError }
+        return list
+    }
+
+    func mute(profileID: ProfileID) async throws {
+        if failWrites { throw IdentityMuteList.DecodeError.malformed }
+        writes.append("mute:" + profileID)
+        list.profileIDs.insert(profileID)
+    }
+
+    func unmute(profileID: ProfileID) async throws {
+        if failWrites { throw IdentityMuteList.DecodeError.malformed }
+        writes.append("unmute:" + profileID)
+        list.profileIDs.remove(profileID)
     }
 }

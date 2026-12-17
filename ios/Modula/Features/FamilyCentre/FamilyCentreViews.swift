@@ -89,7 +89,7 @@ struct FamilyCentreView: View {
         .navigationTitle("Family Centre")
         .navigationBarTitleDisplayMode(.inline)
         .task { await store.loadIfNeeded() }
-        .refreshable { await store.refresh() }
+        .modulaRefreshable { await store.refresh() }
         .sheet(isPresented: $showDateOfBirth) {
             FamilyDateOfBirthView()
         }

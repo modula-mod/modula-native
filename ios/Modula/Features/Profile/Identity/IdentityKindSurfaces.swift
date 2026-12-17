@@ -15,6 +15,29 @@ import SwiftUI
 // logo or cover today, so the seal is the brand mark, and a real image
 // simply takes the seal's shape when one can exist.
 
+/// The identity's own colour: its chosen look when the DTO carried
+/// one, else material seeded by its handle. Never the viewer's grey
+/// accent, which made every team and organisation the same bland
+/// tile on Andrei's phone (2026-12-16).
+func identityArtColour(chosen: Color?, handle: String, name: String, dark: Bool) -> Color {
+    chosen ?? Color(hue: IdentityArtSeed.hue(handle: handle, name: name),
+                    saturation: dark ? 0.52 : 0.58,
+                    brightness: dark ? 0.72 : 0.52)
+}
+
+/// The monogram's ground and ink together, never white ink assumed:
+/// a chosen colour is only moved far enough to clear 3:1 against the
+/// scheme's ground, so a pale choice in the dark (and a bright seeded
+/// hue) swallowed a white monogram whole. The shared contrast palette
+/// is opaque -- no fade over an unknown canvas -- and picks the ink by
+/// WCAG luminance, deepening the ground only as far as 4.5:1 needs or
+/// keeping a light colour light under black ink.
+func identityMarkPalette(chosen: Color?, handle: String, name: String, dark: Bool)
+    -> SettingsHeroContrast.Palette {
+    SettingsHeroContrast.palette(
+        for: identityArtColour(chosen: chosen, handle: handle, name: name, dark: dark))
+}
+
 /// The identity's mark at any size: seal, cluster, circle or plain
 /// tile, from a real image when there is one and the struck monogram
 /// when there is not.
@@ -25,7 +48,15 @@ struct IdentityMarkView: View {
     var imageURL: URL? = nil
     var size: CGFloat = 44
     @ModulaLivePalette private var palette
+    @Environment(\.profileAccentColor) private var chosenColour
+    @Environment(\.colorScheme) private var scheme
 
+    private var art: Color {
+        identityArtColour(chosen: chosenColour, handle: handle, name: name, dark: scheme == .dark)
+    }
+    private var artPalette: SettingsHeroContrast.Palette {
+        identityMarkPalette(chosen: chosenColour, handle: handle, name: name, dark: scheme == .dark)
+    }
     private var corner: CGFloat { size * 0.30 }
     private var squircle: RoundedRectangle {
         RoundedRectangle(cornerRadius: corner, style: .continuous)
@@ -64,13 +95,13 @@ struct IdentityMarkView: View {
 
     private func dot(diameter: CGFloat) -> some View {
         Circle()
-            .fill(palette.accent.opacity(0.55))
+            .fill(art.opacity(0.85))
             .overlay(Circle().strokeBorder(palette.canvas, lineWidth: max(1, size * 0.03)))
             .frame(width: diameter, height: diameter)
     }
 
     private var seal: some View {
-        tile(fill: nil, ring: palette.primary.opacity(0.20))
+        tile(fill: nil, ring: artPalette.glyph.color.opacity(0.45))
     }
 
     @ViewBuilder
@@ -94,7 +125,7 @@ struct IdentityMarkView: View {
             .frame(width: size, height: size)
             .clipShape(squircle)
             .overlay {
-                squircle.strokeBorder(palette.accent.opacity(0.42), lineWidth: 1)
+                squircle.strokeBorder(art.opacity(0.55), lineWidth: 1)
             }
             .overlay {
                 // The engraved inner ring, only where it can be read.
@@ -112,13 +143,12 @@ struct IdentityMarkView: View {
                 fill
             } else {
                 LinearGradient(
-                    colors: [palette.accent.opacity(0.30), palette.accent.opacity(0.10)],
+                    colors: [artPalette.top.color, artPalette.bottom.color],
                     startPoint: .topLeading, endPoint: .bottomTrailing)
-                palette.elevated.opacity(0.55)
             }
             Text(IdentityMonogram.initials(name: name, handle: handle))
                 .font(.system(size: max(9, size * 0.34), weight: .bold, design: .rounded))
-                .foregroundStyle(palette.primary)
+                .foregroundStyle(fill == nil ? artPalette.glyph.color : palette.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
                 .padding(size * 0.12)
@@ -147,7 +177,12 @@ struct IdentityKindHeader: View {
     var isPreview: Bool = false
     @ModulaLivePalette private var palette
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.profileAccentColor) private var chosenColour
+    @Environment(\.colorScheme) private var scheme
 
+    private var art: Color {
+        identityArtColour(chosen: chosenColour, handle: handle, name: name, dark: scheme == .dark)
+    }
     private var isPublication: Bool {
         if case .page(_, .publication) = presentation { return true }
         return false
@@ -176,7 +211,7 @@ struct IdentityKindHeader: View {
     private var band: some View {
         ZStack {
             LinearGradient(
-                colors: [palette.accent.opacity(0.26), palette.accent.opacity(0.07), palette.surface],
+                colors: [art.opacity(scheme == .dark ? 0.78 : 0.88), art.opacity(0.45), palette.surface],
                 startPoint: .topLeading, endPoint: .bottomTrailing)
             if let coverURL {
                 ModulaRemoteImage(url: coverURL, cacheKey: "cover:\(coverURL.path)") { phase in
@@ -186,6 +221,14 @@ struct IdentityKindHeader: View {
                 }
             } else {
                 bandPattern
+                // Typographic material, not a fake logo: the same
+                // monogram the seal is struck with, large and quiet.
+                Text(IdentityMonogram.initials(name: name, handle: handle))
+                    .font(.system(size: 92, weight: .heavy, design: .rounded))
+                    .foregroundStyle(Color.white.opacity(0.20))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .padding(.trailing, 14)
+                    .offset(y: 18)
             }
             VStack(spacing: 3) {
                 Spacer()
@@ -213,7 +256,7 @@ struct IdentityKindHeader: View {
                         HStack(spacing: 22) {
                             ForEach(0..<columns, id: \.self) { column in
                                 Circle()
-                                    .fill(palette.accent.opacity((row + column) % 3 == 0 ? 0.34 : 0.14))
+                                    .fill(Color.white.opacity((row + column) % 3 == 0 ? 0.55 : 0.25))
                                     .frame(width: (row + column) % 3 == 0 ? 7 : 5,
                                            height: (row + column) % 3 == 0 ? 7 : 5)
                             }
@@ -234,9 +277,9 @@ struct IdentityKindHeader: View {
                 HStack(spacing: 0) {
                     ForEach(0..<bays, id: \.self) { bay in
                         Rectangle()
-                            .fill(palette.primary.opacity(bay % 2 == 0 ? 0.045 : 0.0))
+                            .fill(Color.white.opacity(bay % 2 == 0 ? 0.10 : 0.0))
                             .overlay(alignment: .trailing) {
-                                Rectangle().fill(palette.primary.opacity(0.10)).frame(width: 1)
+                                Rectangle().fill(Color.white.opacity(0.28)).frame(width: 1)
                             }
                     }
                 }
@@ -370,6 +413,8 @@ struct IdentityKindSurface<Posts: View>: View {
     let onPageTeam: () -> Void
     let onFollowers: () -> Void
     let onPosts: () -> Void
+    var onFollowing: () -> Void = {}
+    var onAboutIdentity: () -> Void = {}
     @ViewBuilder let posts: Posts
 
     @Environment(AppEnvironment.self) private var app
@@ -378,10 +423,15 @@ struct IdentityKindSurface<Posts: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var ownedSections: PageOwnedSections?
     @State private var aboutExpanded = false
+    @State private var showsAffiliationRequest = false
     /// Setup cards dismissed, per identity, on this iPhone.
     @AppStorage("identity.setupDismissed.v1") private var setupDismissedRaw = ""
 
-    private var page: ProfilePageBlock? { profile.page }
+    /// Gated once, here: every page fact below -- Details, links,
+    /// About, hours, people, the verified claim, the owned-sections
+    /// read -- goes through this, so an unknown identity carrying a
+    /// page block stays a plain identity.
+    private var page: ProfilePageBlock? { presentation.gatedPageBlock(profile.page) }
     private var actions: IdentitySurfaceActions {
         presentation.actions(standing: standing, isActing: isActing)
     }
@@ -394,11 +444,62 @@ struct IdentityKindSurface<Posts: View>: View {
         return setupDismissedRaw.split(separator: ",").contains(Substring(actorID))
     }
 
+    /// Real DTO details a team or organisation may carry with or
+    /// without a page. Focus is deliberately absent: a secondary's
+    /// Focus is a creation default, not a fact about it.
+    private var detailRows: [(symbol: String, label: String, value: String)] {
+        var rows: [(String, String, String)] = []
+        if let page {
+            rows.append(("tag", "Category", PageCategory.label(for: page.category)))
+            if page.verifiedOrganisation {
+                rows.append(("checkmark.seal.fill", "Organisation", "Verified organisation"))
+            }
+        }
+        if let headline = profile.headline?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !headline.isEmpty {
+            rows.append(("text.alignleft", "Headline", headline))
+        }
+        if let location = profile.location?.label, !location.isEmpty,
+           ProfileFieldPrivacy.isPublic(profile.location?.visibility) {
+            rows.append(("mappin.and.ellipse", "Location", location))
+        }
+        if !profile.languages.isEmpty {
+            rows.append(("globe", "Languages", profile.languages.joined(separator: ", ")))
+        }
+        if let visibility = profile.visibility, visibility != .public {
+            rows.append(("lock.fill", "Visibility",
+                         visibility == .followers ? "Followers only" : visibility.displayTitle))
+        }
+        return rows
+    }
+
+    /// Page links and the identity's own public links, one list,
+    /// deduplicated by address. A plain team used to hide its
+    /// website entirely because only page links rendered.
+    private var surfaceLinks: [PageLinkItem] {
+        var seen: Set<String> = []
+        var links: [PageLinkItem] = []
+        for link in page?.links ?? []
+        where IdentitySurfaceLinkPolicy.webURL(link.url) != nil
+            && seen.insert(link.url.lowercased()).inserted {
+            links.append(link)
+        }
+        for link in profile.publicLinks {
+            guard let url = link.url, IdentitySurfaceLinkPolicy.isWeb(url),
+                  seen.insert(url.absoluteString.lowercased()).inserted else { continue }
+            links.append(PageLinkItem(label: link.label.isEmpty ? (link.domain ?? url.host ?? "Link") : link.label,
+                                      url: url.absoluteString))
+        }
+        return links
+    }
+
     private var facts: IdentitySurfaceFacts {
         IdentitySurfaceFacts(
+            hasDetails: !detailRows.isEmpty,
             hasAbout: !(page?.about ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-            hasLinks: !(page?.links ?? []).isEmpty,
+            hasLinks: !surfaceLinks.isEmpty,
             teamCount: page?.teamCount ?? 0,
+            hasAffiliations: !profile.affiliations.isEmpty,
             hasPublicCommunitiesOrChannels: !publicCommunities.isEmpty || !channels.isEmpty)
     }
 
@@ -437,13 +538,17 @@ struct IdentityKindSurface<Posts: View>: View {
             guard page != nil, let actorID = profile.actorID else { return }
             ownedSections = await app.companyPages.loadOwnedSections(pageActorId: actorID)
         }
+        .sheet(isPresented: $showsAffiliationRequest) {
+            NavigationStack { RequestAffiliationView(presetHandle: profile.handle) }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("identity.kind.surface")
     }
 
-    // Real facts only: followers and posts are live counts, joined is
-    // the DTO's date. No following (no write path), no modules (dead
-    // field), no people count here (its section carries it).
+    // Real facts only: live counts and the DTO's joined date.
+    // Following stands only when the server counts some (no write
+    // path fills it today, so zero is not dressed as a feature);
+    // its shelf follows the same gate. No people count here.
     private var factRow: some View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
@@ -451,6 +556,9 @@ struct IdentityKindSurface<Posts: View>: View {
         return layout {
             factButton(profile.followerCount,
                        profile.followerCount == 1 ? "follower" : "followers", action: onFollowers)
+            if profile.followingCount > 0 {
+                factButton(profile.followingCount, "following", action: onFollowing)
+            }
             factButton(profile.postCount,
                        profile.postCount == 1 ? "post" : "posts", action: onPosts)
             if let joined = profile.joinedAt {
@@ -552,30 +660,47 @@ struct IdentityKindSurface<Posts: View>: View {
                     .accessibilityIdentifier("profile.share")
                 }
             }
-            // Management, by standing: the controls the server will
-            // actually accept, and no others.
-            if offered.createPage || offered.editPage || offered.pageTeam || offered.manageIdentity {
-                let layout = typeSize.isAccessibilitySize
-                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-                    : AnyLayout(HStackLayout(spacing: 10))
-                layout {
-                    if offered.createPage {
-                        pill("Create page", symbol: "doc.text.image", prominent: false,
-                             identifier: "identity.kind.createPage", action: onCreatePage)
-                    }
-                    if offered.editPage {
-                        pill("Edit page", symbol: "pencil", prominent: false,
-                             identifier: "identity.kind.editPage", action: onEditPage)
-                    }
-                    if offered.pageTeam {
-                        pill("Team and people", symbol: "person.2.badge.gearshape", prominent: false,
-                             identifier: "identity.kind.pageTeam", action: onPageTeam)
-                    }
-                    if offered.manageIdentity {
-                        pill("Manage", symbol: "gearshape", prominent: false,
-                             identifier: "identity.kind.manage", action: onManage)
+            // Every other real option, by standing: the controls
+            // the server will actually accept, and no others. Two
+            // to a row so an owner's full set never squeezes into
+            // unreadable slivers; one to a row at accessibility sizes.
+            let options: [(title: String, symbol: String, id: String, action: () -> Void)] = {
+                var rows: [(String, String, String, () -> Void)] = []
+                if offered.createPage {
+                    rows.append(("Create page", "doc.text.image", "identity.kind.createPage", onCreatePage))
+                }
+                if offered.editPage {
+                    rows.append(("Edit page", "pencil", "identity.kind.editPage", onEditPage))
+                }
+                if offered.pageTeam {
+                    rows.append(("Team and people", "person.2.badge.gearshape", "identity.kind.pageTeam", onPageTeam))
+                }
+                if offered.manageIdentity {
+                    rows.append(("Manage identity", "gearshape", "identity.kind.manage", onManage))
+                }
+                if offered.requestAffiliation {
+                    rows.append(("Request affiliation", "person.badge.plus",
+                                 "identity.kind.requestAffiliation", { showsAffiliationRequest = true }))
+                }
+                if offered.aboutIdentity {
+                    rows.append(("About this identity", "info.circle",
+                                 "identity.kind.about", onAboutIdentity))
+                }
+                return rows
+            }()
+            if !options.isEmpty {
+                LazyVGrid(
+                    columns: typeSize.isAccessibilitySize
+                        ? [GridItem(.flexible(), spacing: 10)]
+                        : [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+                    spacing: 10
+                ) {
+                    ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                        pill(option.title, symbol: option.symbol, prominent: false,
+                             identifier: option.id, action: option.action)
                     }
                 }
+                .accessibilityIdentifier("identity.kind.options")
             }
         }
     }
@@ -605,12 +730,16 @@ struct IdentityKindSurface<Posts: View>: View {
         switch section {
         case .setup:
             if !setupDismissed { setupCard }
+        case .details:
+            detailsSection
         case .about:
             if let about = page?.about { aboutSection(about) }
         case .links:
             linksSection
         case .people:
             peopleSection
+        case .affiliations:
+            affiliationsSection
         case .communities:
             communitiesSection
         case .posts:
@@ -674,12 +803,76 @@ struct IdentityKindSurface<Posts: View>: View {
         }
     }
 
+    private var detailsSection: some View {
+        sectionBlock("Details") {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(detailRows.enumerated()), id: \.offset) { _, row in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Image(systemName: row.symbol)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.accent)
+                            .frame(width: 28, height: 28)
+                            .background(palette.accent.opacity(0.12), in: Circle())
+                            .accessibilityHidden(true)
+                        Text(row.label)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Text(row.value)
+                            .font(.subheadline.weight(.semibold))
+                            .multilineTextAlignment(.trailing)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+
+    /// Only rows the server already passed through the full public
+    /// display rule (dual consent and the verification gate); a row
+    /// here is permission to render it, and nothing private rides it.
+    private var affiliationsSection: some View {
+        sectionBlock("Affiliated with") {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(profile.affiliations) { row in
+                    Button {
+                        HapticEngine.shared.play(.navigation)
+                        app.navigation.open(.profile(row.pageHandle, .overview))
+                    } label: {
+                        HStack(spacing: 10) {
+                            // The affiliated page's own seed, never the
+                            // profile on show's chosen colour.
+                            IdentityMarkView(shape: .seal, name: row.pageDisplayName,
+                                             handle: row.pageHandle, size: 36)
+                                .environment(\.profileAccentColor, nil)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(row.pageDisplayName)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Text(row.title.isEmpty ? "@\(row.pageHandle)" : "\(row.title) · @\(row.pageHandle)")
+                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.forward")
+                                .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                        .frame(minHeight: ModulaLayout.minimumTouch)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("identity.kind.affiliation.\(row.pageHandle)")
+                }
+            }
+        }
+    }
+
     private var linksSection: some View {
         sectionBlock("Links") {
             VStack(spacing: 0) {
-                ForEach(page?.links ?? []) { link in
-                    if let url = URL(string: link.url),
-                       let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                ForEach(surfaceLinks) { link in
+                    if let url = IdentitySurfaceLinkPolicy.webURL(link.url) {
                         Link(destination: url) {
                             HStack(spacing: 10) {
                                 Image(systemName: "link")
@@ -705,7 +898,7 @@ struct IdentityKindSurface<Posts: View>: View {
                             .contentShape(Rectangle())
                         }
                         .accessibilityLabel("Link: \(link.label)")
-                        if link.id != page?.links.last?.id { Divider().padding(.leading, 38) }
+                        if link.id != surfaceLinks.last?.id { Divider().padding(.leading, 38) }
                     }
                 }
             }

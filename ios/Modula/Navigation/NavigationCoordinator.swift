@@ -872,6 +872,18 @@ enum ShellTabBarMetrics {
     /// (It does not copy the tab capsule's width: a two-tab capsule is
     /// 160 pt, and four labelled actions cannot honestly live in that.)
     static let accessoryMaximumWidth: CGFloat = 560
+    // The on-demand tray (2026-12-16): the same capsule, smaller in
+    // both axes than the permanent bar, and the liquid handle that
+    // summons it. The handle's glass is a small pill; its touch area
+    // is a full target, bottom-aligned so the pill sits one accessory
+    // gap above the tab capsule and the clear air is above it.
+    static let accessoryTrayMaximumWidth: CGFloat = 440
+    /// Extra inset the tray keeps inside the chrome margins on a
+    /// phone, so it reads as something summoned, not a second shelf.
+    static let accessoryTrayInset: CGFloat = 14
+    static let accessoryHandleWidth: CGFloat = 52
+    static let accessoryHandleHeight: CGFloat = 20
+    static let accessoryHandleTouchWidth: CGFloat = 76
 
     /// 48 pt at default text, 54 pt at the largest non-accessibility size,
     /// 58 pt at accessibility sizes (actions go icon-only there; the
@@ -884,6 +896,14 @@ enum ShellTabBarMetrics {
         case .xxxLarge: return 54
         default: return 48
         }
+    }
+
+    /// The tray is four points shorter than the permanent bar at every
+    /// size, floored at a full touch target: smaller, never harder to
+    /// hit, and fixed while it is open -- nothing about scrolling can
+    /// change it.
+    static func accessoryTrayHeight(for size: DynamicTypeSize) -> CGFloat {
+        max(ModulaLayout.minimumTouch, accessoryBarHeight(for: size) - 4)
     }
 
     /// One accessory action cell at a given bar width. Hardest real case,
@@ -1012,9 +1032,12 @@ struct ShellChromeMetrics: Equatable, Sendable {
         }
     }
 
-    /// `accessoryVisible` is the effective truth the shell drew with —
-    /// policy first, then the user's accessory-bar choice inside it
-    /// (`AccessoryBarCustomization.showsBar`). It defaults to false so a
+    /// `accessoryVisible` is the permanent bar the shell drew with —
+    /// policy first, then the user's accessory choice inside it.
+    /// `accessoryHandleVisible` is the on-demand answer instead: only
+    /// the handle is reserved, because the tray itself is temporary
+    /// and grows up over the content like every other expansion.
+    /// Both default to false so a
     /// surface that does not draw the bar (a spatial sheet, a focused
     /// route) never reserves height for one; the shell always passes it.
     /// `actingAsPillVisible` is the same shape: only the shell knows an
@@ -1022,6 +1045,7 @@ struct ShellChromeMetrics: Equatable, Sendable {
     static func resolve(policy: ShellChromePolicy, containerReservesOccupiedRegion: Bool = true,
                         dynamicTypeSize: DynamicTypeSize = .large,
                         accessoryVisible: Bool = false,
+                        accessoryHandleVisible: Bool = false,
                         actingAsPillVisible: Bool = false) -> Self {
         Self(
             // The floating capsule + identity circle and the offset they
@@ -1037,7 +1061,9 @@ struct ShellChromeMetrics: Equatable, Sendable {
             accessoryHeight: policy.bottomBarVisible && accessoryVisible
                 ? ShellTabBarMetrics.accessoryBarHeight(for: dynamicTypeSize)
                     + ShellTabBarMetrics.accessoryGap
-                : 0,
+                : policy.bottomBarVisible && accessoryHandleVisible
+                    ? ModulaLayout.minimumTouch + ShellTabBarMetrics.accessoryGap
+                    : 0,
             actingAsPillHeight: policy.bottomBarVisible && actingAsPillVisible
                 ? Self.actingPillHeight(for: dynamicTypeSize)
                 : 0,

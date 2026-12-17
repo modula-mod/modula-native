@@ -22,7 +22,7 @@ struct HelpStatusView: View {
             deviceGroup
             SettingsAPIFootnote(text: footnote)
         }
-        .refreshable { await model.refresh(client: app.client) }
+        .modulaRefreshable { await model.refresh(client: app.client) }
         .task {
             network.start()
             // Live while visible: refresh every 30 s, cancelled when the page goes away.
@@ -266,7 +266,7 @@ struct HelpContactView: View {
             SettingsAPIFootnote(text: "Requests go to the modula support mailbox. Diagnostics are optional, shown to you before sending, and never include messages, contacts, or tokens.")
         }
         .task { await load() }
-        .refreshable { await load() }
+        .modulaRefreshable { await load() }
         .sheet(isPresented: $composing) {
             Group {
                 SupportCaseComposer(contact: contact) { opened in

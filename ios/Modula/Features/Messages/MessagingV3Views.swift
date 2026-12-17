@@ -533,80 +533,134 @@ struct NewGroupView: View {
     @State private var peopleLoading = true
     @State private var searchingPeople = false
     @State private var peopleError: String?
+    /// Someone chosen cannot be added and the server does not say
+    /// who; a partial group happens only on an explicit yes.
+    @State private var confirmPartial = false
+    @State private var busyLabel = "Creating group…"
+
+    /// Same language as the "A little hello." picker it is reached
+    /// from (2026-12-16 overhaul): the same faces, the same rows, a
+    /// chosen person unmistakably chosen. Same people and search;
+    /// creation was rebuilt the next day, when one unmessageable
+    /// suggested person was failing every group (chat group P0).
+    /// A cap the server has not named yet (0) is not a cap of zero
+    /// people: the server still enforces its own limit.
+    private var capacity: Int { max(0, app.messaging.capabilities.maxGroupMembers - 1) }
+    private var isFull: Bool { capacity > 0 && selected.count >= capacity }
+
+    /// The handle is the identity here, never the row id: suggested
+    /// people and search hits carry different id spaces for the
+    /// same person, and the groups route accepts handles only.
+    private func handle(of person: DiscoverPerson) -> String {
+        GroupCreationRules.canonicalHandle(person.handle)
+    }
+
+    private func isOwn(_ person: DiscoverPerson) -> Bool {
+        guard let own = app.profile.ownProfile else { return false }
+        return handle(of: person) == GroupCreationRules.canonicalHandle(own.handle)
+            || person.id == own.id
+            || (own.actorID != nil && person.id == own.actorID)
+    }
+
+    private var candidates: [GroupCreationCandidate] {
+        GroupCreationRules.candidates(
+            selected.map { GroupCreationCandidate(handle: $0.handle, displayName: $0.displayName) },
+            ownHandle: app.profile.ownProfile?.handle)
+    }
+
+    /// Why Create is off, in words on screen — a greyed button with
+    /// no reason was half of the original fault.
+    private var disabledReason: String? {
+        if busy { return nil }
+        let named = !GroupCreationRules.cleanTitle(title).isEmpty
+        switch (named, candidates.isEmpty) {
+        case (false, true): return "Add a group name and choose at least one person."
+        case (false, false): return "Add a group name."
+        case (true, true): return "Choose at least one person."
+        case (true, false): return nil
+        }
+    }
 
     var body: some View {
-        Form {
-            Section("Name") {
-                TextField("Group name", text: $title)
-                TextField("Description (optional)", text: $description, axis: .vertical)
-            }
-            Section("People") {
-                MessagesGlassSearchField(text: $query, prompt: "Search people to add")
-                if !selected.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack {
-                            ForEach(selected) { person in
-                                Button {
-                                    selected.removeAll { $0.id == person.id }
-                                } label: {
-                                    Label(person.displayName, systemImage: "xmark.circle.fill")
-                                        .font(.caption.weight(.semibold))
-                                        .padding(.horizontal, 10)
-                                        .frame(minHeight: 32)
-                                }
-                                .buttonStyle(.plain)
-                                .modulaGlass(in: Capsule(), interactive: true)
-                            }
-                        }
-                    }
-                    .modulaHorizontalRail()
-                }
-                if peopleLoading || searchingPeople {
-                    ProgressView(peopleLoading ? "Loading people…" : "Searching people…")
-                } else if let peopleError {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(peopleError).foregroundStyle(.red)
-                        Button("Try again") {
-                            let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-                            Task { if q.isEmpty { await loadPeople() } else { await searchPeople(q) } }
-                        }
-                    }
-                } else if filtered.isEmpty {
-                    Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                         ? "No people to add yet."
-                         : "No people match that search.")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("New group")
+                        .font(.system(.title2, design: .rounded).weight(.bold))
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Name it, then bring your people in. Group chats are Standard chats.")
+                        .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
-                ForEach(filtered) { person in
-                    Button {
-                        if selected.contains(where: { $0.id == person.id }) {
-                            selected.removeAll { $0.id == person.id }
-                        } else if selected.count < max(0, app.messaging.capabilities.maxGroupMembers - 1) {
-                            selected.append(person)
-                        }
-                    } label: {
-                        HStack {
-                            Text(person.displayName)
-                            Spacer()
-                            if selected.contains(where: { $0.id == person.id }) {
-                                Image(systemName: "checkmark.circle.fill").foregroundStyle(.primary)
-                            }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    TextField("Group name", text: $title)
+                        .font(.body.weight(.medium))
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 50)
+                        .background(Color.primary.opacity(0.05),
+                                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .submitLabel(.next)
+                        .accessibilityIdentifier("messages.newGroup.name")
+                    TextField("Description (optional)", text: $description, axis: .vertical)
+                        .lineLimit(1...4)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 13)
+                        .background(Color.primary.opacity(0.05),
+                                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .accessibilityIdentifier("messages.newGroup.description")
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("People")
+                            .font(.system(.headline, design: .rounded))
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        if !selected.isEmpty {
+                            Text(capacity > 0 ? "\(selected.count) of \(capacity) chosen"
+                                              : "\(selected.count) chosen")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
                         }
                     }
-                    .buttonStyle(.plain)
+                    MessagesGlassSearchField(text: $query, prompt: "Name or @handle")
+                    if !selected.isEmpty { chosenRail }
+                    if isFull {
+                        Text("This group is full. Remove someone to add another person.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    peopleList
                 }
+
             }
-            if let error {
-                Section { Text(error).foregroundStyle(.red) }
-            }
+            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.top, 4)
+            .padding(.bottom, 28)
+            .frame(maxWidth: 640, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
-        .navigationTitle("New group")
+        .scrollDismissesKeyboard(.interactively)
+        .modulaSoftScrollEdge()
+        // Progress, the error, or why Create is off: pinned in the
+        // safe area, so the keyboard can never cover the answer.
+        .safeAreaInset(edge: .bottom) { creationStatus }
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { if presentedAsSheet { Button("Close") { dismiss() } } }
+            if presentedAsSheet {
+                ToolbarItem(placement: .cancellationAction) {
+                    ModulaGlassIconButton(title: "Close", systemImage: "xmark", size: 36) { dismiss() }
+                }
+            }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Create") { Task { await create() } }
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
+                Button(busy ? "Creating…" : "Create") { Task { await create() } }
+                    .font(.subheadline.weight(.semibold))
+                    .disabled(disabledReason != nil || busy)
+                    .accessibilityHint(disabledReason ?? "")
+                    .accessibilityIdentifier("messages.newGroup.create")
             }
         }
         .task { await loadPeople() }
@@ -614,13 +668,159 @@ struct NewGroupView: View {
             let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !q.isEmpty else { searchingPeople = false; return }
             searchingPeople = true
+            peopleError = nil
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
             await searchPeople(q)
             guard !Task.isCancelled else { return }
             searchingPeople = false
         }
+        .alert("Someone can't be added", isPresented: $confirmPartial) {
+            Button("Create with everyone who can") { Task { await create(sequential: true) } }
+            Button("Keep choosing", role: .cancel) {}
+        } message: {
+            Text("One or more people you chose can't be added to a group right now, and modula doesn't say who. Create the group with everyone who can be added? Anyone left out will be named in the group.")
+        }
+        .onChange(of: title) { _, _ in error = nil }
         .accessibilityIdentifier("messages.newGroup")
+    }
+
+    @ViewBuilder
+    private var creationStatus: some View {
+        if busy {
+            statusBar {
+                ProgressView().controlSize(.small)
+                Text(busyLabel).font(.subheadline).foregroundStyle(.secondary)
+            }
+            .accessibilityIdentifier("messages.newGroup.progress")
+        } else if let error {
+            statusBar {
+                Image(systemName: "exclamationmark.circle.fill")
+                    .foregroundStyle(.red)
+                    .accessibilityHidden(true)
+                Text(error).font(.subheadline)
+            }
+            .accessibilityIdentifier("messages.newGroup.error")
+        } else if let disabledReason {
+            statusBar {
+                Text(disabledReason).font(.subheadline).foregroundStyle(.secondary)
+            }
+            .accessibilityIdentifier("messages.newGroup.disabledReason")
+        }
+    }
+
+    private func statusBar<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 10) {
+            content()
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, ModulaLayout.contentInset)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.bar)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Who is in, as faces you can tap to take back out.
+    private var chosenRail: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 14) {
+                ForEach(selected) { person in
+                    Button {
+                        HapticEngine.shared.play(.selection)
+                        error = nil
+                        selected.removeAll { handle(of: $0) == handle(of: person) }
+                    } label: {
+                        VStack(spacing: 5) {
+                            HelloAvatar(name: person.displayName, handle: person.handle,
+                                        url: person.avatarURL, size: 52,
+                                        isOrganisation: HelloPickerRules.isOrganisation(
+                                            kind: person.kind, isPage: person.page != nil))
+                                .overlay(alignment: .topTrailing) {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 17))
+                                        .symbolRenderingMode(.palette)
+                                        .foregroundStyle(.white, Color.secondary)
+                                        .offset(x: 3, y: -3)
+                                }
+                            Text(person.displayName.split(separator: " ").first.map(String.init)
+                                 ?? person.displayName)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .frame(maxWidth: 64)
+                        }
+                    }
+                    .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+                    .accessibilityLabel("Remove \(person.displayName)")
+                }
+            }
+            .padding(.vertical, 4)
+            .padding(.horizontal, 2)
+        }
+        .modulaHorizontalRail()
+    }
+
+    @ViewBuilder
+    private var peopleList: some View {
+        if peopleLoading || (searchingPeople && filtered.isEmpty) {
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text(peopleLoading ? "Loading people…" : "Searching people…")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            .padding(.vertical, 8)
+        } else if let peopleError {
+            HStack(spacing: 12) {
+                Image(systemName: "wifi.slash").foregroundStyle(.secondary).accessibilityHidden(true)
+                Text(peopleError).font(.subheadline).foregroundStyle(.secondary)
+                Spacer()
+                Button("Try again") {
+                    let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                    Task { if q.isEmpty { await loadPeople() } else { await searchPeople(q) } }
+                }
+                .font(.subheadline.weight(.semibold))
+            }
+            .padding(.vertical, 8)
+        } else if filtered.isEmpty {
+            Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                 ? "No people to add yet."
+                 : "No people match that search.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 8)
+        }
+        ForEach(filtered) { person in
+            let chosen = selected.contains(where: { handle(of: $0) == handle(of: person) })
+            MessagePersonRow(
+                name: person.displayName,
+                handle: person.handle,
+                avatarURL: person.avatarURL,
+                context: HelloPickerRules.personContext(followsViewer: person.followsViewer,
+                                                        isFollowing: person.isFollowing,
+                                                        bio: person.bio),
+                kindLabel: HelloPickerRules.kindLabel(kind: person.kind, isPage: person.page != nil,
+                                                      pageCategory: person.page?.category),
+                isOrganisation: HelloPickerRules.isOrganisation(kind: person.kind,
+                                                                 isPage: person.page != nil),
+                badge: person.effectiveBadge,
+                affiliations: person.affiliations,
+                emphasis: .standard,
+                selected: chosen,
+                disabledHint: !chosen && isFull
+                    ? "This group is full. Remove someone to add another person." : nil
+            ) {
+                error = nil
+                if chosen {
+                    selected.removeAll { handle(of: $0) == handle(of: person) }
+                } else if !isFull {
+                    selected.append(person)
+                }
+            }
+            .opacity(!chosen && isFull ? 0.45 : 1)
+            .accessibilityIdentifier("messages.newGroup.person.\(person.handle)")
+        }
     }
 
     /// A failed load is not an empty address book: it says so and offers a
@@ -641,10 +841,11 @@ struct NewGroupView: View {
         do {
             let page = try await GreenfieldDiscoverRepository(client: app.client).search(query: q, entityType: "profile", cursor: nil)
             guard !Task.isCancelled else { return }
-            let own = app.profile.ownProfile?.handle.lowercased()
-            let found = page.results.compactMap(\.person).filter { $0.handle.lowercased() != own }
-            // Merge search hits into the list so they can be selected.
-            for person in found where !people.contains(where: { $0.id == person.id }) {
+            let found = page.results.compactMap(\.person).filter { !handle(of: $0).isEmpty && !isOwn($0) }
+            // Merge search hits into the list so they can be
+            // selected, once per handle: a search hit and a
+            // suggested row can be one person under two ids.
+            for person in found where !people.contains(where: { handle(of: $0) == handle(of: person) }) {
                 people.append(person)
             }
             peopleError = nil
@@ -654,23 +855,47 @@ struct NewGroupView: View {
     }
 
     private var filtered: [DiscoverPerson] {
-        let own = app.profile.ownProfile?.handle.lowercased()
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        var seen: Set<String> = []
         return people.filter { person in
-            person.handle.lowercased() != own
-            && (needle.isEmpty || person.handle.lowercased().contains(needle) || person.displayName.lowercased().contains(needle))
+            let handle = handle(of: person)
+            // No handle, no group: the route accepts nothing else,
+            // so a handle-less row is never offered as addable.
+            guard !handle.isEmpty, !isOwn(person), seen.insert(handle).inserted else { return false }
+            return needle.isEmpty
+                || HelloPickerRules.matches(query: needle, name: person.displayName, handle: person.handle)
         }
     }
 
-    private func create() async {
+    /// Bulk first; `sequential` is only ever the confirmation's
+    /// yes. Name, description and choices stay exactly as typed
+    /// through every failure, so nothing has to be picked again.
+    private func create(sequential: Bool = false) async {
+        guard !busy else { return }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                        to: nil, from: nil, for: nil)
+        error = nil
+        busyLabel = sequential ? "Creating the group and adding people one by one…" : "Creating group…"
         busy = true
         defer { busy = false }
-        let handles = selected.map { $0.handle.isEmpty ? $0.id : $0.handle }
-        if let conversation = await app.messaging.createGroup(title: title, description: description, handles: handles) {
+        let own = app.profile.ownProfile?.handle
+        let outcome = sequential
+            ? await app.messaging.createGroupWithAvailable(title: title, description: description,
+                                                           candidates: candidates, ownHandle: own)
+            : await app.messaging.createGroup(title: title, description: description,
+                                              candidates: candidates, ownHandle: own)
+        switch outcome {
+        case .created(let conversation, _, _):
+            // Anyone left out is already named in the thread's own
+            // scoped banner by the store; open the group itself.
             if presentedAsSheet { dismiss() }
             app.navigation.push(.messages(.conversation(conversation.id)))
-        } else {
-            error = app.messaging.actionError ?? "Couldn't create the group."
+        case .needsConfirmation:
+            confirmPartial = true
+        case .nobodyAvailable(let people):
+            error = GroupCreationRules.nobodyAvailableMessage(people)
+        case .failed(let message):
+            error = message
         }
     }
 }

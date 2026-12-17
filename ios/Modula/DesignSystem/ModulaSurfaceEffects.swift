@@ -288,3 +288,111 @@ extension View {
         modifier(ModulaScrollEdgeFadeModifier())
     }
 }
+
+/// The plain-text tab rows' one progressive edge fade (Andrei,
+/// 2026-12-16: Home's words were cut hard at both edges, and the
+/// identity row the same). Home's quiet tabs and the identity tabs
+/// share this modifier rather than each keeping a copy of the
+/// geometry, mask and gates.
+///
+/// A band stands only on a side whose scroll geometry says tabs are
+/// still hidden beyond it, so a row that fits, and either end of a
+/// row that does not, rest whole. The words themselves fade through
+/// an alpha mask and nothing else is drawn -- no painted canvas
+/// wash and no material of any kind, so the page shows through in
+/// light and dark alike. The first version laid a narrow
+/// ultra-thin material band over the fade; on Andrei's phone
+/// (2026-12-17, build b1481d09) that rendered as a pale
+/// rectangular slab with hard vertical edges across the whole tab
+/// strip on Home and identity, breaking plain text with no
+/// background. The material is gone rather than narrowed: the
+/// mask alone melts a word at the edge and can draw no rectangle.
+/// Two 32-point fades, never a filter over the whole row, and the
+/// state is two booleans that change only when an edge starts or
+/// stops hiding tabs, so scroll pays for no per-frame work here.
+/// A mask takes no touch: scrolling, tab taps and any menu the row
+/// opens keep every hit, and actions beside the row stay uncovered.
+///
+/// This is a functional cue, not ambient motion, so Reduce Motion,
+/// Low Power and Effects Off keep the still fade (only the
+/// fade's own animation stops) -- gating it on the animated effects
+/// budget is how the earlier fade could vanish altogether and leave
+/// the hard cut Andrei filmed. Reduce Transparency or increased
+/// contrast, resolved through the shared glass resolver so modula's
+/// own Appearance choice counts too, keeps the plain clipped row at
+/// full strength: tab titles are never attenuated there.
+private struct ModulaTabRowEdgeBlurModifier: ViewModifier {
+    let enabled: Bool
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @Environment(\.colorSchemeContrast) private var systemContrast
+    @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
+    @Environment(\.layoutDirection) private var layoutDirection
+    @State private var hidden = ModulaRailFade()
+
+    static let band: CGFloat = 32
+
+    private var plain: Bool {
+        let accessibility = ModulaGlassAccessibility.resolve(
+            systemReduceTransparency: systemReduceTransparency,
+            systemContrast: systemContrast, inApp: inAppContrastTransparency)
+        return accessibility.opaque || accessibility.increasedContrast
+    }
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .onScrollGeometryChange(for: ModulaRailFade.self) { geometry in
+                    ModulaScrollEdgeFadeMetrics.hidden(
+                        contentOffsetX: geometry.contentOffset.x,
+                        containerWidth: geometry.containerSize.width,
+                        contentWidth: geometry.contentSize.width,
+                        insetLeading: geometry.contentInsets.leading,
+                        insetTrailing: geometry.contentInsets.trailing)
+                } action: { _, value in
+                    if value != hidden { hidden = value }
+                }
+                .mask { edgeMask }
+                .animation(ModulaEffectGate.reduceMotion(systemReduceMotion)
+                           ? nil : .easeOut(duration: 0.18), value: hidden)
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder
+    private var edgeMask: some View {
+        if plain {
+            Color.black
+        } else {
+            HStack(spacing: 0) {
+                fadeBand(.leading, shown: hidden.leading)
+                Color.black
+                fadeBand(.trailing, shown: hidden.trailing)
+            }
+        }
+    }
+
+    /// Clear at the edge itself, whole at the band's inner side.
+    /// The points come from the shared metrics, because an HStack
+    /// flips in right-to-left and a LinearGradient does not.
+    private func fadeBand(_ edge: ModulaScrollEdgeFadeMetrics.Edge,
+                          shown: Bool) -> some View {
+        let points = ModulaScrollEdgeFadeMetrics.gradientPoints(
+            edge: edge, layoutDirection: layoutDirection)
+        return LinearGradient(colors: [.clear, .black],
+                              startPoint: points.start, endPoint: points.end)
+            .frame(width: shown ? Self.band : 0)
+    }
+}
+
+extension View {
+    /// One horizontal plain-text tab row: the shared progressive
+    /// alpha edge fade above, inside the row's own slot, so plain
+    /// actions beside the row are never covered by it. The name
+    /// keeps blur for its callers; no material is drawn.
+    func modulaTabRowEdgeBlur(enabled: Bool = true) -> some View {
+        modifier(ModulaTabRowEdgeBlurModifier(enabled: enabled))
+    }
+}
