@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import Modula
 
@@ -251,6 +252,74 @@ final class IdentityPresentationTests: XCTestCase {
         XCTAssertEqual(ProfileCirclesPolicy.content(mediaCount: 2, otherCount: 1), .canvasAndGrid)
         XCTAssertEqual(ProfileCirclesPolicy.content(mediaCount: 2, otherCount: 0), .canvas)
         XCTAssertEqual(ProfileCirclesPolicy.content(mediaCount: 0, otherCount: 0), .empty)
+    }
+
+    func testCirclesEndSentinelIsIndependentOfTheSplit() {
+        // Media-only had no grid tile to reach the end from, and a
+        // mixed shelf stalled when a page added only media.
+        XCTAssertTrue(ProfileCirclesPolicy.showsEndSentinel(mediaCount: 4, otherCount: 0, hasMore: true))
+        XCTAssertTrue(ProfileCirclesPolicy.showsEndSentinel(mediaCount: 4, otherCount: 2, hasMore: true))
+        XCTAssertTrue(ProfileCirclesPolicy.showsEndSentinel(mediaCount: 0, otherCount: 2, hasMore: true))
+        XCTAssertFalse(ProfileCirclesPolicy.showsEndSentinel(mediaCount: 4, otherCount: 2, hasMore: false))
+        XCTAssertFalse(ProfileCirclesPolicy.showsEndSentinel(mediaCount: 0, otherCount: 0, hasMore: true),
+                       "An empty shelf keeps its own load-more, never a bare spinner")
+        // A page that adds posts is a new sentinel, so one already on
+        // screen asks again rather than sitting spent.
+        XCTAssertNotEqual(ProfileCirclesPolicy.endKey(postCount: 6, lastPostID: "a"),
+                          ProfileCirclesPolicy.endKey(postCount: 9, lastPostID: "b"))
+        XCTAssertNotEqual(ProfileCirclesPolicy.endKey(postCount: 6, lastPostID: "a"),
+                          ProfileCirclesPolicy.endKey(postCount: 9, lastPostID: "a"))
+    }
+
+    func testPageBlockIsGatedToAPageAlone() {
+        let block = ProfilePageBlock(
+            category: "company", about: "About",
+            links: [PageLinkItem(label: "Site", url: "https://example.com")],
+            verifiedOrganisation: true, teamCount: 4)
+        XCTAssertEqual(IdentityPresentation.page(kind: .organisation, category: .company)
+            .gatedPageBlock(block), block)
+        // The contract breaks the resolver refused, and every plain
+        // architecture: no category, no verified claim, no page links.
+        for presentation in [IdentityPresentation.unknown("person"), .unknown("service"),
+                             .unknown("something-new"), .organisation, .team, .personal] {
+            XCTAssertNil(presentation.gatedPageBlock(block), "\(presentation)")
+        }
+        XCTAssertNil(IdentityPresentation.resolve(rawKind: "person", pageCategory: "company")
+            .gatedPageBlock(block))
+    }
+
+    func testSurfaceLinksCountOnlyWebLinks() {
+        XCTAssertNotNil(IdentitySurfaceLinkPolicy.webURL("https://example.com"))
+        XCTAssertNotNil(IdentitySurfaceLinkPolicy.webURL("HTTP://example.com"))
+        for raw in ["mailto:someone@example.com", "tel:+441234", "example.com",
+                    "/relative", "javascript:alert(1)", ""] {
+            XCTAssertNil(IdentitySurfaceLinkPolicy.webURL(raw), raw)
+        }
+    }
+
+    func testMonogramInkNeverVanishes() {
+        // Pale and bright choices, the extremes, and seeded art in
+        // both schemes: the weakest point of the ground still carries
+        // the ink at 4.5:1, where white ink used to vanish.
+        let chosen: [Color] = [.white, .black, .yellow, .gray,
+                               Color(red: 0.98, green: 0.92, blue: 0.55),
+                               Color(red: 0.55, green: 0.85, blue: 0.95),
+                               Color(red: 0.2, green: 0.6, blue: 0.3)]
+        for colour in chosen {
+            for dark in [false, true] {
+                XCTAssertGreaterThanOrEqual(
+                    identityMarkPalette(chosen: colour, handle: "acme", name: "Acme", dark: dark)
+                        .minimumContrast, 4.5)
+            }
+        }
+        for index in 0..<60 {
+            for dark in [false, true] {
+                XCTAssertGreaterThanOrEqual(
+                    identityMarkPalette(chosen: nil, handle: "identity-\(index)",
+                                        name: "Identity \(index)", dark: dark).minimumContrast,
+                    4.5, "identity-\(index) dark=\(dark)")
+            }
+        }
     }
 
     func testArtSeedIsStableAndHandleKeyed() {

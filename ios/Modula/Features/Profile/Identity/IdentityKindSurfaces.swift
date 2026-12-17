@@ -25,6 +25,19 @@ func identityArtColour(chosen: Color?, handle: String, name: String, dark: Bool)
                     brightness: dark ? 0.72 : 0.52)
 }
 
+/// The monogram's ground and ink together, never white ink assumed:
+/// a chosen colour is only moved far enough to clear 3:1 against the
+/// scheme's ground, so a pale choice in the dark (and a bright seeded
+/// hue) swallowed a white monogram whole. The shared contrast palette
+/// is opaque -- no fade over an unknown canvas -- and picks the ink by
+/// WCAG luminance, deepening the ground only as far as 4.5:1 needs or
+/// keeping a light colour light under black ink.
+func identityMarkPalette(chosen: Color?, handle: String, name: String, dark: Bool)
+    -> SettingsHeroContrast.Palette {
+    SettingsHeroContrast.palette(
+        for: identityArtColour(chosen: chosen, handle: handle, name: name, dark: dark))
+}
+
 /// The identity's mark at any size: seal, cluster, circle or plain
 /// tile, from a real image when there is one and the struck monogram
 /// when there is not.
@@ -40,6 +53,9 @@ struct IdentityMarkView: View {
 
     private var art: Color {
         identityArtColour(chosen: chosenColour, handle: handle, name: name, dark: scheme == .dark)
+    }
+    private var artPalette: SettingsHeroContrast.Palette {
+        identityMarkPalette(chosen: chosenColour, handle: handle, name: name, dark: scheme == .dark)
     }
     private var corner: CGFloat { size * 0.30 }
     private var squircle: RoundedRectangle {
@@ -85,7 +101,7 @@ struct IdentityMarkView: View {
     }
 
     private var seal: some View {
-        tile(fill: nil, ring: Color.white.opacity(0.45))
+        tile(fill: nil, ring: artPalette.glyph.color.opacity(0.45))
     }
 
     @ViewBuilder
@@ -127,12 +143,12 @@ struct IdentityMarkView: View {
                 fill
             } else {
                 LinearGradient(
-                    colors: [art, art.opacity(0.72)],
+                    colors: [artPalette.top.color, artPalette.bottom.color],
                     startPoint: .topLeading, endPoint: .bottomTrailing)
             }
             Text(IdentityMonogram.initials(name: name, handle: handle))
                 .font(.system(size: max(9, size * 0.34), weight: .bold, design: .rounded))
-                .foregroundStyle(fill == nil ? Color.white : palette.primary)
+                .foregroundStyle(fill == nil ? artPalette.glyph.color : palette.primary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
                 .padding(size * 0.12)
@@ -411,7 +427,11 @@ struct IdentityKindSurface<Posts: View>: View {
     /// Setup cards dismissed, per identity, on this iPhone.
     @AppStorage("identity.setupDismissed.v1") private var setupDismissedRaw = ""
 
-    private var page: ProfilePageBlock? { profile.page }
+    /// Gated once, here: every page fact below -- Details, links,
+    /// About, hours, people, the verified claim, the owned-sections
+    /// read -- goes through this, so an unknown identity carrying a
+    /// page block stays a plain identity.
+    private var page: ProfilePageBlock? { presentation.gatedPageBlock(profile.page) }
     private var actions: IdentitySurfaceActions {
         presentation.actions(standing: standing, isActing: isActing)
     }
@@ -459,11 +479,14 @@ struct IdentityKindSurface<Posts: View>: View {
     private var surfaceLinks: [PageLinkItem] {
         var seen: Set<String> = []
         var links: [PageLinkItem] = []
-        for link in page?.links ?? [] where seen.insert(link.url.lowercased()).inserted {
+        for link in page?.links ?? []
+        where IdentitySurfaceLinkPolicy.webURL(link.url) != nil
+            && seen.insert(link.url.lowercased()).inserted {
             links.append(link)
         }
         for link in profile.publicLinks {
-            guard let url = link.url, seen.insert(url.absoluteString.lowercased()).inserted else { continue }
+            guard let url = link.url, IdentitySurfaceLinkPolicy.isWeb(url),
+                  seen.insert(url.absoluteString.lowercased()).inserted else { continue }
             links.append(PageLinkItem(label: link.label.isEmpty ? (link.domain ?? url.host ?? "Link") : link.label,
                                       url: url.absoluteString))
         }
@@ -525,7 +548,7 @@ struct IdentityKindSurface<Posts: View>: View {
     // Real facts only: live counts and the DTO's joined date.
     // Following stands only when the server counts some (no write
     // path fills it today, so zero is not dressed as a feature);
-    // its shelf still answers honestly. No people count here.
+    // its shelf follows the same gate. No people count here.
     private var factRow: some View {
         let layout = typeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
@@ -818,8 +841,11 @@ struct IdentityKindSurface<Posts: View>: View {
                         app.navigation.open(.profile(row.pageHandle, .overview))
                     } label: {
                         HStack(spacing: 10) {
+                            // The affiliated page's own seed, never the
+                            // profile on show's chosen colour.
                             IdentityMarkView(shape: .seal, name: row.pageDisplayName,
                                              handle: row.pageHandle, size: 36)
+                                .environment(\.profileAccentColor, nil)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(row.pageDisplayName)
                                     .font(.subheadline.weight(.semibold))
@@ -846,8 +872,7 @@ struct IdentityKindSurface<Posts: View>: View {
         sectionBlock("Links") {
             VStack(spacing: 0) {
                 ForEach(surfaceLinks) { link in
-                    if let url = URL(string: link.url),
-                       let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                    if let url = IdentitySurfaceLinkPolicy.webURL(link.url) {
                         Link(destination: url) {
                             HStack(spacing: 10) {
                                 Image(systemName: "link")

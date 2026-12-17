@@ -254,8 +254,10 @@ enum IdentityPresentation: Equatable, Sendable {
     /// heatmap, mutuals, monetisation, Saved, showcase, recap,
     /// Moliboo -- belongs to a person alone. A secondary's Focus is a
     /// fabricated creation default ("Ready in Modula") and must never
-    /// render; its following count is structurally zero; its module
-    /// count and featured modules are dead fields no write path fills.
+    /// render; its following count is structurally zero, so a
+    /// Following shelf stands only if the server ever counts some;
+    /// its module count and featured modules are dead fields no
+    /// write path fills.
     var showsPersonFurniture: Bool { isPersonal }
 
     /// The shelves a non-person surface carries, as raw shelf keys so
@@ -374,12 +376,38 @@ enum IdentityPresentation: Equatable, Sendable {
         return false
     }
 
+    /// The DTO's page block, only for an identity that resolved as a
+    /// page. A block riding a person, a service or an unknown kind is
+    /// the contract break the resolver already refused: its category,
+    /// verified-organisation claim, About, links, hours and people
+    /// count must not reach a plain identity's Details through a
+    /// second, ungated read of the same block.
+    func gatedPageBlock(_ block: ProfilePageBlock?) -> ProfilePageBlock? {
+        if case .page = self { return block }
+        return nil
+    }
+
     /// Public communities only, fail-closed: the page-communities
     /// read has returned private rows to any caller, and a row whose
     /// visibility was not sent is not proven public. (The server
     /// filter is its own PR; the client does not wait for it.)
     static func publicCommunities(_ communities: [PageCommunityRef]) -> [PageCommunityRef] {
         communities.filter { $0.visibility == "public" }
+    }
+}
+
+/// The one web-link criterion for an identity surface, so the Links
+/// section is counted by exactly the rule its rows render by: a
+/// mailto:, a relative string or any other scheme makes no section.
+enum IdentitySurfaceLinkPolicy {
+    static func isWeb(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased() else { return false }
+        return scheme == "http" || scheme == "https"
+    }
+
+    static func webURL(_ raw: String) -> URL? {
+        guard let url = URL(string: raw), isWeb(url) else { return nil }
+        return url
     }
 }
 
