@@ -221,6 +221,17 @@ enum RNLocalImportHarness {
             .sorted { $0.moduleId < $1.moduleId }
     }
 
+    /// Local modules in any cache slot, not only the active list the
+    /// screen shows: a staged or previous-good local release is still
+    /// bytes on the device, so it still counts against the bound.
+    static func localModuleCount(accountID: String, store: ModuleArtifactStore) -> Int {
+        store.cachedModuleIDs(accountID: accountID).filter { moduleID in
+            [ModuleCacheSlot.active, .staged, .previousGood]
+                .compactMap { store.release(in: $0, accountID: accountID, moduleId: moduleID) }
+                .contains(where: isLocalRN)
+        }.count
+    }
+
     /// Imports one bundle into the account's verified cache and activates
     /// it. Re-importing the same local module replaces its release
     /// through the ordinary staged/previous-good path and keeps its
@@ -247,7 +258,7 @@ enum RNLocalImportHarness {
             throw RNLocalImportError.existingReleaseNotLocal(descriptor.id)
         }
         if existing.isEmpty,
-           imports(accountID: accountID, store: store).count >= maximumImports {
+           localModuleCount(accountID: accountID, store: store) >= maximumImports {
             throw RNLocalImportError.tooManyImports
         }
         let manifest = ModuleManifest(
@@ -291,6 +302,8 @@ enum RNLocalImportHarness {
         case .digestMismatch: "the bundle digest does not match bundleSha256"
         case .notPlainJavaScript: "not plain JavaScript (Hermes bytecode is refused)"
         case .developmentBundle: "a __DEV__ Metro bundle; build with dev=false"
+        case .notProductionMetroBundle:
+            "not a production Metro bundle; build the full iOS bundle with dev=false"
         case .policyRefused: "this build does not run local RN"
         case .wrongMediaType: "wrong media type"
         case .preludeUnavailable: "the host prelude is unavailable"
