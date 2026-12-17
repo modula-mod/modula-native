@@ -289,7 +289,7 @@ extension View {
     }
 }
 
-/// The plain-text tab rows' one progressive edge blur (Andrei,
+/// The plain-text tab rows' one progressive edge fade (Andrei,
 /// 2026-12-16: Home's words were cut hard at both edges, and the
 /// identity row the same). Home's quiet tabs and the identity tabs
 /// share this modifier rather than each keeping a copy of the
@@ -298,18 +298,24 @@ extension View {
 /// A band stands only on a side whose scroll geometry says tabs are
 /// still hidden beyond it, so a row that fits, and either end of a
 /// row that does not, rest whole. The words themselves fade through
-/// a mask -- no painted canvas wash, so the page, a pinned
-/// progressive blur and a panel frost all show through in light and
-/// dark alike -- and one narrow ultra-thin material band over that
-/// fade blurs what is passing under it. Two 32-point bands, never a
-/// filter over the whole row, and the state is two booleans that
-/// change only when an edge starts or stops hiding tabs, so scroll
-/// pays for no per-frame work here. The bands never take a touch:
-/// scrolling, tab taps and any menu the row opens keep every hit.
+/// an alpha mask and nothing else is drawn -- no painted canvas
+/// wash and no material of any kind, so the page shows through in
+/// light and dark alike. The first version laid a narrow
+/// ultra-thin material band over the fade; on Andrei's phone
+/// (2026-12-17, build b1481d09) that rendered as a pale
+/// rectangular slab with hard vertical edges across the whole tab
+/// strip on Home and identity, breaking plain text with no
+/// background. The material is gone rather than narrowed: the
+/// mask alone melts a word at the edge and can draw no rectangle.
+/// Two 32-point fades, never a filter over the whole row, and the
+/// state is two booleans that change only when an edge starts or
+/// stops hiding tabs, so scroll pays for no per-frame work here.
+/// A mask takes no touch: scrolling, tab taps and any menu the row
+/// opens keep every hit, and actions beside the row stay uncovered.
 ///
 /// This is a functional cue, not ambient motion, so Reduce Motion,
-/// Low Power and Effects Off keep the still fade and blur (only the
-/// band's own animation stops) -- gating it on the animated effects
+/// Low Power and Effects Off keep the still fade (only the
+/// fade's own animation stops) -- gating it on the animated effects
 /// budget is how the earlier fade could vanish altogether and leave
 /// the hard cut Andrei filmed. Reduce Transparency or increased
 /// contrast, resolved through the shared glass resolver so modula's
@@ -348,8 +354,6 @@ private struct ModulaTabRowEdgeBlurModifier: ViewModifier {
                     if value != hidden { hidden = value }
                 }
                 .mask { edgeMask }
-                .overlay(alignment: .leading) { blurBand(.leading, shown: hidden.leading) }
-                .overlay(alignment: .trailing) { blurBand(.trailing, shown: hidden.trailing) }
                 .animation(ModulaEffectGate.reduceMotion(systemReduceMotion)
                            ? nil : .easeOut(duration: 0.18), value: hidden)
         } else {
@@ -381,33 +385,13 @@ private struct ModulaTabRowEdgeBlurModifier: ViewModifier {
                               startPoint: points.start, endPoint: points.end)
             .frame(width: shown ? Self.band : 0)
     }
-
-    /// The blur over the fade: full material at the edge, gone at
-    /// the band's inner side, so a word melts instead of meeting a
-    /// frosted stripe. Hit testing off, always.
-    @ViewBuilder
-    private func blurBand(_ edge: ModulaScrollEdgeFadeMetrics.Edge,
-                          shown: Bool) -> some View {
-        if shown, !plain {
-            let points = ModulaScrollEdgeFadeMetrics.gradientPoints(
-                edge: edge, layoutDirection: layoutDirection)
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .frame(width: Self.band)
-                .mask {
-                    LinearGradient(colors: [.black, .clear],
-                                   startPoint: points.start, endPoint: points.end)
-                }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-    }
 }
 
 extension View {
     /// One horizontal plain-text tab row: the shared progressive
-    /// edge blur above, inside the row's own slot, so plain actions
-    /// beside the row are never covered by it.
+    /// alpha edge fade above, inside the row's own slot, so plain
+    /// actions beside the row are never covered by it. The name
+    /// keeps blur for its callers; no material is drawn.
     func modulaTabRowEdgeBlur(enabled: Bool = true) -> some View {
         modifier(ModulaTabRowEdgeBlurModifier(enabled: enabled))
     }
