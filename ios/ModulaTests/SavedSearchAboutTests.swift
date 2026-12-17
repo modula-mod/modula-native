@@ -417,7 +417,7 @@ final class IdentityMenuMuteTests: XCTestCase {
         // a clipped card; the estimate stands on a phone screen.
         let rows = layout.groups.flatMap { $0 }.count + 1
         XCTAssertEqual(rows, 14)
-        XCTAssertLessThan(IdentityMenuPanelLayout.estimatedListHeight(
+        XCTAssertLessThan(IdentityMenuDropdownLayout.estimatedListHeight(
             rowCount: rows, separatorCount: 3), 700)
         // Identity, not profile: the arrangements row says so.
         XCTAssertEqual(actions.first { $0.id == "profiles" }?.title, "Arrangements")
@@ -439,17 +439,55 @@ final class IdentityMenuMuteTests: XCTestCase {
     }
 
     func testMenuGeometryKeepsMarginsAndNeverClaimsTheCap() {
-        // Menu-wide on a large phone, margins kept on a small one,
-        // the usable width at accessibility sizes.
-        XCTAssertEqual(IdentityMenuPanelLayout.width(availableWidth: 440, accessibilitySize: false), 312)
-        XCTAssertEqual(IdentityMenuPanelLayout.width(availableWidth: 320, accessibilitySize: false), 296)
-        XCTAssertEqual(IdentityMenuPanelLayout.width(availableWidth: 393, accessibilitySize: true), 369)
-        XCTAssertEqual(IdentityMenuPanelLayout.width(availableWidth: 10, accessibilitySize: false), 0)
+        // Dropdown-wide on a large phone, never the old panel's
+        // width; margins kept on a small one, the usable width at
+        // accessibility sizes.
+        XCTAssertEqual(IdentityMenuDropdownLayout.width(availableWidth: 440, accessibilitySize: false), 284)
+        XCTAssertEqual(IdentityMenuDropdownLayout.width(availableWidth: 280, accessibilitySize: false), 256)
+        XCTAssertEqual(IdentityMenuDropdownLayout.width(availableWidth: 393, accessibilitySize: true), 369)
+        XCTAssertEqual(IdentityMenuDropdownLayout.width(availableWidth: 10, accessibilitySize: false), 0)
         // Measured rows stand; the cap only bounds scrolling.
-        XCTAssertEqual(IdentityMenuPanelLayout.listHeight(measured: 300, estimated: 400, cap: 700), 300)
-        XCTAssertEqual(IdentityMenuPanelLayout.listHeight(measured: 900, estimated: 400, cap: 700), 700)
-        XCTAssertEqual(IdentityMenuPanelLayout.listHeight(measured: 0, estimated: 400, cap: 700), 400)
-        XCTAssertEqual(IdentityMenuPanelLayout.listHeight(measured: 0, estimated: 400, cap: -5), 0)
+        XCTAssertEqual(IdentityMenuDropdownLayout.listHeight(measured: 300, estimated: 400, cap: 700), 300)
+        XCTAssertEqual(IdentityMenuDropdownLayout.listHeight(measured: 900, estimated: 400, cap: 700), 700)
+        XCTAssertEqual(IdentityMenuDropdownLayout.listHeight(measured: 0, estimated: 400, cap: 700), 400)
+        XCTAssertEqual(IdentityMenuDropdownLayout.listHeight(measured: 0, estimated: 400, cap: -5), 0)
+    }
+
+    func testDropdownDropsFromTheMeasuredEllipsisButton() {
+        // In a tab: trailing edges aligned with the button, one
+        // gap under it, and only the room below that point.
+        let tab = IdentityMenuDropdownLayout.placement(
+            containerSize: CGSize(width: 393, height: 852), containerOrigin: .zero,
+            anchor: CGRect(x: 341, y: 59, width: 40, height: 40), menuWidth: 284)
+        XCTAssertEqual(tab, .init(leading: 97, top: 107, availableHeight: 733))
+        XCTAssertEqual(tab.leading + 284, 381, "the button's trailing edge, not the screen's")
+
+        // Inside the identity panel the overlay does not start at
+        // the window's corner: the same button, read globally,
+        // lands in the panel's own coordinates.
+        let panel = IdentityMenuDropdownLayout.placement(
+            containerSize: CGSize(width: 361, height: 720),
+            containerOrigin: CGPoint(x: 16, y: 90),
+            anchor: CGRect(x: 321, y: 110, width: 40, height: 40), menuWidth: 284)
+        XCTAssertEqual(panel, .init(leading: 61, top: 68, availableHeight: 640))
+
+        // Margins win over the anchor at either edge, a button low
+        // on the screen leaves no height to claim, and an anchor
+        // that has not measured yet falls back to the trailing
+        // margin rather than a guessed button.
+        XCTAssertEqual(IdentityMenuDropdownLayout.placement(
+            containerSize: CGSize(width: 393, height: 852), containerOrigin: .zero,
+            anchor: CGRect(x: 20, y: 59, width: 40, height: 40), menuWidth: 284).leading, 12)
+        XCTAssertEqual(IdentityMenuDropdownLayout.placement(
+            containerSize: CGSize(width: 393, height: 852), containerOrigin: .zero,
+            anchor: CGRect(x: 370, y: 59, width: 40, height: 40), menuWidth: 284).leading, 97)
+        XCTAssertEqual(IdentityMenuDropdownLayout.placement(
+            containerSize: CGSize(width: 393, height: 852), containerOrigin: .zero,
+            anchor: CGRect(x: 341, y: 800, width: 40, height: 40), menuWidth: 284).availableHeight, 0)
+        XCTAssertEqual(IdentityMenuDropdownLayout.placement(
+            containerSize: CGSize(width: 393, height: 852), containerOrigin: .zero,
+            anchor: .zero, menuWidth: 284),
+            .init(leading: 97, top: 12, availableHeight: 828))
     }
 
     func testUnnamedActionStillStandsBeforeSafety() {
