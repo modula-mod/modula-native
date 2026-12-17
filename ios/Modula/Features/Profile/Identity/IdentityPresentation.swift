@@ -85,9 +85,11 @@ enum IdentityMarkShape: Equatable, Sendable {
 /// everything else renders only from data the server actually sent.
 enum IdentitySurfaceSection: String, Equatable, Sendable, Identifiable {
     case setup
+    case details
     case about
     case links
     case people
+    case affiliations
     case communities
     case posts
 
@@ -99,9 +101,11 @@ enum IdentitySurfaceSection: String, Equatable, Sendable, Identifiable {
 /// people count (which is also what an unmet verification gate reads
 /// as) or no public communities simply omit their section.
 struct IdentitySurfaceFacts: Equatable, Sendable {
+    var hasDetails = false
     var hasAbout = false
     var hasLinks = false
     var teamCount = 0
+    var hasAffiliations = false
     var hasPublicCommunitiesOrChannels = false
 }
 
@@ -158,6 +162,11 @@ struct IdentitySurfaceActions: Equatable, Sendable {
     var manageIdentity = false
     /// Roles and affiliations, for an Admin who owns no record here.
     var pageTeam = false
+    /// Person-side affiliation request: a visitor may ask a page;
+    /// its managers decide and nothing displays on the ask alone.
+    var requestAffiliation = false
+    /// The coarse public record (joined month, kind, verification).
+    var aboutIdentity = false
 }
 
 /// The four architectures, with the five category treatments inside
@@ -245,8 +254,10 @@ enum IdentityPresentation: Equatable, Sendable {
     /// heatmap, mutuals, monetisation, Saved, showcase, recap,
     /// Moliboo -- belongs to a person alone. A secondary's Focus is a
     /// fabricated creation default ("Ready in Modula") and must never
-    /// render; its following count is structurally zero; its module
-    /// count and featured modules are dead fields no write path fills.
+    /// render; its following count is structurally zero, so a
+    /// Following shelf stands only if the server ever counts some;
+    /// its module count and featured modules are dead fields no
+    /// write path fills.
     var showsPersonFurniture: Bool { isPersonal }
 
     /// The shelves a non-person surface carries, as raw shelf keys so
@@ -275,39 +286,45 @@ enum IdentityPresentation: Equatable, Sendable {
     /// latest, a community gathers first. Empty facts omit their
     /// section; posts always stands, with its honest empty state.
     func sections(facts: IdentitySurfaceFacts, standing: IdentityStanding) -> [IdentitySurfaceSection] {
+        func real(_ order: [IdentitySurfaceSection]) -> [IdentitySurfaceSection] {
+            order.filter { section in
+                switch section {
+                case .details: facts.hasDetails
+                case .about: facts.hasAbout
+                case .links: facts.hasLinks
+                case .people: facts.teamCount > 0
+                case .affiliations: facts.hasAffiliations
+                case .communities: facts.hasPublicCommunitiesOrChannels
+                case .posts, .setup: true
+                }
+            }
+        }
         switch self {
         case .personal:
             return []
         case .organisation, .team:
-            // The setup card is the owner's alone: a visitor never
-            // sees a nag about a page that does not exist.
-            return (standing == .owner ? [.setup] : []) + [.posts]
+            // No page record is not an empty identity: the DTO's own
+            // details, public links and server-gated affiliations
+            // still stand. The setup card is the owner's alone.
+            return real((standing == .owner ? [.setup] : [])
+                        + [.details, .links, .affiliations, .posts])
         case .unknown:
-            return [.posts]
+            return real([.details, .links, .posts])
         case .page(_, let category):
             let order: [IdentitySurfaceSection]
             switch category {
             case .company, nil:
-                order = [.about, .links, .people, .communities, .posts]
+                order = [.about, .details, .links, .people, .affiliations, .communities, .posts]
             case .brand:
-                order = [.posts, .about, .links, .people, .communities]
+                order = [.posts, .about, .details, .links, .people, .affiliations, .communities]
             case .publication:
-                order = [.posts, .about, .links, .communities, .people]
+                order = [.posts, .about, .details, .links, .communities, .people, .affiliations]
             case .community:
-                order = [.communities, .people, .about, .links, .posts]
+                order = [.communities, .people, .affiliations, .about, .details, .links, .posts]
             case .creator:
-                order = [.posts, .about, .links, .communities, .people]
+                order = [.posts, .about, .details, .links, .communities, .people, .affiliations]
             }
-            return order.filter { section in
-                switch section {
-                case .about: facts.hasAbout
-                case .links: facts.hasLinks
-                case .people: facts.teamCount > 0
-                case .communities: facts.hasPublicCommunitiesOrChannels
-                case .posts: true
-                case .setup: false
-                }
-            }
+            return real(order)
         }
     }
 
@@ -316,7 +333,7 @@ enum IdentityPresentation: Equatable, Sendable {
     /// are the owner's, an Editor acts and that is all.
     func actions(standing: IdentityStanding, isActing: Bool) -> IdentitySurfaceActions {
         guard !isPersonal, standing != .primary else { return IdentitySurfaceActions() }
-        var actions = IdentitySurfaceActions(share: true)
+        var actions = IdentitySurfaceActions(share: true, aboutIdentity: true)
         if case .unknown = self {
             // A plain identity: share it, and nothing that presumes a
             // kind the client was not sent.
@@ -325,11 +342,15 @@ enum IdentityPresentation: Equatable, Sendable {
         switch standing {
         case .visitor:
             actions.follow = true
+            if case .page = self { actions.requestAffiliation = true }
         case .owner:
             actions.actAs = !isActing
             actions.actAsYourself = isActing
             actions.manageIdentity = true
-            if case .page = self { actions.editPage = true } else { actions.createPage = true }
+            if case .page = self {
+                actions.editPage = true
+                actions.pageTeam = true
+            } else { actions.createPage = true }
         case .admin:
             actions.actAs = !isActing
             actions.actAsYourself = isActing
@@ -355,12 +376,70 @@ enum IdentityPresentation: Equatable, Sendable {
         return false
     }
 
+    /// The DTO's page block, only for an identity that resolved as a
+    /// page. A block riding a person, a service or an unknown kind is
+    /// the contract break the resolver already refused: its category,
+    /// verified-organisation claim, About, links, hours and people
+    /// count must not reach a plain identity's Details through a
+    /// second, ungated read of the same block.
+    func gatedPageBlock(_ block: ProfilePageBlock?) -> ProfilePageBlock? {
+        if case .page = self { return block }
+        return nil
+    }
+
+    /// The about route's page category, under the same gate as the
+    /// profile DTO's page block: the transparency record is a second
+    /// read of the same page, so a category riding an identity that
+    /// did not resolve as a page must not reach its passport either.
+    func gatedAboutPageCategory(_ category: String?) -> String? {
+        if case .page = self { return category }
+        return nil
+    }
+
+    /// The about route's verified-organisation claim, gated likewise.
+    /// Optional in, optional out: a page the server said is not a
+    /// verified organisation keeps that honest false.
+    func gatedAboutVerifiedOrganisation(_ verified: Bool?) -> Bool? {
+        if case .page = self { return verified }
+        return nil
+    }
+
+    /// The verification words an identity panel's standing line may
+    /// carry. A page wears only its gated block's
+    /// verified-organisation claim; the generic mark is a person's
+    /// alone, because on every other actor it is the owner's account
+    /// verification projected onto them (see
+    /// showsVerifiedOrganisation). An unknown identity carrying a
+    /// full page block and a generic mark wears neither.
+    func standingVerificationTitle(pageBlock: ProfilePageBlock?, isVerified: Bool) -> String? {
+        if showsVerifiedOrganisation(
+            pageVerifiedOrganisation: gatedPageBlock(pageBlock)?.verifiedOrganisation ?? false) {
+            return "Verified organisation"
+        }
+        return isPersonal && isVerified ? "Verified" : nil
+    }
+
     /// Public communities only, fail-closed: the page-communities
     /// read has returned private rows to any caller, and a row whose
     /// visibility was not sent is not proven public. (The server
     /// filter is its own PR; the client does not wait for it.)
     static func publicCommunities(_ communities: [PageCommunityRef]) -> [PageCommunityRef] {
         communities.filter { $0.visibility == "public" }
+    }
+}
+
+/// The one web-link criterion for an identity surface, so the Links
+/// section is counted by exactly the rule its rows render by: a
+/// mailto:, a relative string or any other scheme makes no section.
+enum IdentitySurfaceLinkPolicy {
+    static func isWeb(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased() else { return false }
+        return scheme == "http" || scheme == "https"
+    }
+
+    static func webURL(_ raw: String) -> URL? {
+        guard let url = URL(string: raw), isWeb(url) else { return nil }
+        return url
     }
 }
 
@@ -558,5 +637,24 @@ enum IdentityFoundingProgress: Equatable, Sendable {
         case .working, .done:
             (self, .none)
         }
+    }
+}
+
+/// Deterministic generated art for an identity with no chosen colour
+/// and no cover a server write can save yet. Seeded by the handle so
+/// Builders is the same colour on every phone and every visit; it is
+/// material, never a logo or a photograph, and a real chosen colour
+/// or image always wins over it.
+enum IdentityArtSeed {
+    static func hue(handle: String, name: String = "") -> Double {
+        let source = handle.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let key = source.isEmpty ? name.lowercased() : source
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in key.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1_099_511_628_211
+        }
+        // Twelve well-spread hues, never the grey every identity wore.
+        return Double(hash % 12) / 12.0 + 0.02
     }
 }

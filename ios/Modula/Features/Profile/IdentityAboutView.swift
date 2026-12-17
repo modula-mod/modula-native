@@ -228,7 +228,7 @@ struct IdentityAboutView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 8)],
                           alignment: .leading, spacing: 8) {
                     chip("calendar", "Joined \(IdentityAbout.monthTitle(about.joinedMonth))")
-                    if let category = about.pageCategory {
+                    if let category = presentation.gatedAboutPageCategory(about.pageCategory) {
                         chip("rectangle.stack", category.capitalized + " page")
                     }
                     if about.verified {
@@ -328,12 +328,12 @@ struct IdentityAboutView: View {
                 if !profile.languages.isEmpty {
                     factRow("character.bubble", "Languages", profile.languages.joined(separator: ", "))
                 }
-                if let openNow = profile.page?.openNow {
+                if let openNow = presentation.gatedPageBlock(profile.page)?.openNow {
                     factRow("clock", "Opening hours", openNow ? "Open now" : "Closed now")
                 }
             }
         }
-        if let pageAbout = profile.page?.about, !pageAbout.isEmpty {
+        if let pageAbout = presentation.gatedPageBlock(profile.page)?.about, !pageAbout.isEmpty {
             card(presentation.kindLabel == "Team" ? "About this team" : "About", symbol: "text.alignleft") {
                 Text(pageAbout).font(.body)
                     .fixedSize(horizontal: false, vertical: true)
@@ -381,7 +381,7 @@ struct IdentityAboutView: View {
                 facts.append(("Featured modules", "\(profile.featuredModuleIds.count)"))
             }
         }
-        if let teamCount = profile.page?.teamCount, teamCount > 0 {
+        if let teamCount = presentation.gatedPageBlock(profile.page)?.teamCount, teamCount > 0 {
             facts.append(("People shown", "\(teamCount)"))
         }
         return facts
@@ -397,7 +397,7 @@ struct IdentityAboutView: View {
             links.append((label.isEmpty ? (url.host() ?? "Link") : label, raw))
         }
         for link in profile.publicLinks { add(link.label, link.url?.absoluteString) }
-        for link in profile.page?.links ?? [] { add(link.label, link.url) }
+        for link in presentation.gatedPageBlock(profile.page)?.links ?? [] { add(link.label, link.url) }
         return links
     }
 
@@ -412,7 +412,7 @@ struct IdentityAboutView: View {
                 factRow("person.text.rectangle", "Verified as",
                         IdentityAbout.verificationTypeTitle(type))
             }
-            if let verifiedOrganisation = about.verifiedOrganisation {
+            if let verifiedOrganisation = presentation.gatedAboutVerifiedOrganisation(about.verifiedOrganisation) {
                 factRow("building.2", "Organisation",
                         verifiedOrganisation ? "Verified organisation" : "Not a verified organisation")
             }
