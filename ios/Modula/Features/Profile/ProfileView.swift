@@ -1111,7 +1111,9 @@ struct ProfileView: View {
             onManage: { managedIdentity = ownedIdentityRecord },
             onPageTeam: { pageManage = pageTarget(profile) },
             onFollowers: { openSection(.followers) },
-            onPosts: { openSection(.posts) }
+            onPosts: { openSection(.posts) },
+            onFollowing: { openSection(.following) },
+            onAboutIdentity: { showsIdentityAbout = true }
         ) {
             VStack(alignment: .leading, spacing: 8) {
                 Color.clear.frame(height: 0).id(ProfileIdentityFlow.shelfAnchorID)
@@ -1651,6 +1653,13 @@ struct ProfileView: View {
             if picturesShelfSupplied(profile), !keys.contains(.pictures) {
                 keys.append(.pictures)
             }
+            // Featured modules the DTO really names, resolved
+            // against the catalogue by the same shelf a person uses.
+            // No identity-to-products read exists, so a bare count
+            // alone never opens an empty Modules tab.
+            if !profile.featuredModuleIds.isEmpty, !keys.contains(.modules) {
+                keys.append(.modules)
+            }
             return keys
         }
         // DESIGN §10.4: when the server sends the profile's tab set, the
@@ -1727,7 +1736,8 @@ struct ProfileView: View {
             isPersonal: presentation(profile).isPersonal,
             hasLinks: !profile.publicLinks.isEmpty,
             isOwner: isShelfOwner,
-            hasRealModules: hasRealModules(profile))
+            hasRealModules: hasRealModules(profile),
+            followingCount: profile.followingCount)
     }
 
 
@@ -1738,9 +1748,11 @@ struct ProfileView: View {
     /// Custom (non-built-in) tabs from the DTO, in strip order. Empty when
     /// the server sent no tab set — the strip is then exactly the shelves.
     private func customTabs(_ profile: ModulaProfile) -> [ProfileTabDto] {
-        // Custom-tab writes are the primary's; a secondary surface
-        // does not borrow them.
-        guard presentation(profile).isPersonal else { return [] }
+        // Custom-tab WRITES are the primary's (the tab routes key on
+        // the session actor), but the DTO's tab set is this actor's
+        // own, hidden rows already withheld from non-owners by the
+        // server. A team or organisation therefore shows the custom
+        // tabs it really has; it just cannot edit them from here.
         return profile.tabs?.filter { !$0.isBuiltin && !$0.hidden }
             .sorted { $0.position != $1.position ? $0.position < $1.position : $0.id < $1.id } ?? []
     }
@@ -2284,6 +2296,10 @@ struct ProfileView: View {
                     onOpen: { post in
                         app.navigation.open(.post(post.id, .root))
                         HapticEngine.shared.play(.navigation)
+                    },
+                    hasMore: collection.hasMore,
+                    onReachEnd: {
+                        Task { await app.profile.loadMoreShelfPosts(identity, handle: profile.handle, query: query) }
                     }
                 )
                 .transition(gridListTransition)
@@ -2510,6 +2526,10 @@ struct ProfileView: View {
                     onOpen: { post in
                         app.navigation.open(.post(post.id, .root))
                         HapticEngine.shared.play(.navigation)
+                    },
+                    hasMore: session.posts.hasMore,
+                    onReachEnd: {
+                        Task { await app.profile.loadMorePosts(identity, handle: profile.handle) }
                     }
                 )
                 .transition(gridListTransition)
@@ -3393,7 +3413,7 @@ struct ProfileView: View {
         // header and the same close button, and bring it into view.
         if next != .edit, let target = ProfileIdentityFlow.shelf(for: next) {
             // A shelf that may not open -- a visitor's hidden
-            // built-in, a kind surface's following, modules that do
+            // built-in, a kind surface's zero following, modules that do
             // not exist -- is no door at all; its count was already
             // plain text, so nothing here can be a dead tap.
             guard shelfSet.canOpen(target) else { return }
@@ -3606,11 +3626,11 @@ struct ProfileView: View {
     }
 
     private func identityStandingLine(_ profile: ModulaProfile) -> String {
-        var parts = [presentation(profile).kindLabel]
-        if profile.page?.verifiedOrganisation == true {
-            parts.append("Verified organisation")
-        } else if profile.isVerified {
-            parts.append("Verified")
+        let resolved = presentation(profile)
+        var parts = [resolved.kindLabel]
+        if let verification = resolved.standingVerificationTitle(
+            pageBlock: profile.page, isVerified: profile.isVerified) {
+            parts.append(verification)
         }
         switch relationship {
         case .primary, .owned: parts.append("Your identity")
@@ -3928,9 +3948,10 @@ enum ProfileShelfTab: String, Hashable, Identifiable {
 /// Modules shelf for an identity with no modules. A count that
 /// points at a shelf which may not open is plain text; the owner
 /// reaches their own hidden built-in transiently, in place, without
-/// it rejoining the bar. A non-person identity has no following
-/// write path, no identity-to-products read and no personal links
-/// or connections, so it gains followers alone.
+/// it rejoining the bar. No write path fills a non-person
+/// identity's following today, so its Following shelf stands only
+/// when the server really counts some; it has no
+/// identity-to-products read and no personal links or connections.
 struct ProfileShelfSet: Equatable {
     let bar: [ProfileShelfTab]
     let isPersonal: Bool
@@ -4003,7 +4024,8 @@ enum ProfileIdentityFlow {
     static let shelfAnchorID = "profile.identity.shelf"
 
     static func shelfSet(content: [ProfileShelfTab], isPersonal: Bool, hasLinks: Bool,
-                         isOwner: Bool, hasRealModules: Bool) -> ProfileShelfSet {
+                         isOwner: Bool, hasRealModules: Bool,
+                         followingCount: Int = 0) -> ProfileShelfSet {
         var bar: [ProfileShelfTab] = []
         for tab in content where !bar.contains(tab) { bar.append(tab) }
         // Defence behind the derivation: Saved is the primary's
@@ -4012,9 +4034,13 @@ enum ProfileIdentityFlow {
         // bar stands as they chose it.
         if !isOwner { bar.removeAll { $0 == .saved } }
         if !isOwner, !hasRealModules { bar.removeAll { $0 == .modules } }
+        // A secondary's following is structurally zero until a write
+        // path exists: a zero is not dressed as a shelf, and a real
+        // count is never hidden if one ever arrives.
+        if !isPersonal, followingCount <= 0 { bar.removeAll { $0 == .following } }
         let people: [ProfileShelfTab] = isPersonal
             ? [.followers, .following, .connections] + (hasLinks ? [.links] : [])
-            : [.followers]
+            : [.followers] + (followingCount > 0 ? [.following] : [])
         for tab in people where !bar.contains(tab) {
             if let privateIndex = bar.firstIndex(where: { $0 == .saved || $0 == .liked }) {
                 bar.insert(tab, at: privateIndex)

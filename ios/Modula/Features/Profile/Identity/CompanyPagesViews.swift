@@ -814,6 +814,9 @@ struct PageInvitesSection: View {
 /// decide; nothing displays until they accept and the page passes the
 /// public display rule.
 struct RequestAffiliationView: View {
+    /// Set when opened from the page itself, so nobody retypes the
+    /// handle they are already looking at.
+    var presetHandle: String = ""
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var pageHandle = ""
@@ -874,7 +877,10 @@ struct RequestAffiliationView: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button(sent ? "Done" : "Cancel") { dismiss() } }
         }
-        .onAppear { store.clearActionError() }
+        .onAppear {
+            store.clearActionError()
+            if pageHandle.isEmpty { pageHandle = presetHandle }
+        }
     }
 
     private func send() async {
