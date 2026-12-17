@@ -69,7 +69,11 @@ struct ModulaComposerMediaPanel: View {
     var initialTab: Tab = .emoji
     var initialStickerSection: String? = nil
     var allowsGifs = true
-    var contentHeight: CGFloat = 300
+    /// Nil is the composer dock: the shared panel height the keyboard
+    /// and the tray also take, with the scrolling content keeping what
+    /// the tab row leaves it. A value is a surface that is not the dock
+    /// (the story sticker sheet) naming its own content height.
+    var contentHeight: CGFloat? = nil
     /// When set, the selected tab persists per surface under this UserDefaults key.
     var persistTabKey: String? = nil
     var onEmoji: (String) -> Void
@@ -99,6 +103,9 @@ struct ModulaComposerMediaPanel: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     /// Selectable tabs: the built-ins (filtered as before) plus any tabs contributed by
     /// registered panel extensions. The segmented control scrolls once there are more than five.
@@ -128,7 +135,16 @@ struct ModulaComposerMediaPanel: View {
     }
 
     private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: 28, style: .continuous)
+        RoundedRectangle(cornerRadius: ComposerDockPanelLayout.cornerRadius, style: .continuous)
+    }
+
+    /// The shared dock height, or nil where a caller named its own
+    /// content height and the panel sizes around it as it always did.
+    private var dockHeight: CGFloat? {
+        guard contentHeight == nil else { return nil }
+        return ComposerDockPanelLayout.height(
+            verticalSizeClass: verticalSizeClass, horizontalSizeClass: horizontalSizeClass,
+            accessibilitySize: dynamicTypeSize.isAccessibilitySize)
     }
 
     var body: some View {
@@ -179,6 +195,9 @@ struct ModulaComposerMediaPanel: View {
                     }
                 }
             }
+            // Docked, the content flexes inside the shared height; a
+            // named content height still wins exactly.
+            .frame(maxHeight: .infinity)
             .frame(height: contentHeight)
             .transition(.opacity)
             // Keep content clear of the home indicator; the opaque fill still covers it.
@@ -188,6 +207,7 @@ struct ModulaComposerMediaPanel: View {
         .padding(.top, 10)
         .padding(.bottom, homeIndicatorPadding)
         .frame(maxWidth: .infinity)
+        .frame(height: dockHeight)
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { maxY in
             // Stable when bottom-pinned (maxY doesn't move with padding); clamped to the inset otherwise.
             guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
@@ -1313,7 +1333,7 @@ extension View {
     /// so chat and comments float identically.
     func modulaFloatingMediaPanel() -> some View {
         self
-            .padding(.top, 8)
-            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.top, ComposerDockPanelLayout.gap)
+            .padding(.horizontal, ComposerDockPanelLayout.horizontalInset)
     }
 }
