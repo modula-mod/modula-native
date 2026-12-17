@@ -111,7 +111,9 @@ enum CommandRegistry {
     static func emptyQuerySections(
         context: CommandContext,
         capabilities: CommandCapabilitySnapshot,
-        recentIDs: [CommandID]
+        recentIDs: [CommandID],
+        useCounts: [CommandID: Int] = [:],
+        pinnedIDs: [CommandID] = []
     ) -> [CommandSectionModel] {
         let visible = visible(capabilities: capabilities)
         let byID = Dictionary(uniqueKeysWithValues: visible.map { ($0.id, $0) })
@@ -121,7 +123,9 @@ enum CommandRegistry {
         // used to offer Create Post and the Create section directly below
         // offered it again (2026-12-12 phone video). Filtering before the
         // limit means a section still fills with commands not yet shown.
-        var shown: Set<CommandID> = []
+        // Pinned commands render in the Favourites strip above the list,
+        // so they seed the shown set and never repeat below it.
+        var shown: Set<CommandID> = Set(pinnedIDs.filter { byID[$0] != nil })
         func add(_ id: String, _ title: String, _ commands: [ModulaCommand], limit: Int) {
             let fresh = Array(commands.filter { !shown.contains($0.id) }.prefix(limit))
             guard !fresh.isEmpty else { return }
@@ -129,7 +133,25 @@ enum CommandRegistry {
             sections.append(.init(id: id, title: title, commands: fresh))
         }
         add("recent", "Recent", recentIDs.compactMap { byID[$0] }, limit: 6)
-        add("suggested", "Suggested", contextualSuggestions(context: context, capabilities: capabilities), limit: 4)
+        // Suggested is earned, not written: the commands actually run
+        // most on this device come first (count, then recency), and the
+        // contextual list only fills the room that is left — on a fresh
+        // device, with no counts yet, it is the whole section, as before.
+        let recency = Dictionary(uniqueKeysWithValues: recentIDs.enumerated().map { ($0.element, $0.offset) })
+        let frequent = visible
+            .filter { (useCounts[$0.id] ?? 0) > 0 }
+            .sorted { lhs, rhs in
+                let l = useCounts[lhs.id] ?? 0
+                let r = useCounts[rhs.id] ?? 0
+                if l != r { return l > r }
+                let lo = recency[lhs.id] ?? Int.max
+                let ro = recency[rhs.id] ?? Int.max
+                if lo != ro { return lo < ro }
+                return lhs.title.localizedCaseInsensitiveCompare(rhs.title) == .orderedAscending
+            }
+        add("suggested", "Suggested",
+            frequent + contextualSuggestions(context: context, capabilities: capabilities),
+            limit: 4)
         add("create", "Create", visible.filter { $0.category == .create }, limit: 6)
         add("navigate", "Navigate", visible.filter { $0.category == .navigate }, limit: 6)
         add("modules", "Modules", visible.filter {
@@ -138,6 +160,49 @@ enum CommandRegistry {
         }, limit: 6)
 
         return sections
+    }
+
+    /// Typed-search results grouped by kind (Create, Go to, Settings,
+    /// Modules, Search, Developer), best match first inside each group
+    /// and the group holding the best match first overall — instead of
+    /// one flat "Commands" list where a settings page and a create
+    /// action ranked purely against each other.
+    static func searchSections(matches: [CommandMatch]) -> [CommandSectionModel] {
+        func group(of command: ModulaCommand) -> (id: String, title: String) {
+            if case .moduleOpen = command.action { return ("modules", "Modules") }
+            if command.id.rawValue.hasPrefix("module.") { return ("modules", "Modules") }
+            switch command.category {
+            case .create: return ("create", "Create")
+            case .manage: return ("settings", "Settings")
+            case .developer: return ("developer", "Developer")
+            case .search: return ("search", "Search")
+            case .navigate, .open, .share: return ("go", "Go to")
+            }
+        }
+        var order: [String] = []
+        var titles: [String: String] = [:]
+        var grouped: [String: [CommandMatch]] = [:]
+        for match in matches {
+            let g = group(of: match.command)
+            if grouped[g.id] == nil {
+                order.append(g.id)
+                titles[g.id] = g.title
+                grouped[g.id] = []
+            }
+            grouped[g.id]?.append(match)
+        }
+        // Matches arrive score-sorted, so a group's first member is its
+        // best; order groups by that, first appearance breaks ties.
+        let ranked = order.sorted { lhs, rhs in
+            let l = grouped[lhs]?.first?.score ?? 0
+            let r = grouped[rhs]?.first?.score ?? 0
+            if l != r { return l > r }
+            return (order.firstIndex(of: lhs) ?? 0) < (order.firstIndex(of: rhs) ?? 0)
+        }
+        return ranked.map { id in
+            CommandSectionModel(id: "results.\(id)", title: titles[id] ?? id,
+                                commands: (grouped[id] ?? []).map(\.command))
+        }
     }
 
     // MARK: - Builders
