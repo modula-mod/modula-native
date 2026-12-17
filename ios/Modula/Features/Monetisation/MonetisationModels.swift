@@ -65,11 +65,17 @@ struct MonetisationStatus: Decodable, Sendable, Equatable {
     /// modula Money v1 capability. Absent on today's server, which is
     /// exactly why Money is invisible to a normal user; see MoneyGate.
     let money: MoneyServerCapability?
+    /// Server-driven developer signal for the not-working Money preview.
+    /// Optional on purpose: current production does not send it, and
+    /// absent, null, malformed or false all mean not a developer. Only
+    /// an explicit true on a fresh read counts; see MoneyGate. There is
+    /// no client toggle and this is never persisted.
+    let viewerIsDeveloper: Bool?
 
     enum CodingKeys: String, CodingKey {
         case monetisationEnabled, provider, providerConfigured, payoutsEnabled, payoutsReason
         case creatorEnabled, payoutAccountConnected, currency, creatorShare, tipPlatformFee
-        case payoutThresholdMinor, tiers, balances, publishableKey, money
+        case payoutThresholdMinor, tiers, balances, publishableKey, money, viewerIsDeveloper
     }
 
     init(from decoder: Decoder) throws {
@@ -91,6 +97,10 @@ struct MonetisationStatus: Decodable, Sendable, Equatable {
         // A malformed money object is no capability, never a failed
         // status read and never permission.
         money = (try? container.decodeIfPresent(MoneyServerCapability.self, forKey: .money)) ?? nil
+        // Absent (current production), null or malformed is nil, which
+        // the gate reads as not a developer -- never a failed status
+        // read and never permission.
+        viewerIsDeveloper = (try? container.decodeIfPresent(Bool.self, forKey: .viewerIsDeveloper)) ?? nil
     }
 
     /// The one gate for every payment CTA (audit 17). All three must hold:
