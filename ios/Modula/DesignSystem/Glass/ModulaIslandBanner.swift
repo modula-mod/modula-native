@@ -1620,10 +1620,11 @@ private struct IslandToastPresenter: View {
         }
     }
 
-    /// Top of the toast body: tucked into the island at 0, hanging below it at 1.
+    /// Top of the toast body: tucked into the island at 0, hanging
+    /// from it at 1. The silhouette reads the same numbers, so the
+    /// words can never sit in a body the black shape left behind.
     private func bodyTop(_ m: CGFloat) -> CGFloat {
-        let islandBottom = metrics.topPadding + metrics.seedHeight
-        return metrics.topPadding + (islandBottom + 8 - metrics.topPadding) * m
+        IslandToastGeometry.bodyTop(metrics: metrics, morph: m)
     }
 
     private func sync(_ next: ModulaToast?) {
@@ -1672,6 +1673,72 @@ private struct IslandToastPresenter: View {
     }
 }
 
+/// The island silhouette's measures, pure so the connection can
+/// be proved without a phone.
+///
+/// The settled body used to hang 8 pt below the island while its
+/// neck was deliberately shrunk to 40% on arrival -- a 10.4 pt
+/// ellipse starting 12 pt above the island's foot, ending before
+/// the island did. Nothing bridged the gap at rest, so a refresh
+/// read as a detached black pill that happened to be near the
+/// Dynamic Island (Andrei, 2026-12-17: pull to refresh is not
+/// coming from the Dynamic Island). The neck now overlaps the
+/// island and the body at every morph value, including settled:
+/// one black shape, anchored on the cutout, for the whole session.
+///
+/// Apple's limit, stated plainly: no app can draw inside the
+/// hardware Dynamic Island, and a Live Activity is for an ongoing
+/// activity the person leaves the app with, not an in-app refresh
+/// spinner. What an app can do -- and this does -- is align a
+/// black seed exactly on the cutout and grow the state out of it,
+/// in the app's own window. A system expansion (screen recording,
+/// a call) owns the island while it is up and will cover the seed's
+/// middle; the body and neck below it stay visible.
+enum IslandToastGeometry {
+    /// Air the settled body keeps below the cutout itself. The
+    /// neck crosses all of it; this is spacing, not detachment.
+    static let bodyGap: CGFloat = 6
+    /// How far the neck reaches into the island and into the body,
+    /// so blur and threshold can never pinch it apart.
+    static let neckOverlap: CGFloat = 14
+
+    struct Layout: Equatable {
+        var island: CGRect
+        var body: CGRect
+        var neck: CGRect
+        var stretch: CGFloat
+        var widen: CGFloat
+    }
+
+    static func bodyTop(metrics: IslandBannerMetrics, morph: CGFloat) -> CGFloat {
+        let m = max(0, morph)
+        let islandBottom = metrics.topPadding + metrics.seedHeight
+        return metrics.topPadding + (islandBottom + bodyGap - metrics.topPadding) * m
+    }
+
+    static func resolve(metrics: IslandBannerMetrics, containerWidth: CGFloat,
+                        bodySize: CGSize, morph: CGFloat, bump: CGFloat = 1) -> Layout {
+        let island = CGRect(x: (containerWidth - metrics.seedWidth) / 2, y: metrics.topPadding,
+                            width: metrics.seedWidth, height: metrics.seedHeight)
+        let m = max(0, morph)
+        // Body starts as the island itself, then stretches down and widens into the toast.
+        let stretch = smoothstepToast(0, 0.55, m)
+        let widen = smoothstepToast(0.3, 1, m)
+        let w = (island.width + (bodySize.width - island.width) * widen) * bump
+        let h = island.height + (bodySize.height - island.height) * widen
+        let body = CGRect(x: (containerWidth - w) / 2,
+                          y: bodyTop(metrics: metrics, morph: m), width: w, height: h)
+        // Narrower as it settles, never shorter: the neck always
+        // starts inside the island and ends inside the body.
+        let neckW = island.width * (0.56 - 0.20 * widen)
+        let neckTop = island.maxY - neckOverlap
+        let neck = CGRect(x: (containerWidth - neckW) / 2, y: neckTop, width: neckW,
+                          height: max(0, body.minY + neckOverlap - neckTop))
+        return Layout(island: island, body: body, neck: neck,
+                      stretch: stretch, widen: widen)
+    }
+}
+
 /// The black island + toast silhouette, fused with blur + alpha threshold.
 private struct IslandToastMorph: View, @MainActor Animatable {
     var metrics: IslandBannerMetrics
@@ -1686,28 +1753,25 @@ private struct IslandToastMorph: View, @MainActor Animatable {
     }
 
     var body: some View {
-        let island = CGRect(x: (containerWidth - metrics.seedWidth) / 2, y: metrics.topPadding,
-                            width: metrics.seedWidth, height: metrics.seedHeight)
-        let m = max(0, morph)
-        // Body starts as the island itself, then stretches down and widens into the toast.
-        let stretch = smoothstepToast(0, 0.55, m)
-        let widen = smoothstepToast(0.3, 1, m)
-        let w = (island.width + (bodySize.width - island.width) * widen) * bump
-        let h = island.height + (bodySize.height - island.height) * widen
-        let top = island.minY + (island.maxY + 8 - island.minY) * m
-        let body = CGRect(x: (containerWidth - w) / 2, y: top, width: w, height: h)
-        // Neck blob sits in the gap so the two stay fused until the toast settles.
-        let neckW = island.width * (0.55 - 0.25 * widen)
-        let neckH = max(0, (body.minY - island.maxY) + 18) * (1 - smoothstepToast(0.85, 1, m) * 0.6)
-        let neck = CGRect(x: (containerWidth - neckW) / 2, y: island.maxY - 12, width: neckW, height: neckH)
+        let layout = IslandToastGeometry.resolve(
+            metrics: metrics, containerWidth: containerWidth,
+            bodySize: bodySize, morph: morph, bump: bump)
+        let island = layout.island
+        let body = layout.body
+        let neck = layout.neck
         Canvas { ctx, _ in
             ctx.addFilter(.alphaThreshold(min: 0.5, color: .black))
-            ctx.addFilter(.blur(radius: 6 + 4 * stretch * (1 - widen)))
+            ctx.addFilter(.blur(radius: 6 + 4 * layout.stretch * (1 - layout.widen)))
             ctx.drawLayer { layer in
                 layer.fill(Path(roundedRect: island, cornerRadius: island.height / 2), with: .color(.black))
-                if m > 0.01 {
+                if morph > 0.01 {
                     layer.fill(Path(roundedRect: body, cornerRadius: body.height > 58 ? 28 : min(body.height, body.width) / 2), with: .color(.black))
-                    if neckH > 0 { layer.fill(Path(ellipseIn: neck), with: .color(.black)) }
+                    if neck.height > 0 {
+                        // A capsule, not an ellipse: an ellipse is
+                        // thinnest exactly where it meets the two
+                        // shapes it has to join.
+                        layer.fill(Path(roundedRect: neck, cornerRadius: neck.width / 2), with: .color(.black))
+                    }
                 }
             }
         }

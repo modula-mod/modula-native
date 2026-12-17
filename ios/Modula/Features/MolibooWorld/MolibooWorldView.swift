@@ -162,13 +162,19 @@ enum MolibooHomeInsets {
 /// selection is the existing mascot kind key, care state is `MolibooCareStore`, Studio/Wardrobe are the Living Studio.
 struct MolibooWorldView: View {
     enum Section: String, CaseIterable, Identifiable {
-        // Home · Studio · Stickers. Wardrobe lives inside Studio; Care is Activities on Home.
-        case home, studio, inventory, stickers
+        // Home · Room · Studio · Inventory · Stickers. The room is a
+        // named section of its own, second only to Home: on the
+        // 5410bd30 phone build its only door sat below the whole care
+        // section (status, goals, activities, mini-games, feelings,
+        // moments), so Andrei could not find a room that was there.
+        // Wardrobe lives inside Studio; Care is Activities on Home.
+        case home, room, studio, inventory, stickers
         var id: String { rawValue }
         var title: String { rawValue.capitalized }
         var symbol: String {
             switch self {
             case .home: "house"
+            case .room: "sofa"
             case .studio: "paintbrush.pointed"
             case .inventory: "backpack"
             case .stickers: "face.smiling"
@@ -177,6 +183,7 @@ struct MolibooWorldView: View {
         var selectedSymbol: String {
             switch self {
             case .home: "house.fill"
+            case .room: "sofa.fill"
             case .studio: "paintbrush.pointed.fill"
             case .inventory: "backpack.fill"
             case .stickers: "face.smiling.inverse"
@@ -185,6 +192,7 @@ struct MolibooWorldView: View {
         var accessibilityHint: String {
             switch self {
             case .home: "Your Moliboo's home"
+            case .room: "Opens your Moliboo's room, free to arrange"
             case .studio: "Opens the Studio and wardrobe"
             case .inventory: "Opens your inventory"
             case .stickers: "Opens stickers"
@@ -499,6 +507,14 @@ struct MolibooWorldView: View {
                     VStack(spacing: ModulaSpacing.xl) {
                         if shows("identity") || shows("stage") { heroDashboardCard }
                         if shows("stage"), residentState.isResident { atHomeCard }
+                        // The room's own door, directly under At home --
+                        // the being, where they are, then their room.
+                        // It used to sit below the whole care section,
+                        // where nobody scrolling a home would meet it;
+                        // the Room section above is the other way in.
+                        if shows("stage"), residentState.isResident, let resident {
+                            MolibooRoomDoor(resident: resident, accountID: app.auth.account?.accountId) { route = .room }
+                        }
                         if residentState.isResident, let greetingLine = greetingStore?.line {
                             // Presence S4 (§3): the ONE proactive line for
                             // this arrival — rendered only when the pure
@@ -526,9 +542,6 @@ struct MolibooWorldView: View {
                             MolibooBirthStarterPlanCard(accountID: planAccountID)
                         }
                         if shows("activities"), residentState.isResident { careSections }
-                        if shows("stage"), residentState.isResident, let resident {
-                            MolibooRoomDoor(resident: resident, accountID: app.auth.account?.accountId) { route = .room }
-                        }
                         if shows("collection") { collection.padding(.top, ModulaSpacing.sm) }
                     }
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.25),
@@ -1134,7 +1147,7 @@ struct MolibooWorldView: View {
         })
     }
 
-    /// Home · Studio · Stickers — Wardrobe is inside Studio; Care is Activities on Home.
+    /// Home · Room · Studio · Inventory · Stickers — Wardrobe is inside Studio; Care is Activities on Home.
     /// Native Liquid Glass segmented switcher: icon + short label, one glass capsule track the same 44 pt height as
     /// the header buttons, and a selection capsule that glides between segments (no motion under Reduce Motion).
     private var navBar: AnyView {
@@ -1801,6 +1814,8 @@ struct MolibooWorldView: View {
     private func open(_ s: Section) {
         switch s {
         case .home: break
+        case .room:
+            if residentState.isResident { route = .room } else { flash(residentState.unresolvedTitle ?? "Your Moliboo is not here yet") }
         case .studio:
             if residentState.isResident { route = .studio } else { flash(residentState.unresolvedTitle ?? "Your Moliboo is not here yet") }
         case .inventory:
@@ -1874,7 +1889,7 @@ struct MolibooWorldView: View {
         switch s {
         case .stickers:
             if let resident { MolibooStickerSheet(resident: resident, outfit: residentOutfit, knownFocusOrDND: aliveFocusOrDND, visitMode: visitModeResolution) { flash($0) } }
-        case .home, .studio, .inventory: EmptyView()
+        case .home, .room, .studio, .inventory: EmptyView()
         }
         })
     }

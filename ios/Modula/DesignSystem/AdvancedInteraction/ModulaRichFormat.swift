@@ -473,8 +473,13 @@ enum ModulaFormatTool: String, CaseIterable, Identifiable {
         ("", [.clear]),
     ]
 
-    /// What the composer's "Aa" bar shows (no HTML group).
+    /// What the composer's "Aa" bar shows (no HTML group). The modula
+    /// keyboard's own formatting strip reads the same groups, so the
+    /// keyboard can never offer a tool the bar does not, or lose one.
     static var barGroups: [(String, [ModulaFormatTool])] { groups.filter { $0.0 != "HTML" } }
+
+    /// The text colours both formatting surfaces offer, in one place.
+    static let colourNames = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray"]
 
     var inlineMarkers: (String, String)? {
         switch self {
@@ -1017,6 +1022,13 @@ struct ModulaRichTextEditor: UIViewRepresentable {
     /// The surface's own colour for the keyboard material (a chat theme
     /// accent); nil leaves the keyboard on the app accent.
     var keyboardTint: Color? = nil
+    /// The real formatting tools for the modula keyboard's own "Aa"
+    /// (Andrei, 2026-12-17), supplied only by a rich surface. Nil keeps
+    /// the keyboard a keyboard: no dead "Aa" on a plain field.
+    var keyboardFormatting: ModulaKeyboardFormatting? = nil
+    /// Which keyboard is really showing, so a host can hand its field
+    /// tools back the moment the person switches to Apple's.
+    var onModulaKeyboardChange: ((Bool) -> Void)? = nil
     /// Find 560: fail closed. A surface opts in by name; chat, In-Mail
     /// and other sensitive composers never do until Writing Tools data
     /// handling is verified on a real device.
@@ -1058,6 +1070,8 @@ struct ModulaRichTextEditor: UIViewRepresentable {
                 returnSends: returnSends,
                 autoCapitalise: autocapitalize,
                 tint: keyboardTint,
+                formatting: keyboardFormatting,
+                onKeyboardChange: onModulaKeyboardChange,
                 onReturn: onReturn))
         tv.returnSends = returnSends
         tv.writingToolsBehavior = writingTools.uiKit
@@ -1160,6 +1174,10 @@ struct ModulaRichTextEditor: UIViewRepresentable {
                 parent.onSelectionChange?()
             }
             parent.controller.refreshActive()
+            // The caret may have landed in styled text by a tap, not a
+            // keystroke: the keyboard's strip (suggestions, or the lit
+            // formatting tools) follows it either way.
+            keyboardHost.selectionChanged()
         }
         func textViewDidBeginEditing(_ tv: UITextView) {
             parent.controller.noteSelection(tv.selectedRange)
@@ -1304,7 +1322,7 @@ struct ModulaRichFormattingBar: View {
         Group {
             if tool == .color {
                 Menu {
-                    ForEach(["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray"], id: \.self) { name in
+                    ForEach(ModulaFormatTool.colourNames, id: \.self) { name in
                         Button { controller.apply(.color, value: name); onToolUsed?() } label: {
                             Label(name.capitalized, systemImage: "circle.fill")
                         }
