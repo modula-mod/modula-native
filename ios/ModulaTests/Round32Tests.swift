@@ -761,3 +761,66 @@ final class Finds446And447Tests: XCTestCase {
         XCTAssertNil(dock.item)
     }
 }
+
+
+// MARK: - Widget overhaul (2026-12-17)
+
+final class WidgetOverhaulTests: XCTestCase {
+    func testNewSectionWidgetsAreOfferedOnce() {
+        for kind in [BoardWidgetKind.greeting, .composer, .connect, .reels] {
+            XCTAssertEqual(BoardWidgetKind.galleryOrder.filter { $0 == kind }.count, 1, "\(kind) must appear once in the gallery")
+            XCTAssertEqual(kind.category, .modula)
+            XCTAssertFalse(kind.sizes.isEmpty)
+            XCTAssertTrue(kind.sizes.contains(kind.defaultSize))
+            XCTAssertFalse(kind.isGated)
+        }
+        // The Round 32 pin, restated with the new kinds in the set: the
+        // gallery is every non-gated kind, once.
+        XCTAssertEqual(Set(BoardWidgetKind.galleryOrder), Set(BoardWidgetKind.allCases.filter { !$0.isGated }))
+        XCTAssertEqual(BoardWidgetKind.galleryOrder.count, Set(BoardWidgetKind.galleryOrder).count)
+    }
+
+    func testTonesCoverEveryKindAndStoriesStaysNeutral() {
+        for kind in BoardWidgetKind.allCases {
+            _ = BoardTone(kind: kind) // must not trap on any kind
+        }
+        XCTAssertEqual(BoardTone(kind: .stories), .neutral, "Stories is out of scope: its tile renders exactly as before")
+        XCTAssertEqual(BoardTone(kind: .clock), .sky)
+        XCTAssertEqual(BoardTone(kind: .messages), .mint)
+        XCTAssertEqual(BoardTone(kind: .notifications), .rose)
+        XCTAssertEqual(BoardTone(kind: .greeting), .violet)
+    }
+
+    func testWeekMathFindsTheCurrentWeek() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.firstWeekday = 2 // Monday
+        calendar.timeZone = TimeZone(identifier: "Europe/London")!
+        // Thursday 17 December 2026, midday.
+        let thursday = calendar.date(from: DateComponents(year: 2026, month: 12, day: 17, hour: 12))!
+        let week = BoardWeekMath.week(containing: thursday, calendar: calendar)
+        XCTAssertEqual(week.count, 7)
+        XCTAssertTrue(week.contains { calendar.isDate($0, inSameDayAs: thursday) })
+        XCTAssertEqual(calendar.component(.weekday, from: week[0]), 2, "the week starts on the calendar's first weekday")
+        XCTAssertEqual(calendar.component(.day, from: week[0]), 14)
+        XCTAssertEqual(calendar.component(.day, from: week[6]), 20)
+    }
+
+    func testDayProgressIsZeroAtMidnightAndHalfAtMidday() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let start = calendar.date(from: DateComponents(year: 2026, month: 6, day: 1, hour: 0))!
+        let midday = calendar.date(from: DateComponents(year: 2026, month: 6, day: 1, hour: 12))!
+        XCTAssertEqual(BoardWeekMath.dayProgress(start, calendar: calendar), 0, accuracy: 0.001)
+        XCTAssertEqual(BoardWeekMath.dayProgress(midday, calendar: calendar), 0.5, accuracy: 0.001)
+    }
+
+    func testGallerySizeMemoryRoundTripsAndDropsTheUnknown() {
+        let map: [BoardWidgetKind: BoardWidgetSize] = [.clock: .large, .messages: .pill]
+        XCTAssertEqual(BoardGallerySizeMemory.decode(BoardGallerySizeMemory.encode(map)), map)
+        // A size the kind does not offer (Clock has no Tall) and a kind
+        // that does not exist are dropped on read — never guessed at.
+        XCTAssertEqual(BoardGallerySizeMemory.decode("clock=tall;nope=small"), [:])
+        XCTAssertEqual(BoardGallerySizeMemory.decode(""), [:])
+        XCTAssertEqual(BoardGallerySizeMemory.decode("clock=large"), [.clock: .large])
+    }
+}

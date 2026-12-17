@@ -142,7 +142,7 @@ struct BoardNotificationsFace: View {
         case .inline, .round, .square:
             BoardMetricFace(size: size, value: unread.map { "\($0)" } ?? "—", label: "unread", symbol: "bell.fill")
         case .wide, .big, .tall:
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
                 BoardFaceHeader(title: "Notifications", symbol: "bell.fill",
                                 trailing: (unread ?? 0) > 0 ? "\(unread ?? 0) unread" : nil)
                 ForEach(events.prefix(size == .medium ? 2 : 5)) { event in
@@ -250,7 +250,7 @@ struct BoardInMailFace: View {
         case .inline, .round, .square:
             BoardMetricFace(size: size, value: unreadText(rows: rows, counts: counts, hasMore: hasMore), label: "unread", symbol: "envelope.fill")
         case .wide, .big, .tall:
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
                 BoardFaceHeader(title: "In-Mail", symbol: "envelope.fill",
                                 trailing: "\(unreadText(rows: rows, counts: counts, hasMore: hasMore)) unread")
                 if rows.isEmpty {
