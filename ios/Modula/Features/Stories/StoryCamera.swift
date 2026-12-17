@@ -34,6 +34,15 @@ enum StoryCameraModeWindow {
     }
 }
 
+/// Which chrome the capture stage may honestly draw. `blocked`
+/// (starting, refused or unavailable) never offers a shutter,
+/// but it never traps either: the library is always there, plus
+/// the non-camera modes this stage was allowed (Create, Layout).
+enum StoryCameraChrome: Equatable {
+    case live
+    case blocked(nonCameraModes: [StoryCaptureMode])
+}
+
 /// What the camera can honestly offer in each mode. Recorded
 /// video taps the raw capture session, so a preview filter or
 /// effect would be missing from the file: filters and effects
@@ -50,10 +59,33 @@ enum StoryCameraAvailability {
     }
 
     /// A face effect with no face in frame must say so, not sit
-    /// silently doing nothing.
-    static func faceHint(effect: StoryCameraEffect, faceCount: Int) -> String? {
-        guard effect.needsFaces, faceCount == 0 else { return nil }
-        return "No face yet — \(effect.title) appears when the camera sees one"
+    /// silently doing nothing. A Forge face glyph leaves the
+    /// built-in effect at none, so it carries its own title here
+    /// and gets the same honest hint.
+    static func faceHint(effect: StoryCameraEffect, faceCount: Int,
+                         forgeFaceTitle: String? = nil) -> String? {
+        guard faceCount == 0 else { return nil }
+        if effect.needsFaces {
+            return "No face yet — \(effect.title) appears when the camera sees one"
+        }
+        guard let title = forgeFaceTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !title.isEmpty else { return nil }
+        return "No face yet — \(title) appears when the camera sees one"
+    }
+
+    /// Starting, refused or unavailable: no shutter, rail or mode
+    /// strip pretending to work over a black screen — but a person
+    /// who refuses camera access, or whose camera never starts,
+    /// can still pick from the library or make a text or layout
+    /// story. The AR sessions own their own camera, so they stay
+    /// live here exactly as before.
+    static func chrome(mode: StoryCaptureMode, denied: Bool, unavailable: Bool,
+                       hasFrame: Bool, usesAREffect: Bool,
+                       allowedModes: [StoryCaptureMode]?) -> StoryCameraChrome {
+        guard mode != .ar, !usesAREffect, denied || unavailable || !hasFrame else { return .live }
+        return .blocked(nonCameraModes: [StoryCaptureMode.text, .layout].filter {
+            allowedModes?.contains($0) ?? true
+        })
     }
 }
 
@@ -1011,9 +1043,9 @@ struct StoryCaptureStage: View {
     @ViewBuilder
     private var preview: some View {
         if engine.denied {
-            notice("Camera access is off", message: "Allow camera access in Settings to take photos and video.", symbol: "camera.fill", settings: true)
+            notice("Camera access is off", message: "Allow camera access in Settings to take photos and video, or use the options below.", symbol: "camera.fill", settings: true)
         } else if let message = engine.unavailable {
-            notice(message, message: "Close this and try again.", symbol: "camera", settings: false)
+            notice(message, message: "You can still use the options below, or close this and try again.", symbol: "camera", settings: false)
         } else if let frame = engine.frame {
             GeometryReader { geo in
                 let frameSize = CGSize(width: frame.width, height: frame.height)
@@ -1107,15 +1139,17 @@ struct StoryCaptureStage: View {
 
     // MARK: Chrome
 
-    /// Starting, refused or unavailable: no shutter, rail or
-    /// mode strip pretending to work over a black screen.
-    private var cameraBlocked: Bool {
-        mode != .ar && !usesAREffect && (engine.denied || engine.unavailable != nil || engine.frame == nil)
+    private var chromePolicy: StoryCameraChrome {
+        StoryCameraAvailability.chrome(mode: mode, denied: engine.denied,
+                                       unavailable: engine.unavailable != nil,
+                                       hasFrame: engine.frame != nil,
+                                       usesAREffect: usesAREffect,
+                                       allowedModes: allowedModes)
     }
 
     @ViewBuilder
     private var chrome: some View {
-        if cameraBlocked {
+        if case .blocked(let nonCameraModes) = chromePolicy {
             VStack(spacing: 0) {
                 HStack {
                     circle("xmark", label: "Close", id: "story.camera.close", action: onClose)
@@ -1124,6 +1158,7 @@ struct StoryCaptureStage: View {
                 .padding(.horizontal, 14)
                 .padding(.top, 6)
                 Spacer(minLength: 0)
+                blockedRoutes(nonCameraModes)
             }
         } else {
         VStack(spacing: 0) {
@@ -1157,7 +1192,9 @@ struct StoryCaptureStage: View {
             if showsEffects, StoryCameraAvailability.offersFiltersAndEffects(mode: mode) { effectsTray.transition(motion.transition(.move(edge: .bottom).combined(with: .opacity))) }
             if mode == .video { speedRow.padding(.bottom, 6) }
             if mode == .ar { arStickerRow.padding(.bottom, 6) }
-            if let hint = StoryCameraAvailability.faceHint(effect: effect, faceCount: engine.faces.count),
+            if let hint = StoryCameraAvailability.faceHint(
+                   effect: effect, faceCount: engine.faces.count,
+                   forgeFaceTitle: faceOverlayGlyph == nil ? nil : selectedEffect.title),
                StoryCameraAvailability.offersFiltersAndEffects(mode: mode) {
                 Label(hint, systemImage: "face.dashed")
                     .font(.footnote.weight(.semibold))
@@ -1174,6 +1211,32 @@ struct StoryCaptureStage: View {
                 .padding(.top, 20)
                 .background(alignment: .bottom) { scrim(top: false) }
         }
+        }
+    }
+
+    /// The routes that need no camera, offered while the camera is
+    /// starting, refused or unavailable: the library always, plus
+    /// Create and Layout where this stage allows them. No shutter
+    /// and no capture mode appears here, so nothing pretends a
+    /// frame exists.
+    private func blockedRoutes(_ nonCameraModes: [StoryCaptureMode]) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { blockedRouteButtons(nonCameraModes) }
+            VStack(spacing: 10) { blockedRouteButtons(nonCameraModes) }
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 18)
+    }
+
+    @ViewBuilder
+    private func blockedRouteButtons(_ nonCameraModes: [StoryCaptureMode]) -> some View {
+        railItem("photo.on.rectangle.angled", "Library") { showsLibrary = true }
+            .accessibilityIdentifier("story.create.library")
+        if nonCameraModes.contains(.text) {
+            railItem("textformat", "Create") { onText() }
+        }
+        if nonCameraModes.contains(.layout) {
+            railItem("rectangle.split.2x2", "Layout") { onLayout() }
         }
     }
 

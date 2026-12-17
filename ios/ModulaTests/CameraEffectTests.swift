@@ -740,6 +740,45 @@ final class StoryCameraPolicyTests: XCTestCase {
         XCTAssertNil(StoryCameraAvailability.faceHint(effect: .glasses, faceCount: 1))
         XCTAssertNil(StoryCameraAvailability.faceHint(effect: .portrait, faceCount: 0))
         XCTAssertNil(StoryCameraAvailability.faceHint(effect: .none, faceCount: 0))
+        // A Forge face glyph leaves the built-in effect at none and
+        // still gets the hint, under its own title.
+        let forge = StoryCameraAvailability.faceHint(effect: .none, faceCount: 0,
+                                                     forgeFaceTitle: "Crown")
+        XCTAssertTrue(forge?.contains("Crown") ?? false)
+        XCTAssertNil(StoryCameraAvailability.faceHint(effect: .none, faceCount: 1,
+                                                       forgeFaceTitle: "Crown"))
+        XCTAssertNil(StoryCameraAvailability.faceHint(effect: .none, faceCount: 0,
+                                                       forgeFaceTitle: "  "))
+    }
+
+    /// Refused, unavailable or still starting: no capture chrome,
+    /// but never a trap — Create and Layout stay reachable beside
+    /// the always-present library, inside what the stage allowed.
+    func testBlockedCameraKeepsTheNonCameraRoutes() {
+        func chrome(denied: Bool = false, unavailable: Bool = false, hasFrame: Bool = false,
+                    mode: StoryCaptureMode = .photo, ar: Bool = false,
+                    allowed: [StoryCaptureMode]? = nil) -> StoryCameraChrome {
+            StoryCameraAvailability.chrome(mode: mode, denied: denied, unavailable: unavailable,
+                                           hasFrame: hasFrame, usesAREffect: ar,
+                                           allowedModes: allowed)
+        }
+        XCTAssertEqual(chrome(denied: true), .blocked(nonCameraModes: [.text, .layout]))
+        XCTAssertEqual(chrome(unavailable: true), .blocked(nonCameraModes: [.text, .layout]))
+        // Still starting: no shutter is offered, the routes are.
+        XCTAssertEqual(chrome(), .blocked(nonCameraModes: [.text, .layout]))
+        XCTAssertFalse(StoryCameraAvailability.captureReady(
+            mode: .photo, isReady: true, hasFrame: false, usesAREffect: false))
+        // A real frame brings the whole live chrome back.
+        XCTAssertEqual(chrome(hasFrame: true), .live)
+        // A restricted stage (the post composer) invents no modes;
+        // the library button is drawn regardless of this list.
+        XCTAssertEqual(chrome(denied: true, allowed: [.photo, .video]),
+                       .blocked(nonCameraModes: []))
+        XCTAssertEqual(chrome(denied: true, allowed: [.photo, .text]),
+                       .blocked(nonCameraModes: [.text]))
+        // The AR sessions own their camera, exactly as before.
+        XCTAssertEqual(chrome(denied: true, mode: .ar), .live)
+        XCTAssertEqual(chrome(denied: true, ar: true), .live)
     }
 
     func testOnlyRenderableEffectsAreOffered() {

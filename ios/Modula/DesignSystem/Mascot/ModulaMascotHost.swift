@@ -1412,6 +1412,29 @@ struct HomeMascotCompanion: View {
     /// Hidden whenever a sheet or the keyboard is up.
     static func concealed(hidden: Bool, keyboardUp: Bool) -> Bool { hidden || keyboardUp }
 
+    /// A park only exists for the floating companion. The dock
+    /// ignores a park left over from the floating days for
+    /// placement AND for ambient behaviour alike — honouring it
+    /// in one place only left a previously parked companion
+    /// standing in its strip never strolling or reacting, with
+    /// no unpark action to recover it (PR #919 review).
+    static func isParked(docked: Bool, parkX: Double, parkY: Double) -> Bool {
+        !docked && parkX >= 0 && parkY >= 0
+    }
+
+    /// Ambient strolling and reacting run whenever the companion
+    /// is not genuinely parked, docked included.
+    static func ambientAllowed(docked: Bool, parkX: Double, parkY: Double) -> Bool {
+        !isParked(docked: docked, parkX: parkX, parkY: parkY)
+    }
+
+    /// Where the figure's box rests vertically. Docked, the whole
+    /// box stays inside the strip: the floating companion's 6 pt
+    /// peek below the edge would stand it on the next section.
+    static func restingY(height: CGFloat, boxHeight: CGFloat, docked: Bool, lift: CGFloat) -> CGFloat {
+        height - boxHeight / 2 + (docked ? 0 : 6 - lift)
+    }
+
     /// Last time the user did something on Home (scroll, tap, reaction).
     @MainActor static var lastActivity = Date()
     @MainActor static func noteActivity() { lastActivity = Date() }
@@ -1429,12 +1452,12 @@ struct HomeMascotCompanion: View {
         if enabled, let resident = MolibooResidentCenter.shared.state.companion, let dna = resident.dna {
             GeometryReader { geo in
                 let box = CGSize(width: size * 2.6, height: size * 2.4)
-                let parked = !docked && parkX >= 0 && parkY >= 0
+                let parked = Self.isParked(docked: docked, parkX: parkX, parkY: parkY)
                 let base: CGPoint = parked
                     ? CGPoint(x: min(max(parkX * geo.size.width, box.width / 2), geo.size.width - box.width / 2),
                               y: min(max(parkY * geo.size.height, box.height / 2), geo.size.height - box.height / 2))
                     : CGPoint(x: min(max(x * geo.size.width, box.width / 2), geo.size.width - box.width / 2),
-                              y: geo.size.height - box.height / 2 + 6 - (docked ? 0 : lift))
+                              y: Self.restingY(height: geo.size.height, boxHeight: box.height, docked: docked, lift: lift))
                 MolibooGenesisDNAFigure(dna: dna, size: size * 1.8, smiling: !napping)
                     .scaleEffect(x: facesLeft ? -1 : 1, y: 1)
                     .frame(width: box.width, height: box.height)
@@ -1465,7 +1488,10 @@ struct HomeMascotCompanion: View {
                                     drag = .zero
                                     if docked {
                                         // The dock is a band, not a perch: a drag
-                                        // only chooses where along it to stroll from.
+                                        // only chooses where along it to stroll from,
+                                        // and it clears any park the floating
+                                        // companion left behind, for good.
+                                        parkX = -1; parkY = -1
                                         x = max(0, min(1, end.x / max(geo.size.width, 1)))
                                     } else if end.y > geo.size.height - box.height * 1.1 {
                                         // Dropped on the bottom edge: back to strolling from here.
@@ -1535,7 +1561,8 @@ struct HomeMascotCompanion: View {
                 continue
             }
             if napping { wake() }
-            guard !dragging, !calm, parkX < 0, !Self.concealed(hidden: hidden, keyboardUp: keyboardUp) else { continue }
+            guard !dragging, !calm, Self.ambientAllowed(docked: docked, parkX: parkX, parkY: parkY),
+                  !Self.concealed(hidden: hidden, keyboardUp: keyboardUp) else { continue }
             let roll = Double.random(in: 0...1)
             if roll < 0.55 {
                 await walk()

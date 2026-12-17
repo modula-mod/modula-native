@@ -1352,6 +1352,60 @@ final class StoriesLiquidMorphTests: XCTestCase {
         XCTAssertNil(entry(preview(kind: "text", media: nil))?.railPreview)
         XCTAssertNil(entry(.object(["mediaKind": .string("image")]))?.railPreview)
     }
+
+    /// Deleting the item the rail preview points at clears the
+    /// preview and the count with the item, so the card can never
+    /// keep drawing the deleted still from cache.
+    func testDeletingThePreviewedItemClearsPreviewAndCount() throws {
+        let author = ConversationParticipant(id: "me", handle: "ada", displayName: "Ada", avatarURL: nil)
+        func item(_ id: String, _ url: String) -> StoryItem {
+            StoryItem(id: id, author: author, createdAt: Date(), expiresAt: nil,
+                      kind: .image,
+                      media: MediaResource(id: id, kind: .image, url: URL(string: url)!),
+                      text: nil, background: nil, seen: false, isOwn: true, viewerCount: nil)
+        }
+        let preview = StoryRailPreview(
+            itemID: "i1", mediaKind: .image, mediaURL: nil, thumbnailURL: nil,
+            previewURL: try XCTUnwrap(URL(string: "https://example.com/deleted.jpg")),
+            viewed: false, createdAt: nil, expiresAt: nil)
+        let own = StoryGroup(id: "g", author: author,
+                             items: [item("i1", "https://example.com/one.jpg"),
+                                     item("i2", "https://example.com/two.jpg")],
+                             isOwn: true, reportedRing: .own, itemCount: 2,
+                             railPreview: preview)
+        let friend = StoryGroup(id: "f", author: author, items: [], isOwn: false,
+                                reportedRing: .unseen, itemCount: 3)
+
+        let after = StoryStore.removing(itemIDs: ["i1"], from: [own, friend])
+        XCTAssertEqual(after[0].items.map(\.id), ["i2"])
+        XCTAssertNil(after[0].railPreview)
+        XCTAssertEqual(after[0].itemCount, 1)
+        // What the card may draw now is the surviving item, never
+        // the deleted still.
+        XCTAssertEqual(StoriesLiquidMorph.previewURL(for: after[0])?.absoluteString,
+                       "https://example.com/two.jpg")
+        XCTAssertEqual(after[1], friend, "an untouched group is untouched")
+
+        // The last item: nothing live remains, no summary either.
+        let emptied = StoryStore.removing(itemIDs: ["i1", "i2"], from: [own])[0]
+        XCTAssertTrue(emptied.items.isEmpty)
+        XCTAssertNil(emptied.railPreview)
+        XCTAssertEqual(emptied.itemCount, 0)
+        XCTAssertFalse(emptied.hasStories)
+        XCTAssertNil(StoriesLiquidMorph.previewURL(for: emptied))
+
+        // A summary whose only trace of the item is the preview,
+        // and a preview of a surviving item left alone.
+        var summary = own
+        summary.items = []
+        let summaryAfter = StoryStore.removing(itemIDs: ["i1"], from: [summary])[0]
+        XCTAssertNil(summaryAfter.railPreview)
+        XCTAssertEqual(summaryAfter.itemCount, 1)
+        let other = StoryStore.removing(itemIDs: ["i2"], from: [own])[0]
+        XCTAssertEqual(other.railPreview?.itemID, "i1")
+        XCTAssertEqual(other.itemCount, 1)
+        XCTAssertEqual(StoryStore.removing(itemIDs: [], from: [own]), [own])
+    }
 }
 
 /// 2026-12-17 Home video: bottom clearance, composer placeholder,
@@ -1374,6 +1428,31 @@ final class HomeVideoLayoutTests: XCTestCase {
         XCTAssertEqual(lines.count, 3)
         XCTAssertTrue(zip(lines, lines.dropFirst()).allSatisfy { $0.count > $1.count })
         XCTAssertFalse(lines.contains { $0.contains("min\u{2026}") })
+    }
+
+    /// A park left over from the floating companion must not
+    /// freeze the docked one: the dock ignores it for placement
+    /// and behaviour alike, and a docked drag clears it.
+    func testPreviouslyParkedCompanionLivesInTheDock() {
+        XCTAssertTrue(HomeMascotCompanion.isParked(docked: false, parkX: 0.4, parkY: 0.3))
+        XCTAssertFalse(HomeMascotCompanion.ambientAllowed(docked: false, parkX: 0.4, parkY: 0.3))
+        XCTAssertFalse(HomeMascotCompanion.isParked(docked: true, parkX: 0.4, parkY: 0.3))
+        XCTAssertTrue(HomeMascotCompanion.ambientAllowed(docked: true, parkX: 0.4, parkY: 0.3))
+        XCTAssertTrue(HomeMascotCompanion.ambientAllowed(docked: true, parkX: -1, parkY: -1))
+        XCTAssertTrue(HomeMascotCompanion.ambientAllowed(docked: false, parkX: -1, parkY: -1))
+        // Half a park is no park, in either home.
+        XCTAssertTrue(HomeMascotCompanion.ambientAllowed(docked: false, parkX: 0.4, parkY: -1))
+        // Docked, the whole box rests inside the strip, never 6 pt
+        // over the next section; floating keeps its peek and lift.
+        let box: CGFloat = 67.2
+        let dockedY = HomeMascotCompanion.restingY(
+            height: HomeVideoLayout.companionDockHeight, boxHeight: box, docked: true, lift: 44)
+        XCTAssertEqual(dockedY + box / 2, HomeVideoLayout.companionDockHeight, accuracy: 0.001)
+        XCTAssertGreaterThanOrEqual(dockedY - box / 2, 0)
+        XCTAssertEqual(HomeMascotCompanion.restingY(height: 600, boxHeight: box, docked: false, lift: 0),
+                       600 - box / 2 + 6)
+        XCTAssertEqual(HomeMascotCompanion.restingY(height: 600, boxHeight: box, docked: false, lift: 44),
+                       600 - box / 2 + 6 - 44)
     }
 
     func testCompanionDockAndBoardPeek() {
