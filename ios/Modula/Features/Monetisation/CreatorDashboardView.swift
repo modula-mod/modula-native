@@ -33,16 +33,18 @@ import SwiftUI
 // - Channels you own: ChannelsStore .owned (GET /v1/channels), only while
 //   the channel flags are on. Communities only while the live community
 //   API flag is on, so a Debug build never opens the local shell from here.
-// - Money: GET /v1/creator/monetisation, /subscribers, /subscriptions.
-//   Balances are real ledger sums, so a non-empty balance is shown even
-//   when payments cannot be accepted; an empty balance then gets no card
-//   at all, because "no balance yet" under a shop with no till is noise.
-//   Subscribers, priced tiers and every can-subscribe claim use the full
-//   canAcceptPayments gate (server-enabled, provider configured and a
-//   publishable key), never providerConfigured alone. When the server has
-//   monetisation disabled there is no enable button at all: the enable
-//   route would only answer CAPABILITY_DISABLED. No payment provider is
-//   connected by this screen and nothing here invents earnings.
+// - Money: through MoneyGate.ownPanel, the same decision as every other
+//   Money surface. A normal user gets no money section at all until a
+//   fresh status positively says tips are real -- no balance, payouts,
+//   invoices, subscriptions, gifts or turn-on button, in the loading,
+//   error and loaded states alike. A DEBUG build gets the marked
+//   not-working preview with no amounts and no actions, and only after a
+//   successful status read (a failed read could be a minor). Live shows
+//   tips-only copy, the real ledger when it has rows, and the payouts and
+//   monetisation-settings invoices rows; Finance bookkeeping is a
+//   separate module and is not touched here. Subscriptions are not v1, so
+//   no subscriber, tier or supporting row and no Cancel action is fetched
+//   or drawn.
 // - Forge has no door: there is no Forge screen in the app (Product Hub
 //   reserves the name for the real submission pipeline). Developer Studio
 //   is the real work door and says plainly that its drafts are local.
@@ -116,11 +118,19 @@ enum CreatorDashboardPresentation {
         return status.canAcceptPayments ? .offPaymentsAvailable : .offPaymentsUnavailable
     }
 
-    /// A ledger card only when there are real ledger rows. A configured
-    /// provider alone gets no empty earnings section, and modula Money
-    /// never presents this internal ledger as held money (see MoneyGate).
-    static func showsBalance(_ status: MonetisationStatus) -> Bool {
-        !status.balances.isEmpty
+    /// A ledger card only when Money is live and there are real ledger
+    /// rows. Hidden and developer preview show no amount at all.
+    static func showsBalance(_ status: MonetisationStatus, visibility: MoneyVisibility) -> Bool {
+        visibility == .live && !status.balances.isEmpty
+    }
+
+    /// The one decision every dashboard money section follows.
+    static func moneyVisibility(
+        status: MonetisationStatus?, fetchedAt: Date?,
+        developerMode: Bool, now: Date = Date()
+    ) -> MoneyVisibility {
+        MoneyGate.ownPanel(status: status, fetchedAt: fetchedAt,
+                           developerMode: developerMode, now: now)
     }
 
     /// Subscriptions are not modula Money v1. The section stays invisible
@@ -240,12 +250,14 @@ struct CreatorDashboardView: View {
     @State private var repliesFailed = false
 
     @State private var status: MonetisationStatus?
-    @State private var subscribers: [CreatorSubscription]?
-    @State private var mySubscriptions: [CreatorSubscription]?
-    @State private var moneyNotLive = false
-    @State private var moneyError: String?
+    @State private var statusFetchedAt: Date?
     @State private var isEnabling = false
-    @State private var cancellingSubscription: CreatorSubscription?
+
+    private var moneyVisibility: MoneyVisibility {
+        CreatorDashboardPresentation.moneyVisibility(
+            status: status, fetchedAt: statusFetchedAt,
+            developerMode: SettingsEligibility.currentDeveloperMode)
+    }
 
     @State private var liveGate: LiveBroadcastGate?
     @State private var showsLive = false
@@ -257,7 +269,7 @@ struct CreatorDashboardView: View {
     var body: some View {
         SettingsScrollCanvas {
             if app.auth.isSignedIn {
-                Text("Your audience, content and earnings — only what modula really measures.")
+                Text("Your audience, content and creator tools — only what modula really measures.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -281,25 +293,8 @@ struct CreatorDashboardView: View {
         .navigationTitle("Creator dashboard")
         .navigationBarTitleDisplayMode(.inline)
         .fullScreenCover(isPresented: $showsLive) { LiveHostFlow() }
-        .task { await load() }
+        .task(id: moneyIdentityKey(app)) { status = nil; statusFetchedAt = nil; await load() }
         .modulaRefreshable { await load() }
-        .confirmationDialog(
-            "Cancel this subscription?",
-            isPresented: Binding(
-                get: { cancellingSubscription != nil },
-                set: { if !$0 { cancellingSubscription = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("Cancel subscription", role: .destructive) {
-                if let subscription = cancellingSubscription {
-                    Task { await cancelSupporting(subscription) }
-                }
-            }
-            Button("Keep it", role: .cancel) {}
-        } message: {
-            Text("You’ll keep access until the end of the paid month.")
-        }
     }
 
     // MARK: - Shared pieces
@@ -747,28 +742,25 @@ struct CreatorDashboardView: View {
 
     @ViewBuilder
     private var moneySections: some View {
-        if moneyNotLive {
+        switch moneyVisibility {
+        case .hidden:
+            // Normal user today, a minor in any build, and the loading and
+            // failed states: no money section at all. Insights above stay.
+            EmptyView()
+        case .developerPreview:
             SettingsGroup(title: "Money") {
                 padded {
-                    secondaryText("Creator monetisation isn’t live on this server yet, so there are no subscriptions, tips or gifts to show.")
+                    VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                        MoneyDeveloperBanner()
+                        secondaryText("Tips only, when payments are real. No balance, payouts, invoices or actions in this preview.")
+                    }
                 }
             }
-            payoutsAndInvoices
-        } else if let status {
-            monetisationSection(status)
-            balanceSection(status)
-            tiersSection(status)
-            subscribersSection(status)
-            supportingSection(status)
-            payoutsAndInvoices
-        } else if let moneyError {
-            SettingsGroup(title: "Money") {
-                padded { secondaryText(moneyError) }
-            }
-            payoutsAndInvoices
-        } else {
-            SettingsGroup(title: "Money") {
-                padded { ProgressView().frame(maxWidth: .infinity) }
+        case .live:
+            if let status {
+                monetisationSection(status)
+                balanceSection(status)
+                payoutsAndInvoices
             }
         }
     }
@@ -788,34 +780,21 @@ struct CreatorDashboardView: View {
     }
 
     private func monetisationSection(_ status: MonetisationStatus) -> some View {
+        // Live only (see moneySections), and tips only: subscriptions and
+        // gifts are not v1 and are never named as available here.
         let state = CreatorDashboardPresentation.monetisationState(status)
-        return SettingsGroup(title: "Creator monetisation") {
+        return SettingsGroup(title: "Money") {
             padded {
                 VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                    switch state {
-                    case .notEnabledOnServer:
-                        Label("Monetisation isn’t enabled yet", systemImage: "heart.slash")
+                    if status.creatorEnabled {
+                        Label("Tips are on", systemImage: "checkmark.seal.fill")
                             .font(.subheadline.weight(.semibold))
-                        secondaryText("Creator monetisation isn’t enabled on this server yet, so people can’t subscribe, tip or send gifts, and there’s nothing to turn on yet.")
-                    case .onPaymentsAvailable:
-                        Label("Monetisation is on", systemImage: "checkmark.seal.fill")
-                            .font(.subheadline.weight(.semibold))
-                        secondaryText("Payments are handled by \(status.provider). People can subscribe, tip and send gifts.")
-                        secondaryText("You keep \(Int(status.creatorShare * 100))% of subscriptions and gifts. Tips are yours in full.")
+                        secondaryText("Payments are handled by \(status.provider). Tips are yours in full; modula takes 0%.")
                         payoutsReason(status)
-                    case .onPaymentsUnavailable:
-                        Label("Monetisation is on", systemImage: "checkmark.seal.fill")
+                    } else {
+                        Label("Tips are off", systemImage: "heart.slash")
                             .font(.subheadline.weight(.semibold))
-                        secondaryText("Payments aren’t available in the app yet, so people can’t subscribe, tip or send gifts. Your choice is saved for when they are.")
-                        payoutsReason(status)
-                    case .offPaymentsAvailable:
-                        Label("Monetisation is off", systemImage: "heart.slash")
-                            .font(.subheadline.weight(.semibold))
-                        secondaryText("Turn it on so people can subscribe, tip and send gifts. You keep \(Int(status.creatorShare * 100))% of subscriptions and gifts; tips are yours in full.")
-                    case .offPaymentsUnavailable:
-                        Label("Monetisation is off", systemImage: "heart.slash")
-                            .font(.subheadline.weight(.semibold))
-                        secondaryText("Payments aren’t available in the app yet, so people can’t subscribe, tip or send gifts. Turning monetisation on now only saves your choice for when they are.")
+                        secondaryText("Turn creator monetisation on so people can tip you. Tips are yours in full; modula takes 0%.")
                     }
                     if state.showsEnableButton {
                         enableButton
@@ -861,7 +840,7 @@ struct CreatorDashboardView: View {
 
     @ViewBuilder
     private func balanceSection(_ status: MonetisationStatus) -> some View {
-        if CreatorDashboardPresentation.showsBalance(status) {
+        if CreatorDashboardPresentation.showsBalance(status, visibility: moneyVisibility) {
             SettingsGroup(title: "Balance") {
                 padded {
                     VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
@@ -887,130 +866,6 @@ struct CreatorDashboardView: View {
                 }
             }
         }
-    }
-
-    @ViewBuilder
-    private func tiersSection(_ status: MonetisationStatus) -> some View {
-        if CreatorDashboardPresentation.showsTiers(status) {
-            SettingsGroup(title: "Subscription tiers", subtitle: "Tiers are set by modula. People pay monthly for a tier.") {
-                padded {
-                    if status.tiers.isEmpty {
-                        secondaryText("No tiers are available right now.")
-                    } else {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(status.tiers.enumerated()), id: \.element.id) { index, tier in
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: ModulaSpacing.sm) {
-                                        Text(tier.name).font(.subheadline.weight(.medium))
-                                        Spacer(minLength: 8)
-                                        Text("\(tier.formattedPrice) a month")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    if !tier.perks.isEmpty {
-                                        Text(tier.perks.joined(separator: " · "))
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                                .padding(.vertical, ModulaSpacing.xs)
-                                if index < status.tiers.count - 1 { Divider() }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func subscribersSection(_ status: MonetisationStatus) -> some View {
-        let live = (subscribers ?? []).filter(\.isLive)
-        if subscribers != nil,
-           CreatorDashboardPresentation.showsSubscribers(status, liveCount: live.count) {
-            SettingsGroup(title: "Subscribers") {
-                padded {
-                    if live.isEmpty {
-                        secondaryText("No subscribers yet. When someone subscribes, they’ll show up here.")
-                    } else {
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text("\(live.count) subscriber\(live.count == 1 ? "" : "s") · \(live.filter { $0.status == "active" }.count) active")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .padding(.bottom, ModulaSpacing.xs)
-                            ForEach(Array(live.prefix(20).enumerated()), id: \.element.id) { index, subscriber in
-                                HStack(spacing: ModulaSpacing.sm) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("@\(subscriber.fanHandle ?? "unknown")").font(.subheadline.weight(.medium))
-                                        Text(tierName(for: subscriber.tierId) ?? subscriber.tierId)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer(minLength: 8)
-                                    if let since = SettingsISODate.parse(subscriber.createdAt) {
-                                        Text("since \(since.formatted(date: .abbreviated, time: .omitted))")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                                .padding(.vertical, ModulaSpacing.xs)
-                                if index < min(live.count, 20) - 1 { Divider() }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func supportingSection(_ status: MonetisationStatus) -> some View {
-        if let mySubscriptions {
-            let live = mySubscriptions.filter(\.isLive)
-            if !live.isEmpty {
-                SettingsGroup(title: "Supporting") {
-                    padded {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(live.enumerated()), id: \.element.id) { index, subscription in
-                                HStack(spacing: ModulaSpacing.sm) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("@\(subscription.creatorHandle ?? "unknown")").font(.subheadline.weight(.medium))
-                                        Text(supportingSubtitle(for: subscription, status: status))
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer(minLength: 8)
-                                    Button("Cancel", role: .destructive) {
-                                        cancellingSubscription = subscription
-                                    }
-                                    .font(.subheadline)
-                                    .frame(minHeight: 44)
-                                }
-                                .padding(.vertical, ModulaSpacing.xs)
-                                if index < live.count - 1 { Divider() }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func tierName(for tierId: String) -> String? {
-        status?.tiers.first { $0.id == tierId }?.name
-    }
-
-    private func supportingSubtitle(for subscription: CreatorSubscription, status: MonetisationStatus) -> String {
-        let name = tierName(for: subscription.tierId) ?? subscription.tierId
-        var parts = [name]
-        if let price = status.tiers.first(where: { $0.id == subscription.tierId })?.formattedPrice {
-            parts.append("\(price) a month")
-        }
-        if let periodEnd = subscription.renewsDate {
-            let date = periodEnd.formatted(date: .abbreviated, time: .omitted)
-            parts.append(subscription.cancelAtPeriodEnd ? "Ends \(date)" : "Renews \(date)")
-        }
-        return parts.joined(separator: " · ")
     }
 
     // MARK: - Loading
@@ -1079,24 +934,10 @@ struct CreatorDashboardView: View {
     }
 
     private func loadMoney() async {
-        do {
-            async let statusValue = service.status()
-            async let subscribersValue = service.subscribers()
-            async let mineValue = service.mySubscriptions()
-            let loaded = try await (statusValue, subscribersValue, mineValue)
-            status = loaded.0
-            subscribers = loaded.1
-            mySubscriptions = loaded.2
-            moneyError = nil
-            moneyNotLive = false
-        } catch {
-            if MonetisationAvailability.isNotLive(error) {
-                moneyNotLive = true
-                moneyError = nil
-            } else if status == nil {
-                moneyError = "Couldn’t load monetisation. Pull to try again."
-            }
-        }
+        // Status only: subscriptions are not v1, so their rows are not
+        // even fetched. A failed read clears the answer, which the gate
+        // hides in every build.
+        (status, statusFetchedAt) = await loadMoneyStatus(app)
     }
 
     private func enable() async {
@@ -1112,14 +953,4 @@ struct CreatorDashboardView: View {
         isEnabling = false
     }
 
-    private func cancelSupporting(_ subscription: CreatorSubscription) async {
-        cancellingSubscription = nil
-        do {
-            _ = try await service.cancelSubscription(subscriptionId: subscription.subscriptionId)
-            app.navigation.flash("Subscription cancelled", symbol: "star.slash")
-            await loadMoney()
-        } catch {
-            app.navigation.flash("Couldn’t cancel. Try again.", symbol: "exclamationmark.triangle")
-        }
-    }
 }

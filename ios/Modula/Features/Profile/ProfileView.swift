@@ -1255,7 +1255,7 @@ struct ProfileView: View {
     }
 
     /// Own-profile entry point for the Studio: create, reply, analytics
-    /// and earnings in one place.
+    /// in one place.
     private var creatorStudioRow: some View {
         Button {
             HapticEngine.shared.play(.navigation)
@@ -1268,7 +1268,7 @@ struct ProfileView: View {
                     .background(app.appearance.liveAccent.opacity(0.12), in: Circle())
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Creator Studio").font(.subheadline.weight(.semibold))
-                    Text("Create, reply, analytics and earnings").font(.caption).foregroundStyle(.secondary)
+                    Text("Create, reply and analytics").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
@@ -1418,8 +1418,8 @@ struct ProfileView: View {
 
     // MARK: - Creator dashboard and modula Money
 
-    /// Your own identity keeps the Creator Dashboard door (real insights,
-    /// its own honest provider-off copy) and gains the Money door, which
+    /// Your own identity keeps the Creator Dashboard door (real insights; its money sections
+    /// follow MoneyGate, so a normal user sees none) and gains the Money door, which
     /// gates itself. Another person's identity gets only the accessible
     /// Tip button, and only when `MoneyGate` allows it: absent for a
     /// normal user today -- no money capability and no per-creator

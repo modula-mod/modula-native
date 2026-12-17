@@ -271,14 +271,20 @@ enum MoneyGate {
             && money.countrySupported == true
     }
 
-    /// Your own Money panel and its doors. An explicit minor answer hides
-    /// Money in every build; unknown age hides it from normal users and
-    /// is exactly the not-working preview a developer build may look at.
+    /// Your own Money panel and its doors, and every dashboard or studio
+    /// money section. An explicit minor answer hides Money in every
+    /// build; unknown age after a successful read hides it from normal
+    /// users and is exactly the not-working preview a developer build
+    /// may look at. No successful read, no surface in any build.
     static func ownPanel(
         status: MonetisationStatus?, fetchedAt: Date?,
         developerMode: Bool, now: Date = Date()
     ) -> MoneyVisibility {
-        if status?.money?.viewer == .minor { return .hidden }
+        // No preview before a status read has completed successfully:
+        // nil is "not read yet" or "the read failed", and either could
+        // be an account the server would call a minor.
+        guard let status, fetchedAt != nil else { return .hidden }
+        if status.money?.viewer == .minor { return .hidden }
         if tipsLive(status: status, fetchedAt: fetchedAt, now: now) { return .live }
         return developerMode ? .developerPreview : .hidden
     }
@@ -291,7 +297,8 @@ enum MoneyGate {
         recipient: MoneyRecipientEligibility,
         developerMode: Bool, now: Date = Date()
     ) -> MoneyVisibility {
-        if status?.money?.viewer == .minor { return .hidden }
+        guard let status, fetchedAt != nil else { return .hidden }
+        if status.money?.viewer == .minor { return .hidden }
         if recipient == .eligible,
            tipsLive(status: status, fetchedAt: fetchedAt, now: now) {
             return .live
@@ -332,10 +339,10 @@ enum MoneyGate {
     /// Human words for a server tip status, including the states no row
     /// can be in today. An unknown status is named as unknown, never
     /// dressed as success.
-    static func activityLabel(serverStatus: String) -> String {
+    static func activityLabel(serverStatus: String, received: Bool = false) -> String {
         switch serverStatus {
         case "pending_payment", "processing": "Processing"
-        case "settled": "Sent"
+        case "settled": received ? "Received" : "Sent"
         case "pending_payout": "Pending payout"
         case "paid_out": "Paid out"
         case "refunded": "Refunded"

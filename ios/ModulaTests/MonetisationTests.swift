@@ -390,7 +390,7 @@ final class CreatorDashboardTests: XCTestCase {
             try status(providerConfigured: false),
         ]
         for status in unavailable {
-            XCTAssertFalse(CreatorDashboardPresentation.showsBalance(status),
+            XCTAssertFalse(CreatorDashboardPresentation.showsBalance(status, visibility: .hidden),
                            "An empty ledger with no way to pay is not a Balance card")
             XCTAssertFalse(CreatorDashboardPresentation.showsSubscribers(status, liveCount: 0))
             XCTAssertFalse(CreatorDashboardPresentation.showsTiers(status),
@@ -401,10 +401,14 @@ final class CreatorDashboardTests: XCTestCase {
         let withLedger = try status(
             monetisationEnabled: false,
             balances: "[{\"currency\":\"USD\",\"amountMinor\":12345}]")
-        XCTAssertTrue(CreatorDashboardPresentation.showsBalance(withLedger),
-                      "A real ledger balance is shown even when payments cannot be accepted")
+        XCTAssertFalse(CreatorDashboardPresentation.showsBalance(withLedger, visibility: .hidden),
+                       "A non-empty internal ledger never leaks Money to a normal user")
+        XCTAssertFalse(CreatorDashboardPresentation.showsBalance(withLedger, visibility: .developerPreview),
+                       "No amount in a developer preview")
+        XCTAssertTrue(CreatorDashboardPresentation.showsBalance(withLedger, visibility: .live),
+                      "Only live, with real rows")
         let ready = try status()
-        XCTAssertFalse(CreatorDashboardPresentation.showsBalance(ready),
+        XCTAssertFalse(CreatorDashboardPresentation.showsBalance(ready, visibility: .live),
                        "A configured provider alone gets no empty earnings card")
         XCTAssertFalse(CreatorDashboardPresentation.showsSubscribers(ready, liveCount: 0),
                        "Subscriptions stay invisible even when payments can be accepted")

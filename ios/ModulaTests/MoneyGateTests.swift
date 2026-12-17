@@ -89,11 +89,15 @@ final class MoneyGateTests: XCTestCase {
         let today = try todaysStatus()
         XCTAssertEqual(own(today, developer: true), .developerPreview)
         XCTAssertEqual(entry(today, developer: true), .developerPreview)
-        // No status at all (offline, 404, signed-out read) is the same:
-        // hidden for a normal user, preview only in a developer build.
+        // No status at all -- not read yet, or the read failed -- is
+        // hidden in every build: that account could be a minor.
         XCTAssertEqual(own(nil), .hidden)
-        XCTAssertEqual(own(nil, developer: true), .developerPreview)
-        XCTAssertEqual(entry(nil), .hidden)
+        XCTAssertEqual(own(nil, developer: true), .hidden)
+        XCTAssertEqual(entry(nil, developer: true), .hidden)
+        XCTAssertEqual(
+            MoneyGate.ownPanel(status: today, fetchedAt: nil,
+                               developerMode: true, now: now),
+            .hidden, "A status with no successful-read time is no preview")
     }
 
     // MARK: The live contract, one broken field at a time
@@ -261,6 +265,41 @@ final class MoneyGateTests: XCTestCase {
         XCTAssertEqual(MoneyGate.activityLabel(serverStatus: "something_new"),
                        "Status not recognised", "Never dressed as success")
         XCTAssertTrue(MoneyGate.activityDetail(serverStatus: "disputed").contains("provider"))
+    }
+
+    func testDashboardAndStudioMoneyFollowTheSameGate() throws {
+        // The dashboard/studio decision itself: today, loading, failed,
+        // minor and stale are absent for a normal user; a successful
+        // non-minor read is the DEBUG preview; only the whole fresh
+        // contract is live, and only live may show a ledger amount.
+        let today = try todaysStatus()
+        func dash(_ st: MonetisationStatus?, _ at: Date?, _ dev: Bool) -> MoneyVisibility {
+            CreatorDashboardPresentation.moneyVisibility(
+                status: st, fetchedAt: at, developerMode: dev, now: now)
+        }
+        XCTAssertEqual(dash(today, now, false), .hidden)
+        XCTAssertEqual(dash(nil, nil, false), .hidden, "Loading")
+        XCTAssertEqual(dash(nil, nil, true), .hidden, "Failed read, even DEBUG")
+        XCTAssertEqual(dash(today, now, true), .developerPreview)
+        let minor = try status(money: #"{"viewerEligibility":"minor"}"#)
+        XCTAssertEqual(dash(minor, now, true), .hidden)
+        let live = try status()
+        XCTAssertEqual(dash(live, now.addingTimeInterval(-301), false), .hidden, "Stale")
+        XCTAssertEqual(dash(live, now, false), .live)
+        for visibility in [MoneyVisibility.hidden, .developerPreview] {
+            XCTAssertFalse(CreatorDashboardPresentation.showsBalance(live, visibility: visibility))
+        }
+    }
+
+    func testAHiddenOrStalePanelDecisionRendersNothing() throws {
+        // MoneyPanelHost re-fetches on open and MoneyPanelView guards on
+        // this decision: hidden is the only input that draws nothing, and
+        // a stale live snapshot re-gates to it for a normal user.
+        let live = try status()
+        XCTAssertEqual(own(live, fetchedAt: now.addingTimeInterval(-301)), .hidden)
+        XCTAssertFalse(MoneyVisibility.hidden.isVisible)
+        XCTAssertEqual(MoneyGate.activityLabel(serverStatus: "settled"), "Sent")
+        XCTAssertEqual(MoneyGate.activityLabel(serverStatus: "settled", received: true), "Received")
     }
 
     func testTipReceiptDecodesWithAndWithoutAFeeBreakdown() throws {

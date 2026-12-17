@@ -21,15 +21,24 @@ import SwiftUI
 // own decision once the button path is proven with real test money.
 
 /// Loads the one status every Money surface gates on. A failed read is
-/// nil, which the gate treats as "not told", never as permission.
+/// nil, which the gate hides in every build -- never a preview, because
+/// the account it failed for could be a minor.
 @MainActor
-private func loadMoneyStatus(_ app: AppEnvironment) async -> (MonetisationStatus?, Date?) {
+func loadMoneyStatus(_ app: AppEnvironment) async -> (MonetisationStatus?, Date?) {
     guard app.auth.isSignedIn else { return (nil, nil) }
     do {
         return (try await MonetisationService(client: app.client).status(), Date())
     } catch {
         return (nil, nil)
     }
+}
+
+/// Account plus acting identity, so a Money task keyed on it re-asks the
+/// gate after an identity switch instead of keeping the last identity's
+/// answer for the rest of the freshness window.
+@MainActor
+func moneyIdentityKey(_ app: AppEnvironment) -> String {
+    "\(app.auth.account?.accountId ?? "")|\(app.actingActor.actingActorId ?? "")"
 }
 
 /// The not-working mark a developer build carries on every Money surface.
@@ -84,12 +93,16 @@ struct MoneyPanelDoor: View {
                 door
             }
         }
-        .task {
+        .task(id: moneyIdentityKey(app)) {
+            status = nil; fetchedAt = nil
             (status, fetchedAt) = await loadMoneyStatus(app)
         }
         .sheet(isPresented: $showsPanel) {
             ModulaSheet(sizing: .full) {
-                MoneyPanelView(visibility: visibility, status: status)
+                // Re-fetched and re-gated on open: a door rendered before
+                // the freshness window ran out, or before a kill switch,
+                // can never present its stale snapshot.
+                MoneyPanelHost()
             }
             .modulaSheetStyle()
         }
@@ -136,6 +149,40 @@ struct MoneyPanelDoor: View {
 
 // MARK: - The Money panel
 
+/// Sheet host for the panel: it re-asks the gate with a fresh read rather
+/// than trusting the door that opened it, exactly like the comment tip
+/// host. Hidden dismisses at once -- no Money title, no permanent spinner.
+struct MoneyPanelHost: View {
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var status: MonetisationStatus?
+    @State private var fetchedAt: Date?
+    @State private var loaded = false
+
+    private var visibility: MoneyVisibility {
+        MoneyGate.ownPanel(
+            status: status, fetchedAt: fetchedAt,
+            developerMode: SettingsEligibility.currentDeveloperMode)
+    }
+
+    var body: some View {
+        Group {
+            if visibility.isVisible {
+                MoneyPanelView(visibility: visibility, status: status)
+            } else if loaded {
+                Color.clear.onAppear { dismiss() }
+            } else {
+                ProgressView().padding(20)
+            }
+        }
+        .task(id: moneyIdentityKey(app)) {
+            loaded = false; status = nil; fetchedAt = nil
+            (status, fetchedAt) = await loadMoneyStatus(app)
+            loaded = true
+        }
+    }
+}
+
 /// A panel, not a tab: Money earns a tab only when there is a real
 /// provider-held balance, and v1 has none -- so there is no balance
 /// hero and no fake zero dressed as earnings. Activity, creator payout
@@ -153,6 +200,15 @@ struct MoneyPanelView: View {
     @State private var financePendingRoute: AppRoute?
 
     var body: some View {
+        // Handed hidden this renders nothing at all, whoever presented it.
+        if visibility == .hidden {
+            EmptyView()
+        } else {
+            panel
+        }
+    }
+
+    private var panel: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 Text("Money")
@@ -265,7 +321,7 @@ struct MoneyPanelView: View {
     private var limitsAndHelpSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             sectionTitle("Limits and help")
-            if let money = status?.money,
+            if visibility == .live, let money = status?.money,
                money.tipMinimumMinor != nil || money.tipMaximumMinor != nil {
                 let currency = money.tipCurrency ?? status?.currency ?? ""
                 if let minimum = money.tipMinimumMinor {
@@ -275,7 +331,7 @@ struct MoneyPanelView: View {
                     amountRow("Largest tip at once", minor: maximum, currency: currency)
                 }
             } else {
-                secondary("Tip limits come from the server and haven't been sent yet, so no limit is stated here.")
+                secondary(visibility == .live ? "Tip limits come from the server and haven't been sent yet, so no limit is stated here." : "Tip limits come from the server when payments are real, so no amount is stated in this preview.")
             }
             secondary("A tip is a gift. It doesn't unlock anything, it is private by default, and modula takes 0% of it. Tips are 18+ only, to send and to receive, and usually can't be taken back. Every receipt will carry the payments provider's reference for help with that tip.")
         }
@@ -371,7 +427,7 @@ struct MoneyActivityRow: Identifiable, Equatable, Sendable {
     }
 
     var subtitle: String {
-        var parts = [MoneyGate.activityLabel(serverStatus: tip.status)]
+        var parts = [MoneyGate.activityLabel(serverStatus: tip.status, received: direction == .received)]
         if let date = SettingsISODate.parse(tip.createdAt) {
             parts.append(date.formatted(date: .abbreviated, time: .shortened))
         }
@@ -396,7 +452,7 @@ struct MoneyReceiptView: View {
                 Text(row.title)
                     .font(.title3.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
-                Text(MoneyGate.activityLabel(serverStatus: row.tip.status))
+                Text(MoneyGate.activityLabel(serverStatus: row.tip.status, received: row.direction == .received))
                     .font(.subheadline.weight(.semibold))
                 Text(MoneyGate.activityDetail(serverStatus: row.tip.status))
                     .font(.subheadline)
@@ -491,10 +547,13 @@ struct MoneyTipButton: View {
                 button
             }
         }
-        .task { (status, fetchedAt) = await loadMoneyStatus(app) }
+        .task(id: moneyIdentityKey(app)) {
+            status = nil; fetchedAt = nil
+            (status, fetchedAt) = await loadMoneyStatus(app)
+        }
         .sheet(isPresented: $showsSheet) {
             ModulaSheet(sizing: .form) {
-                MoneyTipSheet(recipient: recipient, visibility: visibility, status: status)
+                MoneyTipSheetHost(recipient: recipient)
             }
             .modulaSheetStyle()
         }
@@ -582,7 +641,10 @@ struct MoneyTipMenuButton: View {
                 .accessibilityIdentifier("money.tip.comment")
             }
         }
-        .task { (status, fetchedAt) = await loadMoneyStatus(app) }
+        .task(id: moneyIdentityKey(app)) {
+            status = nil; fetchedAt = nil
+            (status, fetchedAt) = await loadMoneyStatus(app)
+        }
     }
 }
 
@@ -618,7 +680,8 @@ struct MoneyTipSheetHost: View {
                 ProgressView().padding(20)
             }
         }
-        .task {
+        .task(id: moneyIdentityKey(app)) {
+            loaded = false; status = nil; fetchedAt = nil
             (status, fetchedAt) = await loadMoneyStatus(app)
             loaded = true
         }
@@ -652,6 +715,14 @@ struct MoneyTipSheet: View {
     }
 
     var body: some View {
+        if visibility == .hidden {
+            EmptyView()
+        } else {
+            sheet
+        }
+    }
+
+    private var sheet: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if visibility == .developerPreview {
@@ -713,7 +784,9 @@ struct MoneyTipSheet: View {
 
     @ViewBuilder
     private var amounts: some View {
-        let presets = money?.usablePresetsMinor ?? []
+        // No amount in a preview, even if a future server sends limits
+        // before the rest of the contract: the banner says none is real.
+        let presets = visibility == .live ? (money?.usablePresetsMinor ?? []) : []
         if presets.isEmpty || currency.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Amount").font(.subheadline.weight(.semibold))
