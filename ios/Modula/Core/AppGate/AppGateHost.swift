@@ -244,8 +244,24 @@ struct PreShellAuthHost: View {
     /// app session, and skipped if something (a deep link, sign-out) already opened an
     /// auth route.
     @State private var landingPassed = false
+    @State private var introPassed = false
+    private let introStore = CinematicIntroStore()
 
     var body: some View {
+        if showsIntro {
+            CinematicIntroView {
+                introStore.markSeen()
+                withAnimation(ModulaMotion.animation(.presentation, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
+                    introPassed = true
+                }
+            }
+            .transition(.opacity)
+        } else {
+            signedOutFlow
+        }
+    }
+
+    private var signedOutFlow: some View {
         ZStack {
             // One backdrop for the whole signed-out flow, created once: the wave keeps its
             // clock running while only the foreground (landing, onboarding, auth screens)
@@ -265,6 +281,17 @@ struct PreShellAuthHost: View {
             }
         }
         .environment(\.authBackdropHoisted, true)
+    }
+
+    /// Once, before the landing, and only at a genuinely new front
+    /// door. A deep link or an auth route already open goes straight
+    /// where it was headed; Settings can replay the film any time.
+    private var showsIntro: Bool {
+        !introPassed && CinematicIntroScript.shouldShow(
+            hasSeenIntro: introStore.hasSeenIntro,
+            hasSeenOnboarding: app.gate.onboarding.hasSeenOnboarding,
+            hasPendingRoute: !app.navigation.binding(for: .home).wrappedValue.isEmpty
+        )
     }
 
     private var showsLanding: Bool {
