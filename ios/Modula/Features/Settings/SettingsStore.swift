@@ -930,9 +930,14 @@ extension AppTab {
 
 // MARK: - Accessory bar customisation (tab bar v2)
 
-/// Where the slim accessory bar above the tab capsule shows. `ShellChromePolicy`
-/// still decides whether the chrome exists at all; this only chooses, inside
-/// bar-visible routes, whether the accessory layer is there.
+/// Where the accessory layer above the tab capsule can appear.
+/// `ShellChromePolicy` still decides whether the chrome exists at all;
+/// this only chooses, inside bar-visible routes, which of them carry
+/// it. `off` is the pre-2026-12-16 stored spelling, kept so an old
+/// snapshot (or a downgrade reading a new one) still decodes; a live
+/// value never holds it -- turning the layer off is
+/// `AccessoryBarPresentation.off`, and the scope it had is kept for
+/// when it comes back.
 enum AccessoryBarVisibility: String, CaseIterable, Codable, Identifiable, Sendable {
     case homeOnly, allTabs, off
     var id: Self { self }
@@ -940,6 +945,26 @@ enum AccessoryBarVisibility: String, CaseIterable, Codable, Identifiable, Sendab
         switch self {
         case .homeOnly: "Home only"
         case .allTabs: "All tabs"
+        case .off: "Off"
+        }
+    }
+    /// The scopes Settings offers; off lives in the presentation now.
+    static let scopes: [AccessoryBarVisibility] = [.homeOnly, .allTabs]
+}
+
+/// How the accessory layer stands (Andrei, 2026-12-16: the permanent
+/// second bar was "getting too much", and the ask was smaller, or a
+/// gesture to open it). On demand is the default: one bar, a small
+/// liquid handle above it, and the same contexts and actions in a
+/// compact tray when summoned. Always show is the old bar, kept whole
+/// -- a redesign is an offer, never a removal -- and Off is off.
+enum AccessoryBarPresentation: String, CaseIterable, Codable, Identifiable, Sendable {
+    case always, onDemand, off
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .always: "Always show"
+        case .onDemand: "On demand"
         case .off: "Off"
         }
     }
@@ -1001,6 +1026,10 @@ enum IdentityLongPressAction: String, CaseIterable, Codable, Identifiable, Senda
 ///
 /// v2 of this value adds the identity long-press choice, now that the
 /// gesture exists; a v1 snapshot simply has no key and defaults to Focus.
+/// v3 adds the presentation: a snapshot without the key was saved when
+/// the bar was permanent, so it migrates to on demand (the new
+/// default) with its scope, contexts and order untouched, and a
+/// stored off stays off.
 /// Deliberately still absent: a tab-scrub toggle. Scrub was not built —
 /// the Modules summon's recogniser re-decides engagement on every change
 /// and judges Reduce Motion / spatial-off only on release, so locking a
@@ -1008,9 +1037,11 @@ enum IdentityLongPressAction: String, CaseIterable, Codable, Identifiable, Senda
 /// design gate says Modules wins. A stored setting for a gesture that
 /// does not exist would be a fake knob.
 struct AccessoryBarCustomization: Equatable, Sendable {
-    static let currentVersion = 2
+    static let currentVersion = 3
     var version: Int
     var visibility: AccessoryBarVisibility
+    /// Always show, on demand (the tray), or off. See the enum.
+    var presentation: AccessoryBarPresentation
     /// Enabled contexts, in the user's order. Never empty after sanitising:
     /// a bar with no contexts is `.off`, said plainly in Settings, not an
     /// empty capsule.
@@ -1024,9 +1055,13 @@ struct AccessoryBarCustomization: Equatable, Sendable {
     init(version: Int = AccessoryBarCustomization.currentVersion,
          visibility: AccessoryBarVisibility,
          contexts: [AccessoryBarContext],
-         identityLongPress: IdentityLongPressAction = .focus) {
+         identityLongPress: IdentityLongPressAction = .focus,
+         presentation: AccessoryBarPresentation = .onDemand) {
         self.version = version
-        self.visibility = visibility
+        // The old spelling of off normalises here, once, so no caller
+        // can build a value whose scope and presentation disagree.
+        self.visibility = visibility == .off ? .homeOnly : visibility
+        self.presentation = visibility == .off ? .off : presentation
         self.contexts = contexts
         self.identityLongPress = identityLongPress
     }
@@ -1046,7 +1081,8 @@ struct AccessoryBarCustomization: Equatable, Sendable {
             version: Self.currentVersion,
             visibility: visibility,
             contexts: Self.sanitizedContexts(contexts.map(\.rawValue)),
-            identityLongPress: identityLongPress)
+            identityLongPress: identityLongPress,
+            presentation: presentation)
     }
 
     /// The contexts this route can actually perform, in the user's order.
@@ -1056,10 +1092,13 @@ struct AccessoryBarCustomization: Equatable, Sendable {
         sanitized.contexts.filter { isHome || $0 != .tools }
     }
 
-    /// Whether the accessory bar is on screen. Policy rules first: where
-    /// `ShellChromePolicy` hides the tab bar, this is gone with it.
+    /// Whether the accessory layer exists on this route at all -- the
+    /// permanent bar, or the handle and its tray. Policy rules first:
+    /// where `ShellChromePolicy` hides the tab bar, this is gone with
+    /// it. (The name predates the tray; the shell's one decider call
+    /// keeps it.)
     func showsBar(bottomBarVisible: Bool, isHome: Bool) -> Bool {
-        guard bottomBarVisible else { return false }
+        guard bottomBarVisible, presentation != .off else { return false }
         switch visibility {
         case .off: return false
         case .homeOnly: guard isHome else { return false }
@@ -1086,16 +1125,27 @@ struct AccessoryBarCustomization: Equatable, Sendable {
 }
 
 extension AccessoryBarCustomization: Codable {
-    private enum CodingKeys: String, CodingKey { case version, visibility, contexts, identityLongPress }
+    private enum CodingKeys: String, CodingKey { case version, visibility, contexts, identityLongPress, presentation, scope }
 
     /// Hand-decoded from raw strings so a context or visibility this build
     /// does not know is dropped/defaulted, never a failed decode that would
     /// take the whole appearance snapshot down with it.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let visibility = (try? container.decodeIfPresent(String.self, forKey: .visibility))
+        let storedVisibility = (try? container.decodeIfPresent(String.self, forKey: .visibility))
             .flatMap { $0 }
             .flatMap(AccessoryBarVisibility.init(rawValue:)) ?? .homeOnly
+        // A new snapshot writes the scope beside the legacy visibility
+        // (which reads off while the layer is off, so a downgrade
+        // honours it); an old one has only the visibility.
+        let scope = (try? container.decodeIfPresent(String.self, forKey: .scope))
+            .flatMap { $0 }
+            .flatMap(AccessoryBarVisibility.init(rawValue:))
+        let presentation = (try? container.decodeIfPresent(String.self, forKey: .presentation))
+            .flatMap { $0 }
+            .flatMap(AccessoryBarPresentation.init(rawValue:))
+            ?? (storedVisibility == .off ? .off : .onDemand)
+        let visibility = scope ?? (storedVisibility == .off ? .homeOnly : storedVisibility)
         let ids = (try? container.decodeIfPresent([String].self, forKey: .contexts)) ?? nil
         // Absent in a v1 snapshot, unknown in a future one: either way
         // Focus, the default, never a failed decode.
@@ -1105,13 +1155,20 @@ extension AccessoryBarCustomization: Codable {
         self.init(version: Self.currentVersion,
                   visibility: visibility,
                   contexts: Self.sanitizedContexts(ids ?? []),
-                  identityLongPress: identityLongPress)
+                  identityLongPress: identityLongPress,
+                  presentation: presentation)
     }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(Self.currentVersion, forKey: .version)
-        try container.encode(visibility.rawValue, forKey: .visibility)
+        // The legacy key still says off plainly, so an older build
+        // reading this snapshot never resurrects a bar that was
+        // turned off; the scope rides beside it for this build.
+        try container.encode((presentation == .off ? AccessoryBarVisibility.off : visibility).rawValue,
+                             forKey: .visibility)
+        try container.encode(visibility.rawValue, forKey: .scope)
+        try container.encode(presentation.rawValue, forKey: .presentation)
         try container.encode(contexts.map(\.rawValue), forKey: .contexts)
         try container.encode(identityLongPress.rawValue, forKey: .identityLongPress)
     }

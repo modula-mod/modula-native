@@ -623,9 +623,11 @@ final class VideoFaults1213Tests: XCTestCase {
 
 final class IdentityFlow1214Tests: XCTestCase {
     private func set(_ content: [ProfileShelfTab], personal: Bool = true, links: Bool = false,
-                     owner: Bool = false, modules: Bool = false) -> ProfileShelfSet {
+                     owner: Bool = false, modules: Bool = false,
+                     following: Int = 0) -> ProfileShelfSet {
         ProfileIdentityFlow.shelfSet(content: content, isPersonal: personal, hasLinks: links,
-                                     isOwner: owner, hasRealModules: modules)
+                                     isOwner: owner, hasRealModules: modules,
+                                     followingCount: following)
     }
 
     // MARK: Shelf set and hidden built-ins
@@ -687,11 +689,24 @@ final class IdentityFlow1214Tests: XCTestCase {
     }
 
     func testNonPersonGainsOnlyTheReadItReallyHas() {
+        // No write path fills a secondary's following, so its count is
+        // structurally zero and zero is no shelf; a real count, if one
+        // ever arrives, carries the actor-keyed read it points at.
+        // Modules join only from featured ids in the content set.
         XCTAssertEqual(set([.posts, .media], personal: false, links: true, modules: true).bar,
                        [.posts, .media, .followers])
         XCTAssertEqual(set([.posts], personal: false).bar, [.posts, .followers])
+        XCTAssertEqual(set([.posts, .media, .modules], personal: false, modules: true).bar,
+                       [.posts, .media, .modules, .followers])
+        XCTAssertEqual(set([.posts, .media], personal: false, following: 3).bar,
+                       [.posts, .media, .followers, .following])
+        XCTAssertFalse(set([.posts, .following], personal: false).bar.contains(.following),
+                       "Even if a payload carried it, a zero following is no shelf")
+        // A person's Following is theirs at zero too.
+        XCTAssertTrue(set([.posts]).bar.contains(.following))
         let page = set([.posts, .media], personal: false, links: true)
         XCTAssertFalse(page.canOpen(.following))
+        XCTAssertTrue(set([.posts, .media], personal: false, following: 3).canOpen(.following))
         XCTAssertFalse(page.canOpen(.modules))
         XCTAssertFalse(page.canOpen(.connections))
         XCTAssertTrue(page.canOpen(.posts))
@@ -724,12 +739,16 @@ final class IdentityFlow1214Tests: XCTestCase {
         }
         XCTAssertNil(ProfileIdentityFlow.initialLanding(
             section: .overview, set: person, loadState: .loaded, hasProfile: true))
-        // A kind surface lands on its followers and invents no following.
+        // A kind surface lands on its followers and invents no
+        // following at a structural zero; a real count lands there.
         let page = set([.posts, .media], personal: false)
         XCTAssertEqual(ProfileIdentityFlow.initialLanding(
             section: .followers, set: page, loadState: .loaded, hasProfile: true), .followers)
         XCTAssertNil(ProfileIdentityFlow.initialLanding(
             section: .following, set: page, loadState: .loaded, hasProfile: true))
+        XCTAssertEqual(ProfileIdentityFlow.initialLanding(
+            section: .following, set: set([.posts, .media], personal: false, following: 3),
+            loadState: .loaded, hasProfile: true), .following)
         // A hidden built-in's route un-hides nothing for a visitor;
         // the owner lands on it transiently.
         XCTAssertNil(ProfileIdentityFlow.initialLanding(

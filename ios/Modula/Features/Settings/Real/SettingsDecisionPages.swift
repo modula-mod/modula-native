@@ -139,7 +139,7 @@ struct PasskeysSettingsView: View {
         .navigationTitle("Passkeys")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
-        .refreshable { await load() }
+        .modulaRefreshable { await load() }
     }
 
     nonisolated static func detail(_ passkey: RegisteredPasskey) -> String {
@@ -245,7 +245,7 @@ struct ConnectorsSettingsView: View {
         .navigationTitle("Connectors")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
-        .refreshable { await load() }
+        .modulaRefreshable { await load() }
     }
 
     nonisolated static func connectionTitle(_ value: JSONValue) -> String {

@@ -707,7 +707,7 @@ struct InMailThreadView: View {
         .scrollDismissesKeyboard(.interactively)
         // Plain refreshable, not the shared effect: that one announces
         // "Updated" to VoiceOver whatever happened, and this load can fail.
-        .refreshable { await app.inMail.loadThread(threadID) }
+        .modulaRefreshable { await app.inMail.loadThread(threadID) }
         // A10: messages fade under the nav bar on the shared progressive
         // edge blur, the same treatment as the inbox list top.
         .modulaEdgeBlur(.top, height: ModulaEdgeBlur.restingFade)
@@ -980,25 +980,9 @@ private struct InMailActionErrorBanner: View {
     let onDismiss: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: ModulaSpacing.xs) {
-            Label(message, systemImage: "exclamationmark.circle")
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(.red)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: ModulaSpacing.xs)
-            Button {
-                onDismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.footnote.weight(.semibold))
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Dismiss")
-            .accessibilityIdentifier("\(identifier).dismiss")
-        }
-        .accessibilityIdentifier(identifier)
+        // Held in the island like every other store failure (2026-12-16);
+        // the failed reply's own card in the thread is unchanged.
+        ModulaErrorBanner(message: message, identifier: identifier, onDismiss: onDismiss)
     }
 }
 

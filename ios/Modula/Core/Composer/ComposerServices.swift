@@ -70,9 +70,7 @@ final class ModulaLinkPreviewStore {
     private var inflight: [URL: Task<ModulaLinkPreviewData?, Never>] = [:]
 
     func preview(for url: URL, client: GreenfieldClient) async -> ModulaLinkPreviewData? {
-        if let cached = cache[url] { return cached }
-        if let task = inflight[url] { return await task.value }
-        let task = Task<ModulaLinkPreviewData?, Never> {
+        await preview(for: url) {
             let encoded = url.absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
             guard let value = try? await client.authenticatedJSON("GET", path: "/v1/link-previews?url=\(encoded)"),
                   let preview = value["preview"], preview["title"] != nil || preview["imageUrl"] != nil else { return nil }
@@ -86,6 +84,19 @@ final class ModulaLinkPreviewStore {
                 siteName: preview["siteName"]?.string
             )
         }
+    }
+
+    /// Central guard, and the test seam: only an external web link is
+    /// ever unfurled. A modula route, an unavailable modula address or
+    /// a reserved flow (a reset or verification link may carry a token
+    /// in its query) never reaches the fetcher, so merely appearing in
+    /// a post, comment or profile cannot send its full address to the
+    /// unfurl endpoint -- whatever the call site did.
+    func preview(for url: URL, fetch: @escaping @MainActor () async -> ModulaLinkPreviewData?) async -> ModulaLinkPreviewData? {
+        guard ModulaIncomingLink.isExternalWeb(url) else { return nil }
+        if let cached = cache[url] { return cached }
+        if let task = inflight[url] { return await task.value }
+        let task = Task<ModulaLinkPreviewData?, Never> { await fetch() }
         inflight[url] = task
         let result = await task.value
         inflight[url] = nil

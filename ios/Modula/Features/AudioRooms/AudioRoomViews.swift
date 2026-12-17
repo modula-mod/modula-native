@@ -81,7 +81,7 @@ struct AudioRoomsListView: View {
             }
         }
         .task { await store.load() }
-        .refreshable { await store.load() }
+        .modulaRefreshable { await store.load() }
     }
 
     private var roomsList: some View {
@@ -510,7 +510,7 @@ struct AudioRoomDetailView: View {
         .onDisappear {
             store.clearPreview()
         }
-        .refreshable {
+        .modulaRefreshable {
             if inRoom { await store.refreshCurrentRoom() }
             else { await store.loadPreview(roomID: roomID) }
         }

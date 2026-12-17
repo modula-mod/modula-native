@@ -545,6 +545,9 @@ struct MessageLinkPreview: View {
             }
         }
         .task(id: url) {
+            // Never fetch web metadata for a modula link: the card is a
+            // native destination, not a page (and the page may not exist).
+            guard ModulaIncomingLink.isExternalWeb(url) else { failed = true; return }
             if let cached = MessageLinkMetadataCache.shared.metadata(for: url) {
                 metadata = cached
                 await loadImages(cached)
@@ -621,6 +624,13 @@ private struct MessageLinkInspectorModifier: ViewModifier {
                 // browser; only links worth a second look (http, punycode, user@host, other apps)
                 // stop at the inspector first.
                 // Settings → Links → "Check chat links first" shows the inspector for every link.
+                // A modula link is not a website to inspect: it opens the
+                // real screen (or the honest unavailable state) directly,
+                // even when every chat link is set to be checked first.
+                if ModulaIncomingLink.classify(url) != .external, ModulaIncomingLink.classify(url) != .reserved {
+                    ModulaLinkRouter.open(url, source: nil, chat: context)
+                    return .handled
+                }
                 if !UserDefaults.standard.bool(forKey: "settings.links.inspectChatLinks"),
                    !MessageLinkInspectorSheet.needsInspection(url) {
                     ModulaLinkRouter.open(url, source: nil, chat: context)

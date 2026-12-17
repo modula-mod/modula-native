@@ -602,14 +602,10 @@ final class MessagingExtras {
         }
     }
 
-    // Toast
+    // Toast: the one island, like every other confirmation (2026-12-16).
     func show(_ text: String) {
-        toast = text
         toastTask?.cancel()
-        toastTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(2.2))
-            guard !Task.isCancelled else { return }
-            self?.toast = nil
-        }
+        toast = nil
+        ModulaToastCenter.shared.show(text, symbol: "checkmark.circle", tone: .info)
     }
 }

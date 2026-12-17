@@ -95,7 +95,7 @@ struct CreatorStudioView: View {
         .navigationBarTitleDisplayMode(.inline)
         .fullScreenCover(isPresented: $showsLive) { LiveHostFlow() }
         .task { await load() }
-        .refreshable { await load() }
+        .modulaRefreshable { await load() }
     }
 
     // MARK: - Next up

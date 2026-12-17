@@ -276,7 +276,7 @@ struct ProfilePostTile: View {
                 }
             }
             .overlay(alignment: .bottomLeading) {
-                if post.likeCount > 0 {
+                if mediaURL != nil, post.likeCount > 0 {
                     Label("\(post.likeCount)", systemImage: post.liked ? "heart.fill" : "heart")
                         .font(.caption2.weight(.semibold))
                         .labelStyle(.titleAndIcon)
@@ -293,29 +293,49 @@ struct ProfilePostTile: View {
             .accessibilityAddTraits(.isButton)
     }
 
+    /// Plain and readable (Andrei, 2026-12-16: a text post was a
+    /// huge grey slab with three lines lost in it). The page's own
+    /// surface, one quiet identity-colour rule, the words at reading
+    /// size, and the real date and engagement the DTO sent -- a zero
+    /// count is not printed as furniture.
     private var textTile: some View {
-        ZStack(alignment: .topLeading) {
-            LinearGradient(
-                colors: [tint.opacity(scheme == .dark ? 0.42 : 0.28), tint.modulaAdjusted(hue: 0.1).opacity(scheme == .dark ? 0.16 : 0.1)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                if let module = post.module {
-                    Label(module.name ?? "Module", systemImage: "shippingbox.fill")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(tint)
-                        .lineLimit(1)
-                }
-                Text(post.text?.isEmpty == false ? post.text! : (post.link?.title ?? "Post"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(5)
-                    .multilineTextAlignment(.leading)
+        VStack(alignment: .leading, spacing: 8) {
+            Rectangle().fill(tint).frame(width: 28, height: 3)
+                .accessibilityHidden(true)
+            if let module = post.module {
+                Label(module.name ?? "Module", systemImage: "shippingbox.fill")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(tint)
+                    .lineLimit(1)
             }
-            .padding(9)
+            Text(post.text?.isEmpty == false ? post.text! : (post.link?.title ?? "Post"))
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+                .lineLimit(7)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Spacer(minLength: 0)
+            HStack(spacing: 10) {
+                Text(post.createdAt.formatted(.dateTime.day().month(.abbreviated).year()))
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: 0)
+                if post.likeCount > 0 {
+                    Label("\(post.likeCount)", systemImage: post.liked ? "heart.fill" : "heart")
+                }
+                if post.replyCount > 0 {
+                    Label("\(post.replyCount)", systemImage: "bubble.right")
+                }
+                if post.repostCount > 0 {
+                    Label("\(post.repostCount)", systemImage: "arrow.2.squarepath")
+                }
+            }
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
         }
-        .modulaScrollSpecular(strength: 0.7)
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Color.primary.opacity(scheme == .dark ? 0.08 : 0.045))
     }
 
     private func isVisual(_ media: SocialPostMedia) -> Bool {
@@ -1948,11 +1968,52 @@ enum CircleMediaCanvasLayout {
 /// most `CircleMediaCanvasLayout.cap` visual media posts and says so
 /// when it is holding fewer than the identity has loaded. Only posts
 /// the identity page already loaded (and was allowed to load) appear;
-/// nothing is fetched, invented or reordered here.
+/// nothing is invented or reordered here; paging is the
+/// caller's store, reached only from the end sentinel below.
+/// What Circles may show. The layout is a way of looking at the
+/// Posts shelf, never a filter on it: Andrei's Builders team had
+/// one real text post and Posts answered "No media to explore"
+/// (2026-12-16). Media empty belongs to the Media tab alone.
+enum ProfileCirclesPolicy: Equatable {
+    case empty
+    case gridOnly
+    case canvas
+    case canvasAndGrid
+
+    static func content(mediaCount: Int, otherCount: Int) -> ProfileCirclesPolicy {
+        switch (mediaCount > 0, otherCount > 0) {
+        case (false, false): .empty
+        case (false, true): .gridOnly
+        case (true, false): .canvas
+        case (true, true): .canvasAndGrid
+        }
+    }
+
+    /// The end sentinel is the shelf's, not either half's: a
+    /// media-only canvas has no grid tile to reach the end from, and
+    /// a mixed shelf stalls when a new page adds only media, because
+    /// the grid's last tile never moves. Whenever the caller says
+    /// more posts exist and something is on show, the footer stands.
+    static func showsEndSentinel(mediaCount: Int, otherCount: Int, hasMore: Bool) -> Bool {
+        hasMore && (mediaCount > 0 || otherCount > 0)
+    }
+
+    /// A new page is a new sentinel, even when it changed neither
+    /// the canvas's height nor the grid's last tile, so a footer
+    /// already on screen asks again instead of sitting spent.
+    static func endKey(postCount: Int, lastPostID: String?) -> String {
+        "\(postCount)|\(lastPostID ?? "")"
+    }
+}
+
 struct ProfileCircleMediaCanvas: View {
     let posts: [SocialPost]
     var tint: Color
     var onOpen: (SocialPost) -> Void
+    /// The caller's word that another page exists; the store's own
+    /// in-flight and cursor guards still decide the fetch.
+    var hasMore: Bool = false
+    var onReachEnd: (() -> Void)? = nil
 
     @State private var exploring = false
     /// A post tapped inside Explore, opened once the cover has actually
@@ -1960,6 +2021,7 @@ struct ProfileCircleMediaCanvas: View {
     @State private var pendingPost: SocialPost?
 
     private var mediaPosts: [SocialPost] { posts.filter(Self.hasVisualMedia) }
+    private var otherPosts: [SocialPost] { posts.filter { !Self.hasVisualMedia($0) } }
 
     /// The same visual test the grid tile makes: a thumbnail or preview,
     /// or an image-like original. Audio and files keep the grid and list.
@@ -1972,45 +2034,95 @@ struct ProfileCircleMediaCanvas: View {
 
     var body: some View {
         let media = mediaPosts
-        if media.isEmpty {
+        let other = otherPosts
+        VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+            content(media: media, other: other)
+            if ProfileCirclesPolicy.showsEndSentinel(
+                mediaCount: media.count, otherCount: other.count, hasMore: hasMore),
+               onReachEnd != nil {
+                endSentinel
+            }
+        }
+    }
+
+    /// One footer for every split, after canvas and grid alike. Lazy,
+    /// so it is reached by scrolling rather than by opening the
+    /// shelf, and re-identified by the loaded tail so a page that
+    /// adds only media re-arms it while it is still on screen.
+    private var endSentinel: some View {
+        LazyVStack {
+            ProgressView()
+                .controlSize(.small)
+                .frame(maxWidth: .infinity, minHeight: 32)
+                .onAppear { onReachEnd?() }
+                .onScrollVisibilityChange(threshold: 0.01) { visible in
+                    if visible { onReachEnd?() }
+                }
+                .accessibilityHidden(true)
+        }
+        .id(ProfileCirclesPolicy.endKey(postCount: posts.count, lastPostID: posts.last?.id))
+        .accessibilityIdentifier("profile.circles.end")
+    }
+
+    @ViewBuilder
+    private func content(media: [SocialPost], other: [SocialPost]) -> some View {
+        switch ProfileCirclesPolicy.content(mediaCount: media.count, otherCount: other.count) {
+        case .empty:
             ModulaEmptyState(
-                title: "No media to explore",
-                message: "Circles show this identity's photo and video posts. The grid and list show every post.",
+                title: "No posts yet",
+                message: "Posts from this identity will appear here.",
                 symbol: "circles.hexagongrid"
             )
             .padding(.vertical, 8)
             .accessibilityIdentifier("profile.circles.empty")
-        } else {
-            let shown = Array(media.prefix(CircleMediaCanvasLayout.cap))
-            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                preview(shown)
-                HStack(spacing: ModulaSpacing.sm) {
-                    Text(caption(total: media.count, exploring: false))
-                        .font(.footnote)
+        case .gridOnly:
+            // Every post is text, audio or a file: Posts shows them,
+            // in the grid, rather than claiming there is no media.
+            ProfilePostGrid(posts: other, tint: tint, onOpen: onOpen)
+                .accessibilityIdentifier("profile.circles.textGrid")
+        case .canvas, .canvasAndGrid:
+            VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+                canvas(media)
+                if !other.isEmpty {
+                    Text("More posts")
+                        .font(.caption.weight(.bold)).tracking(1.2)
                         .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    Button("Explore") { exploring = true }
-                        .font(.footnote.weight(.semibold))
-                        .frame(minHeight: ModulaLayout.minimumTouch)
-                        .accessibilityIdentifier("profile.circles.explore")
+                    ProfilePostGrid(posts: other, tint: tint, onOpen: onOpen)
                 }
             }
-            .accessibilityIdentifier("profile.circles")
-            .fullScreenCover(isPresented: $exploring, onDismiss: {
-                if let post = pendingPost {
-                    pendingPost = nil
-                    onOpen(post)
-                }
-            }) {
-                ProfileCircleMediaExplore(
-                    shown: shown,
-                    caption: caption(total: media.count, exploring: true),
-                    tint: tint
-                ) { post in
-                    pendingPost = post
-                    exploring = false
-                }
+        }
+    }
+
+    private func canvas(_ media: [SocialPost]) -> some View {
+        let shown = Array(media.prefix(CircleMediaCanvasLayout.cap))
+        return VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            preview(shown)
+            HStack(spacing: ModulaSpacing.sm) {
+                Text(caption(total: media.count, exploring: false))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button("Explore") { exploring = true }
+                    .font(.footnote.weight(.semibold))
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                    .accessibilityIdentifier("profile.circles.explore")
+            }
+        }
+        .accessibilityIdentifier("profile.circles")
+        .fullScreenCover(isPresented: $exploring, onDismiss: {
+            if let post = pendingPost {
+                pendingPost = nil
+                onOpen(post)
+            }
+        }) {
+            ProfileCircleMediaExplore(
+                shown: shown,
+                caption: caption(total: media.count, exploring: true),
+                tint: tint
+            ) { post in
+                pendingPost = post
+                exploring = false
             }
         }
     }
