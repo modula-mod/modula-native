@@ -818,4 +818,125 @@ final class StoryCameraPolicyTests: XCTestCase {
         XCTAssertEqual(ModulaPhotoPickerRules.toggled(selection: ["a"], id: "b", maxSelection: 2), ["a", "b"])
         XCTAssertNil(ModulaPhotoPickerRules.toggled(selection: ["a", "b"], id: "c", maxSelection: 2))
     }
+
+    // MARK: - Liquid Glass camera gestures (2026-12-17 QA slice D)
+
+    /// The carousel steps between capture modes only: Create and
+    /// Layout are routes in the side dock, so a swipe can never
+    /// eject somebody out of the camera, and a restricted stage
+    /// invents no modes.
+    func testCarouselHoldsCaptureModesOnly() {
+        XCTAssertEqual(StoryCameraModeCarousel.captureModes(from: StoryCaptureMode.allCases),
+                       [.photo, .video, .boomerang, .handsFree, .ar])
+        XCTAssertEqual(StoryCameraModeCarousel.captureModes(from: [.photo, .video]),
+                       [.photo, .video])
+        XCTAssertEqual(StoryCameraModeCarousel.captureModes(from: [.photo]), [.photo])
+        XCTAssertEqual(StoryCameraModeCarousel.captureModes(from: []), [])
+        // Every mode the carousel can draw carries its own glyph.
+        for mode in StoryCaptureMode.allCases {
+            XCTAssertFalse(mode.systemImage.isEmpty, mode.rawValue)
+        }
+    }
+
+    func testCarouselStepsOnceAndNeverWraps() {
+        let modes: [StoryCaptureMode] = [.photo, .video, .boomerang, .handsFree, .ar]
+        XCTAssertEqual(StoryCameraModeCarousel.stepped(modes, from: .photo, by: 1), .video)
+        XCTAssertEqual(StoryCameraModeCarousel.stepped(modes, from: .boomerang, by: -1), .video)
+        // A big flick is still one mode, never a jump across the bar.
+        XCTAssertEqual(StoryCameraModeCarousel.stepped(modes, from: .photo, by: 4), .video)
+        XCTAssertNil(StoryCameraModeCarousel.stepped(modes, from: .photo, by: -1))
+        XCTAssertNil(StoryCameraModeCarousel.stepped(modes, from: .ar, by: 1))
+        XCTAssertNil(StoryCameraModeCarousel.stepped(modes, from: .video, by: 0))
+        XCTAssertNil(StoryCameraModeCarousel.stepped(modes, from: .text, by: 1))
+    }
+
+    func testCarouselDragDistanceFlickAndEndResistance() {
+        // Left brings the next mode in; a short flick counts by
+        // where the finger was heading, a wobble counts for nothing.
+        XCTAssertEqual(StoryCameraModeCarousel.step(translation: -40, predicted: -40), 1)
+        XCTAssertEqual(StoryCameraModeCarousel.step(translation: 40, predicted: 40), -1)
+        XCTAssertEqual(StoryCameraModeCarousel.step(translation: -16, predicted: -160), 1)
+        XCTAssertEqual(StoryCameraModeCarousel.step(translation: 16, predicted: 160), -1)
+        XCTAssertEqual(StoryCameraModeCarousel.step(translation: -10, predicted: -30), 0)
+
+        let modes: [StoryCaptureMode] = [.photo, .video, .boomerang]
+        // Freely while there is a mode that way, capped inside the glass.
+        XCTAssertEqual(StoryCameraModeCarousel.offset(translation: -50, modes: modes, selected: .video), -50)
+        XCTAssertEqual(StoryCameraModeCarousel.offset(translation: -300, modes: modes, selected: .video), -76)
+        // Resistance at either end, so the labels never promise a
+        // mode that is not there.
+        XCTAssertEqual(StoryCameraModeCarousel.offset(translation: 80, modes: modes, selected: .photo), 20)
+        XCTAssertEqual(StoryCameraModeCarousel.offset(translation: -80, modes: modes, selected: .boomerang), -20)
+        XCTAssertEqual(StoryCameraModeCarousel.offset(translation: 50, modes: modes, selected: .text), 0)
+    }
+
+    /// One travelling finger, one meaning: filters where the
+    /// photo carries them, modes where a filter would be a lie
+    /// over a raw recording, trays vertically — and nothing at
+    /// all while recording, pinching or mode-locked.
+    func testPreviewSwipeMeansOneThingPerMode() {
+        func action(_ translation: CGSize, mode: StoryCaptureMode = .photo,
+                    recording: Bool = false, locked: Bool = false,
+                    pinching: Bool = false) -> StoryCameraSwipeAction? {
+            StoryCameraSwipePolicy.action(translation: translation, mode: mode,
+                                          isRecording: recording, modeLocked: locked,
+                                          pinching: pinching)
+        }
+        XCTAssertEqual(action(CGSize(width: -80, height: 6)), .filter(step: 1))
+        XCTAssertEqual(action(CGSize(width: 80, height: 6)), .filter(step: -1))
+        XCTAssertEqual(action(CGSize(width: -80, height: 6), mode: .video), .mode(step: 1))
+        XCTAssertEqual(action(CGSize(width: 80, height: 6), mode: .boomerang), .mode(step: -1))
+        XCTAssertEqual(action(CGSize(width: -80, height: 6), mode: .handsFree), .mode(step: 1))
+        XCTAssertEqual(action(CGSize(width: 4, height: -90)), .showFilters)
+        XCTAssertEqual(action(CGSize(width: 4, height: 90)), .hideTrays)
+
+        // The AR session owns its taps; the routes are not modes.
+        for mode in [StoryCaptureMode.ar, .text, .layout] {
+            XCTAssertNil(action(CGSize(width: -80, height: 0), mode: mode), mode.rawValue)
+        }
+        // No tray is promised in a recording mode.
+        XCTAssertNil(action(CGSize(width: 0, height: -90), mode: .video))
+        // Recording owns the camera, including a photo hold: the
+        // preview filter must never change over a raw file.
+        XCTAssertNil(action(CGSize(width: -80, height: 0), recording: true))
+        XCTAssertNil(action(CGSize(width: -80, height: 0), mode: .video, recording: true))
+        // A pinch's travelling finger is not a swipe.
+        XCTAssertNil(action(CGSize(width: -80, height: 0), pinching: true))
+        // A countdown or recorded clips lock the mode, not the filter.
+        XCTAssertNil(action(CGSize(width: -80, height: 0), mode: .video, locked: true))
+        XCTAssertEqual(action(CGSize(width: -80, height: 0), locked: true), .filter(step: 1))
+        // A tap's wobble and a diagonal are neither gesture, so
+        // tap to focus keeps its still finger.
+        XCTAssertNil(action(CGSize(width: -20, height: 4)))
+        XCTAssertNil(action(CGSize(width: -60, height: 55)))
+        XCTAssertNil(action(CGSize(width: 4, height: -30)))
+    }
+
+    func testFilterSwipeClampsAtTheCatalogueEnds() {
+        let ids = ["none", "vivid", "warm"]
+        XCTAssertEqual(StoryCameraSwipePolicy.steppedID(ids, from: "none", by: 1), "vivid")
+        XCTAssertEqual(StoryCameraSwipePolicy.steppedID(ids, from: "warm", by: -1), "vivid")
+        XCTAssertNil(StoryCameraSwipePolicy.steppedID(ids, from: "none", by: -1))
+        XCTAssertNil(StoryCameraSwipePolicy.steppedID(ids, from: "warm", by: 1))
+        XCTAssertNil(StoryCameraSwipePolicy.steppedID(ids, from: "a-forge-look", by: 1))
+    }
+
+    /// The visible stops come from the live lens, so no button
+    /// promises a zoom the device does not have — and a lens
+    /// that barely zooms still gets a real second stop.
+    func testZoomStopsFollowTheLiveLens() {
+        XCTAssertEqual(StoryCameraZoom.stops(maxZoom: 15), [1, 2, 5, 10])
+        XCTAssertEqual(StoryCameraZoom.stops(maxZoom: 10), [1, 2, 5, 10])
+        XCTAssertEqual(StoryCameraZoom.stops(maxZoom: 6), [1, 2, 5])
+        XCTAssertEqual(StoryCameraZoom.stops(maxZoom: 4), [1, 2])
+        XCTAssertEqual(StoryCameraZoom.stops(maxZoom: 1.8), [1, 1.8])
+        XCTAssertEqual(StoryCameraZoom.stops(maxZoom: 1), [1])
+        XCTAssertEqual(StoryCameraZoom.stops(maxZoom: .nan), [1])
+        XCTAssertTrue(StoryCameraZoom.isSelected(stop: 2, zoom: 2.04))
+        XCTAssertFalse(StoryCameraZoom.isSelected(stop: 2, zoom: 3.4))
+        XCTAssertEqual(StoryCameraZoom.label(1), "1×")
+        XCTAssertEqual(StoryCameraZoom.label(10), "10×")
+        XCTAssertEqual(StoryCameraZoom.label(1.8), "1.8×")
+        XCTAssertEqual(StoryCameraZoom.label(3.42), "3.4×")
+    }
 }
