@@ -42,6 +42,7 @@ enum ProfileShelfLoadPolicy {
 @MainActor @Observable
 final class ProfileStore {
     private let repository: GreenfieldProfileRepository
+    private let muteService: any IdentityMuteService
     private let client: GreenfieldClient
     private let posts: PostStateStore?
     private(set) var sessions: [String: ProfileSessionState] = [:]
@@ -69,9 +70,12 @@ final class ProfileStore {
 
     var ownProfile: ModulaProfile? { sessions["me"]?.profile ?? sessions.first(where: { $0.key.hasPrefix("me") })?.value.profile }
 
-    init(client: GreenfieldClient, posts: PostStateStore? = nil) {
+    init(client: GreenfieldClient, posts: PostStateStore? = nil,
+         muteService: (any IdentityMuteService)? = nil) {
         self.client = client
-        self.repository = GreenfieldProfileRepository(client: client)
+        let repository = GreenfieldProfileRepository(client: client)
+        self.repository = repository
+        self.muteService = muteService ?? repository
         self.posts = posts
     }
 
@@ -665,10 +669,10 @@ final class ProfileStore {
             if muteListLoaded || !force { return }
         }
         let epoch = accountEpoch
-        let repository = self.repository
+        let muteService = self.muteService
         let task = Task { @MainActor in
             do {
-                let loaded = try await repository.mutedIdentities()
+                let loaded = try await muteService.mutedIdentities()
                 guard epoch == self.accountEpoch else { return }
                 // A write that landed while the read was out is newer
                 // than the read for its own identity.
@@ -708,9 +712,9 @@ final class ProfileStore {
         defer { muteBusyIDs.remove(profileID) }
         do {
             if muted {
-                try await repository.mute(profileID: profileID)
+                try await muteService.mute(profileID: profileID)
             } else {
-                try await repository.unmute(profileID: profileID)
+                try await muteService.unmute(profileID: profileID)
             }
             guard epoch == accountEpoch else { return false }
             actionError = nil

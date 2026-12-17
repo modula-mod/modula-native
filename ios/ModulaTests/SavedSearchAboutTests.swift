@@ -286,33 +286,33 @@ final class BatchPFixedFormatterTests: XCTestCase {
 /// categories production accepts.
 @MainActor
 final class IdentityMenuMuteTests: XCTestCase {
-    private func list(_ ids: [String], hasMore: Bool? = nil) -> IdentityMuteList {
+    private func list(_ ids: [String], hasMore: Bool? = nil) throws -> IdentityMuteList {
         var value: [String: JSONValue] = [
             "items": .array(ids.map { .object(["profileId": .string($0)]) })
         ]
         if let hasMore { value["hasMore"] = .bool(hasMore) }
-        return IdentityMuteList.decode(.object(value))
+        return try IdentityMuteList.decode(.object(value))
     }
 
-    func testMuteStateComesFromTheServerListAndSurvivesRelaunch() {
+    func testMuteStateComesFromTheServerListAndSurvivesRelaunch() throws {
         // A fresh launch has no memory of the tap: the same server
         // list is the whole persistence story, and it must answer
         // muted again.
-        let read = list(["profile-team", "profile-person"])
+        let read = try list(["profile-team", "profile-person"])
         XCTAssertEqual(read.state(profileID: "profile-team"), .muted)
         XCTAssertEqual(read.state(profileID: "profile-person"), .muted)
         XCTAssertEqual(read.state(profileID: "profile-other"), .unmuted)
-        XCTAssertEqual(list(["profile-team"]).state(profileID: "profile-team"), .muted)
+        XCTAssertEqual(try list(["profile-team"]).state(profileID: "profile-team"), .muted)
     }
 
-    func testTruncatedListNeverCallsAnAbsentIdentityUnmuted() {
-        let full = list((0..<IdentityMuteList.productionLimit).map { "p\($0)" })
+    func testTruncatedListNeverCallsAnAbsentIdentityUnmuted() throws {
+        let full = try list((0..<IdentityMuteList.productionLimit).map { "p\($0)" })
         XCTAssertTrue(full.truncated)
         XCTAssertEqual(full.state(profileID: "p1"), .muted)
         XCTAssertEqual(full.state(profileID: "absent"), .unconfirmed)
         // Server #543's additive signal, when it lands.
-        XCTAssertTrue(list(["a"], hasMore: true).truncated)
-        XCTAssertFalse(list(["a"], hasMore: false).truncated)
+        XCTAssertTrue(try list(["a"], hasMore: true).truncated)
+        XCTAssertFalse(try list(["a"], hasMore: false).truncated)
         // Idempotent mute is still offerable; a failed read is not.
         XCTAssertEqual(IdentityMuteState.unconfirmed.requestedMuted, true)
         XCTAssertEqual(IdentityMuteState.muted.requestedMuted, false)
@@ -408,5 +408,139 @@ final class IdentityMenuMuteTests: XCTestCase {
         XCTAssertEqual(IdentityPresentation.resolve(rawKind: "team", pageCategory: nil), .team)
         XCTAssertEqual(IdentityPresentation.resolve(rawKind: "organisation", pageCategory: nil), .organisation)
         XCTAssertNotEqual(IdentityPresentation.resolve(rawKind: "team", pageCategory: "community"), .team)
+    }
+
+    func testMalformedMutesResponseFailsInsteadOfGuessingUnmuted() throws {
+        // A real empty list is a fact; a malformed one is not.
+        let empty = try IdentityMuteList.decode(.object(["items": .array([])]))
+        XCTAssertFalse(empty.truncated)
+        XCTAssertEqual(empty.state(profileID: "anyone"), .unmuted)
+        let malformed: [JSONValue] = [
+            .object([:]),
+            .object(["items": .null]),
+            .object(["items": .object([:])]),
+            .object(["items": .array([.object([:])])]),
+            .object(["items": .array([.object(["profileId": .string("")])])]),
+            .object(["items": .array([.object(["profileId": .string("  ")])])]),
+            .object(["items": .array([.object(["profileId": .number(7)])])]),
+            .object(["items": .array([
+                .object(["profileId": .string("real")]),
+                .object(["handle": .string("no-id")])])]),
+            .object(["items": .array([]), "hasMore": .string("yes")]),
+            .array([]),
+        ]
+        for value in malformed {
+            XCTAssertThrowsError(try IdentityMuteList.decode(value), "\(value)") { error in
+                XCTAssertEqual(error as? IdentityMuteList.DecodeError, .malformed)
+            }
+        }
+    }
+
+    func testMalformedMutesReadLandsInRetryStateNotUnmuted() async {
+        let service = FakeIdentityMuteService(
+            list: IdentityMuteList(profileIDs: [], truncated: false),
+            readError: IdentityMuteList.DecodeError.malformed)
+        let store = ProfileStore(client: GreenfieldClient(baseURL: nil), muteService: service)
+        await store.loadMuteStateIfNeeded()
+        XCTAssertEqual(store.muteState(profileID: "anyone"), .failed)
+        XCTAssertFalse(store.muteListLoaded)
+    }
+
+    /// Review 6382779046: Settings unmute and the comment mute used to
+    /// write around ProfileStore, so its once-per-account cache lied
+    /// until relaunch. Both callers now call setMuted; this pins that
+    /// the shared cache moves with those exact writes, with no reload
+    /// (loadMuteStateIfNeeded returns once loaded), and rolls back
+    /// when the server refuses.
+    func testSettingsUnmuteAndCommentMuteUpdateTheSharedCache() async {
+        let service = FakeIdentityMuteService(
+            list: IdentityMuteList(profileIDs: ["settings-person"], truncated: false))
+        let store = ProfileStore(client: GreenfieldClient(baseURL: nil), muteService: service)
+        await store.loadMuteStateIfNeeded()
+        XCTAssertEqual(store.muteState(profileID: "settings-person"), .muted)
+        XCTAssertEqual(store.muteState(profileID: "comment-author"), .unmuted)
+
+        // The Settings RelationshipListView undo write.
+        let unmuted = await store.setMuted(false, profileID: "settings-person")
+        XCTAssertTrue(unmuted)
+        await store.loadMuteStateIfNeeded()
+        XCTAssertEqual(store.muteState(profileID: "settings-person"), .unmuted)
+
+        // The PostCommentsView muteAuthor write.
+        let muted = await store.setMuted(true, profileID: "comment-author")
+        XCTAssertTrue(muted)
+        await store.loadMuteStateIfNeeded()
+        XCTAssertEqual(store.muteState(profileID: "comment-author"), .muted)
+        let writes = await service.writes
+        XCTAssertEqual(writes, ["unmute:settings-person", "mute:comment-author"])
+
+        // A refused write puts the previous fact back.
+        await service.setFailWrites(true)
+        let refused = await store.setMuted(false, profileID: "comment-author")
+        XCTAssertFalse(refused)
+        XCTAssertEqual(store.muteState(profileID: "comment-author"), .muted)
+    }
+
+    func testMessageIsPersonalStrangersOnly() {
+        func title(_ relationship: ProfileViewerRelationship,
+                   _ presentation: IdentityPresentation) -> String? {
+            ProfileContextActions.identityMessageTitle(
+                relationship: relationship, presentation: presentation,
+                availableTitle: "Message")
+        }
+        XCTAssertEqual(title(.other, .personal), "Message")
+        // Secondary actors: messaging them is unproven in production.
+        XCTAssertNil(title(.other, .team))
+        XCTAssertNil(title(.other, .organisation))
+        XCTAssertNil(title(.other, IdentityPresentation.resolve(rawKind: "team", pageCategory: "community")))
+        XCTAssertNil(title(.other, IdentityPresentation.resolve(rawKind: "organisation", pageCategory: "company")))
+        XCTAssertNil(title(.other, .unknown("service")))
+        for relationship in [ProfileViewerRelationship.primary, .acting, .owned, .pageRole] {
+            XCTAssertNil(title(relationship, .personal), "\(relationship)")
+        }
+        // No send capability, no door, even for a person.
+        XCTAssertNil(ProfileContextActions.identityMessageTitle(
+            relationship: .other, presentation: .personal, availableTitle: nil))
+
+        // The panel itself: a team stranger keeps Follow, gets no Message.
+        var options = ProfileContextActions.IdentityOptions()
+        options.canFollow = true
+        options.messageTitle = title(.other, .team)
+        let ids = Set(ProfileContextActions.moreMenu(relationship: .other, options: options).map(\.id))
+        XCTAssertTrue(ids.contains("follow-toggle"))
+        XCTAssertFalse(ids.contains("message"))
+    }
+}
+
+/// In-memory mute service: the store tests above must never touch a
+/// network or a real identity.
+private actor FakeIdentityMuteService: IdentityMuteService {
+    private var list: IdentityMuteList
+    private let readError: IdentityMuteList.DecodeError?
+    private var failWrites = false
+    private(set) var writes: [String] = []
+
+    init(list: IdentityMuteList, readError: IdentityMuteList.DecodeError? = nil) {
+        self.list = list
+        self.readError = readError
+    }
+
+    func setFailWrites(_ value: Bool) { failWrites = value }
+
+    func mutedIdentities() async throws -> IdentityMuteList {
+        if let readError { throw readError }
+        return list
+    }
+
+    func mute(profileID: ProfileID) async throws {
+        if failWrites { throw IdentityMuteList.DecodeError.malformed }
+        writes.append("mute:" + profileID)
+        list.profileIDs.insert(profileID)
+    }
+
+    func unmute(profileID: ProfileID) async throws {
+        if failWrites { throw IdentityMuteList.DecodeError.malformed }
+        writes.append("unmute:" + profileID)
+        list.profileIDs.remove(profileID)
     }
 }

@@ -3512,7 +3512,9 @@ struct ProfileView: View {
     /// Message opens the 1:1 chat with this person (existing thread, else a starter addressed to them),
     /// never the inbox. Without chat, In-Mail compose opens already addressed to them.
     private func openMessaging(for profile: ModulaProfile) {
-        guard relationship.showsStrangerActions else { return }
+        // Personal strangers only, the same fence as the panel door:
+        // messaging a secondary actor is unproven in production.
+        guard relationship.showsStrangerActions, presentation(profile).isPersonal else { return }
         let person = profile.handle.isEmpty ? profile.id : profile.handle
         if app.messaging.capabilities.send {
             if let existing = app.messaging.directConversation(with: person) {
@@ -3587,7 +3589,10 @@ struct ProfileView: View {
             muteBusy: app.profile.isMuteBusy(profileID: profile.id),
             isFollowing: profile.isFollowing,
             canFollow: app.auth.isSignedIn && relationship.showsStrangerActions,
-            messageTitle: relationship.showsStrangerActions ? messageActionTitle : nil,
+            messageTitle: ProfileContextActions.identityMessageTitle(
+                relationship: relationship,
+                presentation: presentation(profile),
+                availableTitle: messageActionTitle),
             shelves: shelfKeys.filter { shelfSet.canOpen($0.1) }.map(\.0),
             hasPhoto: profile.avatarURL != nil,
             hasCover: profile.coverURL != nil,

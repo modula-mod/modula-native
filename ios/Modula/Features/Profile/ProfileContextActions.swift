@@ -91,9 +91,28 @@ struct IdentityMuteList: Equatable, Sendable {
 
     static let productionLimit = 500
 
-    static func decode(_ value: JSONValue) -> IdentityMuteList {
-        let rows = value["items"]?.array ?? []
-        let ids = Set(rows.compactMap { $0["profileId"]?.string }.filter { !$0.isEmpty })
+    enum DecodeError: Error, Equatable {
+        case malformed
+    }
+
+    /// Strict, because a guessed empty list reads as "unmuted": the
+    /// items array must be there, every row must carry a real
+    /// profileId, and hasMore, when sent, must be a bool. Anything
+    /// else throws, so the store lands in its failed state and the
+    /// menu offers the retry row instead of a fabricated fact.
+    static func decode(_ value: JSONValue) throws -> IdentityMuteList {
+        guard let rows = value["items"]?.array else { throw DecodeError.malformed }
+        var ids: Set<String> = []
+        for row in rows {
+            guard let id = row["profileId"]?.string,
+                  !id.isEmpty,
+                  id.trimmingCharacters(in: .whitespacesAndNewlines) == id
+            else { throw DecodeError.malformed }
+            ids.insert(id)
+        }
+        if let hasMore = value["hasMore"], hasMore.bool == nil {
+            throw DecodeError.malformed
+        }
         // #543's additive hasMore when it lands; until then a full
         // production page is the only truncation signal there is.
         return IdentityMuteList(
@@ -126,6 +145,21 @@ enum ProfileContextActions {
     }
 
     static let production = Capabilities()
+
+    /// Message belongs to a personal stranger alone. Messaging a
+    /// secondary actor (team, organisation, page, unknown) is
+    /// unproven in production -- IdentitySurfaceActions deliberately
+    /// carries no message for exactly that reason -- so the panel
+    /// must not offer a door the kind surfaces withhold. Follow is
+    /// unaffected: it is proven for secondaries.
+    static func identityMessageTitle(
+        relationship: ProfileViewerRelationship,
+        presentation: IdentityPresentation,
+        availableTitle: String?
+    ) -> String? {
+        guard relationship.showsStrangerActions, presentation.isPersonal else { return nil }
+        return availableTitle
+    }
 
     /// Facts the identity screen actually holds, so the panel offers
     /// only doors that open: a shelf only where the shelf set can open

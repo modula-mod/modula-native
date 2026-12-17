@@ -2807,14 +2807,14 @@ struct PostCommentsView: View {
 
     private func muteAuthor(_ comment: SocialComment, store: PostCommentsStore) {
         guard let author = comment.author else { return }
-        do {
-            Task {
-                do {
-                    try await GreenfieldProfileRepository(client: app.client).mute(profileID: author.id)
-                    HapticEngine.shared.play(.confirmation)
-                } catch {
-                    store.composerError = (error as? APIError)?.userFacingMessage ?? "Couldn’t mute this author."
-                }
+        Task {
+            // Through ProfileStore, never the repository directly: the
+            // store owns the shared mute cache, and a write around it
+            // left the identity screen saying Mute after a comment
+            // mute had landed (review 6382779046). The store plays
+            // the haptic and rolls its cache back on refusal.
+            if !(await app.profile.setMuted(true, profileID: author.id)) {
+                store.composerError = app.profile.actionError ?? "Couldn’t mute this author."
             }
         }
     }
