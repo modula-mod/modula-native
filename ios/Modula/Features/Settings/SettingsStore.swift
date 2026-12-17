@@ -881,11 +881,11 @@ enum TabBadgeStyle: String, CaseIterable, Codable, Identifiable {
 }
 
 extension AppTab {
-    /// Find 1000: the only tabs with something real to count today —
+    /// Find 1000: the tabs ModulaTabBarCounts supplies a count for —
     /// unread Activity, unread Chats (the server unread summary), and
-    /// unsent Drafts on this device. No other tab or module gets a
-    /// badge choice, because no other surface has an unread count to
-    /// show; a dot invented for symmetry would be a fake.
+    /// unsent Drafts on this device. A surface whose count is not wired
+    /// into that snapshot gets no badge choice here; a dot invented
+    /// for symmetry would be a fake.
     static let badgedTabs: [AppTab] = [.activity, .messages, .drafts]
     var hasTabBadge: Bool { Self.badgedTabs.contains(self) }
 }
@@ -1269,7 +1269,7 @@ final class TabBarCustomization {
         overrides[tab.rawValue] = style.rawValue
         state.badgeStyles = overrides
     }
-    /// A tab with no real count is always Off, whatever a stale or
+    /// A tab outside that snapshot is always Off, whatever a stale or
     /// hand-edited snapshot says; an unrecognised stored style falls
     /// back to the old whole-bar choice rather than guessing.
     nonisolated static func effectiveBadgeStyle(tab: AppTab, overrides: [String: String],

@@ -2206,8 +2206,8 @@ struct CustomNavigationSettingsView: View {
             // than lying. The stored field stays for a slice that builds
             // size with its metrics; labels, tint and haptics are live.
             // Find 1000: each pinned tab that has something real to
-            // count chooses for itself, in bar order. Tabs and modules
-            // with no unread count get no row and no invented dot.
+            // count chooses for itself, in bar order. A tab the bar
+            // has no count for gets no row and no invented dot.
             let badged = app.appearance.tabBar.filter(\.hasTabBadge)
             if badged.isEmpty {
                 Text("No tab in your bar has a badge. Activity, Chats and Drafts are the tabs that can.")

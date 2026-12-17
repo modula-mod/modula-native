@@ -114,10 +114,10 @@ final class Round10Tests: XCTestCase {
     }
 
     func testFind1000BadgeStyleIsChosenPerTabFromRealCountsOnly() {
-        // Only the three surfaces with a real count can be badged.
+        // Only the three snapshot surfaces can be badged.
         XCTAssertEqual(AppTab.badgedTabs, [.activity, .messages, .drafts])
         for tab in AppTab.allCases where !AppTab.badgedTabs.contains(tab) {
-            XCTAssertFalse(tab.hasTabBadge, "\(tab) has no unread count to badge")
+            XCTAssertFalse(tab.hasTabBadge, "\(tab) is outside the tab-bar count snapshot")
             XCTAssertEqual(
                 TabBarCustomization.effectiveBadgeStyle(
                     tab: tab, overrides: [tab.rawValue: "count"], fallback: .count),
