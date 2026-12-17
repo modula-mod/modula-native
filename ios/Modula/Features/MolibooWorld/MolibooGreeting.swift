@@ -397,27 +397,81 @@ final class MolibooGreetingStore {
         // A0 fix 2: no resident, no greeting, and nothing consumed —
         // not even the arrival stamp, so failed/not-born loses no line.
         guard resident != nil else { line = nil; return }
+        // One greeting, one account: the binding is captured before
+        // anything is read, threaded through the doors evaluation,
+        // and re-checked before the goal reads are used and before
+        // anything is recorded. Bonding arrived with this call, so a
+        // switch mid-greeting aborts it rather than gating one
+        // account's bonding by another account's doors or goals.
+        guard let binding = await client.currentAccountBinding() else {
+            line = nil; return
+        }
         let previousArrival = visits.lastArrival()
-        defer { visits.recordArrival(now) }
-        guard !suppressed else { line = nil; return }
+        guard !suppressed else {
+            if await client.isCurrent(binding) { visits.recordArrival(now) }
+            line = nil; return
+        }
+
+        // Doors (187), fail closed: the server answers and audits.
+        // ONLY an ordinary connectivity failure falls back, and only
+        // to a still-fresh cached confirmation (the cache reads
+        // stale as closed). An account change, an authentication
+        // failure or a cancellation aborts the greeting; a rejection,
+        // a missing route or an unreadable answer denies both doors
+        // for this greeting without touching the cache fallback. A
+        // closed source is not even read -- policy before retrieval,
+        // not filtering after.
+        let doorAccess: [MolibooDoorDomain: MolibooDoorAccess]
+        do {
+            doorAccess = try await MolibooDoorsAPI(client: client)
+                .evaluate(
+                    purpose: .greeting, domains: [.goals, .care],
+                    expectedBinding: binding)
+        } catch {
+            switch MolibooDoorsFailure.classify(error) {
+            case .accountChanged, .authentication, .cancelled:
+                line = nil; return
+            case .connectivity:
+                guard await client.isCurrent(binding) else { line = nil; return }
+                doorAccess = [
+                    .goals: MolibooDoorsCache.access(.goals, purpose: .greeting),
+                    .care: MolibooDoorsCache.access(.care, purpose: .greeting),
+                ]
+            case .other:
+                doorAccess = [.goals: .denied, .care: .denied]
+            }
+        }
+        guard await client.isCurrent(binding) else { line = nil; return }
+        let goalsOpen = doorAccess[.goals] == .allowed
+        let careOpen = doorAccess[.care] == .allowed
 
         let activeGoals: [GoalDto]?
-        do { activeGoals = try await client.listGoals(filter: .active, limit: 50).items }
-        catch { activeGoals = nil }
+        if goalsOpen {
+            do { activeGoals = try await client.listGoals(filter: .active, limit: 50).items }
+            catch { activeGoals = nil }
+        } else { activeGoals = nil }
         let completedGoals: [GoalDto]?
-        do { completedGoals = try await client.listGoals(filter: .completed, limit: 20).items }
-        catch { completedGoals = nil }
+        if goalsOpen {
+            do { completedGoals = try await client.listGoals(filter: .completed, limit: 20).items }
+            catch { completedGoals = nil }
+        } else { completedGoals = nil }
         let celebratedGoalIDs: Set<String>?
-        do {
+        if goalsOpen { do {
             let keys = try await MolibooCelebrationEventsAPI(client: client).recordedKeys()
             celebratedGoalIDs = Set(keys.compactMap { key -> String? in
                 let prefix = "celebration:goal-completed:"
                 return key.hasPrefix(prefix) ? String(key.dropFirst(prefix.count)) : nil
             })
-        } catch { celebratedGoalIDs = nil }
+        } catch { celebratedGoalIDs = nil } } else { celebratedGoalIDs = nil }
 
+        // The goal reads above are not binding-threaded; if the
+        // account changed while they were in flight they may be the
+        // next account's, so the whole greeting is dropped, and
+        // nothing -- arrival or ledger -- is recorded for either.
+        guard await client.isCurrent(binding) else { line = nil; return }
+        visits.recordArrival(now)
         let input = MolibooGreetingInput(
-            bonding: bonding,
+            bonding: careOpen ? bonding : nil,
             activeGoals: activeGoals,
             completedGoals: completedGoals,
             celebratedGoalIDs: celebratedGoalIDs,

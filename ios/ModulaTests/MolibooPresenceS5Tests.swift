@@ -257,7 +257,7 @@ final class MolibooPresenceS5Tests: XCTestCase {
         let engine = NodusConversationEngine(
             conversations: conversations,
             knowledge: NodusKnowledgeStore(files: knowledgeFiles, filename: "\(suffix).json"),
-            memory: NodusMemoryStore(files: memoryFiles, filename: "\(suffix).json"),
+            memory: NodusMemoryStore(files: memoryFiles, filename: "\(suffix).json", personalDoorAccess: { .allowed }),
             intelligence: intelligence, searchProvider: nil
         )
         let recorder = StageRecorder()

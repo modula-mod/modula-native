@@ -300,6 +300,8 @@ struct MolibooSettingsView: View {
                 Color.clear.frame(height: 0).id("hub.show")
             }
 
+            MolibooDoorsSettingsSection()
+
             if residentState.isResident {
                 settingsGroup("Profile", footer: nil) {
                     toggleRow("person.crop.circle.fill", .indigo, "Show on Profile", "The DNA figure", $showOnProfile, "moliboo.hub.profile.show")
