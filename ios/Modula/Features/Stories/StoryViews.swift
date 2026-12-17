@@ -3206,6 +3206,19 @@ enum StoryCollageLayout: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// An empty layout is a place to add photos, not a story: no
+/// caption, audience or Share until a frame holds a photo.
+enum StoryLayoutSharePolicy {
+    static func isEmptyLayout(hasLayout: Bool, imageCount: Int) -> Bool {
+        hasLayout && imageCount == 0
+    }
+
+    static func canShare(hasLayout: Bool, imageCount: Int, hasPrepared: Bool) -> Bool {
+        if isEmptyLayout(hasLayout: hasLayout, imageCount: imageCount) { return false }
+        return hasPrepared
+    }
+}
+
 enum StoryMusicCatalog {
     static let tracks: [(title: String, artist: String)] = [
         ("Midnight Drive", "Modula FM"), ("Soft Focus", "Studio Waves"), ("Neon Pulse", "City Lights"),
@@ -3279,6 +3292,10 @@ struct StoryBackgroundView: View {
     /// Pinch/pan crop of the photo background (offset is a fraction of the canvas).
     var imageScale: CGFloat = 1
     var imageOffset: CGSize = .zero
+    /// Editing only: an empty frame is itself the button that
+    /// opens the photo picker. Nil when baking, so a published
+    /// image never carries a control.
+    var onEmptyCellTap: (() -> Void)? = nil
 
     var body: some View {
         GeometryReader { geo in
@@ -3295,12 +3312,27 @@ struct StoryBackgroundView: View {
                                     .resizable()
                                     .scaledToFill()
                             } else if showsPlaceholders {
-                                ZStack {
-                                    Color(white: 0.14)
-                                    Image(systemName: "plus")
-                                        .font(.system(size: 26, weight: .semibold))
-                                        .foregroundStyle(.white.opacity(0.55))
+                                Button { onEmptyCellTap?() } label: {
+                                    ZStack {
+                                        Color(white: 0.16)
+                                        VStack(spacing: 8) {
+                                            Image(systemName: "photo.badge.plus")
+                                                .font(.system(size: 26, weight: .semibold))
+                                            Text("Add photo")
+                                                .font(.caption.weight(.semibold))
+                                        }
+                                        .foregroundStyle(.white.opacity(0.88))
+                                    }
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .strokeBorder(Color.white.opacity(0.38), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                                    }
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
+                                .disabled(onEmptyCellTap == nil)
+                                .accessibilityLabel("Add a photo to this frame")
                             } else {
                                 Color(white: 0.1)
                             }
@@ -3715,6 +3747,7 @@ struct StoryCreateView: View {
     @State private var collagePickerItems: [PhotosPickerItem] = []
     @State private var showsCamera = true
     @State private var showsLibraryPicker = false
+    @State private var showsCollagePicker = false
     @State private var sourceImage: UIImage?
     @State private var filteredPreview: UIImage?
     @State private var filterThumbs: [String: UIImage] = [:]
@@ -3840,9 +3873,11 @@ struct StoryCreateView: View {
         StoryComposerAvailability.resolve(hasVideo: videoURL != nil, capabilities: app.stories.capabilities)
     }
     private var hasMedia: Bool { sourceImage != nil || videoURL != nil || gradientBG != nil || collageLayout != nil }
+    private var isEmptyLayout: Bool {
+        StoryLayoutSharePolicy.isEmptyLayout(hasLayout: collageLayout != nil, imageCount: collageImages.count)
+    }
     private var canShare: Bool {
-        if collageLayout != nil && collageImages.isEmpty { return false }
-        return prepared != nil
+        StoryLayoutSharePolicy.canShare(hasLayout: collageLayout != nil, imageCount: collageImages.count, hasPrepared: prepared != nil)
     }
     private var accent: Color { app.appearance.liveAccent }
     private var spring: Animation { reduceMotion ? .easeOut(duration: 0.14) : .spring(response: 0.3, dampingFraction: 0.84) }
@@ -3867,6 +3902,7 @@ struct StoryCreateView: View {
         // The system back chevron was still drawn under our own close (X) — one control only.
         .navigationBarBackButtonHidden(true)
         .photosPicker(isPresented: $showsLibraryPicker, selection: $pickerItems, maxSelectionCount: 1, matching: .images)
+        .photosPicker(isPresented: $showsCollagePicker, selection: $collagePickerItems, maxSelectionCount: (collageLayout ?? .grid).slots, matching: .images)
         .onChange(of: cutoutItems) { _, items in
             Task { await loadCutout(items) }
         }
@@ -4085,7 +4121,8 @@ struct StoryCreateView: View {
                         collage: collageLayout,
                         collageImages: collageImages,
                         imageScale: bgScale,
-                        imageOffset: bgOffset
+                        imageOffset: bgOffset,
+                        onEmptyCellTap: { showsCollagePicker = true }
                     )
                     .gesture(backgroundCropGesture(in: geo.size), including: sourceImage != nil && collageLayout == nil && tool != .draw ? .all : .none)
                     .onTapGesture {
@@ -4209,7 +4246,7 @@ struct StoryCreateView: View {
                 }
                 HapticEngine.shared.play(.selection)
             } label: {
-                Label("Retake", systemImage: "chevron.backward")
+                Label(isEmptyLayout ? "Camera" : "Retake", systemImage: "chevron.backward")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14)
@@ -4218,6 +4255,7 @@ struct StoryCreateView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("story.create.retake")
+            if !isEmptyLayout {
             Button {
                 showsDraftsMenu = true
                 HapticEngine.shared.play(.selection)
@@ -4233,6 +4271,7 @@ struct StoryCreateView: View {
                 draftsMenuContent
             }
             .presentationCompactAdaptation(.popover)
+            }
             if bgScale != 1 || bgOffset != .zero {
                 Button {
                     withAnimation(spring) { bgScale = 1; bgOffset = .zero }
@@ -4249,6 +4288,7 @@ struct StoryCreateView: View {
                 .buttonStyle(.plain)
             }
             Spacer()
+            if !isEmptyLayout {
             ModulaGlassGroup(spacing: 6) {
                 HStack(spacing: 6) {
                     Button { undo() } label: {
@@ -4272,6 +4312,7 @@ struct StoryCreateView: View {
                     .opacity(future.isEmpty ? 0.4 : 1)
                     .accessibilityLabel("Redo")
                 }
+            }
             }
             Button {
                 app.navigation.close()
@@ -5082,33 +5123,43 @@ struct StoryCreateView: View {
     }
 
     private var layoutChrome: some View {
-        HStack(spacing: 10) {
-            ForEach(StoryCollageLayout.allCases) { item in
-                Button {
-                    withAnimation(spring) {
-                        collageLayout = item
-                        gradientBG = nil
-                        if collageImages.count > item.slots { collageImages = Array(collageImages.prefix(item.slots)) }
-                    }
-                    scheduleBake()
-                    HapticEngine.shared.play(.selection)
-                } label: {
-                    Image(systemName: item.symbol)
-                        .font(.system(size: 18, weight: .semibold))
+        VStack(spacing: 12) {
+            HStack(spacing: 8) {
+                ForEach(StoryCollageLayout.allCases) { item in
+                    Button {
+                        withAnimation(spring) {
+                            collageLayout = item
+                            gradientBG = nil
+                            if collageImages.count > item.slots { collageImages = Array(collageImages.prefix(item.slots)) }
+                        }
+                        scheduleBake()
+                        HapticEngine.shared.play(.selection)
+                    } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: item.symbol)
+                                .font(.system(size: 19, weight: .semibold))
+                            Text(item.title)
+                                .font(.caption2.weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
                         .foregroundStyle(collageLayout == item ? Color.black : Color.white)
-                        .frame(width: 44, height: 44)
-                        .background(collageLayout == item ? Color.white : Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .frame(maxWidth: .infinity, minHeight: 56)
+                        .background(collageLayout == item ? Color.white : Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+                    .accessibilityLabel("\(item.title), \(item.slots) photos")
+                    .accessibilityAddTraits(collageLayout == item ? .isSelected : [])
                 }
-                .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: nil))
-                .accessibilityLabel(item.title)
             }
-            Spacer(minLength: 0)
-            PhotosPicker(selection: $collagePickerItems, maxSelectionCount: (collageLayout ?? .grid).slots, matching: .images) {
-                Label("Photos", systemImage: "plus")
+            Button {
+                showsCollagePicker = true
+                HapticEngine.shared.play(.selection)
+            } label: {
+                Label(collageImages.isEmpty ? "Add photos" : "Add or change photos", systemImage: "photo.badge.plus")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.black)
-                    .padding(.horizontal, 14)
-                    .frame(height: 40)
+                    .frame(maxWidth: .infinity, minHeight: 46)
                     .background(Color.white, in: Capsule())
             }
             .buttonStyle(.plain)
@@ -5444,7 +5495,7 @@ struct StoryCreateView: View {
                     .padding(.horizontal, 6)
                     .accessibilityIdentifier("story.create.videoLocalOnly")
             }
-            if hasMedia && !showsCamera && availability.showsCaptionAndAudience {
+            if hasMedia && !showsCamera && !isEmptyLayout && availability.showsCaptionAndAudience {
                 HStack(alignment: .bottom, spacing: 10) {
                     TextField("Add a caption…", text: $caption, axis: .vertical)
                         .lineLimit(1...3)
@@ -5468,8 +5519,16 @@ struct StoryCreateView: View {
                 Divider().overlay(Color.white.opacity(0.15))
             }
 
+            if isEmptyLayout && !showsCamera {
+                Label("Tap a frame, or add photos to start your layout", systemImage: "rectangle.split.2x2")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
+                    .accessibilityIdentifier("story.create.layout.empty")
+            }
             HStack(spacing: 10) {
-                if !showsCamera {
+                if !showsCamera && !isEmptyLayout {
                     Button {
                         withAnimation(spring) { showsCamera = true }
                         HapticEngine.shared.play(.selection)
@@ -5535,7 +5594,22 @@ struct StoryCreateView: View {
                 // action is the real one — saving the edited video — in the
                 // same place, never a permanently grey Share.
                 if !showsCamera {
-                    if availability.primaryAction == .saveVideoToPhotos {
+                    if isEmptyLayout {
+                        Button {
+                            showsCollagePicker = true
+                            HapticEngine.shared.play(.selection)
+                        } label: {
+                            Label("Add photos", systemImage: "photo.badge.plus")
+                                .font(.headline)
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 18)
+                                .frame(minHeight: 44)
+                                .background(Capsule().fill(.white))
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+                        .accessibilityIdentifier("story.create.layout.addPhotos")
+                    } else if availability.primaryAction == .saveVideoToPhotos {
                         Button {
                             Task { await saveToPhotos() }
                         } label: {

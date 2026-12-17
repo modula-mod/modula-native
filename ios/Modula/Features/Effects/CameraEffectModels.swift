@@ -544,6 +544,19 @@ struct CameraEffect: Identifiable, Hashable, Sendable {
     var isForgeFace: Bool { isForge && kind == .face }
     /// Glyph the camera draws over detected faces, if this effect has one.
     var faceOverlayGlyph: String? { glyph }
+    /// True only when selecting this effect really changes the
+    /// captured photo. An asset step (LUT / overlay / frame) has
+    /// no renderer yet, so a spec declaring one would preview
+    /// and capture less than it promises; a spec with no
+    /// adjustment, anchor or segmentation work would change
+    /// nothing at all. Neither is offered in the camera.
+    var rendersInCamera: Bool {
+        if isOriginal || cameraEffect != nil || filterID != nil { return true }
+        if isForgeFace, glyph != nil { return true }
+        guard let spec, !spec.hasAssetSteps else { return false }
+        return spec.hasRenderableSteps || spec.hasAnchors || spec.tracking?.segmentation != nil
+    }
+
     /// True when the tile cannot show a rendered thumbnail (an asset-only
     /// server spec) and should show a glyph instead.
     var showsGlyphTile: Bool {
