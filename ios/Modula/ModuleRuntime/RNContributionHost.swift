@@ -150,7 +150,7 @@ struct RNContributionPackage: Equatable, Sendable {
 enum RNContributionError: Error, Equatable {
     case policyRefused, wrongMediaType, digestMismatch, tooLarge, empty
     case notPlainJavaScript, preludeUnavailable, developmentBundle, notProductionMetroBundle
-    case descriptorMismatch, incompatibleRelease
+    case descriptorMismatch, incompatibleRelease, missingContributionRoot
 }
 
 enum RNContributionPreparer {
@@ -238,6 +238,20 @@ enum RNContributionPreparer {
         guard isProductionMetroBundle(data) else {
             throw RNContributionError.notProductionMetroBundle
         }
+        guard namesContributionRoot(data) else {
+            throw RNContributionError.missingContributionRoot
+        }
+    }
+
+    /// The one root name must appear in the bytes. A production Metro
+    /// bundle that registers it carries the literal (minification keeps
+    /// string literals), so a bundle that never names it cannot mount the
+    /// surface the host asks for and is refused here by name instead of
+    /// sitting blank until the 20 s watchdog. The honest limit: naming
+    /// the root is necessary, not sufficient -- a string in dead code
+    /// passes, and only mounting on a phone proves registration.
+    static func namesContributionRoot(_ data: Data) -> Bool {
+        data.range(of: Data(RNContributionPackage.componentName.utf8)) != nil
     }
 
     /// The production counterpart, required at byte zero. Metro prepends

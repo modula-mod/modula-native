@@ -3597,8 +3597,12 @@ struct ConnectPromoCard: View {
             HStack(spacing: 14) {
                 ModulaConnectMark(size: 44)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Want a real phone number?").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                    Text("Modula Connect gives you a UK number inside Modula. Preview.")
+                    // Honest preview (2026-12-17 video): Connect is a
+                    // bundled mock-data module, nothing is purchasable
+                    // or provisioned, so the card must not claim it
+                    // gives anyone a number.
+                    Text("modula Connect preview").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                    Text("A look at phone numbers inside modula. No numbers are available yet.")
                         .font(.footnote).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }

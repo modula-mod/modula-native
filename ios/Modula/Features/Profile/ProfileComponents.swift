@@ -1286,6 +1286,17 @@ struct ProfileAboutGrid: View {
     }
 }
 
+/// The one Focus string the client may reword: the server's own
+/// creation default, whose brand casing predates the lowercase
+/// rule (Andrei, 2026-12-15: always modula). A person's own
+/// words are never rewritten -- anything but the exact default
+/// stands as sent.
+enum IdentityFocusDisplay {
+    static func text(_ serverText: String) -> String {
+        serverText == "Ready in Modula" ? "Ready in modula" : serverText
+    }
+}
+
 // MARK: - Info chips (location / website / joined…)
 
 /// Replaces the old "Joined / Visibility / Sharing publicly" grid with compact glass chips.
@@ -1310,7 +1321,7 @@ struct ProfileInfoChips: View {
         // One accurate status: a focus/status message that talks about visibility
         // ("Sharing publicly") is replaced by the profile's real visibility below.
         if let focus = profile.focusStatus {
-            let text = focus.message ?? focus.label
+            let text = IdentityFocusDisplay.text(focus.message ?? focus.label)
             let lower = text.lowercased()
             let talksPrivacy = lower.contains("public") || lower.contains("private") || lower.contains("sharing")
             if !talksPrivacy {
@@ -1459,9 +1470,13 @@ struct ProfileHeroActions: View {
         ModulaGlassGroup(spacing: 10) {
             HStack(spacing: 10) {
                 if isOwn {
-                    // Edit and QR live in the top bar now: one wide Share here.
-                    pill("Share identity", symbol: "square.and.arrow.up", prominent: true, id: "share", action: onShare)
+                    // Edit and QR live in the top bar now. Share is a
+                    // quiet secondary at its own width, never a
+                    // full-width black slab dominating the identity
+                    // (Andrei's 2026-12-17 video).
+                    pill("Share identity", symbol: "square.and.arrow.up", prominent: false, id: "share", expands: false, action: onShare)
                         .accessibilityIdentifier("profile.share")
+                    Spacer(minLength: 0)
                 } else {
                     followPill
                         .accessibilityIdentifier("profile.follow.cta")
@@ -1477,7 +1492,7 @@ struct ProfileHeroActions: View {
         .accessibilityIdentifier("profile.tools")
     }
 
-    private func pill(_ title: String, symbol: String, prominent: Bool, id: String, action: @escaping () -> Void) -> some View {
+    private func pill(_ title: String, symbol: String, prominent: Bool, id: String, expands: Bool = true, action: @escaping () -> Void) -> some View {
         Button {
             HapticEngine.shared.play(.lightImpact)
             action()
@@ -1488,7 +1503,8 @@ struct ProfileHeroActions: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
                 .foregroundStyle(prominent ? Color.modulaOnPrimary : Color.primary)
-                .frame(maxWidth: .infinity)
+                .padding(.horizontal, expands ? 0 : 16)
+                .frame(maxWidth: expands ? .infinity : nil)
                 .frame(minHeight: 44)
                 .contentShape(Capsule())
         }

@@ -232,6 +232,7 @@ final class RNContributionHostTests: XCTestCase {
         production += String(repeating: " ", count: 1_200)
         // The development marker as later module text is not a false positive.
         production += "var s='__BUNDLE_START_TIME__=globalThis.nativePerformanceNow?nativePerformanceNow():Date.now(),__DEV__=true,';"
+        production += "AppRegistry.registerComponent('ModulaContributionRoot', () => Root);"
         let data = Data(production.utf8)
         try RNContributionPreparer.validateBundle(data: data, sha256: RNContributionPreparer.digest(data))
     }
@@ -253,6 +254,19 @@ final class RNContributionHostTests: XCTestCase {
                 XCTAssertEqual($0 as? RNContributionError, .notProductionMetroBundle)
             }
         }
+    }
+
+    func testBundleThatNeverNamesTheRootIsRefusedByName() {
+        // A real production Metro shape for some other app: it cannot
+        // mount the one surface this host asks for, so it is refused at
+        // validation instead of blank until the watchdog. Naming the
+        // root is necessary, not sufficient; mounting is device proof.
+        let other = productionBundle("AppRegistry.registerComponent('SomeOtherApp', () => Root);")
+        XCTAssertThrowsError(try RNContributionPreparer.validateBundle(
+            data: other, sha256: RNContributionPreparer.digest(other))) {
+            XCTAssertEqual($0 as? RNContributionError, .missingContributionRoot)
+        }
+        XCTAssertTrue(RNContributionPreparer.namesContributionRoot(productionBundle()))
     }
 
     func testAnotherSurfacesTokenResolvesToNothing() {
@@ -615,6 +629,14 @@ final class RNLocalImportHarnessTests: XCTestCase {
             controller,
             descriptorData: try descriptor(sha256: RNContributionPreparer.digest(fragment)),
             bundleData: fragment))
+        // No diagnostics.ready: the surface could never become ready.
+        XCTAssertThrowsError(try importBundle(
+            controller, descriptorData: try descriptor(permissions: ["settings.own"]))) {
+            guard case RNLocalImportError.descriptorInvalid(let field) = $0 else {
+                return XCTFail("expected descriptorInvalid, got \($0)")
+            }
+            XCTAssertTrue(field.contains("diagnostics.ready"))
+        }
         // A bundled id and Finance itself can never be shadowed.
         XCTAssertThrowsError(try importBundle(
             controller, descriptorData: try descriptor(id: "digital.modula.vault-notes"))) {
