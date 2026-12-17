@@ -2317,37 +2317,52 @@ struct PostSwipeActions: ViewModifier {
                     }
                     .offset(x: renderedOffset)
                     .background {
-                        HStack {
-                            if !reactionPickerPresented, offset > 0 {
-                                cue(saved ? "bookmark.slash.fill" : "bookmark.fill", saved ? "Unsave" : "Save", .orange, offset)
-                            }
-                            Spacer(minLength: 0)
-                            if !reactionPickerPresented, offset < 0 {
-                                cue("square.and.arrow.up", "Share", accent, -offset)
-                            }
-                        }
-                        .padding(.horizontal, 22)
-                        // A plain post paints no card, so an unmasked
-                        // cue ghosted through the words themselves --
-                        // the orange Save circle standing inside the
-                        // post at small offsets (2026-12-17 video).
-                        // The cue exists only in the strip the card
-                        // has actually vacated. Reduce Motion moves
-                        // no card, so there the cue stands whole
-                        // beside the tint, as before.
-                        .mask {
-                            if renderedOffset == 0 {
-                                Rectangle()
-                            } else {
-                                GeometryReader { geo in
-                                    Rectangle()
-                                        .frame(width: abs(renderedOffset))
-                                        .offset(x: renderedOffset > 0
-                                                ? 0 : geo.size.width - abs(renderedOffset))
+                        // The cue layer is given the card's whole
+                        // frame, and the strip the card's whole
+                        // height. It used to be a bare HStack whose
+                        // height was the cue itself, with the mask's
+                        // GeometryReader sized from that same stack:
+                        // the strip began at the stack's top edge
+                        // and the armed circle -- scaled past its
+                        // layout frame, shadow above it -- was
+                        // sliced flat where it crossed that edge,
+                        // in both directions (Andrei's 2026-12-17
+                        // 19:02 screenshots: the Save and Share
+                        // circles cut at the top). Centred in the
+                        // full card instead, circle, shadow and
+                        // label all fit inside this post's own
+                        // swipe layer, with nothing above it to
+                        // bleed into. `PostSwipeCueMetrics` holds
+                        // the numbers and the tests pin them.
+                        GeometryReader { geo in
+                            HStack {
+                                if !reactionPickerPresented, offset > 0 {
+                                    cue(saved ? "bookmark.slash.fill" : "bookmark.fill", saved ? "Unsave" : "Save", .orange, offset)
+                                }
+                                Spacer(minLength: 0)
+                                if !reactionPickerPresented, offset < 0 {
+                                    cue("square.and.arrow.up", "Share", accent, -offset)
                                 }
                             }
+                            .padding(.horizontal, PostSwipeCueMetrics.horizontalPadding)
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            // A plain post paints no card, so an unmasked
+                            // cue ghosted through the words themselves --
+                            // the orange Save circle standing inside the
+                            // post at small offsets (2026-12-17 video).
+                            // The cue exists only in the strip the card
+                            // has actually vacated. Reduce Motion moves
+                            // no card, so there the cue stands whole
+                            // beside the tint, as before.
+                            .mask {
+                                let strip = PostSwipeCueMetrics.stripRect(cardSize: geo.size, renderedOffset: renderedOffset)
+                                Rectangle()
+                                    .frame(width: strip.width, height: strip.height)
+                                    .frame(width: geo.size.width, height: geo.size.height,
+                                           alignment: renderedOffset > 0 ? .leading : .trailing)
+                            }
+                            .allowsHitTesting(false)
                         }
-                        .allowsHitTesting(false)
                     }
                     // Installed only in this branch, so `isEnabled`
                     // never flips false on a live recognizer: if this
@@ -2394,12 +2409,12 @@ struct PostSwipeActions: ViewModifier {
 
     private func cue(_ symbol: String, _ title: String, _ tint: Color, _ reveal: CGFloat) -> some View {
         let p = min(reveal / threshold, 1)
-        return VStack(spacing: 4) {
+        return VStack(spacing: PostSwipeCueMetrics.labelSpacing) {
             Image(systemName: symbol)
                 .font(.title3.weight(.semibold))
                 .foregroundStyle(.white)
-                .frame(width: 48, height: 48)
-                .background(Circle().fill(tint).shadow(color: tint.opacity(0.5), radius: armed ? 10 : 3))
+                .frame(width: PostSwipeCueMetrics.circleDiameter, height: PostSwipeCueMetrics.circleDiameter)
+                .background(Circle().fill(tint).shadow(color: tint.opacity(0.5), radius: armed ? PostSwipeCueMetrics.armedShadowRadius : 3))
                 .scaleEffect(reduceMotion ? 1 : (armed ? 1.12 : 0.6 + 0.4 * p))
             Text(title).font(.caption2.weight(.semibold)).foregroundStyle(tint)
         }

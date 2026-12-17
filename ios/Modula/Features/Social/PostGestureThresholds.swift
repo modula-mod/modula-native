@@ -221,6 +221,64 @@ enum PostGestureThresholds {
     }
 }
 
+/// The Save / Share cue revealed behind a swiped post, as pure
+/// numbers the view and the tests share.
+///
+/// Andrei's 2026-12-17 19:02 screenshots: with a post held
+/// swiped, the cue's circle was cut flat at the top, in both
+/// directions. The cue layer was a bare HStack whose height was
+/// its own tallest child -- the cue itself -- and the strip mask
+/// took its height from a GeometryReader inside that same stack,
+/// so the strip began at the stack's top edge; the armed circle
+/// renders past its layout frame (scale 1.12, a 10 pt shadow
+/// above it) and everything above the stack's edge was sliced
+/// off. The layer now takes the card's full frame and the strip
+/// the card's full height (`PostSwipeActions`), and these are
+/// the numbers that layout is built from: the cue, centred in
+/// the whole card, fits with its shadow inside every real post
+/// card, and the strip can never be shorter than the card.
+enum PostSwipeCueMetrics {
+    /// The cue circle's layout diameter (its armed scale, 1.12,
+    /// is render-only and changes no layout).
+    static let circleDiameter: CGFloat = 48
+    /// Gap between the circle and its label.
+    static let labelSpacing: CGFloat = 4
+    /// The label's line height (`.caption2` at the default size).
+    static let labelHeight: CGFloat = 14
+    /// The cue's distance from the edge of its strip.
+    static let horizontalPadding: CGFloat = 22
+    /// The armed circle's shadow radius: the cue renders this
+    /// far past its layout frame above and below.
+    static let armedShadowRadius: CGFloat = 10
+
+    /// Circle, spacing and label: the cue's whole layout height.
+    static var contentHeight: CGFloat { circleDiameter + labelSpacing + labelHeight }
+
+    /// The shortest card the cue fits whole: its height plus
+    /// the shadow's reach at both ends.
+    static var requiredCardHeight: CGFloat { contentHeight + 2 * armedShadowRadius }
+
+    /// Whether a card of this height holds the whole cue,
+    /// shadow included, when the cue is centred in it.
+    static func fits(cardHeight: CGFloat) -> Bool { cardHeight >= requiredCardHeight }
+
+    /// The strip of the card the cue may show through: exactly
+    /// the width the card has vacated, the card's FULL height,
+    /// at the edge the card is leaving. At rest the strip is
+    /// the whole card -- the cue's opacity is 0 there, so it
+    /// stays invisible, exactly as the at-rest cue behaved
+    /// before. The full height is the fix: a strip only as tall
+    /// as the cue stack is what cut the circle's top off.
+    static func stripRect(cardSize: CGSize, renderedOffset: CGFloat) -> CGRect {
+        guard renderedOffset != 0 else {
+            return CGRect(origin: .zero, size: cardSize)
+        }
+        let width = min(abs(renderedOffset), cardSize.width)
+        return CGRect(x: renderedOffset > 0 ? 0 : cardSize.width - width,
+                      y: 0, width: width, height: cardSize.height)
+    }
+}
+
 // MARK: - Gesture arbitration (2026-12-13 P0: posts would neither scroll nor swipe)
 //
 // Root cause, in one place. Every post card carried a SwiftUI
