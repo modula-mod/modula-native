@@ -59,7 +59,7 @@ struct MessagesRootView: View {
     var body: some View {
         // Round 59: list routes (inbox, requests, calls, In-Mail inbox) open the hub, which swaps
         // its tabs in place; the split view on iPad keeps its sidebar.
-        CommunicationShell(route: sizeClass == .regular && usesSplit ? nil : .messages(route)) {
+        CommunicationShell(route: .messages(route), usesSplit: sizeClass == .regular && usesSplit) {
             Group {
             if sizeClass == .regular, usesSplit {
                 NavigationSplitView {
@@ -2164,17 +2164,99 @@ struct ConversationView: View {
         selectedMessageIDs.count == 1 ? "1 selected" : "\(selectedMessageIDs.count) selected"
     }
 
+    /// Selection names itself in the bar; otherwise the title is
+    /// empty, because the chat name lives in the leading item beside
+    /// Back (Round 60). This used to set the chat title and then
+    /// hide it behind a 1x1 clear principal item in a second toolbar
+    /// modifier — one of three stacked, conditional toolbars on this
+    /// screen, the prime suspect when a push left the previous
+    /// screen's pill standing and no header at all (2026-12-16).
     private var conversationNavigationTitle: String {
-        selectingMessages ? selectionTitle : (conversation?.title ?? "Conversation")
+        selectingMessages ? selectionTitle : ""
     }
 
-    @ViewBuilder private var principalToolbarContent: some View {
-        if selectingMessages {
-            Text(selectionTitle)
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
+    /// The header's one toolbar. Selection swaps the leading item
+    /// for Done and drops the trailing capsule; the selection count
+    /// is the navigation title. Kept out of the long modifier chain
+    /// for the same type-checking reason as the titles above.
+    @ToolbarContentBuilder
+    private var conversationToolbar: some ToolbarContent {
+        if #available(iOS 26.0, *) {
+            ToolbarItem(placement: .topBarLeading) { leadingToolbarContent }
+                .sharedBackgroundVisibility(.hidden)
         } else {
-            Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+            ToolbarItem(placement: .topBarLeading) { leadingToolbarContent }
+        }
+        if !selectingMessages {
+            ToolbarItem(placement: .topBarTrailing) { trailingToolbarContent }
+        }
+    }
+
+    @ViewBuilder
+    private var leadingToolbarContent: some View {
+        if selectingMessages {
+            Button("Done") {
+                selectingMessages = false
+                selectedMessageIDs = []
+            }
+            .accessibilityLabel("Done selecting")
+        } else {
+            // One leading item: custom Back + avatar + name. A name sitting in a
+            // *second* leading item next to the system Back was clipped to nothing
+            // by the iOS 26 toolbar width.
+            HStack(spacing: 4) {
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.primary)
+                        .frame(width: 36, height: 36)
+                        .contentShape(Circle())
+                        .modulaGlass(in: Circle(), interactive: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Back")
+                header
+            }
+        }
+    }
+
+    private var trailingToolbarContent: some View {
+        // One Liquid Glass capsule: Call, Video, Options (thin dividers, no separate circles).
+        ModulaHeaderActionGroup {
+            if showsCallButtons {
+                CallHeaderButtons(conversationID: conversationID, showsVideo: true)
+            }
+            Menu {
+                Section {
+                    Button {
+                        HapticEngine.shared.play(.navigation)
+                        showInfo = true
+                    } label: {
+                        Label("Chat Settings", systemImage: "slider.horizontal.3")
+                    }
+                }
+                encryptionMenuItems
+                Section {
+                    Button {
+                        searching = true
+                    } label: {
+                        Label("Search in Chat", systemImage: "magnifyingglass")
+                    }
+                    .accessibilityIdentifier("messages.conversation.search")
+                    Button {
+                        selectingMessages = true
+                        selectedMessageIDs = []
+                    } label: {
+                        Label("Select Messages", systemImage: "checkmark.circle")
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+            }
+            .accessibilityLabel("Chat options")
+            .accessibilityIdentifier("messages.conversation.info")
         }
     }
 
@@ -2454,83 +2536,12 @@ struct ConversationView: View {
             .navigationBarBackButtonHidden(true)
             .modulaSoftScrollEdge()
             .navigationTitle(conversationNavigationTitle)
-            // t217u #21: no shared glass slab behind the avatar/name (it showed as a blank grey
-            // capsule beside the back button while the push animated).
-            // Round 60: the chat name sits on the LEFT beside Back (avatar, name, last seen); the
-            // principal slot stays empty so no centred title competes with it.
-            .messagesPrincipalToolbar { principalToolbarContent }
-            .messagesLeadingToolbar(isPresented: !selectingMessages) {
-                // One leading item: custom Back + avatar + name. A name sitting in a
-                // *second* leading item next to the system Back was clipped to nothing
-                // by the iOS 26 toolbar width.
-                HStack(spacing: 4) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(Color.primary)
-                            .frame(width: 36, height: 36)
-                            .contentShape(Circle())
-                            .modulaGlass(in: Circle(), interactive: true)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Back")
-                    header
-                }
-            }
-            .toolbar {
-                if selectingMessages {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("Done") {
-                            selectingMessages = false
-                            selectedMessageIDs = []
-                        }
-                        .accessibilityLabel("Done selecting")
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    if selectingMessages {
-                        EmptyView()
-                    } else {
-                        // One Liquid Glass capsule: Call, Video, Options (thin dividers, no separate circles).
-                        ModulaHeaderActionGroup {
-                            if showsCallButtons {
-                                CallHeaderButtons(conversationID: conversationID, showsVideo: true)
-                            }
-                            Menu {
-                                Section {
-                                    Button {
-                                        HapticEngine.shared.play(.navigation)
-                                        showInfo = true
-                                    } label: {
-                                        Label("Chat Settings", systemImage: "slider.horizontal.3")
-                                    }
-                                }
-                                encryptionMenuItems
-                                Section {
-                                    Button {
-                                        searching = true
-                                    } label: {
-                                        Label("Search in Chat", systemImage: "magnifyingglass")
-                                    }
-                                    .accessibilityIdentifier("messages.conversation.search")
-                                    Button {
-                                        selectingMessages = true
-                                        selectedMessageIDs = []
-                                    } label: {
-                                        Label("Select Messages", systemImage: "checkmark.circle")
-                                    }
-                                }
-                            } label: {
-                                Image(systemName: "ellipsis")
-                            }
-                            .accessibilityLabel("Chat options")
-                            .accessibilityIdentifier("messages.conversation.info")
-                        }
-                    }
-                }
-            }
+            // ONE toolbar for the whole header (2026-12-16 freeze):
+            // leading and trailing together, no principal item, no
+            // conditional second or third modifier for the bar
+            // transition to half-commit. t217u #21 still holds: no
+            // shared glass slab behind the avatar/name.
+            .toolbar { conversationToolbar }
     }
 
     var body: some View {
@@ -2807,7 +2818,7 @@ struct ConversationView: View {
                 .transition(.opacity)
         case .failed(let message) where items.isEmpty:
             ModulaErrorState(message: message) {
-                Task { await app.messaging.refreshThread(conversationID) }
+                Task { await app.messaging.retryThread(conversationID) }
             }
             .transition(.opacity)
         case _ where items.isEmpty && (app.messaging.encryptionEvents[conversationID] ?? []).isEmpty
@@ -9745,43 +9756,6 @@ struct MessageRecentTokenLabel: View {
             MessageEmojiLabel(emoji: token, fontSize: 22)
         } else {
             Text(token).font(.title3)
-        }
-    }
-}
-
-extension View {
-    /// Round 60: the conversation's chat name beside Back, without a glass slab behind it.
-    @ViewBuilder
-    func messagesLeadingToolbar<Content: View>(isPresented: Bool, @ViewBuilder _ content: () -> Content) -> some View {
-        if #available(iOS 26.0, *) {
-            toolbar {
-                if isPresented {
-                    ToolbarItem(placement: .topBarLeading) { content() }
-                        .sharedBackgroundVisibility(.hidden)
-                }
-            }
-        } else {
-            toolbar {
-                if isPresented {
-                    ToolbarItem(placement: .topBarLeading) { content() }
-                }
-            }
-        }
-    }
-
-    /// Principal toolbar item without iOS 26's shared glass background (older iOS: plain item).
-    /// Uses `sharedBackgroundVisibility` (iOS 26 SDK); not yet verified on device.
-    @ViewBuilder
-    func messagesPrincipalToolbar<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        if #available(iOS 26.0, *) {
-            toolbar {
-                ToolbarItem(placement: .principal) { content() }
-                    .sharedBackgroundVisibility(.hidden)
-            }
-        } else {
-            toolbar {
-                ToolbarItem(placement: .principal) { content() }
-            }
         }
     }
 }

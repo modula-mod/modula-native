@@ -56,6 +56,83 @@ struct ChatSendAttempt: Equatable, Sendable {
     }
 }
 
+
+/// One thread load's identity. The sequence is per conversation and
+/// only ever moves forward (it survives an account reset on purpose,
+/// so a repository cache write can always tell a newer load from an
+/// older one); the generation is the account the load began under.
+/// A result may land only while both still match: a load that timed
+/// out, was superseded, or began under the previous account is
+/// discarded whole when it finally arrives.
+struct ThreadLoadTicket: Equatable, Sendable {
+    let sequence: Int
+    let accountGeneration: Int
+}
+
+enum ThreadLoadPolicy {
+    /// Total bound on one chat open / refresh, every leg together
+    /// (queue, warm cache, switch history, page, envelopes). Each
+    /// network leg alone allows a 20 s idle timeout and envelopes can
+    /// be many serial pages, so without this the skeleton could stand
+    /// for minutes with no error and no retry (Andrei's phone,
+    /// 2026-12-16: 6 s and counting). Eight seconds is long enough
+    /// for a slow mobile round trip plus a normal envelope pass, and
+    /// short enough that a hung leg becomes a visible, retryable
+    /// failure. Content already on screen is never taken away by it,
+    /// and the open chat's poll rescues a slow envelope pass after.
+    static let deadline: Duration = .seconds(8)
+    static let timeoutMessage = "Messages are taking too long to load."
+
+    static func mayLand(_ ticket: ThreadLoadTicket, currentSequence: Int?, accountGeneration: Int) -> Bool {
+        ticket.sequence == currentSequence && ticket.accountGeneration == accountGeneration
+    }
+}
+
+/// A real deadline for MainActor work. A task group is NOT one: the
+/// group waits for its hung child on exit, so the "timeout" returns
+/// only when the hung request does. Here the work and the clock are
+/// unstructured tasks racing to claim one continuation, so this
+/// returns at the deadline even if the underlying request never
+/// answers. `onDeadline` runs synchronously on the main actor before
+/// the work is cancelled, so the caller can invalidate the work's
+/// ticket first and nothing the cancellation shakes loose can land.
+/// Returns whether the work finished in time.
+@MainActor
+enum ModulaMainActorDeadline {
+    static func run(
+        after duration: Duration,
+        sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+        onDeadline: @escaping @MainActor () -> Void,
+        operation: @escaping @MainActor () async -> Void
+    ) async -> Bool {
+        await withCheckedContinuation { continuation in
+            let race = Race()
+            let work = Task { @MainActor in
+                await operation()
+                if race.claim() { continuation.resume(returning: true) }
+            }
+            Task { @MainActor in
+                await sleep(duration)
+                if race.claim() {
+                    onDeadline()
+                    work.cancel()
+                    continuation.resume(returning: false)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private final class Race {
+        private var claimed = false
+        func claim() -> Bool {
+            if claimed { return false }
+            claimed = true
+            return true
+        }
+    }
+}
+
 @MainActor @Observable
 final class MessagingStore {
     private let repository: GreenfieldMessagingRepository
@@ -69,6 +146,43 @@ final class MessagingStore {
     private(set) var typingPeople: [ConversationID: [ConversationParticipant]] = [:]
     private var lastTypingPing: [ConversationID: Date] = [:]
     private var probedV2 = false
+    /// The capability probe in flight, if any. A failed probe clears
+    /// it without setting `probedV2`, so the next open probes again
+    /// instead of the session staying capability-less because one
+    /// launch-time request hung or failed.
+    @ObservationIgnored private var probeTask: Task<Void, Never>?
+    /// Thread loads (chat P0 freeze): one flight per conversation,
+    /// the sequence each conversation's current load owns, and the
+    /// chats whose next load must start fresh requests rather than
+    /// rejoin a coalesced GET that already hung once.
+    @ObservationIgnored private var threadLoadSequences: [ConversationID: Int] = [:]
+    @ObservationIgnored private var threadLoadFlights: [ConversationID: ThreadLoadFlight] = [:]
+    @ObservationIgnored private var threadLoadsNeedingFreshRequest: Set<ConversationID> = []
+    /// Bound on one thread load; a var only so tests can shorten it.
+    @ObservationIgnored var threadLoadDeadline: Duration = ThreadLoadPolicy.deadline
+    #if DEBUG
+    /// Test seam (DEBUG only): replaces a thread load's network legs
+    /// (conversation, markRead, freshRequest, ticket), so the
+    /// deadline / single-flight / late-landing state machine can be
+    /// exercised with a hung leg and no network.
+    @ObservationIgnored var threadLoadWorkOverride: (@MainActor (ConversationID, Bool, Bool, ThreadLoadTicket) async -> Void)?
+    #endif
+
+    private struct ThreadLoadFlight {
+        let ticket: ThreadLoadTicket
+        let markRead: Bool
+        let task: Task<Void, Never>
+    }
+
+    /// Whether a thread load may still land anything for this chat.
+    func mayLandThreadLoad(_ ticket: ThreadLoadTicket, for id: ConversationID) -> Bool {
+        ThreadLoadPolicy.mayLand(ticket, currentSequence: threadLoadSequences[id],
+                                 accountGeneration: accountGeneration)
+    }
+
+    private func mayLandThreadLoad(_ ticket: ThreadLoadTicket?, for id: ConversationID) -> Bool {
+        ticket.map { mayLandThreadLoad($0, for: id) } ?? true
+    }
     /// Device-only personal touches (never synced, never shown to the other person).
     private(set) var nicknames: [ConversationID: String] = MessagingLocalStore.dictionary("messages.nicknames.v1")
     private(set) var wallpapers: [ConversationID: String] = MessagingLocalStore.dictionary("messages.wallpapers.v1")
@@ -963,15 +1077,16 @@ final class MessagingStore {
     /// switch on this iPhone is discarded whole when it lands, and a
     /// failed read keeps whatever history was already known.
     @discardableResult
-    func loadEncryptionEvents(_ id: ConversationID, ifNeeded: Bool = false) async -> [E2EEEncryptionEvent]? {
+    func loadEncryptionEvents(_ id: ConversationID, ifNeeded: Bool = false, threadTicket: ThreadLoadTicket? = nil, freshRequest: Bool = false) async -> [E2EEEncryptionEvent]? {
         if ifNeeded, let known = encryptionEvents[id] { return known }
         guard capabilities.e2eeModeSwitch,
               conversation(id: id)?.kind == .direct,
               !id.hasPrefix("pending-direct:") else { return encryptionEvents[id] }
         let generation = accountGeneration
         let revision = encryptionSwitchRevisions[id] ?? 0
-        guard let events = try? await E2EEService(client: client).encryptionEvents(conversationID: id),
+        guard let events = try? await E2EEService(client: client).encryptionEvents(conversationID: id, coalesceGET: !freshRequest),
               isCurrentAccountGeneration(generation),
+              mayLandThreadLoad(threadTicket, for: id),
               (encryptionSwitchRevisions[id] ?? 0) == revision
         else { return encryptionEvents[id] }
         encryptionEvents[id] = events
@@ -1509,7 +1624,7 @@ final class MessagingStore {
     /// tombstones (audit R5). Returns how many messages were newly
     /// added.
     @discardableResult
-    private func mergeEncryptedEnvelopes(into id: ConversationID) async -> Int {
+    private func mergeEncryptedEnvelopes(into id: ConversationID, threadTicket: ThreadLoadTicket? = nil, freshRequest: Bool = false) async -> Int {
         // Captured at entry (PR 636 review blocker): receive, the voice
         // fetches and the privacy resolve below are all awaits an account
         // switch can land inside, and nothing begun for the previous
@@ -1522,10 +1637,10 @@ final class MessagingStore {
         guard isTreatedAsEncrypted(id) || !(encryptionEvents[id] ?? []).isEmpty,
               let conversation = conversation(id: id), conversation.kind == .direct,
               let remote = try? await e2eeRemote(for: id) else { return 0 }
-        guard isCurrentAccountGeneration(generation) else { return 0 }
+        guard isCurrentAccountGeneration(generation), mayLandThreadLoad(threadTicket, for: id) else { return 0 }
         let service = E2EEService(client: client)
-        guard let batch = try? await service.receive(conversationID: id, remoteActorID: remote.id) else { return 0 }
-        guard isCurrentAccountGeneration(generation) else { return 0 }
+        guard let batch = try? await service.receive(conversationID: id, remoteActorID: remote.id, coalesceGET: !freshRequest) else { return 0 }
+        guard isCurrentAccountGeneration(generation), mayLandThreadLoad(threadTicket, for: id) else { return 0 }
         var inputs: [E2EEEnvelopeMerger.Input] = []
         for envelope in batch.envelopes {
             var input = E2EEEnvelopeMerger.Input(
@@ -1561,7 +1676,8 @@ final class MessagingStore {
         }
         // The voice fetches above await too: re-check before the batch is
         // merged against, or written into, whatever account is current now.
-        guard isCurrentAccountGeneration(generation) else { return 0 }
+        // A thread load that already timed out lands nothing here either.
+        guard isCurrentAccountGeneration(generation), mayLandThreadLoad(threadTicket, for: id) else { return 0 }
         let result = E2EEEnvelopeMerger.apply(
             envelopes: inputs,
             tombstonedEnvelopeIDs: batch.tombstonedEnvelopeIDs,
@@ -1581,7 +1697,7 @@ final class MessagingStore {
         // A switch during that resolve must not let the read loop decide
         // the previous account's envelopes under the next account's
         // settings and credentials.
-        guard isCurrentAccountGeneration(generation) else { return 0 }
+        guard isCurrentAccountGeneration(generation), mayLandThreadLoad(threadTicket, for: id) else { return 0 }
         let disappearingByEnvelope = Dictionary(
             batch.envelopes.map { ($0.envelopeID, $0.disappearingSeconds) },
             uniquingKeysWith: { first, _ in first }
@@ -1594,7 +1710,7 @@ final class MessagingStore {
         ) {
             // Each read call awaits, so a switch mid-loop stops the rest
             // rather than sending them under the next account.
-            guard isCurrentAccountGeneration(generation) else { return 0 }
+            guard isCurrentAccountGeneration(generation), mayLandThreadLoad(threadTicket, for: id) else { return 0 }
             await service.markRead(envelopeID: envelopeID)
         }
         return result.added
@@ -1713,13 +1829,25 @@ final class MessagingStore {
 
     // MARK: Messaging v2 (lights up once the API is deployed)
 
-    /// One probe per launch. `messages.v2.disabled` (debug default) keeps v2 hidden even when deployed.
+    /// One successful probe per launch. `messages.v2.disabled` (debug default) keeps v2 hidden even when deployed.
+    /// Concurrent callers share the flight; a probe that fails (neither
+    /// v3 nor v2 answered) is not remembered, so the next chat or inbox
+    /// open probes again rather than the whole session running without
+    /// capabilities because one launch-time request failed.
     func probeCapabilities() async {
-        guard !probedV2 else { return }
-        probedV2 = true
-        if UserDefaults.standard.bool(forKey: "messages.v2.disabled") { return }
+        if probedV2 { return }
+        if let probeTask { await probeTask.value; return }
+        let task = Task { @MainActor in await self.performProbeCapabilities() }
+        probeTask = task
+        await task.value
+    }
+
+    private func performProbeCapabilities() async {
+        defer { probeTask = nil }
+        let generation = accountGeneration
+        if UserDefaults.standard.bool(forKey: "messages.v2.disabled") { probedV2 = true; return }
         #if DEBUG
-        if MessagingDebugFixture.isEnabled { return }
+        if MessagingDebugFixture.isEnabled { probedV2 = true; return }
         #endif
         // E2EE lifecycle point (chat P0, audit R3/R4): app launch
         // and sign-in both reach this probe. Automatic own-device
@@ -1728,17 +1856,21 @@ final class MessagingStore {
         // blocks probing.
         ensureE2EEEnrolledInBackground()
         if let v3 = await repository.probeV3() {
+            guard isCurrentAccountGeneration(generation) else { return }
             var merged = v3
             merged.report = true
             merged.block = true
             capabilities = merged
             MessagingV3FlagStore.save(merged)
             CallManager.shared.updateCapabilities(merged.calls)
+            probedV2 = true
             await loadPrivacyIfNeeded()
+            guard isCurrentAccountGeneration(generation) else { return }
             startRealtimeIfNeeded()
             return
         }
-        guard await repository.probeV2() else { return }
+        guard isCurrentAccountGeneration(generation), await repository.probeV2(),
+              isCurrentAccountGeneration(generation) else { return }
         capabilities.reactions = true
         capabilities.reply = true
         capabilities.edit = true
@@ -1746,6 +1878,7 @@ final class MessagingStore {
         capabilities.typing = true
         capabilities.mute = true
         capabilities.archive = true
+        probedV2 = true
     }
 
     private func updateMessage(_ id: MessageID, in conversation: ConversationID, _ change: (inout Message) -> Void) {
@@ -2212,22 +2345,105 @@ final class MessagingStore {
         await refreshThread(id, markRead: true)
     }
 
+    /// The failed state's retry. It never rejoins the coalesced GETs
+    /// that already hung or failed once: the page, the switch history
+    /// and the envelopes all start fresh requests.
+    func retryThread(_ id: ConversationID) async {
+        threadLoadsNeedingFreshRequest.insert(id)
+        await refreshThread(id, markRead: true)
+    }
+
+    /// One flight per conversation, bounded whole (ThreadLoadPolicy).
+    /// A second caller while a load runs joins it instead of starting
+    /// a rival load whose landings interleave; a caller that needs the
+    /// chat marked read when the flight does not (a prefetch the
+    /// person then opened) marks it read once the flight lands.
     private func refreshThread(_ id: ConversationID, markRead: Bool) async {
+        if let flight = threadLoadFlights[id],
+           flight.ticket.accountGeneration == accountGeneration {
+            await flight.task.value
+            if markRead, !flight.markRead, capabilities.markRead,
+               threadState[id] == .loaded,
+               flight.ticket.accountGeneration == accountGeneration,
+               (try? await repository.markRead(conversation: id)) != nil,
+               flight.ticket.accountGeneration == accountGeneration {
+                clearUnreadLocally(id)
+            }
+            return
+        }
+        let sequence = (threadLoadSequences[id] ?? 0) + 1
+        threadLoadSequences[id] = sequence
+        let ticket = ThreadLoadTicket(sequence: sequence, accountGeneration: accountGeneration)
+        let freshRequest = threadLoadsNeedingFreshRequest.remove(id) != nil
+        let task = Task { @MainActor in
+            await self.runThreadLoad(id, markRead: markRead, freshRequest: freshRequest, ticket: ticket)
+        }
+        threadLoadFlights[id] = ThreadLoadFlight(ticket: ticket, markRead: markRead, task: task)
+        await task.value
+    }
+
+    private func runThreadLoad(_ id: ConversationID, markRead: Bool, freshRequest: Bool,
+                               ticket: ThreadLoadTicket) async {
+        if mayLandThreadLoad(ticket, for: id) {
+            threadState[id] = (threads[id] ?? []).isEmpty ? .loading : .refreshing
+        }
+        _ = await ModulaMainActorDeadline.run(
+            after: threadLoadDeadline,
+            onDeadline: { [weak self] in self?.expireThreadLoad(id, markRead: markRead, ticket: ticket) },
+            operation: { [weak self] in
+                await self?.performThreadLoad(id, markRead: markRead, freshRequest: freshRequest, ticket: ticket)
+            }
+        )
+        if threadLoadFlights[id]?.ticket == ticket { threadLoadFlights[id] = nil }
+    }
+
+    /// The deadline, landed synchronously before the hung work is
+    /// cancelled: the ticket is invalidated first, so nothing that
+    /// work does afterwards can write this chat. No content becomes
+    /// the existing failed state with its retry; content already on
+    /// screen stays, with a quiet error for a load the person asked
+    /// for. Either way the next load starts fresh requests, and the
+    /// open chat's poll (which only runs on a loaded thread) can
+    /// rescue a slow envelope pass behind the page.
+    private func expireThreadLoad(_ id: ConversationID, markRead: Bool, ticket: ThreadLoadTicket) {
+        guard mayLandThreadLoad(ticket, for: id) else { return }
+        threadLoadSequences[id] = ticket.sequence + 1
+        threadLoadsNeedingFreshRequest.insert(id)
+        if (threads[id] ?? []).isEmpty {
+            threadState[id] = .failed(ThreadLoadPolicy.timeoutMessage)
+        } else {
+            threadState[id] = .loaded
+            if markRead { actionError = ThreadLoadPolicy.timeoutMessage }
+        }
+    }
+
+    private func performThreadLoad(_ id: ConversationID, markRead: Bool, freshRequest: Bool,
+                                   ticket: ThreadLoadTicket) async {
+        #if DEBUG
+        if let threadLoadWorkOverride {
+            await threadLoadWorkOverride(id, markRead, freshRequest, ticket)
+            return
+        }
+        #endif
         // Chat P0: opening a chat repairs enrolment in the background
         // and loads this account's durable queue, so waiting words
         // are back in the thread instead of lost with the last launch.
         if e2eeQueueAccountID == nil, let binding = await client.currentAccountBinding() {
+            guard mayLandThreadLoad(ticket, for: id) else { return }
             loadE2EEQueue(accountID: binding.accountID)
         }
         ensureE2EEEnrolledInBackground()
         // Item 13: seed from the on-disk warm cache so a cold open renders
         // instantly. The network refresh below then renders as `.refreshing`
         // on top of the cached content instead of the skeleton.
-        if threads[id]?.isEmpty ?? true,
-           let warm = await repository.warmMessages(for: id), !warm.items.isEmpty {
-            threads[id] = MessagingOrdering.messagesChronological(Self.applyingEncryptionGuard(
-                to: warm.items, treatedAsEncrypted: isTreatedAsEncrypted(id), events: encryptionEvents[id]))
-            threadState[id] = .loaded
+        if threads[id]?.isEmpty ?? true {
+            let warm = await repository.warmMessages(for: id)
+            guard mayLandThreadLoad(ticket, for: id) else { return }
+            if let warm, !warm.items.isEmpty {
+                threads[id] = MessagingOrdering.messagesChronological(Self.applyingEncryptionGuard(
+                    to: warm.items, treatedAsEncrypted: isTreatedAsEncrypted(id), events: encryptionEvents[id]))
+                threadState[id] = .loaded
+            }
         }
         let hasContent = !(threads[id] ?? []).isEmpty
         threadState[id] = hasContent ? .refreshing : .loading
@@ -2235,29 +2451,39 @@ final class MessagingStore {
             // Switch history and the page together: the page is
             // judged per message under the history, and old envelopes
             // are merged even in a chat now standard.
-            async let fetched = repository.conversation(id, cursor: nil)
-            await loadEncryptionEvents(id)
+            async let fetched = repository.conversation(id, cursor: nil, freshRequest: freshRequest,
+                                                        loadSequence: ticket.sequence)
+            await loadEncryptionEvents(id, threadTicket: ticket, freshRequest: freshRequest)
             let page = try await fetched
+            guard mayLandThreadLoad(ticket, for: id) else { return }
             mergeLatest(page, into: id)
-            await mergeEncryptedEnvelopes(into: id)
+            await mergeEncryptedEnvelopes(into: id, threadTicket: ticket, freshRequest: freshRequest)
+            guard mayLandThreadLoad(ticket, for: id) else { return }
             injectE2EEQueuedTexts(into: id)
             threadState[id] = .loaded
             if markRead, capabilities.markRead {
-                if (try? await repository.markRead(conversation: id)) != nil { clearUnreadLocally(id) }
+                if (try? await repository.markRead(conversation: id)) != nil,
+                   mayLandThreadLoad(ticket, for: id) {
+                    clearUnreadLocally(id)
+                }
             }
         } catch let api as APIError {
+            guard mayLandThreadLoad(ticket, for: id) else { return }
             if hasContent {
                 threadState[id] = .loaded
                 actionError = userMessage(api, fallback: "Couldn't load messages.")
             } else if let cached = await repository.cachedMessages(for: id), !cached.items.isEmpty {
+                guard mayLandThreadLoad(ticket, for: id) else { return }
                 threads[id] = MessagingOrdering.messagesChronological(Self.applyingEncryptionGuard(
                     to: cached.items, treatedAsEncrypted: isTreatedAsEncrypted(id), events: encryptionEvents[id]))
                 injectE2EEQueuedTexts(into: id)
                 threadState[id] = .loaded
             } else {
+                guard mayLandThreadLoad(ticket, for: id) else { return }
                 threadState[id] = .failed(userMessage(api, fallback: "Couldn't load messages."))
             }
         } catch {
+            guard mayLandThreadLoad(ticket, for: id) else { return }
             threadState[id] = hasContent ? .loaded : .failed("Couldn't load messages.")
         }
     }
@@ -3023,6 +3249,13 @@ final class MessagingStore {
         stopRealtime()
         // Next account re-probes (and restarts realtime) on its first Messages visit.
         probedV2 = false
+        probeTask = nil
+        // No load begun under the previous account can be joined or
+        // land: the flights go, and the generation bump above already
+        // refuses their tickets. Sequences stay monotonic on purpose
+        // (see ThreadLoadTicket).
+        threadLoadFlights = [:]
+        threadLoadsNeedingFreshRequest = []
         conversations = []
         conversationCursor = nil
         conversationHasMore = false

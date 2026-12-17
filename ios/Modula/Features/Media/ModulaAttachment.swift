@@ -294,9 +294,18 @@ struct ModulaRemoteImage<Content: View>: View {
             // is HTTPS-only, and its disk cache must never hold
             // decrypted plaintext. Pixels only, in memory, for this view.
             if url.isFileURL {
-                let data = try await Task.detached(priority: .userInitiated) { try Data(contentsOf: url) }.value
+                // Read AND downsample off the main actor (2026-12-16
+                // freeze): the decode used to run synchronously here,
+                // so a large staged or decrypted photo hitched the
+                // chat on open. Still no cache of any kind — pixels
+                // only, in memory, for this view.
+                let maximumPixelSize = maximumPixelSize
+                let image = try await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                    ModulaRemoteImageDecoder.downsample(data: try Data(contentsOf: url),
+                                                        maximumPixelSize: maximumPixelSize)
+                }.value
                 try Task.checkCancellation()
-                guard let image = ModulaRemoteImageDecoder.downsample(data: data, maximumPixelSize: maximumPixelSize) else {
+                guard let image else {
                     phase = .failure("The image could not be decoded.")
                     return
                 }

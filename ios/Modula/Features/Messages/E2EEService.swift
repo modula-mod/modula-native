@@ -523,13 +523,15 @@ final class E2EEService {
     /// for another conversation, with an unrecognised mode or with
     /// no real time are dropped rather than rendered as a switch
     /// this phone cannot place or name.
-    func encryptionEvents(conversationID: String) async throws -> [E2EEEncryptionEvent] {
+    /// `coalesceGET: false` is a thread-load retry: it must not
+    /// rejoin the identical GET that already hung once.
+    func encryptionEvents(conversationID: String, coalesceGET: Bool = true) async throws -> [E2EEEncryptionEvent] {
         guard let binding = await client.currentAccountBinding() else {
             throw APIError.unauthenticated
         }
         let value = try await client.authenticatedJSON(
             "GET", path: "/v1/conversations/\(conversationID)/e2ee/events",
-            expectedAccount: binding
+            coalesceGET: coalesceGET, expectedAccount: binding
         )
         return Self.parseEncryptionEvents(from: value, conversationID: conversationID)
     }
@@ -756,13 +758,15 @@ final class E2EEService {
     /// Fetch envelopes and decrypt locally. Envelopes that fail decryption
     /// (tampered ciphertext, wrong keys) are dropped, never shown garbled —
     /// that failure is the integrity guarantee working (section 13).
-    func receive(conversationID: String, remoteActorID: String) async throws -> ReceiveBatch {
+    /// `coalesceGET: false` is a thread-load retry: it must not
+    /// rejoin an envelope page GET that already hung once.
+    func receive(conversationID: String, remoteActorID: String, coalesceGET: Bool = true) async throws -> ReceiveBatch {
         let page = try await Self.collectPages { cursor in
             var path = "/v1/conversations/\(conversationID)/e2ee/envelopes?limit=100"
             if let cursor, let encoded = cursor.addingPercentEncoding(withAllowedCharacters: .alphanumerics) {
                 path += "&cursor=\(encoded)"
             }
-            let value = try await client.authenticatedJSON("GET", path: path)
+            let value = try await client.authenticatedJSON("GET", path: path, coalesceGET: coalesceGET)
             return E2EEEnvelopePage.parse(from: value)
         }
         let items = page.items
