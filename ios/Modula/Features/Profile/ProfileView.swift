@@ -25,6 +25,8 @@ struct ProfileView: View {
     @State private var widgetMemo = IdentityWidgetLayoutMemo()
     @AppStorage(IdentityWidgetLayoutStore.revisionKey) private var widgetRevision = 0
     @AppStorage(IdentityTabSubmenuStore.revisionKey) private var submenuRevision = 0
+    @AppStorage(IdentitySurfaceStore.revisionKey) private var surfaceRevision = 0
+    @State private var surfaceMemo = IdentitySurfaceMemo()
     @Environment(\.accessibilityReduceTransparency) private var navReduceTransparency
     @Environment(\.accessibilityReduceMotion) private var navReduceMotion
     @AppStorage(MascotProfileSettings.showOnProfileKey) private var showProfileMascot = true
@@ -201,6 +203,29 @@ struct ProfileView: View {
     /// personal, organisation, team, a page with its category, or a
     /// plain unknown. The primary is personal by proven fact; everyone
     /// else is read as the DTO sent them.
+    /// The surface this identity is shown with. Only the owner's own
+    /// device holds a choice, so visitor preview and everyone else
+    /// get the expressive default, opaque -- the same honesty as the
+    /// widget order. Company, Page and Team surfaces never read it.
+    private func surfaceChoice(_ profile: ModulaProfile) -> IdentitySurfaceChoice {
+        guard isOwnProfile, !app.profile.visitorPreviewActive else {
+            return IdentitySurfaceChoice()
+        }
+        return surfaceMemo.choice(account: accountHandle, handle: profile.handle,
+                                  revision: surfaceRevision)
+    }
+
+    private func isExpressive(_ profile: ModulaProfile) -> Bool {
+        surfaceChoice(profile).resolvedLayout == .expressive
+    }
+
+    private func isTransparent(_ profile: ModulaProfile) -> Bool {
+        IdentityTransparentPolicy.isActive(
+            requested: surfaceChoice(profile).wantsTransparent,
+            systemReduceTransparency: navReduceTransparency,
+            inAppReduceTransparency: app.appearance.contrastTransparency == .reduceTransparency)
+    }
+
     private func presentation(_ profile: ModulaProfile) -> IdentityPresentation {
         profile.presentation(isPrimary: relationship == .primary)
     }
@@ -626,6 +651,9 @@ struct ProfileView: View {
 
     private var profileChrome: some View {
         ZStack(alignment: .top) {
+            if let profile, presentation(profile).isPersonal, isTransparent(profile) {
+                IdentityTransparentBackground(profile: profile, tint: heroTint)
+            }
             ScrollViewReader { identityScroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -1151,8 +1179,10 @@ struct ProfileView: View {
                     .transition(.opacity)
                 }
 
-                ProfileInfoChips(profile: profile)
-                    .modulaPageEntrance(delay: 0.04)
+                if !isExpressive(profile) {
+                    ProfileInfoChips(profile: profile)
+                        .modulaPageEntrance(delay: 0.04)
+                }
 
                 let mutuals = mutualFollowers(profile)
                 if !mutuals.isEmpty {
@@ -1162,14 +1192,31 @@ struct ProfileView: View {
                     .transition(.opacity)
                 }
 
-                AnyView(metrics(profile))
-                    .modulaPageEntrance(delay: 0.08)
+                if !isExpressive(profile) {
+                    AnyView(metrics(profile))
+                        .modulaPageEntrance(delay: 0.08)
+                }
 
                 AnyView(heroActions(profile))
                     .modulaPageEntrance(delay: 0.1)
 
                 AnyView(monetisationSupportRow(profile))
                     .modulaPageEntrance(delay: 0.11)
+
+                if isExpressive(profile) {
+                    IdentityExpressiveCards(
+                        profile: profile,
+                        isOwn: isOwnProfile && !app.profile.visitorPreviewActive,
+                        tint: heroTint,
+                        canOpenPosts: shelfSet.canOpen(.posts),
+                        canOpenModules: shelfSet.canOpen(.modules),
+                        onPosts: { openSection(.posts) },
+                        onFollowers: { openSection(.followers) },
+                        onFollowing: { openSection(.following) },
+                        onModules: { openSection(.modules) },
+                        onEdit: { openSection(.edit) })
+                    .modulaPageEntrance(delay: 0.115)
+                }
 
                 if isOwnProfile, !app.profile.visitorPreviewActive, !strengthDismissed {
                     let strength = ProfileStrength.evaluate(profile)
@@ -1204,6 +1251,19 @@ struct ProfileView: View {
                 // preview and everyone else keep the standing order.
                 ForEach(identityWidgets(profile)) { widget in
                     identityWidgetView(widget, profile)
+                }
+
+                // Discover's real suggested people and its real follow
+                // action, on the owner's own expressive identity only.
+                // The gate is checked before mounting: the rail loads
+                // people in its task, so personalisation off or signed
+                // out must mean no rail, not a hidden one that fetched.
+                if IdentitySuggestedPeopleGate.shouldMount(
+                    isExpressive: isExpressive(profile), isOwn: isOwnProfile,
+                    visitorPreview: app.profile.visitorPreviewActive,
+                    isSignedIn: app.auth.isSignedIn,
+                    personalisationOn: ModulaPreferences.showsSuggestedPeople) {
+                    ModulaFollowSuggestionsRail()
                 }
             }
             .padding(.horizontal, ModulaLayout.contentInset)
@@ -1311,6 +1371,15 @@ struct ProfileView: View {
     private func hero(_ profile: ModulaProfile) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             heroMedia(profile)
+            if isExpressive(profile) {
+                // Full width under the overlapping image, so the larger
+                // name has room for long names and handles.
+                ProfileIdentityBlock(profile: profile, showsFollowsYou: relationship.showsStrangerActions, part: .name, expressive: true)
+                    .padding(.horizontal, ModulaLayout.contentInset)
+                    .padding(.leading, leadingInteractionInset)
+                    .padding(.trailing, trailingInteractionInset)
+                    .padding(.top, 6)
+            }
             ProfileIdentityBlock(profile: profile, showsFollowsYou: relationship.showsStrangerActions, part: .details)
                 .padding(.horizontal, ModulaLayout.contentInset)
                 .padding(.leading, leadingInteractionInset)
@@ -1373,11 +1442,13 @@ struct ProfileView: View {
                 // driven by the scroll offset, so it behaves the same pushed or in the sheet.
                 .opacity(heroAvatarOpacity)
 
-                ProfileIdentityBlock(profile: profile, showsFollowsYou: relationship.showsStrangerActions, part: .name)
-                    .padding(.leading, ModulaLayout.contentInset + avatarSize + 12)
-                    .padding(.trailing, ModulaLayout.contentInset + trailingInteractionInset)
-                    .padding(.top, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !isExpressive(profile) {
+                    ProfileIdentityBlock(profile: profile, showsFollowsYou: relationship.showsStrangerActions, part: .name)
+                        .padding(.leading, ModulaLayout.contentInset + avatarSize + 12)
+                        .padding(.trailing, ModulaLayout.contentInset + trailingInteractionInset)
+                        .padding(.top, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
 
                 // The Thought bubble, anchored above the identity
                 // picture and separate from Focus. It renders nothing
