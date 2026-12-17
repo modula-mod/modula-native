@@ -29,6 +29,16 @@ enum HomeFeedPickerSizing {
     static func tabsAway(offset: CGFloat, tabsHeight: CGFloat, wasAway: Bool) -> Bool {
         wasAway ? offset > tabsHeight : offset > tabsHeight + 8
     }
+
+    /// The current-tab name's widest text in the top bar. Built-in
+    /// names fit whole on the narrowest phone beside the wordmark
+    /// and the three-action capsule; only a long custom feed
+    /// truncates, and its full name stays in the accessibility
+    /// label and the picker. A cap on the text alone, never on
+    /// the pill: capping the pill is what let the toolbar squeeze
+    /// the name to nothing and leave a bare chevron
+    /// (2026-12-17 video).
+    static let currentTabTextMaximumWidth: CGFloat = 104
 }
 
 /// Home layout numbers from the 2026-12-17 video, as pure values so
@@ -289,6 +299,11 @@ struct HomeView: View {
                 homeFeedSwitcher
                 BoardView(isEmbedded: true)
             }
+            // The same one bottom margin as the feed: the embedded
+            // Board used to inherit only the shell's reservation,
+            // without the optical gap, so its last widget rested
+            // against the floating chrome the feed clears.
+            .contentMargins(.bottom, HomeVideoLayout.bottomScrollMargin(shellChromeMetrics), for: .scrollContent)
           } else {
             ScrollView {
                 homeScrollContent(state, visibleSections: visibleSections)
@@ -524,7 +539,14 @@ struct HomeView: View {
         } label: {
             homeFeedPickerLabel
                 .modulaGlass(in: Capsule(), interactive: true, neverClear: true)
-                .frame(maxWidth: 150, minHeight: ModulaLayout.minimumTouch)
+                .frame(minHeight: ModulaLayout.minimumTouch)
+                // The pill is its name's size, never a proposal the
+                // toolbar may compress: compressible, the system
+                // capped the leading item and the one flexible
+                // thing in it -- the text -- collapsed to zero,
+                // leaving a chevron in a circle with empty bar
+                // beside it (2026-12-17 video).
+                .fixedSize(horizontal: true, vertical: false)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -535,11 +557,8 @@ struct HomeView: View {
         .accessibilityIdentifier("home.feed.picker")
     }
 
-    /// The pill's label at its exact measure, glass aside. Drawn once
-    /// for the pill itself and once, hidden, as the space the pill
-    /// always reserves beside the wordmark (see homePrincipal), so
-    /// the reserve can never drift from the real pill: same title,
-    /// same type, same padding, same frames.
+    /// The pill's label: the current tab by name, whole for every
+    /// built-in, with the chevron that opens the picker.
     private var homeFeedPickerLabel: some View {
         HStack(spacing: 3) {
             Text(showsBoard ? boardTab.title : currentSegment.title)
@@ -551,12 +570,13 @@ struct HomeView: View {
                 .font(.footnote.weight(.semibold))
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .frame(maxWidth: HomeFeedPickerSizing.currentTabTextMaximumWidth)
             Image(systemName: "chevron.down")
                 .font(.caption2.weight(.bold))
                 .rotationEffect(.degrees(feedPickerOpen && !reduceMotion ? 180 : 0))
         }
         .foregroundStyle(palette.primary)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 10)
         .frame(minHeight: 34)
     }
 
@@ -612,7 +632,7 @@ struct HomeView: View {
         GeometryReader { proxy in
             ZStack(alignment: .top) {
                 if feedPickerOpen {
-                    Color.black.opacity(0.16)
+                    Color.black.opacity(0.22)
                         .ignoresSafeArea()
                         .contentShape(Rectangle())
                         .onTapGesture { closeFeedPicker() }
@@ -711,10 +731,14 @@ struct HomeView: View {
         }
         .frame(width: min(380, max(0, available.width - 24)), height: height)
         .clipShape(shape)
-        .background {
-            Color.clear
-                .modulaGlass(in: shape, interactive: false, neverClear: true)
-        }
+        // The chrome panel, not glass alone: regular Liquid Glass
+        // over the greeting hero left its mountains and words
+        // fighting every row (2026-12-17 video). This is the kit's
+        // one surface for real text over live content -- frosted
+        // material and the chosen canvas under the same glass,
+        // opaque at identical geometry with Reduce Transparency.
+        .modulaChromePanel(in: shape)
+        .shadow(color: .black.opacity(0.18), radius: 24, y: 10)
         .focusable()
         .focusEffectDisabled()
         .onKeyPress(.escape) { closeFeedPicker(); return .handled }
@@ -740,6 +764,7 @@ struct HomeView: View {
             HStack(spacing: 12) {
                 Image(systemName: symbol)
                     .font(.body.weight(.semibold))
+                    .foregroundStyle(selected ? palette.accent : palette.secondary)
                     .frame(width: 28)
                     .accessibilityHidden(true)
                 Text(title)
@@ -756,7 +781,7 @@ struct HomeView: View {
             .foregroundStyle(palette.primary)
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, minHeight: 48)
-            .background(selected ? Color.primary.opacity(0.08) : Color.clear,
+            .background(selected ? palette.accent.opacity(0.14) : Color.clear,
                         in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .contentShape(Rectangle())
         }
@@ -813,14 +838,31 @@ struct HomeView: View {
         // Leading, not principal (2026-12-17 video): a principal
         // item is centred and the system caps its width against the
         // trailing capsule, so the wordmark plus pill were squeezed
-        // until the feed name read Foll... . Leading gives the pair
-        // the real space left of the capsule; the pill reserve in
-        // homePrincipal still keeps the wordmark from moving.
+        // until the feed name read Foll... .
         if #available(iOS 26.0, *) {
             ToolbarItem(placement: .topBarLeading) { homePrincipal }
                 .sharedBackgroundVisibility(.hidden)
         } else {
             ToolbarItem(placement: .topBarLeading) { homePrincipal }
+        }
+        // The current tab as its OWN leading item, to the right of
+        // the wordmark, once the tabs row has scrolled away. Inside
+        // the wordmark's item it shared one capped leading slot:
+        // the system kept the fixed wordmark, collapsed the
+        // flexible name to nothing and left a bare chevron, with
+        // empty bar between it and the actions (Andrei,
+        // 2026-12-17: scrolling down he cannot see what tab he is
+        // on). Separate items are laid out in order, the pill is
+        // fixed at its name's size, and the wordmark -- leading
+        // anchored, no longer the centred principal item that
+        // glitched on 2026-12-16 -- cannot move when it arrives.
+        if homeTabsAway {
+            if #available(iOS 26.0, *) {
+                ToolbarItem(placement: .topBarLeading) { homeFeedPicker }
+                    .sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItem(placement: .topBarLeading) { homeFeedPicker }
+            }
         }
         // Search + Activity + Messages share one glass capsule (Create moved to the
         // "What's on your mind?" composer row on the page).
@@ -870,42 +912,13 @@ struct HomeView: View {
     private var homePrincipal: some View {
         // The one shell wordmark: Home and the sidebar draw the
         // traced asset at exactly the same size (Andrei,
-        // 2026-12-15), Dynamic Type included.
-        HStack(spacing: 8) {
-            ModulaShellWordmark(brand: app.appearance.brandWordmark)
-                .accessibilityAddTraits(.isHeader)
-            // The pill's space is reserved whether the pill is showing
-            // or not (Andrei, 2026-12-16 01:12: "When scrolling down
-            // the logo glitches, it shouldn't"). The pill used to be
-            // inserted into this HStack when the tabs scrolled away
-            // and removed when they returned, inside the snappy
-            // animation on homeTabsAway -- so the principal toolbar
-            // item changed intrinsic width mid-scroll and the system
-            // animated the whole item, wordmark included, to its new
-            // frame: on his video the one wordmark (there is no second
-            // logo) jumped right as the Following pill appeared and
-            // was thrown left, partly off screen, as it left, settling
-            // back at the same place both times. Now the hidden label
-            // holds the pill's exact measure at all times and the real
-            // pill is only an overlay on that reserve, so the item is
-            // the same size in both states, there is no layout change
-            // for the animation to carry, and the wordmark cannot move
-            // -- only the pill fades (and, without Reduce Motion,
-            // settles from a slight leading scale) in space that was
-            // already its own. The reserve draws no glass and is hidden
-            // and accessibility-hidden, so nothing shows or is read
-            // out while the tabs are on screen.
-            ZStack(alignment: .leading) {
-                homeFeedPickerLabel
-                    .frame(maxWidth: 150, minHeight: ModulaLayout.minimumTouch)
-                    .hidden()
-                    .accessibilityHidden(true)
-                if homeTabsAway {
-                    homeFeedPicker
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.92, anchor: .leading)))
-                }
-            }
-        }
+        // 2026-12-15), Dynamic Type included. Alone in its item:
+        // the current-tab pill is the next leading item, so
+        // nothing in here can change this item's size mid-scroll
+        // and the wordmark cannot glitch (2026-12-16) or squeeze
+        // the name out (2026-12-17).
+        ModulaShellWordmark(brand: app.appearance.brandWordmark)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private var messagesAccessibilityLabel: String {
