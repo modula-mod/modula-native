@@ -102,6 +102,39 @@ final class MoneyGateTests: XCTestCase {
             .hidden, "A status with no successful-read time is no preview")
     }
 
+    func testADeveloperGetsThePanelAndTheTipEntriesAndANormalUserGetsNothing() throws {
+        // 5410bd30, Andrei on a DEBUG phone: "don't see any options
+        // for Money". The gate was never the fault -- every door and
+        // Tip entry began hidden, so its body was empty, and SwiftUI
+        // does not run `.task` for a view that is not there, so the
+        // status read never happened. MoneyGateTaskAnchor keeps each
+        // surface alive at zero size so the question is asked; this
+        // pins the answers it gets, unchanged. Today's real server
+        // shape, read successfully: a developer (DEBUG, or the fresh
+        // server signal) gets the marked not-working panel and Tip
+        // entries, a normal user gets nothing at all, and no read --
+        // failed, stale or not yet -- is still nothing in any build,
+        // because that account could be a minor.
+        XCTAssertEqual(MoneyGateTaskAnchor.size, 0,
+                       "The anchor asks the gate; it draws no space, row or hint")
+        let today = try todaysStatus()
+        XCTAssertEqual(own(today, developer: true), .developerPreview, "Panel door")
+        XCTAssertEqual(entry(today, developer: true), .developerPreview, "Tip entries")
+        let signalled = try todaysStatus(viewerIsDeveloper: "true")
+        XCTAssertEqual(own(signalled), .developerPreview, "Release developer, panel")
+        XCTAssertEqual(entry(signalled), .developerPreview, "Release developer, Tip")
+        XCTAssertEqual(own(today), .hidden)
+        XCTAssertEqual(entry(today), .hidden)
+        XCTAssertEqual(own(nil, developer: true), .hidden, "A failed read is no preview")
+        XCTAssertEqual(entry(nil, developer: true), .hidden)
+        XCTAssertEqual(own(today, developer: true,
+                           fetchedAt: now.addingTimeInterval(-301)), .hidden,
+                       "A stale read is no preview either")
+        // And the preview still carries no amount and pays nothing.
+        XCTAssertNil(today.money?.usablePresetsMinor)
+        XCTAssertFalse(MoneyGate.canConfirm(visibility: .developerPreview, quote: nil, now: now))
+    }
+
     // MARK: The live contract, one broken field at a time
 
     func testTheWholeContractIsLive() throws {
