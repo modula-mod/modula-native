@@ -1032,6 +1032,90 @@ final class ModulaInAppLinkTests: XCTestCase {
         XCTAssertEqual(ModulaBrowserHistory.load().map(\.url), [external])
     }
 
+    func testNonExternalLinksNeverPersistAReadingPositionAndOldOnesArePurged() throws {
+        // B2a: close() saves the reading position, and the page key
+        // includes the query, so a reserved page scrolled past the
+        // minimum must write nothing -- and a position an older
+        // build stored for one must be rewritten away on load.
+        let defaults = UserDefaults(suiteName: "links.reading.\(UUID().uuidString)")!
+        defaults.set(true, forKey: ModulaBrowserRetention.defaultsKey)
+        let reserved = ["https://modula.digital/reset-password?token=dummy-token-123",
+                        "https://modula.digital/verify-email?token=dummy-token-123",
+                        "https://modula.digital/oauth/callback?code=dummy-code&state=dummy-state",
+                        "https://app.modula.digital/reset-password?token=dummy-token-123",
+                        "https://modula.digital/post/p1",
+                        "https://modula.digital/docs",
+                        "https://api.modula.digital/v1/starter-packs/sp1"]
+        for value in reserved {
+            let url = URL(string: value)!
+            ModulaBrowserReadingPosition.save(url, offset: 2_400, contentHeight: 8_000, defaults)
+            XCTAssertNil(ModulaBrowserReadingPosition.entry(for: url, defaults), value)
+        }
+        XCTAssertNil(defaults.object(forKey: ModulaBrowserReadingPosition.key),
+                     "nothing non-external may be written to defaults")
+        // Stored keys are host plus path plus query, no scheme.
+        let external = ModulaBrowserReadingPosition.Entry(page: "example.com/long-read?page=2", offset: 2_400, fraction: 0.3)
+        defaults.set(try JSONEncoder().encode([
+            ModulaBrowserReadingPosition.Entry(page: "modula.digital/reset-password?token=dummy-token-123", offset: 2_400, fraction: 0.3),
+            external,
+            ModulaBrowserReadingPosition.Entry(page: "app.modula.digital/verify-email?token=dummy-token-123", offset: 900, fraction: 0.2),
+            ModulaBrowserReadingPosition.Entry(page: "api.modula.digital/v1/starter-packs/sp1", offset: 900, fraction: 0.2),
+            ModulaBrowserReadingPosition.Entry(page: "modula.digital/docs", offset: 900, fraction: 0.2),
+        ]), forKey: ModulaBrowserReadingPosition.key)
+        XCTAssertEqual(ModulaBrowserReadingPosition.load(defaults), [external])
+        let rewritten = try XCTUnwrap(defaults.data(forKey: ModulaBrowserReadingPosition.key))
+        XCTAssertFalse(String(decoding: rewritten, as: UTF8.self).contains("dummy-token-123"),
+                       "the purge rewrites defaults, it does not just filter in memory")
+        // An external page still resumes.
+        let page = URL(string: "https://example.com/other")!
+        ModulaBrowserReadingPosition.save(page, offset: 1_200, contentHeight: 4_000, defaults)
+        XCTAssertEqual(ModulaBrowserReadingPosition.entry(for: page, defaults)?.offset, 1_200)
+        // The hashed Reader position is external-only too.
+        ModulaReaderExactPosition.clearAll(defaults)
+        let reset = URL(string: "https://modula.digital/reset-password?token=dummy-token-123")!
+        ModulaReaderExactPosition.save(1_234, for: reset, defaults)
+        XCTAssertNil(ModulaReaderExactPosition.offset(for: reset, defaults))
+        XCTAssertNil(defaults.object(forKey: ModulaReaderExactPosition.key))
+        ModulaReaderExactPosition.save(1_234, for: page, defaults)
+        XCTAssertEqual(ModulaReaderExactPosition.offset(for: page, defaults), 1_234)
+        ModulaReaderExactPosition.clearAll(defaults)
+    }
+
+    func testNonExternalLinksNeverReachTheLinkSafetyFetcher() async {
+        // B2b: the browser checks safety on open and the preload
+        // checks it before loading, both through this seam, so a
+        // tapped reserved link is never duplicated into a
+        // link-safety request URL.
+        let fetches = LinkFetchCounter()
+        for value in ["https://modula.digital/reset-password?token=dummy-token-123",
+                      "https://modula.digital/verify-email?token=dummy-token-123",
+                      "https://modula.digital/oauth/callback?code=dummy-code&state=dummy-state",
+                      "https://modula.digital/post/p1",
+                      "https://modula.digital/docs",
+                      "https://api.modula.digital/v1/starter-packs/sp1",
+                      "modula://post/p1",
+                      "tel:+441234567890"] {
+            let verdict = await ModulaLinkSafety.verdict(for: URL(string: value)!, fallbackDomain: "modula.digital") { _ in
+                fetches.count += 1
+                return .object(["level": .string("ok")])
+            }
+            XCTAssertNil(verdict, value)
+        }
+        XCTAssertEqual(fetches.count, 0, "non-external links must never reach the fetcher")
+        var requestedPath = ""
+        let verdict = await ModulaLinkSafety.verdict(for: URL(string: "https://example.com/page")!, fallbackDomain: "example.com") { path in
+            fetches.count += 1
+            requestedPath = path
+            return .object(["level": .string("warning"), "domain": .string("example.com")])
+        }
+        XCTAssertEqual(verdict?.level, .warning)
+        XCTAssertEqual(fetches.count, 1)
+        XCTAssertTrue(requestedPath.hasPrefix("/v1/link-safety?url="), requestedPath)
+        // No verdict on a failed check, so the preload stays off.
+        let failed = await ModulaLinkSafety.verdict(for: URL(string: "https://example.com/page")!, fallbackDomain: "example.com") { _ in nil }
+        XCTAssertNil(failed)
+    }
+
     func testStalePendingDestinationExpiresInMemoryToo() {
         let gate = AppGate()
         gate.clearPendingDestination()

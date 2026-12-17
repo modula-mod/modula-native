@@ -1597,7 +1597,11 @@ struct ModulaInAppBrowserView: View {
                     }
                 }
                 Button { showHistory = true } label: { Label("History", systemImage: "clock.arrow.circlepath") }
-                Button(role: .destructive) { showReport = true } label: { Label("Report link", systemImage: "exclamationmark.bubble") }
+                // External only: reporting modula's own reserved flow
+                // would send its full address, token query included.
+                if ModulaIncomingLink.isExternalWeb(page.url) {
+                    Button(role: .destructive) { showReport = true } label: { Label("Report link", systemImage: "exclamationmark.bubble") }
+                }
             }
         } label: {
             Image(systemName: "ellipsis")
@@ -1758,13 +1762,14 @@ struct ModulaInAppBrowserView: View {
     }
 
     private func checkSafety() async {
-        let encoded = initialURL.absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
-        if let value = try? await app.client.authenticatedJSON("GET", path: "/v1/link-safety?url=\(encoded)") {
-            let verdict = ModulaLinkSafety(
-                level: ModulaLinkSafety.Level(rawValue: value["level"]?.string ?? "ok") ?? .ok,
-                reasons: value["reasons"]?.array?.compactMap(\.string) ?? [],
-                domain: value["domain"]?.string ?? page.domain
-            )
+        // External web pages only (see ModulaLinkSafety.verdict): a
+        // reserved flow this browser still loads -- a reset or
+        // verification page -- is never duplicated into a link-safety
+        // request URL, token query and all. The not-secure note below
+        // still applies to any plain-http page.
+        if let verdict = await ModulaLinkSafety.verdict(for: initialURL, fallbackDomain: page.domain, fetch: { path in
+            try? await app.client.authenticatedJSON("GET", path: path)
+        }) {
             safety = verdict
             if verdict.level == .blocked {
                 page.webView.stopLoading()
@@ -1777,6 +1782,7 @@ struct ModulaInAppBrowserView: View {
     }
 
     private func report(_ category: String, details: String?) async {
+        guard ModulaIncomingLink.isExternalWeb(page.url) else { return }
         var body: [String: JSONValue] = [
             "targetType": .string("other"),
             "targetId": .string(String(page.url.absoluteString.prefix(500))),
@@ -1802,6 +1808,27 @@ struct ModulaLinkSafety: Equatable {
     var level: Level
     var reasons: [String]
     var domain: String
+
+    /// Central guard, and the test seam, for every link-safety check
+    /// (the browser on open and the speculative preload): only an
+    /// external web link is ever checked. A modula route, an
+    /// unavailable modula address or a reserved flow never reaches
+    /// the fetcher, so a reset, verification or OAuth token is never
+    /// duplicated into a GET /v1/link-safety request URL, with its
+    /// log exposure -- whatever the call site did. The request path
+    /// is built here, after the guard, for the same reason.
+    @MainActor
+    static func verdict(for url: URL, fallbackDomain: String,
+                        fetch: @MainActor (String) async -> JSONValue?) async -> ModulaLinkSafety? {
+        guard ModulaIncomingLink.isExternalWeb(url) else { return nil }
+        let encoded = url.absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+        guard let value = await fetch("/v1/link-safety?url=\(encoded)") else { return nil }
+        return ModulaLinkSafety(
+            level: Level(rawValue: value["level"]?.string ?? "ok") ?? .ok,
+            reasons: value["reasons"]?.array?.compactMap(\.string) ?? [],
+            domain: value["domain"]?.string ?? fallbackDomain
+        )
+    }
 }
 
 struct ModulaReaderArticle: Equatable {
@@ -2796,19 +2823,46 @@ enum ModulaBrowserReadingPosition {
         return Array(list.prefix(capacity))
     }
 
+    /// A stored key is host plus path plus query -- pageKey drops the
+    /// scheme, port and userinfo -- so classify one by putting https
+    /// back. That is deliberately stricter than the live URL was: a
+    /// key that now reads as a modula or reserved address (say one
+    /// saved from a port or www variant) is dropped, never kept.
+    static func isExternalStoredPage(_ page: String) -> Bool {
+        URL(string: "https://" + page).map(ModulaIncomingLink.isExternalWeb) ?? false
+    }
+
     static func load(_ defaults: UserDefaults = .standard) -> [Entry] {
         guard ModulaBrowserRetention.isEnabled(defaults),
               let data = defaults.data(forKey: key) else { return [] }
-        return (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
+        let decoded = (try? JSONDecoder().decode([Entry].self, from: data)) ?? []
+        // Reading positions are external web pages only. Drop (and
+        // rewrite away) any modula or reserved page an older build
+        // stored -- its key includes the query, so a reserved one
+        // may carry a token, code or state.
+        let external = decoded.filter { isExternalStoredPage($0.page) }
+        if external.count != decoded.count {
+            if external.isEmpty {
+                defaults.removeObject(forKey: key)
+            } else {
+                defaults.set(try? JSONEncoder().encode(external), forKey: key)
+            }
+        }
+        return external
     }
 
     static func entry(for url: URL, _ defaults: UserDefaults = .standard) -> Entry? {
-        guard let page = pageKey(url) else { return nil }
+        guard ModulaIncomingLink.isExternalWeb(url), let page = pageKey(url) else { return nil }
         return load(defaults).first { $0.page == page }
     }
 
     static func save(_ url: URL, offset: Double, contentHeight: Double, _ defaults: UserDefaults = .standard) {
-        guard ModulaBrowserRetention.isEnabled(defaults), let page = pageKey(url) else { return }
+        // Never a modula route, an unavailable modula address or a
+        // reserved flow: closing a scrolled reset, verification or
+        // OAuth page must not persist its page key, token query
+        // included, in defaults.
+        guard ModulaBrowserRetention.isEnabled(defaults),
+              ModulaIncomingLink.isExternalWeb(url), let page = pageKey(url) else { return }
         let next = updated(load(defaults), page: page, offset: offset, contentHeight: contentHeight)
         defaults.set(try? JSONEncoder().encode(next), forKey: key)
     }
