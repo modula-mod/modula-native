@@ -313,7 +313,7 @@ struct MolibooInventoryView: View {
             }
             ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
         }
-        .refreshable { await store.loadAll() }
+        .modulaRefreshable { await store.loadAll() }
     }
 
     private func stat(_ value: String, _ label: String) -> some View {

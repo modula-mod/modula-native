@@ -124,7 +124,6 @@ struct RootView: View {
         // refuses while locked, signed out or inactive; its toast is
         // hosted here so a send elsewhere is still confirmed.
         .messagingScheduleDispatcher()
-        .messagingExtrasToast()
         // Find 241: opt-in, on-device continuous-use break reminder.
         // The host receives this view's scene phase and suppresses
         // itself while locked, signed out, in a call, or under a sheet.
@@ -134,7 +133,13 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             ModulaRuntimePreferences.apply()
         }
+        .onChange(of: app.actingActor.actingActorId) { _, id in
+            // A notification composed under one identity never survives
+            // into another (2026-12-16).
+            ModulaToastCenter.shared.setIdentityKey(id)
+        }
         .onAppear {
+            ModulaToastCenter.shared.setIdentityKey(app.actingActor.actingActorId)
             ModulaRuntimePreferences.apply()
             app.runtime.markNativeUsable()
             if let delegate = UIApplication.shared.delegate as? ModulaAppDelegate {

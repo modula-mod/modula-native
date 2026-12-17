@@ -1041,12 +1041,9 @@ struct ConversationListView: View {
     @ViewBuilder
     private var inboxPullIndicator: some View {
         Group {
-            if pullRefreshing {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Refreshing chats")
-                }
-            } else if let title = pullStage.releaseTitle {
+            // Refreshing itself is the island's (2026-12-16); only the
+            // stage the finger is choosing is drawn here.
+            if !pullRefreshing, let title = pullStage.releaseTitle {
                 Label(title, systemImage: pullStage.symbol)
                     .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
             }
@@ -1056,7 +1053,7 @@ struct ConversationListView: View {
         .frame(minHeight: 36)
         .modulaGlass(in: Capsule(), interactive: false)
         .padding(.top, 8)
-        .opacity(pullRefreshing || pullStage != .none ? 1 : 0)
+        .opacity(!pullRefreshing && pullStage != .none ? 1 : 0)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: pullStage)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -1080,7 +1077,9 @@ struct ConversationListView: View {
         guard !pullRefreshing else { return }
         pullRefreshing = true
         Task {
-            await app.messaging.pollInbox()
+            await ModulaToastCenter.shared.runRefresh(id: "refresh.chats", title: "Refreshing chats") {
+                await app.messaging.pollInbox()
+            }
             pullRefreshing = false
         }
     }
@@ -5341,7 +5340,7 @@ struct MessageRequestsView: View {
             #endif
             await app.messaging.loadRequestsIfNeeded()
         }
-        .refreshable { await app.messaging.refreshRequests() }
+        .modulaRefreshable { await app.messaging.refreshRequests() }
         // Group element (see CommunicationDock): without this, this identifier
         // replaces the identifiers of the rows inside, and no otherElements
         // entry exists for the requests screen.
@@ -9089,7 +9088,7 @@ struct ScheduledMessagesSheet: View {
             .navigationTitle("Scheduled")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { MessagesDoneButton { dismiss() } } }
-            .refreshable { await app.messaging.loadScheduled(conversationID) }
+            .modulaRefreshable { await app.messaging.loadScheduled(conversationID) }
             .alert("Edit message", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil; editingStaged = nil } })) {
                 TextField("Message", text: $draftText)
                 Button("Save") {
@@ -9643,7 +9642,7 @@ struct SavedMessagesView: View {
         }
         .navigationTitle("Saved messages")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await app.messaging.loadSaved(reset: true) }
+        .modulaRefreshable { await app.messaging.loadSaved(reset: true) }
         .task {
             await app.messaging.probeCapabilities()
             await app.messaging.loadSaved(reset: true)
