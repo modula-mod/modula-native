@@ -253,6 +253,9 @@
 		R50100000000000000000051 /* MonetisationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000051 /* MonetisationModels.swift */; };
 		R50100000000000000000052 /* MonetisationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000052 /* MonetisationService.swift */; };
 		R50100000000000000000053 /* MonetisationSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000053 /* MonetisationSheets.swift */; };
+		R50100000000000000001219 /* MoneyGateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000001219 /* MoneyGateTests.swift */; };
+		R50100000000000000001218 /* MoneyViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000001218 /* MoneyViews.swift */; };
+		R50100000000000000001217 /* MoneyCapability.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000001217 /* MoneyCapability.swift */; };
 		R50100000000000000000054 /* CreatorDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000054 /* CreatorDashboardView.swift */; };
 		Q50100000000000000000006 /* SettingsServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = Q40100000000000000000006 /* SettingsServiceTests.swift */; };
 		A03200000000000000000001 /* ModulaAttachment.swift in Sources */ = {isa = PBXBuildFile; fileRef = A03100000000000000000001 /* ModulaAttachment.swift */; };
@@ -1269,6 +1272,9 @@
 		R40100000000000000000051 /* MonetisationModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MonetisationModels.swift; path = Features/Monetisation/MonetisationModels.swift; sourceTree = "<group>"; };
 		R40100000000000000000052 /* MonetisationService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MonetisationService.swift; path = Features/Monetisation/MonetisationService.swift; sourceTree = "<group>"; };
 		R40100000000000000000053 /* MonetisationSheets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MonetisationSheets.swift; path = Features/Monetisation/MonetisationSheets.swift; sourceTree = "<group>"; };
+		R40100000000000000001219 /* MoneyGateTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MoneyGateTests.swift; sourceTree = "<group>"; };
+		R40100000000000000001218 /* MoneyViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MoneyViews.swift; path = Features/Monetisation/MoneyViews.swift; sourceTree = "<group>"; };
+		R40100000000000000001217 /* MoneyCapability.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MoneyCapability.swift; path = Features/Monetisation/MoneyCapability.swift; sourceTree = "<group>"; };
 		R40100000000000000000054 /* CreatorDashboardView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CreatorDashboardView.swift; path = Features/Monetisation/CreatorDashboardView.swift; sourceTree = "<group>"; };
 		Q40100000000000000000006 /* SettingsServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsServiceTests.swift; sourceTree = "<group>"; };
 		A03100000000000000000001 /* ModulaAttachment.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaAttachment.swift; path = Features/Media/ModulaAttachment.swift; sourceTree = "<group>"; };
@@ -2187,6 +2193,7 @@
 				06DB44C2F136EFCF899E8023 /* MOL03StudioTests.swift */,
 				R40100000000000000000050 /* SettingsRealFeaturesTests.swift */,
 				R40100000000000000000055 /* MonetisationTests.swift */,
+				R40100000000000000001219 /* MoneyGateTests.swift */,
 				Q40100000000000000000006 /* SettingsServiceTests.swift */,
 				N40100000000000000000012 /* N4CTests.swift */,
 				3D504633F819299357BABB5D /* Round37Tests.swift */,
@@ -2818,6 +2825,8 @@
 				R40100000000000000000051 /* MonetisationModels.swift */,
 				R40100000000000000000052 /* MonetisationService.swift */,
 				R40100000000000000000053 /* MonetisationSheets.swift */,
+				R40100000000000000001218 /* MoneyViews.swift */,
+				R40100000000000000001217 /* MoneyCapability.swift */,
 				R40100000000000000000054 /* CreatorDashboardView.swift */,
 				CS1000000000000000000001 /* CreatorStudioView.swift */,
 				CS1000000000000000000002 /* CreatorStudioEngagement.swift */,
@@ -3584,6 +3593,7 @@
 				680D9256E1826DE4F3EAEA97 /* MOL03StudioTests.swift in Sources */,
 				R50100000000000000000050 /* SettingsRealFeaturesTests.swift in Sources */,
 				R50100000000000000000055 /* MonetisationTests.swift in Sources */,
+				R50100000000000000001219 /* MoneyGateTests.swift in Sources */,
 				Q50100000000000000000006 /* SettingsServiceTests.swift in Sources */,
 				C59E2B2B2C1ADAAEF63808CA /* NativeFoundationTests.swift in Sources */,
 				EE42BFC40C8F63E8648D72B7 /* FinanceBridgeTests.swift in Sources */,
@@ -4086,6 +4096,8 @@
 				R50100000000000000000051 /* MonetisationModels.swift in Sources */,
 				R50100000000000000000052 /* MonetisationService.swift in Sources */,
 				R50100000000000000000053 /* MonetisationSheets.swift in Sources */,
+				R50100000000000000001218 /* MoneyViews.swift in Sources */,
+				R50100000000000000001217 /* MoneyCapability.swift in Sources */,
 				R50100000000000000000054 /* CreatorDashboardView.swift in Sources */,
 				CS2000000000000000000001 /* CreatorStudioView.swift in Sources */,
 				CS2000000000000000000002 /* CreatorStudioEngagement.swift in Sources */,
