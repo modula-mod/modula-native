@@ -1412,7 +1412,9 @@ enum AppIconService {
     static func apply(_ icon: AppearanceStore.AppIcon,
                       completion: @escaping @MainActor (String?) -> Void) {
         guard UIApplication.shared.supportsAlternateIcons else {
-            completion("This iPhone does not let apps change their Home Screen icon.")
+            Task { @MainActor in
+                completion("This iPhone does not let apps change their Home Screen icon.")
+            }
             return
         }
         UIApplication.shared.setAlternateIconName(icon.alternateIconName) { error in
