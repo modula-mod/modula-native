@@ -6,8 +6,9 @@ import SwiftUI
 // not been positively told exists. A normal user today gets no row, no
 // button, no hint and no empty state: the server sends no money
 // capability, no publishable key, no age assurance, no quote and no
-// per-creator eligibility. A DEBUG build -- the only developer mode the
-// app has -- may look at the real UI, marked not working on every
+// per-creator eligibility. A DEBUG build, or a viewer a fresh server
+// status explicitly calls a developer, may look at the real UI, marked
+// not working on every
 // surface, with every payment action disabled and no amount presented
 // as real.
 //
@@ -26,8 +27,15 @@ import SwiftUI
 @MainActor
 func loadMoneyStatus(_ app: AppEnvironment) async -> (MonetisationStatus?, Date?) {
     guard app.auth.isSignedIn else { return (nil, nil) }
+    // The identity this read is for. Surfaces already clear their status
+    // and re-task on a switch, but a read in flight across one must never
+    // hand the previous identity's answer -- developer signal included --
+    // to the next. A landed-after-switch read is dropped whole.
+    let identity = moneyIdentityKey(app)
     do {
-        return (try await MonetisationService(client: app.client).status(), Date())
+        let status = try await MonetisationService(client: app.client).status()
+        guard moneyIdentityKey(app) == identity else { return (nil, nil) }
+        return (status, Date())
     } catch {
         return (nil, nil)
     }

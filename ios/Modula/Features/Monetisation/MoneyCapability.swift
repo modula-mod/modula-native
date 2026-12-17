@@ -42,12 +42,21 @@ import Foundation
 // money.subscriptionsEnabled / money.giftsEnabled; those fields decode
 // only so the contract is explicit, and nothing reads them as permission.
 //
-// Developer signal, audited 2026-12-17: the app has no server-driven
-// developer, admin or builder-enrolment signal in its session or
-// identity models. `SettingsEligibility.currentDeveloperMode` states it
-// plainly -- "Debug is the only developer mode the app has; Release is
-// not." Money reuses exactly that. There is no toggle anyone can flip in
-// a production build, and unknown always means normal user.
+// Developer signal: #912 shipped DEBUG only, because the app had no
+// server-driven developer signal. The status response now gains an
+// optional boolean `viewerIsDeveloper` (server slice in parallel,
+// 2026-12-17). Only an explicit true on this same fresh (<=300s),
+// successful, non-minor read lets a Release build look at exactly the
+// marked not-working preview a DEBUG build sees. Absent (current
+// production), null, malformed, false, stale, failed, nil or minor is
+// not a developer. DEBUG behaviour is preserved. There is no client
+// toggle, the signal is never persisted or cached beyond the existing
+// freshness window of the status that carried it, every surface clears
+// its status on an account or identity switch, and a read that lands
+// after a switch is dropped (see loadMoneyStatus). It grants the
+// preview only: never live, never an amount, never a payment action.
+// Static surfaces with no fresh read -- Settings search, commands and
+// recents -- stay closed in Release rather than caching this signal.
 
 /// The optional `money` object on `GET /v1/creator/monetisation`.
 /// Absent today. Each field decodes independently: one malformed field
@@ -204,8 +213,9 @@ enum MoneyOnboardingState: Equatable, Sendable {
 enum MoneyVisibility: Equatable, Sendable {
     /// Absent. No button, row, hint, teaser or empty state.
     case hidden
-    /// A DEBUG build looking at the real UI: clearly marked not working,
-    /// every payment action disabled, no amount presented as real.
+    /// A DEBUG build, or a viewer the fresh server status explicitly
+    /// calls a developer, looking at the real UI: clearly marked not
+    /// working, every payment action disabled, no amount real.
     case developerPreview
     /// Positively told by a fresh server status that payments are real.
     case live
@@ -244,8 +254,9 @@ enum MoneySettingsRouteDecision: Equatable, Sendable {
     /// No money page at all: a generic unavailable page, no money copy,
     /// no amounts, and the payouts ledger is never fetched.
     case hidden
-    /// DEBUG only, after a successful fresh non-minor read: the marked
-    /// not-working banner and nothing else. No amounts, no payouts fetch.
+    /// Developer preview only (DEBUG, or fresh viewerIsDeveloper true),
+    /// after a successful fresh non-minor read: the marked not-working
+    /// banner and nothing else. No amounts, no payouts fetch.
     case developerPreview
     /// The whole fresh tips contract. Only this decision, on the payouts
     /// route, may instantiate the ledger view that fetches payouts.
@@ -293,11 +304,24 @@ enum MoneyGate {
             && money.countrySupported == true
     }
 
+    /// Who may look at the not-working preview, given a status that has
+    /// already passed the fresh, successful, non-minor guards at the
+    /// call site: a DEBUG build (developerMode, #912 behaviour) or an
+    /// explicit server true. Absent, false or malformed (nil) is not a
+    /// developer. This is the only place the server signal is read, so
+    /// no surface can honour it without those guards.
+    static func mayPreview(status: MonetisationStatus, developerMode: Bool) -> Bool {
+        developerMode || status.viewerIsDeveloper == true
+    }
+
     /// Your own Money panel and its doors, and every dashboard or studio
     /// money section. An explicit minor answer hides Money in every
     /// build; unknown age after a successful read hides it from normal
-    /// users and is exactly the not-working preview a developer build
-    /// may look at. No successful read, no surface in any build.
+    /// users and is exactly the not-working preview a developer may
+    /// look at (DEBUG, or fresh viewerIsDeveloper true; the server
+    /// sends no age assurance today, so requiring eligible_adult here
+    /// would make the developer signal pointless, while an explicit
+    /// minor still hides everything). No successful read, no surface.
     static func ownPanel(
         status: MonetisationStatus?, fetchedAt: Date?,
         developerMode: Bool, now: Date = Date()
@@ -308,7 +332,7 @@ enum MoneyGate {
         guard let status, isFresh(fetchedAt: fetchedAt, now: now) else { return .hidden }
         if status.money?.viewer == .minor { return .hidden }
         if tipsLive(status: status, fetchedAt: fetchedAt, now: now) { return .live }
-        return developerMode ? .developerPreview : .hidden
+        return mayPreview(status: status, developerMode: developerMode) ? .developerPreview : .hidden
     }
 
     /// The settings routes that are Money itself. Dashboard (insights,
@@ -326,8 +350,9 @@ enum MoneyGate {
     /// The host decision for a monetisation settings route, from a fresh
     /// status read the host makes on open. Root, plans and payouts follow
     /// ownPanel exactly, so loading, a failed read, stale data, a minor
-    /// and a normal user today are all hidden, and DEBUG gets only the
-    /// marked preview. Plans has no live page in v1: it was a designed
+    /// and a normal user today are all hidden, and a developer (DEBUG
+    /// or fresh viewerIsDeveloper true) gets only the marked preview.
+    /// Plans has no live page in v1: it was a designed
     /// subscription teaser, and tips switching on must not drag
     /// subscriptions or a fake plan page in with it.
     static func settingsRoute(
@@ -366,7 +391,7 @@ enum MoneyGate {
            tipsLive(status: status, fetchedAt: fetchedAt, now: now) {
             return .live
         }
-        return developerMode ? .developerPreview : .hidden
+        return mayPreview(status: status, developerMode: developerMode) ? .developerPreview : .hidden
     }
 
     /// Per-feature, so tips switching on can never drag the rest in.
