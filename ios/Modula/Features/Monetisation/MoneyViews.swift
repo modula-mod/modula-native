@@ -49,6 +49,31 @@ func moneyIdentityKey(_ app: AppEnvironment) -> String {
     "\(app.auth.account?.accountId ?? "")|\(app.actingActor.actingActorId ?? "")"
 }
 
+/// A zero-size, invisible view that keeps a gated Money surface (and
+/// the `.task` that asks the gate) alive while the gate still says
+/// hidden. This is the 5410bd30 root cause, and it is worth naming:
+/// the panel door and every Tip entry began with no status, so the
+/// gate said hidden, so the body was an `EmptyView` (or an empty
+/// `Group`) -- and SwiftUI does not run `.task` for a view that is
+/// not there. The status read therefore never happened, in any
+/// build, so a DEBUG phone showed no Money option anywhere even
+/// though DEBUG is developer mode and the status route exists and
+/// decodes. `MessageSmartChips` already carries the same anchor for
+/// the same reason. The anchor changes no permission: the gate is
+/// untouched, a normal user still gets no row, button, hint or
+/// teaser, an explicit minor still gets nothing, and a failed or
+/// stale read still hides everything. It only lets the question be
+/// asked.
+struct MoneyGateTaskAnchor: View {
+    static let size: CGFloat = 0
+
+    var body: some View {
+        Color.clear
+            .frame(width: Self.size, height: Self.size)
+            .accessibilityHidden(true)
+    }
+}
+
 /// The not-working mark a developer build carries on every Money surface.
 struct MoneyDeveloperBanner: View {
     var body: some View {
@@ -93,7 +118,8 @@ struct MoneyPanelDoor: View {
     }
 
     var body: some View {
-        Group {
+        ZStack {
+            MoneyGateTaskAnchor()
             switch visibility {
             case .hidden:
                 EmptyView()
@@ -550,7 +576,8 @@ struct MoneyTipButton: View {
     }
 
     var body: some View {
-        Group {
+        ZStack {
+            MoneyGateTaskAnchor()
             if visibility.isVisible {
                 button
             }
@@ -638,6 +665,7 @@ struct MoneyTipMenuButton: View {
 
     var body: some View {
         Group {
+            MoneyGateTaskAnchor()
             if visibility.isVisible {
                 Button(action: action) {
                     Label(

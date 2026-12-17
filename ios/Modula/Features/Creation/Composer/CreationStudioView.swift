@@ -22,7 +22,19 @@ struct CreationStudioView: View {
     /// Shared with the comment composer: WYSIWYG markdown editor + formatting bar.
     @State private var rich = ModulaRichEditorController()
     @State private var linkSheet: ModulaLinkInsertSheet.Mode?
+    /// Which keyboard is really showing, reported by the keyboard host;
+    /// nil until it first reports, and it always starts on modula's.
+    @State private var modulaKeyboardShowing: Bool?
     @State private var mediaPanelActive = false
+
+    /// Andrei, 2026-12-17: with the modula keyboard up, formatting is
+    /// inside the keyboard, so the studio draws no bar of its own.
+    /// Apple's keyboard hands the bar straight back.
+    private var formattingInKeyboard: Bool {
+        ModulaKeyboardFormattingPolicy.ownsFormatting(
+            surface: true, enabled: ModulaPreferences.modulaKeyboard,
+            showing: modulaKeyboardShowing)
+    }
     @StateObject private var recorder = ModulaVoiceRecorder()
     @Namespace private var glassMorph
     @State private var store: CreationStudioStore?
@@ -732,7 +744,7 @@ struct CreationStudioView: View {
                 }
             }
 
-            if editorFocused && !recorder.isRecording && !store.kindUnavailable {
+            if editorFocused && !formattingInKeyboard && !recorder.isRecording && !store.kindUnavailable {
                 ModulaRichFormattingBar(
                     controller: rich,
                     onLink: { linkSheet = .link },
@@ -835,7 +847,9 @@ struct CreationStudioView: View {
                     // the library and its album menu.
             }
             if mediaPanelActive {
-                composerMediaPanel(store)
+                // The shared floating dock panel, at the keyboard's own
+                // inset and height, not a full-bleed drawer of its own.
+                composerMediaPanel(store).modulaFloatingMediaPanel()
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
@@ -1804,7 +1818,10 @@ struct CreationStudioView: View {
             maxLines: 40,
             onSelectionChange: { store.refreshSuggestions(for: store.draft.text) },
             keyboardIdentity: ModulaRecordingIdentity.key(accountId: app.auth.account?.accountId, actingActorId: app.actingActor.actingActorId),
-            keyboardEligible: true
+            keyboardEligible: true,
+            keyboardFormatting: ModulaKeyboardFormatting(
+                controller: rich, onLink: { linkSheet = .link }, onTranslate: nil),
+            onModulaKeyboardChange: { modulaKeyboardShowing = $0 }
         )
         .frame(minHeight: 110, alignment: .topLeading)
         .overlay(alignment: .topLeading) {

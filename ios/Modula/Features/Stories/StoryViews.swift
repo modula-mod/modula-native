@@ -301,14 +301,17 @@ enum StoriesLiquidMorph {
             // Half the circle at rest, a card corner at the end, and
             // never more than half the width on the way.
             cornerRadius: min(lerp(circleDiameter / 2, 20, p), bodyWidth / 2),
-            avatarSize: avatar == .hero ? lerp(56, 68, p) : lerp(56, 32, p),
+            avatarSize: avatar == .hero ? lerp(56, 74, p) : lerp(56, 38, p),
             avatarCenter: avatar == .hero
                 ? CGPoint(x: lerp(collapsedWidth / 2, cardWidth / 2, p),
                           y: lerp(circleDiameter / 2, expandedHeight * 0.42, p))
-                : CGPoint(x: lerp(collapsedWidth / 2, 29, p),
-                          y: lerp(circleDiameter / 2, 29, p)),
-            nameCenterY: lerp(circleDiameter + 5 + label / 2, expandedHeight - 14 - label / 2 - 14, p),
-            subtitleCenterY: lerp(collapsedHeight, expandedHeight - 13, p),
+                : CGPoint(x: lerp(collapsedWidth / 2, 31, p),
+                          y: lerp(circleDiameter / 2, 31, p)),
+            // A real foot, with air under it: the subtitle used
+            // to sit 13 pt from the card's edge, so its line
+            // rested on the corner curve (2026-12-17 video).
+            nameCenterY: lerp(circleDiameter + 5 + label / 2, expandedHeight - 44, p),
+            subtitleCenterY: lerp(collapsedHeight, expandedHeight - 19, p),
             plusSize: lerp(20, 38, p),
             // Andrei, 2026-12-17: "The plus must go in the middle
             // when expanding." One badge, interpolated with the
@@ -318,6 +321,30 @@ enum StoriesLiquidMorph {
             plusCenter: CGPoint(x: lerp(57, cardWidth / 2, p),
                                 y: lerp(57, expandedHeight / 2, p))
         )
+    }
+
+    /// What a card is made of, decided by what is real. A photo
+    /// only when the rail or a hydrated item gave one; an
+    /// identity card in modula teal when a story is live (or
+    /// yours to make) but no still was authorised; a quiet
+    /// surface card when there is no story at all, so a person
+    /// with nothing up never wears a story's colours. The dull
+    /// slabs in the 2026-12-17 video were all three drawn as one
+    /// dark gradient -- teal mixed into blacked magenta, which
+    /// meets in mauve, and slate for no story.
+    enum CardTreatment: Equatable {
+        case photo
+        case identity
+        case quiet
+
+        /// Words on a photo or on teal are white; words on the
+        /// quiet surface are the theme's own ink.
+        var wordsOnDark: Bool { self != .quiet }
+    }
+
+    static func treatment(kind: StoriesMorphKind, hasPreview: Bool) -> CardTreatment {
+        if kind == .noStory { return .quiet }
+        return hasPreview ? .photo : .identity
     }
 
     /// The only media a card may show as a preview: the server's
@@ -599,6 +626,12 @@ struct StoriesLiquidCell: View {
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: geometry.cornerRadius, style: .continuous)
     }
+    private var treatment: StoriesLiquidMorph.CardTreatment {
+        StoriesLiquidMorph.treatment(kind: kind, hasPreview: previewURL != nil)
+    }
+    private var palette: ModulaPalette {
+        ModulaPalette.resolve(app.appearance, scheme: colorScheme)
+    }
     private var previewURL: URL? { group.flatMap(StoriesLiquidMorph.previewURL) }
     private var previewText: String? { group.flatMap(StoriesLiquidMorph.previewText) }
 
@@ -670,13 +703,19 @@ struct StoriesLiquidCell: View {
                 radius: 8 * reveal, y: 4 * reveal)
     }
 
-    /// Teal for an identity, the story gradient's deep end for a
-    /// live story, and nothing invented for either.
+    /// modula teal, deepening -- never teal mixed towards
+    /// blacked magenta, which is the mauve slab Andrei saw. The
+    /// story gradient stays where it belongs, in the ring at the
+    /// card's edge. No story is the theme's elevated surface, in
+    /// every canvas, so it reads as a person and not a poster.
     private var ground: LinearGradient {
-        let colours: [Color] = switch kind {
-        case .story: [accent.mix(with: .black, by: 0.12), Color(hex: "#FF2D87").mix(with: .black, by: 0.38)]
-        case .create: [Color(hex: "#2B8A99"), Color(hex: "#17505F")]
-        case .noStory: [Color(hex: "#3D5A63"), Color(hex: "#22363D")]
+        let colours: [Color] = switch treatment {
+        case .photo, .identity:
+            kind == .create
+                ? [Color(hex: "#3FA9B8"), Color(hex: "#1D6474"), Color(hex: "#14424F")]
+                : [Color(hex: "#2E8B9A"), Color(hex: "#1B5B74"), Color(hex: "#14344D")]
+        case .quiet:
+            [palette.elevated, palette.surface]
         }
         return LinearGradient(colors: colours, startPoint: .topLeading, endPoint: .bottomTrailing)
     }
@@ -737,7 +776,8 @@ struct StoriesLiquidCell: View {
                 shape.strokeBorder(Color.primary.opacity(0.2),
                                    style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
                     .opacity(Double(1 - reveal))
-                shape.strokeBorder(.white.opacity(0.30), lineWidth: 1)
+                shape.strokeBorder(treatment == .quiet ? palette.separator : .white.opacity(0.30),
+                                   lineWidth: 1)
                     .opacity(Double(reveal))
             }
         } else if group?.isCloseFriends == true {
@@ -758,7 +798,8 @@ struct StoriesLiquidCell: View {
             // the outer ring leaves it, so there is always exactly
             // one ring around the face.
             Circle()
-                .strokeBorder(.white.opacity(0.9), lineWidth: 2)
+                .strokeBorder(treatment == .quiet ? palette.separator : .white.opacity(0.92),
+                              lineWidth: 2.5)
                 .frame(width: g.avatarSize + 6, height: g.avatarSize + 6)
                 .opacity(Double(StoriesLiquidMorph.fade(progress, from: 0.3, to: 0.75)))
             if avatarURL == nil, group?.isOwn == true {
@@ -787,13 +828,19 @@ struct StoriesLiquidCell: View {
     private func plusBadge(size: CGFloat) -> some View {
         Image(systemName: "plus")
             .font(.system(size: size * 0.48, weight: .heavy))
-            .foregroundStyle(Color.modulaOnPrimary)
+            // A white disc with a teal plus on the card, the
+            // shell's own fill at rest: a black disc in the
+            // middle of a dark card read as a hole.
+            .foregroundStyle(Color.modulaOnPrimary.mix(
+                with: Color(hex: "#17505F"), by: Double(min(max(progress, 0), 1))))
             .frame(width: size, height: size)
-            .background(Color.modulaPrimaryFill, in: Circle())
+            .background(Color.modulaPrimaryFill.mix(
+                with: .white, by: Double(min(max(progress, 0), 1))), in: Circle())
             .overlay(Circle().stroke(
-                ModulaPalette.resolve(app.appearance, scheme: colorScheme).canvas
-                    .mix(with: .white, by: Double(min(max(progress, 0), 1))),
+                palette.canvas.mix(with: .white, by: Double(min(max(progress, 0), 1))),
                 lineWidth: 2.5))
+            .shadow(color: .black.opacity(0.18 * Double(min(max(progress, 0), 1))),
+                    radius: 6, y: 3)
     }
 
     private func name(_ g: StoriesLiquidMorph.Geometry) -> some View {
@@ -804,7 +851,9 @@ struct StoriesLiquidCell: View {
             // White as the name crosses into the card, not long
             // before (invisible on the canvas) or long after
             // (dark on the gradient): the crossing is near 0.26.
-            .foregroundStyle(resting.mix(with: .white, by: Double(StoriesLiquidMorph.fade(p, from: 0.20, to: 0.38))))
+            .foregroundStyle(treatment.wordsOnDark
+                ? resting.mix(with: .white, by: Double(StoriesLiquidMorph.fade(p, from: 0.20, to: 0.38)))
+                : palette.primary)
             .lineLimit(1)
             .minimumScaleFactor(0.85)
             .truncationMode(.tail)
@@ -813,13 +862,20 @@ struct StoriesLiquidCell: View {
     }
 
     private func subtitleText(_ g: StoriesLiquidMorph.Geometry) -> some View {
+        // The state as one small pill, not a loose line on the
+        // corner curve: real words only, at a size that reads.
         Text(subtitle)
-            .font(.caption2)
-            .foregroundStyle(.white.opacity(0.82))
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(treatment.wordsOnDark ? .white : palette.secondary)
             .lineLimit(1)
             .minimumScaleFactor(0.85)
             .truncationMode(.tail)
-            .frame(width: StoriesLiquidMorph.cardWidth - 16)
+            .padding(.horizontal, 8)
+            .frame(minHeight: 20)
+            .background(treatment.wordsOnDark ? Color.white.opacity(0.18)
+                                              : palette.primary.opacity(0.06),
+                        in: Capsule())
+            .frame(maxWidth: StoriesLiquidMorph.cardWidth - 12)
             .position(x: g.cellWidth / 2, y: g.subtitleCenterY)
             .opacity(Double(StoriesLiquidMorph.fade(progress, from: 0.55, to: 0.9)))
     }
@@ -1108,10 +1164,14 @@ struct StoryTray: View {
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: morphs ? morphGeometry.plusSize * 0.48 : 12, weight: .bold))
-                .foregroundStyle(Color.modulaOnPrimary)
+                .foregroundStyle(morphs ? Color(hex: "#17505F") : Color.modulaOnPrimary)
                 .frame(width: morphs ? morphGeometry.plusSize : 20,
                        height: morphs ? morphGeometry.plusSize : 20)
-                .background(Color.modulaPrimaryFill, in: Circle())
+                // White on the morphing card, as the create card's
+                // own plus: one plus, one look, never a black hole
+                // in a dark card.
+                .background(morphs ? Color.white : Color.modulaPrimaryFill, in: Circle())
+                .shadow(color: .black.opacity(morphs ? 0.18 : 0), radius: 6, y: 3)
                 .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2.5))
                 .frame(width: 44, height: 44)
                 .contentShape(Circle())
