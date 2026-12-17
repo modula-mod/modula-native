@@ -1221,9 +1221,20 @@ final class ModulaIslandNotificationTests: XCTestCase {
     func testRefreshSessionIsUpOnlyWhileWorkRuns() async {
         let center = ModulaToastCenter()
         var seen: ModulaIslandLane?
-        await center.runRefresh { seen = center.visible?.lane }
+        await center.runRefresh(minimumPresentation: 0) { seen = center.visible?.lane }
         XCTAssertEqual(seen, .session)
         XCTAssertNil(center.visible, "ends neutrally, no unproved Updated")
+    }
+
+    func testFastRefreshStillFinishesArriving() async {
+        // 2026-12-17 phone verdict: a fast refresh ended before the
+        // morph arrived, so nothing changed on screen. The work
+        // returns at once; the presentation holds its floor.
+        let center = ModulaToastCenter()
+        await center.runRefresh(minimumPresentation: 0.25) {}
+        XCTAssertEqual(center.visible?.lane, .session, "still arriving after fast work")
+        try? await Task.sleep(for: .milliseconds(400))
+        XCTAssertNil(center.visible, "then melts back, neutrally")
     }
 
     func testOfflineIsTheFloorAndSwipeRestsIt() {

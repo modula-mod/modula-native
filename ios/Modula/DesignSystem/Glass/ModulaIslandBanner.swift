@@ -1042,13 +1042,30 @@ final class ModulaToastCenter {
 
     /// One real refresh in the island, ending neutrally: the stores
     /// swallow their own errors, so completion here never claims
-    /// "Updated", a count, or success the caller did not prove. No
-    /// invented minimum delay; a fast refresh melts back quickly.
+    /// "Updated", a count, or success the caller did not prove.
+    ///
+    /// The work itself is never delayed -- this returns the moment it
+    /// finishes. The *presentation* has a floor, though: #901 had
+    /// none, the morph took longer than a fast Home refresh, and on
+    /// Andrei's phone refresh looked exactly like before
+    /// (2026-12-17). A session that cannot finish arriving is not a
+    /// presentation; the island completes its morph, holds a beat,
+    /// then melts back on its own task.
     func runRefresh(id: String = "refresh", title: String = "Refreshing",
+                    minimumPresentation: Double = 1.05,
                     _ action: () async -> Void) async {
         let token = beginSession(id: id, title: title)
+        let started = Date()
         await action()
-        endSession(id: id, token: token)
+        let remaining = minimumPresentation - Date().timeIntervalSince(started)
+        guard remaining > 0 else {
+            endSession(id: id, token: token)
+            return
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(Int(remaining * 1000)))
+            self?.endSession(id: id, token: token)
+        }
     }
 
     func setOffline(_ value: Bool) {
@@ -1334,7 +1351,7 @@ struct ModulaIslandToastContent: View {
         }
         .padding(.horizontal, toast.isRich ? 14 : ModulaLayout.contentInset)
         .padding(.vertical, toast.isRich ? 10 : 0)
-        .frame(minHeight: 46)
+        .frame(minWidth: toast.showsProgress ? 196 : nil, minHeight: toast.showsProgress ? 52 : 46)
         .frame(maxWidth: maxWidth)
         .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .onTapGesture { if toast.onTap != nil { center.performTap() } }
@@ -1375,7 +1392,7 @@ struct ModulaIslandToastContent: View {
             .animation(calm ? nil : .easeOut(duration: 0.2), value: fraction)
         } else {
             ProgressView()
-                .controlSize(.small)
+                .controlSize(.regular)
                 .tint(dark ? .white : Color.accentColor)
         }
     }
@@ -1465,7 +1482,7 @@ struct ModulaToastHost: View {
 
     var body: some View {
         GeometryReader { geo in
-            let metrics = IslandBannerMetrics.resolve(safeAreaTop: geo.safeAreaInsets.top, containerWidth: geo.size.width)
+            let metrics = IslandBannerMetrics.resolve(safeAreaTop: ModulaToastWindow.effectiveSafeAreaTop(geo.safeAreaInsets.top), containerWidth: geo.size.width)
             ZStack {
                 if metrics.style == .island && !calm && geo.size.height >= geo.size.width {
                     IslandToastPresenter(center: center, metrics: metrics, containerWidth: geo.size.width)
@@ -1567,8 +1584,8 @@ private struct IslandToastPresenter: View {
                     .allowsHitTesting(false)
                 content(toast)
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { contentSize = $0 }
-                    .opacity(Double(smoothstepToast(0.6, 0.92, m)))
-                    .blur(radius: (1 - smoothstepToast(0.6, 0.95, m)) * 6)
+                    .opacity(Double(smoothstepToast(0.18, 0.55, m)))
+                    .blur(radius: (1 - smoothstepToast(0.18, 0.6, m)) * 4)
                     .scaleEffect(bumpScale * (0.88 + 0.12 * smoothstepToast(0.5, 1, m)), anchor: .top)
                     .padding(.top, bodyTop(m))
                     .gesture(swipe)
@@ -1615,7 +1632,7 @@ private struct IslandToastPresenter: View {
             }
             displayed = next
             morph = 0
-            withAnimation(.spring(response: 0.6, dampingFraction: 0.74)) { morph = 1 }
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.78)) { morph = 1 }
             return
         }
         guard displayed != nil else { return }
@@ -1704,6 +1721,22 @@ private func smoothstepToast(_ e0: CGFloat, _ e1: CGFloat, _ x: CGFloat) -> CGFl
 @MainActor
 enum ModulaToastWindow {
     private static var window: UIWindow?
+
+    /// The toast lives in its own alert-level window, whose hosting
+    /// controller is not guaranteed the device safe area -- and if it
+    /// reports a small inset the presenter believes there is no
+    /// Dynamic Island and draws the old glass pill below the header
+    /// (2026-12-17: "refresh and notification are the same like
+    /// before"). The app's own windows know the real inset; take the
+    /// largest any of them reports.
+    static func effectiveSafeAreaTop(_ reported: CGFloat) -> CGFloat {
+        let fromWindows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .map(\.safeAreaInsets.top)
+            .max() ?? 0
+        return max(reported, fromWindows)
+    }
 
     static func installIfNeeded() {
         guard window == nil,
