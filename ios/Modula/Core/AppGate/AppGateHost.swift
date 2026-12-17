@@ -281,6 +281,9 @@ struct PreShellAuthHost: View {
             }
         }
         .environment(\.authBackdropHoisted, true)
+        // Suppression is latched for the session: an auth route popped
+        // back to empty must not make the film appear mid-session.
+        .onAppear { introPassed = true }
     }
 
     /// Once, before the landing, and only at a genuinely new front
@@ -290,7 +293,11 @@ struct PreShellAuthHost: View {
         !introPassed && CinematicIntroScript.shouldShow(
             hasSeenIntro: introStore.hasSeenIntro,
             hasSeenOnboarding: app.gate.onboarding.hasSeenOnboarding,
+            // Both places a followed link can wait: an auth route in
+            // the stack, or any other destination queued in the gate
+            // (persisted across a relaunch during sign-in).
             hasPendingRoute: !app.navigation.binding(for: .home).wrappedValue.isEmpty
+                || app.gate.pendingDestination != nil
         )
     }
 

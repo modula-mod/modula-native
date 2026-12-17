@@ -30,7 +30,7 @@ enum CinematicIntroScript {
     /// The whole film, untouched. Kept honest in code so a future edit
     /// cannot quietly turn nine seconds into forty.
     static var totalDuration: TimeInterval {
-        lines.reduce(logoHold) { total, line in
+        lines.reduce(beatPause + logoHold) { total, line in
             total + beatPause
                 + Double(line.split(separator: " ").count) * wordInterval
                 + lineHold + lineFade
