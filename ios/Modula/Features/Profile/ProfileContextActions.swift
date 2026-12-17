@@ -733,7 +733,7 @@ struct IdentityMenuPanel: View {
             }
             .frame(maxWidth: .infinity, minHeight: 50)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.bordered)
         .tint(.red)
         .disabled(busy)
         .accessibilityIdentifier("profile.identityMenu.blockConfirm")
@@ -804,7 +804,7 @@ struct IdentityMenuPanel: View {
             }
             .frame(maxWidth: .infinity, minHeight: 50)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.modulaPrimary)
         .disabled(busy || reason == nil)
         .padding(.top, 12)
         .accessibilityIdentifier("profile.identityMenu.reportSubmit")
