@@ -334,8 +334,6 @@ struct PostDetailView: View {
     /// Set when the deletion succeeded; the page leaves in the sheet's
     /// onDismiss, so dismiss() is never asked to do both jobs at once.
     @State private var deletedPost = false
-    @State private var giftsLive = false
-    @State private var showsGiftSheet = false
     @State private var editText = ""
     @State private var moreFrame: CGRect = .zero
     /// The post has scrolled away, so the bar carries the identity.
@@ -378,7 +376,6 @@ struct PostDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .task(id: postID) { await load() }
-        .task(id: post?.author?.handle) { await loadGiftState() }
         .sheet(isPresented: $showsShareSheet) {
             Group {
                 // Shared-sheet step 5.
@@ -499,7 +496,7 @@ struct PostDetailView: View {
                                             topClearance: topClearance)
                                     } action: { compactTitleVisible = $0 }
                                 engagementSummary(resolved)
-                                giftRow(resolved)
+                                moneyTipRow(resolved)
                                 InFeedAssistantSection(post: resolved)
                             }
                         ),
@@ -796,61 +793,20 @@ struct PostDetailView: View {
         }
     }
 
-    /// Send-a-gift row for other people's posts. Shown only when the
-    /// status says payments can actually be accepted (monetisation on,
-    /// provider configured, publishable key sent — audit 17; a loaded
-    /// catalogue alone used to reveal it while paid features were off)
-    /// and the catalogue is non-empty. Gifts go to the post's author;
-    /// whether that author has monetisation enabled is enforced by the
-    /// server when the gift is sent.
+    /// Tip entry for other people's posts. `MoneyTipButton` gates
+    /// itself: absent for a normal user until payments are real and a
+    /// per-creator probe says this author can receive tips, marked not
+    /// working in a developer build. The public gift row this replaces
+    /// is not modula Money v1 and stays invisible. A tip is private,
+    /// buys nothing and attaches nothing to the post.
     @ViewBuilder
-    private func giftRow(_ post: SocialPost) -> some View {
-        if ownership == .other, app.auth.isSignedIn, giftsLive, let author = post.author {
-            Button {
-                showsGiftSheet = true
-                HapticEngine.shared.play(.selection)
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "gift")
-                    Text("Send \(author.displayName) a gift")
-                        .font(.subheadline.weight(.semibold))
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 16)
-                .frame(minHeight: 52)
-                .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("post.gift")
-            .sheet(isPresented: $showsGiftSheet) {
-                ModulaSheet(sizing: .form) {
-                    GiftPickerSheet(target: .post(postId: post.id, authorHandle: author.handle, authorDisplayName: author.displayName))
-                }
-                .modulaSheetStyle()
-            }
-        }
-    }
-
-    private func loadGiftState() async {
-        guard app.auth.isSignedIn, let handle = post?.author?.handle, !handle.isEmpty else {
-            giftsLive = false
-            return
-        }
-        do {
-            let service = MonetisationService(client: app.client)
-            guard try await service.status().canAcceptPayments else {
-                giftsLive = false
-                return
-            }
-            let catalogue = try await service.giftCatalogue()
-            guard post?.author?.handle == handle else { return }
-            giftsLive = !catalogue.isEmpty
-        } catch {
-            giftsLive = false
+    private func moneyTipRow(_ post: SocialPost) -> some View {
+        if ownership == .other, app.auth.isSignedIn, let author = post.author {
+            MoneyTipButton(
+                recipient: MoneyTipRecipient(
+                    handle: author.handle, displayName: author.displayName,
+                    avatarURL: author.avatarURL, identityKind: nil, context: .post),
+                style: .post)
         }
     }
 

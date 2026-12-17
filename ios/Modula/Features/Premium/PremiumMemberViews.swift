@@ -588,24 +588,32 @@ struct PremiumVisitorsView: View {
 
 struct PremiumCreatorView: View {
     @Environment(AppEnvironment.self) private var app
+    @State private var moneyStatus: MonetisationStatus?
+    @State private var moneyFetchedAt: Date?
+    // Money follows MoneyGate here too: no payouts row for a normal user
+    // until tips are real, and subscriptions are not v1 at all.
+    private var moneyLive: Bool {
+        MoneyGate.ownPanel(status: moneyStatus, fetchedAt: moneyFetchedAt,
+                           developerMode: SettingsEligibility.currentDeveloperMode) == .live
+    }
 
     var body: some View {
         SettingsScrollCanvas {
             PremiumMasthead(
                 eyebrow: "HORIZON PLUS",
                 title: "Creator tools.",
-                subtitle: "Create. Grow. Earn. Tools without a route say coming soon."
+                subtitle: "Create and grow. Tools without a route say coming soon."
             )
             TelegramSettingsCard {
                 creatorRow("Scheduled posts", false, .drafts(.root))
                 TelegramDivider()
-                creatorRow("Creator subscriptions", false, .settings(.monetisation(.dashboard)))
-                TelegramDivider()
                 creatorRow("Storefront", true, nil)
                 TelegramDivider()
                 creatorRow("Advanced analytics", false, .settings(.creator(.insights)))
-                TelegramDivider()
-                creatorRow("Payouts", false, .settings(.monetisation(.payouts)))
+                if moneyLive {
+                    TelegramDivider()
+                    creatorRow("Payouts", false, .settings(.monetisation(.payouts)))
+                }
                 TelegramDivider()
                 creatorRow("In-Mail", false, .messages(.inMail(.inbox)))
                 TelegramDivider()
@@ -620,6 +628,10 @@ struct PremiumCreatorView: View {
         .navigationTitle("Creator tools")
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("premium.creator")
+        .task(id: moneyIdentityKey(app)) {
+            moneyStatus = nil; moneyFetchedAt = nil
+            (moneyStatus, moneyFetchedAt) = await loadMoneyStatus(app)
+        }
     }
 
     private func creatorRow(_ title: String, _ soon: Bool, _ route: AppRoute?) -> some View {
