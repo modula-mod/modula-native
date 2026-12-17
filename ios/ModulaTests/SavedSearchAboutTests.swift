@@ -108,7 +108,7 @@ final class SavedSearchAboutTests: XCTestCase {
         let about = try XCTUnwrap(IdentityAbout(value: value))
         XCTAssertEqual(about.kindTitle, "Person")
         XCTAssertEqual(IdentityAbout.monthTitle(about.joinedMonth), "March 2026")
-        XCTAssertEqual(about.verificationTitle, "Verified from an application Modula reviewed")
+        XCTAssertEqual(about.verificationTitle, "Verified from an application modula reviewed")
         XCTAssertEqual(about.affiliations.first?.title, "Founder")
         XCTAssertEqual(about.handleChanges, 1)
         XCTAssertNil(about.pageCategory)
@@ -276,5 +276,137 @@ final class BatchPFixedFormatterTests: XCTestCase {
             XCTAssertNotNil(document.lastUpdatedDate)
             XCTAssertEqual(document.lastUpdatedDate, document.lastUpdatedDate)
         }
+    }
+}
+
+/// Andrei, 2026-12-16: Mute did nothing on screen, the dropdown was
+/// the stock menu, About was a grey form. These pin the facts the new
+/// panel is allowed to show -- a server mute state with a way back,
+/// real doors only, safety in its own room, and only the report
+/// categories production accepts.
+@MainActor
+final class IdentityMenuMuteTests: XCTestCase {
+    private func list(_ ids: [String], hasMore: Bool? = nil) -> IdentityMuteList {
+        var value: [String: JSONValue] = [
+            "items": .array(ids.map { .object(["profileId": .string($0)]) })
+        ]
+        if let hasMore { value["hasMore"] = .bool(hasMore) }
+        return IdentityMuteList.decode(.object(value))
+    }
+
+    func testMuteStateComesFromTheServerListAndSurvivesRelaunch() {
+        // A fresh launch has no memory of the tap: the same server
+        // list is the whole persistence story, and it must answer
+        // muted again.
+        let read = list(["profile-team", "profile-person"])
+        XCTAssertEqual(read.state(profileID: "profile-team"), .muted)
+        XCTAssertEqual(read.state(profileID: "profile-person"), .muted)
+        XCTAssertEqual(read.state(profileID: "profile-other"), .unmuted)
+        XCTAssertEqual(list(["profile-team"]).state(profileID: "profile-team"), .muted)
+    }
+
+    func testTruncatedListNeverCallsAnAbsentIdentityUnmuted() {
+        let full = list((0..<IdentityMuteList.productionLimit).map { "p\($0)" })
+        XCTAssertTrue(full.truncated)
+        XCTAssertEqual(full.state(profileID: "p1"), .muted)
+        XCTAssertEqual(full.state(profileID: "absent"), .unconfirmed)
+        // Server #543's additive signal, when it lands.
+        XCTAssertTrue(list(["a"], hasMore: true).truncated)
+        XCTAssertFalse(list(["a"], hasMore: false).truncated)
+        // Idempotent mute is still offerable; a failed read is not.
+        XCTAssertEqual(IdentityMuteState.unconfirmed.requestedMuted, true)
+        XCTAssertEqual(IdentityMuteState.muted.requestedMuted, false)
+        XCTAssertNil(IdentityMuteState.failed.requestedMuted)
+        XCTAssertNil(IdentityMuteState.loading.requestedMuted)
+    }
+
+    func testMenuSaysUnmuteOnlyWhenMutedAndRetryWhenUnknown() {
+        func muteRow(_ state: IdentityMuteState, busy: Bool = false) -> ModulaContextAction? {
+            var options = ProfileContextActions.IdentityOptions()
+            options.muteState = state
+            options.muteBusy = busy
+            return ProfileContextActions.moreMenu(relationship: .other, options: options)
+                .first { $0.id == "mute" || $0.id == "mute-retry" }
+        }
+        XCTAssertEqual(muteRow(.unmuted)?.title, "Mute")
+        XCTAssertEqual(muteRow(.muted)?.title, "Unmute")
+        XCTAssertEqual(muteRow(.failed)?.id, "mute-retry")
+        XCTAssertEqual(muteRow(.loading)?.role, .loading)
+        XCTAssertEqual(muteRow(.muted, busy: true)?.role, .loading)
+    }
+
+    func testStrangerPanelOffersOnlyRealDoorsAndSafetyLast() {
+        var options = ProfileContextActions.IdentityOptions()
+        options.muteState = .muted
+        options.isFollowing = true
+        options.canFollow = true
+        options.messageTitle = "Message"
+        options.shelves = ["posts", "media", "followers", "not-a-shelf"]
+        options.hasPhoto = true
+        options.canCopyHandle = true
+        options.canShowCode = true
+        let actions = ProfileContextActions.moreMenu(relationship: .other, options: options)
+        let ids = Set(actions.map(\.id))
+        XCTAssertTrue(ids.isSuperset(of: [
+            "message", "follow-toggle", "mute", "shelf-posts", "shelf-media",
+            "shelf-followers", "view-photo", "copy-handle", "modula-code",
+            "about-identity", "block", "report"]))
+        // No cover, no following shelf for a team, no invented doors.
+        XCTAssertFalse(ids.contains("view-cover"))
+        XCTAssertFalse(ids.contains("shelf-following"))
+        XCTAssertFalse(ids.contains("shelf-not-a-shelf"))
+        XCTAssertEqual(actions.first { $0.id == "follow-toggle" }?.title, "Unfollow")
+        let layout = ProfileMoreMenuLayout(actions: actions, isOwn: false)
+        XCTAssertEqual(layout.row.map(\.id), ["message", "share", "modula-code"])
+        XCTAssertEqual(layout.sectionTitles.last, "Safety")
+        XCTAssertEqual(layout.sections.last?.map(\.id), ["block", "report"])
+        XCTAssertEqual(Set((layout.row + layout.sections.flatMap { $0 }).map(\.id)), ids,
+                       "No action vanishes between menu and panel")
+    }
+
+    func testOwnAndManagedIdentitiesNeverGetStrangerActions() {
+        var options = ProfileContextActions.IdentityOptions()
+        options.shelves = ["posts", "followers"]
+        options.canCopyHandle = true
+        options.canShowInsights = true
+        options.canShowDashboard = true
+        let primary = Set(ProfileContextActions.moreMenu(
+            relationship: .primary, options: options).map(\.id))
+        XCTAssertTrue(primary.isSuperset(of: ["edit", "insights", "dashboard", "saved", "drafts"]))
+        for relationship in [ProfileViewerRelationship.primary, .acting, .owned, .pageRole] {
+            let ids = Set(ProfileContextActions.moreMenu(
+                relationship: relationship, canManageIdentity: true,
+                canActAs: true, options: options).map(\.id))
+            XCTAssertTrue(ids.isDisjoint(with: ["mute", "block", "report", "message", "follow-toggle"]),
+                          "\(relationship)")
+            XCTAssertTrue(ids.contains("about-identity"))
+        }
+        // Insights and monetisation are the primary's account surfaces.
+        let team = Set(ProfileContextActions.moreMenu(
+            relationship: .owned, canManageIdentity: true, options: options).map(\.id))
+        XCTAssertFalse(team.contains("insights"))
+        XCTAssertFalse(team.contains("dashboard"))
+        XCTAssertTrue(team.contains("manage-identity"))
+    }
+
+    func testReportReasonsAreExactlyWhatProductionAccepts() {
+        XCTAssertEqual(Set(IdentityReportReason.all.map(\.id)),
+                       ["spam", "harassment", "impersonation", "illegal-content", "privacy", "other"])
+    }
+
+    func testAccountChangeDropsMuteState() {
+        let store = ProfileStore(client: GreenfieldClient(baseURL: nil))
+        XCTAssertEqual(store.muteState(profileID: "anyone"), .loading)
+        store.resetForAccountChange()
+        XCTAssertNil(store.muteList)
+        XCTAssertFalse(store.muteListLoaded)
+        XCTAssertTrue(store.muteBusyIDs.isEmpty)
+    }
+
+    func testKindsStayDistinctInThePassport() {
+        XCTAssertEqual(IdentityPresentation.resolve(rawKind: "person", pageCategory: nil), .personal)
+        XCTAssertEqual(IdentityPresentation.resolve(rawKind: "team", pageCategory: nil), .team)
+        XCTAssertEqual(IdentityPresentation.resolve(rawKind: "organisation", pageCategory: nil), .organisation)
+        XCTAssertNotEqual(IdentityPresentation.resolve(rawKind: "team", pageCategory: "community"), .team)
     }
 }

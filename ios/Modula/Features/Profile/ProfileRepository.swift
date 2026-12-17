@@ -12,6 +12,7 @@ protocol ProfileRepository: Sendable {
     func unblock(profileID: ProfileID) async throws
     func mute(profileID: ProfileID) async throws
     func unmute(profileID: ProfileID) async throws
+    func mutedIdentities() async throws -> IdentityMuteList
     func report(profileID: ProfileID, category: String, details: String?) async throws
     func updateMe(_ draft: ProfileEditDraft, original: ProfileEditDraft?) async throws -> ModulaProfile
     func uploadOwnMedia(kind: ProfileMediaKind, image: PreparedImage, altText: String?) async throws -> ModulaProfile
@@ -206,6 +207,15 @@ actor GreenfieldProfileRepository: ProfileRepository {
             path: "/v1/profiles/\(Self.pathEscaped(profileID))/mute",
             body: nil
         )
+    }
+
+    /// The viewer's mutes, from the one production read that knows
+    /// them. The profile DTO carries no mute flag, which is why the
+    /// identity menu used to say Mute forever.
+    func mutedIdentities() async throws -> IdentityMuteList {
+        let value: JSONValue = try await client.authenticatedJSON(
+            "GET", path: "/v1/accounts/me/mutes")
+        return IdentityMuteList.decode(value)
     }
 
     func report(profileID: ProfileID, category: String, details: String?) async throws {

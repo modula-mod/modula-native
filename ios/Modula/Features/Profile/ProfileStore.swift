@@ -52,6 +52,15 @@ final class ProfileStore {
     /// not identity; the epoch is.
     private var accountEpoch = 0
     private(set) var actionError: String?
+    /// The server mutes list for this account, read once and kept in
+    /// step by every mute this store makes. Nil until a read lands;
+    /// a provisional set from a successful write is not a read, so
+    /// `muteListLoaded` says which it is.
+    private(set) var muteList: IdentityMuteList?
+    private(set) var muteListLoaded = false
+    private(set) var muteListFailed = false
+    private(set) var muteBusyIDs: Set<String> = []
+    @ObservationIgnored private var muteLoadTask: Task<Void, Never>?
     private(set) var editing = ProfileEditingState()
     private(set) var visitorPreviewActive = false
     private(set) var mediaBusy = false
@@ -590,9 +599,27 @@ final class ProfileStore {
         }
     }
 
-    func block(identity: ProfileIdentity, handleHint: String?) async {
+    /// The loaded session for an action, even when the route that
+    /// opened it and the handle the DTO carries spell the key
+    /// differently. An exact key alone made an action return in
+    /// silence on such a route.
+    private func loadedSession(identity: ProfileIdentity,
+                               handleHint: String?) -> (String, ModulaProfile)? {
         let key = sessionKey(identity, handleHint: handleHint)
-        guard let profile = sessions[key]?.profile else { return }
+        if let profile = sessions[key]?.profile { return (key, profile) }
+        guard let handleHint, !handleHint.isEmpty else { return nil }
+        for (candidate, state) in sessions {
+            if let profile = state.profile,
+               profile.handle.caseInsensitiveCompare(handleHint) == .orderedSame {
+                return (candidate, profile)
+            }
+        }
+        return nil
+    }
+
+    @discardableResult
+    func block(identity: ProfileIdentity, handleHint: String?) async -> Bool {
+        guard let (key, profile) = loadedSession(identity: identity, handleHint: handleHint) else { return false }
         do {
             try await repository.block(profileID: profile.id)
             var state = sessions[key] ?? ProfileSessionState()
@@ -600,37 +627,123 @@ final class ProfileStore {
             state.profile = nil
             sessions[key] = state
             HapticEngine.shared.play(.mediumImpact)
+            return true
         } catch {
             actionError = "Could not block this identity."
             HapticEngine.shared.play(.failure)
+            return false
         }
     }
 
-    func mute(identity: ProfileIdentity, handleHint: String?) async {
-        let key = sessionKey(identity, handleHint: handleHint)
-        guard let profile = sessions[key]?.profile else { return }
-        do {
-            try await repository.mute(profileID: profile.id)
-            HapticEngine.shared.play(.mediumImpact)
-        } catch {
-            actionError = "Could not mute this identity."
-            HapticEngine.shared.play(.failure)
+    // MARK: - Mute, with a state (Andrei, 2026-12-16: "when I press
+    // on mute, nothing happens")
+    //
+    // On the ordinary handle route the request did fire, and the
+    // production route is idempotent: a mute row, excluded from
+    // feeds on their next read. What never existed was any client fact
+    // about it -- no flag on the profile DTO, no state in this store,
+    // a menu row built as the literal word Mute, an unmute repository
+    // call nothing ever made, and success answered with a haptic
+    // alone. So a muted identity looked exactly like an unmuted one,
+    // forever, and there was no way back from its own screen.
+
+    func muteState(profileID: ProfileID) -> IdentityMuteState {
+        if let muteList, muteList.profileIDs.contains(profileID) { return .muted }
+        if muteListLoaded, let muteList { return muteList.state(profileID: profileID) }
+        return muteListFailed ? .failed : .loading
+    }
+
+    func isMuteBusy(profileID: ProfileID) -> Bool { muteBusyIDs.contains(profileID) }
+
+    /// One read per account, shared by every identity screen that
+    /// asks while it is out. A failure is a state the menu can retry,
+    /// never a silent unmuted.
+    func loadMuteStateIfNeeded(force: Bool = false) async {
+        if muteListLoaded, !force { return }
+        if let muteLoadTask {
+            await muteLoadTask.value
+            if muteListLoaded || !force { return }
         }
+        let epoch = accountEpoch
+        let repository = self.repository
+        let task = Task { @MainActor in
+            do {
+                let loaded = try await repository.mutedIdentities()
+                guard epoch == self.accountEpoch else { return }
+                // A write that landed while the read was out is newer
+                // than the read for its own identity.
+                var merged = loaded
+                for id in self.muteBusyIDs {
+                    if self.muteList?.profileIDs.contains(id) == true {
+                        merged.profileIDs.insert(id)
+                    } else {
+                        merged.profileIDs.remove(id)
+                    }
+                }
+                self.muteList = merged
+                self.muteListLoaded = true
+                self.muteListFailed = false
+            } catch {
+                guard epoch == self.accountEpoch else { return }
+                self.muteListFailed = true
+            }
+            self.muteLoadTask = nil
+        }
+        muteLoadTask = task
+        await task.value
+    }
+
+    /// Optimistic, with the rollback in the same breath: the row and
+    /// the identity change at the tap, and a refused request puts
+    /// exactly the previous fact back and says so.
+    @discardableResult
+    func setMuted(_ muted: Bool, profileID: ProfileID) async -> Bool {
+        guard !muteBusyIDs.contains(profileID) else { return false }
+        let epoch = accountEpoch
+        let wasMuted = muteList?.profileIDs.contains(profileID) == true
+        muteBusyIDs.insert(profileID)
+        var list = muteList ?? IdentityMuteList(profileIDs: [], truncated: true)
+        if muted { list.profileIDs.insert(profileID) } else { list.profileIDs.remove(profileID) }
+        muteList = list
+        defer { muteBusyIDs.remove(profileID) }
+        do {
+            if muted {
+                try await repository.mute(profileID: profileID)
+            } else {
+                try await repository.unmute(profileID: profileID)
+            }
+            guard epoch == accountEpoch else { return false }
+            actionError = nil
+            HapticEngine.shared.play(.mediumImpact)
+            return true
+        } catch {
+            guard epoch == accountEpoch else { return false }
+            var restored = muteList ?? IdentityMuteList(profileIDs: [], truncated: true)
+            if wasMuted { restored.profileIDs.insert(profileID) }
+            else { restored.profileIDs.remove(profileID) }
+            muteList = restored
+            actionError = muted
+                ? "Could not mute this identity. Nothing was changed."
+                : "Could not unmute this identity. Nothing was changed."
+            HapticEngine.shared.play(.failure)
+            return false
+        }
+    }
+
+    @discardableResult
+    func mute(identity: ProfileIdentity, handleHint: String?) async -> Bool {
+        guard let (_, profile) = loadedSession(identity: identity, handleHint: handleHint) else {
+            actionError = "This identity is not loaded, so it could not be muted."
+            return false
+        }
+        return await setMuted(true, profileID: profile.id)
     }
 
     /// Mute by profile id without requiring a loaded profile session
     /// (e.g. "Mute Author" from a post).
     @discardableResult
     func mute(profileID: ProfileID) async -> Bool {
-        do {
-            try await repository.mute(profileID: profileID)
-            HapticEngine.shared.play(.mediumImpact)
-            return true
-        } catch {
-            actionError = "Could not mute this identity."
-            HapticEngine.shared.play(.failure)
-            return false
-        }
+        await setMuted(true, profileID: profileID)
     }
 
     /// Follow by id + handle without a loaded profile session (e.g. from a post's author menu).
@@ -675,16 +788,18 @@ final class ProfileStore {
         }
     }
 
-    func report(identity: ProfileIdentity, handleHint: String?, category: String, details: String? = nil) async {
-        let key = sessionKey(identity, handleHint: handleHint)
-        guard let profile = sessions[key]?.profile else { return }
+    @discardableResult
+    func report(identity: ProfileIdentity, handleHint: String?, category: String, details: String? = nil) async -> Bool {
+        guard let (_, profile) = loadedSession(identity: identity, handleHint: handleHint) else { return false }
         do {
             try await repository.report(profileID: profile.id, category: category, details: details)
             HapticEngine.shared.play(.confirmation)
-            actionError = "Report submitted."
+            actionError = nil
+            return true
         } catch {
             actionError = "Could not submit report."
             HapticEngine.shared.play(.failure)
+            return false
         }
     }
 
@@ -884,6 +999,12 @@ final class ProfileStore {
         accountEpoch += 1
         sessions = [:]
         actionError = nil
+        muteList = nil
+        muteListLoaded = false
+        muteListFailed = false
+        muteBusyIDs = []
+        muteLoadTask?.cancel()
+        muteLoadTask = nil
         visitorPreviewActive = false
         // An unsaved identity draft belongs to the account that wrote it.
         editing = ProfileEditingState()

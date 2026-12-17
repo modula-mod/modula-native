@@ -28,8 +28,8 @@ struct ProfileView: View {
     @Environment(\.accessibilityReduceTransparency) private var navReduceTransparency
     @Environment(\.accessibilityReduceMotion) private var navReduceMotion
     @AppStorage(MascotProfileSettings.showOnProfileKey) private var showProfileMascot = true
-    @State private var confirmsBlock = false
-    @State private var confirmsReport = false
+    @State private var showsIdentityMenu = false
+    @State private var identityMenuInitialMode: IdentityMenuMode = .menu
     @State private var mediaViewer: IdentityPictureViewerContext?
     /// Picture/cover history (server #558), loaded only when the
     /// capability and the list both really succeeded. While that
@@ -280,6 +280,10 @@ struct ProfileView: View {
             await identityMediaStore.load(
                 profileID: profile.id, client: app.client, force: true)
         }
+        .task(id: "mute|\(app.auth.account?.accountId ?? "")|\(profile?.id ?? "")") {
+            guard app.auth.isSignedIn, profile != nil, relationship.showsStrangerActions else { return }
+            await app.profile.loadMuteStateIfNeeded()
+        }
         .onChange(of: submenuRevision) { _, _ in
             // A submenu edit applies at once: a view or sort just
             // hidden never stays on show under a menu that no
@@ -327,26 +331,6 @@ struct ProfileView: View {
                     .accessibilityIdentifier("profile.banner")
             }
         }
-        .confirmationDialog("Block this identity?", isPresented: $confirmsBlock, titleVisibility: .visible) {
-            Button("Block", role: .destructive) {
-                Task {
-                    await app.profile.block(identity: identity, handleHint: profile?.handle ?? accountHandle)
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        }
-        .confirmationDialog("Report this identity?", isPresented: $confirmsReport, titleVisibility: .visible) {
-            Button("Report spam", role: .destructive) {
-                Task { await reportProfile(category: "spam") }
-            }
-            Button("Report harassment", role: .destructive) {
-                Task { await reportProfile(category: "harassment") }
-            }
-            Button("Report other", role: .destructive) {
-                Task { await reportProfile(category: "other") }
-            }
-            Button("Cancel", role: .cancel) {}
-        }
         .profileMediaWorkspace(profile: profile, action: $mediaAction) { kind in
             guard let profile else { return }
             switch kind {
@@ -360,7 +344,7 @@ struct ProfileView: View {
                 mediaAction = pending
             } else if pendingReportIdentity {
                 pendingReportIdentity = false
-                confirmsReport = true
+                openIdentityMenu(.report)
             }
         }) { context in
             IdentityPictureViewer(
@@ -428,9 +412,18 @@ struct ProfileView: View {
             .modulaSheetStyle()
             }
         }
-        .sheet(isPresented: $showsIdentityAbout) {
+        .sheet(isPresented: $showsIdentityAbout, onDismiss: {
+            if pendingReportIdentity {
+                pendingReportIdentity = false
+                openIdentityMenu(.report)
+            }
+        }) {
             if let profile {
-                IdentityAboutView(handle: profile.handle)
+                IdentityAboutView(
+                    handle: profile.handle, profile: profile,
+                    isPrimary: relationship == .primary,
+                    canReport: relationship.showsStrangerActions,
+                    onReport: { pendingReportIdentity = true })
             }
         }
         .sheet(isPresented: $showsProfiles) {
@@ -527,6 +520,75 @@ struct ProfileView: View {
                     .transition(.opacity)
             }
         }
+        .overlay(alignment: .bottom) {
+            if let profile, relationship.showsStrangerActions,
+               app.profile.muteState(profileID: profile.id).isMuted, !showsIdentityMenu {
+                HStack(spacing: 10) {
+                    Image(systemName: "speaker.slash.fill")
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Muted").font(.subheadline.weight(.semibold))
+                        Text("Their posts stay out of your feeds.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Button("Unmute") { toggleMute(profile) }
+                        .font(.subheadline.weight(.semibold))
+                        .disabled(app.profile.isMuteBusy(profileID: profile.id))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .modulaChromePanel(in: Capsule())
+                .padding(.horizontal, 16)
+                .padding(.bottom, isIdentityPanelRoot ? 12
+                         : shellChromeMetrics.reservedBottomHeight + shellChromeMetrics.opticalClearance)
+                .transition(.opacity)
+                .accessibilityIdentifier("profile.mutedState")
+            }
+        }
+        .overlay {
+            if showsIdentityMenu, let profile {
+                ZStack(alignment: .topTrailing) {
+                    Color.black.opacity(0.16)
+                        .ignoresSafeArea()
+                        .contentShape(Rectangle())
+                        .onTapGesture { closeIdentityMenu() }
+                        .accessibilityLabel("Close identity options")
+                        .accessibilityAddTraits(.isButton)
+                    IdentityMenuPanel(
+                        profile: profile,
+                        presentation: presentation(profile),
+                        standingLine: identityStandingLine(profile),
+                        layout: identityMenuLayout(profile),
+                        initialMode: identityMenuInitialMode,
+                        subtitle: { identityMenuSubtitle($0, profile: profile) },
+                        onAction: { handleIdentityMenuAction($0, profile: profile) },
+                        onBlock: {
+                            let done = await app.profile.block(
+                                identity: identity, handleHint: profile.handle)
+                            if done {
+                                app.navigation.flash("Blocked @\(profile.handle)", symbol: "hand.raised.fill")
+                            }
+                            return done
+                        },
+                        onReport: { category, details in
+                            let done = await app.profile.report(
+                                identity: identity, handleHint: profile.handle,
+                                category: category, details: details)
+                            if done {
+                                app.navigation.flash("Report sent. Thank you.", symbol: "checkmark.shield")
+                            }
+                            return done
+                        },
+                        onClose: { closeIdentityMenu() })
+                    .padding(.top, 6)
+                    .padding(.horizontal, 12)
+                    .transition(systemReduceMotion
+                        ? .opacity
+                        : .scale(scale: 0.72, anchor: .topTrailing).combined(with: .opacity))
+                }
+            }
+        }
+        .animation(systemReduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84),
+                   value: showsIdentityMenu)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("profile.\(section.rawValue)")
     }
@@ -772,31 +834,19 @@ struct ProfileView: View {
                             .accessibilityLabel("Edit Identity")
                             .accessibilityIdentifier("profile.edit.toolbar")
                         }
-                        // The one identity menu (2026-12-13 video: a second
-                        // hero menu duplicated it with different labels and
-                        // material). Plain full-label sections, no icon
-                        // ControlGroup: short labels over cover art were
-                        // the low-contrast half of the fault.
-                        Menu {
-                            let menu = ProfileMoreMenuLayout(actions: ProfileContextActions.moreMenu(relationship: relationship, canManageIdentity: ownedIdentityRecord != nil, canActAs: managedActorID != nil), isOwn: relationship.isManaged)
-                            if !menu.row.isEmpty {
-                                Section {
-                                    ForEach(menu.row) { action in
-                                        moreMenuButton(action, profile: profile, short: false)
-                                    }
-                                }
-                            }
-                            ForEach(menu.sections.indices, id: \.self) { index in
-                                Section {
-                                    ForEach(menu.sections[index]) { action in
-                                        moreMenuButton(action, profile: profile, short: false)
-                                    }
-                                }
+                        // The one identity menu: modula's own liquid
+                        // panel, growing from this ellipsis -- never the
+                        // stock menu and its stock popovers.
+                        Button {
+                            if showsIdentityMenu {
+                                closeIdentityMenu()
+                            } else {
+                                openIdentityMenu(.menu)
                             }
                         } label: {
                             Image(systemName: "ellipsis")
                         }
-                        .accessibilityLabel("More")
+                        .accessibilityLabel("Identity options")
                         .accessibilityIdentifier("profile.more")
                     }
                 }
@@ -3504,20 +3554,159 @@ struct ProfileView: View {
         }
     }
 
-    @ViewBuilder
-    private func moreMenuButton(_ action: ModulaContextAction, profile: ModulaProfile, short: Bool) -> some View {
-        Button(role: action.role == .destructive ? .destructive : nil) {
-            handleContextAction(action, profile: profile)
-        } label: {
-            let title = short ? ProfileMoreMenuLayout.shortTitle(action) : action.title
-            if let systemImage = action.systemImage {
-                Label(title, systemImage: systemImage)
+    // MARK: - Identity panel
+
+    private func openIdentityMenu(_ mode: IdentityMenuMode) {
+        identityMenuInitialMode = mode
+        showsIdentityMenu = true
+        HapticEngine.shared.play(.contextOpen)
+        if relationship.showsStrangerActions, app.auth.isSignedIn {
+            Task { await app.profile.loadMuteStateIfNeeded() }
+        }
+    }
+
+    private func closeIdentityMenu() {
+        showsIdentityMenu = false
+        identityMenuInitialMode = .menu
+    }
+
+    private func identityMenuLayout(_ profile: ModulaProfile) -> ProfileMoreMenuLayout {
+        var capabilities = ProfileContextActions.Capabilities()
+        if !app.auth.isSignedIn {
+            capabilities.canMute = false
+            capabilities.canBlock = false
+            capabilities.canReport = false
+        }
+        let shelfKeys: [(String, ProfileShelfTab)] = [
+            ("posts", .posts), ("media", .media), ("modules", .modules),
+            ("followers", .followers), ("following", .following),
+            ("connections", .connections), ("links", .links),
+        ]
+        let options = ProfileContextActions.IdentityOptions(
+            muteState: app.profile.muteState(profileID: profile.id),
+            muteBusy: app.profile.isMuteBusy(profileID: profile.id),
+            isFollowing: profile.isFollowing,
+            canFollow: app.auth.isSignedIn && relationship.showsStrangerActions,
+            messageTitle: relationship.showsStrangerActions ? messageActionTitle : nil,
+            shelves: shelfKeys.filter { shelfSet.canOpen($0.1) }.map(\.0),
+            hasPhoto: profile.avatarURL != nil,
+            hasCover: profile.coverURL != nil,
+            canCopyHandle: !profile.handle.isEmpty,
+            canShowCode: relationship.showsStrangerActions,
+            canShowInsights: relationship == .primary && app.auth.isSignedIn,
+            canShowDashboard: relationship == .primary && app.auth.isSignedIn)
+        return ProfileMoreMenuLayout(
+            actions: ProfileContextActions.moreMenu(
+                relationship: relationship,
+                canManageIdentity: ownedIdentityRecord != nil,
+                canActAs: managedActorID != nil,
+                capabilities: capabilities,
+                options: options),
+            isOwn: relationship.isManaged)
+    }
+
+    private func identityStandingLine(_ profile: ModulaProfile) -> String {
+        var parts = [presentation(profile).kindLabel]
+        if profile.page?.verifiedOrganisation == true {
+            parts.append("Verified organisation")
+        } else if profile.isVerified {
+            parts.append("Verified")
+        }
+        switch relationship {
+        case .primary, .owned: parts.append("Your identity")
+        case .acting: parts.append("Acting as \(profile.displayName)")
+        case .pageRole: parts.append("You help manage this page")
+        case .other:
+            if profile.isFollowing { parts.append("Following") }
+            if profile.followsViewer { parts.append("Follows you") }
+            if app.profile.muteState(profileID: profile.id).isMuted { parts.append("Muted") }
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func identityMenuSubtitle(_ action: ModulaContextAction, profile: ModulaProfile) -> String? {
+        switch action.id {
+        case "mute":
+            switch app.profile.muteState(profileID: profile.id) {
+            case .muted: return "Muted — their posts stay out of your feeds"
+            case .loading: return "Checking your mutes…"
+            case .failed: return "Your mute list could not be loaded"
+            case .unconfirmed: return "Hide their posts from your feeds. They are not notified."
+            case .unmuted: return "Hide their posts from your feeds. They are not notified."
+            }
+        case "mute-retry": return "Your mute list could not be loaded. Nothing was guessed."
+        case "follow-toggle":
+            return profile.isFollowing ? "Stop seeing their new posts in Following"
+                                       : "See their new posts in Following"
+        case "message": return "Open your conversation with this identity"
+        case "about-identity": return "Joined, verification, affiliations and handle record"
+        case "share": return "Send this identity to someone"
+        case "copy-link": return profile.shareURL.absoluteString
+        case "copy-handle": return "@\(profile.handle)"
+        case "modula-code": return "A code anyone can scan to open this identity"
+        case "shelf-posts": return profile.postCount == 1 ? "1 post" : "\(profile.postCount) posts"
+        case "shelf-media": return "Photos and videos from their posts"
+        case "shelf-modules": return "Modules this identity features"
+        case "shelf-followers": return profile.followerCount == 1 ? "1 follower" : "\(profile.followerCount) followers"
+        case "shelf-following": return "\(profile.followingCount) identities"
+        case "shelf-connections": return "People you have in common"
+        case "shelf-links": return "Links this identity chose to publish"
+        case "view-photo": return "See the identity picture full screen"
+        case "view-cover": return "See the cover full screen"
+        case "edit": return "Name, picture, cover, bio and links"
+        case "insights": return "Engagement and followers from real activity"
+        case "dashboard": return "Subscriptions, tips and gifts"
+        case "saved": return "Posts you kept"
+        case "drafts": return "Posts you started"
+        case "profiles": return "Your assembled modula arrangements"
+        case "identities": return "Every identity on this account"
+        case "manage-identity": return "Page fields, team, people and ownership"
+        case "act-as": return "Post and comment as \(profile.displayName)"
+        case "act-as-yourself": return "Go back to your primary identity"
+        case "preview-visitor": return "See what a visitor sees"
+        case "settings": return "Account and identity settings"
+        case "block": return "Remove the follow both ways and make this identity unavailable"
+        case "report": return "Send this identity to reviewers with a reason"
+        default: return nil
+        }
+    }
+
+    private func handleIdentityMenuAction(_ action: ModulaContextAction, profile: ModulaProfile) {
+        // Mute and Follow stay in the panel so the row itself proves
+        // the new state; every door that goes somewhere closes it.
+        if !["mute", "mute-retry", "follow-toggle"].contains(action.id) {
+            closeIdentityMenu()
+        }
+        handleContextAction(action, profile: profile)
+    }
+
+    private func toggleMute(_ profile: ModulaProfile) {
+        guard relationship.showsStrangerActions, app.auth.isSignedIn else { return }
+        let state = app.profile.muteState(profileID: profile.id)
+        guard let requested = state.requestedMuted else {
+            Task { await app.profile.loadMuteStateIfNeeded(force: true) }
+            return
+        }
+        Task {
+            let done = await app.profile.setMuted(requested, profileID: profile.id)
+            if done {
+                app.navigation.flash(
+                    requested ? "Muted @\(profile.handle). Their posts stay out of your feeds."
+                              : "Unmuted @\(profile.handle)",
+                    symbol: requested ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                    actionTitle: "Undo") {
+                        Task { _ = await app.profile.setMuted(!requested, profileID: profile.id) }
+                    }
             } else {
-                Text(title)
+                app.navigation.flash(
+                    requested ? "Could not mute @\(profile.handle). Nothing was changed."
+                              : "Could not unmute @\(profile.handle). Nothing was changed.",
+                    symbol: "exclamationmark.triangle.fill",
+                    actionTitle: "Retry") {
+                        toggleMute(profile)
+                    }
             }
         }
-        .disabled(action.role == .disabled)
-        .accessibilityLabel(action.resolvedAccessibilityLabel)
     }
 
     private func handleContextAction(_ action: ModulaContextAction, profile: ModulaProfile) {
@@ -3566,16 +3755,40 @@ struct ProfileView: View {
             app.actingActor.setActingAsPrimary()
             HapticEngine.shared.play(.selection)
         case "mute":
-            guard relationship.showsStrangerActions else { return }
-            Task {
-                await app.profile.mute(identity: identity, handleHint: profile.handle)
+            toggleMute(profile)
+        case "mute-retry":
+            Task { await app.profile.loadMuteStateIfNeeded(force: true) }
+        case "follow-toggle":
+            Task { await toggleFollowPrimary(profile) }
+        case "message":
+            openMessaging(for: profile)
+        case "copy-handle":
+            UIPasteboard.general.string = "@\(profile.handle)"
+            HapticEngine.shared.play(.confirmation)
+            app.navigation.flash("Handle copied", symbol: "at")
+        case "insights":
+            app.navigation.open(.settings(.creator(.insights)))
+            HapticEngine.shared.play(.navigation)
+        case "dashboard":
+            app.navigation.open(.settings(.monetisation(.dashboard)))
+            HapticEngine.shared.play(.navigation)
+        case let id where id.hasPrefix("shelf-"):
+            switch String(id.dropFirst("shelf-".count)) {
+            case "posts": openSection(.posts)
+            case "media": openSection(.media)
+            case "modules": openSection(.modules)
+            case "followers": openSection(.followers)
+            case "following": openSection(.following)
+            case "connections": openSection(.connections)
+            case "links": openSection(.links)
+            default: break
             }
         case "block":
             guard relationship.showsStrangerActions else { return }
-            confirmsBlock = true
+            openIdentityMenu(.block)
         case "report":
             guard relationship.showsStrangerActions else { return }
-            confirmsReport = true
+            openIdentityMenu(.report)
         case "view-photo":
             openAvatarViewer(profile)
         case "view-cover":
@@ -3639,14 +3852,6 @@ struct ProfileView: View {
         }
     }
 
-    private func reportProfile(category: String) async {
-        guard let profile else { return }
-        await app.profile.report(
-            identity: identity,
-            handleHint: profile.handle,
-            category: category
-        )
-    }
 }
 
 
@@ -3890,37 +4095,65 @@ private struct ProfileTopEdgeEffectHidden: ViewModifier {
 }
 
 
-/// "…" menu layout (Apple Notes style): three short icon actions in a row, then sections.
+/// The identity panel's layout: three quick doors, then named rooms.
+/// Safety always keeps its own room at the end, and an action no room
+/// names still stands rather than vanishing.
 struct ProfileMoreMenuLayout {
     let row: [ModulaContextAction]
     let sections: [[ModulaContextAction]]
+    let sectionTitles: [String]
 
     init(actions: [ModulaContextAction], isOwn: Bool) {
-        // My Code has its own top-bar button, so the own row is Share · Saved · Copy Link.
-        let rowIDs = isOwn ? ["share", "saved", "copy-link"] : ["share", "copy-link", "mute"]
-        row = rowIDs.compactMap { id in actions.first { $0.id == id } }
-        let rest = actions.filter { !rowIDs.contains($0.id) && $0.id != "edit" && !(isOwn && $0.id == "modula-code") }
-        let groups: [[String]] = isOwn
-            ? [["about-identity"], ["drafts"], ["preview-visitor", "settings"]]
-            : [["about-identity"], ["block", "report"]]
-        var sections = groups.map { ids in rest.filter { ids.contains($0.id) } }
-        let grouped = Set(groups.flatMap { $0 })
+        let hasMessage = actions.contains { $0.id == "message" }
+        let preferred = isOwn
+            ? ["share", "saved", "copy-link", "modula-code"]
+            : (hasMessage ? ["message", "share", "modula-code", "copy-link"]
+                          : ["share", "copy-link", "mute", "mute-retry"])
+        row = Array(preferred.compactMap { id in actions.first { $0.id == id } }.prefix(3))
+        let rowIDs = Set(row.map(\.id))
+        let rest = actions.filter { !rowIDs.contains($0.id) }
+        let shelves = ["shelf-posts", "shelf-media", "shelf-modules", "shelf-followers",
+                       "shelf-following", "shelf-connections", "shelf-links"]
+        let groups: [(String, [String])] = isOwn
+            ? [("Manage", ["edit", "manage-identity", "act-as", "act-as-yourself",
+                           "insights", "dashboard", "settings"]),
+               ("Your library", ["saved", "drafts", "profiles", "identities"]),
+               ("Explore", shelves),
+               ("Identity", ["about-identity", "preview-visitor", "view-photo", "view-cover",
+                             "modula-code", "copy-link", "copy-handle"])]
+            : [("Your feed", ["follow-toggle", "mute", "mute-retry"]),
+               ("Explore", shelves),
+               ("Identity", ["about-identity", "view-photo", "view-cover",
+                             "modula-code", "copy-link", "copy-handle"]),
+               ("Safety", ["block", "report"])]
+        var titled: [(String, [ModulaContextAction])] = groups.map { title, ids in
+            (title, ids.compactMap { id in rest.first { $0.id == id } })
+        }
+        let grouped = Set(groups.flatMap(\.1))
         let leftovers = rest.filter { !grouped.contains($0.id) }
-        if !leftovers.isEmpty { sections.append(leftovers) }
-        self.sections = sections.filter { !$0.isEmpty }
+        if !leftovers.isEmpty {
+            // Before Safety, never after it.
+            if let safety = titled.firstIndex(where: { $0.0 == "Safety" }) {
+                titled.insert(("More", leftovers), at: safety)
+            } else {
+                titled.append(("More", leftovers))
+            }
+        }
+        let kept = titled.filter { !$0.1.isEmpty }
+        sections = kept.map(\.1)
+        sectionTitles = kept.map(\.0)
     }
 
     static func shortTitle(_ action: ModulaContextAction) -> String {
         switch action.id {
         case "share": "Share"
-        case "modula-code": "My Code"
-        case "copy-link": "Copy Link"
-        case "mute": "Mute"
+        case "modula-code": "Code"
+        case "copy-link": "Copy link"
+        case "message": action.title == "Message" ? "Message" : action.title
         default: action.title
         }
     }
 }
-
 
 /// Pinned posts as a compact horizontal rail on the profile overview (tap opens the post).
 struct ProfilePinnedRail: View {
