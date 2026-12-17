@@ -431,26 +431,28 @@ enum ProfileContextActions {
     }
 }
 
-// MARK: - The identity menu (Andrei, 2026-12-17, on his phone:
-// "What's up with that dropdown, it's ugly")
+// MARK: - The identity dropdown (Andrei, 2026-12-17: it needs to
+// be a dropdown, not a panel -- and glass)
 //
-// The #903 panel was a settings page in a card: a 360 pt white slab
-// pinned to the right edge, tile buttons, grey boxes inside grey
-// boxes, a pale circle behind every icon, a subtitle under every
-// row, and the next section clipped at the bottom under a scroll
-// indicator. This is a menu again, in the plain-row language the
-// rest of modula's chrome already speaks (the context menu, the
-// Spaces panel): one compact frosted panel under the ellipsis it
-// grows from, a small identity header, plain 44 pt rows with bare
-// symbols, a hairline where one group ends and the next begins,
-// and no section cards, tiles or icon discs anywhere. A subtitle
-// is drawn only where the row would otherwise be a guess (Mute's
-// real state); counts sit quietly at the trailing edge. The
-// identity's shelves keep one Explore row that steps inside the
-// same panel, so the whole menu stands on screen at rest instead
-// of scrolling a clipped section into view; it scrolls only when
-// the screen or the text size genuinely leaves no room, sized to
-// its measured content, never to a cap it then has to fill.
+// The compact menu that replaced the settings slab still read as a
+// panel on his phone: an identity header with a close button, a
+// dimmed page behind it, and the chrome-panel stack (regular
+// material, a canvas wash, then glass on top) compositing to an
+// opaque white card -- the exact slab-under-glass the shared kit
+// warns about for Spaces. This is a dropdown now, and only a
+// dropdown: no header (the identity is the page under it), no
+// close button, no dim, menu-wide, its trailing edge aligned to
+// the measured ellipsis button it drops from, and one surface --
+// the shared kit's regular Liquid Glass alone on iOS 26
+// (`glassEffect`, never clear under real text), system material
+// before that, opaque under Reduce Transparency. Plain 44 pt rows
+// with bare symbols, a hairline where one group ends and the next
+// begins, no cards, tiles or icon discs. A subtitle is drawn only
+// where the row would otherwise be a guess (Mute's real state);
+// counts sit quietly at the trailing edge. The shelves keep one
+// Explore row that steps inside the same dropdown; it scrolls
+// only when the room under its anchor genuinely runs out, sized
+// to its measured content, never to a cap it then has to fill.
 // Block explains exactly what the server does; Report offers only
 // the six categories the server accepts, with the optional detail
 // it stores. Nothing here invents a capability: the caller builds
@@ -461,28 +463,65 @@ enum IdentityMenuMode: Equatable, Sendable {
     case menu, explore, block, report
 }
 
-/// Menu geometry, pure so the slab cannot come back unnoticed. The
-/// panel is menu-wide, never screen-wide; on a small screen it
+/// Dropdown geometry, pure so the panel cannot come back
+/// unnoticed. Menu-wide, never screen-wide; on a small screen it
 /// keeps its margins instead of clipping, and at accessibility
 /// text sizes it takes the usable width and scrolls. The list is
-/// exactly as tall as its measured rows, bounded by the room the
-/// screen actually leaves under the header -- a flexible scroll
-/// view inside a maxHeight claimed the whole cap whatever the rows
-/// needed, which is how six rows became a 620 pt card.
-enum IdentityMenuPanelLayout {
-    static let preferredWidth: CGFloat = 312
-    /// Kept on both sides whatever the screen: the trailing margin
-    /// lines the panel up under the ellipsis, the leading one is
-    /// what a small screen shrinks the panel to preserve.
+/// exactly as tall as its measured rows, bounded by the room
+/// actually left under its anchor -- a flexible scroll view
+/// inside a maxHeight claimed the whole cap whatever the rows
+/// needed, which is how six rows once became a 620 pt card.
+enum IdentityMenuDropdownLayout {
+    static let preferredWidth: CGFloat = 284
+    /// Kept on every side whatever the screen: the margin a small
+    /// screen shrinks the dropdown to preserve, and the closest
+    /// its trailing edge may come to the edge it drops along.
     static let screenMargin: CGFloat = 12
     static let rowHeight: CGFloat = 44
-    /// The gap above the panel (under the toolbar) plus the room
-    /// kept below it when the list has to scroll.
-    static let verticalMargins: CGFloat = 18
+    /// The air between the ellipsis button and the dropdown
+    /// dropping from it -- attached, not overlapping the capsule.
+    static let anchorGap: CGFloat = 8
+    static let cornerRadius: CGFloat = 22
 
     static func width(availableWidth: CGFloat, accessibilitySize: Bool) -> CGFloat {
         let usable = max(availableWidth - screenMargin * 2, 0)
         return accessibilitySize ? usable : min(preferredWidth, usable)
+    }
+
+    /// Where the dropdown stands in its container, and how much
+    /// height it may claim there.
+    struct Placement: Equatable, Sendable {
+        var leading: CGFloat
+        var top: CGFloat
+        var availableHeight: CGFloat
+    }
+
+    /// Anchored to the real ellipsis button, not to the corner of
+    /// the screen: the dropdown's trailing edge lines up with the
+    /// button's, its top sits one gap under the button, and its
+    /// height is bounded by the room below that point, so a long
+    /// menu scrolls inside the dropdown instead of running off
+    /// the bottom. `anchor` is the button's measured frame in
+    /// global coordinates; `containerOrigin` is the overlay's, so
+    /// the same answer holds in a tab, pushed, and inside the
+    /// identity panel, whose overlay does not start at the
+    /// window's corner. An anchor that has not measured yet falls
+    /// back to the trailing margin -- never to a guessed button.
+    static func placement(containerSize: CGSize, containerOrigin: CGPoint,
+                          anchor: CGRect, menuWidth: CGFloat) -> Placement {
+        let furthestLeading = max(containerSize.width - screenMargin - menuWidth,
+                                  screenMargin)
+        guard anchor.width > 0, anchor.height > 0 else {
+            return Placement(leading: furthestLeading, top: screenMargin,
+                             availableHeight: max(containerSize.height - screenMargin * 2, 0))
+        }
+        let leading = min(max(anchor.maxX - containerOrigin.x - menuWidth,
+                              screenMargin),
+                          furthestLeading)
+        let top = min(max(anchor.maxY - containerOrigin.y + anchorGap, screenMargin),
+                      max(containerSize.height - screenMargin, screenMargin))
+        return Placement(leading: leading, top: top,
+                         availableHeight: max(containerSize.height - top - screenMargin, 0))
     }
 
     static func listHeight(measured: CGFloat, estimated: CGFloat, cap: CGFloat) -> CGFloat {
@@ -516,14 +555,11 @@ struct IdentityReportReason: Identifiable, Equatable, Sendable {
     ]
 }
 
-struct IdentityMenuPanel: View {
+struct IdentityMenuDropdown: View {
     let profile: ModulaProfile
-    let presentation: IdentityPresentation
-    /// "Team · Following · Muted", from real state only.
-    let standingLine: String
     let layout: ProfileMoreMenuLayout
-    /// The room the overlay actually has (safe area included), so
-    /// the panel fits the screen it is on instead of assuming one.
+    /// The overlay's width and the room left under the anchor, so
+    /// the dropdown fits the screen it is on instead of assuming one.
     let availableSize: CGSize
     let subtitle: (ModulaContextAction) -> String?
     let onAction: (ModulaContextAction) -> Void
@@ -536,15 +572,12 @@ struct IdentityMenuPanel: View {
     @State private var details = ""
     @State private var busy = false
     @State private var failure: String?
-    @State private var headerHeight: CGFloat = 0
     @State private var contentHeight: CGFloat = 0
     @ModulaLivePalette private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
 
     init(profile: ModulaProfile,
-         presentation: IdentityPresentation,
-         standingLine: String,
          layout: ProfileMoreMenuLayout,
          availableSize: CGSize,
          initialMode: IdentityMenuMode = .menu,
@@ -554,8 +587,6 @@ struct IdentityMenuPanel: View {
          onReport: @escaping (String, String?) async -> Bool,
          onClose: @escaping () -> Void) {
         self.profile = profile
-        self.presentation = presentation
-        self.standingLine = standingLine
         self.layout = layout
         self.availableSize = availableSize
         self.subtitle = subtitle
@@ -567,39 +598,35 @@ struct IdentityMenuPanel: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                Divider()
-            }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                headerHeight = height
-            }
-            // Content-fitted, then bounded: the rows measure
-            // themselves and the scroll view is exactly that tall,
-            // up to the room under the header. No indicator riding
-            // the panel's edge; bouncing only where there is
-            // genuinely more than fits.
-            ScrollView(showsIndicators: false) {
-                content
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                        contentHeight = height
-                    }
-            }
-            .frame(height: IdentityMenuPanelLayout.listHeight(
-                measured: contentHeight,
-                estimated: estimatedContentHeight,
-                cap: availableSize.height
-                    - (headerHeight > 0 ? headerHeight : 69)
-                    - IdentityMenuPanelLayout.verticalMargins))
-            .scrollBounceBehavior(.basedOnSize)
+        // Content-fitted, then bounded: the rows measure themselves
+        // and the scroll view is exactly that tall, up to the room
+        // under the anchor. No indicator riding the glass edge;
+        // bouncing only where there is genuinely more than fits.
+        ScrollView(showsIndicators: false) {
+            content
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    contentHeight = height
+                }
         }
-        .frame(width: IdentityMenuPanelLayout.width(
+        .frame(height: IdentityMenuDropdownLayout.listHeight(
+            measured: contentHeight,
+            estimated: estimatedContentHeight,
+            cap: availableSize.height))
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: IdentityMenuDropdownLayout.width(
             availableWidth: availableSize.width,
             accessibilitySize: typeSize.isAccessibilitySize))
-        .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
-        .modulaChromePanel(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
-        .shadow(color: .black.opacity(0.18), radius: 24, y: 10)
+        .clipShape(RoundedRectangle(cornerRadius: IdentityMenuDropdownLayout.cornerRadius,
+                                    style: .continuous))
+        // One surface: regular Liquid Glass alone, never clear
+        // under real text and never a material-and-canvas slab
+        // under the glass, which is what read as an opaque panel.
+        // The shared kit answers material before iOS 26 and opaque
+        // under Reduce Transparency, at identical geometry.
+        .modulaGlass(in: RoundedRectangle(cornerRadius: IdentityMenuDropdownLayout.cornerRadius,
+                                          style: .continuous),
+                     interactive: false, specular: true, neverClear: true)
+        .shadow(color: .black.opacity(0.14), radius: 18, y: 8)
         .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: mode)
         .onChange(of: mode) { _, _ in contentHeight = 0 }
         .accessibilityElement(children: .contain)
@@ -627,57 +654,16 @@ struct IdentityMenuPanel: View {
                 + layout.safety.count
             let separators = max(layout.groups.count - 1, 0)
                 + (layout.safety.isEmpty ? 0 : 1)
-            return IdentityMenuPanelLayout.estimatedListHeight(
+            return IdentityMenuDropdownLayout.estimatedListHeight(
                 rowCount: rows, separatorCount: separators)
         case .explore:
-            return IdentityMenuPanelLayout.estimatedListHeight(
+            return IdentityMenuDropdownLayout.estimatedListHeight(
                 rowCount: layout.explore.count + 1, separatorCount: 1)
         case .block:
             return 300
         case .report:
             return 640
         }
-    }
-
-    private var header: some View {
-        HStack(spacing: 10) {
-            if presentation.isPersonal {
-                ProfileAvatarContent(profile: profile, size: 40)
-            } else {
-                IdentityMarkView(shape: presentation.markShape, name: profile.displayName,
-                                 handle: profile.handle, imageURL: profile.avatarURL, size: 40)
-            }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(profile.displayName)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(2)
-                Text("@\(profile.handle)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                if !standingLine.isEmpty {
-                    Text(standingLine)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(palette.accent)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 4)
-            Button {
-                onClose()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Close identity options")
-        }
-        .padding(.leading, 16)
-        .padding(.trailing, 4)
-        .padding(.vertical, 8)
     }
 
     // MARK: - Menu
@@ -701,7 +687,7 @@ struct IdentityMenuPanel: View {
         .padding(.vertical, 4)
     }
 
-    /// The shelves, one step inside the same panel: they already
+    /// The shelves, one step inside the same dropdown: they already
     /// stand in the identity's own shelf bar, so the menu names
     /// the door instead of repeating every shelf down its length.
     private var exploreRow: some View {
@@ -722,7 +708,7 @@ struct IdentityMenuPanel: View {
             }
             .foregroundStyle(Color.primary)
             .padding(.horizontal, 16)
-            .frame(minHeight: IdentityMenuPanelLayout.rowHeight)
+            .frame(minHeight: IdentityMenuDropdownLayout.rowHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
@@ -757,7 +743,7 @@ struct IdentityMenuPanel: View {
             }
             .foregroundStyle(Color.primary)
             .padding(.horizontal, 16)
-            .frame(minHeight: IdentityMenuPanelLayout.rowHeight)
+            .frame(minHeight: IdentityMenuDropdownLayout.rowHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
@@ -829,7 +815,7 @@ struct IdentityMenuPanel: View {
             .foregroundStyle(destructive ? Color.red : Color.primary)
             .padding(.horizontal, 16)
             .padding(.vertical, 4)
-            .frame(minHeight: IdentityMenuPanelLayout.rowHeight)
+            .frame(minHeight: IdentityMenuDropdownLayout.rowHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
@@ -854,7 +840,7 @@ struct IdentityMenuPanel: View {
         }
     }
 
-    // MARK: - Block and Report, in the same panel
+    // MARK: - Block and Report, in the same dropdown
 
     private func flowTitle(_ title: String, _ detail: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {

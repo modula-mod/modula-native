@@ -32,6 +32,10 @@ struct ProfileView: View {
     @AppStorage(MascotProfileSettings.showOnProfileKey) private var showProfileMascot = true
     @State private var showsIdentityMenu = false
     @State private var identityMenuInitialMode: IdentityMenuMode = .menu
+    /// The ellipsis button's measured frame, global: the dropdown
+    /// drops from the button itself, in a tab, pushed, and inside
+    /// the identity panel alike.
+    @State private var identityMenuAnchor: CGRect = .zero
     @State private var mediaViewer: IdentityPictureViewerContext?
     /// Picture/cover history (server #558), loaded only when the
     /// capability and the list both really succeeded. While that
@@ -538,25 +542,33 @@ struct ProfileView: View {
             }
         }
         .overlay {
-            // The menu is sized from the room this screen actually
-            // leaves, anchored under the trailing ellipsis it grows
-            // from -- never a fixed card that clips on a small phone
-            // or floats half a screen tall on a large one.
+            // A dropdown, not a panel (Andrei, 2026-12-17): no dim
+            // over the page, no header card -- the glass menu drops
+            // from the measured ellipsis button, trailing edges
+            // aligned, bounded by the room under it. An outside tap
+            // still closes it; the layer that catches that tap
+            // paints nothing.
             if showsIdentityMenu, let profile {
             GeometryReader { geo in
-                ZStack(alignment: .topTrailing) {
-                    Color.black.opacity(0.16)
+                let placement = IdentityMenuDropdownLayout.placement(
+                    containerSize: geo.size,
+                    containerOrigin: geo.frame(in: .global).origin,
+                    anchor: identityMenuAnchor,
+                    menuWidth: IdentityMenuDropdownLayout.width(
+                        availableWidth: geo.size.width,
+                        accessibilitySize: profileTypeSize.isAccessibilitySize))
+                ZStack(alignment: .topLeading) {
+                    Color.clear
                         .ignoresSafeArea()
                         .contentShape(Rectangle())
                         .onTapGesture { closeIdentityMenu() }
                         .accessibilityLabel("Close identity options")
                         .accessibilityAddTraits(.isButton)
-                    IdentityMenuPanel(
+                    IdentityMenuDropdown(
                         profile: profile,
-                        presentation: presentation(profile),
-                        standingLine: identityStandingLine(profile),
                         layout: identityMenuLayout(profile),
-                        availableSize: geo.size,
+                        availableSize: CGSize(width: geo.size.width,
+                                              height: placement.availableHeight),
                         initialMode: identityMenuInitialMode,
                         subtitle: { identityMenuSubtitle($0, profile: profile) },
                         onAction: { handleIdentityMenuAction($0, profile: profile) },
@@ -578,13 +590,12 @@ struct ProfileView: View {
                             return done
                         },
                         onClose: { closeIdentityMenu() })
-                    .padding(.top, 6)
-                    .padding(.horizontal, 12)
+                    .offset(x: placement.leading, y: placement.top)
                     .transition(systemReduceMotion
                         ? .opacity
-                        : .scale(scale: 0.9, anchor: .topTrailing).combined(with: .opacity))
+                        : .scale(scale: 0.92, anchor: .topTrailing).combined(with: .opacity))
                 }
-                .frame(width: geo.size.width, height: geo.size.height, alignment: .topTrailing)
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             }
             }
         }
@@ -624,9 +635,6 @@ struct ProfileView: View {
 
     private var profileChrome: some View {
         ZStack(alignment: .top) {
-            if let profile, presentation(profile).isPersonal, isTransparent(profile) {
-                IdentityTransparentBackground(profile: profile, tint: heroTint)
-            }
             ScrollViewReader { identityScroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -778,6 +786,15 @@ struct ProfileView: View {
         // the two copies coincide exactly (both tops at windowSafeAreaTop + 44).
         .animation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .easeOut(duration: 0.2), value: shelfPinned)
         .ignoresSafeArea(edges: .top)
+        // The ambient cover is a background and nothing else: as a
+        // ZStack child its picture sized the page (2026-12-17
+        // video). Behind it, the root modifier still answers the
+        // canvas in a tab and the panel's frost at the panel root.
+        .background {
+            if let profile, presentation(profile).isPersonal, isTransparent(profile) {
+                IdentityTransparentBackground(profile: profile, tint: heroTint)
+            }
+        }
         .modifier(ProfileRootBackgroundModifier(clear: isIdentityPanelRoot))
         .environment(\.profileAccentColor, IdentityLook.color(hex: profile?.coverColour, scheme: colorScheme) ?? profile?.presentation.accent.flatMap { IdentityLook.color(hex: $0.hex, scheme: colorScheme) })
         .modulaImmersiveSystemNavigation()
@@ -838,9 +855,12 @@ struct ProfileView: View {
                             .accessibilityLabel("Edit Identity")
                             .accessibilityIdentifier("profile.edit.toolbar")
                         }
-                        // The one identity menu: modula's own liquid
-                        // panel, growing from this ellipsis -- never the
-                        // stock menu and its stock popovers.
+                        // The one identity menu: a Liquid Glass
+                        // dropdown dropping from this ellipsis --
+                        // never a panel, and never the stock menu.
+                        // The glyph takes the group's whole cell, so
+                        // the frame measured below is the button the
+                        // person sees, not the dots inside it.
                         Button {
                             if showsIdentityMenu {
                                 closeIdentityMenu()
@@ -849,6 +869,12 @@ struct ProfileView: View {
                             }
                         } label: {
                             Image(systemName: "ellipsis")
+                                .frame(width: ModulaHeaderActionGroup.cell,
+                                       height: ModulaHeaderActionGroup.cell)
+                                .contentShape(Rectangle())
+                        }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                            if frame != identityMenuAnchor { identityMenuAnchor = frame }
                         }
                         .accessibilityLabel("Identity options")
                         .accessibilityIdentifier("profile.more")
@@ -1183,6 +1209,7 @@ struct ProfileView: View {
                         tint: heroTint,
                         canOpenPosts: shelfSet.canOpen(.posts),
                         canOpenModules: shelfSet.canOpen(.modules),
+                        transparent: isTransparent(profile),
                         onPosts: { openSection(.posts) },
                         onFollowers: { openSection(.followers) },
                         onFollowing: { openSection(.following) },
@@ -3585,7 +3612,7 @@ struct ProfileView: View {
         }
     }
 
-    // MARK: - Identity panel
+    // MARK: - Identity dropdown
 
     private func openIdentityMenu(_ mode: IdentityMenuMode) {
         identityMenuInitialMode = mode
@@ -3637,25 +3664,6 @@ struct ProfileView: View {
                 capabilities: capabilities,
                 options: options),
             isOwn: relationship.isManaged)
-    }
-
-    private func identityStandingLine(_ profile: ModulaProfile) -> String {
-        let resolved = presentation(profile)
-        var parts = [resolved.kindLabel]
-        if let verification = resolved.standingVerificationTitle(
-            pageBlock: profile.page, isVerified: profile.isVerified) {
-            parts.append(verification)
-        }
-        switch relationship {
-        case .primary, .owned: parts.append("Your identity")
-        case .acting: parts.append("Acting as \(profile.displayName)")
-        case .pageRole: parts.append("You help manage this page")
-        case .other:
-            if profile.isFollowing { parts.append("Following") }
-            if profile.followsViewer { parts.append("Follows you") }
-            if app.profile.muteState(profileID: profile.id).isMuted { parts.append("Muted") }
-        }
-        return parts.joined(separator: " · ")
     }
 
     private func identityMenuSubtitle(_ action: ModulaContextAction, profile: ModulaProfile) -> String? {
