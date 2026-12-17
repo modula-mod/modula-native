@@ -1222,7 +1222,7 @@ struct StoryRootPlaceholder: View {
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.bottom, 40)
         }
-        .refreshable { await app.stories.refresh() }
+        .modulaRefreshable { await app.stories.refresh() }
         .modulaCanvas()
         .modulaSoftScrollEdge()
         .navigationTitle("Stories")

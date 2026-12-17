@@ -352,6 +352,48 @@ extension Notification.Name {
     static let modulaPushMoment = Notification.Name("modula.push.moment")
 }
 
+// MARK: - Foreground island presentation (2026-12-16)
+
+/// What a foreground APNs or local notification becomes in the island.
+/// Outside the app iOS owns the banner and nothing here can animate it;
+/// inside, the system banner is dropped and this is shown instead --
+/// never both. Copy is the notification's own, exactly: the server
+/// already applied the preview setting, and it is never re-expanded.
+struct ForegroundIslandNotification: Equatable, Sendable {
+    var title: String
+    var body: String?
+    var symbol: String
+    var dedupeKey: String
+    var eventID: String?
+}
+
+enum ForegroundNotificationPolicy {
+    static func compose(title: String, body: String, identifier: String,
+                        payload: PushPayload, gateReady: Bool, quiet: Bool,
+                        openConversationID: String?) -> ForegroundIslandNotification? {
+        // Locked or the gate not ready: no island content at all. The
+        // notification still lands in Notification Centre.
+        guard gateReady, !quiet else { return nil }
+        if let conversation = payload.conversationId, conversation == openConversationID {
+            return nil
+        }
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty || !body.isEmpty else { return nil }
+        let symbol = payload.category.flatMap { PushCategoryKey(rawValue: $0)?.symbol }
+            ?? (payload.conversationId != nil ? "paperplane.fill" : "bell.fill")
+        return ForegroundIslandNotification(
+            title: title.isEmpty ? "modula" : title,
+            body: body.isEmpty ? nil : body,
+            symbol: symbol,
+            dedupeKey: payload.conversationId.map { "chat.\($0)" }
+                ?? payload.notificationId.map { "push.\($0)" }
+                ?? payload.deliveryId.map { "push.\($0)" }
+                ?? "push.\(identifier)",
+            eventID: payload.messageId ?? payload.deliveryId)
+    }
+}
+
 // MARK: - Controller
 
 @MainActor @Observable
@@ -533,6 +575,37 @@ final class PushNotificationController {
         }
     }
 
+    /// Foreground arrival: the island, or nothing. Returns whether an
+    /// island item was composed, so the delegate can keep the sound
+    /// only when something is actually shown. Activity has no socket or
+    /// polling arrival source on this server, so this foreground push
+    /// is the only way an Activity item reaches the island -- no
+    /// polling was invented for it.
+    func presentForeground(title: String, body: String, identifier: String,
+                           payload: PushPayload) -> Bool {
+        guard let environment,
+              let note = ForegroundNotificationPolicy.compose(
+                title: title, body: body, identifier: identifier, payload: payload,
+                gateReady: environment.gate.state == .ready && !environment.appLock.requiresUnlock,
+                quiet: environment.islandNotificationsQuiet,
+                openConversationID: environment.openConversationID)
+        else { return false }
+        // A route the payload really carries, the Activity fallback a
+        // system tap already had for server pushes, and no invented
+        // destination for a local reminder that named none.
+        let route = payload.route
+            ?? (payload.category != nil || payload.notificationId != nil ? .activity(.all) : nil)
+        // The centre's actual admission, not a hope: banners off or an
+        // already-seen event drops the item, and the delegate must not
+        // play the sound over nothing.
+        return ModulaToastCenter.shared.notify(
+            title: note.title, body: note.body, symbol: note.symbol,
+            dedupeKey: note.dedupeKey, eventID: note.eventID,
+            onTap: route.map { destination -> @MainActor () -> Void in
+                { [weak environment] in environment?.openRouted(destination) }
+            })
+    }
+
     private func open(_ payload: PushPayload) {
         guard let environment else { pendingPayload = payload; return }
         environment.openRouted(payload.route ?? .activity(.all))
@@ -568,7 +641,16 @@ private final class PushNotificationCenterDelegate: NSObject, UNUserNotification
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound, .badge]
+        // Inside the app the island owns it (2026-12-16): no system
+        // banner, ever both. Notification Centre and the badge keep
+        // their copy; the sound plays only when the island shows it.
+        let content = notification.request.content
+        let payload = PushPayload(userInfo: content.userInfo)
+        let controller = await PushNotificationController.current
+        let shown = await controller?.presentForeground(
+            title: content.title, body: content.body,
+            identifier: notification.request.identifier, payload: payload) ?? false
+        return shown ? [.list, .sound, .badge] : [.list, .badge]
     }
 
     func userNotificationCenter(

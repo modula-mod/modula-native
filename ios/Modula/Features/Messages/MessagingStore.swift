@@ -393,6 +393,13 @@ final class MessagingStore {
     private(set) var wallpapers: [ConversationID: String] = MessagingLocalStore.dictionary("messages.wallpapers.v1")
     private(set) var starredIDs: Set<MessageID> = Set(UserDefaults.standard.stringArray(forKey: "messages.starred.v1") ?? [])
 
+    /// Island notifications (2026-12-16), injected by AppEnvironment so
+    /// the store never retains it: what only the shell knows (gate, open
+    /// chat, quiet), and where a vetted descriptor goes. Both nil in
+    /// tests, which suppresses rather than guesses.
+    @ObservationIgnored var islandHostContext: (@MainActor (ConversationID) -> IncomingMessageNotificationPolicy.HostContext)?
+    @ObservationIgnored var onIncomingMessageNotification: (@MainActor (IncomingMessageNotification) -> Void)?
+
     private(set) var conversations: [Conversation] = [] {
         didSet { conversationsRevision &+= 1 }
     }
@@ -5591,6 +5598,67 @@ extension MessagingStore {
         }
     }
 
+    /// After the poll, never from the socket's ids alone: the loaded
+    /// thread message when the thread is in memory, else the inbox
+    /// preview the poll just carried under the same message id. Absent
+    /// either way, nothing is shown. The per-category push switch is
+    /// not mirrored on device (only the settings screen loads it), so
+    /// it cannot gate this honestly; mute, level, preview, quiet hours
+    /// and the device-local in-app banner switch do.
+    private func noteIncomingMessage(conversation id: ConversationID,
+                                     message messageID: MessageID, senderID: String) {
+        guard let islandHostContext, let onIncomingMessageNotification,
+              let conversation = conversation(id: id) else { return }
+        let loaded = messages(for: id).first { $0.id == messageID }
+        let sender: ConversationParticipant?
+        let text: String
+        let isOwn: Bool
+        let ownIdentityKnown: Bool
+        let mentionsMe: Bool
+        if let loaded {
+            sender = loaded.sender
+            text = loaded.previewText
+            isOwn = loaded.isOwn
+            // The loaded message carries the server's own isOwn, so it
+            // never depends on the asynchronous own-actor set.
+            ownIdentityKnown = true
+            mentionsMe = loaded.mentions.contains { e2eeOwnActorIDs.contains($0.actorId) }
+        } else if let preview = conversation.lastMessage, preview.id == messageID,
+                  let person = conversation.participants.first(where: { $0.id == (preview.senderID ?? senderID) }) {
+            sender = person
+            text = preview.attachmentSummary.map { preview.body.isEmpty ? $0 : "\($0) · \(preview.body)" } ?? preview.body
+            isOwn = e2eeOwnActorIDs.contains(person.id)
+            // No reliable synchronous own-actor source exists here (the
+            // set is cache- or enrolment-filled), so an empty set
+            // suppresses the preview path instead of risking a full
+            // preview of the person's own message from another device.
+            ownIdentityKnown = IncomingMessageNotificationPolicy
+                .previewOwnIdentityKnown(ownActorIDs: e2eeOwnActorIDs)
+            mentionsMe = false
+        } else {
+            return
+        }
+        let preview = MessageReminderPlanner.effectivePreview(
+            controlsAvailable: capabilities.privacyControls,
+            loaded: privacyState == .loaded, setting: privacy.notificationPreview)
+        guard var note = IncomingMessageNotificationPolicy.compose(
+            conversation: conversation, sender: sender, text: text,
+            isDeleted: loaded?.isDeleted ?? false,
+            context: .init(
+                host: islandHostContext(id), isOwn: isOwn,
+                ownIdentityKnown: ownIdentityKnown,
+                isMuted: conversation.isMuted || (muteUntilDate(for: id) ?? .distantPast) > Date(),
+                isHidden: isHidden(id) || ChatLockStore.shared.needsUnlock(id),
+                isBlockedDirect: isBlockedDirect(id),
+                isPendingRequest: isPendingRequest(id),
+                mentionsMe: mentionsMe,
+                encrypted: isTreatedAsEncrypted(id) || messageID.hasPrefix("e2ee-"),
+                preview: preview))
+        else { return }
+        note.messageID = messageID
+        onIncomingMessageNotification(note)
+    }
+
     private func handleRealtime(_ event: MessagingRealtimeClient.Event) {
         switch event {
         case .hello:
@@ -5603,7 +5671,13 @@ extension MessagingStore {
             realtimeConnected = false
             if !livePostIDs.isEmpty { livePostIDs = [] }
             startPresenceHeartbeatFallback()
-        case .messageCreated(let conversation, _, _, _), .messageUpdated(let conversation, _), .messageDeleted(let conversation, _):
+        case .messageCreated(let conversation, let message, let sender, _):
+            Task {
+                _ = await pollThread(conversation)
+                await pollInbox()
+                noteIncomingMessage(conversation: conversation, message: message, senderID: sender)
+            }
+        case .messageUpdated(let conversation, _), .messageDeleted(let conversation, _):
             Task { _ = await pollThread(conversation); await pollInbox() }
         case .reactionChanged(let conversation, let message):
             if let item = messages(for: conversation).first(where: { $0.id == message }) {

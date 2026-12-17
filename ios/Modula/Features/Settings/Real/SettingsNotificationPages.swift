@@ -344,7 +344,7 @@ struct NotificationCategoriesView: View {
         .navigationTitle(scope == .social ? "Social" : "Modules")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: app.auth.account?.accountId) { if app.auth.isSignedIn { await model.load(transport: app.client.settingsTransport, accountID: app.auth.account?.accountId) } }
-        .refreshable { await model.load(transport: app.client.settingsTransport, accountID: app.auth.account?.accountId) }
+        .modulaRefreshable { await model.load(transport: app.client.settingsTransport, accountID: app.auth.account?.accountId) }
         .onDisappear { Task { await model.flushNow() } }
     }
 }
@@ -547,7 +547,7 @@ struct QuietHoursSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("settings.quietHours")
         .task(id: app.auth.account?.accountId) { if app.auth.isSignedIn { await model.load(transport: app.client.settingsTransport, accountID: app.auth.account?.accountId) } }
-        .refreshable { if app.auth.isSignedIn { await model.load(transport: app.client.settingsTransport, accountID: app.auth.account?.accountId) } }
+        .modulaRefreshable { if app.auth.isSignedIn { await model.load(transport: app.client.settingsTransport, accountID: app.auth.account?.accountId) } }
         .onDisappear { Task { await model.flushNow() } }
     }
 
@@ -638,7 +638,7 @@ struct MyReportsView: View {
         .navigationTitle("Reporting")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
-        .refreshable { await load() }
+        .modulaRefreshable { await load() }
     }
 
     nonisolated static func statusLabel(_ status: String) -> String {
