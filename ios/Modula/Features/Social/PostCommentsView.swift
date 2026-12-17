@@ -2665,7 +2665,10 @@ struct PostCommentsView: View {
                         }
                     }
                 )
-                .padding(.horizontal, ModulaSpacing.sm)
+                // The shared dock inset, so the field, its tray, the
+                // emoji panel and the modula keyboard are one footprint
+                // (Andrei, 2026-12-17) -- comments alone sat 6pt wider.
+                .padding(.horizontal, ComposerDockPanelLayout.horizontalInset)
                 .accessibilityIdentifier("post.comment.composer")
             }
             // Reserve headroom for Moliboo only while he perches on the bar
