@@ -124,7 +124,6 @@ struct LiveViewerView: View {
     @State private var isFollowing: Bool?
     @State private var errorMessage: String?
     @State private var showReport = false
-    @State private var reportSent = false
     @State private var followBusy = false
     @State private var modTarget: LiveChatMessage?
     @State private var noticeMessage: String?
@@ -178,11 +177,6 @@ struct LiveViewerView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Your report goes to Modula moderation. The host won't see who reported.")
-        }
-        .alert("Report sent", isPresented: $reportSent) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Thanks — moderation will review this live.")
         }
         .sheet(item: $modTarget) { message in
             // The same real delete/mute/ban sheet the host uses; only
@@ -762,7 +756,7 @@ struct LiveViewerView: View {
     private func report(category: LiveReportCategory) async {
         do {
             try await repository.reportStream(id: currentStream.id, category: category.rawValue)
-            reportSent = true
+            ModulaToastCenter.shared.show("Report sent. Moderation will review this live.", symbol: "checkmark.shield", tone: .success)
         } catch {
             errorMessage = (error as? LiveError)?.userFacingMessage ?? "Couldn't send that report."
         }

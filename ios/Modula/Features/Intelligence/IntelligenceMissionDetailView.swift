@@ -93,7 +93,7 @@ struct IntelligenceMissionDetailView: View {
             ledgerSection
         }
         .listStyle(.insetGrouped)
-        .refreshable { await store.loadDetail(id: missionId) }
+        .modulaRefreshable { await store.loadDetail(id: missionId) }
     }
 
     private func headerSection(_ mission: IntelligenceMission) -> some View {

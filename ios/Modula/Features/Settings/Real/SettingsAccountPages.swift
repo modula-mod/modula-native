@@ -218,7 +218,7 @@ struct DigestsSettingsView: View {
         .navigationTitle("Digests")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: app.auth.account?.accountId) { await load() }
-        .refreshable { await load() }
+        .modulaRefreshable { await load() }
         .onDisappear { Task { await model.flushNow() } }
     }
 
@@ -402,7 +402,7 @@ struct RelationshipListView: View {
             guard !Task.isCancelled else { return }
             AccessibilityNotification.Announcement(message).post()
         }
-        .refreshable { await load() }
+        .modulaRefreshable { await load() }
         .confirmationDialog("\(kind.actionTitle) @\(pendingUndo?.handle ?? "")?", isPresented: Binding(get: { pendingUndo != nil }, set: { if !$0 { pendingUndo = nil } }), titleVisibility: .visible) {
             if let item = pendingUndo {
                 Button(kind.actionTitle) { Task { await undo(item) } }
@@ -446,6 +446,19 @@ struct RelationshipListView: View {
     private func undo(_ item: RelationshipListResponse.Item) async {
         working.insert(item.id)
         defer { working.remove(item.id) }
+        if kind == .muted {
+            // Through ProfileStore, never a direct DELETE: the store
+            // owns the once-per-account mute cache every identity
+            // screen reads, and a write around it left the identity
+            // saying Muted until relaunch (review 6382779046).
+            guard await app.profile.setMuted(false, profileID: item.profileId) else {
+                error = "Couldn’t unmute @\(item.handle). Try again."
+                return
+            }
+            items.removeAll { $0.id == item.id }
+            error = nil
+            return
+        }
         do {
             _ = try await app.client.authenticatedJSON("DELETE", path: kind.undoPath(profileID: item.profileId))
             items.removeAll { $0.id == item.id }

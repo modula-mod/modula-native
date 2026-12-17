@@ -443,18 +443,20 @@ struct CommandCenterView: View {
         switch route {
         case .home(let feedID):
             Task {
-                if let mode = HomeMode(rawValue: feedID) {
-                    await app.home.refresh(mode, signedIn: app.auth.isSignedIn)
-                } else {
-                    await app.feeds.refreshFeed(feedID)
+                await ModulaToastCenter.shared.runRefresh {
+                    if let mode = HomeMode(rawValue: feedID) {
+                        await app.home.refresh(mode, signedIn: app.auth.isSignedIn)
+                    } else {
+                        await app.feeds.refreshFeed(feedID)
+                    }
+                    await app.stories.refresh()
                 }
-                await app.stories.refresh()
                 HapticEngine.shared.play(.lightImpact)
                 ModulaMascotEvent.post(.refresh)
             }
         case .discover(let scope):
             Task {
-                await app.discover.refresh(scope)
+                await ModulaToastCenter.shared.runRefresh { await app.discover.refresh(scope) }
                 HapticEngine.shared.play(.confirmation)
             }
         default:
