@@ -321,4 +321,121 @@ final class MoneyGateTests: XCTestCase {
         XCTAssertEqual(quoted.totalPaidMinor, 223)
         XCTAssertEqual(quoted.modulaFeeMinor, 0)
     }
+
+    // MARK: Direct routes, the settings host, and recents (review 6390693949)
+
+    func testADeepLinkParsesButGrantsNothing() throws {
+        // The route shapes a posted or messaged link can produce. Parsing
+        // is not permission: every one lands in MonetisationSettingsHost,
+        // whose decision is pinned below.
+        XCTAssertEqual(RouteRegistry.parse("/settings/monetisation"),
+                       .settings(.monetisation(.root)))
+        for (tail, route) in [("plans", MonetisationSettingsRoute.plans),
+                              ("payouts", .payouts), ("invoices", .invoices),
+                              ("dashboard", .dashboard)] {
+            XCTAssertEqual(RouteRegistry.parse("/settings/monetisation/\(tail)"),
+                           .settings(.monetisation(route)), tail)
+        }
+        XCTAssertEqual(
+            ModulaIncomingLink.classify(
+                try XCTUnwrap(URL(string: "https://modula.digital/settings/monetisation/payouts"))),
+            .route(.settings(.monetisation(.payouts))))
+        XCTAssertEqual(
+            ModulaIncomingLink.classify(
+                try XCTUnwrap(URL(string: "modula://settings/monetisation/payouts"))),
+            .route(.settings(.monetisation(.payouts))))
+    }
+
+    func testTheSettingsHostDecisionHidesMoneyFromANormalUser() throws {
+        func decide(_ route: MonetisationSettingsRoute, _ st: MonetisationStatus?,
+                    _ at: Date?, _ dev: Bool) -> MoneySettingsRouteDecision {
+            MoneyGate.settingsRoute(route, status: st, fetchedAt: at,
+                                    developerMode: dev, now: now)
+        }
+        let today = try todaysStatus()
+        let minor = try status(money: #"{"viewerEligibility":"minor"}"#)
+        let live = try status()
+        for route in [MonetisationSettingsRoute.root, .plans, .payouts] {
+            XCTAssertEqual(decide(route, today, now, false), .hidden,
+                           "\(route): normal user today, no money page")
+            XCTAssertEqual(decide(route, minor, now, false), .hidden, "\(route): minor")
+            XCTAssertEqual(decide(route, minor, now, true), .hidden,
+                           "\(route): minor outranks DEBUG")
+            XCTAssertEqual(decide(route, nil, nil, true), .hidden,
+                           "\(route): loading or failed read, even DEBUG")
+            XCTAssertEqual(decide(route, today, nil, true), .hidden,
+                           "\(route): undated read")
+            XCTAssertEqual(decide(route, today, now.addingTimeInterval(-301), true), .hidden,
+                           "\(route): stale read is no preview either")
+            XCTAssertEqual(decide(route, live, now.addingTimeInterval(-301), false), .hidden,
+                           "\(route): stale live contract")
+            XCTAssertEqual(decide(route, today, now, true), .developerPreview,
+                           "\(route): DEBUG marked preview only, no amounts or ledger")
+        }
+        // Only the whole fresh contract is live, and plans has no live v1
+        // page: tips on must not drag a subscription teaser in.
+        XCTAssertEqual(decide(.root, live, now, false), .live)
+        XCTAssertEqual(decide(.payouts, live, now, false), .live,
+                       "The only host decision that may show the payouts ledger")
+        XCTAssertEqual(decide(.plans, live, now, false), .hidden)
+        // The explicit exceptions, in every state: insights gate their own
+        // money sections, invoices are commerce / Premium billing.
+        for st in [today, minor, live] {
+            XCTAssertEqual(decide(.dashboard, st, now, false), .dashboardInsights)
+            XCTAssertEqual(decide(.invoices, st, now, false), .commerceInvoices)
+        }
+        XCTAssertEqual(decide(.dashboard, nil, nil, false), .dashboardInsights)
+        XCTAssertEqual(decide(.invoices, nil, nil, false), .commerceInvoices)
+        // Stale decides nothing in any build, panel and tip entry included.
+        XCTAssertEqual(own(today, developer: true, fetchedAt: now.addingTimeInterval(-301)),
+                       .hidden)
+    }
+
+    func testRecentsNeverRecordOrOfferGatedMoneyRoutes() {
+        let defaults = UserDefaults.standard
+        let key = SettingsRecents.key
+        let savedList = defaults.stringArray(forKey: key)
+        let savedTimes = defaults.dictionary(forKey: key + ".times")
+        defer {
+            if let savedList { defaults.set(savedList, forKey: key) }
+            else { defaults.removeObject(forKey: key) }
+            if let savedTimes { defaults.set(savedTimes, forKey: key + ".times") }
+            else { defaults.removeObject(forKey: key + ".times") }
+        }
+        SettingsRecents.clear()
+        for route in [MonetisationSettingsRoute.root, .plans, .payouts] {
+            XCTAssertTrue(MoneyGate.isGatedSettingsRoute(.monetisation(route)))
+            SettingsRecents.record(.monetisation(route))
+        }
+        XCTAssertEqual(SettingsRecents.load().map(\.route), [],
+                       "A deep link records no Monetisation or Payouts title")
+        // An earlier build's stored list: gated routes are filtered on
+        // load and pruned from storage, the exceptions and ordinary
+        // pages stay.
+        let seeded = [SettingsRoute.monetisation(.payouts), .monetisation(.root),
+                      .monetisation(.plans), .monetisation(.invoices),
+                      .monetisation(.dashboard), .appearance(.root)]
+        defaults.set(seeded.map { RouteSerializer.serialize(.settings($0)) }, forKey: key)
+        XCTAssertEqual(SettingsRecents.load().map(\.route),
+                       [.monetisation(.invoices), .monetisation(.dashboard),
+                        .appearance(.root)])
+        XCTAssertEqual(defaults.stringArray(forKey: key)?.count, 3,
+                       "Pruned, not kept around to resurface")
+        XCTAssertFalse(MoneyGate.isGatedSettingsRoute(.monetisation(.dashboard)))
+        XCTAssertFalse(MoneyGate.isGatedSettingsRoute(.monetisation(.invoices)))
+    }
+
+    func testSearchAndCommandsOfferNoMoneyRouteInRelease() {
+        for query in ["monetisation", "payouts", "plans", "tips", "earnings"] {
+            let routes = SettingsRegistry.search(query: query, includeDeveloper: false).map(\.route)
+            XCTAssertFalse(routes.contains(where: MoneyGate.isGatedSettingsRoute), query)
+        }
+        let commandRoutes: [SettingsRoute] = SettingsRegistry
+            .commands(signedIn: true, developerMode: false).compactMap {
+                if case .settingsOpen(let route) = $0.action { return route }
+                return nil
+            }
+        XCTAssertFalse(commandRoutes.contains(where: MoneyGate.isGatedSettingsRoute),
+                       "Stored command recents resolve only against visible commands")
+    }
 }

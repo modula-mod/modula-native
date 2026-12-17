@@ -235,6 +235,28 @@ struct MoneyTipQuote: Equatable, Sendable {
     }
 }
 
+/// What MonetisationSettingsHost may draw for one typed settings route.
+/// Routing itself grants nothing: a deep link, a posted modula link, a
+/// DEBUG previews row, search and commands all land in that one host,
+/// and this decision is the only door. Dashboard insights and commerce
+/// invoices are named exceptions, never Money permission.
+enum MoneySettingsRouteDecision: Equatable, Sendable {
+    /// No money page at all: a generic unavailable page, no money copy,
+    /// no amounts, and the payouts ledger is never fetched.
+    case hidden
+    /// DEBUG only, after a successful fresh non-minor read: the marked
+    /// not-working banner and nothing else. No amounts, no payouts fetch.
+    case developerPreview
+    /// The whole fresh tips contract. Only this decision, on the payouts
+    /// route, may instantiate the ledger view that fetches payouts.
+    case live
+    /// Creator insights, which gate their own money sections.
+    case dashboardInsights
+    /// Premium / commerce billing history (/v1/commerce/invoices), not
+    /// creator Money. Gating it on tips would break commerce billing.
+    case commerceInvoices
+}
+
 enum MoneyGate {
     /// A status older than this decides nothing. Money surfaces refetch
     /// when they appear; a cached copy from earlier in the session can
@@ -283,10 +305,51 @@ enum MoneyGate {
         // No preview before a status read has completed successfully:
         // nil is "not read yet" or "the read failed", and either could
         // be an account the server would call a minor.
-        guard let status, fetchedAt != nil else { return .hidden }
+        guard let status, isFresh(fetchedAt: fetchedAt, now: now) else { return .hidden }
         if status.money?.viewer == .minor { return .hidden }
         if tipsLive(status: status, fetchedAt: fetchedAt, now: now) { return .live }
         return developerMode ? .developerPreview : .hidden
+    }
+
+    /// The settings routes that are Money itself. Dashboard (insights,
+    /// own money sections gated) and invoices (commerce billing) are
+    /// deliberately not in this set.
+    static func isGatedSettingsRoute(_ route: SettingsRoute) -> Bool {
+        switch route {
+        case .monetisation(.root), .monetisation(.plans), .monetisation(.payouts):
+            true
+        default:
+            false
+        }
+    }
+
+    /// The host decision for a monetisation settings route, from a fresh
+    /// status read the host makes on open. Root, plans and payouts follow
+    /// ownPanel exactly, so loading, a failed read, stale data, a minor
+    /// and a normal user today are all hidden, and DEBUG gets only the
+    /// marked preview. Plans has no live page in v1: it was a designed
+    /// subscription teaser, and tips switching on must not drag
+    /// subscriptions or a fake plan page in with it.
+    static func settingsRoute(
+        _ route: MonetisationSettingsRoute,
+        status: MonetisationStatus?, fetchedAt: Date?,
+        developerMode: Bool, now: Date = Date()
+    ) -> MoneySettingsRouteDecision {
+        switch route {
+        case .dashboard:
+            return .dashboardInsights
+        case .invoices:
+            // Explicit exception: commerce / Premium billing, also the
+            // Premium billing-and-invoices door. Not creator Money.
+            return .commerceInvoices
+        case .root, .plans, .payouts:
+            switch ownPanel(status: status, fetchedAt: fetchedAt,
+                            developerMode: developerMode, now: now) {
+            case .hidden: return .hidden
+            case .developerPreview: return .developerPreview
+            case .live: return route == .plans ? .hidden : .live
+            }
+        }
     }
 
     /// A Tip entry for another person. Live needs the whole tips contract
@@ -297,7 +360,7 @@ enum MoneyGate {
         recipient: MoneyRecipientEligibility,
         developerMode: Bool, now: Date = Date()
     ) -> MoneyVisibility {
-        guard let status, fetchedAt != nil else { return .hidden }
+        guard let status, isFresh(fetchedAt: fetchedAt, now: now) else { return .hidden }
         if status.money?.viewer == .minor { return .hidden }
         if recipient == .eligible,
            tipsLive(status: status, fetchedAt: fetchedAt, now: now) {

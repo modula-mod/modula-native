@@ -298,7 +298,7 @@ enum IdentityWidget: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .highlights: "Shows when you have a story or highlights."
         case .showcase: "Your favourite Moliboos. Only you see this."
-        case .creatorStudio: "Create, reply, analytics and earnings. Only you see this row."
+        case .creatorStudio: "Create, reply and analytics. Only you see this row."
         case .yearInReview: "Shows in December, or once a recap exists. Only you see this."
         case .featuredModules: "Shows when this identity has modules."
         case .pinnedPosts: "Shows when you have pinned posts."
