@@ -2185,7 +2185,6 @@ struct ModulaTabBar: View {
         let _ = (focusFilterActive, focusHideBadges, focusAllowMentions)
         let custom = TabBarCustomization.shared
         let compact = custom.size == .compact
-        let badgeStyle = custom.badgeStyle
         let badgeCounts = ModulaTabBarCounts.snapshot(app: app)
         HStack(spacing: ModulaSpacing.hairline) {
             ForEach(navigation.visibleTabs) { tab in
@@ -2226,7 +2225,7 @@ struct ModulaTabBar: View {
                                     .opacity(tint != nil && !selected ? 0.75 : 1)
                             }
                             ModulaTabBarBadge(
-                                kind: ModulaTabBarBadgeKind.kind(count: badgeCounts.count(for: tab), style: badgeStyle),
+                                kind: ModulaTabBarBadgeKind.kind(count: badgeCounts.count(for: tab), style: custom.badgeStyle(for: tab)),
                                 selected: selected
                             )
                             .offset(x: 10, y: -8)

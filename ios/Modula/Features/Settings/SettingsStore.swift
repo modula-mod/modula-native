@@ -880,6 +880,16 @@ enum TabBadgeStyle: String, CaseIterable, Codable, Identifiable {
     var title: String { switch self { case .count: "Count"; case .dot: "Dot"; case .off: "Off" } }
 }
 
+extension AppTab {
+    /// Find 1000: the tabs ModulaTabBarCounts supplies a count for —
+    /// unread Activity, unread Chats (the server unread summary), and
+    /// unsent Drafts on this device. A surface whose count is not wired
+    /// into that snapshot gets no badge choice here; a dot invented
+    /// for symmetry would be a fake.
+    static let badgedTabs: [AppTab] = [.activity, .messages, .drafts]
+    var hasTabBadge: Bool { Self.badgedTabs.contains(self) }
+}
+
 enum TabReselectAction: String, CaseIterable, Codable, Identifiable {
     case scrollToTop, refresh, backToStart, nothing
     var id: Self { self }
@@ -1215,7 +1225,14 @@ final class TabBarCustomization {
         var showLabels = true
         var iconStyle: TabIconStyle = .automatic
         var size: TabBarSize = .automatic
+        /// The pre-find-1000 one-style-for-every-tab choice. Kept as the
+        /// fallback each tab starts from, so an existing Dot or Off is
+        /// honoured until that tab is chosen for itself.
         var badgeStyle: TabBadgeStyle = .count
+        /// Find 1000 per-tab choices, keyed by the tab's stable raw
+        /// value. Optional so a snapshot saved before this field
+        /// existed still decodes whole instead of resetting the bar.
+        var badgeStyles: [String: String]? = nil
         var reselect: TabReselectAction = .scrollToTop
         var longPressMenu = true
         var haptics = true
@@ -1239,7 +1256,27 @@ final class TabBarCustomization {
     var showLabels: Bool { get { state.showLabels } set { state.showLabels = newValue } }
     var iconStyle: TabIconStyle { get { state.iconStyle } set { state.iconStyle = newValue } }
     var size: TabBarSize { get { state.size } set { state.size = newValue } }
-    var badgeStyle: TabBadgeStyle { get { state.badgeStyle } set { state.badgeStyle = newValue } }
+    /// Find 1000: one tab's own Count / Dot / Off. This changes the
+    /// tab bar only — push and the app-icon badge keep their own
+    /// routes, so turning a dot off here never silences a notice.
+    func badgeStyle(for tab: AppTab) -> TabBadgeStyle {
+        Self.effectiveBadgeStyle(tab: tab, overrides: state.badgeStyles ?? [:],
+                                 fallback: state.badgeStyle)
+    }
+    func setBadgeStyle(_ style: TabBadgeStyle, for tab: AppTab) {
+        guard tab.hasTabBadge else { return }
+        var overrides = state.badgeStyles ?? [:]
+        overrides[tab.rawValue] = style.rawValue
+        state.badgeStyles = overrides
+    }
+    /// A tab outside that snapshot is always Off, whatever a stale or
+    /// hand-edited snapshot says; an unrecognised stored style falls
+    /// back to the old whole-bar choice rather than guessing.
+    nonisolated static func effectiveBadgeStyle(tab: AppTab, overrides: [String: String],
+                                                fallback: TabBadgeStyle) -> TabBadgeStyle {
+        guard tab.hasTabBadge else { return .off }
+        return overrides[tab.rawValue].flatMap(TabBadgeStyle.init(rawValue:)) ?? fallback
+    }
     var reselect: TabReselectAction { get { state.reselect } set { state.reselect = newValue } }
     var longPressMenu: Bool { get { state.longPressMenu } set { state.longPressMenu = newValue } }
     var haptics: Bool { get { state.haptics } set { state.haptics = newValue } }
@@ -1269,7 +1306,8 @@ final class TabBarCustomization {
     var isCustomised: Bool {
         let d = Snapshot()
         return !state.tints.isEmpty || !state.icons.isEmpty || state.showLabels != d.showLabels
-            || state.iconStyle != d.iconStyle || state.size != d.size || state.badgeStyle != d.badgeStyle
+            || state.iconStyle != d.iconStyle || state.size != d.size
+            || AppTab.badgedTabs.contains { badgeStyle(for: $0) != d.badgeStyle }
             || state.reselect != d.reselect || state.longPressMenu != d.longPressMenu || state.haptics != d.haptics
     }
     func reset() { state = Snapshot() }

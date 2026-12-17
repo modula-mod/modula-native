@@ -1824,7 +1824,7 @@ struct ExpandableTabBar: View {
             .accessibilityIdentifier("tab.\(tab.rawValue)")
         } else {
             let selected = navigation.selectedTab == tab
-            let badge = ModulaTabBarBadgeKind.kind(count: badgeCounts.count(for: tab), style: custom.badgeStyle)
+            let badge = ModulaTabBarBadgeKind.kind(count: badgeCounts.count(for: tab), style: custom.badgeStyle(for: tab))
             Button {
                 select(tab, custom: custom)
             } label: {
