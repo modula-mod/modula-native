@@ -1,0 +1,188 @@
+import XCTest
+@testable import Modula
+
+/// The Moliboo Room (2026-12-17): the free starter catalogue, the
+/// sanitised selection, the device-local account-keyed store, the
+/// real-time light words and the tap answers. Pure rules only; the
+/// painted scene is checked by compiling it and by Andrei's phone,
+/// never claimed from here.
+final class MolibooRoomTests: XCTestCase {
+
+    // MARK: Catalogue
+
+    func testEveryCategoryHasARealChoice() {
+        for category in MolibooRoomCategory.allCases {
+            XCTAssertGreaterThanOrEqual(
+                MolibooRoomCatalogue.items(in: category).count, 4,
+                "\(category.title) must offer a real choice, not one piece and a promise")
+        }
+    }
+
+    func testItemIDsAreUniqueAndNameTheirCategory() {
+        let ids = MolibooRoomCatalogue.items.map(\.id)
+        XCTAssertEqual(ids.count, Set(ids).count)
+        for item in MolibooRoomCatalogue.items {
+            XCTAssertTrue(item.id.hasPrefix(item.category.rawValue + "."),
+                          "\(item.id) must name the category it belongs to")
+            XCTAssertFalse(item.name.isEmpty)
+            XCTAssertFalse(item.line.isEmpty)
+            XCTAssertFalse(item.motif.isEmpty)
+        }
+    }
+
+    func testNoPieceSpeaksOfMoneyLocksOrRarity() {
+        // The starter set is free for everyone. A name or line that
+        // started talking about paying would be the first fake shop.
+        let forbidden = ["£", "$", "€", "coins", "gems", "premium", "locked",
+                         "unlock", "rare", "rarity", "buy", "price", "dimon", "nft"]
+        for item in MolibooRoomCatalogue.items {
+            let words = (item.name + " " + item.line).lowercased()
+            for word in forbidden {
+                XCTAssertFalse(words.contains(word),
+                               "\(item.id) must never mention \(word)")
+            }
+        }
+    }
+
+    // MARK: Selection
+
+    func testAnUntouchedRoomIsTheStarterRoom() {
+        let room = MolibooRoomSelection.starter
+        for category in MolibooRoomCategory.allCases {
+            XCTAssertEqual(room.item(category).id,
+                           MolibooRoomCatalogue.starter(category).id)
+        }
+        XCTAssertEqual(room.sanitised, .starter)
+    }
+
+    func testChoosingAPieceChangesOnlyItsCategory() {
+        var room = MolibooRoomSelection.starter
+        let quilt = MolibooRoomCatalogue.item(id: "bed.star-quilt")
+        XCTAssertNotNil(quilt)
+        room.choose(quilt!)
+        XCTAssertEqual(room.item(.bed).id, "bed.star-quilt")
+        XCTAssertEqual(room.item(.wall).id, MolibooRoomCatalogue.starter(.wall).id)
+        XCTAssertEqual(room.sanitised.choices, ["bed": "bed.star-quilt"])
+    }
+
+    func testChoosingTheStarterAgainLeavesNoRecord() {
+        var room = MolibooRoomSelection.starter
+        room.choose(MolibooRoomCatalogue.item(id: "lamp.arc")!)
+        room.choose(MolibooRoomCatalogue.starter(.lamp))
+        XCTAssertEqual(room.sanitised, .starter,
+                       "a room back at the starter set is the starter record")
+    }
+
+    func testUnknownAndWrongCategoryIDsFallBackInsteadOfBreaking() {
+        let stale = MolibooRoomSelection(choices: [
+            "bed": "bed.from-a-future-build",
+            "wall": "bed.nest",
+            "nonsense": "lamp.arc",
+            "lamp": "lamp.lantern",
+        ])
+        XCTAssertEqual(stale.item(.bed).id, MolibooRoomCatalogue.starter(.bed).id)
+        XCTAssertEqual(stale.item(.wall).id, MolibooRoomCatalogue.starter(.wall).id)
+        XCTAssertEqual(stale.item(.lamp).id, "lamp.lantern")
+        XCTAssertEqual(stale.sanitised.choices, ["lamp": "lamp.lantern"])
+    }
+
+    func testBareFloorAndNoLampAreRealChoices() {
+        var room = MolibooRoomSelection.starter
+        room.choose(MolibooRoomCatalogue.item(id: "rug.none")!)
+        room.choose(MolibooRoomCatalogue.item(id: "lamp.none")!)
+        XCTAssertEqual(room.item(.rug).motif, "none")
+        XCTAssertFalse(MolibooRoomLight.lampLit(period: .night, lamp: room.item(.lamp)),
+                       "a room with no lamp cannot be lamp-lit")
+    }
+
+    // MARK: Store
+
+    @MainActor
+    private func freshDefaults(_ name: String) -> UserDefaults {
+        let suite = "moliboo.room.tests." + name
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        return defaults
+    }
+
+    @MainActor
+    func testTheRoomSurvivesAReopenForTheSameAccountAndBeing() {
+        let defaults = freshDefaults("reopen")
+        var room = MolibooRoomSelection.starter
+        room.choose(MolibooRoomCatalogue.item(id: "wall.twilight")!)
+        room.choose(MolibooRoomCatalogue.item(id: "seat.sofa")!)
+        let store = MolibooRoomStore(accountID: "account-a", registryID: "MLB-1",
+                                     defaults: defaults)
+        XCTAssertTrue(store.save(room))
+        let reopened = MolibooRoomStore(accountID: "account-a", registryID: "MLB-1",
+                                        defaults: defaults)
+        XCTAssertEqual(reopened.saved.item(.wall).id, "wall.twilight")
+        XCTAssertEqual(reopened.saved.item(.seat).id, "seat.sofa")
+    }
+
+    @MainActor
+    func testAnotherAccountOrBeingNeverInheritsTheRoom() {
+        let defaults = freshDefaults("isolation")
+        var room = MolibooRoomSelection.starter
+        room.choose(MolibooRoomCatalogue.item(id: "floor.walnut")!)
+        MolibooRoomStore(accountID: "account-a", registryID: "MLB-1",
+                         defaults: defaults).save(room)
+        XCTAssertEqual(
+            MolibooRoomStore(accountID: "account-b", registryID: "MLB-1",
+                             defaults: defaults).saved,
+            .starter, "one identity per phone: the next account starts their own room")
+        XCTAssertEqual(
+            MolibooRoomStore(accountID: "account-a", registryID: "MLB-2",
+                             defaults: defaults).saved,
+            .starter, "a record naming another being is never this being's room")
+    }
+
+    @MainActor
+    func testNoAccountMeansNoSaveItCannotHonour() {
+        let defaults = freshDefaults("no-account")
+        for accountID in [nil, ""] as [String?] {
+            let store = MolibooRoomStore(accountID: accountID, registryID: "MLB-1",
+                                         defaults: defaults)
+            XCTAssertFalse(store.canSave)
+            XCTAssertFalse(store.save(.starter))
+        }
+        XCTAssertTrue(defaults.dictionaryRepresentation().keys
+            .allSatisfy { !$0.hasPrefix(MolibooRoomStore.keyPrefix) })
+    }
+
+    func testTheAccountPurgeTakesTheRoomKeyFamily() {
+        XCTAssertTrue(AccountScopedDefaultsPurge.accountKeyPrefixes
+            .contains(MolibooRoomStore.keyPrefix),
+            "account-keying alone is not a purge; the family must be listed")
+    }
+
+    // MARK: Light and taps
+
+    func testTheLampLightsOnlyEveningAndNight() {
+        let lamp = MolibooRoomCatalogue.starter(.lamp)
+        XCTAssertFalse(MolibooRoomLight.lampLit(period: .morning, lamp: lamp))
+        XCTAssertFalse(MolibooRoomLight.lampLit(period: .afternoon, lamp: lamp))
+        XCTAssertTrue(MolibooRoomLight.lampLit(period: .evening, lamp: lamp))
+        XCTAssertTrue(MolibooRoomLight.lampLit(period: .night, lamp: lamp))
+        for period in MolibooTimeOfDay.allCases {
+            XCTAssertFalse(MolibooRoomLight.line(period: period).isEmpty)
+            XCTAssertFalse(MolibooRoomLight.symbol(period: period).isEmpty)
+        }
+    }
+
+    func testTapAnswersLaughThenAskKindlyForABreather() {
+        let first = MolibooRoomReaction.answer(burstCount: 1, totalTaps: 0)
+        XCTAssertEqual(first.expression, .laugh)
+        XCTAssertTrue(first.hops)
+        XCTAssertEqual(first.line, MolibooRoomReaction.lines[0])
+        // Lines cycle, never run off the end.
+        XCTAssertEqual(
+            MolibooRoomReaction.answer(burstCount: 1,
+                                       totalTaps: MolibooRoomReaction.lines.count).line,
+            MolibooRoomReaction.lines[0])
+        let enough = MolibooRoomReaction.answer(burstCount: 4, totalTaps: 3)
+        XCTAssertEqual(enough.expression, .shy)
+        XCTAssertFalse(enough.hops, "the shy answer is still, never louder")
+        XCTAssertEqual(enough.line, MolibooRoomReaction.enoughLine)
+    }
+}
