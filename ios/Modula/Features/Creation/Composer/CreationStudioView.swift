@@ -2230,10 +2230,12 @@ enum ComposerLinkDetector {
     }
 
     /// Defence in depth for the fetch itself, and the test seam: a
-    /// disabled preview does not call the fetcher even if a card was
-    /// somehow built. The card's only fetch goes through here.
-    @MainActor static func loadPreview<Value>(enabled: Bool, fetch: @MainActor () async throws -> Value) async throws -> Value? {
-        guard enabled else { return nil }
+    /// disabled preview, or a non-external link (a modula route, an
+    /// unavailable modula address, a reserved flow that may carry a
+    /// token), does not call the fetcher even if a card was somehow
+    /// built. The card's only fetch goes through here.
+    @MainActor static func loadPreview<Value>(enabled: Bool, url: URL, fetch: @MainActor () async throws -> Value) async throws -> Value? {
+        guard enabled, ModulaIncomingLink.isExternalWeb(url) else { return nil }
         return try await fetch()
     }
 
@@ -2269,9 +2271,13 @@ struct ComposerLinkPreviewCard: View {
     @State private var metadata: LPLinkMetadata?
     @State private var failed = false
 
+    /// Only an external web link gets a preview; a modula or reserved
+    /// link renders nothing rather than a spinner that never resolves.
+    private var canPreview: Bool { isEnabled && ModulaIncomingLink.isExternalWeb(url) }
+
     var body: some View {
         Group {
-            if !isEnabled {
+            if !canPreview {
                 EmptyView()
             } else if let metadata {
                 ComposerLinkView(metadata: metadata)
@@ -2287,16 +2293,16 @@ struct ComposerLinkPreviewCard: View {
                 .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
             }
         }
-        .accessibilityLabel(isEnabled ? "Link preview for \(url.host() ?? url.absoluteString)" : "")
-        .accessibilityHidden(!isEnabled)
+        .accessibilityLabel(canPreview ? "Link preview for \(url.host() ?? url.absoluteString)" : "")
+        .accessibilityHidden(!canPreview)
         .task(id: taskID) {
             metadata = nil
             failed = false
-            guard isEnabled else { return }
+            guard canPreview else { return }
             try? await Task.sleep(for: .milliseconds(450))   // debounce while typing
             guard !Task.isCancelled else { return }
             do {
-                let result = try await ComposerLinkDetector.loadPreview(enabled: isEnabled) {
+                let result = try await ComposerLinkDetector.loadPreview(enabled: isEnabled, url: url) {
                     let provider = LPMetadataProvider()
                     provider.timeout = 8
                     return try await provider.startFetchingMetadata(for: url)

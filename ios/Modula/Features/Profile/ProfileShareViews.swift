@@ -350,8 +350,9 @@ enum ModulaScannedCode: Equatable {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if let url = URL(string: text), let scheme = url.scheme?.lowercased() {
             let host = url.host?.lowercased()
-            if (scheme == "modula" || (scheme == "https" && host == "modula.digital")), RouteParser.parse(text) != nil {
-                return .modula(url)
+            switch ModulaIncomingLink.classify(url) {
+            case .route, .unavailable: return .modula(url)
+            case .reserved, .external: break
             }
             if scheme == "http" || scheme == "https", host != nil { return .web(url) }
         }

@@ -23,6 +23,21 @@ enum ModulaShareLink {
     /// Feed page — the shared-link target (`GET /v1/feeds/:feedId`).
     /// A feed opened from this link can be followed from the detail view.
     static func feed(_ id: String) -> URL { link("feeds", id) }
+    static func starterPack(_ id: String) -> URL { link("starter-packs", id) }
+    /// Modula Number card/QR. Digits and a leading + only; there is no
+    /// number resolver or native route yet, so opening one shows the
+    /// honest in-app unavailable state rather than a web page.
+    static func modulaNumber(_ number: String) -> URL {
+        let cleaned = String(number.filter { $0.isASCII && ($0.isNumber || $0 == "+") })
+        return cleaned.isEmpty ? base.appending(path: "n/") : link("n", cleaned)
+    }
+    /// Every route with a canonical path, for surfaces that hold a route
+    /// rather than an id. Share *access* is still SharePayload's decision:
+    /// building an address never makes it shareable.
+    static func route(_ route: AppRoute) -> URL {
+        let path = RouteSerializer.serialize(route)
+        return URL(string: base.absoluteString + (path.hasPrefix("/") ? path : "/" + path)) ?? base
+    }
 }
 
 /// What is being shared, in the words the sheet shows. One list, so a

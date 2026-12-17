@@ -483,3 +483,198 @@ final class ChatOpenBugsTests: XCTestCase {
         XCTAssertTrue(LaunchCatalogueGate.waitsForCatalogue(pendingDeepLink: true))
     }
 }
+
+/// Chat group P0 (Andrei's phone, 2026-12-16): Discover offers
+/// people production cannot message, the groups route is
+/// all-or-nothing by exact lowercase handle, and one such person
+/// failed every group. Bulk first, ask before leaving anyone out,
+/// then one by one with everyone left out named.
+@MainActor
+final class GroupCreationP0Tests: XCTestCase {
+
+    /// The production contract in miniature: a create with any
+    /// unavailable handle fails whole and names nobody.
+    @MainActor
+    private final class Server {
+        var unavailable: Set<String> = []
+        var forbidden: Set<String> = []
+        var createFailure: Error?
+        var addFailure: [String: Error] = [:]
+        private(set) var creates: [[String]] = []
+        private(set) var adds: [String] = []
+
+        func create(_ handles: [String]) async throws -> Conversation {
+            creates.append(handles)
+            if let createFailure { throw createFailure }
+            if handles.contains(where: unavailable.contains) { throw APIError.rejected(404, "NOT_FOUND") }
+            if handles.contains(where: forbidden.contains) { throw APIError.rejected(403, "FORBIDDEN") }
+            return Conversation(id: "group-1", kind: .group, participants: [],
+                                unreadCount: 0, updatedAt: Date(timeIntervalSince1970: 0),
+                                titleOverride: "Group")
+        }
+
+        func add(_ id: ConversationID, _ handle: String) async throws {
+            adds.append(handle)
+            if let failure = addFailure[handle] { throw failure }
+            if unavailable.contains(handle) { throw APIError.rejected(404, "NOT_FOUND") }
+            if forbidden.contains(handle) { throw APIError.rejected(403, "FORBIDDEN") }
+        }
+    }
+
+    private func people(_ handles: [String]) -> [GroupCreationCandidate] {
+        handles.map { GroupCreationCandidate(handle: $0, displayName: $0.capitalized) }
+    }
+
+    func testBulkCreateIsOneCallWithEveryone() async {
+        let server = Server()
+        let outcome = await GroupCreationFlow.bulk(candidates: people(["ana", "ben", "cy"]),
+                                                   create: server.create)
+        XCTAssertEqual(server.creates, [["ana", "ben", "cy"]])
+        guard case .created(let conversation, let notAdded, let interrupted) = outcome else {
+            return XCTFail("expected created, got \(outcome)")
+        }
+        XCTAssertEqual(conversation.id, "group-1")
+        XCTAssertTrue(notAdded.isEmpty)
+        XCTAssertFalse(interrupted)
+    }
+
+    func testBulk404AsksFirstAndCreatesNothingElse() async {
+        let server = Server()
+        server.unavailable = ["ben"]
+        let outcome = await GroupCreationFlow.bulk(candidates: people(["ana", "ben"]),
+                                                   create: server.create)
+        XCTAssertEqual(outcome, .needsConfirmation)
+        // One atomic attempt only: no silent drop, no guessing.
+        XCTAssertEqual(server.creates, [["ana", "ben"]])
+        XCTAssertTrue(server.adds.isEmpty)
+    }
+
+    func testBulkSingleUnavailableNamesThemWithoutAsking() async {
+        let server = Server()
+        server.unavailable = ["ben"]
+        let outcome = await GroupCreationFlow.bulk(candidates: people(["ben"]), create: server.create)
+        XCTAssertEqual(outcome, .nobodyAvailable(people(["ben"])))
+    }
+
+    func testFirstBadSecondSeedsAndRestAreAdded() async {
+        let server = Server()
+        server.unavailable = ["ana"]
+        let outcome = await GroupCreationFlow.withAvailable(
+            candidates: people(["ana", "ben", "cy"]), create: server.create, add: server.add)
+        XCTAssertEqual(server.creates, [["ana"], ["ben"]])
+        XCTAssertEqual(server.adds, ["cy"])
+        guard case .created(_, let notAdded, let interrupted) = outcome else {
+            return XCTFail("expected created, got \(outcome)")
+        }
+        XCTAssertEqual(notAdded.map(\.handle), ["ana"])
+        XCTAssertFalse(interrupted)
+    }
+
+    func testMiddleUnavailableIsSkippedAndNamedInSelectionOrder() async {
+        let server = Server()
+        server.unavailable = ["ben"]
+        let outcome = await GroupCreationFlow.withAvailable(
+            candidates: people(["ana", "ben", "cy"]), create: server.create, add: server.add)
+        XCTAssertEqual(server.creates, [["ana"]])
+        XCTAssertEqual(server.adds, ["ben", "cy"])
+        guard case .created(_, let notAdded, _) = outcome else {
+            return XCTFail("expected created, got \(outcome)")
+        }
+        XCTAssertEqual(notAdded.map(\.displayName), ["Ben"])
+        XCTAssertEqual(GroupCreationRules.notAddedMessage(notAdded, interrupted: false),
+                       "Couldn't add Ben. Everyone else is in.")
+    }
+
+    func test403IsTheSameGenericTruthAs404() async {
+        let server = Server()
+        server.forbidden = ["ben"]
+        let outcome = await GroupCreationFlow.withAvailable(
+            candidates: people(["ana", "ben"]), create: server.create, add: server.add)
+        guard case .created(_, let notAdded, _) = outcome else {
+            return XCTFail("expected created, got \(outcome)")
+        }
+        XCTAssertEqual(notAdded.map(\.handle), ["ben"])
+        let refused = GroupCreationRules.failureMessage(APIError.rejected(403, "FORBIDDEN"))
+        XCTAssertEqual(refused, GroupCreationRules.failureMessage(APIError.rejected(404, "NOT_FOUND")))
+        XCTAssertFalse(refused.lowercased().contains("block"))
+        XCTAssertFalse(refused.lowercased().contains("module"))
+        XCTAssertFalse(GroupCreationRules.notAddedMessage(notAdded, interrupted: false)
+            .lowercased().contains("block"))
+    }
+
+    func testAllUnavailableCreatesNothing() async {
+        let server = Server()
+        server.unavailable = ["ana", "ben"]
+        let outcome = await GroupCreationFlow.withAvailable(
+            candidates: people(["ana", "ben"]), create: server.create, add: server.add)
+        XCTAssertEqual(outcome, .nobodyAvailable(people(["ana", "ben"])))
+        XCTAssertEqual(server.creates, [["ana"], ["ben"]])
+        XCTAssertTrue(server.adds.isEmpty)
+    }
+
+    func test500DuringAddsKeepsTheGroupAndNeverRecreates() async {
+        let server = Server()
+        server.addFailure = ["ben": APIError.rejected(500, "SERVER_UNAVAILABLE")]
+        let outcome = await GroupCreationFlow.withAvailable(
+            candidates: people(["ana", "ben", "cy"]), create: server.create, add: server.add)
+        XCTAssertEqual(server.creates, [["ana"]])
+        XCTAssertEqual(server.adds, ["ben"])
+        guard case .created(let conversation, let notAdded, let interrupted) = outcome else {
+            return XCTFail("expected created, got \(outcome)")
+        }
+        XCTAssertEqual(conversation.id, "group-1")
+        XCTAssertEqual(notAdded.map(\.handle), ["ben", "cy"])
+        XCTAssertTrue(interrupted)
+        XCTAssertTrue(GroupCreationRules.notAddedMessage(notAdded, interrupted: true)
+            .contains("interrupted"))
+    }
+
+    func testCreateFailureThatIsNotAPersonAborts() async {
+        let server = Server()
+        server.createFailure = APIError.rejected(500, "SERVER_UNAVAILABLE")
+        let outcome = await GroupCreationFlow.withAvailable(
+            candidates: people(["ana", "ben"]), create: server.create, add: server.add)
+        XCTAssertEqual(server.creates.count, 1)
+        guard case .failed(let message) = outcome else {
+            return XCTFail("expected failed, got \(outcome)")
+        }
+        XCTAssertTrue(message.contains("Check Chats"))
+    }
+
+    func testDuplicateHandlesOwnAndEmptyGoOnceOrNever() {
+        let raw = [
+            GroupCreationCandidate(handle: " Ana ", displayName: "Ana"),
+            GroupCreationCandidate(handle: "@ana", displayName: "Ana Again"),
+            GroupCreationCandidate(handle: "ME", displayName: "Me"),
+            GroupCreationCandidate(handle: "  ", displayName: "Nobody"),
+            GroupCreationCandidate(handle: "Ben", displayName: " "),
+        ]
+        let candidates = GroupCreationRules.candidates(raw, ownHandle: "@me")
+        XCTAssertEqual(candidates.map(\.handle), ["ana", "ben"])
+        XCTAssertEqual(candidates.map(\.displayName), ["Ana", "ben"])
+    }
+
+    func testZeroAndWhitespace() async {
+        XCTAssertEqual(GroupCreationRules.cleanTitle("  Family \n"), "Family")
+        XCTAssertEqual(GroupCreationRules.cleanTitle("   "), "")
+        XCTAssertNil(GroupCreationRules.cleanDescription("  \n "))
+        XCTAssertNil(GroupCreationRules.cleanDescription(nil))
+        XCTAssertEqual(GroupCreationRules.cleanDescription("  Ours "), "Ours")
+        let server = Server()
+        let outcome = await GroupCreationFlow.bulk(candidates: [], create: server.create)
+        XCTAssertEqual(outcome, .failed("Choose at least one person."))
+        XCTAssertTrue(server.creates.isEmpty)
+    }
+
+    func testChatsTitleCollapsesOnTheMeasuredHeightWithHysteresis() {
+        // Unmeasured: the large title stays up.
+        XCTAssertEqual(InboxTitleCollapse.resolve(scrolled: 200, titleHeight: 0), .expanded)
+        // Accessibility-size title: the old fixed 44 would have
+        // collapsed halfway through it.
+        XCTAssertEqual(InboxTitleCollapse.resolve(scrolled: 44, titleHeight: 80), .expanded)
+        XCTAssertEqual(InboxTitleCollapse.resolve(scrolled: 80, titleHeight: 80), .collapsed)
+        XCTAssertEqual(InboxTitleCollapse.resolve(scrolled: 75, titleHeight: 80), .holding)
+        XCTAssertEqual(InboxTitleCollapse.resolve(scrolled: 68, titleHeight: 80), .expanded)
+        XCTAssertEqual(InboxTitleCollapse.resolve(scrolled: 0, titleHeight: 41), .expanded)
+    }
+}
