@@ -222,7 +222,11 @@ front of the prelude is refused by name
 production prelude shape, not authenticity and not that the bundle
 registers `ModulaContributionRoot`; the digest binds the exact bytes,
 the policy gate decides whether they may run, and no bundle has been
-device-proven yet. The 12,000,000 byte bound is measured, not guessed: the app's own full Metro Debug
+device-proven yet. The bundle must also name `ModulaContributionRoot`
+(`missingContributionRoot`): minification keeps string literals, so a
+production bundle for some other app is refused by name instead of
+sitting blank until the watchdog -- necessary, not sufficient, since a
+string in dead code passes and only mounting proves registration. The 12,000,000 byte bound is measured, not guessed: the app's own full Metro Debug
 plain-JS bundle (React/RN runtime plus four first-party entries) was
 4,449,923 bytes on 2026-12-15, so the bound is about 2.7x a real full
 bundle. `settings.own` is `get` / `set{values}` / `clear`, 65,536 stored
@@ -345,7 +349,22 @@ purges every account's module cache, settings and prepared bundles.
 The `local:` prefix is a cache label, not provenance -- acceptable only
 because the lane is Debug-only and the cache is app-private. This is
 the instrument for a device proof, not the proof: nothing has mounted
-on a phone yet.
+on a phone yet. A local descriptor must grant `diagnostics.ready`, or
+the surface could never leave `loadingModule` and would die on the
+watchdog with nothing naming the cause. The proof artifact itself is
+now buildable without hand-writing a bundle:
+`scripts/build-rn-host-proof.mjs` (Node 22) builds
+`runtime/rn-host-proof.index.js` -- never imported by the app bundle --
+as one full production Metro iOS bundle registering only
+`ModulaContributionRoot`, re-checks the host shape rules (production
+prelude at byte zero, plain JS, 12 MB bound, root and `NativeModulaHost`
+named, no bundled first-party root) and writes the exact-key descriptor
+for `digital.modula.rn-host-proof` with `diagnostics.ready`,
+`diagnostics.fail`, `settings.own` and `surface.close`, no collections
+and no records. On the phone it shows ready, the locked ambient network
+global, a `settings.own` count read back through the bridge, the host
+refusal of an ungranted action, and host-owned close. Building it
+proves artifact shape only.
 `records.query` cursors are digits-only and that format is unproven
 against the server; the shared bridge vectors are schema-checked in
 TypeScript, not executed against a TypeScript validator, because none
