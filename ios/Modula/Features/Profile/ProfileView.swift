@@ -2237,7 +2237,12 @@ struct ProfileView: View {
         let source = query.isStanding && collection.items.isEmpty
             ? session.overviewPreviewPosts : collection.items
         let items = query.items(source)
-        let grid = shelf != .posts || postLayout.wrappedValue == .grid
+        // A lone post is the full-width card, never a tiny grid
+        // tile (IdentityPostShelfPolicy); Media and Reels keep
+        // their grids.
+        let grid = (shelf != .posts || postLayout.wrappedValue == .grid)
+            && !(shelf == .posts
+                 && IdentityPostShelfPolicy.lonePostUsesFullWidthCard(postCount: items.count))
         return VStack(alignment: .leading, spacing: 12) {
             if items.isEmpty {
                 if collection.loadState == .idle || collection.loadState == .loading
@@ -2541,7 +2546,8 @@ struct ProfileView: View {
                     }
                 )
                 .transition(gridListTransition)
-            } else if postLayout.wrappedValue == .grid {
+            } else if postLayout.wrappedValue == .grid,
+                      !IdentityPostShelfPolicy.lonePostUsesFullWidthCard(postCount: items.count) {
                 ProfilePostGrid(
                     posts: items,
                     tint: heroTint,

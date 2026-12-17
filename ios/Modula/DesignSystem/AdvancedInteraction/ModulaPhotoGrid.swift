@@ -98,6 +98,21 @@ enum ModulaPhotoPickerRules {
         modelIncludesVideos && allowsVideo && hasVideoHandler
     }
 
+    /// One tap on a tile. A single-select library replaces its
+    /// pick when another tile is tapped (the old guard made the
+    /// first pick unchangeable); a full multi-select returns nil
+    /// so the caller can say no instead of silently dropping one.
+    static func toggled(selection: [String], id: String, maxSelection: Int) -> [String]? {
+        if let index = selection.firstIndex(of: id) {
+            var next = selection
+            next.remove(at: index)
+            return next
+        }
+        if maxSelection <= 1 { return [id] }
+        guard selection.count < maxSelection else { return nil }
+        return selection + [id]
+    }
+
     static func isVideo(_ types: [UTType]) -> Bool {
         types.contains { $0.conforms(to: .movie) } && !types.contains { $0.conforms(to: .image) }
     }
@@ -565,6 +580,7 @@ struct ModulaPhotoGrid: View {
     var onAdd: () -> Void
 
     @State private var showsEmbeddedPicker = false
+    @State private var showsAlbums = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.displayScale) private var displayScale
@@ -717,26 +733,63 @@ struct ModulaPhotoGrid: View {
 
     private var toolbar: some View {
         HStack(spacing: 8) {
-            Menu {
-                ForEach(model.albums) { album in
-                    Button {
-                        model.album = album
-                        model.reload(refreshAlbums: false)
-                        HapticEngine.shared.play(.selection)
-                    } label: {
-                        Label("\(album.title) (\(album.count))", systemImage: album.id == model.album?.id ? "checkmark" : "photo.on.rectangle")
-                    }
-                }
+            Button {
+                showsAlbums = true
+                HapticEngine.shared.play(.selection)
             } label: {
                 HStack(spacing: 4) {
-                    Text(model.album?.title ?? "Recents").font(.subheadline.weight(.semibold))
+                    Text(model.album?.title ?? "Recents").font(.subheadline.weight(.semibold)).lineLimit(1)
                     Image(systemName: "chevron.down").font(.caption.weight(.bold))
                 }
                 .foregroundStyle(.primary)
-                .padding(.horizontal, 12).frame(height: 34)
+                .padding(.horizontal, 12).frame(minHeight: 44)
                 .modulaGlass(in: Capsule(), interactive: true)
             }
-            .accessibilityLabel("Album")
+            .buttonStyle(.plain)
+            .accessibilityLabel("Album, \(model.album?.title ?? "Recents")")
+            .accessibilityIdentifier("photogrid.album")
+            .popover(isPresented: $showsAlbums, attachmentAnchor: .point(.bottom), arrowEdge: .top) {
+                // Our own opaque list: the system menu rested as a
+                // translucent oval with the grid bleeding through
+                // the album names. Bounded height, real scroll,
+                // counts aligned, the current album ticked.
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(model.albums) { album in
+                            Button {
+                                model.album = album
+                                model.reload(refreshAlbums: false)
+                                showsAlbums = false
+                                HapticEngine.shared.play(.selection)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: album.id == model.album?.id ? "checkmark.circle.fill" : "photo.on.rectangle")
+                                        .foregroundStyle(album.id == model.album?.id ? accent : Color.secondary)
+                                        .frame(width: 22)
+                                    Text(album.title)
+                                        .font(.subheadline.weight(album.id == model.album?.id ? .semibold : .regular))
+                                        .lineLimit(1)
+                                    Spacer(minLength: 12)
+                                    Text("\(album.count)")
+                                        .font(.footnote.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                                .foregroundStyle(.primary)
+                                .padding(.horizontal, 16)
+                                .frame(minHeight: 48)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(album.id == model.album?.id ? .isSelected : [])
+                            if album.id != model.albums.last?.id { Divider().padding(.leading, 48) }
+                        }
+                    }
+                }
+                .frame(width: 300)
+                .frame(maxHeight: 384)
+                .background(Color(uiColor: .systemBackground))
+                .presentationCompactAdaptation(.popover)
+            }
             Spacer(minLength: 0)
             if onSystemPickerItems != nil {
                 Button {
@@ -793,9 +846,9 @@ struct ModulaPhotoGrid: View {
             } label: {
                 Text(selection.isEmpty ? "Add" : "Add \(selection.count)")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(selection.isEmpty ? Color.primary.opacity(0.75) : Color.modulaOnPrimary)
+                    .foregroundStyle(selection.isEmpty ? Color.primary.opacity(0.35) : Color.modulaOnPrimary)
                     .contentTransition(.numericText())
-                    .padding(.horizontal, 14).frame(height: 34)
+                    .padding(.horizontal, 14).frame(minHeight: 44)
                     .background { if !selection.isEmpty { Capsule().fill(Color.modulaPrimaryFill) } }
                     .modulaGlass(in: Capsule(), interactive: !selection.isEmpty, prominent: !selection.isEmpty)
             }
@@ -821,7 +874,7 @@ struct ModulaPhotoGrid: View {
                         Text(filter.title).font(.footnote.weight(.semibold))
                     }
                     .foregroundStyle(selected ? Color.modulaOnPrimary : Color.primary.opacity(0.75))
-                    .frame(maxWidth: .infinity, minHeight: 32)
+                    .frame(maxWidth: .infinity, minHeight: 40)
                     .background { if selected { Capsule().fill(Color.modulaPrimaryFill) } }
                     .contentShape(Capsule())
                 }
@@ -943,14 +996,11 @@ struct ModulaPhotoGrid: View {
             onVideoBlocked?()
             return
         }
-        if let i = selection.firstIndex(of: id) {
-            selection.remove(at: i)
-        } else if selection.count < maxSelection {
-            if maxSelection == 1 { selection = [id] } else { selection.append(id) }
-        } else {
+        guard let next = ModulaPhotoPickerRules.toggled(selection: selection, id: id, maxSelection: maxSelection) else {
             HapticEngine.shared.play(.warning)
             return
         }
+        selection = next
         HapticEngine.shared.play(.selection)
     }
 
@@ -1010,7 +1060,7 @@ private struct ModulaPhotoGridCell: View {
                 // Numbered selection, in the theme's own primary fill so
                 // the order reads in all eight themes.
                 ZStack {
-                    Circle().fill(order != nil ? Color.modulaPrimaryFill : Color.black.opacity(0.28))
+                    Circle().fill(order != nil ? Color.modulaPrimaryFill : Color.black.opacity(0.48))
                     Circle().strokeBorder(.white, lineWidth: 1.5)
                     if let order {
                         Text("\(order)")

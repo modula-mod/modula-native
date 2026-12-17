@@ -195,6 +195,8 @@ struct ReelCaptionBlock: View {
                 Text("@\(reel.creator.handle)")
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
             }

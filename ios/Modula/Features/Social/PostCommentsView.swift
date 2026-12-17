@@ -2845,6 +2845,13 @@ struct PostCommentsSheet: View {
     let postID: SocialPostID
     var commentCount: Int? = nil
     var postAuthorID: String? = nil
+    /// Presented over Reels, which is dark-only. The sheet used to come
+    /// up in the app's light scheme anyway: pale glass over a bright
+    /// video, washed-out secondary text and a translucent sort menu
+    /// (Andrei's 2026-12-17 video). Dark glass keeps Andrei's
+    /// 2026-12-14 no-opaque-background rule and stays readable; the
+    /// shared sort/search control (#894) is untouched.
+    var overVideo = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var selectedDetent: ModulaSheetDetent = .medium
@@ -2889,6 +2896,7 @@ struct PostCommentsSheet: View {
             )
         }
         .engagementPauseAlert()
+        .preferredColorScheme(overVideo ? .dark : nil)
     }
 }
 

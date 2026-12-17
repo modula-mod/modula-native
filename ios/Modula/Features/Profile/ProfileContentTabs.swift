@@ -164,6 +164,22 @@ struct ProfilePostLayoutToggle: View {
     }
 }
 
+/// When the Posts shelf may not use the grid, pure so it is
+/// testable. One post alone in a multi-column grid is a tiny
+/// truncated tile in a sea of empty page (Andrei's 2026-12-17
+/// video: a single text post cut to one line, actions shrunk to
+/// glyphs) -- it stands as the same full-width post card Home
+/// shows, words wrapped and actions whole, whatever layout was
+/// remembered. Two or more keep the chosen grid, and Media and
+/// Reels are not this policy's to change: a lone photo there is
+/// still a gallery tile. Circles, a deliberate canvas choice,
+/// is likewise left alone by the callers.
+enum IdentityPostShelfPolicy {
+    static func lonePostUsesFullWidthCard(postCount: Int) -> Bool {
+        postCount == 1
+    }
+}
+
 /// Three-column grid of real posts: media thumbnails, or tinted text cards.
 struct ProfilePostGrid: View {
     let posts: [SocialPost]
@@ -314,6 +330,10 @@ struct ProfilePostTile: View {
                 .lineLimit(7)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // The words win the tile's height before the spacer
+                // and the date row do: a text tile truncated to one
+                // line over empty surface is the filmed fault.
+                .layoutPriority(1)
             Spacer(minLength: 0)
             HStack(spacing: 10) {
                 Text(post.createdAt.formatted(.dateTime.day().month(.abbreviated).year()))
@@ -1596,13 +1616,21 @@ struct IdentityShelfTabBar: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 18) {
+                HStack(spacing: 14) {
                     ForEach(entries) { entry in
                         button(entry).id(entry.id)
                     }
                 }
+                .scrollTargetLayout()
             }
             .modulaHorizontalRail()
+            // Resting on a whole word, never half of one: the row
+            // snaps its leading edge to a tab (2026-12-17 video:
+            // the row came to rest on clipped fragments beside
+            // View and Edit). More tabs still fade at the far
+            // edge -- that is the scroll affordance, and every
+            // word is reachable whole.
+            .scrollTargetBehavior(.viewAligned)
             // The shared tab-row progressive edge blur, inside this
             // row's own slot: a title with more tabs beyond it melts
             // before the View and Edit words beside it, never runs
