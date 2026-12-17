@@ -228,9 +228,10 @@ struct HomeSummarySheet: View {
 typealias HomeFeedToolsSheet = HomeFeedsSheet
 
 extension Notification.Name {
-    /// The Feeds sheet asking Home to show its Board tab. The Board is
-    /// Home-local state, not a route or a feed, so this is the one
-    /// hand-off; Home owns the state and answers it.
+    /// The Feeds sheet (and the Home Board section) asking Home to
+    /// show its Board. The Board is Home-local state, not a route or
+    /// a feed, so this is the one hand-off; Home owns the state and
+    /// answers it by presenting the Board as a full-body panel.
     static let modulaHomeShowBoard = Notification.Name("modula.home.showBoard")
 }
 
@@ -1025,6 +1026,11 @@ final class BoardStore {
     private let defaults: UserDefaults
     private let calendar: Calendar
     private(set) var layout: BoardLayout
+    /// The tile theme (wallpapers deleted, 2026-12-17): ambience now
+    /// lives inside the tiles, from this one global set. Persisted
+    /// under its own key so a saved layout is never rewritten by the
+    /// migration; seeded once from the layout's wallpaper name.
+    private(set) var tileTheme: BoardTileTheme
 
     init(defaults: UserDefaults = .standard, calendar: Calendar = .current) {
         self.defaults = defaults
@@ -1037,6 +1043,18 @@ final class BoardStore {
             layout = saved
         } else {
             layout = .default
+        }
+        if let rawTheme = defaults.string(forKey: Self.tileThemeKey),
+           let stored = BoardTileTheme(rawValue: rawTheme) {
+            tileTheme = stored
+        } else if let data = defaults.data(forKey: Self.key),
+                  let saved = try? JSONDecoder().decode(BoardLayout.self, from: data) {
+            // First run after wallpapers were deleted: the saved
+            // wallpaper name chooses the starting theme. The layout
+            // above was loaded exactly as saved; nothing is rewritten.
+            tileTheme = BoardTileTheme.migrated(fromWallpaper: saved.wallpaper)
+        } else {
+            tileTheme = .graphite
         }
         if let data = defaults.data(forKey: Self.stopwatchKey),
            let saved = try? JSONDecoder().decode([String: BoardStopwatchState].self, from: data) {
@@ -1074,6 +1092,15 @@ final class BoardStore {
         change(&layout)
         if layout.pages.isEmpty { layout.pages = [BoardPage(name: "Board", widgets: [])] }
         scheduleSave()
+    }
+
+    private static let tileThemeKey = "board.tileTheme.v1"
+
+    /// Choose the tile theme. Immediate and persisted on its own: the
+    /// layout is not touched, so no widget, page or setting moves.
+    func setTileTheme(_ theme: BoardTileTheme) {
+        tileTheme = theme
+        defaults.set(theme.rawValue, forKey: Self.tileThemeKey)
     }
 
     func add(_ widget: BoardWidget, page: Int) {
@@ -1568,6 +1595,9 @@ struct BoardTileShape: Shape {
 struct BoardWidgetChrome<Content: View>: View {
     let size: BoardWidgetSize
     var tint: String = "glass"
+    /// The tile's own seed for the tile-theme ambience (its widget
+    /// kind, or a section name on Home): neighbours angle differently.
+    var ambienceSeed: String? = nil
     /// Off while editing: a travelling shimmer on a rocking tile is blur.
     var showsShimmer = true
     @ViewBuilder var content: Content
@@ -1588,6 +1618,12 @@ struct BoardWidgetChrome<Content: View>: View {
                 // animating the whole widget ghosted the face through
                 // its own geometry.
                 .background {
+                    // The tile carries its own ambience now (wallpapers
+                    // deleted): a whisper of the global tile theme,
+                    // angled by this tile's seed, under the tint.
+                    if let ambienceSeed {
+                        BoardTileAmbienceView(theme: BoardStore.shared.tileTheme, seed: ambienceSeed)
+                    }
                     BoardTint.selected(tint).fill
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: tint)
                 }
@@ -1652,7 +1688,7 @@ struct BoardWidgetPreview: View {
         let fitted = BoardPreviewGeometry.fitted(widget.size, availableWidth: availableWidth,
                                                   maximumHeight: maximumHeight)
         ZStack {
-            BoardWidgetChrome(size: widget.size, tint: widget.setting("tint", "glass")) {
+            BoardWidgetChrome(size: widget.size, tint: widget.setting("tint", "glass"), ambienceSeed: widget.kind.rawValue) {
                 BoardWidgetView(widget: widget)
             }
             .frame(width: fitted.width, height: fitted.height)
@@ -3216,12 +3252,17 @@ struct BoardView: View {
     /// frame it was given -- no claiming the safe areas, and no top
     /// edge blur under a row of plain text tabs.
     var isEmbedded = false
+    /// Presented as Home's full-body Board panel (the Board's only
+    /// home now that the standalone tab and page are gone): the panel
+    /// owns the header -- Board title leading, Done trailing -- and
+    /// the page chrome (safe areas, edge blur) stays with the sheet.
+    var isPanel = false
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorScheme) private var systemScheme
-    @Environment(\.modulaPaletteSelection) private var paletteSelection
     @Environment(\.shellChromeMetrics) private var shellChromeMetrics
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var systemScheme
     private var store: BoardStore { BoardStore.shared }
     @State private var editing = false
     // Quantised scroll offset of the visible page (BoardTopBlurPolicy) — drives the top blur.
@@ -3229,8 +3270,6 @@ struct BoardView: View {
     // Reopens on the page you last looked at.
     @AppStorage("board.lastPage") private var page = 0
     @State private var showsGallery = false
-    /// Round 32: wallpaper picker with live preview.
-    @State private var showsWallpaperPicker = false
     @State private var configuringID: BoardConfigTarget?
     @State private var renaming = false
     @State private var pageName = ""
@@ -3259,11 +3298,11 @@ struct BoardView: View {
             // (safe bottom + dots) never included (2026-12-15 QA).
             let bottomClearance = BoardEdges.bottomClearance(safeBottom: outer.safeAreaInsets.bottom, pages: layout.pages.count)
                 + (isEmbedded ? shellChromeMetrics.reservedBottomHeight : 0)
-            let edgeTint = BoardWallpaper.edgeTint(
-                layout.wallpaper,
-                context: BoardWallpaperContext(selection: paletteSelection, scheme: systemScheme))
             ZStack {
-                BoardWallpaper(name: layout.wallpaper).ignoresSafeArea(.all, edges: isEmbedded ? [] : .all)
+                // No wallpaper (deleted 2026-12-17): the canvas, and
+                // the ambience lives inside the tiles themselves.
+                ModulaPalette.resolve(app.appearance, scheme: systemScheme).canvas
+                    .ignoresSafeArea(.all, edges: (isEmbedded || isPanel) ? [] : .all)
                 TabView(selection: $page) {
                     ForEach(Array(layout.pages.enumerated()), id: \.element.id) { index, boardPage in
                         pageView(boardPage, at: index, topClearance: topClearance, bottomClearance: bottomClearance).tag(index)
@@ -3272,10 +3311,10 @@ struct BoardView: View {
                 .tabViewStyle(.page(indexDisplayMode: .never))
                 // Round 19: widgets scroll under the glass navigation bar and the floating tab bar, and the
                 // shared progressive blur (ModulaEdgeBlur) takes them out gradually at both edges instead of a hard cut.
-                .ignoresSafeArea(.container, edges: isEmbedded ? [] : [.top, .bottom])
+                .ignoresSafeArea(.container, edges: (isEmbedded || isPanel) ? [] : [.top, .bottom])
             }
             .overlay(alignment: .top) {
-              if !isEmbedded {
+              if !isEmbedded && !isPanel {
                 // Progressive blur under the inline nav bar (same component as
                 // Discover/Profile): fades in as the page scrolls, so content
                 // never collides with the bar. At rest nothing sits behind it.
@@ -3285,7 +3324,7 @@ struct BoardView: View {
                 // wallpaper's own tone, or the canvas when there is none.
                 ModulaEdgeBlur(
                     edge: .top,
-                    base: edgeTint.map(ModulaEdgeBlurBase.custom) ?? .canvas,
+                    base: .canvas,
                     solid: 0.45,
                     reduceTransparency: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
                 )
@@ -3300,7 +3339,7 @@ struct BoardView: View {
                 // at the seam under the tabs (2026-12-15 QA).
                 ModulaEdgeBlur(
                     edge: .top,
-                    base: edgeTint.map(ModulaEdgeBlurBase.custom) ?? .canvas,
+                    base: .canvas,
                     extendsIntoSafeArea: false,
                     reduceTransparency: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
                 )
@@ -3315,8 +3354,8 @@ struct BoardView: View {
                     // Embedded, no Board bottom blur: the shell chrome
                     // already floats there, and a blur under its glass
                     // was bars piling on bars. Dots sit above the chrome.
-                    if !isEmbedded {
-                        ModulaEdgeBlur(edge: .bottom, base: edgeTint.map(ModulaEdgeBlurBase.custom) ?? .canvas)
+                    if !isEmbedded && !isPanel {
+                        ModulaEdgeBlur(edge: .bottom, base: .canvas)
                             .frame(height: BoardEdges.bottomBlurHeight)
                     }
                     if layout.pages.count > 1 {
@@ -3337,17 +3376,6 @@ struct BoardView: View {
                 // Shared-sheet step 4c: a searchable gallery, so .full.
                 ModulaSheet(sizing: .full, contentScrolls: true) {
                     BoardWidgetGallery(page: min(page, max(0, store.layout.pages.count - 1)))
-                }
-            }
-            .modulaSheetStyle()
-        }
-        .sheet(isPresented: $showsWallpaperPicker) {
-            Group {
-                // Shared-sheet step 4c: a wallpaper gallery, so .full.
-                ModulaSheet(sizing: .full, contentScrolls: true) {
-                    BoardWallpaperPicker(current: store.layout.wallpaper) { name in
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) { store.mutate { $0.wallpaper = name } }
-                    }
                 }
             }
             .modulaSheetStyle()
@@ -3427,6 +3455,21 @@ struct BoardView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        if isPanel {
+            ToolbarItem(placement: .topBarLeading) {
+                Label("Board", systemImage: "square.grid.2x2")
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .accessibilityIdentifier("board.panel.title")
+            }
+            if !editing {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                        .buttonStyle(.modulaPrimary)
+                        .accessibilityIdentifier("board.panel.done")
+                }
+            }
+        }
         ToolbarItem(placement: .topBarTrailing) {
             if editing {
                 Button { stopEditing() } label: {
@@ -3461,11 +3504,24 @@ struct BoardView: View {
                             }
                         }
                         Divider()
-                        // One door, not a menu inside a menu with a text
-                        // picker duplicating the real one. Effects live
-                        // in the picker itself.
-                        Button("Wallpaper", systemImage: "photo.artframe") { showsWallpaperPicker = true }
-                            .accessibilityIdentifier("board.wallpaper")
+                        // Wallpapers are gone; the ambience is the
+                        // tiles' own, from this one global theme set --
+                        // the same treatment Home's tiles wear.
+                        Menu("Tile Theme", systemImage: "square.grid.2x2") {
+                            ForEach(BoardTileTheme.allCases) { theme in
+                                Button {
+                                    store.setTileTheme(theme)
+                                } label: {
+                                    if theme == store.tileTheme {
+                                        Label(theme.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(theme.title)
+                                    }
+                                }
+                                .accessibilityIdentifier("board.tileTheme.\(theme.rawValue)")
+                            }
+                        }
+                        .accessibilityIdentifier("board.tileTheme")
                         Toggle("Widget Labels", isOn: Binding(get: { store.layout.showsLabels }, set: { v in store.mutate { $0.showsLabels = v } }))
                         Button("Reset Board", systemImage: "arrow.counterclockwise", role: .destructive) {
                             let before = store.layout
@@ -3544,7 +3600,7 @@ struct BoardView: View {
             ScrollView {
                 ZStack(alignment: .topLeading) {
                     Color.clear.frame(height: grid.contentHeight(rows: shownRows)
-                                      + (store.layout.showsLabels && !widgets.isEmpty ? Self.labelOverhang : 0))
+                                      + (store.layout.showsLabels && editing && !widgets.isEmpty ? Self.labelOverhang : 0))
                     if let addSlot {
                         addSlotButton
                             .frame(width: addSlot.frame.width, height: addSlot.frame.height)
@@ -3557,7 +3613,7 @@ struct BoardView: View {
                             let origin = isDragged
                                 ? CGPoint(x: dragOrigin.x + dragTranslation.width, y: dragOrigin.y + dragTranslation.height)
                                 : frame.origin
-                            BoardWidgetTile(widget: widget, editing: editing, lifted: isDragged, showsLabel: store.layout.showsLabels,
+                            BoardWidgetTile(widget: widget, editing: editing, lifted: isDragged, showsLabel: store.layout.showsLabels && editing,
                                             onTap: { tapped(widget) },
                                             onEdit: { configuringID = BoardConfigTarget(id: widget.id) },
                                             onRemove: { remove(widget.id) },
@@ -3803,7 +3859,7 @@ struct BoardWidgetTile: View {
                 .offset(y: lifted ? 10 : 3)
                 .allowsHitTesting(false)
             Group {
-            BoardWidgetChrome(size: widget.size, tint: widget.setting("tint", "glass"), showsShimmer: !editing) {
+            BoardWidgetChrome(size: widget.size, tint: widget.setting("tint", "glass"), showsShimmer: !editing, ambienceSeed: widget.kind.rawValue) {
                 if widget.stack.isEmpty {
                     BoardWidgetView(widget: widget)
                 } else {
@@ -3974,78 +4030,16 @@ struct BoardJiggle: ViewModifier {
     }
 }
 
-/// The Board wallpaper, from the one resolver. The same view draws the
-/// Board, the picker's live preview and its still tiles, so a tile can
-/// never promise a wallpaper the Board does not draw.
-struct BoardWallpaper: View {
-    let name: String
-    /// False draws one still frame (picker tiles).
-    var animated = true
-    /// The picker's Light/Dark preview; nil follows the app.
-    var schemeOverride: ColorScheme? = nil
-    var tilt = true
-    @Environment(\.colorScheme) private var systemScheme
-    @Environment(\.modulaPaletteSelection) private var paletteSelection
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var systemContrast
-    @Environment(\.modulaContrastTransparency) private var inAppContrast
-
-    var body: some View {
-        let scheme = schemeOverride ?? systemScheme
-        let context = BoardWallpaperContext(selection: paletteSelection, scheme: scheme)
-        let resolved = BoardWallpaperPaletteResolver.resolve(name, context: context)
-        ZStack {
-            content(resolved, context: context)
-            if resolved.kind != .plain, accessibilityVeil > 0 {
-                // Reduce Transparency / Increased Contrast: the canvas
-                // itself settles over the wallpaper, so glass and text
-                // keep the contrast those settings ask for.
-                context.canvas.opacity(accessibilityVeil)
-            }
-        }
-        .environment(\.colorScheme, scheme)
-        // Round 8: the wallpaper drifts a little as you tilt the iPhone (Full effects only).
-        .modulaMotionTilt(parallax: tilt && resolved.kind != .plain ? 12 : 0)
-    }
-
-    private var accessibilityVeil: Double {
-        if reduceTransparency || inAppContrast == .reduceTransparency {
-            return BoardWallpaperPaletteResolver.reduceTransparencyVeil
-        }
-        if systemContrast == .increased || inAppContrast == .higherContrast {
-            return BoardWallpaperPaletteResolver.increasedContrastVeil
-        }
-        return 0
-    }
-
-    @ViewBuilder
-    private func content(_ resolved: BoardWallpaperResolution, context: BoardWallpaperContext) -> some View {
-        switch resolved.kind {
-        case .plain:
-            // "None" and any unknown stored name: the exact chosen canvas.
-            context.canvas
-        case .spectral:
-            SpectralRibbonsView(
-                intensity: 0.9,
-                animated: animated,
-                paletteOverride: SpectralRibbonPalette(
-                    accent: .purple, dark: context.dark,
-                    base: resolved.baseStops.map(\.color),
-                    bloom: resolved.blooms.first?.color ?? .purple,
-                    bloom2: resolved.blooms.last?.color ?? .blue,
-                    vignetteOpacity: resolved.vignetteOpacity))
-        case .mesh(let palette):
-            ModulaAnimatedMeshBackground(palette: palette, animated: animated,
-                                         colorsOverride: resolved.baseStops.map(\.color))
-        case .nature(let kind):
-            NatureWallpaperView(kind: kind, animated: animated,
-                                baseOverride: resolved.baseStops.map(\.color),
-                                veilOpacity: resolved.veilOpacity)
-        }
-    }
-
-    /// Round 8 animated mesh wallpapers are stored as "mesh.<palette>".
-    nonisolated static func meshPalette(_ name: String) -> ModulaMeshPalette? {
+/// What is left of the Board wallpaper (2026-12-17): a namespace, not
+/// a view. Nothing draws a wallpaper any more -- the picker, the
+/// full-bleed backgrounds and the selection are deleted, and the
+/// ambience lives inside the tiles (BoardTileTheme). The resolver in
+/// BoardWallpaperPicker.swift still resolves a stored name for the
+/// tile-theme migration and the tests that pin it, through this one
+/// remaining helper.
+enum BoardWallpaper {
+    /// "mesh.<name>" -> the mesh palette of that name; anything else nil.
+    static func meshPalette(_ name: String) -> ModulaMeshPalette? {
         guard name.hasPrefix("mesh.") else { return nil }
         return ModulaMeshPalette(rawValue: String(name.dropFirst(5)))
     }
@@ -4525,14 +4519,14 @@ struct HomeBoardRail: View {
                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Open") { app.navigation.push(.board); HapticEngine.shared.play(.navigation) }
+                Button("Open") { NotificationCenter.default.post(name: .modulaHomeShowBoard, object: nil); HapticEngine.shared.play(.navigation) }
                     .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
                     ForEach(widgets) { widget in
                         let fitted = BoardRailFacts.frame(widget.size)
-                        BoardWidgetChrome(size: widget.size, tint: widget.setting("tint", "glass")) { BoardWidgetView(widget: widget) }
+                        BoardWidgetChrome(size: widget.size, tint: widget.setting("tint", "glass"), ambienceSeed: widget.kind.rawValue) { BoardWidgetView(widget: widget) }
                             .frame(width: fitted.width, height: fitted.height)
                             // A preview, not a second Board: the tile's own
                             // buttons and gestures stay off, and any tap
@@ -4540,14 +4534,16 @@ struct HomeBoardRail: View {
                             .allowsHitTesting(false)
                             .frame(height: BoardRailFacts.height)
                             .contentShape(Rectangle())
-                            .onTapGesture { app.navigation.push(.board) }
+                            .onTapGesture {
+                                NotificationCenter.default.post(name: .modulaHomeShowBoard, object: nil)
+                            }
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(widget.kind.title)
                             .accessibilityHint("Opens the Board")
                             .accessibilityAddTraits(.isButton)
                     }
                     if widgets.isEmpty {
-                        Button { app.navigation.push(.board) } label: {
+                        Button { NotificationCenter.default.post(name: .modulaHomeShowBoard, object: nil) } label: {
                             Label("Set up your Board", systemImage: "square.grid.2x2").font(.subheadline.weight(.semibold))
                                 .padding(.horizontal, 16).frame(height: 44)
                         }

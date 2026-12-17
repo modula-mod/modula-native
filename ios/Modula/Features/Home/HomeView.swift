@@ -117,12 +117,13 @@ struct HomeView: View {
     @AppStorage(HomeSectionLayout.storageKey) private var homeSectionsRaw = HomeSectionLayout.defaultRaw
     @State private var editingHome = false
     @AppStorage(ModulaMascotSettings.homeCompanionKey) private var homeCompanionEnabled = true
-    /// True while Home's Board tab is showing. The Board is not a
-    /// feed and never becomes one: the route still names the feed
-    /// underneath, so a feed tab, a deep link or the Feeds sheet
-    /// lands exactly where it would have, and no server feed can
-    /// collide with it (feed ids are built-ins or UUIDs).
-    @State private var showsBoard = false
+    /// True while the Board panel is presented over Home. The Board
+    /// lives inside Home now (2026-12-17): not a tab, not a feed --
+    /// the grid icon in the tab row opens it as a full-body panel,
+    /// and the route underneath still names the feed, so a feed tab,
+    /// a deep link or the Feeds sheet lands exactly where it would
+    /// have.
+    @State private var boardPanelOpen = false
     /// Header bottom edge in global space: the scroll view's top + its top safe-area inset (the
     /// nav bar with search/bell/chat). Passed to post cards so their action rail stays below it.
     @State private var topChromeBottom: CGFloat = 0
@@ -236,19 +237,14 @@ struct HomeView: View {
         return HomeFeedSegment.unloaded(id: feedID)
     }
 
-    /// The Board tab. First, before the feeds: it is the person's
-    /// own console, it must be visible without scrolling the tabs
-    /// past every pinned feed, and it is never pinned away -- pins
-    /// are feed state, and the Board is not a feed.
-    private var boardTab: HomeFeedSegment {
-        HomeFeedSegment(id: "board", title: "Board", symbol: "square.grid.2x2")
-    }
-
-    /// What the text tabs show: Board, then the pinned feeds in pin
-    /// order. The collapsed pill keeps swiping between feeds alone
-    /// (`switcherSegments`), so a pill swipe can never select a
-    /// feed id that does not exist.
-    private var tabSegments: [HomeFeedSegment] { [boardTab] + switcherSegments }
+    /// What the text tabs show: the pinned feeds in pin order, as
+    /// text. The Board is not among them (2026-12-17): it is the
+    /// grid icon in the tab row (see boardPanelButton), because the
+    /// Board is not a feed and was never pinned away -- pins are
+    /// feed state. The collapsed pill keeps swiping between feeds
+    /// alone (`switcherSegments`), so a pill swipe can never select
+    /// a feed id that does not exist.
+    private var tabSegments: [HomeFeedSegment] { switcherSegments }
 
     /// Title of the feed Home is showing — the segment title. For the three
     /// social modes this is the mode's subtitle ("Following", "For You",
@@ -279,17 +275,6 @@ struct HomeView: View {
         // Speed: the Edit Home layout string is parsed once per render (it was parsed twice).
         let visibleSections = HomeSectionLayout.visible(homeSectionsRaw)
         ZStack(alignment: .top) {
-          if showsBoard {
-            // The full Board in place, under the same tabs: its pages,
-            // widgets, gallery, edit mode and wallpaper, not the
-            // widgets strip a feed section can still show. Embedded,
-            // so it stays inside the tabs instead of claiming the
-            // whole screen and blurring its top edge.
-            VStack(spacing: 0) {
-                homeFeedSwitcher
-                BoardView(isEmbedded: true)
-            }
-          } else {
             ScrollView {
                 homeScrollContent(state, visibleSections: visibleSections)
             }
@@ -362,7 +347,6 @@ struct HomeView: View {
                 HapticEngine.shared.play(.lightImpact)
                 ModulaMascotEvent.post(.refresh)
             }
-          }
         }
         // No floating companion overlay (2026-12-17 video): fixed to
         // the screen it stood on the composer icons and the modules
@@ -380,16 +364,26 @@ struct HomeView: View {
             }
             .modulaSheetStyle()
         }
+        .sheet(isPresented: $boardPanelOpen) {
+            Group {
+                // The Board as a full-body panel up over Home: its
+                // pages, widgets, gallery and edit mode, one store.
+                ModulaSheet(sizing: .full, contentScrolls: true) {
+                    BoardPanelView()
+                }
+            }
+            .modulaSheetStyle()
+        }
         .onDisappear {
             feedPickerOpen = false
             FeedChromeScrollState.shared.show()
         }
-        .onChange(of: showsBoard) { _, _ in
+        .onChange(of: boardPanelOpen) { _, _ in
             feedPickerOpen = false
             FeedChromeScrollState.shared.show()
         }
         .onReceive(NotificationCenter.default.publisher(for: .modulaHomeShowBoard)) { _ in
-            showsBoard = true
+            boardPanelOpen = true
         }
         // Back online: a feed that failed (or is showing the offline warm page) refreshes itself.
         .onReceive(NotificationCenter.default.publisher(for: .modulaConnectivityRestored)) { _ in
@@ -412,15 +406,10 @@ struct HomeView: View {
         // No system title on Home: the wordmark in the leading item
         // is the title, and a centred text title beside it would be
         // the double header the video showed ghosting.
-        .navigationTitle(showsBoard ? "Board" : "")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            // On the Board its own toolbar (add widget, options,
-            // Done while editing) is the bar; Home's wordmark and
-            // search capsule would only crowd it out.
-            if !showsBoard {
-                homeToolbar
-            }
+            homeToolbar
         }
         .task(id: feedID) {
             // Independent reads go out together: the feed list, the feed
@@ -449,7 +438,7 @@ struct HomeView: View {
             // list row): remember where the old feed was, restore the new
             // feed's offset if it was visited this session, else open at
             // the top. VoiceOver announces the new feed by title.
-            showsBoard = false
+            boardPanelOpen = false
             feedPickerOpen = false
             FeedChromeScrollState.shared.show()
             app.home.saveScrollOffset(scrollPosition.point?.y ?? 0, for: old)
@@ -495,17 +484,12 @@ struct HomeView: View {
         .accessibilityValue(RouteSerializer.serialize(.home(feedID)))
     }
 
-    /// Pick a tab segment in place: Board, or a real feed. The one
-    /// path the tabs and the top-bar picker share, so they can never
+    /// Pick a tab segment in place: a real feed. The one path the
+    /// tabs and the top-bar picker share, so they can never
     /// disagree; feed scroll offsets are saved/restored on feedID
     /// change, so position stays sensible.
     private func selectHomeSegment(_ segment: HomeFeedSegment) {
-        if segment.id == boardTab.id {
-            showsBoard = true
-            HapticEngine.shared.play(.navigation)
-            return
-        }
-        showsBoard = false
+        boardPanelOpen = false
         guard segment.id != feedID else { return }
         app.navigation.replaceContext(with: .home(segment.id))
         HapticEngine.shared.play(.navigation)
@@ -529,7 +513,7 @@ struct HomeView: View {
         }
         .buttonStyle(.plain)
         .accessibilityFocused($feedPillFocused)
-        .accessibilityLabel("Feed, \(showsBoard ? boardTab.title : currentSegment.title)")
+        .accessibilityLabel("Feed, \(currentSegment.title)")
         .accessibilityValue(feedPickerOpen ? "Expanded" : "Collapsed")
         .accessibilityHint("Choose a feed")
         .accessibilityIdentifier("home.feed.picker")
@@ -542,7 +526,7 @@ struct HomeView: View {
     /// same type, same padding, same frames.
     private var homeFeedPickerLabel: some View {
         HStack(spacing: 3) {
-            Text(showsBoard ? boardTab.title : currentSegment.title)
+            Text(currentSegment.title)
                 // Footnote, not subheadline: wordmark, pill and the
                 // three-action capsule share one bar, and at
                 // subheadline Following truncated to Foll... on a
@@ -634,8 +618,8 @@ struct HomeView: View {
 
     private func feedPickerPanel(available: CGSize) -> some View {
         let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
-        let showsFilters = !isServerFeed && !showsBoard
-        let selectedID = showsBoard ? boardTab.id : feedID
+        let showsFilters = !isServerFeed
+        let selectedID = feedID
         let height = HomeFeedPickerSizing.panelHeight(
             feedRows: tabSegments.count,
             filterRows: showsFilters ? HomeFeedFilter.allCases.count : 0,
@@ -1307,7 +1291,7 @@ struct HomeView: View {
     /// current feed id, so the tabs also follow the edge-loop swipe
     /// and the Feeds sheet; tapping a tab selects that feed in place,
     /// like the Feeds sheet does. Tabs come from the pinned feeds, in
-    /// pin order, Board first, never hardcoded here.
+    /// pin order, never hardcoded here.
     private var homeFeedSwitcher: some View {
       ScrollViewReader { tabProxy in
         let layout = dynamicTypeSize.isAccessibilitySize
@@ -1317,7 +1301,7 @@ struct HomeView: View {
             ModulaSegmentedControl(
                 "Home tabs",
                 selection: Binding(
-                    get: { showsBoard ? boardTab : currentSegment },
+                    get: { currentSegment },
                     set: { selectHomeSegment($0) }
                 ),
                 options: tabSegments,
@@ -1347,7 +1331,7 @@ struct HomeView: View {
             // Selection itself already does (the control's own
             // onChange); a finger scrolling the tabs is never fought.
             withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) {
-                tabProxy.scrollTo(showsBoard ? boardTab : currentSegment, anchor: .center)
+                tabProxy.scrollTo(currentSegment, anchor: .center)
             }
         }
       }
@@ -1369,26 +1353,47 @@ struct HomeView: View {
     /// that does not name it. An active filter still names itself
     /// beside its glyph, at every text size -- at accessibility
     /// sizes the actions have their own line, so the name never has
-    /// to shrink to a dot nobody can read. On the Board there is no
-    /// + (widgets are added from the Board itself), so Customise
-    /// stands alone.
+    /// to shrink to a dot nobody can read. The Board icon stands
+    /// first in the row: the Board lives inside Home now, and its
+    /// widgets are added from the Board panel itself.
     private var homeFeedControls: some View {
         HStack(spacing: ModulaQuietTextTabMetrics.actionSpacing) {
+            boardPanelButton
             // The filter only filters the social timelines (a server
             // feed's items never passed through it), so Customise
             // takes its place where the filter would do nothing.
-            if showsBoard || isServerFeed {
+            if isServerFeed {
                 customiseHomeButton
             } else {
                 feedFilterMenu
             }
-            if !showsBoard {
-                addFeedButton
-            }
+            addFeedButton
         }
         .fixedSize()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.feed.controls")
+    }
+
+    /// The Board, as an icon (Andrei, 2026-12-17): the grid glyph
+    /// in the tab row, wearing the same quiet action label as
+    /// Customise and +, so it sits as a peer of the text tabs
+    /// without being one. Tapping opens the Board as a full-body
+    /// panel over Home; VoiceOver hears "Board", never the glyph.
+    private var boardPanelButton: some View {
+        Button {
+            boardPanelOpen = true
+            HapticEngine.shared.play(.navigation)
+        } label: {
+            ModulaQuietTextTabActionLabel {
+                Image(systemName: "square.grid.2x2")
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(Color.primary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Board")
+        .accessibilityHint("Opens your Board: the widgets you arrange on Home")
+        .accessibilityIdentifier("home.board.open")
     }
 
     /// Customise, up top: Home sections here, widgets from the Board's
@@ -4351,7 +4356,11 @@ struct HomeExtraSection: View {
         .padding(opt.style == .card && section != .connect && section != .board ? 14 : 0)
         .background {
             if opt.style == .card && section != .connect && section != .board {
-                Color.clear.modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                ZStack {
+                    BoardTileAmbienceView(theme: BoardStore.shared.tileTheme, seed: "section.\(section)")
+                    Color.clear.modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             }
         }
     }
@@ -4854,5 +4863,18 @@ struct MolibooBriefing {
         case (nil, let f?): return f
         case (nil, nil): return nil
         }
+    }
+}
+
+/// The Board as Home's full-body panel (2026-12-17). Presented up
+/// over Home by the grid icon in the tab row, by the Home Board
+/// section and by the feeds-sheet card; the BoardView inside brings
+/// its own header (Board title, Add widget, Done) and edit mode.
+struct BoardPanelView: View {
+    var body: some View {
+        NavigationStack {
+            BoardView(isPanel: true)
+        }
+        .accessibilityIdentifier("board.panel")
     }
 }

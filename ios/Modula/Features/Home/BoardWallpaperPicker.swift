@@ -1,15 +1,16 @@
 import SwiftUI
 
-// Board wallpaper picker and the one Board wallpaper palette resolver.
+// The one Board wallpaper palette resolver -- what remains of Board
+// wallpapers (deleted 2026-12-17).
 //
-// The Board used to borrow the chat palettes and then force the whole
-// surface dark, so every wallpaper was a muted, veiled near-black in both
-// schemes, "None" was the system background rather than the chosen canvas,
-// an unknown stored name was black, and the picker tiles were fake dark
-// gradients that matched nothing. Chat and calls still want those quiet
-// palettes, so their renderers keep their defaults and take optional
-// overrides; everything the Board draws — the wallpaper itself, the live
-// preview, the picker tiles and the edge-blur tint — resolves here.
+// The picker view, the full-bleed wallpaper rendering and the
+// selection UI are gone: the Board has no wallpaper any more, and
+// the ambience lives inside the tiles (BoardTileTheme). This file
+// keeps the resolver and the option catalogue because a stored
+// wallpaper name still has to mean something exact: BoardTileTheme
+// migrates it to a tile theme, BoardWallpaper.edgeTint resolves it
+// for the edge blur, and the tests pin both. Nothing here is drawn
+// on the Board.
 //
 // Stored names are unchanged (no migration): "spectral", "mesh.<palette>",
 // the nine nature scenes and "none". An unknown name resolves to the exact
@@ -337,166 +338,6 @@ struct BoardWallpaperOption: Identifiable, Hashable, Sendable {
             Section(title: "Plain", options: all.filter { $0.id == "none" }),
         ]
     }()
-}
-
-struct BoardWallpaperPicker: View {
-    let current: String
-    var onApply: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var systemScheme
-    @Environment(\.colorSchemeContrast) private var systemContrast
-    @Environment(\.modulaContrastTransparency) private var inAppContrast
-    @State private var pending: String?
-    /// Light/Dark for the preview and tiles only; nil follows the app.
-    /// It changes no setting and is forgotten with the sheet.
-    @State private var previewSchemeChoice: String?
-    @ScaledMetric(relativeTo: .body) private var tileMinimum: CGFloat = 84
-    @ScaledMetric(relativeTo: .body) private var tileHeight: CGFloat = 96
-
-    private var shown: String { pending ?? current }
-    private var previewScheme: ColorScheme {
-        switch previewSchemeChoice {
-        case "light": .light
-        case "dark": .dark
-        default: systemScheme
-        }
-    }
-    private var increasedContrast: Bool { systemContrast == .increased || inAppContrast == .higherContrast }
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    preview
-                    ModulaSegmentedControl(
-                        segments: [.init(id: "light", title: "Light"), .init(id: "dark", title: "Dark")],
-                        selection: Binding(get: { previewScheme == .dark ? "dark" : "light" },
-                                           set: { previewSchemeChoice = $0 }),
-                        accessibilityLabel: "Preview appearance",
-                        identifier: { "board.wallpaper.previewScheme.\($0)" })
-                    ForEach(BoardWallpaperOption.sections) { section in
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(section.title).font(.headline).accessibilityAddTraits(.isHeader)
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: tileMinimum), spacing: 12)], spacing: 14) {
-                                ForEach(section.options) { option in tile(option) }
-                            }
-                        }
-                    }
-                    HStack {
-                        // The app-wide effects intensity, where the
-                        // wallpaper it governs is chosen.
-                        BoardEffectsMenuPicker()
-                        Spacer()
-                    }
-                    .font(.headline)
-                    .padding(.top, 4)
-                }
-                .padding(.horizontal, ModulaLayout.contentInset)
-                .padding(.bottom, 24)
-            }
-            .safeAreaInset(edge: .bottom) {
-                Button {
-                    HapticEngine.shared.play(.success)
-                    onApply(shown)
-                    dismiss()
-                } label: {
-                    Text(shown == current ? "Keep Wallpaper" : "Set Wallpaper").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.modulaPrimary)
-                .padding(.horizontal, ModulaLayout.contentInset)
-                .padding(.bottom, 8)
-                .accessibilityIdentifier("board.wallpaper.apply")
-            }
-            .navigationTitle("Wallpaper")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-        }
-    }
-
-    /// The one animated wallpaper in the sheet, with mock glass widgets in
-    /// the previewed scheme, so you see how faces read on it.
-    private var preview: some View {
-        ZStack {
-            BoardWallpaper(name: shown, animated: !reduceMotion, schemeOverride: previewScheme, tilt: false)
-                .id("\(shown)|\(previewScheme == .dark ? "dark" : "light")")
-                .transition(.opacity)
-            VStack(spacing: 12) {
-                HStack(spacing: 12) {
-                    mockWidget(symbol: "clock", wide: false)
-                    mockWidget(symbol: "sun.max", wide: false)
-                }
-                mockWidget(symbol: "music.note", wide: true)
-            }
-            .padding(18)
-            .environment(\.colorScheme, previewScheme)
-        }
-        .frame(height: 250)
-        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous)
-            .strokeBorder(Color.primary.opacity(increasedContrast ? 0.55 : 0.08),
-                          lineWidth: increasedContrast ? 2 : 1))
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: shown)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Preview of \(BoardWallpaperOption.all.first { $0.id == shown }?.title ?? shown) wallpaper")
-        .accessibilityIdentifier("board.wallpaper.preview")
-    }
-
-    private func mockWidget(symbol: String, wide: Bool) -> some View {
-        Image(systemName: symbol)
-            .font(.title2.weight(.semibold))
-            .foregroundStyle(.primary)
-            .frame(maxWidth: .infinity)
-            .frame(height: wide ? 64 : 84)
-            .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
-    }
-
-    /// A faithful still of the real wallpaper — same resolver, same
-    /// renderer, no animation and no tilt — never a lookalike gradient.
-    private func tile(_ option: BoardWallpaperOption) -> some View {
-        let selected = option.id == shown
-        return Button {
-            HapticEngine.shared.play(.selection)
-            pending = option.id
-        } label: {
-            VStack(spacing: 6) {
-                BoardWallpaper(name: option.id, animated: false, schemeOverride: previewScheme, tilt: false)
-                    .frame(height: tileHeight)
-                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    // The renderers take no touches of their own; the tile must.
-                    .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .strokeBorder(selected ? Color.primary
-                                          : Color.primary.opacity(increasedContrast ? 0.55 : 0.1),
-                                          lineWidth: selected ? 2.5 : (increasedContrast ? 2 : 1))
-                            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: selected)
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        if selected {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.callout)
-                                .symbolRenderingMode(.palette)
-                                .foregroundStyle(Color.modulaOnPrimary, Color.modulaPrimaryFill)
-                                .padding(6)
-                                .transition(.identity)
-                        }
-                    }
-                Text(option.title)
-                    .font(.caption.weight(selected ? .semibold : .regular))
-                    .foregroundStyle(.primary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                if option.id == current {
-                    Text("Current").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                }
-            }
-        }
-        .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
-        .accessibilityLabel(option.id == current ? "\(option.title), current wallpaper" : option.title)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("board.wallpaper.\(option.id)")
-    }
 }
 
 /// Round 32: gallery helpers. Category counts are built once (they were refiltered for every chip on
