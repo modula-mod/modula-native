@@ -1255,9 +1255,14 @@ struct ProfileView: View {
 
                 // Discover's real suggested people and its real follow
                 // action, on the owner's own expressive identity only.
-                // The rail itself hides when the personalisation
-                // setting is off, signed out, or nobody is left.
-                if isExpressive(profile), isOwnProfile, !app.profile.visitorPreviewActive {
+                // The gate is checked before mounting: the rail loads
+                // people in its task, so personalisation off or signed
+                // out must mean no rail, not a hidden one that fetched.
+                if IdentitySuggestedPeopleGate.shouldMount(
+                    isExpressive: isExpressive(profile), isOwn: isOwnProfile,
+                    visitorPreview: app.profile.visitorPreviewActive,
+                    isSignedIn: app.auth.isSignedIn,
+                    personalisationOn: ModulaPreferences.showsSuggestedPeople) {
                     ModulaFollowSuggestionsRail()
                 }
             }

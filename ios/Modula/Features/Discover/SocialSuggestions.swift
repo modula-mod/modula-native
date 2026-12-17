@@ -41,7 +41,8 @@ enum TrendingTagCounter {
 }
 
 /// People to follow, from Discover's suggested profiles. Hidden when Settings › Personalisation ›
-/// Suggested people is off, when signed out, or when there is nobody left to suggest.
+/// Suggested people is off, when signed out, or when there is nobody left to suggest -- and it
+/// never loads people in the first two states, wherever it is mounted.
 struct ModulaFollowSuggestionsRail: View {
     var title: String = "People to follow"
     @Environment(AppEnvironment.self) private var app
@@ -85,7 +86,10 @@ struct ModulaFollowSuggestionsRail: View {
                 .accessibilityIdentifier("social.suggestions")
             }
         }
-        .task { await app.discover.loadIfNeeded(.people) }
+        .task {
+            guard ModulaPreferences.showsSuggestedPeople, app.auth.isSignedIn else { return }
+            await app.discover.loadIfNeeded(.people)
+        }
     }
 
     private func dismiss(_ person: DiscoverPerson) {

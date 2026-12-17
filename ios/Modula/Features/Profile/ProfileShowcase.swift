@@ -627,12 +627,58 @@ enum IdentityTransparentPolicy {
     }
 }
 
+/// Whether the suggested-people rail may mount on an identity at
+/// all. Checked before mounting, not while rendering: the rail
+/// loads people in its task, so a rail that only hides itself has
+/// already fetched. Personalisation off, signed out, somebody
+/// else's identity, visitor preview or the Standard layout all
+/// mean no mount and therefore no fetch.
+enum IdentitySuggestedPeopleGate {
+    static func shouldMount(isExpressive: Bool, isOwn: Bool, visitorPreview: Bool,
+                            isSignedIn: Bool, personalisationOn: Bool) -> Bool {
+        isExpressive && isOwn && !visitorPreview && isSignedIn && personalisationOn
+    }
+}
+
+/// The place, as the person looking may know it. A non-public
+/// place is not a missing place: its owner gets the real words,
+/// their visibility and the editor, while everyone else gets
+/// exactly what a missing place gives them, so neither the words
+/// nor their existence leak. Visitor preview is not the owner
+/// here (the cards are handed `isOwn` with preview already
+/// excluded, and the preview profile has the field stripped).
+enum IdentityPlaceState: Equatable, Sendable {
+    case missing
+    case shared(String)
+    case ownerOnly(label: String, visibility: ProfileVisibility)
+
+    static func make(location: ProfileLocation?, isOwn: Bool) -> IdentityPlaceState {
+        guard let location else { return .missing }
+        let label = location.label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !label.isEmpty else { return .missing }
+        if ProfileFieldPrivacy.isPublic(location.visibility) { return .shared(label) }
+        return isOwn ? .ownerOnly(label: label, visibility: location.visibility) : .missing
+    }
+
+    var ownerVisibilityTitle: String? {
+        guard case .ownerOnly(_, let visibility) = self else { return nil }
+        return visibility == .followers ? "Followers only" : visibility.displayTitle
+    }
+}
+
 /// The real fields the expressive cards may show, filtered once.
-/// Missing or non-public data is nil and its card is absent; it is
-/// never replaced with a placeholder.
+/// Missing data is nil and its card is absent; it is never
+/// replaced with a placeholder. The place keeps the distinction
+/// above instead of collapsing non-public into missing.
 struct IdentityExpressiveContent: Equatable, Sendable {
     var focus: String?
-    var place: String?
+    var placeState: IdentityPlaceState
+
+    /// The publicly shared place only; a non-public one is never this.
+    var place: String? {
+        if case .shared(let place) = placeState { return place }
+        return nil
+    }
     var websiteLabel: String?
     var websiteURL: URL?
     var joined: Date?
@@ -643,7 +689,7 @@ struct IdentityExpressiveContent: Equatable, Sendable {
         websiteLabel != nil || joined != nil || !languages.isEmpty || restrictedTitle != nil
     }
 
-    static func make(_ profile: ModulaProfile) -> IdentityExpressiveContent {
+    static func make(_ profile: ModulaProfile, isOwn: Bool = false) -> IdentityExpressiveContent {
         var focus: String?
         if let status = profile.focusStatus {
             let text = (status.message ?? status.label)
@@ -656,15 +702,13 @@ struct IdentityExpressiveContent: Equatable, Sendable {
                 focus = text
             }
         }
-        let place = ProfileFieldPrivacy.isPublic(profile.location?.visibility)
-            ? profile.location?.label.trimmingCharacters(in: .whitespacesAndNewlines)
-            : nil
+        let placeState = IdentityPlaceState.make(location: profile.location, isOwn: isOwn)
         let website = profile.website.flatMap {
             ProfileFieldPrivacy.isPublic($0.visibility) && $0.url != nil ? $0 : nil
         }
         return IdentityExpressiveContent(
             focus: focus,
-            place: (place?.isEmpty == false) ? place : nil,
+            placeState: placeState,
             websiteLabel: website.map { $0.domain ?? $0.label },
             websiteURL: website?.url,
             joined: profile.joinedAt,
@@ -746,7 +790,7 @@ struct IdentityExpressiveCards: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openURL) private var openURL
 
-    private var content: IdentityExpressiveContent { .make(profile) }
+    private var content: IdentityExpressiveContent { .make(profile, isOwn: isOwn) }
 
     var body: some View {
         let content = content
@@ -769,6 +813,9 @@ struct IdentityExpressiveCards: View {
             }
             if let place = content.place {
                 placeCard(place)
+            } else if case .ownerOnly(let label, _) = content.placeState {
+                ownerPlaceCard(label: label,
+                               title: content.placeState.ownerVisibilityTitle ?? "Private")
             } else if isOwn {
                 Button {
                     HapticEngine.shared.play(.selection)
@@ -847,6 +894,39 @@ struct IdentityExpressiveCards: View {
         .accessibilityIdentifier("profile.expressive.place")
     }
 
+    /// The owner's own non-public place: the real words and who
+    /// may see them, opening the same editor "Add a place" opens.
+    /// Never the add prompt, which would claim there is no place.
+    private func ownerPlaceCard(label: String, title: String) -> some View {
+        Button {
+            HapticEngine.shared.play(.selection)
+            onEdit()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "signpost.right")
+                    .foregroundStyle(tint)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(label).font(.subheadline.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                    Label(title, systemImage: "lock.fill")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous),
+                     interactive: true)
+        .accessibilityLabel("Your place, \(label), \(title)")
+        .accessibilityHint("Opens Edit Identity")
+        .accessibilityIdentifier("profile.expressive.ownerPlace")
+    }
+
     private var connectionsCard: some View {
         card(title: "Connections", symbol: "person.2") {
             count(profile.followerCount,
@@ -871,14 +951,14 @@ struct IdentityExpressiveCards: View {
 
     private func card<Rows: View>(title: String, symbol: String,
                                   @ViewBuilder rows: () -> Rows) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 2) {
             Label(title, systemImage: symbol)
                 .font(.caption.weight(.bold))
                 .foregroundStyle(.secondary)
             rows()
             Spacer(minLength: 0)
         }
-        .padding(14)
+        .padding(12)
         .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
         .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous),
                      interactive: false)
@@ -897,7 +977,11 @@ struct IdentityExpressiveCards: View {
                     .font(.caption2.weight(.bold)).foregroundStyle(.tertiary)
             }
         }
-        .frame(minHeight: 32, alignment: .leading)
+        // A tappable count is a full touch target across the row;
+        // only a count with no door keeps the tighter visual row.
+        .frame(maxWidth: .infinity,
+               minHeight: openable ? ModulaLayout.minimumTouch : 32,
+               alignment: .leading)
         .contentShape(Rectangle())
         if openable {
             Button {
@@ -915,7 +999,7 @@ struct IdentityExpressiveCards: View {
     }
 
     private func aboutCard(_ content: IdentityExpressiveContent) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 4) {
             if let label = content.websiteLabel, let url = content.websiteURL {
                 Button {
                     HapticEngine.shared.play(.selection)
@@ -924,7 +1008,8 @@ struct IdentityExpressiveCards: View {
                     Label(label, systemImage: "link")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(tint)
-                        .frame(minHeight: 32)
+                        .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch,
+                               alignment: .leading)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

@@ -669,7 +669,9 @@ final class IdentitySurfaceTests: XCTestCase {
                                  url: URL(string: "https://example.org"),
                                  domain: "example.org", visibility: .followers),
             focus: ProfileFocusStatus(id: "f", label: "Sharing publicly", message: nil)))
-        XCTAssertNil(privatePlace.place, "a non-public place never becomes a card")
+        XCTAssertNil(privatePlace.place, "a non-public place never becomes a public card")
+        XCTAssertEqual(privatePlace.placeState, .missing,
+                       "to anyone but the owner, not even its existence shows")
         XCTAssertNil(privatePlace.websiteLabel)
         XCTAssertNil(privatePlace.focus, "a visibility message is not a Focus status")
 
@@ -680,9 +682,59 @@ final class IdentitySurfaceTests: XCTestCase {
             languages: ["English", "Romanian"],
             visibility: .followers))
         XCTAssertEqual(real.place, "King's Lynn")
+        XCTAssertEqual(real.placeState, .shared("King's Lynn"))
         XCTAssertEqual(real.focus, "Building")
         XCTAssertTrue(real.hasAbout)
         XCTAssertEqual(real.restrictedTitle, "Followers only")
+    }
+
+    func testOwnerWithANonPublicPlaceIsNeverToldThereIsNoPlace() {
+        let ownPrivate = IdentityExpressiveContent.make(
+            profile(location: ProfileLocation(label: "  Somewhere  ", visibility: .private)),
+            isOwn: true)
+        XCTAssertEqual(ownPrivate.placeState, .ownerOnly(label: "Somewhere", visibility: .private))
+        XCTAssertEqual(ownPrivate.placeState.ownerVisibilityTitle, "Private")
+        XCTAssertNil(ownPrivate.place, "the owner's private words are still not the public place")
+
+        let ownFollowers = IdentityExpressiveContent.make(
+            profile(location: ProfileLocation(label: "Somewhere", visibility: .followers)),
+            isOwn: true)
+        XCTAssertEqual(ownFollowers.placeState, .ownerOnly(label: "Somewhere", visibility: .followers))
+        XCTAssertEqual(ownFollowers.placeState.ownerVisibilityTitle, "Followers only")
+
+        // Everyone else, and visitor preview (isOwn false), see missing.
+        for visibility in [ProfileVisibility.private, .followers] {
+            XCTAssertEqual(
+                IdentityPlaceState.make(
+                    location: ProfileLocation(label: "Somewhere", visibility: visibility),
+                    isOwn: false),
+                .missing)
+        }
+        XCTAssertEqual(IdentityPlaceState.make(location: nil, isOwn: true), .missing)
+        XCTAssertEqual(
+            IdentityPlaceState.make(
+                location: ProfileLocation(label: "   ", visibility: .private), isOwn: true),
+            .missing, "blank words are no place, even for the owner")
+        XCTAssertEqual(
+            IdentityPlaceState.make(
+                location: ProfileLocation(label: "Somewhere", visibility: .public), isOwn: false),
+            .shared("Somewhere"))
+    }
+
+    func testSuggestedPeopleRailOnlyMountsWhenItMayFetch() {
+        func mounts(isExpressive: Bool = true, isOwn: Bool = true, visitorPreview: Bool = false,
+                    isSignedIn: Bool = true, personalisationOn: Bool = true) -> Bool {
+            IdentitySuggestedPeopleGate.shouldMount(
+                isExpressive: isExpressive, isOwn: isOwn, visitorPreview: visitorPreview,
+                isSignedIn: isSignedIn, personalisationOn: personalisationOn)
+        }
+        XCTAssertTrue(mounts())
+        XCTAssertFalse(mounts(personalisationOn: false),
+                       "personalisation off means no mount, so the rail's load never runs")
+        XCTAssertFalse(mounts(isSignedIn: false), "signed out never fetches suggested people")
+        XCTAssertFalse(mounts(isOwn: false), "never on somebody else's identity")
+        XCTAssertFalse(mounts(visitorPreview: true))
+        XCTAssertFalse(mounts(isExpressive: false), "Standard keeps its standing surface")
     }
 
     func testIdentityCodeIsTheCanonicalLinkWithNoQueryOrToken() {
