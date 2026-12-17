@@ -677,7 +677,8 @@ struct ModulaVideoSurface: View {
                 gravity: videoGravity,
                 handlesTap: !hostManagedPlayback,
                 showsPoster: !hostManagedPlayback,
-                preservesPosterAspect: preservesAspect
+                preservesPosterAspect: preservesAspect,
+                keepsLayerWhenInactive: hostManagedPlayback
             )
             .frame(maxWidth: .infinity).frame(height: height)
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
