@@ -3612,7 +3612,7 @@ struct ProfileView: View {
         case "view-cover": return "See the cover full screen"
         case "edit": return "Name, picture, cover, bio and links"
         case "insights": return "Engagement and followers from real activity"
-        case "dashboard": return "Subscriptions, tips and gifts"
+        case "dashboard": return ProfileContextActions.dashboardMenuSubtitle
         case "saved": return "Posts you kept"
         case "drafts": return "Posts you started"
         case "profiles": return "Your assembled modula arrangements: tabs, Board and settings"

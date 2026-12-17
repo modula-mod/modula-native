@@ -438,4 +438,21 @@ final class MoneyGateTests: XCTestCase {
         XCTAssertFalse(commandRoutes.contains(where: MoneyGate.isGatedSettingsRoute),
                        "Stored command recents resolve only against visible commands")
     }
+
+    func testRegistryMoneyCopyIsTipsOnlyPreview() {
+        // DEBUG-only rows still tell the truth: tips-only v1, no
+        // subscriptions, tiers or gifts advertised in any subtitle,
+        // reason or search term (PR #912 review 6391136363).
+        XCTAssertEqual(SettingsRegistry.destination(for: .monetisation(.dashboard))?.subtitle,
+                       "Insights and creator tools")
+        for route in MonetisationSettingsRoute.allCases {
+            guard let destination = SettingsRegistry.destination(for: .monetisation(route))
+            else { return XCTFail("missing \(route)") }
+            let copy = ([destination.subtitle, destination.unavailableReason ?? ""]
+                + destination.searchTerms).joined(separator: " ").lowercased()
+            for word in ["subscription", "tier", "gift", "wallet"] {
+                XCTAssertFalse(copy.contains(word), "\(route) \(word): \(copy)")
+            }
+        }
+    }
 }
