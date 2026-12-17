@@ -77,9 +77,9 @@ struct ProfileEditView: View {
                         }
                         modulesSection
                         if let liveProfile {
-                            IdentityWidgetEditor(
-                                account: app.auth.account?.primaryHandle,
-                                handle: liveProfile.handle)
+                            IdentityPersonalisationSection(
+                                profile: liveProfile,
+                                account: app.auth.account?.primaryHandle)
                                 .id(liveProfile.handle)
                         }
                         accountFooter
