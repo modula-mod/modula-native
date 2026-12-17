@@ -189,7 +189,7 @@ struct CreatorSettingsHost: View {
                             app.navigation.open(.settings(.creator(.insights)))
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Open Creator Studio", subtitle: "Create, reply, analytics and earnings", symbol: "paintbrush.pointed") {
+                        SettingsNavigationRow(title: "Open Creator Studio", subtitle: "Create, reply and analytics", symbol: "paintbrush.pointed") {
                             app.navigation.open(.creatorStudio)
                         }
                     }

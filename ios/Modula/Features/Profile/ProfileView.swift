@@ -80,9 +80,6 @@ struct ProfileView: View {
     /// Custom profile tab selected in the shelf (DESIGN §10.4); nil means a
     /// built-in shelf is showing.
     @State private var selectedCustomTab: ProfileTabDto?
-    @State private var monetisationStatus: MonetisationStatus?
-    @State private var myMonetisationSubscription: CreatorSubscription?
-    @State private var monetisationSheet: ProfileMonetisationSheet?
     @State private var followBusy = false
     /// People-list rows with a follow/unfollow request in flight.
     @State private var followBusyIDs: Set<String> = []
@@ -390,30 +387,6 @@ struct ProfileView: View {
                 ModulaSheet(sizing: .content()) {
                     if let profile {
                         ProfileShareSheet(profile: profile)
-                    }
-                }
-            }
-            .modulaSheetStyle()
-        }
-        .sheet(item: $monetisationSheet) { sheet in
-            Group {
-                switch sheet {
-                case .subscribe(let tiers, let viewerSubscription, let currency):
-                    if let profile {
-                        ModulaSheet(sizing: .form) {
-                            SubscribeSheet(handle: profile.handle, displayName: profile.displayName, tiers: tiers, viewerSubscription: viewerSubscription, currency: currency) {
-                                monetisationSheet = nil
-                                Task { await loadMonetisationState(for: profile) }
-                            }
-                        }
-                    }
-                case .tip(let currency):
-                    if let profile {
-                        ModulaSheet(sizing: .form) {
-                            TipSheet(handle: profile.handle, displayName: profile.displayName, currency: currency) {
-                                monetisationSheet = nil
-                            }
-                        }
                     }
                 }
             }
@@ -1342,7 +1315,7 @@ struct ProfileView: View {
     }
 
     /// Own-profile entry point for the Studio: create, reply, analytics
-    /// and earnings in one place.
+    /// in one place.
     private var creatorStudioRow: some View {
         Button {
             HapticEngine.shared.play(.navigation)
@@ -1355,7 +1328,7 @@ struct ProfileView: View {
                     .background(app.appearance.liveAccent.opacity(0.12), in: Circle())
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Creator Studio").font(.subheadline.weight(.semibold))
-                    Text("Create, reply, analytics and earnings").font(.caption).foregroundStyle(.secondary)
+                    Text("Create, reply and analytics").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
@@ -1514,30 +1487,30 @@ struct ProfileView: View {
         .accessibilitySortPriority(90)
     }
 
-    // MARK: - Creator monetisation (P2)
+    // MARK: - Creator dashboard and modula Money
 
-    /// Subscribe / Tip row on other people's profiles; a dashboard link on
-    /// your own (the dashboard states its own disabled state). The payment
-    /// buttons show only when the status says payments can actually be
-    /// accepted — monetisation on, provider configured, publishable key
-    /// sent (audit 17; a loaded status alone used to reveal them while
-    /// paid features were off). Whether this creator has monetisation
-    /// enabled is still enforced by the server when the fan acts: there is
-    /// no per-creator probe.
+    /// Your own identity keeps the Creator Dashboard door (real insights; its money sections
+    /// follow MoneyGate, so a normal user sees none) and gains the Money door, which
+    /// gates itself. Another person's identity gets only the accessible
+    /// Tip button, and only when `MoneyGate` allows it: absent for a
+    /// normal user today -- no money capability and no per-creator
+    /// eligibility probe -- and marked not working in a developer build.
+    /// The viewer's own status is never used to claim this creator can
+    /// receive tips, and subscriptions and tiers are not v1.
     @ViewBuilder
     private func monetisationSupportRow(_ profile: ModulaProfile) -> some View {
-        Group {
-            if isOwnProfile {
+        if isOwnProfile {
+            VStack(alignment: .leading, spacing: 0) {
                 Button {
                     app.navigation.open(.settings(.monetisation(.dashboard)))
                     HapticEngine.shared.play(.navigation)
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "heart.circle")
-                        Text("Monetisation")
+                        Text("Creator dashboard")
                             .font(.subheadline.weight(.semibold))
                         Spacer()
-                        Text("Subscriptions, tips and gifts")
+                        Text("Insights and creator tools")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Image(systemName: "chevron.right")
@@ -1545,62 +1518,18 @@ struct ProfileView: View {
                             .foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 6)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("profile.monetisation.dashboard")
-            } else if relationship.showsStrangerActions, let status = monetisationStatus, status.canAcceptPayments {
-                HStack(spacing: 10) {
-                    if !status.tiers.isEmpty {
-                        Button {
-                            monetisationSheet = .subscribe(tiers: status.tiers, viewerSubscription: myMonetisationSubscription, currency: status.currency)
-                            HapticEngine.shared.play(.selection)
-                        } label: {
-                            Label(
-                                myMonetisationSubscription?.viewerStatusLabel ?? "Subscribe",
-                                systemImage: myMonetisationSubscription?.status == "active" ? "star.fill" : "star"
-                            )
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .frame(minHeight: 44)
-                        }
-                        .modulaPrimaryCTA()
-                        .accessibilityIdentifier("profile.subscribe.cta")
-                    }
-                    Button {
-                        monetisationSheet = .tip(currency: status.currency)
-                        HapticEngine.shared.play(.selection)
-                    } label: {
-                        Label("Send a tip", systemImage: "heart")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .frame(minHeight: 44)
-                    }
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier("profile.tip.cta")
-                }
+                MoneyPanelDoor(style: .identity)
             }
-        }
-        .task(id: profile.handle) {
-            monetisationStatus = nil
-            myMonetisationSubscription = nil
-            await loadMonetisationState(for: profile)
-        }
-    }
-
-    private func loadMonetisationState(for profile: ModulaProfile) async {
-        guard app.auth.isSignedIn, !profile.handle.isEmpty else { return }
-        do {
-            async let statusValue = MonetisationService(client: app.client).status()
-            async let mineValue = MonetisationService(client: app.client).mySubscriptions()
-            let loaded = try await (statusValue, mineValue)
-            monetisationStatus = loaded.0
-            myMonetisationSubscription = loaded.1
-                .filter(\.isLive)
-                .first { $0.creatorHandle == profile.handle }
-        } catch {
-            // 404 = P2 not live yet; any other failure also hides the row.
-            monetisationStatus = nil
-            myMonetisationSubscription = nil
+        } else if relationship.showsStrangerActions, app.auth.isSignedIn {
+            MoneyTipButton(recipient: MoneyTipRecipient(
+                handle: profile.handle, displayName: profile.displayName,
+                avatarURL: profile.avatarURL, identityKind: profile.kind,
+                context: .identity))
         }
     }
 
@@ -3760,7 +3689,7 @@ struct ProfileView: View {
         case "view-cover": return "See the cover full screen"
         case "edit": return "Name, picture, cover, bio and links"
         case "insights": return "Engagement and followers from real activity"
-        case "dashboard": return "Subscriptions, tips and gifts"
+        case "dashboard": return ProfileContextActions.dashboardMenuSubtitle
         case "saved": return "Posts you kept"
         case "drafts": return "Posts you started"
         case "profiles": return "Your assembled modula arrangements: tabs, Board and settings"

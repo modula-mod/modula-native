@@ -1324,6 +1324,9 @@ struct PostCommentsView: View {
     @State private var translating: String?
     @State private var dropTargeted = false
     @State private var menuComment: SocialComment?
+    /// Comment author whose Money tip sheet is open. Owned here, not by
+    /// the menu, so dismissing the menu cannot take the sheet with it.
+    @State private var moneyTipRecipient: MoneyTipRecipient?
     @State private var shareItem: ShareSheetItem?
     @State private var assistantDraft: MascotAssistantDraft?
     @State private var assistantHandled: Set<String> = []
@@ -1456,6 +1459,12 @@ struct PostCommentsView: View {
         .fullScreenCover(isPresented: $showsScanner) {
             CommentDocumentScanner { pages in Task { for page in pages { await store?.addCameraImage(page) } } }
                 .ignoresSafeArea()
+        }
+        .sheet(item: $moneyTipRecipient) { recipient in
+            ModulaSheet(sizing: .form) {
+                MoneyTipSheetHost(recipient: recipient)
+            }
+            .modulaSheetStyle()
         }
         .sheet(isPresented: $showsSketch) {
             Group {
@@ -2348,6 +2357,18 @@ struct PostCommentsView: View {
             } label: { Label("Share post", systemImage: "square.and.arrow.up") }
             if !comment.text.isEmpty {
                 Button { menuComment = nil; translating = comment.text } label: { Label("Translate", systemImage: "translate") }
+            }
+            // modula Money: gates itself, absent for a normal user until
+            // payments are real and this author is positively eligible.
+            if !isOwn(comment), app.auth.isSignedIn, let author = comment.author {
+                MoneyTipMenuButton(recipient: MoneyTipRecipient(
+                    handle: author.handle, displayName: author.displayName,
+                    avatarURL: author.avatarURL, identityKind: nil, context: .comment)) {
+                    menuComment = nil
+                    moneyTipRecipient = MoneyTipRecipient(
+                        handle: author.handle, displayName: author.displayName,
+                        avatarURL: author.avatarURL, identityKind: nil, context: .comment)
+                }
             }
         }
         Section {
