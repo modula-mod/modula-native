@@ -427,6 +427,8 @@
 		L50100000000000000000001 /* OnboardingLandingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = L40100000000000000000001 /* OnboardingLandingView.swift */; };
 		L50100000000000000000002 /* OnboardingLandingModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = L40100000000000000000002 /* OnboardingLandingModels.swift */; };
 		L50100000000000000000003 /* OnboardingLandingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = L40100000000000000000003 /* OnboardingLandingTests.swift */; };
+		C12170000000000000000003 /* CinematicIntro.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12170000000000000000001 /* CinematicIntro.swift */; };
+		C12170000000000000000004 /* CinematicIntroTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12170000000000000000002 /* CinematicIntroTests.swift */; };
 		B7E4A91C2D6F4A18B0C3E502 /* SproutIllustration.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E4A91C2D6F4A18B0C3E501 /* SproutIllustration.swift */; };
 		C8F1A02D3E4B5C6D7E8F9012 /* ShellScenes.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8F1A02D3E4B5C6D7E8F9011 /* ShellScenes.swift */; };
 		D91AB23E4F5C6D7E8091A012 /* SproutStickerPack.swift in Sources */ = {isa = PBXBuildFile; fileRef = D91AB23E4F5C6D7E8091A011 /* SproutStickerPack.swift */; };
@@ -1401,6 +1403,8 @@
 		L40100000000000000000001 /* OnboardingLandingView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OnboardingLandingView.swift; path = Features/Onboarding/OnboardingLandingView.swift; sourceTree = "<group>"; };
 		L40100000000000000000002 /* OnboardingLandingModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OnboardingLandingModels.swift; path = Features/Onboarding/OnboardingLandingModels.swift; sourceTree = "<group>"; };
 		L40100000000000000000003 /* OnboardingLandingTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OnboardingLandingTests.swift; sourceTree = "<group>"; };
+		C12170000000000000000001 /* CinematicIntro.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CinematicIntro.swift; path = Features/Onboarding/CinematicIntro.swift; sourceTree = "<group>"; };
+		C12170000000000000000002 /* CinematicIntroTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CinematicIntroTests.swift; sourceTree = "<group>"; };
 		B7E4A91C2D6F4A18B0C3E501 /* SproutIllustration.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SproutIllustration.swift; path = DesignSystem/SproutIllustration.swift; sourceTree = "<group>"; };
 		C8F1A02D3E4B5C6D7E8F9011 /* ShellScenes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ShellScenes.swift; path = DesignSystem/ShellScenes.swift; sourceTree = "<group>"; };
 		D91AB23E4F5C6D7E8091A011 /* SproutStickerPack.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SproutStickerPack.swift; path = DesignSystem/SproutStickerPack.swift; sourceTree = "<group>"; };
@@ -2094,6 +2098,7 @@
 				F31000000000000000000011 /* FocusLiveActivityTests.swift */,
 				A03100000000000000000007 /* POST03Tests.swift */,
 				L40100000000000000000003 /* OnboardingLandingTests.swift */,
+				C12170000000000000000002 /* CinematicIntroTests.swift */,
 				B7E4A91C2D6F4A18B0C3E503 /* SproutIllustrationTests.swift */,
 				C8F1A02D3E4B5C6D7E8F9013 /* ShellSceneTests.swift */,
 				90E82691838563A3575C4FEC /* Round29NovTests.swift */,
@@ -2604,6 +2609,7 @@
 				E0A493FF1219781CBA5DC0E1 /* ActivityWeekSparkline.swift */,
 				L40100000000000000000001 /* OnboardingLandingView.swift */,
 				L40100000000000000000002 /* OnboardingLandingModels.swift */,
+				C12170000000000000000001 /* CinematicIntro.swift */,
 				A40100000000000000000006 /* FirstRunModels.swift */,
 				A40100000000000000000007 /* FirstRunView.swift */,
 				A40100000000000000000008 /* AppLockModels.swift */,
@@ -3492,6 +3498,7 @@
 				F31000000000000000000005 /* FocusLiveActivityTests.swift in Sources */,
 				A03200000000000000000007 /* POST03Tests.swift in Sources */,
 				L50100000000000000000003 /* OnboardingLandingTests.swift in Sources */,
+				C12170000000000000000004 /* CinematicIntroTests.swift in Sources */,
 				B7E4A91C2D6F4A18B0C3E504 /* SproutIllustrationTests.swift in Sources */,
 				C8F1A02D3E4B5C6D7E8F9014 /* ShellSceneTests.swift in Sources */,
 				838563A3575C4FEC6750073B /* Round29NovTests.swift in Sources */,
@@ -3735,6 +3742,7 @@
 				1219781CBA5DC0E14BCD7652 /* ActivityWeekSparkline.swift in Sources */,
 				L50100000000000000000001 /* OnboardingLandingView.swift in Sources */,
 				L50100000000000000000002 /* OnboardingLandingModels.swift in Sources */,
+				C12170000000000000000003 /* CinematicIntro.swift in Sources */,
 				A50100000000000000000006 /* FirstRunModels.swift in Sources */,
 				A50100000000000000000007 /* FirstRunView.swift in Sources */,
 				A50100000000000000000008 /* AppLockModels.swift in Sources */,

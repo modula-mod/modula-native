@@ -1857,6 +1857,7 @@ struct DeveloperSettingsHost: View {
 struct AboutSettingsHost: View {
     let route: AboutSettingsRoute
     @Environment(AppEnvironment.self) private var app
+    @State private var replayIntro = false
 
     var body: some View {
         switch route {
@@ -1883,6 +1884,12 @@ struct AboutSettingsHost: View {
     }
 }
                 if route == .root {
+                    SettingsGroup(title: "Introduction", subtitle: "The short film from the first launch. It never plays by itself again.") {
+                        VStack(spacing: 0) {
+                            SettingsNavigationRow(title: "Replay intro", subtitle: "Under ten seconds, skippable throughout", symbol: "play.rectangle") { replayIntro = true }
+                                .accessibilityIdentifier("settings.about.replayIntro")
+                        }
+                    }
                     AboutPerformanceSection()
                     SettingsGroup(title: "Legal", subtitle: "The Privacy Policy explains what Modula stores and why; the Terms explain the rules for using it. Both open inside the app.") {
     VStack(spacing: 0) {
@@ -1920,6 +1927,9 @@ struct AboutSettingsHost: View {
         .navigationTitle(route == .root ? "About" : route == .licenses ? "Licences" : settingsDisplayTitle(route.rawValue))
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("settings.about")
+        .fullScreenCover(isPresented: $replayIntro) {
+            CinematicIntroView { replayIntro = false }
+        }
     }
 }
 
