@@ -8,14 +8,12 @@ import {readFileSync} from 'node:fs';
  * node_modules); these tests keep its refusals and exact descriptor honest
  * without bundling React Native in the unit suite. Nothing here mounts JS.
  */
-const builder = await import(new URL('../../scripts/build-rn-host-proof.mjs', import.meta.url).href);
-const {PROOF, proofDescriptor, validateProofBundle} = builder;
-
-function bundle(body = "AppRegistry.registerComponent('ModulaContributionRoot', () => Root); NativeModulaHost;") {
-  return Buffer.from(`${PROOF.productionPrelude}process=globalThis.process||{};${body}`, 'utf8');
+function builder() {
+  return import(new URL('../../scripts/build-rn-host-proof.mjs', import.meta.url).href);
 }
 
-test('proof descriptor is the exact local-import contract, records-free', () => {
+test('proof descriptor is the exact local-import contract, records-free', async () => {
+  const {proofDescriptor} = await builder();
   const descriptor = proofDescriptor('a'.repeat(64));
   assert.deepEqual(Object.keys(descriptor).sort(), [
     'bridgeVersion', 'bundleSha256', 'collections', 'contract', 'contractVersion',
@@ -32,7 +30,10 @@ test('proof descriptor is the exact local-import contract, records-free', () => 
     'the ungranted probe must stay ungranted');
 });
 
-test('proof bundle shape is refused by name, never repaired', () => {
+test('proof bundle shape is refused by name, never repaired', async () => {
+  const {PROOF, validateProofBundle} = await builder();
+  const bundle = (body = "AppRegistry.registerComponent('ModulaContributionRoot', () => Root); NativeModulaHost;") =>
+    Buffer.from(`${PROOF.productionPrelude}process=globalThis.process||{};${body}`, 'utf8');
   assert.equal(validateProofBundle(bundle()).sha256.length, 64);
   assert.throws(() => validateProofBundle(Buffer.alloc(0)), /empty/);
   assert.throws(() => validateProofBundle(Buffer.from('evil();')), /production Metro/);
