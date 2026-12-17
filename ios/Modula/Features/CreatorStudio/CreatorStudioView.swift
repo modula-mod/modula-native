@@ -46,7 +46,7 @@ enum CreatorPerformanceWindow: Int, CaseIterable, Equatable, Sendable {
 
 /// Creator Studio home — a workbench, not a dashboard (UI inspiration pack §3.1).
 /// Order a creator works: Next up → Your best post → Ask your Moliboo →
-/// Performance → Monetisation → LIVE.
+/// Performance → Money (only when MoneyGate allows it) → LIVE.
 /// Every number is real or absent; nothing is seeded, estimated or faked.
 /// If a section has no data it does not appear; it is never shown as a zero
 /// with an apology. Inspiration (seeded trending topics + news) was
@@ -71,6 +71,14 @@ struct CreatorStudioView: View {
     @State private var repliesError: String?
     @State private var payouts: PayoutsLedgerResponse?
     @State private var payoutsError: String?
+    @State private var moneyStatus: MonetisationStatus?
+    @State private var moneyFetchedAt: Date?
+
+    private var moneyVisibility: MoneyVisibility {
+        MoneyGate.ownPanel(
+            status: moneyStatus, fetchedAt: moneyFetchedAt,
+            developerMode: SettingsEligibility.currentDeveloperMode)
+    }
     /// LIVE follows the server capability probe, exactly like the
     /// Command Center / Reels Go Live entries — never a hardcoded claim.
     @State private var liveGate: LiveBroadcastGate?
@@ -94,7 +102,7 @@ struct CreatorStudioView: View {
         .navigationTitle("Creator Studio")
         .navigationBarTitleDisplayMode(.inline)
         .fullScreenCover(isPresented: $showsLive) { LiveHostFlow() }
-        .task { await load() }
+        .task(id: moneyIdentityKey(app)) { moneyStatus = nil; moneyFetchedAt = nil; payouts = nil; await load() }
         .modulaRefreshable { await load() }
     }
 
@@ -387,12 +395,32 @@ struct CreatorStudioView: View {
 
     // MARK: - Monetisation
 
-    /// Eligibility as a checklist with real state, not a dead end: payouts
-    /// on/off with the server's reason verbatim while disabled, provider
-    /// status, and the real balance. Each locked item's next step is the
-    /// Payouts page below.
+    /// Money through MoneyGate, the same decision as the dashboard and
+    /// panel: absent for a normal user until tips are real (loading and
+    /// failed reads included, and a minor in any build), the marked
+    /// not-working preview with no amounts or actions in DEBUG, and only
+    /// live the real provider, ledger and payouts/invoices rows. Finance
+    /// bookkeeping is a separate module, untouched here.
+    @ViewBuilder
     private var monetisationCard: some View {
-        SettingsGroup(title: "Monetisation", subtitle: "Earnings and payouts") {
+        switch moneyVisibility {
+        case .hidden:
+            EmptyView()
+        case .developerPreview:
+            SettingsGroup(title: "Money") {
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                    MoneyDeveloperBanner()
+                    Text("Tips only, when payments are real. No balance, payouts, invoices or actions in this preview.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+        case .live:
+            liveMonetisationCard
+        }
+    }
+
+    private var liveMonetisationCard: some View {
+        SettingsGroup(title: "Money", subtitle: "Tips and payouts") {
             VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                 if let payouts {
                     if let provider = payouts.provider {
@@ -497,6 +525,10 @@ struct CreatorStudioView: View {
             repliesError = nil
         } catch {
             if replies == nil { self.repliesError = "Couldn’t load replies. Pull to try again." }
+        }
+        (moneyStatus, moneyFetchedAt) = await loadMoneyStatus(app)
+        guard moneyVisibility == .live else {
+            payouts = nil; payoutsError = nil; return
         }
         do {
             let value = try await app.client.authenticatedJSON("GET", path: "/v1/creator/payouts")

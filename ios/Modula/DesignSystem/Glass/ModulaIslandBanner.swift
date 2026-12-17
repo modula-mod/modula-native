@@ -1500,7 +1500,12 @@ struct ModulaToastHost: View {
             // Just below the island / notch, inside the safe area.
             // Below the navigation header (44 pt bar + a little air), so a toast such as
             // "Message sent · Undo" never covers the chat title or its buttons.
-            let top = geo.size.width > geo.size.height ? 12 : max(geo.safeAreaInsets.top, 20) + 52
+            // The toast window's own inset can be small (see
+            // effectiveSafeAreaTop); trusting it here laid the
+            // glass pill over the header and the identity's
+            // joined line (2026-12-17 video). The app windows'
+            // real inset puts it below the bar in every host.
+            let top = geo.size.width > geo.size.height ? 12 : max(ModulaToastWindow.effectiveSafeAreaTop(geo.safeAreaInsets.top), 20) + 52
             ZStack(alignment: .top) {
                 if let toast = center.visible {
                     pill(toast)

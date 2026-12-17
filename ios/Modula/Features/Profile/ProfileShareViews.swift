@@ -506,6 +506,7 @@ struct ModulaCodeView: View {
             ScrollView {
                 VStack(spacing: 20) {
                     card(shown, matrix)
+                        .modifier(IdentityCodeTilt(reduceMotion: reduceMotion))
                         .scaleEffect(appeared || reduceMotion ? 1 : 0.94)
                         .opacity(appeared ? 1 : 0)
                     if subject.isIdentityCard { shareFieldControls(subject) }

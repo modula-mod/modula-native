@@ -24,7 +24,7 @@ enum PostSharing {
             lines.append(text.count > 180 ? String(text.prefix(177)) + "…" : text)
         }
         if includeHandle, let author = post.author, !author.handle.isEmpty {
-            lines.append("— @\(author.handle) on Modula")
+            lines.append("— @\(author.handle) on modula")
         }
         lines.append(post.shareURL.absoluteString)
         return lines.joined(separator: "\n")
@@ -50,11 +50,11 @@ enum PostSharing {
         switch serverPost?.visibility {
         case .public: .link
         case .followers:
-            .restricted("This post is for followers only, so Modula will not turn it into a link or a QR code.")
+            .restricted("This post is for followers only, so modula will not turn it into a link or a QR code.")
         case .private:
-            .restricted("This post is private, so Modula will not turn it into a link or a QR code.")
+            .restricted("This post is private, so modula will not turn it into a link or a QR code.")
         case .unknown, nil:
-            .unavailable("Modula could not check who can see this post, so no link was made.")
+            .unavailable("modula could not check who can see this post, so no link was made.")
         }
     }
 

@@ -25,6 +25,8 @@ struct ProfileView: View {
     @State private var widgetMemo = IdentityWidgetLayoutMemo()
     @AppStorage(IdentityWidgetLayoutStore.revisionKey) private var widgetRevision = 0
     @AppStorage(IdentityTabSubmenuStore.revisionKey) private var submenuRevision = 0
+    @AppStorage(IdentitySurfaceStore.revisionKey) private var surfaceRevision = 0
+    @State private var surfaceMemo = IdentitySurfaceMemo()
     @Environment(\.accessibilityReduceTransparency) private var navReduceTransparency
     @Environment(\.accessibilityReduceMotion) private var navReduceMotion
     @AppStorage(MascotProfileSettings.showOnProfileKey) private var showProfileMascot = true
@@ -78,9 +80,6 @@ struct ProfileView: View {
     /// Custom profile tab selected in the shelf (DESIGN §10.4); nil means a
     /// built-in shelf is showing.
     @State private var selectedCustomTab: ProfileTabDto?
-    @State private var monetisationStatus: MonetisationStatus?
-    @State private var myMonetisationSubscription: CreatorSubscription?
-    @State private var monetisationSheet: ProfileMonetisationSheet?
     @State private var followBusy = false
     /// People-list rows with a follow/unfollow request in flight.
     @State private var followBusyIDs: Set<String> = []
@@ -201,6 +200,29 @@ struct ProfileView: View {
     /// personal, organisation, team, a page with its category, or a
     /// plain unknown. The primary is personal by proven fact; everyone
     /// else is read as the DTO sent them.
+    /// The surface this identity is shown with. Only the owner's own
+    /// device holds a choice, so visitor preview and everyone else
+    /// get the expressive default, opaque -- the same honesty as the
+    /// widget order. Company, Page and Team surfaces never read it.
+    private func surfaceChoice(_ profile: ModulaProfile) -> IdentitySurfaceChoice {
+        guard isOwnProfile, !app.profile.visitorPreviewActive else {
+            return IdentitySurfaceChoice()
+        }
+        return surfaceMemo.choice(account: accountHandle, handle: profile.handle,
+                                  revision: surfaceRevision)
+    }
+
+    private func isExpressive(_ profile: ModulaProfile) -> Bool {
+        surfaceChoice(profile).resolvedLayout == .expressive
+    }
+
+    private func isTransparent(_ profile: ModulaProfile) -> Bool {
+        IdentityTransparentPolicy.isActive(
+            requested: surfaceChoice(profile).wantsTransparent,
+            systemReduceTransparency: navReduceTransparency,
+            inAppReduceTransparency: app.appearance.contrastTransparency == .reduceTransparency)
+    }
+
     private func presentation(_ profile: ModulaProfile) -> IdentityPresentation {
         profile.presentation(isPrimary: relationship == .primary)
     }
@@ -365,30 +387,6 @@ struct ProfileView: View {
                 ModulaSheet(sizing: .content()) {
                     if let profile {
                         ProfileShareSheet(profile: profile)
-                    }
-                }
-            }
-            .modulaSheetStyle()
-        }
-        .sheet(item: $monetisationSheet) { sheet in
-            Group {
-                switch sheet {
-                case .subscribe(let tiers, let viewerSubscription, let currency):
-                    if let profile {
-                        ModulaSheet(sizing: .form) {
-                            SubscribeSheet(handle: profile.handle, displayName: profile.displayName, tiers: tiers, viewerSubscription: viewerSubscription, currency: currency) {
-                                monetisationSheet = nil
-                                Task { await loadMonetisationState(for: profile) }
-                            }
-                        }
-                    }
-                case .tip(let currency):
-                    if let profile {
-                        ModulaSheet(sizing: .form) {
-                            TipSheet(handle: profile.handle, displayName: profile.displayName, currency: currency) {
-                                monetisationSheet = nil
-                            }
-                        }
                     }
                 }
             }
@@ -626,6 +624,9 @@ struct ProfileView: View {
 
     private var profileChrome: some View {
         ZStack(alignment: .top) {
+            if let profile, presentation(profile).isPersonal, isTransparent(profile) {
+                IdentityTransparentBackground(profile: profile, tint: heroTint)
+            }
             ScrollViewReader { identityScroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -1151,8 +1152,10 @@ struct ProfileView: View {
                     .transition(.opacity)
                 }
 
-                ProfileInfoChips(profile: profile)
-                    .modulaPageEntrance(delay: 0.04)
+                if !isExpressive(profile) {
+                    ProfileInfoChips(profile: profile)
+                        .modulaPageEntrance(delay: 0.04)
+                }
 
                 let mutuals = mutualFollowers(profile)
                 if !mutuals.isEmpty {
@@ -1162,14 +1165,31 @@ struct ProfileView: View {
                     .transition(.opacity)
                 }
 
-                AnyView(metrics(profile))
-                    .modulaPageEntrance(delay: 0.08)
+                if !isExpressive(profile) {
+                    AnyView(metrics(profile))
+                        .modulaPageEntrance(delay: 0.08)
+                }
 
                 AnyView(heroActions(profile))
                     .modulaPageEntrance(delay: 0.1)
 
                 AnyView(monetisationSupportRow(profile))
                     .modulaPageEntrance(delay: 0.11)
+
+                if isExpressive(profile) {
+                    IdentityExpressiveCards(
+                        profile: profile,
+                        isOwn: isOwnProfile && !app.profile.visitorPreviewActive,
+                        tint: heroTint,
+                        canOpenPosts: shelfSet.canOpen(.posts),
+                        canOpenModules: shelfSet.canOpen(.modules),
+                        onPosts: { openSection(.posts) },
+                        onFollowers: { openSection(.followers) },
+                        onFollowing: { openSection(.following) },
+                        onModules: { openSection(.modules) },
+                        onEdit: { openSection(.edit) })
+                    .modulaPageEntrance(delay: 0.115)
+                }
 
                 if isOwnProfile, !app.profile.visitorPreviewActive, !strengthDismissed {
                     let strength = ProfileStrength.evaluate(profile)
@@ -1204,6 +1224,19 @@ struct ProfileView: View {
                 // preview and everyone else keep the standing order.
                 ForEach(identityWidgets(profile)) { widget in
                     identityWidgetView(widget, profile)
+                }
+
+                // Discover's real suggested people and its real follow
+                // action, on the owner's own expressive identity only.
+                // The gate is checked before mounting: the rail loads
+                // people in its task, so personalisation off or signed
+                // out must mean no rail, not a hidden one that fetched.
+                if IdentitySuggestedPeopleGate.shouldMount(
+                    isExpressive: isExpressive(profile), isOwn: isOwnProfile,
+                    visitorPreview: app.profile.visitorPreviewActive,
+                    isSignedIn: app.auth.isSignedIn,
+                    personalisationOn: ModulaPreferences.showsSuggestedPeople) {
+                    ModulaFollowSuggestionsRail()
                 }
             }
             .padding(.horizontal, ModulaLayout.contentInset)
@@ -1282,7 +1315,7 @@ struct ProfileView: View {
     }
 
     /// Own-profile entry point for the Studio: create, reply, analytics
-    /// and earnings in one place.
+    /// in one place.
     private var creatorStudioRow: some View {
         Button {
             HapticEngine.shared.play(.navigation)
@@ -1295,7 +1328,7 @@ struct ProfileView: View {
                     .background(app.appearance.liveAccent.opacity(0.12), in: Circle())
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Creator Studio").font(.subheadline.weight(.semibold))
-                    Text("Create, reply, analytics and earnings").font(.caption).foregroundStyle(.secondary)
+                    Text("Create, reply and analytics").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
@@ -1311,6 +1344,15 @@ struct ProfileView: View {
     private func hero(_ profile: ModulaProfile) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             heroMedia(profile)
+            if isExpressive(profile) {
+                // Full width under the overlapping image, so the larger
+                // name has room for long names and handles.
+                ProfileIdentityBlock(profile: profile, showsFollowsYou: relationship.showsStrangerActions, part: .name, expressive: true)
+                    .padding(.horizontal, ModulaLayout.contentInset)
+                    .padding(.leading, leadingInteractionInset)
+                    .padding(.trailing, trailingInteractionInset)
+                    .padding(.top, 6)
+            }
             ProfileIdentityBlock(profile: profile, showsFollowsYou: relationship.showsStrangerActions, part: .details)
                 .padding(.horizontal, ModulaLayout.contentInset)
                 .padding(.leading, leadingInteractionInset)
@@ -1373,11 +1415,13 @@ struct ProfileView: View {
                 // driven by the scroll offset, so it behaves the same pushed or in the sheet.
                 .opacity(heroAvatarOpacity)
 
-                ProfileIdentityBlock(profile: profile, showsFollowsYou: relationship.showsStrangerActions, part: .name)
-                    .padding(.leading, ModulaLayout.contentInset + avatarSize + 12)
-                    .padding(.trailing, ModulaLayout.contentInset + trailingInteractionInset)
-                    .padding(.top, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !isExpressive(profile) {
+                    ProfileIdentityBlock(profile: profile, showsFollowsYou: relationship.showsStrangerActions, part: .name)
+                        .padding(.leading, ModulaLayout.contentInset + avatarSize + 12)
+                        .padding(.trailing, ModulaLayout.contentInset + trailingInteractionInset)
+                        .padding(.top, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
 
                 // The Thought bubble, anchored above the identity
                 // picture and separate from Focus. It renders nothing
@@ -1443,30 +1487,30 @@ struct ProfileView: View {
         .accessibilitySortPriority(90)
     }
 
-    // MARK: - Creator monetisation (P2)
+    // MARK: - Creator dashboard and modula Money
 
-    /// Subscribe / Tip row on other people's profiles; a dashboard link on
-    /// your own (the dashboard states its own disabled state). The payment
-    /// buttons show only when the status says payments can actually be
-    /// accepted — monetisation on, provider configured, publishable key
-    /// sent (audit 17; a loaded status alone used to reveal them while
-    /// paid features were off). Whether this creator has monetisation
-    /// enabled is still enforced by the server when the fan acts: there is
-    /// no per-creator probe.
+    /// Your own identity keeps the Creator Dashboard door (real insights; its money sections
+    /// follow MoneyGate, so a normal user sees none) and gains the Money door, which
+    /// gates itself. Another person's identity gets only the accessible
+    /// Tip button, and only when `MoneyGate` allows it: absent for a
+    /// normal user today -- no money capability and no per-creator
+    /// eligibility probe -- and marked not working in a developer build.
+    /// The viewer's own status is never used to claim this creator can
+    /// receive tips, and subscriptions and tiers are not v1.
     @ViewBuilder
     private func monetisationSupportRow(_ profile: ModulaProfile) -> some View {
-        Group {
-            if isOwnProfile {
+        if isOwnProfile {
+            VStack(alignment: .leading, spacing: 0) {
                 Button {
                     app.navigation.open(.settings(.monetisation(.dashboard)))
                     HapticEngine.shared.play(.navigation)
                 } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "heart.circle")
-                        Text("Monetisation")
+                        Text("Creator dashboard")
                             .font(.subheadline.weight(.semibold))
                         Spacer()
-                        Text("Subscriptions, tips and gifts")
+                        Text("Insights and creator tools")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Image(systemName: "chevron.right")
@@ -1474,62 +1518,18 @@ struct ProfileView: View {
                             .foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 6)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("profile.monetisation.dashboard")
-            } else if relationship.showsStrangerActions, let status = monetisationStatus, status.canAcceptPayments {
-                HStack(spacing: 10) {
-                    if !status.tiers.isEmpty {
-                        Button {
-                            monetisationSheet = .subscribe(tiers: status.tiers, viewerSubscription: myMonetisationSubscription, currency: status.currency)
-                            HapticEngine.shared.play(.selection)
-                        } label: {
-                            Label(
-                                myMonetisationSubscription?.viewerStatusLabel ?? "Subscribe",
-                                systemImage: myMonetisationSubscription?.status == "active" ? "star.fill" : "star"
-                            )
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .frame(minHeight: 44)
-                        }
-                        .modulaPrimaryCTA()
-                        .accessibilityIdentifier("profile.subscribe.cta")
-                    }
-                    Button {
-                        monetisationSheet = .tip(currency: status.currency)
-                        HapticEngine.shared.play(.selection)
-                    } label: {
-                        Label("Send a tip", systemImage: "heart")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .frame(minHeight: 44)
-                    }
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier("profile.tip.cta")
-                }
+                MoneyPanelDoor(style: .identity)
             }
-        }
-        .task(id: profile.handle) {
-            monetisationStatus = nil
-            myMonetisationSubscription = nil
-            await loadMonetisationState(for: profile)
-        }
-    }
-
-    private func loadMonetisationState(for profile: ModulaProfile) async {
-        guard app.auth.isSignedIn, !profile.handle.isEmpty else { return }
-        do {
-            async let statusValue = MonetisationService(client: app.client).status()
-            async let mineValue = MonetisationService(client: app.client).mySubscriptions()
-            let loaded = try await (statusValue, mineValue)
-            monetisationStatus = loaded.0
-            myMonetisationSubscription = loaded.1
-                .filter(\.isLive)
-                .first { $0.creatorHandle == profile.handle }
-        } catch {
-            // 404 = P2 not live yet; any other failure also hides the row.
-            monetisationStatus = nil
-            myMonetisationSubscription = nil
+        } else if relationship.showsStrangerActions, app.auth.isSignedIn {
+            MoneyTipButton(recipient: MoneyTipRecipient(
+                handle: profile.handle, displayName: profile.displayName,
+                avatarURL: profile.avatarURL, identityKind: profile.kind,
+                context: .identity))
         }
     }
 
@@ -2237,7 +2237,12 @@ struct ProfileView: View {
         let source = query.isStanding && collection.items.isEmpty
             ? session.overviewPreviewPosts : collection.items
         let items = query.items(source)
-        let grid = shelf != .posts || postLayout.wrappedValue == .grid
+        // A lone post is the full-width card, never a tiny grid
+        // tile (IdentityPostShelfPolicy); Media and Reels keep
+        // their grids.
+        let grid = (shelf != .posts || postLayout.wrappedValue == .grid)
+            && !(shelf == .posts
+                 && IdentityPostShelfPolicy.lonePostUsesFullWidthCard(postCount: items.count))
         return VStack(alignment: .leading, spacing: 12) {
             if items.isEmpty {
                 if collection.loadState == .idle || collection.loadState == .loading
@@ -2541,7 +2546,8 @@ struct ProfileView: View {
                     }
                 )
                 .transition(gridListTransition)
-            } else if postLayout.wrappedValue == .grid {
+            } else if postLayout.wrappedValue == .grid,
+                      !IdentityPostShelfPolicy.lonePostUsesFullWidthCard(postCount: items.count) {
                 ProfilePostGrid(
                     posts: items,
                     tint: heroTint,
@@ -3683,7 +3689,7 @@ struct ProfileView: View {
         case "view-cover": return "See the cover full screen"
         case "edit": return "Name, picture, cover, bio and links"
         case "insights": return "Engagement and followers from real activity"
-        case "dashboard": return "Subscriptions, tips and gifts"
+        case "dashboard": return ProfileContextActions.dashboardMenuSubtitle
         case "saved": return "Posts you kept"
         case "drafts": return "Posts you started"
         case "profiles": return "Your assembled modula arrangements: tabs, Board and settings"

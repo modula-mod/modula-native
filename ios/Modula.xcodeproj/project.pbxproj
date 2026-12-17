@@ -120,6 +120,9 @@
 		C1F360AD9C3E61801B42E553 /* MolibooCardCollectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0F360AD9C3E61801B42E553 /* MolibooCardCollectionView.swift */; };
 		02E5B361C03A5E96E30FB139 /* MolibooWorldParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 699909A12EF8AE3B97932643 /* MolibooWorldParts.swift */; };
 		665A72EAB1D0B7C25F2A312C /* MolibooWorldView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 014F3220FC6E16BB48F3D447 /* MolibooWorldView.swift */; };
+		F1217ROOMMODELBUILD00001 /* MolibooRoomModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1217ROOMMODELFILE000001 /* MolibooRoomModel.swift */; };
+		F1217ROOMSCENEBUILD00001 /* MolibooRoomScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1217ROOMSCENEFILE000001 /* MolibooRoomScene.swift */; };
+		F1217ROOMVIEWBUILD000001 /* MolibooRoomView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1217ROOMVIEWFILE0000001 /* MolibooRoomView.swift */; };
 		C1213G000000000000000002 /* MolibooTogether.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1213G000000000000000001 /* MolibooTogether.swift */; };
 		B1PRESENCES1BUILD0000001 /* MolibooPresence.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1PRESENCES1FILE00000001 /* MolibooPresence.swift */; };
 		B1PRESENCES2BUILD0000001 /* MolibooCareReflection.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1PRESENCES2FILE00000001 /* MolibooCareReflection.swift */; };
@@ -129,6 +132,7 @@
 		B1PRESENCES4BUILD0000001 /* MolibooGreeting.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1PRESENCES4FILE00000001 /* MolibooGreeting.swift */; };
 		B1PRESENCES6BUILD0000002 /* MolibooCelebrationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1PRESENCES6FILE00000002 /* MolibooCelebrationView.swift */; };
 		B1PRESENCES1TESTBUILD001 /* MolibooPresenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1PRESENCES1TESTFILE0001 /* MolibooPresenceTests.swift */; };
+		F1217ROOMTESTBUILD000001 /* MolibooRoomTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1217ROOMTESTFILE0000001 /* MolibooRoomTests.swift */; };
 		B1PRESENCES2TESTBUILD001 /* MolibooPresenceS2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1PRESENCES2TESTFILE0001 /* MolibooPresenceS2Tests.swift */; };
 		B1PRESENCES3TESTBUILD001 /* MolibooPresenceS3Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1PRESENCES3TESTFILE0001 /* MolibooPresenceS3Tests.swift */; };
 		B1PRESENCES4TESTBUILD001 /* MolibooPresenceS4Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1PRESENCES4TESTFILE0001 /* MolibooPresenceS4Tests.swift */; };
@@ -253,6 +257,9 @@
 		R50100000000000000000051 /* MonetisationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000051 /* MonetisationModels.swift */; };
 		R50100000000000000000052 /* MonetisationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000052 /* MonetisationService.swift */; };
 		R50100000000000000000053 /* MonetisationSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000053 /* MonetisationSheets.swift */; };
+		R50100000000000000001219 /* MoneyGateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000001219 /* MoneyGateTests.swift */; };
+		R50100000000000000001218 /* MoneyViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000001218 /* MoneyViews.swift */; };
+		R50100000000000000001217 /* MoneyCapability.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000001217 /* MoneyCapability.swift */; };
 		R50100000000000000000054 /* CreatorDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = R40100000000000000000054 /* CreatorDashboardView.swift */; };
 		Q50100000000000000000006 /* SettingsServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = Q40100000000000000000006 /* SettingsServiceTests.swift */; };
 		A03200000000000000000001 /* ModulaAttachment.swift in Sources */ = {isa = PBXBuildFile; fileRef = A03100000000000000000001 /* ModulaAttachment.swift */; };
@@ -426,6 +433,8 @@
 		L50100000000000000000001 /* OnboardingLandingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = L40100000000000000000001 /* OnboardingLandingView.swift */; };
 		L50100000000000000000002 /* OnboardingLandingModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = L40100000000000000000002 /* OnboardingLandingModels.swift */; };
 		L50100000000000000000003 /* OnboardingLandingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = L40100000000000000000003 /* OnboardingLandingTests.swift */; };
+		C12170000000000000000003 /* CinematicIntro.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12170000000000000000001 /* CinematicIntro.swift */; };
+		C12170000000000000000004 /* CinematicIntroTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12170000000000000000002 /* CinematicIntroTests.swift */; };
 		B7E4A91C2D6F4A18B0C3E502 /* SproutIllustration.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7E4A91C2D6F4A18B0C3E501 /* SproutIllustration.swift */; };
 		C8F1A02D3E4B5C6D7E8F9012 /* ShellScenes.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8F1A02D3E4B5C6D7E8F9011 /* ShellScenes.swift */; };
 		D91AB23E4F5C6D7E8091A012 /* SproutStickerPack.swift in Sources */ = {isa = PBXBuildFile; fileRef = D91AB23E4F5C6D7E8091A011 /* SproutStickerPack.swift */; };
@@ -1136,6 +1145,9 @@
 		C0F360AD9C3E61801B42E553 /* MolibooCardCollectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooCardCollectionView.swift; path = Features/Moliboo3D/MolibooCardCollectionView.swift; sourceTree = "<group>"; };
 		699909A12EF8AE3B97932643 /* MolibooWorldParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooWorldParts.swift; path = Features/MolibooWorld/MolibooWorldParts.swift; sourceTree = "<group>"; };
 		014F3220FC6E16BB48F3D447 /* MolibooWorldView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooWorldView.swift; path = Features/MolibooWorld/MolibooWorldView.swift; sourceTree = "<group>"; };
+		F1217ROOMMODELFILE000001 /* MolibooRoomModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooRoomModel.swift; path = Features/MolibooWorld/MolibooRoomModel.swift; sourceTree = "<group>"; };
+		F1217ROOMSCENEFILE000001 /* MolibooRoomScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooRoomScene.swift; path = Features/MolibooWorld/MolibooRoomScene.swift; sourceTree = "<group>"; };
+		F1217ROOMVIEWFILE0000001 /* MolibooRoomView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooRoomView.swift; path = Features/MolibooWorld/MolibooRoomView.swift; sourceTree = "<group>"; };
 		C1213G000000000000000001 /* MolibooTogether.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooTogether.swift; path = Features/MolibooWorld/MolibooTogether.swift; sourceTree = "<group>"; };
 		B1PRESENCES1FILE00000001 /* MolibooPresence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooPresence.swift; path = Features/MolibooWorld/MolibooPresence.swift; sourceTree = "<group>"; };
 		B1PRESENCES2FILE00000001 /* MolibooCareReflection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooCareReflection.swift; path = Features/MolibooWorld/MolibooCareReflection.swift; sourceTree = "<group>"; };
@@ -1145,6 +1157,7 @@
 		B1PRESENCES4FILE00000001 /* MolibooGreeting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooGreeting.swift; path = Features/MolibooWorld/MolibooGreeting.swift; sourceTree = "<group>"; };
 		B1PRESENCES6FILE00000002 /* MolibooCelebrationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooCelebrationView.swift; path = Features/MolibooWorld/MolibooCelebrationView.swift; sourceTree = "<group>"; };
 		B1PRESENCES1TESTFILE0001 /* MolibooPresenceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MolibooPresenceTests.swift; sourceTree = "<group>"; };
+		F1217ROOMTESTFILE0000001 /* MolibooRoomTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MolibooRoomTests.swift; sourceTree = "<group>"; };
 		B1PRESENCES2TESTFILE0001 /* MolibooPresenceS2Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MolibooPresenceS2Tests.swift; sourceTree = "<group>"; };
 		B1PRESENCES3TESTFILE0001 /* MolibooPresenceS3Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MolibooPresenceS3Tests.swift; sourceTree = "<group>"; };
 		B1PRESENCES4TESTFILE0001 /* MolibooPresenceS4Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MolibooPresenceS4Tests.swift; sourceTree = "<group>"; };
@@ -1270,6 +1283,9 @@
 		R40100000000000000000051 /* MonetisationModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MonetisationModels.swift; path = Features/Monetisation/MonetisationModels.swift; sourceTree = "<group>"; };
 		R40100000000000000000052 /* MonetisationService.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MonetisationService.swift; path = Features/Monetisation/MonetisationService.swift; sourceTree = "<group>"; };
 		R40100000000000000000053 /* MonetisationSheets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MonetisationSheets.swift; path = Features/Monetisation/MonetisationSheets.swift; sourceTree = "<group>"; };
+		R40100000000000000001219 /* MoneyGateTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MoneyGateTests.swift; sourceTree = "<group>"; };
+		R40100000000000000001218 /* MoneyViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MoneyViews.swift; path = Features/Monetisation/MoneyViews.swift; sourceTree = "<group>"; };
+		R40100000000000000001217 /* MoneyCapability.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MoneyCapability.swift; path = Features/Monetisation/MoneyCapability.swift; sourceTree = "<group>"; };
 		R40100000000000000000054 /* CreatorDashboardView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CreatorDashboardView.swift; path = Features/Monetisation/CreatorDashboardView.swift; sourceTree = "<group>"; };
 		Q40100000000000000000006 /* SettingsServiceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsServiceTests.swift; sourceTree = "<group>"; };
 		A03100000000000000000001 /* ModulaAttachment.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ModulaAttachment.swift; path = Features/Media/ModulaAttachment.swift; sourceTree = "<group>"; };
@@ -1398,6 +1414,8 @@
 		L40100000000000000000001 /* OnboardingLandingView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OnboardingLandingView.swift; path = Features/Onboarding/OnboardingLandingView.swift; sourceTree = "<group>"; };
 		L40100000000000000000002 /* OnboardingLandingModels.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = OnboardingLandingModels.swift; path = Features/Onboarding/OnboardingLandingModels.swift; sourceTree = "<group>"; };
 		L40100000000000000000003 /* OnboardingLandingTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OnboardingLandingTests.swift; sourceTree = "<group>"; };
+		C12170000000000000000001 /* CinematicIntro.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = CinematicIntro.swift; path = Features/Onboarding/CinematicIntro.swift; sourceTree = "<group>"; };
+		C12170000000000000000002 /* CinematicIntroTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CinematicIntroTests.swift; sourceTree = "<group>"; };
 		B7E4A91C2D6F4A18B0C3E501 /* SproutIllustration.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SproutIllustration.swift; path = DesignSystem/SproutIllustration.swift; sourceTree = "<group>"; };
 		C8F1A02D3E4B5C6D7E8F9011 /* ShellScenes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ShellScenes.swift; path = DesignSystem/ShellScenes.swift; sourceTree = "<group>"; };
 		D91AB23E4F5C6D7E8091A011 /* SproutStickerPack.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SproutStickerPack.swift; path = DesignSystem/SproutStickerPack.swift; sourceTree = "<group>"; };
@@ -2094,6 +2112,7 @@
 				F31000000000000000000011 /* FocusLiveActivityTests.swift */,
 				A03100000000000000000007 /* POST03Tests.swift */,
 				L40100000000000000000003 /* OnboardingLandingTests.swift */,
+				C12170000000000000000002 /* CinematicIntroTests.swift */,
 				B7E4A91C2D6F4A18B0C3E503 /* SproutIllustrationTests.swift */,
 				C8F1A02D3E4B5C6D7E8F9013 /* ShellSceneTests.swift */,
 				90E82691838563A3575C4FEC /* Round29NovTests.swift */,
@@ -2188,6 +2207,7 @@
 				06DB44C2F136EFCF899E8023 /* MOL03StudioTests.swift */,
 				R40100000000000000000050 /* SettingsRealFeaturesTests.swift */,
 				R40100000000000000000055 /* MonetisationTests.swift */,
+				R40100000000000000001219 /* MoneyGateTests.swift */,
 				Q40100000000000000000006 /* SettingsServiceTests.swift */,
 				N40100000000000000000012 /* N4CTests.swift */,
 				3D504633F819299357BABB5D /* Round37Tests.swift */,
@@ -2285,6 +2305,7 @@
 				C1213D000000000000000007 /* MolibooDistrictsTests.swift */,
 				C1213G000000000000000003 /* MolibooTogetherTests.swift */,
 				B1PRESENCES1TESTFILE0001 /* MolibooPresenceTests.swift */,
+				F1217ROOMTESTFILE0000001 /* MolibooRoomTests.swift */,
 				B1PRESENCES2TESTFILE0001 /* MolibooPresenceS2Tests.swift */,
 				B1PRESENCES3TESTFILE0001 /* MolibooPresenceS3Tests.swift */,
 				B1PRESENCES4TESTFILE0001 /* MolibooPresenceS4Tests.swift */,
@@ -2604,6 +2625,7 @@
 				E0A493FF1219781CBA5DC0E1 /* ActivityWeekSparkline.swift */,
 				L40100000000000000000001 /* OnboardingLandingView.swift */,
 				L40100000000000000000002 /* OnboardingLandingModels.swift */,
+				C12170000000000000000001 /* CinematicIntro.swift */,
 				A40100000000000000000006 /* FirstRunModels.swift */,
 				A40100000000000000000007 /* FirstRunView.swift */,
 				A40100000000000000000008 /* AppLockModels.swift */,
@@ -2681,6 +2703,9 @@
 				C1213D000000000000000003 /* MolibooDistrictsView.swift */,
 				C1213D000000000000000005 /* MolibooDistrictView.swift */,
 				014F3220FC6E16BB48F3D447 /* MolibooWorldView.swift */,
+				F1217ROOMMODELFILE000001 /* MolibooRoomModel.swift */,
+				F1217ROOMSCENEFILE000001 /* MolibooRoomScene.swift */,
+				F1217ROOMVIEWFILE0000001 /* MolibooRoomView.swift */,
 				C1213G000000000000000001 /* MolibooTogether.swift */,
 				B1PRESENCES1FILE00000001 /* MolibooPresence.swift */,
 				B1PRESENCES2FILE00000001 /* MolibooCareReflection.swift */,
@@ -2819,6 +2844,8 @@
 				R40100000000000000000051 /* MonetisationModels.swift */,
 				R40100000000000000000052 /* MonetisationService.swift */,
 				R40100000000000000000053 /* MonetisationSheets.swift */,
+				R40100000000000000001218 /* MoneyViews.swift */,
+				R40100000000000000001217 /* MoneyCapability.swift */,
 				R40100000000000000000054 /* CreatorDashboardView.swift */,
 				CS1000000000000000000001 /* CreatorStudioView.swift */,
 				CS1000000000000000000002 /* CreatorStudioEngagement.swift */,
@@ -3492,6 +3519,7 @@
 				F31000000000000000000005 /* FocusLiveActivityTests.swift in Sources */,
 				A03200000000000000000007 /* POST03Tests.swift in Sources */,
 				L50100000000000000000003 /* OnboardingLandingTests.swift in Sources */,
+				C12170000000000000000004 /* CinematicIntroTests.swift in Sources */,
 				B7E4A91C2D6F4A18B0C3E504 /* SproutIllustrationTests.swift in Sources */,
 				C8F1A02D3E4B5C6D7E8F9014 /* ShellSceneTests.swift in Sources */,
 				838563A3575C4FEC6750073B /* Round29NovTests.swift in Sources */,
@@ -3586,6 +3614,7 @@
 				680D9256E1826DE4F3EAEA97 /* MOL03StudioTests.swift in Sources */,
 				R50100000000000000000050 /* SettingsRealFeaturesTests.swift in Sources */,
 				R50100000000000000000055 /* MonetisationTests.swift in Sources */,
+				R50100000000000000001219 /* MoneyGateTests.swift in Sources */,
 				Q50100000000000000000006 /* SettingsServiceTests.swift in Sources */,
 				C59E2B2B2C1ADAAEF63808CA /* NativeFoundationTests.swift in Sources */,
 				EE42BFC40C8F63E8648D72B7 /* FinanceBridgeTests.swift in Sources */,
@@ -3672,6 +3701,7 @@
 				C1213D000000000000000008 /* MolibooDistrictsTests.swift in Sources */,
 				C1213G000000000000000004 /* MolibooTogetherTests.swift in Sources */,
 				B1PRESENCES1TESTBUILD001 /* MolibooPresenceTests.swift in Sources */,
+				F1217ROOMTESTBUILD000001 /* MolibooRoomTests.swift in Sources */,
 				B1PRESENCES2TESTBUILD001 /* MolibooPresenceS2Tests.swift in Sources */,
 				B1PRESENCES3TESTBUILD001 /* MolibooPresenceS3Tests.swift in Sources */,
 				B1PRESENCES4TESTBUILD001 /* MolibooPresenceS4Tests.swift in Sources */,
@@ -3735,6 +3765,7 @@
 				1219781CBA5DC0E14BCD7652 /* ActivityWeekSparkline.swift in Sources */,
 				L50100000000000000000001 /* OnboardingLandingView.swift in Sources */,
 				L50100000000000000000002 /* OnboardingLandingModels.swift in Sources */,
+				C12170000000000000000003 /* CinematicIntro.swift in Sources */,
 				A50100000000000000000006 /* FirstRunModels.swift in Sources */,
 				A50100000000000000000007 /* FirstRunView.swift in Sources */,
 				A50100000000000000000008 /* AppLockModels.swift in Sources */,
@@ -3958,6 +3989,9 @@
 				C1213D000000000000000004 /* MolibooDistrictsView.swift in Sources */,
 				C1213D000000000000000006 /* MolibooDistrictView.swift in Sources */,
 				665A72EAB1D0B7C25F2A312C /* MolibooWorldView.swift in Sources */,
+				F1217ROOMMODELBUILD00001 /* MolibooRoomModel.swift in Sources */,
+				F1217ROOMSCENEBUILD00001 /* MolibooRoomScene.swift in Sources */,
+				F1217ROOMVIEWBUILD000001 /* MolibooRoomView.swift in Sources */,
 				C1213G000000000000000002 /* MolibooTogether.swift in Sources */,
 				B1PRESENCES1BUILD0000001 /* MolibooPresence.swift in Sources */,
 				B1PRESENCES2BUILD0000001 /* MolibooCareReflection.swift in Sources */,
@@ -4088,6 +4122,8 @@
 				R50100000000000000000051 /* MonetisationModels.swift in Sources */,
 				R50100000000000000000052 /* MonetisationService.swift in Sources */,
 				R50100000000000000000053 /* MonetisationSheets.swift in Sources */,
+				R50100000000000000001218 /* MoneyViews.swift in Sources */,
+				R50100000000000000001217 /* MoneyCapability.swift in Sources */,
 				R50100000000000000000054 /* CreatorDashboardView.swift in Sources */,
 				CS2000000000000000000001 /* CreatorStudioView.swift in Sources */,
 				CS2000000000000000000002 /* CreatorStudioEngagement.swift in Sources */,

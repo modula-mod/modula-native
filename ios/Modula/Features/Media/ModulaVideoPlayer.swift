@@ -595,6 +595,11 @@ struct ModulaVideoPlayer: View {
     /// Post media: poster fits (never crops) and loads under a v2 key,
     /// because the v1 disk entry may hold 480 px thumbnail bytes.
     var preservesPosterAspect = false
+    /// Reels paging: keep the suspended player's last frame mounted
+    /// while the page is a neighbour. Dropping the layer the moment
+    /// paging made another page active flashed the poster -- or, with
+    /// no poster, a blank colour gradient -- mid-swipe.
+    var keepsLayerWhenInactive = false
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -602,7 +607,7 @@ struct ModulaVideoPlayer: View {
     var body: some View {
         ZStack {
             if showsPoster { poster }
-            if let player = controller.player, isActive, resource.canPlayVideo {
+            if let player = controller.player, isActive || keepsLayerWhenInactive, resource.canPlayVideo {
                 // Speed: a bare AVPlayerLayer instead of AVKit's VideoPlayer (no hidden transport
                 // controls, gesture recognisers or Now Playing chrome per feed cell). The layer stays
                 // transparent until the first frame is ready, so the poster shows instead of black.

@@ -191,7 +191,7 @@ struct MolibooWorldView: View {
             }
         }
     }
-    enum Route: Hashable { case studio, inventory, photo, together, preview(String), districts, cards, settings }
+    enum Route: Hashable { case studio, inventory, photo, together, room, preview(String), districts, cards, settings }
 
     @Environment(AppEnvironment.self) private var app
     @Environment(\.shellChromeMetrics) private var shellChromeMetrics
@@ -520,7 +520,15 @@ struct MolibooWorldView: View {
                             // server says the reveal is done — no local invention.
                             MolibooGenesisBanner(client: app.client, accountID: genesisAccountID, genesis: genesis)
                         }
+                        if residentState.isResident, let planAccountID = app.auth.account?.accountId {
+                            // The starter plan kept at birth, if one was:
+                            // the card renders nothing at all otherwise.
+                            MolibooBirthStarterPlanCard(accountID: planAccountID)
+                        }
                         if shows("activities"), residentState.isResident { careSections }
+                        if shows("stage"), residentState.isResident, let resident {
+                            MolibooRoomDoor(resident: resident, accountID: app.auth.account?.accountId) { route = .room }
+                        }
                         if shows("collection") { collection.padding(.top, ModulaSpacing.sm) }
                     }
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.25),
@@ -1847,6 +1855,13 @@ struct MolibooWorldView: View {
                     // figure, picture or game standing.
                     .id(resident.registryID)
             } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "heart") }
+        case .room:
+            if let resident {
+                MolibooRoomView(resident: resident, accountID: app.auth.account?.accountId,
+                                outfit: residentOutfit, family: residentFamily,
+                                reduceMotion: reduceMotion) { route = .studio }
+                    .id(resident.registryID)
+            } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "sofa") }
         case .districts: MolibooDistrictsView(resident: resident)
         case .cards: MolibooCardsHomeView()
         case .settings: MolibooSettingsView()

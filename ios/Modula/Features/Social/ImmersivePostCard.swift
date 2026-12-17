@@ -1964,7 +1964,11 @@ struct ImmersivePostCard: View {
                 .accessibilityLabel("Open full-screen player")
             }
         }
-        .padding(8)
+        // The stage can bleed to the screen edge on an identity;
+        // the counter keeps clear of it, whole (2026-12-17 video:
+        // 1/9 tight against the edge, over the last card).
+        .padding(.top, 8)
+        .padding(.trailing, 16)
     }
 
     /// Audio, PDF, document, file, unknown, processing, link and module --

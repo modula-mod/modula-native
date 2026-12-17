@@ -1324,6 +1324,9 @@ struct PostCommentsView: View {
     @State private var translating: String?
     @State private var dropTargeted = false
     @State private var menuComment: SocialComment?
+    /// Comment author whose Money tip sheet is open. Owned here, not by
+    /// the menu, so dismissing the menu cannot take the sheet with it.
+    @State private var moneyTipRecipient: MoneyTipRecipient?
     @State private var shareItem: ShareSheetItem?
     @State private var assistantDraft: MascotAssistantDraft?
     @State private var assistantHandled: Set<String> = []
@@ -1456,6 +1459,12 @@ struct PostCommentsView: View {
         .fullScreenCover(isPresented: $showsScanner) {
             CommentDocumentScanner { pages in Task { for page in pages { await store?.addCameraImage(page) } } }
                 .ignoresSafeArea()
+        }
+        .sheet(item: $moneyTipRecipient) { recipient in
+            ModulaSheet(sizing: .form) {
+                MoneyTipSheetHost(recipient: recipient)
+            }
+            .modulaSheetStyle()
         }
         .sheet(isPresented: $showsSketch) {
             Group {
@@ -2349,6 +2358,18 @@ struct PostCommentsView: View {
             if !comment.text.isEmpty {
                 Button { menuComment = nil; translating = comment.text } label: { Label("Translate", systemImage: "translate") }
             }
+            // modula Money: gates itself, absent for a normal user until
+            // payments are real and this author is positively eligible.
+            if !isOwn(comment), app.auth.isSignedIn, let author = comment.author {
+                MoneyTipMenuButton(recipient: MoneyTipRecipient(
+                    handle: author.handle, displayName: author.displayName,
+                    avatarURL: author.avatarURL, identityKind: nil, context: .comment)) {
+                    menuComment = nil
+                    moneyTipRecipient = MoneyTipRecipient(
+                        handle: author.handle, displayName: author.displayName,
+                        avatarURL: author.avatarURL, identityKind: nil, context: .comment)
+                }
+            }
         }
         Section {
             if comment.parentID == nil, let author = store.postAuthorHandle,
@@ -2824,6 +2845,13 @@ struct PostCommentsSheet: View {
     let postID: SocialPostID
     var commentCount: Int? = nil
     var postAuthorID: String? = nil
+    /// Presented over Reels, which is dark-only. The sheet used to come
+    /// up in the app's light scheme anyway: pale glass over a bright
+    /// video, washed-out secondary text and a translucent sort menu
+    /// (Andrei's 2026-12-17 video). Dark glass keeps Andrei's
+    /// 2026-12-14 no-opaque-background rule and stays readable; the
+    /// shared sort/search control (#894) is untouched.
+    var overVideo = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var selectedDetent: ModulaSheetDetent = .medium
@@ -2868,6 +2896,7 @@ struct PostCommentsSheet: View {
             )
         }
         .engagementPauseAlert()
+        .preferredColorScheme(overVideo ? .dark : nil)
     }
 }
 

@@ -149,8 +149,8 @@ struct RNContributionPackage: Equatable, Sendable {
 
 enum RNContributionError: Error, Equatable {
     case policyRefused, wrongMediaType, digestMismatch, tooLarge, empty
-    case notPlainJavaScript, preludeUnavailable, developmentBundle
-    case descriptorMismatch, incompatibleRelease
+    case notPlainJavaScript, preludeUnavailable, developmentBundle, notProductionMetroBundle
+    case descriptorMismatch, incompatibleRelease, missingContributionRoot
 }
 
 enum RNContributionPreparer {
@@ -235,6 +235,38 @@ enum RNContributionPreparer {
         guard digest(data) == sha256 else { throw RNContributionError.digestMismatch }
         guard isPlainJavaScript(data) else { throw RNContributionError.notPlainJavaScript }
         guard !isDevelopmentBundle(data) else { throw RNContributionError.developmentBundle }
+        guard isProductionMetroBundle(data) else {
+            throw RNContributionError.notProductionMetroBundle
+        }
+        guard namesContributionRoot(data) else {
+            throw RNContributionError.missingContributionRoot
+        }
+    }
+
+    /// The one root name must appear in the bytes. A production Metro
+    /// bundle that registers it carries the literal (minification keeps
+    /// string literals), so a bundle that never names it cannot mount the
+    /// surface the host asks for and is refused here by name instead of
+    /// sitting blank until the 20 s watchdog. The honest limit: naming
+    /// the root is necessary, not sufficient -- a string in dead code
+    /// passes, and only mounting on a phone proves registration.
+    static func namesContributionRoot(_ data: Data) -> Bool {
+        data.range(of: Data(RNContributionPackage.componentName.utf8)) != nil
+    }
+
+    /// The production counterpart, required at byte zero. Metro prepends
+    /// its prelude as the first script and emits it verbatim, so a real
+    /// dev=false bundle starts with exactly this statement; arbitrary
+    /// JavaScript, a hand-written fragment, or a banner in front of the
+    /// prelude is refused rather than mounted and left to fail inside
+    /// Hermes. The honest limit, still: this proves the Metro production
+    /// prelude shape, not authenticity and not that the bundle registers
+    /// ModulaContributionRoot. The digest binds the exact bytes, the
+    /// policy gate decides whether they may run at all, and only a phone
+    /// proves the root mounts.
+    static func isProductionMetroBundle(_ data: Data) -> Bool {
+        let marker = "var __BUNDLE_START_TIME__=globalThis.nativePerformanceNow?nativePerformanceNow():Date.now(),__DEV__=false,"
+        return data.starts(with: Data(marker.utf8))
     }
 
     /// Metro's own development marker, checked against metro 0.87.0
@@ -365,7 +397,12 @@ enum RNContributionSettingsStore {
     static func read(accountID: String, moduleID: String, root: URL = RNContributionSettingsStore.root()) -> [String: JSONValue] {
         guard let data = try? Data(contentsOf: file(accountID: accountID, moduleID: moduleID, root: root)),
               data.count <= maximumBytes,
-              case .object(let values)? = try? JSONDecoder().decode(JSONValue.self, from: data)
+              case .object(let values)? = try? JSONDecoder().decode(JSONValue.self, from: data),
+              // Re-checked at read, not only at write: a settings file
+              // edited or corrupted on disk must not hand JavaScript more
+              // keys, or other keys, than the bridge would ever store.
+              values.count <= maximumKeys,
+              values.keys.allSatisfy({ ProductUIFunctionInvokeContract.isPropertyName($0) })
         else { return [:] }
         return values
     }

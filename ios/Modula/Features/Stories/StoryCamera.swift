@@ -21,6 +21,84 @@ enum StoryCameraLayout {
     static let minimumControl: CGFloat = 44
 }
 
+/// Which mode labels rest on screen together. The old scrolling
+/// strip rested with a word cut in half at the edge; this shows
+/// the selected mode and its neighbours in full, and tapping a
+/// neighbour moves the window, so every full label is reachable
+/// and none is ever clipped as the resting state.
+enum StoryCameraModeWindow {
+    static func visible(modes: [StoryCaptureMode], selected: StoryCaptureMode) -> [StoryCaptureMode] {
+        guard modes.count > 3, let index = modes.firstIndex(of: selected) else { return modes }
+        let start = min(max(index - 1, 0), modes.count - 3)
+        return Array(modes[start..<(start + 3)])
+    }
+}
+
+/// Which chrome the capture stage may honestly draw. `blocked`
+/// (starting, refused or unavailable) never offers a shutter,
+/// but it never traps either: the library is always there, plus
+/// the non-camera modes this stage was allowed (Create, Layout).
+enum StoryCameraChrome: Equatable {
+    case live
+    case blocked(nonCameraModes: [StoryCaptureMode])
+}
+
+/// What the camera can honestly offer in each mode. Recorded
+/// video taps the raw capture session, so a preview filter or
+/// effect would be missing from the file: filters and effects
+/// are offered only where the captured output really carries
+/// them (photo), never dressed up over a raw recording.
+enum StoryCameraAvailability {
+    static func offersFiltersAndEffects(mode: StoryCaptureMode) -> Bool { mode == .photo }
+
+    /// The shutter is live only once a real frame exists to
+    /// capture (the AR sessions own their own snapshot).
+    static func captureReady(mode: StoryCaptureMode, isReady: Bool, hasFrame: Bool, usesAREffect: Bool) -> Bool {
+        if mode == .ar || usesAREffect { return true }
+        return isReady && hasFrame
+    }
+
+    /// A face effect with no face in frame must say so, not sit
+    /// silently doing nothing. A Forge face glyph leaves the
+    /// built-in effect at none, so it carries its own title here
+    /// and gets the same honest hint.
+    static func faceHint(effect: StoryCameraEffect, faceCount: Int,
+                         forgeFaceTitle: String? = nil) -> String? {
+        guard faceCount == 0 else { return nil }
+        if effect.needsFaces {
+            return "No face yet — \(effect.title) appears when the camera sees one"
+        }
+        guard let title = forgeFaceTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !title.isEmpty else { return nil }
+        return "No face yet — \(title) appears when the camera sees one"
+    }
+
+    /// Starting, refused or unavailable: no shutter, rail or mode
+    /// strip pretending to work over a black screen — but a person
+    /// who refuses camera access, or whose camera never starts,
+    /// can still pick from the library or make a text or layout
+    /// story. The AR sessions own their own camera, so they stay
+    /// live here exactly as before.
+    static func chrome(mode: StoryCaptureMode, denied: Bool, unavailable: Bool,
+                       hasFrame: Bool, usesAREffect: Bool,
+                       allowedModes: [StoryCaptureMode]?) -> StoryCameraChrome {
+        guard mode != .ar, !usesAREffect, denied || unavailable || !hasFrame else { return .live }
+        return .blocked(nonCameraModes: [StoryCaptureMode.text, .layout].filter {
+            allowedModes?.contains($0) ?? true
+        })
+    }
+}
+
+/// One readable chrome treatment over any preview, bright or
+/// dark: a dark fill and a light rim, instead of translucent
+/// glass that vanished on a light scene.
+private extension View {
+    func storyCameraControl(in shape: some Shape) -> some View {
+        background(Color.black.opacity(0.58), in: shape)
+            .overlay { shape.stroke(Color.white.opacity(0.30), lineWidth: 1) }
+    }
+}
+
 enum StoryCameraAudioTruth {
     /// True only once we know the session has no microphone input.
     /// While the system prompt is still undecided we claim nothing;
@@ -511,8 +589,8 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
                 ])
             }
         } else if effect == .beauty {
-            let smooth = image.clampedToExtent().applyingGaussianBlur(sigma: 5).cropped(to: extent)
-                .applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0.45)])
+            let smooth = image.clampedToExtent().applyingGaussianBlur(sigma: 9).cropped(to: extent)
+                .applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0.55)])
             image = smooth.composited(over: image)
                 .applyingFilter("CIColorControls", parameters: [kCIInputBrightnessKey: 0.02, kCIInputSaturationKey: 1.05])
         }
@@ -689,6 +767,7 @@ struct StoryCaptureStage: View {
     @State private var showsEffectBrowser = false
     @State private var effectsStore: CameraEffectStore?
     @State private var showsEffects = false
+    @State private var showsFilters = false
     @State private var flashOn = false
     @State private var timerSeconds = 0
     @State private var countdown: Int?
@@ -733,7 +812,7 @@ struct StoryCaptureStage: View {
     private var modes: [StoryCaptureMode] {
         (allowedModes ?? StoryCaptureMode.allCases).filter { item in
             if usesAREffect, item != .photo { return false }
-            if item == .video, !canVideo { return false }
+            if !canVideo, item == .video || item == .boomerang || item == .handsFree { return false }
             if item == .ar, !StoryARController.isSupported { return false }
             return true
         }
@@ -895,6 +974,15 @@ struct StoryCaptureStage: View {
         .onChange(of: mode) { old, new in
             clearFocusMark()
             if usesAREffect { return }
+            if !StoryCameraAvailability.offersFiltersAndEffects(mode: new) {
+                // A recording would drop the look, so it leaves
+                // with the mode instead of previewing a lie.
+                showsEffects = false
+                showsFilters = false
+                if selectedEffect != .none { selectedEffect = .none }
+                effect = .none
+                filterID = "none"
+            }
             if new == .ar { engine.stop() } else if old == .ar { engine.start() }
         }
         .onChange(of: backdropItems) { _, items in
@@ -955,9 +1043,9 @@ struct StoryCaptureStage: View {
     @ViewBuilder
     private var preview: some View {
         if engine.denied {
-            notice("Camera access is off", symbol: "camera.fill", settings: true)
+            notice("Camera access is off", message: "Allow camera access in Settings to take photos and video, or use the options below.", symbol: "camera.fill", settings: true)
         } else if let message = engine.unavailable {
-            notice(message, symbol: "camera", settings: false)
+            notice(message, message: "You can still use the options below, or close this and try again.", symbol: "camera", settings: false)
         } else if let frame = engine.frame {
             GeometryReader { geo in
                 let frameSize = CGSize(width: frame.width, height: frame.height)
@@ -1013,14 +1101,28 @@ struct StoryCaptureStage: View {
                 }
             }
         } else {
-            ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 14) {
+                ProgressView().tint(.white).controlSize(.large)
+                Text("Starting camera…")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Starting camera")
         }
     }
 
-    private func notice(_ title: String, symbol: String, settings: Bool) -> some View {
+    private func notice(_ title: String, message: String? = nil, symbol: String, settings: Bool) -> some View {
         VStack(spacing: 10) {
             Image(systemName: symbol).font(.title)
-            Text(title).font(.subheadline).multilineTextAlignment(.center)
+            Text(title).font(.headline).multilineTextAlignment(.center)
+            if let message {
+                Text(message)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.72))
+                    .multilineTextAlignment(.center)
+            }
             if settings {
                 Button("Open Settings") {
                     if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
@@ -1030,13 +1132,35 @@ struct StoryCaptureStage: View {
                 .contentShape(Rectangle())
             }
         }
-        .foregroundStyle(.white.opacity(0.8))
+        .foregroundStyle(.white.opacity(0.9))
+        .padding(.horizontal, 36)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: Chrome
 
+    private var chromePolicy: StoryCameraChrome {
+        StoryCameraAvailability.chrome(mode: mode, denied: engine.denied,
+                                       unavailable: engine.unavailable != nil,
+                                       hasFrame: engine.frame != nil,
+                                       usesAREffect: usesAREffect,
+                                       allowedModes: allowedModes)
+    }
+
+    @ViewBuilder
     private var chrome: some View {
+        if case .blocked(let nonCameraModes) = chromePolicy {
+            VStack(spacing: 0) {
+                HStack {
+                    circle("xmark", label: "Close", id: "story.camera.close", action: onClose)
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 6)
+                Spacer(minLength: 0)
+                blockedRoutes(nonCameraModes)
+            }
+        } else {
         VStack(spacing: 0) {
             topBar
                 .padding(.horizontal, 14)
@@ -1065,18 +1189,60 @@ struct StoryCaptureStage: View {
             .padding(.leading, 12)
             .padding(.top, 4)
             Spacer(minLength: 0)
-            if showsEffects, mode != .ar { effectsTray.transition(motion.transition(.move(edge: .bottom).combined(with: .opacity))) }
+            if showsEffects, StoryCameraAvailability.offersFiltersAndEffects(mode: mode) { effectsTray.transition(motion.transition(.move(edge: .bottom).combined(with: .opacity))) }
             if mode == .video { speedRow.padding(.bottom, 6) }
             if mode == .ar { arStickerRow.padding(.bottom, 6) }
+            if let hint = StoryCameraAvailability.faceHint(
+                   effect: effect, faceCount: engine.faces.count,
+                   forgeFaceTitle: faceOverlayGlyph == nil ? nil : selectedEffect.title),
+               StoryCameraAvailability.offersFiltersAndEffects(mode: mode) {
+                Label(hint, systemImage: "face.dashed")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .storyCameraControl(in: Capsule())
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
+                    .accessibilityIdentifier("story.camera.faceHint")
+            }
             bottomControls
-                .padding(.top, 28)
+                .padding(.top, 20)
                 .background(alignment: .bottom) { scrim(top: false) }
+        }
+        }
+    }
+
+    /// The routes that need no camera, offered while the camera is
+    /// starting, refused or unavailable: the library always, plus
+    /// Create and Layout where this stage allows them. No shutter
+    /// and no capture mode appears here, so nothing pretends a
+    /// frame exists.
+    private func blockedRoutes(_ nonCameraModes: [StoryCaptureMode]) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { blockedRouteButtons(nonCameraModes) }
+            VStack(spacing: 10) { blockedRouteButtons(nonCameraModes) }
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 18)
+    }
+
+    @ViewBuilder
+    private func blockedRouteButtons(_ nonCameraModes: [StoryCaptureMode]) -> some View {
+        railItem("photo.on.rectangle.angled", "Library") { showsLibrary = true }
+            .accessibilityIdentifier("story.create.library")
+        if nonCameraModes.contains(.text) {
+            railItem("textformat", "Create") { onText() }
+        }
+        if nonCameraModes.contains(.layout) {
+            railItem("rectangle.split.2x2", "Layout") { onLayout() }
         }
     }
 
     private func scrim(top: Bool) -> some View {
         LinearGradient(
-            colors: top ? [.black.opacity(0.5), .clear] : [.clear, .black.opacity(0.55)],
+            colors: top ? [.black.opacity(0.68), .clear] : [.clear, .black.opacity(0.72)],
             startPoint: .top, endPoint: .bottom
         )
         .ignoresSafeArea()
@@ -1098,25 +1264,29 @@ struct StoryCaptureStage: View {
                     .font(.caption.monospacedDigit().weight(.bold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 10).frame(height: 30)
-                    .modulaGlass(in: Capsule())
+                    .storyCameraControl(in: Capsule())
             }
             Spacer()
             ModulaGlassGroup(spacing: 8) {
                 HStack(spacing: 8) {
+                    if mode != .ar, !usesAREffect {
                     circle(flashOn ? "bolt.fill" : "bolt.slash.fill", label: flashOn ? "Flash on" : "Flash off", id: "story.camera.flash") {
                         flashOn.toggle()
                         HapticEngine.shared.play(.selection)
+                    }
                     }
                     circle(timerSeconds == 0 ? "timer" : "\(timerSeconds).circle", label: timerSeconds == 0 ? "Timer off" : "Timer \(timerSeconds) seconds", id: "story.camera.timer") {
                         timerSeconds = timerSeconds == 0 ? 3 : (timerSeconds == 3 ? 10 : 0)
                         HapticEngine.shared.play(.selection)
                     }
                     .disabled(engine.isRecording || countdown != nil)
+                    if mode != .ar, !usesAREffect {
                     circle("arrow.triangle.2.circlepath.camera", label: "Flip camera", id: "story.camera.flip") {
                         engine.flip()
                         HapticEngine.shared.play(.selection)
                     }
                     .disabled(engine.isRecording)
+                    }
                 }
             }
         }
@@ -1189,7 +1359,7 @@ struct StoryCaptureStage: View {
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(selected ? Color.black : Color.white)
                         .frame(minWidth: StoryCameraLayout.minimumControl, minHeight: StoryCameraLayout.minimumControl)
-                        .background(selected ? Color.white : Color.white.opacity(0.14), in: Capsule())
+                        .background(selected ? Color.white : Color.black.opacity(0.58), in: Capsule())
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -1247,10 +1417,17 @@ struct StoryCaptureStage: View {
     private var leftRail: some View {
         VStack(alignment: .leading, spacing: 12) {
             if allowedModes?.contains(.text) ?? true { railItem("textformat", "Create") { onText() } }
-            railItem("face.smiling", "Effects", active: showsEffects || effect != .none) { showsEffects.toggle() }
+            if StoryCameraAvailability.offersFiltersAndEffects(mode: mode) {
+                railItem("face.smiling", "Effects", active: showsEffects || effect != .none) {
+                    showsEffects.toggle()
+                    if showsEffects { showsFilters = false }
+                }
+            }
             if allowedModes?.contains(.layout) ?? true { railItem("rectangle.split.2x2", "Layout") { onLayout() } }
-            railItem("plus.magnifyingglass", "Zoom 2×", active: engine.zoom > 1.5) {
-                engine.setZoom(engine.zoom > 1.5 ? 1 : 2)
+            if mode != .ar, !usesAREffect {
+                railItem("plus.magnifyingglass", engine.zoom > 1.5 ? "Zoom 1×" : "Zoom 2×", active: engine.zoom > 1.5) {
+                    engine.setZoom(engine.zoom > 1.5 ? 1 : 2)
+                }
             }
         }
     }
@@ -1260,19 +1437,19 @@ struct StoryCaptureStage: View {
             action()
             HapticEngine.shared.play(.selection)
         } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: 7) {
                 Image(systemName: symbol)
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(active ? Color.black : Color.white)
-                    .frame(width: StoryCameraLayout.minimumControl, height: StoryCameraLayout.minimumControl)
-                    .background { if active { Circle().fill(.white) } }
-                    .modulaGlass(in: Circle())
+                    .font(.system(size: 16, weight: .semibold))
                 Text(title)
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.6), radius: 3, y: 1)
+                    .fixedSize()
             }
-            .contentShape(Rectangle())
+            .foregroundStyle(active ? Color.black : Color.white)
+            .padding(.horizontal, 12)
+            .frame(minHeight: StoryCameraLayout.minimumControl)
+            .background { if active { Capsule().fill(.white) } }
+            .storyCameraControl(in: Capsule())
+            .contentShape(Capsule())
         }
         .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
         .accessibilityLabel(title)
@@ -1286,7 +1463,7 @@ struct StoryCaptureStage: View {
                 .foregroundStyle(.white)
                 .contentTransition(motion.symbolContentTransition)
                 .frame(width: StoryCameraLayout.minimumControl, height: StoryCameraLayout.minimumControl)
-                .modulaGlass(in: Circle(), interactive: true)
+                .storyCameraControl(in: Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -1308,12 +1485,13 @@ struct StoryCaptureStage: View {
                                 Text(item.glyph)
                                     .font(.system(size: 26))
                                     .frame(width: 54, height: 54)
-                                    .modulaGlass(in: Circle())
+                                    .background(Color.white.opacity(0.14), in: Circle())
                                     .overlay(Circle().strokeBorder(effect == item ? Color.white : .clear, lineWidth: 2.5))
                                 Text(item.title)
-                                    .font(.caption2.weight(.semibold))
+                                    .font(.caption.weight(.semibold))
                                     .foregroundStyle(.white)
-                                    .shadow(color: .black.opacity(0.6), radius: 2)
+                                    .lineLimit(1)
+                                    .frame(width: 68)
                             }
                         }
                         .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: nil))
@@ -1329,11 +1507,11 @@ struct StoryCaptureStage: View {
                                 .font(.system(size: 22, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .frame(width: 54, height: 54)
-                                .modulaGlass(in: Circle())
+                                .background(Color.white.opacity(0.14), in: Circle())
                             Text("Browse")
-                                .font(.caption2.weight(.semibold))
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(.white)
-                                .shadow(color: .black.opacity(0.6), radius: 2)
+                                .frame(width: 68)
                         }
                     }
                     .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: nil))
@@ -1351,104 +1529,130 @@ struct StoryCaptureStage: View {
                         .padding(.horizontal, 14).frame(minHeight: StoryCameraLayout.minimumControl)
                 }
                 .buttonStyle(.plain)
-                // Glass on the picker itself: its label closure is nonisolated (Debug strict concurrency).
-                .modulaGlass(in: Capsule(), interactive: false)
+                .background(Color.white.opacity(0.16), in: Capsule())
             }
         }
-        .padding(.bottom, 6)
+        .padding(.vertical, 12)
+        .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 1) }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 8)
     }
 
     private var bottomControls: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 10) {
+            if showsFilters, StoryCameraAvailability.offersFiltersAndEffects(mode: mode) {
+                filterTray
+                    .transition(motion.transition(.move(edge: .bottom).combined(with: .opacity)))
+            }
+            // The shutter owns the centre. Filters used to scroll
+            // through its ring, which crowded it with coloured
+            // circles and pushed it off centre; they now live in
+            // their own labelled tray behind one clear button.
             ZStack {
-                if mode == .photo || mode == .handsFree || mode == .boomerang || (mode == .video && clips.isEmpty && !engine.isRecording) {
-                    filterCarousel
-                }
                 shutter
+                HStack(alignment: .center) {
+                    if mode == .video, !clips.isEmpty {
+                        Button { undoClip() } label: {
+                            Image(systemName: "arrow.uturn.backward")
+                                .font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                                .frame(width: 48, height: 48)
+                                .storyCameraControl(in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(engine.isRecording || merging)
+                        .accessibilityLabel("Undo last clip")
+                    } else {
+                        Button {
+                            showsLibrary = true
+                            HapticEngine.shared.play(.selection)
+                        } label: {
+                            VStack(spacing: 3) {
+                                Image(systemName: "photo.on.rectangle.angled")
+                                    .font(.system(size: 18, weight: .semibold))
+                                Text("Library").font(.caption2.weight(.semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .frame(width: 64, height: 56)
+                            .storyCameraControl(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Photo library")
+                        .accessibilityIdentifier("story.create.library")
+                    }
+                    Spacer(minLength: 0)
+                    if mode == .video, !clips.isEmpty {
+                        Button { finishClips() } label: {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 17, weight: .bold))
+                                .frame(width: 48, height: 48)
+                                .modulaPrimaryCTA(in: Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(engine.isRecording || merging)
+                        .accessibilityLabel(clips.count == 1 ? "Done, use 1 clip" : "Done, use \(clips.count) clips")
+                    } else if StoryCameraAvailability.offersFiltersAndEffects(mode: mode) {
+                        Button {
+                            showsFilters.toggle()
+                            if showsFilters { showsEffects = false }
+                            HapticEngine.shared.play(.selection)
+                        } label: {
+                            VStack(spacing: 3) {
+                                Image(systemName: "camera.filters")
+                                    .font(.system(size: 18, weight: .semibold))
+                                Text("Filters").font(.caption2.weight(.semibold))
+                            }
+                            .foregroundStyle(showsFilters ? Color.black : Color.white)
+                            .frame(width: 64, height: 56)
+                            .background { if showsFilters { RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.white) } }
+                            .storyCameraControl(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Filters")
+                        .accessibilityAddTraits(showsFilters ? .isSelected : [])
+                        .accessibilityIdentifier("story.camera.filters")
+                    } else {
+                        Color.clear.frame(width: 64, height: 56)
+                    }
+                }
             }
-            .frame(height: 96)
+            .frame(height: 92)
+            .padding(.horizontal, 16)
 
-            HStack(alignment: .center) {
-                if mode == .video, !clips.isEmpty {
-                    Button { undoClip() } label: {
-                        Image(systemName: "arrow.uturn.backward")
-                            .font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                            .modulaGlass(in: Circle(), interactive: true)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(engine.isRecording || merging)
-                    .accessibilityLabel("Undo last clip")
-                } else {
-                Button {
-                    showsLibrary = true
-                    HapticEngine.shared.play(.selection)
-                } label: {
-                    Image(systemName: "photo.on.rectangle.angled")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .modulaGlass(in: RoundedRectangle(cornerRadius: 12, style: .continuous), interactive: true)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Photo library")
-                .accessibilityIdentifier("story.create.library")
-                }
-                modePicker
-                if mode == .video, !clips.isEmpty {
-                    Button { finishClips() } label: {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 17, weight: .bold))
-                            .frame(width: 44, height: 44)
-                            .modulaPrimaryCTA(in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(engine.isRecording || merging)
-                    .accessibilityLabel(clips.count == 1 ? "Done, use 1 clip" : "Done, use \(clips.count) clips")
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 8)
+            modePicker
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
         }
     }
 
-    /// Capture modes, iOS Camera style: full-word labels that scroll, the active one centred and
-    /// bold. Nothing is cut off; the edges fade instead.
+    /// The selected mode and its neighbours, every label in full.
+    /// Tapping a neighbour moves the window (see
+    /// StoryCameraModeWindow), so Boomerang and Hands-free are
+    /// reached whole, never as a clipped fragment at the edge.
     private var modePicker: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 18) {
-                    ForEach(modes, id: \.self) { item in
-                        let on = item == mode
-                        Button { select(item) } label: {
-                            Text(item.rawValue.uppercased())
-                                .font(.system(size: 13, weight: on ? .bold : .semibold))
-                                .kerning(0.6)
-                                .foregroundStyle(on ? Color.black : Color.white.opacity(0.75))
-                                .fixedSize()
-                                .padding(.horizontal, on ? 12 : 2)
-                                .frame(minWidth: StoryCameraLayout.minimumControl, minHeight: StoryCameraLayout.minimumControl)
-                                .background { if on { Capsule().fill(.white).frame(height: 30) } }
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .id(item)
-                        .accessibilityLabel(item.rawValue)
-                        .accessibilityAddTraits(on ? .isSelected : [])
-                        .accessibilityIdentifier("story.camera.mode.\(item.rawValue)")
-                    }
+        HStack(spacing: 4) {
+            ForEach(StoryCameraModeWindow.visible(modes: modes, selected: mode), id: \.self) { item in
+                let on = item == mode
+                Button { select(item) } label: {
+                    Text(item.rawValue.uppercased())
+                        .font(.system(size: 12, weight: on ? .bold : .semibold))
+                        .kerning(0.4)
+                        .foregroundStyle(on ? Color.black : Color.white)
+                        .fixedSize()
+                        .padding(.horizontal, 12)
+                        .frame(minWidth: StoryCameraLayout.minimumControl, minHeight: StoryCameraLayout.minimumControl)
+                        .background { if on { Capsule().fill(.white).frame(height: 32) } }
+                        .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 120)
-                .animation(motion.animation(.spring(response: 0.32, dampingFraction: 0.8)), value: mode)
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.rawValue)
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityIdentifier("story.camera.mode.\(item.rawValue)")
             }
-            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.16),
-                                         .init(color: .black, location: 0.84), .init(color: .clear, location: 1)],
-                                 startPoint: .leading, endPoint: .trailing))
-            .onAppear { proxy.scrollTo(mode, anchor: .center) }
-            .onChange(of: mode) { _, next in withAnimation(motion.animation(.spring(response: 0.35, dampingFraction: 0.85))) { proxy.scrollTo(next, anchor: .center) } }
         }
-        .frame(minHeight: StoryCameraLayout.minimumControl)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, minHeight: StoryCameraLayout.minimumControl)
+        .storyCameraControl(in: Capsule())
+        .animation(motion.animation(.spring(response: 0.32, dampingFraction: 0.85)), value: mode)
         .disabled(engine.isRecording || countdown != nil || !clips.isEmpty)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Capture mode")
@@ -1478,50 +1682,43 @@ struct StoryCaptureStage: View {
         }
     }
 
-    /// Instagram-style: filters scroll *through* the shutter ring; the centred one is live.
-    private var filterCarousel: some View {
-        GeometryReader { geo in
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 14) {
-                    ForEach(StoryFilter.catalog) { item in
-                        Circle()
-                            .fill(filterTint(item.id))
-                            .overlay {
-                                // "None" sits inside the shutter ring: no glyph there.
-                                if item.id != "none" {
-                                    Image(systemName: item.systemImage).font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+    /// Labelled filters in their own tray. Every look here is a
+    /// real Core Image chain in the frame pipeline, so the photo
+    /// carries exactly what the preview showed.
+    private var filterTray: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(StoryFilter.catalog) { item in
+                    Button { selectFilter(item.id) } label: {
+                        VStack(spacing: 4) {
+                            Circle()
+                                .fill(filterTint(item.id))
+                                .overlay {
+                                    Image(systemName: item.systemImage)
+                                        .font(.system(size: 17, weight: .semibold))
+                                        .foregroundStyle(.white)
                                 }
-                            }
-                            .scaleEffect(motion.isReduced || filterID == item.id ? 1 : 0.86)
-                            .animation(motion.animation(.spring(response: 0.3, dampingFraction: 0.7)), value: filterID)
-                            .frame(width: 58, height: 58)
-                            .overlay(Circle().strokeBorder(.white.opacity(filterID == item.id ? 1 : 0.5), lineWidth: filterID == item.id ? 2.5 : 1))
-                            .id(Optional(item.id))
-                            .onTapGesture { selectFilter(item.id) }
-                            .accessibilityElement()
-                            .accessibilityLabel("\(item.title) filter")
-                            .accessibilityAddTraits(filterID == item.id ? [.isButton, .isSelected] : [.isButton])
-                            .accessibilityAction { selectFilter(item.id) }
+                                .frame(width: 50, height: 50)
+                                .overlay(Circle().strokeBorder(.white.opacity(filterID == item.id ? 1 : 0.35), lineWidth: filterID == item.id ? 2.5 : 1))
+                            Text(item.title)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                                .frame(width: 68)
+                        }
                     }
+                    .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: nil))
+                    .accessibilityLabel("\(item.title) filter")
+                    .accessibilityAddTraits(filterID == item.id ? .isSelected : [])
                 }
-                .scrollTargetLayout()
             }
-            .modulaHorizontalRail()
-            .contentMargins(.horizontal, max((geo.size.width - 58) / 2, 0), for: .scrollContent)
-            .scrollTargetBehavior(.viewAligned)
-            .scrollPosition(id: $filterID, anchor: .center)
-            .frame(height: 96)
-            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.2), .init(color: .black, location: 0.8), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
+            .padding(.horizontal, 14)
         }
-        .overlay(alignment: .top) {
-            if let id = filterID, id != "none", let f = StoryFilter.catalog.first(where: { $0.id == id }) {
-                Text(f.title)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.6), radius: 2)
-                    .offset(y: -20)
-            }
-        }
+        .modulaHorizontalRail()
+        .padding(.vertical, 12)
+        .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 1) }
+        .padding(.horizontal, 10)
     }
 
     private func selectFilter(_ id: String) {
@@ -1570,7 +1767,8 @@ struct StoryCaptureStage: View {
             }
         }
         .accessibilityIdentifier("story.camera.shutter")
-        .disabled(mode != .ar && !engine.isReady)
+        .disabled(!StoryCameraAvailability.captureReady(mode: mode, isReady: engine.isReady, hasFrame: engine.frame != nil, usesAREffect: usesAREffect))
+        .opacity(StoryCameraAvailability.captureReady(mode: mode, isReady: engine.isReady, hasFrame: engine.frame != nil, usesAREffect: usesAREffect) ? 1 : 0.45)
     }
 
     private var shutterGesture: some Gesture {
@@ -1794,7 +1992,8 @@ struct StoryCaptureStage: View {
     private var swipeFilterGesture: some Gesture {
         DragGesture(minimumDistance: 40)
             .onEnded { value in
-                guard abs(value.translation.width) > abs(value.translation.height) * 1.5 else { return }
+                guard StoryCameraAvailability.offersFiltersAndEffects(mode: mode),
+                      abs(value.translation.width) > abs(value.translation.height) * 1.5 else { return }
                 let ids = StoryFilter.catalog.map(\.id)
                 let i = ids.firstIndex(of: filterID ?? "none") ?? 0
                 let next = value.translation.width < 0 ? min(i + 1, ids.count - 1) : max(i - 1, 0)

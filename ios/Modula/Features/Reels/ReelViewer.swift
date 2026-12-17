@@ -152,7 +152,8 @@ struct ReelFeedView: View {
         .toolbar(.hidden, for: .navigationBar)
         .onAppear {
             if let focusID { app.reels.activate(focusID) }
-            else if let restored = app.reels.restoredID { app.reels.activate(restored) }
+            else if let restored = app.reels.restoredID, visibleItems.contains(where: { $0.id == restored }) { app.reels.activate(restored) }
+            else if !visibleItems.contains(where: { $0.id == app.reels.activeID }), let first = visibleItems.first { app.reels.activate(first.id) }
             prefetchNeighbours(of: app.reels.activeID)
         }
         .overlay(alignment: .top) {
@@ -266,7 +267,7 @@ struct ReelFeedView: View {
         .accessibilityAction(.escape) { app.navigation.close() }
         .sheet(isPresented: $showsComments) {
             if let reel = current, reel.postID != nil {
-                PostCommentsSheet(postID: reel.postID ?? reel.id)
+                PostCommentsSheet(postID: reel.postID ?? reel.id, overVideo: true)
             }
         }
         .fullScreenCover(isPresented: $showsLive) { LiveHostFlow() }
@@ -378,6 +379,10 @@ struct ReelFeedView: View {
                         }
                     )
                     .containerRelativeFrame(.vertical)
+                    // Chrome, scrims and the poster belong to this page
+                    // alone: nothing may paint into the neighbour while
+                    // paging (safe-area-ignoring layers did).
+                    .clipped()
                     .modifier(ReelPageTransition(reduceMotion: reduceMotion))
                     .id(reel.id)
                 }
@@ -481,6 +486,10 @@ struct ReelPageView: View {
     @State private var seekTick = 0
     /// A retry or processing check is re-reading the server.
     @State private var isRefreshingReel = false
+    /// Transient tap feedback ("play.fill"/"pause.fill"), cleared shortly
+    /// after the tap so no glyph sits over the video permanently.
+    @State private var tapFeedback: String?
+    @State private var tapFeedbackTask: Task<Void, Never>?
 
     private var isPlayable: Bool {
         reel.availability == .playable && app.reels.capabilities.videoPlayback
@@ -658,6 +667,17 @@ struct ReelPageView: View {
             ReelSeekRipple(side: seekSide, trigger: seekTick)
             ReelScrubTimeBubble(controller: playback)
             playbackStatus
+            if let tapFeedback {
+                Image(systemName: tapFeedback)
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 68, height: 68)
+                    .modulaGlass(in: Circle(), interactive: false, tint: .black.opacity(0.35), specular: true)
+                    .environment(\.colorScheme, .dark)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
+            }
             if let anchor = reactionAnchor {
                 reactionLayer(anchor: anchor)
             }
@@ -735,7 +755,7 @@ struct ReelPageView: View {
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
                         .contentShape(Circle())
-                        .modulaGlass(in: Circle(), tint: .black.opacity(0.25), specular: true)
+                        .modulaGlass(in: Circle(), tint: .black.opacity(0.45), specular: true)
                         .environment(\.colorScheme, .dark)
                 }
                 .buttonStyle(.plain)
@@ -845,7 +865,20 @@ struct ReelPageView: View {
     }
 
     private func togglePlaybackIfPlayable() {
-        if isPlayable { playback.toggle() }
+        if isPlayable { toggleWithFeedback() }
+    }
+
+    private func toggleWithFeedback() {
+        playback.toggle()
+        tapFeedbackTask?.cancel()
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
+            tapFeedback = playback.wantsPlayback ? "play.fill" : "pause.fill"
+        }
+        tapFeedbackTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(650))
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { tapFeedback = nil }
+        }
     }
 
     private func handlePlayToEnd(_ note: Notification) {
@@ -992,7 +1025,7 @@ struct ReelPageView: View {
         }
         .exclusively(before: TapGesture().onEnded {
             guard isPlayable, !showsQuickMenu else { return }
-            playback.toggle()
+            toggleWithFeedback()
             HapticEngine.shared.play(.selection)
         })
     }
@@ -1072,26 +1105,33 @@ struct ReelPageView: View {
     /// server first, buffering, loading, or the play glyph for a video
     /// the person paused (or autoplay never started).
     @ViewBuilder private var playbackStatus: some View {
-        if isActive, !showsQuickMenu {
-            if !app.reels.capabilities.videoPlayback || reel.availability == .unavailable {
+        if !showsQuickMenu {
+            switch ReelPlaybackPresentation.resolve(
+                isActive: isActive, playbackAllowed: playbackAllowedHere,
+                videoPlaybackEnabled: app.reels.capabilities.videoPlayback,
+                availability: reel.availability, state: playback.state, holdPaused: holdPaused
+            ) {
+            case .none:
+                EmptyView()
+            case .unavailable:
                 statusCard(symbol: "video.slash", title: "Video unavailable",
                            message: "This reel has no playable video right now.",
                            actionTitle: "Check again", identifier: "reels.unavailable") {
                     Task { await checkReelAgain() }
                 }
-            } else if reel.availability == .processing {
+            case .processing:
                 statusCard(symbol: "hourglass", title: "Processing video",
                            message: "This reel will play here as soon as the server has finished it.",
                            actionTitle: "Check again", identifier: "reels.processing") {
                     Task { await checkReelAgain() }
                 }
-            } else if playback.state == .failed {
+            case .failed:
                 statusCard(symbol: "exclamationmark.triangle", title: "Couldn't play this video",
                            message: playback.failure?.userMessage ?? "This video could not be played on this device.",
                            actionTitle: "Try again", identifier: "reels.retry") {
                     Task { await retryPlayback() }
                 }
-            } else if playback.state == .stalled {
+            case .buffering:
                 HStack(spacing: 8) {
                     ProgressView().tint(.white).controlSize(.small)
                     Text("Buffering").font(.footnote.weight(.semibold))
@@ -1104,18 +1144,19 @@ struct ReelPageView: View {
                 .allowsHitTesting(false)
                 .accessibilityLabel("Buffering video")
                 .accessibilityIdentifier("reels.buffering")
-            } else if playback.state == .preparing, playback.wantsPlayback {
+            case .loading:
                 ProgressView()
                     .tint(.white)
                     .controlSize(.large)
                     .allowsHitTesting(false)
                     .accessibilityLabel("Loading video")
-            } else if playback.state == .paused || playback.state == .ready, !holdPaused, playbackAllowedHere {
+                    .accessibilityIdentifier("reels.loading")
+            case .playGlyph:
                 Image(systemName: "play.fill")
                     .font(.system(size: 26, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 68, height: 68)
-                    .modulaGlass(in: Circle(), interactive: false, tint: .black.opacity(0.25), specular: true)
+                    .modulaGlass(in: Circle(), interactive: false, tint: .black.opacity(0.35), specular: true)
                     .environment(\.colorScheme, .dark)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
@@ -1188,8 +1229,11 @@ struct ReelPageView: View {
     /// black page with a camera icon.
     private var poster: some View {
         ZStack {
+            // Dimmed hard: the raw glow colour (a bright teal on real
+            // reels) read as broken blank content, not a backdrop.
             LinearGradient(colors: [Color(hex: reel.posterColor ?? "#111111"), .black],
                            startPoint: .top, endPoint: .bottom)
+                .overlay(Color.black.opacity(0.62))
             if let attachment = reel.attachment, let posterURL = attachment.bestPreviewURL {
                 ModulaRemoteImage(url: posterURL, cacheKey: "media:\(attachment.id):poster",
                                   maximumPixelSize: 1200) { phase in
@@ -1241,9 +1285,11 @@ private struct ReelPageTransition: ViewModifier {
             content
         } else {
             content.scrollTransition(.interactive, axis: .vertical) { view, phase in
-                view
-                    .scaleEffect(phase.isIdentity ? 1 : 0.94)
-                    .brightness(phase.isIdentity ? 0 : -0.18)
+                // No scale: shrinking neighbours opened black gaps and
+                // floated two pages' rails/captions on screen at once.
+                // Paging stays a clean full-bleed snap; only brightness
+                // tells the pages apart mid-swipe.
+                view.brightness(phase.isIdentity ? 0 : -0.18)
             }
         }
     }

@@ -185,6 +185,16 @@ struct MonetisationService {
         return .postGift(isListedAsSettled: response.items.contains { $0.giftId == giftId })
     }
 
+    /// Your own tip rows, one direction (`GET /v1/creator/tips`). The
+    /// Money panel reads this only when a fresh status says tips are
+    /// live; a developer preview presents no ledger at all.
+    func tips(role: String) async throws -> [Tip] {
+        let response = try await decoded(
+            TipsResponse.self, method: "GET",
+            path: "/v1/creator/tips?role=\(role == "sent" ? "sent" : "received")")
+        return response.items
+    }
+
     // MARK: Creator-facing reads
 
     /// People subscribed to the signed-in creator, newest first. Each row

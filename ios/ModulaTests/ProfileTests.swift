@@ -1532,3 +1532,39 @@ final class IdentityMediaTests: XCTestCase {
         XCTAssertNil(IdentityMediaComment.from(.object(["id": .string("x")])))
     }
 }
+
+/// Andrei's 2026-12-17 identity video: the pure rules behind the
+/// lone-post card, the brand-correct Focus default and the capped
+/// post-swipe travel.
+final class IdentityVideo1217Tests: XCTestCase {
+    func testLonePostAloneLeavesTheGrid() {
+        XCTAssertTrue(IdentityPostShelfPolicy.lonePostUsesFullWidthCard(postCount: 1))
+        XCTAssertFalse(IdentityPostShelfPolicy.lonePostUsesFullWidthCard(postCount: 0))
+        XCTAssertFalse(IdentityPostShelfPolicy.lonePostUsesFullWidthCard(postCount: 2))
+        XCTAssertFalse(IdentityPostShelfPolicy.lonePostUsesFullWidthCard(postCount: 30))
+    }
+
+    func testOnlyTheServerFocusDefaultIsReworded() {
+        XCTAssertEqual(IdentityFocusDisplay.text("Ready in Modula"), "Ready in modula")
+        // A person's own words stand exactly as sent.
+        XCTAssertEqual(IdentityFocusDisplay.text("Ready in Modula!"), "Ready in Modula!")
+        XCTAssertEqual(IdentityFocusDisplay.text("Building something"), "Building something")
+        XCTAssertEqual(IdentityFocusDisplay.text(""), "")
+    }
+
+    func testSwipeTravelIsWholeThenResistedThenCapped() {
+        let threshold = PostGestureThresholds.swipeCommitDistance
+        XCTAssertEqual(PostGestureThresholds.swipeRenderedOffset(translationX: 0), 0)
+        XCTAssertEqual(PostGestureThresholds.swipeRenderedOffset(translationX: 40), 40)
+        XCTAssertEqual(PostGestureThresholds.swipeRenderedOffset(translationX: -threshold), -threshold)
+        // A finger dragged across the whole phone cannot take the
+        // post with it, either way.
+        let cap = threshold + PostGestureThresholds.swipeMaximumOvershoot
+        XCTAssertEqual(PostGestureThresholds.swipeRenderedOffset(translationX: 400), cap)
+        XCTAssertEqual(PostGestureThresholds.swipeRenderedOffset(translationX: -400), -cap)
+        // Just past the threshold the card still answers, at a third.
+        XCTAssertEqual(
+            PostGestureThresholds.swipeRenderedOffset(translationX: threshold + 30),
+            threshold + 9, accuracy: 0.001)
+    }
+}
