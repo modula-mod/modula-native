@@ -422,6 +422,20 @@ final class IdentityMenuMuteTests: XCTestCase {
         // Identity, not profile: the arrangements row says so.
         XCTAssertEqual(actions.first { $0.id == "profiles" }?.title, "Arrangements")
         XCTAssertTrue(actions.allSatisfy { !$0.title.contains("Profile") })
+        // The dashboard door names what it opens, never Money: this
+        // menu is ungated for a signed-in primary identity, minor
+        // included, so no title or dashboard subtitle may name
+        // monetisation, subscriptions, tips, gifts or payouts until
+        // payments are real (PR #912 review 6391136363).
+        XCTAssertEqual(actions.first { $0.id == "dashboard" }?.title, "Creator dashboard")
+        XCTAssertEqual(ProfileContextActions.dashboardMenuSubtitle,
+                       "Insights and creator tools")
+        for word in ["monetis", "monetiz", "subscription", "tip", "gift",
+                     "payout", "earnings", "money"] {
+            XCTAssertTrue(actions.allSatisfy { !$0.title.lowercased().contains(word) }, word)
+            XCTAssertFalse(ProfileContextActions.dashboardMenuSubtitle
+                .lowercased().contains(word), word)
+        }
     }
 
     func testMenuGeometryKeepsMarginsAndNeverClaimsTheCap() {

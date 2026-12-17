@@ -87,7 +87,7 @@ final class MolibooGenesisStore {
             phase = loadedGenesis == nil ? .notBorn : .loaded
         } catch {
             phase = .failed
-            errorMessage = (error as? APIError)?.userFacingMessage ?? "Couldn’t reach Modula to meet your Moliboo."
+            errorMessage = (error as? APIError)?.userFacingMessage ?? "Couldn’t reach modula to meet your Moliboo."
         }
         MolibooResidentCenter.shared.adoptFromStore(ownResidentState, accountID: accountID, token: token)
     }

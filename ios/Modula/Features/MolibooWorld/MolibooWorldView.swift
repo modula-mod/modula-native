@@ -520,6 +520,11 @@ struct MolibooWorldView: View {
                             // server says the reveal is done — no local invention.
                             MolibooGenesisBanner(client: app.client, accountID: genesisAccountID, genesis: genesis)
                         }
+                        if residentState.isResident, let planAccountID = app.auth.account?.accountId {
+                            // The starter plan kept at birth, if one was:
+                            // the card renders nothing at all otherwise.
+                            MolibooBirthStarterPlanCard(accountID: planAccountID)
+                        }
                         if shows("activities"), residentState.isResident { careSections }
                         if shows("stage"), residentState.isResident, let resident {
                             MolibooRoomDoor(resident: resident, accountID: app.auth.account?.accountId) { route = .room }

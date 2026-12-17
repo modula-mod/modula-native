@@ -244,6 +244,10 @@ enum AccountScopedDefaultsPurge {
         "moliboo.life.v1.",
         "moliboo.greeting.shown.",
         "moliboo.genesis.completed.v1.",
+        // Birth journey answers + hand-ticked starter plan, one slot per
+        // account ID (MolibooBirthJourneyStore): the key names the
+        // departed account and its choices, so it goes on the switch.
+        "moliboo.birth.journey.v1.",
         // Resident wardrobe look, one slot per account ID: the key carries
         // the departed identity, so account-keying alone is not a purge.
         "moliboo.resident.wearables.v1.",
@@ -282,6 +286,9 @@ enum AccountScopedDefaultsPurge {
         // Identity widget order and hidden set, one slot per account
         // handle and identity: the keys name the departing account.
         "identity.widgets.v1.",
+        // Identity layout and transparent mode, one slot per account
+        // handle and identity: the keys name the departing account.
+        "identity.surface.v1.",
         // Identity tab submenu choices, one slot per account
         // handle, identity and tab: the keys name the departing
         // account and every identity it arranged.
