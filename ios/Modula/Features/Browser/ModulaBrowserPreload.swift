@@ -91,6 +91,9 @@ enum ModulaBrowserPreload {
     /// for the same URL while one is pending/loading/ready is a no-op (it does
     /// not restart the clock); any other URL replaces the held preload.
     static func request(_ url: URL, safetyCheck: @escaping () async -> Bool) {
+        // modula links open natively and reserved flows are never fetched
+        // speculatively.
+        guard ModulaIncomingLink.isExternalWeb(url) else { return }
         ensureObservers()
         ensurePathMonitor()
         if let current, normalized(current.url) == normalized(url), current.state != .failed, !isStale(current) {

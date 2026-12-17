@@ -93,6 +93,7 @@ enum ModulaBrowserPreconnect {
     /// the host is already in flight or recently completed, or the
     /// concurrency cap is reached.
     static func request(_ url: URL) {
+        guard ModulaIncomingLink.isExternalWeb(url) else { return }
         ensureObservers()
         ensurePathMonitor()
         guard let host = hostKey(url) else { return }

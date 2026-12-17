@@ -380,6 +380,7 @@ final class AppEnvironment {
                     // this path exactly once is the only application.
                     self.appLock.resetAfterSignOut()
                     self.navigation.resetAllForSignOut()
+                    self.gate.clearPendingDestination()
                     ModulaIntentInbox.clear()
                     Task { await ModulaBrowserWarmup.clearBrowsingDataForAccountChange() }
                     self.accountScopeWasReset = true
@@ -694,8 +695,19 @@ final class AppEnvironment {
         if path.isEmpty { navigation.open(.auth(.verify)) }
     }
 
+    /// Custom scheme and Universal Links, cold or warm: the same
+    /// classification as an in-app tap. Reserved flows are left to their
+    /// owners; a modula address with no screen says so in-app.
     func handleIncomingURL(_ url: URL) {
-        guard let route = RouteParser.parse(url.absoluteString) else { return }
+        let route: AppRoute
+        switch ModulaIncomingLink.classify(url) {
+        case .route(let parsed): route = parsed
+        case .unavailable:
+            ModulaBrowserPresenter.shared.presentUnavailableLink()
+            return
+        case .reserved, .external:
+            return
+        }
         // Find 919: an external link arrives settled instead of replaying
         // tab and stack motion. The transaction wraps only this route
         // mutation; authorisation, gate queueing and Back are unchanged,

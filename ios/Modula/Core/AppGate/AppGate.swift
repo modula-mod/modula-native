@@ -74,6 +74,14 @@ final class AppGate {
         Self.persist(pending)
     }
 
+    /// Account exit: a destination remembered for one account (a chat, a
+    /// private post) must never open under the next. A link followed
+    /// while signed out is untouched -- no account has exited.
+    func clearPendingDestination() {
+        pendingDestination = nil
+        Self.persist(nil)
+    }
+
     func takePendingDestination() -> AppRoute? {
         guard state == .ready else { return nil }
         let route = pendingDestination?.route

@@ -113,6 +113,13 @@ struct ModulaApp: App {
                 .modifier(MOL01StudioCover())
                 .modifier(MOL03StudioCover(environment: environment))
                 #endif
+                // Universal Links: inert until the associated-domains
+                // entitlement and a live AASA file land together (neither
+                // is in this build), then cold and warm opens take the
+                // exact route a tapped in-app link takes.
+                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                    if let url = activity.webpageURL { environment.handleIncomingURL(url) }
+                }
                 .onContinueUserActivity(CSSearchableItemActionType) { activity in
                     guard let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String else { return }
                     handleSpotlight(id)

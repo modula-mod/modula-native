@@ -85,11 +85,28 @@ enum ModulaLinkRouter {
 
     /// The one entry point for web links (posts, chats, bios, comments, notifications, Discover).
     static func open(_ url: URL, source: ModulaBrowserSource?, chat: ModulaChatLinkContext? = nil) {
-        // Links to Modula itself open natively.
-        if let navigation = ModulaBrowserPresenter.shared.environment?.navigation,
-           navigation.open(path: url.absoluteString) {
-            HapticEngine.shared.play(.navigation)
+        // Links to modula itself never reach a browser, whatever surface
+        // they were tapped on and whatever the Links setting says. A real
+        // screen opens through the gate (signed out or locked, the
+        // destination is remembered and opened after sign-in); a modula
+        // address with no screen says so in-app. Reserved flows (reset,
+        // verification, OAuth) keep their existing handling below.
+        switch ModulaIncomingLink.classify(url) {
+        case .route(let route):
+            ModulaBrowserPresenter.shared.dismissBrowser {
+                ModulaBrowserPresenter.shared.environment?.openRouted(route)
+                HapticEngine.shared.play(.navigation)
+            }
             return
+        case .unavailable:
+            ModulaBrowserPresenter.shared.dismissBrowser {
+                ModulaBrowserPresenter.shared.presentUnavailableLink()
+            }
+            return
+        case .reserved where url.scheme?.lowercased() == "modula":
+            return
+        case .reserved, .external:
+            break
         }
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
             UIApplication.shared.open(url)
@@ -119,6 +136,31 @@ enum ModulaLinkRouter {
 final class ModulaBrowserPresenter {
     static let shared = ModulaBrowserPresenter()
     weak var environment: AppEnvironment?
+    private weak var browserController: UIViewController?
+
+    /// A modula link tapped inside the web view must not open behind it.
+    func dismissBrowser(then action: @escaping @MainActor () -> Void) {
+        guard let browserController, browserController.presentingViewController != nil else {
+            self.browserController = nil
+            action()
+            return
+        }
+        self.browserController = nil
+        browserController.dismiss(animated: false) { Task { @MainActor in action() } }
+    }
+
+    /// Honest state for a modula address with no native screen. The URL is
+    /// deliberately not shown or logged: it may carry material that is
+    /// nobody's business on a shared screen.
+    func presentUnavailableLink() {
+        guard let top = Self.topViewController() else { return }
+        var host: UIViewController?
+        let root = ModulaUnavailableLinkView { host?.dismiss(animated: true) }
+        let controller = UIHostingController(rootView: environment.map { AnyView(root.environment($0)) } ?? AnyView(root))
+        controller.modalPresentationStyle = .pageSheet
+        host = controller
+        top.present(controller, animated: true)
+    }
 
     func present(_ url: URL, source: ModulaBrowserSource?, chat: ModulaChatLinkContext? = nil) {
         guard let environment, let top = Self.topViewController() else {
@@ -148,6 +190,7 @@ final class ModulaBrowserPresenter {
         // Menus are UIKit: without this they pick up the coral AccentColor (black/white rule).
         controller.view.tintColor = .label
         host = controller
+        browserController = controller
         top.present(controller, animated: false)
         HapticEngine.shared.play(.navigation)
     }
@@ -159,6 +202,36 @@ final class ModulaBrowserPresenter {
         var top = scene?.windows.first(where: \.isKeyWindow)?.rootViewController ?? scene?.windows.first?.rootViewController
         while let presented = top?.presentedViewController, !presented.isBeingDismissed { top = presented }
         return top
+    }
+}
+
+struct ModulaUnavailableLinkView: View {
+    let onBack: () -> Void
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 14) {
+                Image(systemName: "link.badge.plus")
+                    .font(.system(size: 34, weight: .light))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                Text("This modula link doesn't open a screen yet")
+                    .font(.headline)
+                    .multilineTextAlignment(.center)
+                Text("It may point at something that has moved, something only on the web, or something this version of modula doesn't know. Nothing was opened in a browser.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                Button("Back", action: onBack)
+                    .font(.headline)
+                    .padding(.top, 6)
+                    .accessibilityIdentifier("links.unavailable.back")
+            }
+            .padding(28)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .navigationTitle("Link")
+            .navigationBarTitleDisplayMode(.inline)
+            .accessibilityIdentifier("links.unavailable")
+        }
     }
 }
 
@@ -511,6 +584,19 @@ fileprivate final class ModulaWebPage: NSObject, WKNavigationDelegate, WKUIDeleg
         guard let target = navigationAction.request.url, let scheme = target.scheme?.lowercased() else {
             decisionHandler(.cancel)
             return
+        }
+        // A page linking (or redirecting) to modula leaves the web view:
+        // the router dismisses this browser and opens the real screen, or
+        // the honest unavailable state. Reserved flows load as before.
+        if navigationAction.targetFrame?.isMainFrame == true {
+            switch ModulaIncomingLink.classify(target) {
+            case .route, .unavailable:
+                decisionHandler(.cancel)
+                ModulaLinkRouter.open(target, source: nil)
+                return
+            case .reserved, .external:
+                break
+            }
         }
         if ["http", "https", "about", "blob", "data"].contains(scheme) {
             // Extensions are per site: rebuild rules/CSS before a main-frame load to a new host.
