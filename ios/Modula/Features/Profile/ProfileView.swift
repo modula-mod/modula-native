@@ -540,7 +540,12 @@ struct ProfileView: View {
             }
         }
         .overlay {
+            // The menu is sized from the room this screen actually
+            // leaves, anchored under the trailing ellipsis it grows
+            // from -- never a fixed card that clips on a small phone
+            // or floats half a screen tall on a large one.
             if showsIdentityMenu, let profile {
+            GeometryReader { geo in
                 ZStack(alignment: .topTrailing) {
                     Color.black.opacity(0.16)
                         .ignoresSafeArea()
@@ -553,6 +558,7 @@ struct ProfileView: View {
                         presentation: presentation(profile),
                         standingLine: identityStandingLine(profile),
                         layout: identityMenuLayout(profile),
+                        availableSize: geo.size,
                         initialMode: identityMenuInitialMode,
                         subtitle: { identityMenuSubtitle($0, profile: profile) },
                         onAction: { handleIdentityMenuAction($0, profile: profile) },
@@ -578,8 +584,10 @@ struct ProfileView: View {
                     .padding(.horizontal, 12)
                     .transition(systemReduceMotion
                         ? .opacity
-                        : .scale(scale: 0.72, anchor: .topTrailing).combined(with: .opacity))
+                        : .scale(scale: 0.9, anchor: .topTrailing).combined(with: .opacity))
                 }
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .topTrailing)
+            }
             }
         }
         .animation(systemReduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84),
@@ -3678,7 +3686,7 @@ struct ProfileView: View {
         case "dashboard": return "Subscriptions, tips and gifts"
         case "saved": return "Posts you kept"
         case "drafts": return "Posts you started"
-        case "profiles": return "Your assembled modula arrangements"
+        case "profiles": return "Your assembled modula arrangements: tabs, Board and settings"
         case "identities": return "Every identity on this account"
         case "manage-identity": return "Page fields, team, people and ownership"
         case "act-as": return "Post and comment as \(profile.displayName)"
@@ -4121,61 +4129,57 @@ private struct ProfileTopEdgeEffectHidden: ViewModifier {
 }
 
 
-/// The identity panel's layout: three quick doors, then named rooms.
-/// Safety always keeps its own room at the end, and an action no room
-/// names still stands rather than vanishing.
+/// The identity menu's layout: plain groups in the order a person
+/// reaches for them, the shelves behind one Explore row, and safety
+/// always last on its own. An action no group names still stands
+/// rather than vanishing, and nothing appears twice.
 struct ProfileMoreMenuLayout {
-    let row: [ModulaContextAction]
-    let sections: [[ModulaContextAction]]
-    let sectionTitles: [String]
+    let groups: [[ModulaContextAction]]
+    /// The identity's shelves, its picture and cover, and the handle
+    /// -- one step inside the panel, never a second menu's worth of
+    /// rows down the first one.
+    let explore: [ModulaContextAction]
+    /// Mute, Block, Report: a stranger's alone, always the end.
+    let safety: [ModulaContextAction]
 
-    init(actions: [ModulaContextAction], isOwn: Bool) {
-        let hasMessage = actions.contains { $0.id == "message" }
-        let preferred = isOwn
-            ? ["share", "saved", "copy-link", "modula-code"]
-            : (hasMessage ? ["message", "share", "modula-code", "copy-link"]
-                          : ["share", "copy-link", "mute", "mute-retry"])
-        row = Array(preferred.compactMap { id in actions.first { $0.id == id } }.prefix(3))
-        let rowIDs = Set(row.map(\.id))
-        let rest = actions.filter { !rowIDs.contains($0.id) }
-        let shelves = ["shelf-posts", "shelf-media", "shelf-modules", "shelf-followers",
-                       "shelf-following", "shelf-connections", "shelf-links"]
-        let groups: [(String, [String])] = isOwn
-            ? [("Manage", ["edit", "manage-identity", "act-as", "act-as-yourself",
-                           "insights", "dashboard", "settings"]),
-               ("Your library", ["saved", "drafts", "profiles", "identities"]),
-               ("Explore", shelves),
-               ("Identity", ["about-identity", "preview-visitor", "view-photo", "view-cover",
-                             "modula-code", "copy-link", "copy-handle"])]
-            : [("Your feed", ["follow-toggle", "mute", "mute-retry"]),
-               ("Explore", shelves),
-               ("Identity", ["about-identity", "view-photo", "view-cover",
-                             "modula-code", "copy-link", "copy-handle"]),
-               ("Safety", ["block", "report"])]
-        var titled: [(String, [ModulaContextAction])] = groups.map { title, ids in
-            (title, ids.compactMap { id in rest.first { $0.id == id } })
-        }
-        let grouped = Set(groups.flatMap(\.1))
-        let leftovers = rest.filter { !grouped.contains($0.id) }
-        if !leftovers.isEmpty {
-            // Before Safety, never after it.
-            if let safety = titled.firstIndex(where: { $0.0 == "Safety" }) {
-                titled.insert(("More", leftovers), at: safety)
-            } else {
-                titled.append(("More", leftovers))
-            }
-        }
-        let kept = titled.filter { !$0.1.isEmpty }
-        sections = kept.map(\.1)
-        sectionTitles = kept.map(\.0)
+    var allActions: [ModulaContextAction] {
+        groups.flatMap { $0 } + explore + safety
     }
 
+    init(actions: [ModulaContextAction], isOwn: Bool) {
+        func pick(_ ids: [String]) -> [ModulaContextAction] {
+            ids.compactMap { id in actions.first { $0.id == id } }
+        }
+        let exploreIDs = ["shelf-posts", "shelf-media", "shelf-modules", "shelf-followers",
+                          "shelf-following", "shelf-connections", "shelf-links",
+                          "view-photo", "view-cover", "copy-handle"]
+        let safetyIDs = isOwn ? [] : ["mute", "mute-retry", "block", "report"]
+        let groupIDs: [[String]] = isOwn
+            ? [["edit", "manage-identity", "act-as", "act-as-yourself",
+                "insights", "dashboard", "settings"],
+               ["saved", "drafts", "profiles", "identities"],
+               ["share", "copy-link", "modula-code", "preview-visitor", "about-identity"]]
+            : [["message", "follow-toggle"],
+               ["share", "copy-link", "modula-code", "about-identity"]]
+        explore = pick(exploreIDs)
+        safety = pick(safetyIDs)
+        var kept = groupIDs.map(pick).filter { !$0.isEmpty }
+        let named = Set(groupIDs.flatMap { $0 } + exploreIDs + safetyIDs)
+        let leftovers = actions.filter { !named.contains($0.id) }
+        if !leftovers.isEmpty {
+            // With the ordinary groups, never after safety.
+            kept.append(leftovers)
+        }
+        groups = kept
+    }
+
+    /// Menu words, not settings words: the identity is already in
+    /// the header, so its rows do not repeat it. The full title
+    /// stays the row's VoiceOver label.
     static func shortTitle(_ action: ModulaContextAction) -> String {
         switch action.id {
         case "share": "Share"
-        case "modula-code": "Code"
         case "copy-link": "Copy link"
-        case "message": action.title == "Message" ? "Message" : action.title
         default: action.title
         }
     }

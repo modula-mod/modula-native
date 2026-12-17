@@ -246,7 +246,7 @@ enum ProfileContextActions {
             }
             items.append(.init(id: "saved", title: "Saved", systemImage: "bookmark"))
             items.append(.init(id: "drafts", title: "Drafts", systemImage: "doc.text"))
-            items.append(.init(id: "profiles", title: "Profiles", systemImage: "person.crop.rectangle.stack"))
+            items.append(.init(id: "profiles", title: "Arrangements", systemImage: "square.grid.2x2"))
             items.append(.init(id: "identities", title: "Identities", systemImage: "person.2.badge.gearshape"))
             if capabilities.canShowModulaCode {
                 items.append(.init(id: "modula-code", title: "My modula Code", systemImage: "qrcode"))
@@ -422,22 +422,71 @@ enum ProfileContextActions {
     }
 }
 
-// MARK: - The identity panel (Andrei, 2026-12-16: "the dropdown must
-// better / add much more options / Make them better")
+// MARK: - The identity menu (Andrei, 2026-12-17, on his phone:
+// "What's up with that dropdown, it's ugly")
 //
-// One liquid panel in modula's own chrome material, anchored under the
-// ellipsis it grows from -- not the stock menu, and not the stock
-// popovers Block and Report used to borrow. The identity itself leads
-// (its mark, name, handle, kind and the viewer's real standing), quick
-// doors sit in one row, and every other row says what it does before it
-// is tapped. Destructive rows keep their own room at the end. Block
-// explains exactly what the server does; Report offers only the six
-// categories the server accepts, with the optional detail it stores.
-// Nothing here invents a capability: the caller builds the action list
-// from facts it holds, and a row that cannot act is never drawn.
+// The #903 panel was a settings page in a card: a 360 pt white slab
+// pinned to the right edge, tile buttons, grey boxes inside grey
+// boxes, a pale circle behind every icon, a subtitle under every
+// row, and the next section clipped at the bottom under a scroll
+// indicator. This is a menu again, in the plain-row language the
+// rest of modula's chrome already speaks (the context menu, the
+// Spaces panel): one compact frosted panel under the ellipsis it
+// grows from, a small identity header, plain 44 pt rows with bare
+// symbols, a hairline where one group ends and the next begins,
+// and no section cards, tiles or icon discs anywhere. A subtitle
+// is drawn only where the row would otherwise be a guess (Mute's
+// real state); counts sit quietly at the trailing edge. The
+// identity's shelves keep one Explore row that steps inside the
+// same panel, so the whole menu stands on screen at rest instead
+// of scrolling a clipped section into view; it scrolls only when
+// the screen or the text size genuinely leaves no room, sized to
+// its measured content, never to a cap it then has to fill.
+// Block explains exactly what the server does; Report offers only
+// the six categories the server accepts, with the optional detail
+// it stores. Nothing here invents a capability: the caller builds
+// the action list from facts it holds, and a row that cannot act
+// is never drawn.
 
 enum IdentityMenuMode: Equatable, Sendable {
-    case menu, block, report
+    case menu, explore, block, report
+}
+
+/// Menu geometry, pure so the slab cannot come back unnoticed. The
+/// panel is menu-wide, never screen-wide; on a small screen it
+/// keeps its margins instead of clipping, and at accessibility
+/// text sizes it takes the usable width and scrolls. The list is
+/// exactly as tall as its measured rows, bounded by the room the
+/// screen actually leaves under the header -- a flexible scroll
+/// view inside a maxHeight claimed the whole cap whatever the rows
+/// needed, which is how six rows became a 620 pt card.
+enum IdentityMenuPanelLayout {
+    static let preferredWidth: CGFloat = 312
+    /// Kept on both sides whatever the screen: the trailing margin
+    /// lines the panel up under the ellipsis, the leading one is
+    /// what a small screen shrinks the panel to preserve.
+    static let screenMargin: CGFloat = 12
+    static let rowHeight: CGFloat = 44
+    /// The gap above the panel (under the toolbar) plus the room
+    /// kept below it when the list has to scroll.
+    static let verticalMargins: CGFloat = 18
+
+    static func width(availableWidth: CGFloat, accessibilitySize: Bool) -> CGFloat {
+        let usable = max(availableWidth - screenMargin * 2, 0)
+        return accessibilitySize ? usable : min(preferredWidth, usable)
+    }
+
+    static func listHeight(measured: CGFloat, estimated: CGFloat, cap: CGFloat) -> CGFloat {
+        min(max(measured > 0 ? measured : estimated, 0), max(cap, 0))
+    }
+
+    /// Before the first measurement, the rows' own minimums --
+    /// never zero (a menu that flashes empty) and never the cap.
+    static func estimatedListHeight(rowCount: Int, separatorCount: Int) -> CGFloat {
+        CGFloat(max(rowCount, 0)) * rowHeight
+            + CGFloat(max(separatorCount, 0)) * 11
+            + 8
+    }
 }
 
 /// The report categories production accepts
@@ -464,6 +513,9 @@ struct IdentityMenuPanel: View {
     /// "Team · Following · Muted", from real state only.
     let standingLine: String
     let layout: ProfileMoreMenuLayout
+    /// The room the overlay actually has (safe area included), so
+    /// the panel fits the screen it is on instead of assuming one.
+    let availableSize: CGSize
     let subtitle: (ModulaContextAction) -> String?
     let onAction: (ModulaContextAction) -> Void
     let onBlock: () async -> Bool
@@ -475,6 +527,8 @@ struct IdentityMenuPanel: View {
     @State private var details = ""
     @State private var busy = false
     @State private var failure: String?
+    @State private var headerHeight: CGFloat = 0
+    @State private var contentHeight: CGFloat = 0
     @ModulaLivePalette private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -483,6 +537,7 @@ struct IdentityMenuPanel: View {
          presentation: IdentityPresentation,
          standingLine: String,
          layout: ProfileMoreMenuLayout,
+         availableSize: CGSize,
          initialMode: IdentityMenuMode = .menu,
          subtitle: @escaping (ModulaContextAction) -> String?,
          onAction: @escaping (ModulaContextAction) -> Void,
@@ -493,6 +548,7 @@ struct IdentityMenuPanel: View {
         self.presentation = presentation
         self.standingLine = standingLine
         self.layout = layout
+        self.availableSize = availableSize
         self.subtitle = subtitle
         self.onAction = onAction
         self.onBlock = onBlock
@@ -502,46 +558,97 @@ struct IdentityMenuPanel: View {
     }
 
     var body: some View {
-        ScrollView {
+        VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 header
-                switch mode {
-                case .menu: menu
-                case .block: blockFlow
-                case .report: reportFlow
-                }
+                Divider()
             }
-            .padding(14)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                headerHeight = height
+            }
+            // Content-fitted, then bounded: the rows measure
+            // themselves and the scroll view is exactly that tall,
+            // up to the room under the header. No indicator riding
+            // the panel's edge; bouncing only where there is
+            // genuinely more than fits.
+            ScrollView(showsIndicators: false) {
+                content
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        contentHeight = height
+                    }
+            }
+            .frame(height: IdentityMenuPanelLayout.listHeight(
+                measured: contentHeight,
+                estimated: estimatedContentHeight,
+                cap: availableSize.height
+                    - (headerHeight > 0 ? headerHeight : 69)
+                    - IdentityMenuPanelLayout.verticalMargins))
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 360)
-        .frame(maxHeight: 620)
-        .modulaChromePanel(in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+        .frame(width: IdentityMenuPanelLayout.width(
+            availableWidth: availableSize.width,
+            accessibilitySize: typeSize.isAccessibilitySize))
+        .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
+        .modulaChromePanel(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
         .shadow(color: .black.opacity(0.18), radius: 24, y: 10)
         .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: mode)
+        .onChange(of: mode) { _, _ in contentHeight = 0 }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("profile.identityMenu")
+        .accessibilityAction(.escape) { onClose() }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch mode {
+        case .menu: menu
+        case .explore: explore
+        case .block: blockFlow.padding(.horizontal, 16).padding(.vertical, 6)
+        case .report: reportFlow.padding(.horizontal, 16).padding(.vertical, 6)
+        }
+    }
+
+    /// Row minimums for the mode on screen, until the real rows
+    /// have measured themselves.
+    private var estimatedContentHeight: CGFloat {
+        switch mode {
+        case .menu:
+            let rows = layout.groups.flatMap { $0 }.count
+                + (layout.explore.isEmpty ? 0 : 1)
+                + layout.safety.count
+            let separators = max(layout.groups.count - 1, 0)
+                + (layout.safety.isEmpty ? 0 : 1)
+            return IdentityMenuPanelLayout.estimatedListHeight(
+                rowCount: rows, separatorCount: separators)
+        case .explore:
+            return IdentityMenuPanelLayout.estimatedListHeight(
+                rowCount: layout.explore.count + 1, separatorCount: 1)
+        case .block:
+            return 300
+        case .report:
+            return 640
+        }
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             if presentation.isPersonal {
-                ProfileAvatarContent(profile: profile, size: 52)
+                ProfileAvatarContent(profile: profile, size: 40)
             } else {
                 IdentityMarkView(shape: presentation.markShape, name: profile.displayName,
-                                 handle: profile.handle, imageURL: profile.avatarURL, size: 52)
+                                 handle: profile.handle, imageURL: profile.avatarURL, size: 40)
             }
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(profile.displayName)
-                    .font(.headline)
+                    .font(.subheadline.weight(.semibold))
                     .lineLimit(2)
                 Text("@\(profile.handle)")
-                    .font(.subheadline)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                 if !standingLine.isEmpty {
                     Text(standingLine)
-                        .font(.caption.weight(.semibold))
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(palette.accent)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -551,75 +658,125 @@ struct IdentityMenuPanel: View {
                 onClose()
             } label: {
                 Image(systemName: "xmark")
-                    .font(.footnote.weight(.bold))
-                    .frame(width: 36, height: 36)
-                    .contentShape(Circle())
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .background(Color.primary.opacity(0.07), in: Circle())
             .accessibilityLabel("Close identity options")
         }
-        .padding(.bottom, 12)
+        .padding(.leading, 16)
+        .padding(.trailing, 4)
+        .padding(.vertical, 8)
     }
 
-    @ViewBuilder
+    // MARK: - Menu
+
     private var menu: some View {
-        if !layout.row.isEmpty {
-            HStack(spacing: 8) {
-                ForEach(layout.row) { action in
-                    quickButton(action)
-                }
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(layout.groups.enumerated()), id: \.offset) { index, group in
+                if index > 0 { groupSeparator }
+                ForEach(group) { action in row(action) }
             }
-            .padding(.bottom, 6)
+            if !layout.explore.isEmpty {
+                // The submenu door closes the ordinary groups, the
+                // way a menu carries it -- not a section of its own.
+                exploreRow
+            }
+            if !layout.safety.isEmpty {
+                if !layout.groups.isEmpty || !layout.explore.isEmpty { groupSeparator }
+                ForEach(layout.safety) { action in row(action) }
+            }
         }
-        ForEach(Array(layout.sections.enumerated()), id: \.offset) { index, section in
-            if index < layout.sectionTitles.count, !layout.sectionTitles[index].isEmpty {
-                Text(layout.sectionTitles[index])
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
-                    .padding(.top, 14)
-                    .padding(.bottom, 4)
-                    .accessibilityAddTraits(.isHeader)
-            }
-            VStack(spacing: 2) {
-                ForEach(section) { action in
-                    row(action)
-                }
-            }
-            .padding(4)
-            .background(Color.primary.opacity(0.045),
-                        in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        }
+        .padding(.vertical, 4)
     }
 
-    private func quickButton(_ action: ModulaContextAction) -> some View {
+    /// The shelves, one step inside the same panel: they already
+    /// stand in the identity's own shelf bar, so the menu names
+    /// the door instead of repeating every shelf down its length.
+    private var exploreRow: some View {
         Button {
-            select(action)
+            HapticEngine.shared.play(.selection)
+            mode = .explore
         } label: {
-            VStack(spacing: 5) {
-                if action.role == .loading {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: action.systemImage ?? "ellipsis")
-                        .font(.body.weight(.semibold))
-                }
-                Text(ProfileMoreMenuLayout.shortTitle(action))
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
+            HStack(spacing: 12) {
+                Image(systemName: "rectangle.stack")
+                    .font(.body)
+                    .frame(width: 24)
+                Text("Explore")
+                    .font(.body)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.tertiary)
             }
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: 58)
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .foregroundStyle(Color.primary)
+            .padding(.horizontal, 16)
+            .frame(minHeight: IdentityMenuPanelLayout.rowHeight)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(ModulaPressStyle(scale: 0.96, haptic: nil))
-        .background(palette.accent.opacity(0.12),
-                    in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .disabled(!action.isInteractive)
-        .accessibilityLabel(action.resolvedAccessibilityLabel)
-        .accessibilityHint(subtitle(action) ?? "")
-        .accessibilityIdentifier("profile.identityMenu.\(action.id)")
+        .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
+        .accessibilityLabel("Explore")
+        .accessibilityHint(layout.explore.map(\.title).joined(separator: ", "))
+        .accessibilityIdentifier("profile.identityMenu.explore")
+    }
+
+    private var explore: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            backRow
+            groupSeparator
+            ForEach(layout.explore) { action in row(action) }
+        }
+        .padding(.vertical, 6)
+    }
+
+    private var backRow: some View {
+        Button {
+            HapticEngine.shared.play(.selection)
+            mode = .menu
+            reason = nil
+            failure = nil
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "chevron.left")
+                    .font(.caption.weight(.semibold))
+                    .frame(width: 24)
+                Text("All options")
+                    .font(.body.weight(.medium))
+                Spacer(minLength: 8)
+            }
+            .foregroundStyle(Color.primary)
+            .padding(.horizontal, 16)
+            .frame(minHeight: IdentityMenuPanelLayout.rowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
+        .disabled(busy)
+        .accessibilityIdentifier("profile.identityMenu.back")
+    }
+
+    /// One hairline where a group ends, with air around it -- the
+    /// whole of the section design. No cards, no captions.
+    private var groupSeparator: some View {
+        Divider()
+            .padding(.vertical, 5)
+    }
+
+    /// A subtitle is drawn only where the row would otherwise be a
+    /// guess: Mute's real state (muted, loading, failed, or what
+    /// muting does). Every other row's explanation stays its
+    /// VoiceOver hint, where it helps without doubling the menu.
+    private func visibleDetail(_ action: ModulaContextAction) -> String? {
+        guard action.id == "mute" || action.id == "mute-retry" else { return nil }
+        return subtitle(action)
+    }
+
+    /// Real counts and the handle itself, at the trailing edge.
+    private func trailingValue(_ action: ModulaContextAction) -> String? {
+        guard ["shelf-posts", "shelf-followers", "shelf-following", "copy-handle"]
+            .contains(action.id) else { return nil }
+        return subtitle(action)
     }
 
     private func row(_ action: ModulaContextAction) -> some View {
@@ -628,43 +785,45 @@ struct IdentityMenuPanel: View {
             select(action)
         } label: {
             HStack(spacing: 12) {
-                ZStack {
-                    Circle()
-                        .fill(destructive ? Color.red.opacity(0.12) : palette.accent.opacity(0.12))
-                    if action.role == .loading {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Image(systemName: action.systemImage ?? "ellipsis")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(destructive ? Color.red : palette.accent)
-                    }
+                if action.role == .loading {
+                    ProgressView().controlSize(.small)
+                        .frame(width: 24)
+                } else {
+                    Image(systemName: action.systemImage ?? "ellipsis")
+                        .font(.body)
+                        .frame(width: 24)
                 }
-                .frame(width: 38, height: 38)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(action.title)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(destructive ? Color.red : Color.primary)
+                    Text(ProfileMoreMenuLayout.shortTitle(action))
+                        .font(.body)
                         .fixedSize(horizontal: false, vertical: true)
-                    if let detail = subtitle(action), !detail.isEmpty {
+                    if let detail = visibleDetail(action), !detail.isEmpty {
                         Text(detail)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: 8)
+                if let value = trailingValue(action), !value.isEmpty {
+                    Text(value)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 if action.id == "block" || action.id == "report" {
                     Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.bold))
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(.tertiary)
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 7)
-            .frame(minHeight: 52)
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .foregroundStyle(destructive ? Color.red : Color.primary)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 4)
+            .frame(minHeight: IdentityMenuPanelLayout.rowHeight)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(ModulaPressStyle(scale: 0.985, haptic: nil))
+        .buttonStyle(ModulaPressStyle(scale: 1, haptic: nil))
         .disabled(!action.isInteractive)
         .accessibilityLabel(action.resolvedAccessibilityLabel)
         .accessibilityHint(subtitle(action) ?? "")
@@ -686,6 +845,8 @@ struct IdentityMenuPanel: View {
         }
     }
 
+    // MARK: - Block and Report, in the same panel
+
     private func flowTitle(_ title: String, _ detail: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Button {
@@ -695,6 +856,8 @@ struct IdentityMenuPanel: View {
             } label: {
                 Label("All options", systemImage: "chevron.left")
                     .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(busy)
@@ -711,43 +874,43 @@ struct IdentityMenuPanel: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.vertical, 8)
+        .padding(.bottom, 8)
     }
 
-    @ViewBuilder
     private var blockFlow: some View {
-        flowTitle(
-            "Block @\(profile.handle)?",
-            "Blocking removes the follow between you in both directions and cancels follow requests. Their posts leave your feeds, and this identity becomes unavailable to you. They are not told by this screen.")
-        Button(role: .destructive) {
-            Task {
-                busy = true
-                let done = await onBlock()
-                busy = false
-                if done { onClose() } else { failure = "That block did not go through. Nothing was changed — try again." }
+        VStack(alignment: .leading, spacing: 0) {
+            flowTitle(
+                "Block @\(profile.handle)?",
+                "Blocking removes the follow between you in both directions and cancels follow requests. Their posts leave your feeds, and this identity becomes unavailable to you. They are not told by this screen.")
+            Button(role: .destructive) {
+                Task {
+                    busy = true
+                    let done = await onBlock()
+                    busy = false
+                    if done { onClose() } else { failure = "That block did not go through. Nothing was changed — try again." }
+                }
+            } label: {
+                HStack {
+                    if busy { ProgressView().controlSize(.small) }
+                    Text(busy ? "Blocking…" : "Block this identity").fontWeight(.semibold)
+                }
+                .frame(maxWidth: .infinity, minHeight: 50)
             }
-        } label: {
-            HStack {
-                if busy { ProgressView().controlSize(.small) }
-                Text(busy ? "Blocking…" : "Block this identity").fontWeight(.semibold)
-            }
-            .frame(maxWidth: .infinity, minHeight: 50)
-        }
-        .buttonStyle(.borderedProminent)
-        .tint(.red)
-        .disabled(busy)
-        .accessibilityIdentifier("profile.identityMenu.blockConfirm")
-        Button("Keep this identity") { mode = .menu }
-            .frame(maxWidth: .infinity, minHeight: 48)
+            .buttonStyle(.borderedProminent)
+            .tint(.red)
             .disabled(busy)
+            .accessibilityIdentifier("profile.identityMenu.blockConfirm")
+            Button("Keep this identity") { mode = .menu }
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .disabled(busy)
+        }
     }
 
-    @ViewBuilder
     private var reportFlow: some View {
-        flowTitle(
-            "Report @\(profile.handle)",
-            "Choose what happened. A reviewer sees the identity, the reason and anything you add — reporting does not mute or block them for you.")
-        VStack(spacing: 2) {
+        VStack(alignment: .leading, spacing: 0) {
+            flowTitle(
+                "Report @\(profile.handle)",
+                "Choose what happened. A reviewer sees the identity, the reason and anything you add — reporting does not mute or block them for you.")
             ForEach(IdentityReportReason.all) { item in
                 Button {
                     reason = item
@@ -756,57 +919,56 @@ struct IdentityMenuPanel: View {
                 } label: {
                     HStack(spacing: 12) {
                         Image(systemName: item.symbol)
-                            .foregroundStyle(palette.accent)
-                            .frame(width: 28)
+                            .font(.body)
+                            .frame(width: 24)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(item.title).font(.body.weight(.medium))
+                            Text(item.title).font(.body)
                             Text(item.detail).font(.caption).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        Spacer()
+                        Spacer(minLength: 8)
                         Image(systemName: reason == item ? "checkmark.circle.fill" : "circle")
                             .foregroundStyle(reason == item ? palette.accent : Color.secondary.opacity(0.5))
                     }
-                    .padding(10)
-                    .frame(minHeight: 54)
-                    .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .frame(minHeight: 52)
+                    .contentShape(Rectangle())
                     .background(reason == item ? palette.accent.opacity(0.12) : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .disabled(busy)
                 .accessibilityLabel("\(item.title). \(item.detail)")
                 .accessibilityAddTraits(reason == item ? [.isSelected] : [])
             }
-        }
-        .padding(4)
-        .background(Color.primary.opacity(0.045),
-                    in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        TextField("Anything reviewers should know (optional)", text: $details, axis: .vertical)
-            .lineLimit(2...5)
-            .textFieldStyle(.roundedBorder)
+            TextField("Anything reviewers should know (optional)", text: $details, axis: .vertical)
+                .lineLimit(2...5)
+                .textFieldStyle(.roundedBorder)
+                .padding(.top, 12)
+                .disabled(busy)
+                .accessibilityLabel("Report details, optional")
+            Button {
+                guard let reason else { return }
+                Task {
+                    busy = true
+                    let clean = details.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let done = await onReport(reason.id, clean.isEmpty ? nil : String(clean.prefix(2_000)))
+                    busy = false
+                    if done { onClose() } else { failure = "That report did not go through. Nothing was sent — try again." }
+                }
+            } label: {
+                HStack {
+                    if busy { ProgressView().controlSize(.small) }
+                    Text(busy ? "Sending…" : "Send report").fontWeight(.semibold)
+                }
+                .frame(maxWidth: .infinity, minHeight: 50)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(busy || reason == nil)
             .padding(.top, 12)
-            .disabled(busy)
-            .accessibilityLabel("Report details, optional")
-        Button {
-            guard let reason else { return }
-            Task {
-                busy = true
-                let clean = details.trimmingCharacters(in: .whitespacesAndNewlines)
-                let done = await onReport(reason.id, clean.isEmpty ? nil : String(clean.prefix(2_000)))
-                busy = false
-                if done { onClose() } else { failure = "That report did not go through. Nothing was sent — try again." }
-            }
-        } label: {
-            HStack {
-                if busy { ProgressView().controlSize(.small) }
-                Text(busy ? "Sending…" : "Send report").fontWeight(.semibold)
-            }
-            .frame(maxWidth: .infinity, minHeight: 50)
+            .accessibilityIdentifier("profile.identityMenu.reportSubmit")
         }
-        .buttonStyle(.borderedProminent)
-        .disabled(busy || reason == nil)
-        .padding(.top, 12)
-        .accessibilityIdentifier("profile.identityMenu.reportSubmit")
     }
 }

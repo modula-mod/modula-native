@@ -614,9 +614,9 @@ final class VideoFaults1213Tests: XCTestCase {
 
     func testOneIdentityMenuKeepsEveryRealAction() {
         let other = ProfileMoreMenuLayout(actions: ProfileContextActions.moreMenu(isOwn: false), isOwn: false)
-        XCTAssertEqual((other.row + other.sections.flatMap { $0 }).map(\.id),
-                       ["share", "copy-link", "mute", "about-identity", "block", "report"])
-        XCTAssertTrue((other.row + other.sections.flatMap { $0 }).allSatisfy { !$0.title.contains("Profile") })
+        XCTAssertEqual(other.allActions.map(\.id),
+                       ["share", "copy-link", "about-identity", "mute", "block", "report"])
+        XCTAssertTrue(other.allActions.allSatisfy { !$0.title.contains("Profile") })
     }
 }
 
