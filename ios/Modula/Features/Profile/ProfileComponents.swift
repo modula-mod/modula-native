@@ -827,6 +827,8 @@ struct ProfileIdentityBlock: View {
     var showsFollowsYou: Bool = false
     /// `.name` = name, badges and @handle (beside the avatar); `.details` = headline + bio.
     var part: Part = .all
+    /// The expressive identity's larger name; standard is unchanged.
+    var expressive: Bool = false
     enum Part { case all, name, details }
     @Environment(AppEnvironment.self) private var app
     @Environment(\.profileAccentColor) private var profileAccent
@@ -852,7 +854,7 @@ struct ProfileIdentityBlock: View {
         VStack(alignment: .leading, spacing: part == .name ? 2 : 6) {
             if part != .details {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                ModulaText(text: profile.displayName, role: .title)
+                ModulaText(text: profile.displayName, role: expressive ? .hero : .title)
                     // Long names wrap to two lines and scale down a little; never a mid-word cut.
                     .lineLimit(2)
                     .minimumScaleFactor(0.75)
