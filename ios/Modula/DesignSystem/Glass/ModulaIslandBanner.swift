@@ -1584,8 +1584,8 @@ private struct IslandToastPresenter: View {
                     .allowsHitTesting(false)
                 content(toast)
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { contentSize = $0 }
-                    .opacity(Double(smoothstepToast(0.18, 0.55, m)))
-                    .blur(radius: (1 - smoothstepToast(0.18, 0.6, m)) * 4)
+                    .opacity(Double(smoothstepToast(0.6, 0.92, m)))
+                    .blur(radius: (1 - smoothstepToast(0.6, 0.95, m)) * 6)
                     .scaleEffect(bumpScale * (0.88 + 0.12 * smoothstepToast(0.5, 1, m)), anchor: .top)
                     .padding(.top, bodyTop(m))
                     .gesture(swipe)

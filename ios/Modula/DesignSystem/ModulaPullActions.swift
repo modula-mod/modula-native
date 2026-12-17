@@ -515,7 +515,7 @@ struct ModulaPullOverlayHost: View {
                 // seed stretches down with the pull and carries the
                 // refresh mark once armed; on commit the toast session
                 // takes over in the same place. No system spinner.
-                if state.destination == .refresh, !reduceMotion {
+                if state.destination == .refresh, !ModulaEffectGate.reduceMotion(reduceMotion) {
                     let metrics = IslandBannerMetrics.resolve(
                         safeAreaTop: ModulaToastWindow.effectiveSafeAreaTop(0),
                         containerWidth: UIScreen.main.bounds.width)
