@@ -31,6 +31,30 @@ enum HomeFeedPickerSizing {
     }
 }
 
+/// Home layout numbers from the 2026-12-17 video, as pure values so
+/// they can be tested without a screen.
+enum HomeVideoLayout {
+    /// Everything the floating shell draws at rest (tab capsule,
+    /// accessory handle or bar, acting-as pill) plus the optical gap.
+    /// One scroll margin, never a margin here and a padding there
+    /// that could drift apart: the last card can always rest whole
+    /// above the chrome.
+    static func bottomScrollMargin(_ metrics: ShellChromeMetrics) -> CGFloat {
+        metrics.reservedBottomHeight + metrics.opticalClearance
+    }
+
+    /// The composer placeholder, longest first. The row carries an
+    /// avatar and four 44 pt controls, so on a phone the full line
+    /// never fitted and truncated mid-word; a shorter honest line
+    /// that fits whole beats an ellipsis.
+    static let composerPlaceholders = ["What\u{2019}s on your mind?", "Share a thought\u{2026}", "Post\u{2026}"]
+
+    /// The docked companion strip: the figure and its shadow, in the
+    /// page flow, so it can never stand on the composer, the modules
+    /// shelf or any other control.
+    static let companionDockHeight: CGFloat = 68
+}
+
 struct HomeView: View {
     /// The feed Home is showing, by server feed id (`following`,
     /// `for-you`, `modules`, `video`, …). The segments ARE the feeds, so
@@ -92,6 +116,7 @@ struct HomeView: View {
     @AppStorage(HomeQuickAction.storageKey) private var quickActionsRaw = HomeQuickAction.defaultRaw
     @AppStorage(HomeSectionLayout.storageKey) private var homeSectionsRaw = HomeSectionLayout.defaultRaw
     @State private var editingHome = false
+    @AppStorage(ModulaMascotSettings.homeCompanionKey) private var homeCompanionEnabled = true
     /// True while Home's Board tab is showing. The Board is not a
     /// feed and never becomes one: the route still names the feed
     /// underneath, so a feed tab, a deep link or the Feeds sheet
@@ -283,7 +308,7 @@ struct HomeView: View {
             // Quick, one swipeable bar) plus the tab capsule are reserved
             // as empty scroll space, so the last post, Catch up card or
             // PDF footer can always rest clear of both bars.
-            .contentMargins(.bottom, shellChromeMetrics.reservedBottomHeight, for: .scrollContent)
+            .contentMargins(.bottom, HomeVideoLayout.bottomScrollMargin(shellChromeMetrics), for: .scrollContent)
             .modulaFreezesScrollDuringReactions()
             .environment(\.modulaTopChromeBottom, topChromeBottom)
             .onGeometryChange(for: CGFloat.self) { proxy in
@@ -339,17 +364,11 @@ struct HomeView: View {
             }
           }
         }
-        .overlay(alignment: .bottom) {
-            // Companion rests with the hero only: once the feed is what
-            // fills the screen it steps away, so it can never cover a
-            // post action (2026-12-13 video: bookmark under the Moliboo).
-            if !showsBoard, visibleSections.contains(.moliboo) {
-                HomeMascotCompanion(hidden: commentsPost != nil || editingHome || feedSwitcherCollapsed)
-                    .padding(.horizontal, 8)
-                    .frame(height: 260)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-            }
-        }
+        // No floating companion overlay (2026-12-17 video): fixed to
+        // the screen it stood on the composer icons and the modules
+        // shelf as the page moved under it. It lives in its own
+        // in-flow dock strip now (the moliboo section), so no scroll
+        // position or Stories state can put a control under it.
         .overlay { homeFeedPickerHeader }
         .sheet(isPresented: $editingHome) {
             Group {
@@ -390,7 +409,10 @@ struct HomeView: View {
         // No .modulaSoftScrollEdge() here: the ScrollView above already applies it, and a
         // second application on the whole page re-anchors the bottom fade away from the
         // scroll view's bottom edge (the blur "jumping up" over content). One anchor only.
-        .navigationTitle(showsBoard ? "Board" : "modula")
+        // No system title on Home: the wordmark in the leading item
+        // is the title, and a centred text title beside it would be
+        // the double header the video showed ghosting.
+        .navigationTitle(showsBoard ? "Board" : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             // On the Board its own toolbar (add widget, options,
@@ -521,7 +543,12 @@ struct HomeView: View {
     private var homeFeedPickerLabel: some View {
         HStack(spacing: 3) {
             Text(showsBoard ? boardTab.title : currentSegment.title)
-                .font(.subheadline.weight(.semibold))
+                // Footnote, not subheadline: wordmark, pill and the
+                // three-action capsule share one bar, and at
+                // subheadline Following truncated to Foll... on a
+                // phone (2026-12-17 video). The full name stays in
+                // the accessibility label for long custom feeds.
+                .font(.footnote.weight(.semibold))
                 .lineLimit(1)
                 .truncationMode(.tail)
             Image(systemName: "chevron.down")
@@ -529,8 +556,8 @@ struct HomeView: View {
                 .rotationEffect(.degrees(feedPickerOpen && !reduceMotion ? 180 : 0))
         }
         .foregroundStyle(palette.primary)
-        .padding(.horizontal, 10)
-        .frame(minHeight: 36)
+        .padding(.horizontal, 8)
+        .frame(minHeight: 34)
     }
 
     private var feedPickerEffectsOff: Bool {
@@ -764,7 +791,9 @@ struct HomeView: View {
                 feedContent(state)
             }
             .padding(.top, ModulaSpacing.xxs)
-            .padding(.bottom, shellChromeMetrics.contentBottomInset)
+            // No bottom padding of its own: the scroll view's one
+            // bottom margin above already reserves the whole chrome
+            // plus the optical gap (HomeVideoLayout).
             .modulaPullContentEffects()
             .modulaScrollsToTopOnReselect(.home)
         }
@@ -781,11 +810,17 @@ struct HomeView: View {
         // No shared system glass behind the wordmark and pill: the
         // pill draws its own real glass, and glass on glass is the
         // double-background look. Gated exactly as Messages gates it.
+        // Leading, not principal (2026-12-17 video): a principal
+        // item is centred and the system caps its width against the
+        // trailing capsule, so the wordmark plus pill were squeezed
+        // until the feed name read Foll... . Leading gives the pair
+        // the real space left of the capsule; the pill reserve in
+        // homePrincipal still keeps the wordmark from moving.
         if #available(iOS 26.0, *) {
-            ToolbarItem(placement: .principal) { homePrincipal }
+            ToolbarItem(placement: .topBarLeading) { homePrincipal }
                 .sharedBackgroundVisibility(.hidden)
         } else {
-            ToolbarItem(placement: .principal) { homePrincipal }
+            ToolbarItem(placement: .topBarLeading) { homePrincipal }
         }
         // Search + Activity + Messages share one glass capsule (Create moved to the
         // "What's on your mind?" composer row on the page).
@@ -995,8 +1030,18 @@ struct HomeView: View {
                     .padding(.trailing, trailing)
             }
         case .moliboo:
-            // Moliboo is the floating companion overlay; this slot only controls visibility.
-            EmptyView()
+            // The companion's dock, in the page flow at its Edit Home
+            // place: it strolls this strip and nothing else, so it
+            // can never cover the composer or the modules shelf
+            // (2026-12-17 video). No resident or companion switched
+            // off means no strip at all, never a blank band.
+            if homeCompanionEnabled, residentCenter.state.companion?.dna != nil {
+                HomeMascotCompanion(docked: true)
+                    .frame(height: HomeVideoLayout.companionDockHeight)
+                    .padding(.leading, leading)
+                    .padding(.trailing, trailing)
+                    .accessibilityIdentifier("home.moliboo.dock")
+            }
         case .board, .pinnedModules, .connect, .favourites, .recentChats, .reels, .quote:
             HomeExtraSection(section: section)
                 .padding(.leading, leading)
@@ -1015,7 +1060,13 @@ struct HomeView: View {
         TimelineView(.everyMinute) { context in
             greetingHeroContent(now: context.date)
         }
-        .task { await MolibooResidentCenter.shared.load(client: app.client, accountID: app.auth.account?.accountId) }
+        .task {
+            // Opening Home is the day the streak counts, so the chip
+            // can never show a stale run from before a missed day
+            // just because the companion host had not run yet.
+            MascotProgressStore.shared.touchDay()
+            await MolibooResidentCenter.shared.load(client: app.client, accountID: app.auth.account?.accountId)
+        }
     }
 
     private func greetingHeroContent(now: Date) -> some View {
@@ -1040,7 +1091,7 @@ struct HomeView: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 10)
                         .frame(height: 26)
-                        .modulaGlass(in: Capsule(), interactive: false)
+                        .modulaGlass(in: Capsule(), interactive: false, tint: .black.opacity(0.30))
                 }
                 Button {
                     HapticEngine.shared.play(.navigation)
@@ -1068,6 +1119,7 @@ struct HomeView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
                     .fixedSize(horizontal: false, vertical: true)
+                    .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
                     .padding(.trailing, 80)
                     .accessibilityIdentifier("home.greeting.molibooMood")
                 HStack(spacing: 6) {
@@ -1077,7 +1129,7 @@ struct HomeView: View {
                             .foregroundStyle(.white)
                             .symbolRenderingMode(.multicolor)
                             .padding(.horizontal, 10).frame(height: 26)
-                            .modulaGlass(in: Capsule(), interactive: false, tint: .orange.opacity(0.35))
+                            .modulaGlass(in: Capsule(), interactive: false, tint: .black.opacity(0.32))
                             .accessibilityIdentifier("home.greeting.streak")
                     }
                     Spacer(minLength: 0)
@@ -1095,7 +1147,7 @@ struct HomeView: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 10)
                         .frame(height: 26)
-                        .modulaGlass(in: Capsule(), interactive: true)
+                        .modulaGlass(in: Capsule(), interactive: true, tint: .black.opacity(0.30))
                         .frame(minHeight: ModulaLayout.minimumTouch)
                         .contentShape(Rectangle())
                     }
@@ -1118,7 +1170,13 @@ struct HomeView: View {
                     .resizable()
                     .scaledToFill()
                     .accessibilityHidden(true)
-                LinearGradient(colors: [.black.opacity(0.42), .black.opacity(0.05), .black.opacity(0.35)], startPoint: .top, endPoint: .bottom)
+                // Two scrims, art kept (2026-12-17 video): the old
+                // 0.05 middle left small white text and chips washed
+                // out over the bright snow and sky. Darker where the
+                // words sit, leading and low, lightest at the top
+                // trailing scene.
+                LinearGradient(colors: [.black.opacity(0.38), .black.opacity(0.16), .black.opacity(0.44)], startPoint: .top, endPoint: .bottom)
+                LinearGradient(colors: [.black.opacity(0.34), .black.opacity(0.04)], startPoint: .leading, endPoint: .trailing)
             }
         }
         .overlay(alignment: .topTrailing) {
@@ -1200,15 +1258,15 @@ struct HomeView: View {
                 Image(systemName: symbol)
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.primary)
-                    .frame(width: 44, height: 44)
-                    .background(app.appearance.liveAccent.opacity(colorScheme == .dark ? 0.22 : 0.13), in: Circle())
+                    .frame(width: 40, height: 40)
+                    .background(app.appearance.liveAccent.opacity(colorScheme == .dark ? 0.16 : 0.08), in: Circle())
                 Text(title)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
-            .frame(maxWidth: .infinity, minHeight: 72)
+            .frame(maxWidth: .infinity, minHeight: 66)
             .contentShape(Rectangle())
         }
         .buttonStyle(ModulaPressStyle(scale: 0.93, haptic: nil))
@@ -3295,7 +3353,7 @@ struct HomeGlanceChips: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 10)
                 .frame(height: 26)
-                .modulaGlass(in: Capsule(), interactive: true)
+                .modulaGlass(in: Capsule(), interactive: true, tint: .black.opacity(0.30))
                 // 44 pt to tap, 26 pt to look at.
                 .frame(minHeight: ModulaLayout.minimumTouch)
                 .contentShape(Rectangle())
@@ -3334,18 +3392,27 @@ private struct HomeComposerPrompt: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 4) {
             avatar
+                .padding(.trailing, 4)
             Button {
                 open(.post)
             } label: {
-                Text("What’s on your mind?")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
+                // The longest placeholder that fits whole beside the
+                // avatar and four 44 pt controls, never a mid-word
+                // ellipsis (2026-12-17 video).
+                ViewThatFits(in: .horizontal) {
+                    Text(HomeVideoLayout.composerPlaceholders[0]).fixedSize(horizontal: true, vertical: false)
+                    Text(HomeVideoLayout.composerPlaceholders[1]).fixedSize(horizontal: true, vertical: false)
+                    Text(HomeVideoLayout.composerPlaceholders[2]).fixedSize(horizontal: true, vertical: false)
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }
+            .accessibilityLabel("What’s on your mind?")
             .buttonStyle(.plain)
             .accessibilityIdentifier("home.composer.prompt")
             icon("photo.on.rectangle", "Photo", .photo)
@@ -3620,14 +3687,14 @@ enum HomeSection: String, CaseIterable, Identifiable {
         case .composer: "Start a post"
         case .modules: "Installed modules"
         case .today: "Your day at a glance"
-        case .moliboo: "Floating companion"
+        case .moliboo: "Companion dock"
         case .board: "Widgets from your Board"
         case .pinnedModules: "Modules pinned in the dock"
         case .connect: "modula Connect preview"
         case .favourites: "One-tap calls"
         case .recentChats: "Latest conversations"
         case .reels: "Jump into Reels"
-        case .quote: "Quote and on this day"
+        case .quote: "Quote and the year so far"
         }
     }
 
@@ -3642,11 +3709,11 @@ enum HomeSection: String, CaseIterable, Identifiable {
         case .moliboo: "Moliboo"
         case .board: "Board widgets"
         case .pinnedModules: "Pinned modules"
-        case .connect: "Modula Connect"
+        case .connect: "modula Connect"
         case .favourites: "Calls favourites"
         case .recentChats: "Recent chats"
         case .reels: "Reels"
-        case .quote: "Quote · On this day"
+        case .quote: "Quote · Year so far"
         }
     }
 
@@ -4358,6 +4425,7 @@ struct HomeExtraSection: View {
                         if c.isUnread { Circle().fill(Color.primary).frame(width: 8, height: 8).transition(.scale) }
                         Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.tertiary)
                     }
+                    .frame(minHeight: ModulaLayout.minimumTouch)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(ModulaPressStyle(scale: 0.98, haptic: nil))
@@ -4379,7 +4447,7 @@ struct HomeExtraSection: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Reels").font(.headline).foregroundStyle(.primary)
-                    Text("Short videos in Modula").font(.caption).foregroundStyle(.secondary)
+                    Text("Short videos in modula").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.tertiary)
@@ -4429,7 +4497,9 @@ struct HomeQuoteCard: View {
             if !compact {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
-                        Label("On this day", systemImage: "calendar").font(.caption.weight(.bold))
+                        // Year progress is what this bar shows; calling
+                        // it On this day promised a memory it does not hold.
+                        Label("Year so far", systemImage: "calendar").font(.caption.weight(.bold))
                         Spacer()
                         Text("Day \(day) · \(total - day) to go").font(.caption.weight(.semibold)).foregroundStyle(.secondary).monospacedDigit()
                     }
@@ -4620,7 +4690,7 @@ struct HomeBriefingCard: View {
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 9)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: false)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: false, tint: .black.opacity(0.30))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.briefing")
     }

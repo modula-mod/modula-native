@@ -4554,9 +4554,16 @@ struct HomeBoardRail: View {
                         .buttonStyle(.plain).modulaGlass(in: Capsule(), interactive: true)
                     }
                 }
+                .scrollTargetLayout()
             }
             .modulaHorizontalRail()
-            .scrollClipDisabled()
+            // Clipped at the content margins, not the screen edge
+            // (2026-12-17 video): scrollClipDisabled let the second
+            // widget run past the trailing margin and read as cut
+            // off by the phone. Now the rail is a rail, a whole
+            // first widget and an honest peek of the next, and it
+            // settles widget by widget.
+            .scrollTargetBehavior(.viewAligned)
         }
         .accessibilityIdentifier("home.board")
     }

@@ -1399,9 +1399,14 @@ struct HomeMascotCompanion: View {
     private let size: CGFloat = 28
     /// True while Home shows a sheet (comments, editor); the companion is hidden, not moved.
     private let hidden: Bool
+    /// Docked in an in-flow strip on Home: strolls its own band
+    /// only, no peek lift, no parked height, no vertical drag, so
+    /// it can never stand on a control (2026-12-17 video).
+    private let docked: Bool
 
-    init(hidden: Bool = false) {
+    init(hidden: Bool = false, docked: Bool = false) {
         self.hidden = hidden
+        self.docked = docked
     }
 
     /// Hidden whenever a sheet or the keyboard is up.
@@ -1424,18 +1429,18 @@ struct HomeMascotCompanion: View {
         if enabled, let resident = MolibooResidentCenter.shared.state.companion, let dna = resident.dna {
             GeometryReader { geo in
                 let box = CGSize(width: size * 2.6, height: size * 2.4)
-                let parked = parkX >= 0 && parkY >= 0
+                let parked = !docked && parkX >= 0 && parkY >= 0
                 let base: CGPoint = parked
                     ? CGPoint(x: min(max(parkX * geo.size.width, box.width / 2), geo.size.width - box.width / 2),
                               y: min(max(parkY * geo.size.height, box.height / 2), geo.size.height - box.height / 2))
                     : CGPoint(x: min(max(x * geo.size.width, box.width / 2), geo.size.width - box.width / 2),
-                              y: geo.size.height - box.height / 2 + 6 - lift)
+                              y: geo.size.height - box.height / 2 + 6 - (docked ? 0 : lift))
                 MolibooGenesisDNAFigure(dna: dna, size: size * 1.8, smiling: !napping)
                     .scaleEffect(x: facesLeft ? -1 : 1, y: 1)
                     .frame(width: box.width, height: box.height)
                     .scaleEffect(dragging ? 1.14 : 1)
                     .contentShape(Circle().inset(by: size * 0.3))
-                    .position(x: base.x + drag.width, y: base.y + drag.height)
+                    .position(x: base.x + drag.width, y: base.y + (docked ? 0 : drag.height))
                     .onTapGesture {
                         Self.noteActivity()
                         wake()
@@ -1458,7 +1463,11 @@ struct HomeMascotCompanion: View {
                                 var t = Transaction(); t.disablesAnimations = true
                                 withTransaction(t) {
                                     drag = .zero
-                                    if end.y > geo.size.height - box.height * 1.1 {
+                                    if docked {
+                                        // The dock is a band, not a perch: a drag
+                                        // only chooses where along it to stroll from.
+                                        x = max(0, min(1, end.x / max(geo.size.width, 1)))
+                                    } else if end.y > geo.size.height - box.height * 1.1 {
                                         // Dropped on the bottom edge: back to strolling from here.
                                         parkX = -1; parkY = -1
                                         x = max(0, min(1, end.x / max(geo.size.width, 1)))
@@ -1530,7 +1539,7 @@ struct HomeMascotCompanion: View {
             let roll = Double.random(in: 0...1)
             if roll < 0.55 {
                 await walk()
-            } else if roll < 0.85 {
+            } else if roll < 0.85, !docked {
                 await peek()
             } else {
                 brain.react(.curious)

@@ -1206,3 +1206,36 @@ final class StoriesLiquidMorphTests: XCTestCase {
         XCTAssertNil(StoriesLiquidMorph.previewText(for: group(kind: .text, media: nil, text: "   ")))
     }
 }
+
+/// 2026-12-17 Home video: bottom clearance, composer placeholder,
+/// companion dock and the Board rail peek.
+final class HomeVideoLayoutTests: XCTestCase {
+    func testBottomMarginClearsWholeChromePlusGap() {
+        let policy = ShellChromePolicy.policy(for: .home("following"))
+        let acting = ShellChromeMetrics.resolve(policy: policy, accessoryVisible: true,
+                                                actingAsPillVisible: true)
+        XCTAssertEqual(HomeVideoLayout.bottomScrollMargin(acting),
+                       acting.reservedBottomHeight + acting.opticalClearance)
+        XCTAssertGreaterThan(HomeVideoLayout.bottomScrollMargin(acting), acting.reservedBottomHeight)
+        let handle = ShellChromeMetrics.resolve(policy: policy, accessoryHandleVisible: true)
+        XCTAssertEqual(HomeVideoLayout.bottomScrollMargin(handle),
+                       handle.bottomBarHeight + handle.accessoryHeight + handle.opticalClearance)
+    }
+
+    func testComposerPlaceholdersShrinkHonestly() {
+        let lines = HomeVideoLayout.composerPlaceholders
+        XCTAssertEqual(lines.count, 3)
+        XCTAssertTrue(zip(lines, lines.dropFirst()).allSatisfy { $0.count > $1.count })
+        XCTAssertFalse(lines.contains { $0.contains("min\u{2026}") })
+    }
+
+    func testCompanionDockAndBoardPeek() {
+        XCTAssertGreaterThanOrEqual(HomeVideoLayout.companionDockHeight, 60)
+        // On a phone content width the widest rail widget still leaves
+        // a real peek of the next inside the margins, never a card
+        // cut by the screen edge.
+        let content: CGFloat = 361
+        XCTAssertGreaterThan(content - BoardRailFacts.frame(.medium).width - 12, 40)
+        XCTAssertLessThanOrEqual(BoardRailFacts.frame(.medium).width, BoardRailFacts.maximumWidth)
+    }
+}
