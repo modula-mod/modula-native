@@ -542,3 +542,51 @@ private extension JSONValue {
         return nil
     }
 }
+
+/// Foreground push in the island (2026-12-16): the notification's own
+/// copy, never re-expanded, and nothing while locked, quiet, or in
+/// the chat it names.
+@MainActor
+final class ForegroundIslandNotificationTests: XCTestCase {
+    private func compose(title: String = "Ada", body: String = "hello",
+                         payload: PushPayload, gate: Bool = true, quiet: Bool = false,
+                         open: String? = nil) -> ForegroundIslandNotification? {
+        ForegroundNotificationPolicy.compose(
+            title: title, body: body, identifier: "req-1", payload: payload,
+            gateReady: gate, quiet: quiet, openConversationID: open)
+    }
+
+    func testServerCopyIsExactAndChatCoalescesWithRealtime() {
+        let payload = PushPayload(userInfo: ["modula": [
+            "category": "messages", "conversationId": "c1", "messageId": "m1",
+            "deepLink": "modula://messages/c1"]])
+        let note = compose(payload: payload)
+        XCTAssertEqual(note?.title, "Ada")
+        XCTAssertEqual(note?.body, "hello")
+        XCTAssertEqual(note?.dedupeKey, "chat.c1")
+        XCTAssertEqual(note?.eventID, "m1")
+    }
+
+    func testLockedQuietAndOpenChatShowNothing() {
+        let payload = PushPayload(userInfo: ["modula": ["conversationId": "c1"]])
+        XCTAssertNil(compose(payload: payload, gate: false))
+        XCTAssertNil(compose(payload: payload, quiet: true))
+        XCTAssertNil(compose(payload: payload, open: "c1"))
+        XCTAssertNotNil(compose(payload: payload, open: "other"))
+    }
+
+    func testLocalReminderWithoutPayloadKeepsItsWords() {
+        let note = compose(title: "Finish your draft", body: "Your draft is waiting in Drafts.",
+                           payload: PushPayload(userInfo: [:]))
+        XCTAssertEqual(note?.title, "Finish your draft")
+        XCTAssertEqual(note?.dedupeKey, "push.req-1")
+        XCTAssertNil(compose(title: " ", body: "", payload: PushPayload(userInfo: [:])))
+    }
+
+    func testActivityPushNamesItsCategory() {
+        let payload = PushPayload(userInfo: ["modula": [
+            "category": "likes", "notificationId": "n1"]])
+        XCTAssertEqual(compose(payload: payload)?.symbol, PushCategoryKey.likes.symbol)
+        XCTAssertEqual(compose(payload: payload)?.dedupeKey, "push.n1")
+    }
+}

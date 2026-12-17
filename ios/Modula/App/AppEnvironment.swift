@@ -468,6 +468,24 @@ final class AppEnvironment {
         ModulaBridge.shared.navigation = navigation
         let appearanceStore = appearance
         HapticEngine.shared.intensityProvider = { [weak appearanceStore] in appearanceStore?.haptics ?? .standard }
+        // Island notifications (2026-12-16): the messaging store vets an
+        // incoming message, this shell says what only it knows and opens
+        // the chat on tap. Weak both ways; no retain cycle.
+        messaging.islandHostContext = { [weak self] id in
+            guard let self else {
+                return .init(gateReady: false, isOpenConversation: false, quiet: true)
+            }
+            return .init(gateReady: gate.state == .ready && !appLock.requiresUnlock,
+                         isOpenConversation: openConversationID == id,
+                         quiet: islandNotificationsQuiet)
+        }
+        messaging.onIncomingMessageNotification = { [weak self] note in
+            ModulaToastCenter.shared.notify(
+                title: note.title, body: note.body, symbol: "paperplane.fill",
+                avatarURL: note.avatarURL, avatarInitials: note.avatarInitials,
+                dedupeKey: "chat.\(note.conversationID)", eventID: note.messageID.isEmpty ? nil : note.messageID,
+                onTap: { self?.openRouted(.messages(.conversation(note.conversationID))) })
+        }
         #if DEBUG
         if launchArguments.contains("--nodus-02a1-physical-acceptance") {
             let configuredSearchKey = try? nodusSearchCredentials.loadKey()
@@ -715,6 +733,19 @@ final class AppEnvironment {
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) { openRouted(route) }
+    }
+
+    /// The chat on screen right now, if any (a sheet over it still
+    /// counts: the thread is open underneath).
+    var openConversationID: String? {
+        if case .messages(.conversation(let id)) = navigation.currentRoute { return id }
+        return nil
+    }
+
+    /// Quiet hours / manual Do Not Disturb from the one canonical mirror,
+    /// or an iOS Focus filter that dims Activity.
+    var islandNotificationsQuiet: Bool {
+        QuietHoursWindow.stored().isQuiet(at: Date()) || ModulaPreferences.dimsActivityNow
     }
 
     func openRouted(_ route: AppRoute) {

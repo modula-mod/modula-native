@@ -2,8 +2,8 @@ import SwiftUI
 
 // Round 31: the one inline toast. Six screens each drew their own glass capsule toast (browser,
 // Moliboo World, Moliboo Marketplace, Mascot Studio, GUBIC player, chat tools). They now share this
-// component: same type, padding and glass, optional symbol, wraps instead of truncating, and
-// announces itself to VoiceOver. Global toasts still go through `ModulaToastCenter` / `ModulaToastHost`.
+// component. Since 2026-12-16 it is a bridge, not a drawing: every one of those
+// confirmations emerges from the Dynamic Island through `ModulaToastCenter`.
 
 struct ModulaInlineToast: View {
     let text: String
@@ -15,29 +15,24 @@ struct ModulaInlineToast: View {
     var announces = true
 
     var body: some View {
-        HStack(spacing: 7) {
-            if let symbol {
-                Image(systemName: symbol)
-                    .symbolRenderingMode(.hierarchical)
-                    .accessibilityHidden(true)
-            }
-            Text(text)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .font(font)
-        .foregroundStyle(foreground ?? Color.primary)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 9)
-        .frame(minHeight: minHeight)
-        .modulaGlass(in: Capsule(), interactive: false, tint: tint)
-        .shadow(color: .black.opacity(0.08), radius: 10, y: 4)
-        .padding(.horizontal, 24)
-        .allowsHitTesting(false)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isStaticText)
-        .onAppear {
-            if announces { UIAccessibility.post(notification: .announcement, argument: text) }
-        }
+        // Draws nothing (2026-12-16): browser, Moliboo World and
+        // Marketplace, Mascot Studio, the GUBIC and web-game players and
+        // chat tools all confirm through the one island now, with their
+        // own words unchanged -- including the honest not-recorded copy
+        // a game achievement carries. The toast window is passthrough,
+        // so a game surface keeps every touch outside the island item.
+        // The styling fields stay so call sites did not have to change;
+        // the island owns the look.
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onAppear { present() }
+            .onChange(of: text) { _, _ in present() }
+    }
+
+    private func present() {
+        ModulaToastCenter.shared.show(
+            text, symbol: symbol ?? "info.circle",
+            tone: symbol.map(ModulaToastTone.infer) ?? .info)
     }
 }

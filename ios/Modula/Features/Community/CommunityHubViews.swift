@@ -85,7 +85,7 @@ struct CommunityHubView: View {
             .padding(.bottom, 28)
         }
         .modulaSoftScrollEdge()
-        .refreshable { await load(reset: true) }
+        .modulaRefreshable { await load(reset: true) }
         .task(id: scope) { await load(reset: true) }
     }
 
@@ -358,7 +358,7 @@ struct CommunityBuildersView: View {
             .padding(.bottom, 28)
         }
         .modulaSoftScrollEdge()
-        .refreshable { await app.communities.refreshSelected(signedIn: app.auth.isSignedIn) }
+        .modulaRefreshable { await app.communities.refreshSelected(signedIn: app.auth.isSignedIn) }
         .task { await app.communities.loadBuildersIfNeeded(signedIn: app.auth.isSignedIn) }
         .toolbar { buildersToolbar }
     }

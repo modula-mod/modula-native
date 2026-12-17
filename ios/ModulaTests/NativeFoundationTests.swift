@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import XCTest
 @testable import Modula
 
@@ -971,5 +972,507 @@ final class ModulaInAppLinkTests: XCTestCase {
                        .modula(URL(string: "https://modula.digital/post/p1")!))
         XCTAssertEqual(ModulaScannedCode.classify("https://modula.digital/docs"),
                        .modula(URL(string: "https://modula.digital/docs")!))
+    }
+}
+
+/// Dynamic Island notifications (2026-12-16): lanes, sessions, held
+/// errors, bursts, resets -- the decisions under the presenters.
+@MainActor
+final class ModulaIslandNotificationTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        UserDefaults.standard.set(true, forKey: ModulaToastCenter.inAppBannersKey)
+    }
+
+    func testNotificationPreemptsConfirmationAndConfirmationResumes() async throws {
+        let center = ModulaToastCenter()
+        center.show("Saved", symbol: "checkmark.circle", tone: .success)
+        center.notify(title: "Ada", body: "hello", dedupeKey: "chat.1", onTap: {})
+        XCTAssertEqual(center.visible?.lane, .notification)
+        XCTAssertEqual(center.visible?.title, "Ada")
+        center.dismiss()
+        try await Task.sleep(for: .milliseconds(450))
+        XCTAssertEqual(center.visible?.message, "Saved", "preempted, never dropped")
+    }
+
+    func testHeldErrorHasNoTimerDedupesAndDismissalClearsOwnerOnce() {
+        let center = ModulaToastCenter()
+        var cleared = 0
+        center.showHeldError(key: "error.home", message: "Could not like") { cleared += 1 }
+        center.showHeldError(key: "error.home", message: "Could not follow") { cleared += 1 }
+        XCTAssertEqual(center.visible?.message, "Could not follow", "same key updates in place")
+        XCTAssertNil(ModulaToastPolicy.autoDismissDelay(
+            for: center.visible!, voiceOverRunning: false, switchControlRunning: false))
+        center.dismiss()
+        XCTAssertEqual(cleared, 1)
+        XCTAssertNil(center.visible)
+    }
+
+    func testClearHeldErrorDoesNotRunDismissal() {
+        let center = ModulaToastCenter()
+        var cleared = 0
+        center.showHeldError(key: "error.home", message: "Nope") { cleared += 1 }
+        center.clearHeldError(key: "error.home")
+        XCTAssertEqual(cleared, 0, "leaving a screen is not the person's tap")
+        XCTAssertNil(center.visible)
+    }
+
+    func testBurstCoalescesWithRealCountAndSameEventShowsOnce() {
+        let center = ModulaToastCenter()
+        center.notify(title: "Ada", body: "one", dedupeKey: "chat.1", eventID: "m1", onTap: {})
+        center.notify(title: "Ada", body: "one", dedupeKey: "chat.1", eventID: "m1", onTap: {})
+        XCTAssertEqual(center.visible?.count, 1, "socket plus push is one message")
+        center.notify(title: "Ada", body: "two", dedupeKey: "chat.1", eventID: "m2", onTap: {})
+        XCTAssertEqual(center.visible?.count, 2)
+        XCTAssertEqual(center.visible?.body, "two", "latest words")
+    }
+
+    func testSessionShowsUnderHigherLanesAndResumes() async throws {
+        let center = ModulaToastCenter()
+        let token = center.beginSession(id: "refresh", title: "Refreshing")
+        XCTAssertEqual(center.visible?.lane, .session)
+        center.show("Saved", symbol: "checkmark.circle", tone: .success)
+        XCTAssertEqual(center.visible?.message, "Saved")
+        center.dismiss()
+        XCTAssertEqual(center.visible?.lane, .session, "the refresh was still running")
+        center.endSession(id: "refresh", token: token)
+        XCTAssertNil(center.visible)
+    }
+
+    func testRapidRefreshCoalescesAndStaleTokenEndsNothing() {
+        var sessions: [ModulaIslandSession] = []
+        let first = ModulaToastPolicy.beginSession(id: "refresh", title: "Refreshing",
+                                                    symbol: "arrow.clockwise", generation: 0, in: sessions)
+        sessions = first.sessions
+        let second = ModulaToastPolicy.beginSession(id: "refresh", title: "Refreshing",
+                                                     symbol: "arrow.clockwise", generation: 0, in: sessions)
+        sessions = second.sessions
+        XCTAssertEqual(sessions.count, 1)
+        XCTAssertEqual(first.token, second.token)
+        sessions = ModulaToastPolicy.endSession(id: "refresh", token: first.token, in: sessions)
+        XCTAssertEqual(sessions.count, 1, "the second holder still runs")
+        sessions = ModulaToastPolicy.endSession(id: "refresh", token: UUID(), in: sessions)
+        XCTAssertEqual(sessions.count, 1, "a stale token ends nothing")
+        sessions = ModulaToastPolicy.endSession(id: "refresh", token: first.token, in: sessions)
+        XCTAssertTrue(sessions.isEmpty)
+    }
+
+    func testRefreshSessionIsUpOnlyWhileWorkRuns() async {
+        let center = ModulaToastCenter()
+        var seen: ModulaIslandLane?
+        await center.runRefresh { seen = center.visible?.lane }
+        XCTAssertEqual(seen, .session)
+        XCTAssertNil(center.visible, "ends neutrally, no unproved Updated")
+    }
+
+    func testOfflineIsTheFloorAndSwipeRestsIt() {
+        let center = ModulaToastCenter()
+        center.setOffline(true)
+        XCTAssertEqual(center.visible?.lane, .offline)
+        let token = center.beginSession(id: "refresh", title: "Refreshing")
+        XCTAssertEqual(center.visible?.lane, .session)
+        center.endSession(id: "refresh", token: token)
+        XCTAssertEqual(center.visible?.lane, .offline)
+        center.dismiss()
+        XCTAssertNil(center.visible)
+        center.setOffline(false)
+        center.setOffline(true)
+        XCTAssertEqual(center.visible?.lane, .offline, "a new episode shows again")
+    }
+
+    func testAccountAndIdentityResetsDropEverything() {
+        let center = ModulaToastCenter()
+        center.setIdentityKey(nil)
+        center.notify(title: "Ada", body: "hi", dedupeKey: "chat.1", onTap: {})
+        _ = center.beginSession(id: "refresh", title: "Refreshing")
+        center.setIdentityKey("page-1")
+        XCTAssertNil(center.visible, "nothing composed under one identity survives another")
+        center.showHeldError(key: "error.home", message: "Nope")
+        center.resetForAccountChange()
+        XCTAssertNil(center.visible)
+    }
+
+    func testStaleLowPriorityExpiresButHeldAndActionsNever() {
+        let now = Date()
+        var plain = ModulaToast(message: "Old", symbol: "checkmark.circle", tone: .success)
+        plain.enqueuedAt = now.addingTimeInterval(-120)
+        var held = ModulaToast(message: "Error", symbol: "exclamationmark.triangle", tone: .error,
+                               lane: .heldError, held: true)
+        held.enqueuedAt = now.addingTimeInterval(-3_600)
+        var undo = ModulaToast(message: "Hidden", symbol: "eye.slash", tone: .info,
+                               actionTitle: "Undo", action: {})
+        undo.enqueuedAt = now.addingTimeInterval(-3_600)
+        XCTAssertEqual(ModulaToastPolicy.pruneStale([plain, held, undo], now: now).map(\.message),
+                       ["Error", "Hidden"])
+    }
+
+    func testNotificationTimerAndAssistiveHold() {
+        let note = ModulaToast(message: "Ada. hi", symbol: "paperplane.fill", tone: .info,
+                               title: "Ada", body: "hi", onTap: {}, lane: .notification)
+        XCTAssertEqual(ModulaToastPolicy.autoDismissDelay(
+            for: note, voiceOverRunning: false, switchControlRunning: false), 5.0)
+        XCTAssertNil(ModulaToastPolicy.autoDismissDelay(
+            for: note, voiceOverRunning: true, switchControlRunning: false),
+            "an openable notification is not timed under VoiceOver")
+    }
+
+    func testAssistiveRecoveryIsNeverPreempted() {
+        let undo = ModulaToast(message: "Hidden", symbol: "eye.slash", tone: .info,
+                               actionTitle: "Undo", action: {})
+        let note = ModulaToast(message: "Ada", symbol: "paperplane.fill", tone: .info,
+                               lane: .notification)
+        XCTAssertFalse(ModulaToastPolicy.shouldPreempt(
+            current: undo, incoming: note, assistiveTechRunning: true))
+        XCTAssertTrue(ModulaToastPolicy.shouldPreempt(
+            current: undo, incoming: note, assistiveTechRunning: false))
+    }
+
+    /// Review 6382509642, the exact queue: an assistive-held Undo is
+    /// current (so nothing preempts it), a held store error and two
+    /// notifications wait behind it, then a plain confirmation arrives.
+    /// The assistive cap used to count every item without a reachable
+    /// action and evict the held error; it must bound plain
+    /// confirmations alone, and the error's store clearing must survive
+    /// with it.
+    func testAssistiveCapNeverEvictsHeldErrorOrNotifications() {
+        var cleared = 0
+        let undo = ModulaToast(message: "Hidden", symbol: "eye.slash", tone: .info,
+                               actionTitle: "Undo", action: {})
+        let held = ModulaToast(message: "Could not follow",
+                               symbol: "exclamationmark.triangle", tone: .error,
+                               dedupeKey: "error.home",
+                               onDismiss: { cleared += 1 },
+                               lane: .heldError, held: true)
+        XCTAssertFalse(ModulaToastPolicy.shouldPreempt(
+            current: undo, incoming: held, assistiveTechRunning: true),
+            "the held Undo keeps the island, so the error really queues")
+        var queue: [ModulaToast] = []
+        queue = ModulaToastPolicy.enqueue(held, into: queue, assistiveTechRunning: true)
+        for chat in ["chat.1", "chat.2"] {
+            queue = ModulaToastPolicy.enqueue(
+                ModulaToast(message: "Ada. hi", symbol: "paperplane.fill", tone: .info,
+                            title: "Ada", body: "hi", dedupeKey: chat,
+                            onTap: {}, lane: .notification),
+                into: queue, assistiveTechRunning: true)
+        }
+        queue = ModulaToastPolicy.enqueue(
+            ModulaToast(message: "Saved", symbol: "checkmark.circle", tone: .success),
+            into: queue, assistiveTechRunning: true)
+        XCTAssertEqual(queue.map(\.lane),
+                       [.heldError, .notification, .notification, .confirmation],
+                       "one confirmation evicts nothing")
+        // Even a tail of confirmations bounds only itself.
+        for index in 0..<5 {
+            queue = ModulaToastPolicy.enqueue(
+                ModulaToast(message: "Done \(index)", symbol: "checkmark.circle", tone: .success),
+                into: queue, assistiveTechRunning: true)
+        }
+        XCTAssertEqual(queue.filter { $0.lane == .confirmation }.count, 3)
+        XCTAssertEqual(queue.first?.dedupeKey, "error.home", "the held error is still first")
+        XCTAssertEqual(queue.filter { $0.lane == .notification }.count, 2)
+        queue.first?.onDismiss?()
+        XCTAssertEqual(cleared, 1, "its store clearing was never lost with it")
+    }
+
+    /// Leaving the owning screen inside advance()'s 260 ms gap cancels
+    /// the captured held error instead of presenting it afterwards,
+    /// and the queue moves on to what was behind it.
+    func testClearHeldErrorInAdvanceGapCancelsPendingItem() async throws {
+        let center = ModulaToastCenter()
+        var cleared = 0
+        center.showHeldError(key: "error.home", message: "First")
+        center.showHeldError(key: "error.channels", message: "Leaving") { cleared += 1 }
+        center.notify(title: "Ada", body: "hi", dedupeKey: "chat.1", onTap: {})
+        center.dismiss()
+        // The advance has removed the held error from the queue and is
+        // sleeping; the screen leaves now.
+        center.clearHeldError(key: "error.channels")
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.lane, .notification,
+                       "the cleared error never presented; the notification did")
+        XCTAssertEqual(cleared, 0, "a programmatic clear is not the person's tap")
+    }
+
+    /// Review 6382664191, the exact sequence: dismiss with a held
+    /// error and a notification queued, admit a confirmation inside
+    /// advance()'s 260 ms gap, then dismiss again before the gap ends.
+    /// The confirmation used to present because `current` was nil, the
+    /// second dismissal overwrote the single pending slot with the
+    /// notification, and the held error vanished without its dismissal
+    /// ever running. The gap belongs to the pending item: the
+    /// confirmation queues, the error presents, and everything behind
+    /// it is retained in lane order.
+    func testAdmitInAdvanceGapThenDismissAgainKeepsHeldError() async throws {
+        let center = ModulaToastCenter()
+        var cleared = 0
+        center.showHeldError(key: "error.home", message: "First")
+        center.showHeldError(key: "error.channels", message: "Could not follow") { cleared += 1 }
+        center.notify(title: "Ada", body: "hi", dedupeKey: "chat.1", onTap: {})
+        center.dismiss()
+        // The held error is captured by the sleeping advance and the
+        // notification is behind it; a confirmation arrives in the gap.
+        center.show("Saved", symbol: "checkmark.circle", tone: .success)
+        XCTAssertNil(center.visible,
+                     "a confirmation cannot take the gap from a pending held error")
+        center.dismiss()
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.message, "Could not follow",
+                       "the held error still presents")
+        XCTAssertEqual(cleared, 0, "and was never dismissed behind the scenes")
+        center.dismiss()
+        XCTAssertEqual(cleared, 1, "its store clearing runs exactly once, by the person")
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.lane, .notification,
+                       "the item behind the error was retained")
+        XCTAssertEqual(center.visible?.title, "Ada")
+        center.dismiss()
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.message, "Saved",
+                       "the gap arrival was queued, not dropped")
+    }
+
+    /// The other direction of the same gap: a held error arriving while
+    /// a plain confirmation is pending takes the island at once, and
+    /// the confirmation it displaced -- and what was behind that --
+    /// still follow.
+    func testHeldErrorInAdvanceGapPreemptsPendingConfirmation() async throws {
+        let center = ModulaToastCenter()
+        var cleared = 0
+        center.showHeldError(key: "error.home", message: "First")
+        center.show("Saved", symbol: "checkmark.circle", tone: .success)
+        center.show("Done", symbol: "checkmark.circle", tone: .success)
+        center.dismiss()
+        center.showHeldError(key: "error.channels", message: "Could not follow") { cleared += 1 }
+        XCTAssertEqual(center.visible?.message, "Could not follow",
+                       "a higher lane in the gap is not made to wait, or lost")
+        center.dismiss()
+        XCTAssertEqual(cleared, 1)
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.message, "Saved",
+                       "the displaced pending item kept its place at the head")
+        center.dismiss()
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.message, "Done", "and the item behind it too")
+    }
+
+    /// A paused island is not preempted in the gap either: the pending
+    /// confirmation presents first and the held error behind it is
+    /// retained, exactly as if the confirmation had been shown.
+    func testHeldErrorInPausedAdvanceGapQueuesBehindPending() async throws {
+        let center = ModulaToastCenter()
+        center.showHeldError(key: "error.home", message: "First")
+        center.show("Saved", symbol: "checkmark.circle", tone: .success)
+        center.setPaused(true)
+        center.dismiss()
+        center.showHeldError(key: "error.channels", message: "Could not follow")
+        XCTAssertNil(center.visible, "paused: nothing preempts the pending item")
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.message, "Saved")
+        center.dismiss()
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.message, "Could not follow",
+                       "the held error queued behind it, never lost")
+    }
+
+    /// A burst continuing into the gap coalesces into the pending item
+    /// rather than queueing a second copy of the same chat behind it.
+    func testBurstInAdvanceGapCoalescesIntoPendingItem() async throws {
+        let center = ModulaToastCenter()
+        center.showHeldError(key: "error.home", message: "First")
+        center.notify(title: "Ada", body: "one", dedupeKey: "chat.1", onTap: {})
+        center.show("Saved", symbol: "checkmark.circle", tone: .success)
+        center.dismiss()
+        center.notify(title: "Ada", body: "two", dedupeKey: "chat.1", onTap: {})
+        XCTAssertNil(center.visible)
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.count, 2, "one item, the real count")
+        XCTAssertEqual(center.visible?.body, "two", "the latest words")
+        center.dismiss()
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.message, "Saved",
+                       "no duplicate chat was queued ahead of it")
+    }
+
+    /// Review 6383334654, the exact sequence: a plain confirmation
+    /// is paused by the long-press, so a chat's first message queues
+    /// instead of preempting; the person releases and the second
+    /// message preempts. The preempt path used to present it with
+    /// count 1 and leave the first message queued behind the
+    /// confirmation, replaying the stale words afterwards. One item,
+    /// the real count, the latest words, and no replay.
+    func testPreemptAfterPausedConfirmationAbsorbsQueuedBurst() async throws {
+        let center = ModulaToastCenter()
+        center.show("Saved", symbol: "checkmark.circle", tone: .success)
+        center.setPaused(true)
+        center.notify(title: "Ada", body: "one", dedupeKey: "chat.1", onTap: {})
+        XCTAssertEqual(center.visible?.message, "Saved",
+                       "paused: the first message queues, it does not preempt")
+        center.setPaused(false)
+        center.notify(title: "Ada", body: "two", dedupeKey: "chat.1", onTap: {})
+        XCTAssertEqual(center.visible?.lane, .notification)
+        XCTAssertEqual(center.visible?.count, 2, "the queued message is in the real count")
+        XCTAssertEqual(center.visible?.body, "two", "the latest words")
+        center.dismiss()
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.message, "Saved",
+                       "the preempted confirmation still resumes")
+        center.dismiss()
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertNil(center.visible, "no stale first message replays behind it")
+    }
+
+    /// The same shape in advance()'s gap: the chat's first message is
+    /// queued behind a pending recovery (a notification never jumps
+    /// a reachable Undo in the queue), and the second message
+    /// preempts that pending item. It must absorb the queued burst
+    /// the same way, and the recovery must still follow.
+    func testPreemptInAdvanceGapAbsorbsBurstQueuedBehindRecovery() async throws {
+        try XCTSkipIf(UIAccessibility.isVoiceOverRunning
+                        || UIAccessibility.isSwitchControlRunning,
+                      "an assistive-held recovery is never preempted at all")
+        let center = ModulaToastCenter()
+        center.showHeldError(key: "error.home", message: "First")
+        center.show("Hidden", symbol: "eye.slash", tone: .info, actionTitle: "Undo") {}
+        center.notify(title: "Ada", body: "one", dedupeKey: "chat.1", onTap: {})
+        center.dismiss()
+        // The recovery is captured by the sleeping advance and the
+        // chat's first message is queued behind it; the second
+        // message arrives inside the 260 ms gap and preempts.
+        center.notify(title: "Ada", body: "two", dedupeKey: "chat.1", onTap: {})
+        XCTAssertEqual(center.visible?.lane, .notification)
+        XCTAssertEqual(center.visible?.count, 2, "one item, the real count")
+        XCTAssertEqual(center.visible?.body, "two", "the latest words")
+        center.dismiss()
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(center.visible?.message, "Hidden",
+                       "the displaced pending recovery kept its place")
+        center.dismiss()
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertNil(center.visible, "no stale first message replays behind it")
+    }
+
+    /// Channels list/detail and InMail inbox/thread share one key and
+    /// store: the held item belongs to every live instance and leaves
+    /// only with the last, whatever order SwiftUI appears/disappears in.
+    func testSharedHeldErrorKeySurvivesOneOwnerLeaving() {
+        let center = ModulaToastCenter()
+        let list = UUID()
+        let detail = UUID()
+        var cleared = 0
+        center.showHeldError(key: "error.channels.banner", message: "Nope",
+                             owner: list) { cleared += 1 }
+        center.showHeldError(key: "error.channels.banner", message: "Nope",
+                             owner: detail) { cleared += 1 }
+        center.clearHeldError(key: "error.channels.banner", owner: list)
+        XCTAssertEqual(center.visible?.message, "Nope",
+                       "the disappearing list cannot clear the detail's item")
+        center.clearHeldError(key: "error.channels.banner", owner: UUID())
+        XCTAssertEqual(center.visible?.message, "Nope",
+                       "a stale token removes nothing another owner holds")
+        center.clearHeldError(key: "error.channels.banner", owner: detail)
+        XCTAssertNil(center.visible, "the last owner leaving drops it")
+        XCTAssertEqual(cleared, 0)
+    }
+
+    /// A foreground push the centre drops must report it, so no sound
+    /// plays over nothing.
+    func testNotifyReportsBannersOffAndDuplicateDrops() {
+        let center = ModulaToastCenter()
+        XCTAssertTrue(center.notify(title: "Ada", body: "one", dedupeKey: "chat.1",
+                                    eventID: "m1", onTap: {}))
+        XCTAssertFalse(center.notify(title: "Ada", body: "one", dedupeKey: "chat.1",
+                                     eventID: "m1", onTap: {}),
+                       "already seen: dropped, and says so")
+        UserDefaults.standard.set(false, forKey: ModulaToastCenter.inAppBannersKey)
+        XCTAssertFalse(center.notify(title: "Ada", body: "two", dedupeKey: "chat.2",
+                                     eventID: "m2", onTap: {}),
+                       "banners off: dropped, and says so")
+    }
+}
+
+/// The incoming-message suppression matrix, pure.
+@MainActor
+final class IncomingMessageNotificationTests: XCTestCase {
+    private var sender: ConversationParticipant {
+        ConversationParticipant(id: "ada", handle: "ada", displayName: "Ada Lovelace", avatarURL: nil)
+    }
+
+    private func conversation(kind: ConversationKind = .direct, level: String? = nil) -> Conversation {
+        Conversation(id: "c1", kind: kind, participants: [sender], lastMessage: nil,
+                     unreadCount: 1, updatedAt: Date(), titleOverride: kind == .group ? "Builders" : nil,
+                     notificationLevel: level)
+    }
+
+    private func context(gate: Bool = true, open: Bool = false, quiet: Bool = false,
+                         own: Bool = false, muted: Bool = false, hidden: Bool = false,
+                         blocked: Bool = false, pending: Bool = false,
+                         mentions: Bool = false, encrypted: Bool = false,
+                         ownKnown: Bool = true,
+                         preview: NotificationPreviewSetting = .full)
+        -> IncomingMessageNotificationPolicy.Context {
+        .init(host: .init(gateReady: gate, isOpenConversation: open, quiet: quiet),
+              isOwn: own, ownIdentityKnown: ownKnown,
+              isMuted: muted, isHidden: hidden, isBlockedDirect: blocked,
+              isPendingRequest: pending, mentionsMe: mentions,
+              encrypted: encrypted, preview: preview)
+    }
+
+    private func compose(_ context: IncomingMessageNotificationPolicy.Context,
+                         kind: ConversationKind = .direct, level: String? = nil,
+                         text: String = "hello there") -> IncomingMessageNotification? {
+        IncomingMessageNotificationPolicy.compose(
+            conversation: conversation(kind: kind, level: level),
+            sender: sender, text: text, context: context)
+    }
+
+    func testFullDirectAndGroup() {
+        XCTAssertEqual(compose(context())?.title, "Ada Lovelace")
+        XCTAssertEqual(compose(context())?.body, "hello there")
+        XCTAssertEqual(compose(context(), kind: .group)?.title, "Builders")
+        XCTAssertEqual(compose(context(), kind: .group)?.body, "Ada Lovelace: hello there")
+    }
+
+    func testSuppressionMatrix() {
+        XCTAssertNil(compose(context(own: true)))
+        XCTAssertNil(compose(context(open: true)))
+        XCTAssertNil(compose(context(muted: true)))
+        XCTAssertNil(compose(context(hidden: true)))
+        XCTAssertNil(compose(context(blocked: true)))
+        XCTAssertNil(compose(context(pending: true)))
+        XCTAssertNil(compose(context(gate: false)), "locked or gate not ready")
+        XCTAssertNil(compose(context(quiet: true)))
+        XCTAssertNil(compose(context(), level: "none"))
+        XCTAssertNil(compose(context(), level: "mentions"))
+        XCTAssertNotNil(compose(context(mentions: true), level: "mentions"))
+    }
+
+    func testPreviewAndEncryptionNeverLeak() {
+        XCTAssertEqual(compose(context(preview: .nameOnly))?.body, "New message")
+        for note in [compose(context(preview: .none)),
+                     compose(context(encrypted: true)),
+                     compose(context(), level: "generic")] {
+            XCTAssertEqual(note?.title, "New message")
+            XCTAssertNil(note?.body)
+            XCTAssertNil(note?.avatarURL)
+            XCTAssertNil(note?.avatarInitials)
+        }
+    }
+
+    /// Review 6382509642: an inbox preview has no isOwn, and the
+    /// own-actor set starts (and can stay) empty. Empty is unknown, and
+    /// unknown suppresses the preview outright -- never a full preview,
+    /// and not a generic island either, of a message the person may
+    /// have sent themselves from another device.
+    func testEmptyOwnActorSetSuppressesPreviewPath() {
+        let known = IncomingMessageNotificationPolicy.previewOwnIdentityKnown
+        XCTAssertFalse(known([]))
+        XCTAssertTrue(known(["me"]))
+        XCTAssertNil(compose(context(ownKnown: known([]))))
+        XCTAssertNil(compose(context(ownKnown: known([]), preview: .none)),
+                     "suppressed, not made generic")
+        XCTAssertNotNil(compose(context(ownKnown: known(["me"]))),
+                        "once the set is known the same preview shows")
+        XCTAssertNil(compose(context(), level: "some-future-level"),
+                     "an unknown level fails closed, never as all")
     }
 }

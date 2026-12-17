@@ -353,7 +353,7 @@ struct ChannelsScreen: View {
             guard !filter.needsSession || app.auth.isSignedIn else { return }
             await store.loadListIfNeeded(filter)
         }
-        .refreshable {
+        .modulaRefreshable {
             guard !filter.needsSession || app.auth.isSignedIn else { return }
             await store.refreshList(filter)
         }
@@ -798,7 +798,7 @@ struct ChannelDetailView: View {
         .navigationTitle(channel?.title ?? "Channel")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
-        .refreshable { await load() }
+        .modulaRefreshable { await load() }
         .sheet(isPresented: $showComposer) {
             if let channel {
                 NavigationStack { ChannelComposerSheet(channel: channel) }

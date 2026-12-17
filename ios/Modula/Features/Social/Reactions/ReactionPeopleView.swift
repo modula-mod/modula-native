@@ -42,7 +42,7 @@ struct ReactionPeopleView: View {
                 ScrollView { content }
             } else {
                 ScrollView { content }
-                    .refreshable { await load() }
+                    .modulaRefreshable { await load() }
                     .modulaSoftScrollEdge()
                     .navigationTitle("Reactions")
             }

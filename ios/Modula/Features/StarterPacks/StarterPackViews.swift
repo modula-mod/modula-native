@@ -56,7 +56,7 @@ struct StarterPacksScreen: View {
             }
         }
         .task { await app.starterPacks.loadMyPacksIfNeeded() }
-        .refreshable { await app.starterPacks.refreshMyPacks() }
+        .modulaRefreshable { await app.starterPacks.refreshMyPacks() }
         .sheet(isPresented: $showingCreate) {
             NavigationStack {
                 StarterPackCreateView { pack in
@@ -203,7 +203,7 @@ struct StarterPackDetailView: View {
         .navigationTitle(pack?.title ?? "Starter Pack")
         .navigationBarTitleDisplayMode(.inline)
         .task { await app.starterPacks.loadPackIfNeeded(packID) }
-        .refreshable { await app.starterPacks.refreshPack(packID) }
+        .modulaRefreshable { await app.starterPacks.refreshPack(packID) }
         .overlay(alignment: .bottom) {
             if let message = app.starterPacks.actionError {
                 ModulaErrorBanner(message: message, identifier: "starter-pack.banner") {

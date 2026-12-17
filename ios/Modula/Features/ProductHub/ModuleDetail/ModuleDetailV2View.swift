@@ -342,7 +342,7 @@ struct ModuleDetailV2View: View {
                 .padding(.bottom, 48)
             }
             .modulaSoftScrollEdge()
-            .refreshable {
+            .modulaRefreshable {
                 await app.catalogue.load()
                 await app.catalogue.loadListing(moduleID, force: true)
                 // Audit 11: a refresh re-verifies the sections that can fail,
