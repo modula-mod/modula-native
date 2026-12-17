@@ -47,6 +47,27 @@ enum InboxPullStage: Equatable, Sendable {
     }
 }
 
+/// One Chats title at a time. The old fixed 44 pt threshold knew
+/// nothing about the real large title — bigger at accessibility
+/// sizes, and still readable through the soft translucent bar after
+/// it scrolled under it — so the large and inline titles stood on
+/// screen together. The collapse point is the measured title
+/// height, with a holding band below it so a finger resting on the
+/// boundary never flickers either title; the large row leaves
+/// entirely while collapsed instead of ghosting through the bar.
+enum InboxTitleCollapse: Equatable, Sendable {
+    case expanded, holding, collapsed
+
+    static let hysteresis: CGFloat = 12
+
+    static func resolve(scrolled: CGFloat, titleHeight: CGFloat) -> Self {
+        guard titleHeight > 0 else { return .expanded }
+        if scrolled >= titleHeight { return .collapsed }
+        if scrolled <= max(0, titleHeight - hysteresis) { return .expanded }
+        return .holding
+    }
+}
+
 struct MessagesRootView: View {
     let route: MessagesRoute
     @Environment(AppEnvironment.self) private var app
@@ -206,6 +227,9 @@ struct ConversationListView: View {
     @State private var serverFolderID: String?
     @State private var managingFolders = false
     @State private var titleCollapsed = false
+    /// The large title row as measured, Dynamic Type included;
+    /// zero until first layout, which keeps the large title up.
+    @State private var largeTitleHeight: CGFloat = 0
     /// Inbox › title menu › "Show filter chips" (off: the ▾ title menu is the filter).
     @AppStorage("messages.inbox.showChips") private var showFilterChips = false
     @AppStorage(MessagesPinnedGridPreference.key) private var pinnedAsGrid = true
@@ -590,6 +614,11 @@ struct ConversationListView: View {
             inboxTitleMenu
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, ModulaLayout.contentInset)
+                // Visual only: the filter menu stays reachable to
+                // VoiceOver, which scrolls it back into view.
+                .opacity(titleCollapsed ? 0 : 1)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: titleCollapsed)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { largeTitleHeight = $0 }
             if circleOpen && !circle.isEmpty && app.messaging.conversationQuery.isEmpty {
                 circleRow
                     .transition(.opacity)
@@ -938,6 +967,9 @@ struct ConversationListView: View {
                     .frame(maxHeight: .infinity)
             }
             .frame(maxHeight: .infinity, alignment: .top)
+            // Nothing scrolls here, so a collapse left over from
+            // the list must not keep the only title invisible.
+            .onAppear { titleCollapsed = false }
             .transition(.opacity)
         } else {
             ScrollViewReader { proxy in
@@ -988,11 +1020,18 @@ struct ConversationListView: View {
             .modulaSoftScrollEdge()
             .scrollDismissesKeyboard(.interactively)
             .contentMargins(.bottom, CommunicationDock.barClearance, for: .scrollContent)
-            // Bool output: only flips state when the title crosses the bar, not per frame.
-            .onScrollGeometryChange(for: Bool.self) { geo in
-                geo.contentOffset.y + geo.contentInsets.top > 44
-            } action: { _, collapsed in
-                titleCollapsed = collapsed
+            // Zone output: only flips state when the measured title
+            // fully crosses, not per frame, and the holding band
+            // keeps whichever title is up.
+            .onScrollGeometryChange(for: InboxTitleCollapse.self) { geo in
+                InboxTitleCollapse.resolve(scrolled: geo.contentOffset.y + geo.contentInsets.top,
+                                           titleHeight: largeTitleHeight)
+            } action: { _, zone in
+                switch zone {
+                case .collapsed: titleCollapsed = true
+                case .expanded: titleCollapsed = false
+                case .holding: break
+                }
             }
             // Find 387: depth grades the stage, release commits exactly
             // one action. Stage, not pixels, so state flips twice a pull
