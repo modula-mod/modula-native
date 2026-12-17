@@ -197,6 +197,28 @@ enum PostGestureThresholds {
 
     /// Leave the trailing edge to the Edge Picker scrub.
     static let swipeTrailingExclusion: CGFloat = 48
+
+    /// How far past the commit distance the card itself may
+    /// travel. The finger may go anywhere; the post may not be
+    /// dragged most of the way off the screen, clipped at the
+    /// edge with its cue floating in empty page (Andrei's
+    /// 2026-12-17 video). Past the threshold the card resists
+    /// and then stops, cue fully revealed and the post still
+    /// readable beside it.
+    static let swipeMaximumOvershoot: CGFloat = 28
+
+    /// The rendered card offset for a finger translation: whole
+    /// travel to the threshold, a third of the rest, capped.
+    /// The commit decision still reads the raw translation, so
+    /// capping the picture changes no gesture outcome.
+    static func swipeRenderedOffset(translationX: CGFloat,
+                                    threshold: CGFloat = swipeCommitDistance) -> CGFloat {
+        let magnitude = abs(translationX)
+        guard magnitude > threshold else { return translationX }
+        let resisted = threshold + (magnitude - threshold) * 0.3
+        let capped = min(resisted, threshold + swipeMaximumOvershoot)
+        return translationX > 0 ? capped : -capped
+    }
 }
 
 // MARK: - Gesture arbitration (2026-12-13 P0: posts would neither scroll nor swipe)
