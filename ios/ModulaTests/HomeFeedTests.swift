@@ -1465,3 +1465,58 @@ final class HomeVideoLayoutTests: XCTestCase {
         XCTAssertLessThanOrEqual(BoardRailFacts.frame(.medium).width, BoardRailFacts.maximumWidth)
     }
 }
+
+// MARK: - "At a glance" sheet stats (2026-12-17)
+
+final class HomeGlanceStatsTests: XCTestCase {
+    private func glancePost(id: String, author: SocialAuthor?, likes: Int, media: [SocialPostMedia] = []) -> SocialPost {
+        SocialPost(
+            id: id, author: author, createdAt: Date(), editedAt: nil, feed: "following",
+            text: "Post \(id)", kind: media.isEmpty ? .text : .media,
+            visibility: .public, audience: nil, media: media, link: nil, module: nil, glowColour: nil,
+            engagement: PostEngagement(
+                liked: false, saved: false, reposted: false, viewerReaction: nil,
+                likeCount: likes, replyCount: 0, repostCount: 0, quoteCount: 0, reactionCount: 0
+            )
+        )
+    }
+
+    func testGlanceStatsCountsAuthorsMediaAndMostLiked() {
+        let ada = SocialAuthor(id: "a", handle: "ada", displayName: "Ada", avatarURL: nil)
+        let ben = SocialAuthor(id: "b", handle: "ben", displayName: "Ben", avatarURL: nil)
+        let photo = SocialPostMedia(id: "p", url: nil, altText: nil, kind: "image", aspectRatio: nil)
+        let video = SocialPostMedia(id: "v", url: nil, altText: nil, kind: "video", aspectRatio: nil)
+        let posts = [
+            glancePost(id: "1", author: ada, likes: 2),
+            glancePost(id: "2", author: ada, likes: 9, media: [photo]),
+            glancePost(id: "3", author: ben, likes: 9, media: [video]),
+            glancePost(id: "4", author: ben, likes: 0, media: [photo, video]),
+        ]
+        let stats = HomeGlanceStats.compute(from: posts)
+        XCTAssertEqual(stats.authors.map(\.author.id), ["a", "b"], "A tie on posts breaks by display name")
+        XCTAssertEqual(stats.authors.map(\.postCount), [2, 2])
+        XCTAssertEqual(stats.mostLiked?.id, "2", "The first post to reach the top like count wins")
+        XCTAssertEqual(stats.photoPosts, 1)
+        XCTAssertEqual(stats.videoPosts, 2, "A post carrying any video counts once, as a video post")
+        XCTAssertEqual(stats.textOnlyPosts, 1)
+        XCTAssertEqual(stats.photoPosts + stats.videoPosts + stats.textOnlyPosts, posts.count,
+                       "The media mix always sums to the loaded post count")
+        XCTAssertEqual(stats.mediaShare, 0.75, accuracy: 0.001)
+        XCTAssertEqual(stats.likesPerPost, 5.0, accuracy: 0.001)
+        XCTAssertEqual(stats.likesPerPostFraction, 5.0 / 9.0, accuracy: 0.001)
+    }
+
+    func testGlanceStatsEmptyAndUnliked() {
+        let empty = HomeGlanceStats.compute(from: [])
+        XCTAssertTrue(empty.authors.isEmpty)
+        XCTAssertNil(empty.mostLiked)
+        XCTAssertEqual(empty.mediaShare, 0)
+        XCTAssertEqual(empty.likesPerPost, 0)
+
+        let unrated = HomeGlanceStats.compute(from: [glancePost(id: "1", author: nil, likes: 0)])
+        XCTAssertNil(unrated.mostLiked, "No most-liked section when no loaded post has a like")
+        XCTAssertEqual(unrated.likesPerPostFraction, 0)
+        XCTAssertEqual(unrated.textOnlyPosts, 1)
+        XCTAssertTrue(unrated.authors.isEmpty, "Authorless posts never appear in Most active")
+    }
+}
