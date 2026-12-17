@@ -292,3 +292,88 @@ final class CreatorPerformanceWindowTests: XCTestCase {
         )
     }
 }
+
+// MARK: - Creator dashboard overhaul (2026-12-17)
+//
+// Pure logic only. The three windows are the production insights route's
+// own INSIGHT_WINDOWS (settings-v2, production dc372af9: 7, 28, 90) —
+// Creator Studio keeps its two, the dashboard may ask for all three
+// because the server bound is now verified. The money gates are the
+// honesty rules: no balance, subscriber or tier section is invented
+// around a payment provider that is not connected.
+
+@MainActor
+final class CreatorDashboardTests: XCTestCase {
+    func testWindowsAreExactlyTheProductionOnes() {
+        XCTAssertEqual(CreatorDashboardWindow.allCases.map(\.days), [7, 28, 90])
+        XCTAssertEqual(CreatorDashboardWindow.standard, .twentyEightDays)
+        XCTAssertEqual(CreatorDashboardWindow.ninetyDays.insightsPath, "/v1/creator/insights?days=90")
+        for unknown in [0, 1, 30, 365, -7] {
+            XCTAssertEqual(CreatorDashboardWindow.stored(unknown), .standard, "\(unknown) must not reach the server")
+        }
+        XCTAssertTrue(CreatorDashboardWindow.ninetyDays.accepts(responseDays: 90))
+        XCTAssertFalse(CreatorDashboardWindow.ninetyDays.accepts(responseDays: 28))
+    }
+
+    func testFailureNeverRelabelsTheLastTrueCopy() {
+        XCTAssertEqual(
+            CreatorDashboardWindow.failureMessage(requested: .ninetyDays, showing: .twentyEightDays),
+            "Couldn’t load the last 90 days. Showing the last 28 days.")
+        XCTAssertEqual(
+            CreatorDashboardWindow.failureMessage(requested: .sevenDays, showing: nil),
+            "Couldn’t load insights for the last 7 days. Pull to try again.")
+    }
+
+    func testNoProviderMeansNoEmptyMoneySections() {
+        XCTAssertFalse(CreatorDashboardPresentation.showsBalance(providerConfigured: false, balanceCount: 0),
+                       "An empty ledger with no provider is not a Balance card")
+        XCTAssertTrue(CreatorDashboardPresentation.showsBalance(providerConfigured: false, balanceCount: 1),
+                      "A real ledger balance is shown even with no provider")
+        XCTAssertTrue(CreatorDashboardPresentation.showsBalance(providerConfigured: true, balanceCount: 0))
+        XCTAssertFalse(CreatorDashboardPresentation.showsSubscribers(providerConfigured: false, liveCount: 0))
+        XCTAssertTrue(CreatorDashboardPresentation.showsSubscribers(providerConfigured: false, liveCount: 2))
+        XCTAssertFalse(CreatorDashboardPresentation.showsTiers(providerConfigured: false))
+        XCTAssertTrue(CreatorDashboardPresentation.showsTiers(providerConfigured: true))
+    }
+
+    func testDailyBarsAreTheRealSeriesOrNothing() {
+        XCTAssertEqual(CreatorDashboardPresentation.barFractions([0, 5, 10]), [0, 0.5, 1])
+        XCTAssertEqual(CreatorDashboardPresentation.barFractions([0, 0, 0]), [0, 0, 0],
+                       "An all-zero window must not draw a chart")
+        XCTAssertEqual(CreatorDashboardPresentation.barFractions([]), [])
+    }
+
+    func testTrackingNoteNamesWhatIsAndIsNotMeasured() {
+        let untracked = CreatorDashboardPresentation.trackingNote(
+            viewTrackingSince: nil, notTracked: ["impressions"])
+        XCTAssertTrue(untracked.contains("start counting"))
+        XCTAssertTrue(untracked.contains("Raw impressions aren’t measured."))
+        let tracked = CreatorDashboardPresentation.trackingNote(
+            viewTrackingSince: "2026-12-01", notTracked: ["impressions"])
+        XCTAssertTrue(tracked.contains("one viewer a day"))
+        XCTAssertFalse(CreatorDashboardPresentation.trackingNote(
+            viewTrackingSince: nil, notTracked: []).contains("impressions"),
+            "The note follows the server list, not a hardcoded claim")
+    }
+
+    func testTopPostMetaOnlyNamesWhatHappened() throws {
+        let post = try GreenfieldValueDecoder.decode(
+            CreatorInsightsResponse.TopPost.self,
+            from: JSONDecoder().decode(JSONValue.self, from: Data(
+                #"{"postId":"p1","kind":"post","excerpt":"Hello","createdAt":"2026-12-16T00:00:00.000Z","likes":2,"reactions":1,"replies":0,"reposts":0,"shares":1,"saves":0,"views":9}"#.utf8)))
+        XCTAssertEqual(CreatorDashboardPresentation.topPostMeta(post), "3 likes · 1 share · 9 views")
+    }
+
+    func testCountsAreNeverPagesDressedAsTotals() {
+        XCTAssertEqual(CreatorDashboardPresentation.channelsSubtitle(count: 20, hasMore: true, followers: 999),
+                       "20+ channels you own", "One page never sums followers as a total")
+        XCTAssertEqual(CreatorDashboardPresentation.channelsSubtitle(count: 1, hasMore: false, followers: 0),
+                       "1 channel you own")
+        XCTAssertEqual(CreatorDashboardPresentation.channelsSubtitle(count: 0, hasMore: false, followers: 0),
+                       "Start a broadcast channel")
+        XCTAssertEqual(CreatorDashboardPresentation.repliesSubtitle(waiting: 5, hasMore: true), "5+ replies waiting")
+        XCTAssertEqual(CreatorDashboardPresentation.repliesSubtitle(waiting: 1, hasMore: false), "1 reply waiting")
+        XCTAssertEqual(CreatorDashboardPresentation.draftsSubtitle(posts: 0, stories: 0), "Nothing saved yet")
+        XCTAssertEqual(CreatorDashboardPresentation.draftsSubtitle(posts: 2, stories: 1), "2 posts · 1 story waiting")
+    }
+}
