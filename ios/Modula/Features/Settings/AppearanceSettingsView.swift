@@ -313,7 +313,16 @@ struct AppearanceSettingsView: View {
                 Spacer()
                 Text("Theme").font(.subheadline).foregroundStyle(.secondary)
             }
-            HStack(spacing: 10) {
+            // Flexible grid columns, never a plain HStack (B6): the
+            // System card's dual-miniature preview is intrinsically about
+            // twice as wide as the Light/Dark cards, so an HStack reports
+            // the sum of intrinsic widths (424pt) as the row's own width
+            // -- wider than the 402pt screen -- and that width propagated
+            // up and set the whole page's content width, clipping the
+            // leading edge of every heading and paragraph. Grid columns
+            // resolve against the proposed width, so this row can never
+            // widen the page.
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 AppearanceThemeCard(title: "Light", kind: .light, selected: store.theme == .light,
                                     light: store.lightStyle, dark: store.darkStyle, accent: store.liveAccent,
                                     downloaded: store.appliedDownloadedTheme) {
@@ -478,7 +487,13 @@ struct AppearanceSettingsView: View {
                     .foregroundStyle(store.liveAccent)
             }
             AccentLivePreview(accent: store.liveAccent)
-            HStack(spacing: 12) {
+            // Adaptive grid, not an HStack (B6): seven 44pt minimum
+            // touch targets plus spacing need 380pt -- more than this
+            // card's inner width -- so the row's intrinsic width widened
+            // the page the same way the theme-card row did. The grid
+            // resolves against the proposed width and wraps instead;
+            // the same pattern as the colour picker's own swatch grid.
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 12)], alignment: .leading, spacing: 12) {
                 ForEach(AppearanceStore.Accent.allCases) { accent in
                     let selected = !themeApplied && store.customAccentHex == nil && store.accent == accent
                     Button {
