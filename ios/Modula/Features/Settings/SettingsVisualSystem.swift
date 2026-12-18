@@ -745,8 +745,8 @@ struct NotificationStackGraphic: View {
     var body: some View {
         SettingsGraphicFrame(caption: "Example cards. Not your notification history.") {
             VStack(spacing: 8) {
-                card("Modula", "Someone mentioned you in a post")
-                card("Modula", "A module you follow published an update")
+                card("modula", "Someone mentioned you in a post")
+                card("modula", "A module you follow published an update")
             }
         }
     }
