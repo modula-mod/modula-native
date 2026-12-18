@@ -1438,11 +1438,120 @@ struct ModulaBadge: View {
     }
     private var foreground: Color { style == .filled ? .white : color }
 }
+/// How a card surface washes a tint over the palette surface.
+enum ModulaCardTint {
+    /// No wash.
+    case none
+    /// One flat wash at a fixed opacity (ModulaCard's tint).
+    case flat(Color, opacity: Double)
+    /// A topLeading to bottomTrailing wash fading between two opacities
+    /// (the Settings theme surface's tint).
+    case gradient(Color, high: Double, low: Double)
+}
+
+/// Where a card surface draws its hairline: centred on the shape's edge
+/// (an overlay stroke) or fully inside it (a stroke border).
+enum ModulaCardStroke {
+    case overlay(Color, lineWidth: CGFloat)
+    case inside(Color, lineWidth: CGFloat)
+}
+
+/// THE card background: the resolved palette surface, an optional tint
+/// wash, and one hairline, drawn by this single implementation.
+/// ModulaCard and the Settings theme surface are both parameterisations
+/// of it — each caller keeps its own palette resolution and its exact
+/// tint and stroke choices, so adopting it changes no pixels; it ends
+/// the second, hand-rolled copy of the recipe that Settings carried.
+struct ModulaCardSurface: ViewModifier {
+    var palette: ModulaPalette
+    var radius: CGFloat
+    var tint: ModulaCardTint = .none
+    var stroke: ModulaCardStroke
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: radius, style: .continuous)
+    }
+
+    /// The overlay hairline keeps the corner path ModulaCard has always
+    /// drawn: a default (circular) rounded rectangle, not the continuous
+    /// shape used for the fill — pixel parity with the pre-unification card.
+    private var overlayStrokeShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: radius)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                ZStack {
+                    shape.fill(palette.surface)
+                    switch tint {
+                    case .none:
+                        EmptyView()
+                    case .flat(let color, let opacity):
+                        shape.fill(color.opacity(opacity))
+                    case .gradient(let color, let high, let low):
+                        shape.fill(LinearGradient(
+                            colors: [color.opacity(high), color.opacity(low)],
+                            startPoint: .topLeading, endPoint: .bottomTrailing))
+                    }
+                }
+            }
+            .overlay {
+                switch stroke {
+                case .overlay(let color, let lineWidth):
+                    overlayStrokeShape.stroke(color, lineWidth: lineWidth)
+                case .inside(let color, let lineWidth):
+                    shape.strokeBorder(color, lineWidth: lineWidth)
+                }
+            }
+    }
+}
+
+extension View {
+    /// Applies the shared card background (see `ModulaCardSurface`).
+    func modulaCardSurface(palette: ModulaPalette, radius: CGFloat,
+                           tint: ModulaCardTint = .none, stroke: ModulaCardStroke) -> some View {
+        modifier(ModulaCardSurface(palette: palette, radius: radius, tint: tint, stroke: stroke))
+    }
+}
+
+
 /// THE card: palette surface, hairline stroke, density-aware padding, shape-aware radius.
 /// `tint` is an optional faint wash over the surface (A3: own In-Mail messages read
 /// slightly tinted against incoming ones — the only tinted use so far; default nil keeps
 /// every existing card exactly as it was).
-struct ModulaCard<Content: View>: View { @ViewBuilder var content: Content; var tint: Color? = nil; @Environment(AppEnvironment.self) private var app; @Environment(\.colorScheme) private var scheme; init(tint: Color? = nil, @ViewBuilder content: () -> Content) { self.tint = tint; self.content = content() }; var body: some View { content.padding(ModulaSpacing.md * app.appearance.density.spacingScale).frame(maxWidth: .infinity, alignment: .leading).background { ZStack { ModulaPalette.resolve(app.appearance, scheme: scheme).surface; if let tint { tint.opacity(0.07) } }.clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous)) }.overlay(RoundedRectangle(cornerRadius: radius).stroke(.primary.opacity(ModulaLayout.hairlineOpacity))).environment(\.modulaContainerCornerRadius, CGFloat(radius)).accessibilityElement(children: .contain) }; private var radius: Double { switch app.appearance.interfaceShape { case .soft: ModulaRadius.large; case .balanced: ModulaRadius.balanced; case .precise: ModulaRadius.small } } }
+struct ModulaCard<Content: View>: View {
+    @ViewBuilder var content: Content
+    var tint: Color? = nil
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.colorScheme) private var scheme
+
+    init(tint: Color? = nil, @ViewBuilder content: () -> Content) {
+        self.tint = tint
+        self.content = content()
+    }
+
+    var body: some View {
+        content
+            .padding(ModulaSpacing.md * app.appearance.density.spacingScale)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .modulaCardSurface(
+                palette: ModulaPalette.resolve(app.appearance, scheme: scheme),
+                radius: radius,
+                tint: tint.map { .flat($0, opacity: 0.07) } ?? .none,
+                stroke: .overlay(.primary.opacity(ModulaLayout.hairlineOpacity), lineWidth: 1))
+            .environment(\.modulaContainerCornerRadius, CGFloat(radius))
+            .accessibilityElement(children: .contain)
+    }
+
+    private var radius: Double {
+        switch app.appearance.interfaceShape {
+        case .soft: ModulaRadius.large
+        case .balanced: ModulaRadius.balanced
+        case .precise: ModulaRadius.small
+        }
+    }
+}
 
 private struct ModulaCanvasModifier: ViewModifier {
     @Environment(AppEnvironment.self) private var app
