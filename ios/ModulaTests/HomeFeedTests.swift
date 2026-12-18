@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 @testable import Modula
 
@@ -1124,9 +1125,9 @@ final class StoriesLiquidMorphTests: XCTestCase {
         XCTAssertEqual(circle.cellHeight, 66 + 5 + 16)
 
         let card = StoriesLiquidMorph.geometry(progress: 1, labelHeight: 16)
-        XCTAssertEqual(card.cellWidth, 108)
+        XCTAssertEqual(card.cellWidth, 120)
         XCTAssertEqual(card.cellHeight, 176)
-        XCTAssertEqual(card.bodyWidth, 108)
+        XCTAssertEqual(card.bodyWidth, 120)
         XCTAssertEqual(card.bodyHeight, 176)
         XCTAssertEqual(card.cornerRadius, 20)
         XCTAssertEqual(card.avatarSize, 38)
@@ -1207,6 +1208,46 @@ final class StoriesLiquidMorphTests: XCTestCase {
         let corner = StoriesLiquidMorph.geometry(progress: 1, labelHeight: 16)
         XCTAssertEqual(hero.cellHeight, corner.cellHeight)
         XCTAssertEqual(hero.plusCenter, corner.plusCenter)
+    }
+
+    /// The card ground is opaque from the first movement, so
+    /// no frame of the morph can composite the resting state
+    /// through a translucent card (the dark-mode flash Andrei
+    /// filmed on 2026-12-18). The window is the one `cardBody`
+    /// uses: full by 5% of the travel, in both directions --
+    /// the same fade read backwards is the minimise.
+    func testCardGroundIsOpaqueFromTheFirstMovement() {
+        XCTAssertEqual(StoriesLiquidMorph.fade(0, from: 0, to: 0.05), 0)
+        XCTAssertEqual(StoriesLiquidMorph.fade(0.05, from: 0, to: 0.05), 1)
+        XCTAssertEqual(StoriesLiquidMorph.fade(0.5, from: 0, to: 0.05), 1)
+        XCTAssertEqual(StoriesLiquidMorph.fade(1, from: 0, to: 0.05), 1)
+        // The decoration may still take its time; it fades over
+        // the solid ground, never instead of it.
+        XCTAssertLessThan(StoriesLiquidMorph.fade(0.05, from: 0.02, to: 0.22), 1)
+    }
+
+    /// Every subtitle the morph can produce fits its pill whole
+    /// at the standard text size -- measured, not eyeballed:
+    /// "Add to your story" truncated to "Add to your st\u{2026}" in
+    /// Andrei's 2026-12-18 video because the 108-wide card left
+    /// the pill 80 pt of text room for 94.5 pt of words. 11 pt
+    /// is caption2 at the default Dynamic Type size, which is
+    /// what the pill is set in; past that, the pill's scale
+    /// factor is the degradation path, as with the name.
+    func testSubtitlePillHoldsEveryRealSubtitle() {
+        let font = UIFont.systemFont(ofSize: 11, weight: .semibold)
+        let subtitles = ["Add to your story", "Create story", "No story yet",
+                         "Unseen", "Seen", "3 stories", "999 stories",
+                         "5h left", "20m left", "59m left"]
+        for subtitle in subtitles {
+            let width = (subtitle as NSString).size(withAttributes: [.font: font]).width
+            XCTAssertLessThanOrEqual(width, StoriesLiquidMorph.subtitleTextRoom,
+                                     "\u{201C}\(subtitle)\u{201D} needs \(width) pt, the pill gives \(StoriesLiquidMorph.subtitleTextRoom)")
+        }
+        // The contract the numbers hang from.
+        XCTAssertEqual(StoriesLiquidMorph.cardWidth, 120)
+        XCTAssertEqual(StoriesLiquidMorph.subtitlePillMaxWidth, 110)
+        XCTAssertEqual(StoriesLiquidMorph.subtitleTextRoom, 96)
     }
 
     /// "Your story" over "Your story" is gone: the second line is

@@ -988,7 +988,12 @@ struct HomeView: View {
                                     .padding(.leading, -(ModulaLayout.contentInset + leadingInteractionInset))
                                     .padding(.trailing, -(ModulaLayout.contentInset + trailingInteractionInset))
                                     .contentMargins(.leading, ModulaLayout.contentInset + leadingInteractionInset, for: .scrollContent)
-                                    .transition(.opacity)
+                                    // No opacity transition on the tray: a crossfade
+                                    // blends the outgoing and incoming tray -- two
+                                    // morph states on screen at once -- whenever the
+                                    // tray's presence toggles mid-morph, which is the
+                                    // other half of the 2026-12-18 flash. A plain
+                                    // swap shows exactly one state at every frame.
                                 }
                                 if app.home.isOfflineHint && !state.items.isEmpty {
                                     offlineBanner
