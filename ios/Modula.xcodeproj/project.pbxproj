@@ -121,6 +121,8 @@
 		C1F360AD9C3E61801B42E553 /* MolibooCardCollectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0F360AD9C3E61801B42E553 /* MolibooCardCollectionView.swift */; };
 		02E5B361C03A5E96E30FB139 /* MolibooWorldParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 699909A12EF8AE3B97932643 /* MolibooWorldParts.swift */; };
 		665A72EAB1D0B7C25F2A312C /* MolibooWorldView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 014F3220FC6E16BB48F3D447 /* MolibooWorldView.swift */; };
+		22B8F72236ED4B889447FE57 /* MolibooWorldShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D52C2A851444583B9B89AAA /* MolibooWorldShell.swift */; };
+		E09ADCE23C76403CB45746BC /* MolibooMotionLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A24BEC819F24E2D8E0801E4 /* MolibooMotionLanguage.swift */; };
 		F1217ROOMMODELBUILD00001 /* MolibooRoomModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1217ROOMMODELFILE000001 /* MolibooRoomModel.swift */; };
 		F1217ROOMSCENEBUILD00001 /* MolibooRoomScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1217ROOMSCENEFILE000001 /* MolibooRoomScene.swift */; };
 		F1217ROOMVIEWBUILD000001 /* MolibooRoomView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1217ROOMVIEWFILE0000001 /* MolibooRoomView.swift */; };
@@ -1148,6 +1150,8 @@
 		C0F360AD9C3E61801B42E553 /* MolibooCardCollectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooCardCollectionView.swift; path = Features/Moliboo3D/MolibooCardCollectionView.swift; sourceTree = "<group>"; };
 		699909A12EF8AE3B97932643 /* MolibooWorldParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooWorldParts.swift; path = Features/MolibooWorld/MolibooWorldParts.swift; sourceTree = "<group>"; };
 		014F3220FC6E16BB48F3D447 /* MolibooWorldView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooWorldView.swift; path = Features/MolibooWorld/MolibooWorldView.swift; sourceTree = "<group>"; };
+		3D52C2A851444583B9B89AAA /* MolibooWorldShell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooWorldShell.swift; path = Features/MolibooWorld/MolibooWorldShell.swift; sourceTree = "<group>"; };
+		7A24BEC819F24E2D8E0801E4 /* MolibooMotionLanguage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooMotionLanguage.swift; path = DesignSystem/Moliboo/MolibooMotionLanguage.swift; sourceTree = "<group>"; };
 		F1217ROOMMODELFILE000001 /* MolibooRoomModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooRoomModel.swift; path = Features/MolibooWorld/MolibooRoomModel.swift; sourceTree = "<group>"; };
 		F1217ROOMSCENEFILE000001 /* MolibooRoomScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooRoomScene.swift; path = Features/MolibooWorld/MolibooRoomScene.swift; sourceTree = "<group>"; };
 		F1217ROOMVIEWFILE0000001 /* MolibooRoomView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MolibooRoomView.swift; path = Features/MolibooWorld/MolibooRoomView.swift; sourceTree = "<group>"; };
@@ -2699,6 +2703,7 @@
 				372E9BE321ED1B53CDDC96D4 /* MolibooShaderKit.swift */,
 				5F1FB6F34B08412046241B4B /* MolibooEmptyArt.swift */,
 				FF1309D29A777F5382141AEE /* MolibooQuips.swift */,
+				7A24BEC819F24E2D8E0801E4 /* MolibooMotionLanguage.swift */,
 				6E1EAEFFDEB08BE920109B5A /* MolibooSettingsHub.swift */,
 				9D6B6F8530D8427FA49C358F /* MolibooCards.swift */,
 				C0D14E8B7A1C4F6E9B20C331 /* MolibooCardGallery.swift */,
@@ -2711,6 +2716,7 @@
 				C1213D000000000000000003 /* MolibooDistrictsView.swift */,
 				C1213D000000000000000005 /* MolibooDistrictView.swift */,
 				014F3220FC6E16BB48F3D447 /* MolibooWorldView.swift */,
+				3D52C2A851444583B9B89AAA /* MolibooWorldShell.swift */,
 				F1217ROOMMODELFILE000001 /* MolibooRoomModel.swift */,
 				F1217ROOMSCENEFILE000001 /* MolibooRoomScene.swift */,
 				F1217ROOMVIEWFILE0000001 /* MolibooRoomView.swift */,
@@ -3999,6 +4005,8 @@
 				C1213D000000000000000004 /* MolibooDistrictsView.swift in Sources */,
 				C1213D000000000000000006 /* MolibooDistrictView.swift in Sources */,
 				665A72EAB1D0B7C25F2A312C /* MolibooWorldView.swift in Sources */,
+				22B8F72236ED4B889447FE57 /* MolibooWorldShell.swift in Sources */,
+				E09ADCE23C76403CB45746BC /* MolibooMotionLanguage.swift in Sources */,
 				F1217ROOMMODELBUILD00001 /* MolibooRoomModel.swift in Sources */,
 				F1217ROOMSCENEBUILD00001 /* MolibooRoomScene.swift in Sources */,
 				F1217ROOMVIEWBUILD000001 /* MolibooRoomView.swift in Sources */,
