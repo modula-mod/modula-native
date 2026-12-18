@@ -313,6 +313,10 @@ struct MolibooWorldView: View {
     @State private var gazeFollow: Double?
     @State private var gazeFollowAt: Date = .distantPast
     @State private var gazeDrift: Double = 0
+    /// One-shot glance requests for the hero's life driver (Slice 2):
+    /// a completed care action glances at the care control just used.
+    @State private var heroGlanceTarget: MolibooLifeGlance = .user
+    @State private var heroGlanceToken = 0
     @State private var stageWidth: CGFloat = 1
     @State private var route: Route?
     @State private var showSwitcher = false
@@ -896,7 +900,8 @@ struct MolibooWorldView: View {
                                                      soundFences: aliveSoundFences,
                                                      forceReduceMotion: forceReduceMotion,
                                                      restingExpression: emotion.aliveExpression,
-                                                     dozing: stage.dozing, outfit: residentOutfit)
+                                                     dozing: stage.dozing, outfit: residentOutfit,
+                                                     mode: currentMode)
                                 .accessibilityIdentifier("world.alive.play")
                         }
                     }
@@ -1206,7 +1211,12 @@ struct MolibooWorldView: View {
                                                      bounceToken: stage.bounceToken,
                                                      careReaction: stage.careReaction,
                                                      outfit: residentOutfit,
-                                                     onReaction: { stage.noteReaction($0, for: $1) })
+                                                     onReaction: { stage.noteReaction($0, for: $1) },
+                                                     mode: currentMode,
+                                                     topNeed: speech == nil && residentState.isResident
+                                                        ? MolibooNeed.top(careState) : nil,
+                                                     glanceTarget: heroGlanceTarget,
+                                                     glanceToken: heroGlanceToken)
                         } else {
                             VStack(spacing: 8) {
                                 Image(systemName: "pawprint.fill").font(.system(size: 56)).foregroundStyle(.secondary)
@@ -2000,6 +2010,10 @@ struct MolibooWorldView: View {
             }
             HapticEngine.shared.play(a == .dance || a == .play ? .mediumImpact : .drop)
             joyPulseTick += 1
+            // The figure glances at the care control just used
+            // (Slice 2): gaze follows life, not only fingers.
+            heroGlanceTarget = .careControl
+            heroGlanceToken += 1
             if a == .play || a == .dance || a == .feed { stage.bounce(allowed: motionAllowed) }
             // Typed, completed care only: the sprite answers the real
             // action. Play keeps its bounce, nap its sleepy face and

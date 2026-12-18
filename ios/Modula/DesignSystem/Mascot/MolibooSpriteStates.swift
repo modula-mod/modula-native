@@ -14,7 +14,7 @@ import Foundation
 // of (state, family, seconds), so sheets, tests and the stage agree.
 
 enum MolibooSpriteState: String, CaseIterable, Equatable, Sendable {
-    case idle, run, wave, jump, failed, waiting, review, sleep, tease, happy
+    case idle, run, wave, jump, failed, waiting, review, sleep, tease, happy, proud
     case pokeHead, pokeBelly, pokeFeet, tickle, wakeStretch, dance, celebrate, munch, nuzzle, shakeDry
     case spin, yawn, sniff, bathBubbles
     // Look is not a clip: it is a direction, see `MolibooSpriteClips.look`.
@@ -33,6 +33,7 @@ enum MolibooSpriteState: String, CaseIterable, Equatable, Sendable {
         case .sleep: "Resting"
         case .tease: "Teasing you, gently"
         case .happy: "Happy"
+        case .proud: "Proud"
         case .pokeHead, .pokeBelly: "Poked"
         case .pokeFeet: "A little shy"
         case .tickle: "Tickled"
@@ -202,18 +203,33 @@ enum MolibooSpriteClips {
             ], loops: true, stillIndex: 0)
 
         case .tease:
-            // Lean in, paw waggle, lean back pleased with itself. True
-            // wink needs one painter field the painter does not have
-            // yet; until then happy eyes carry it and
-            // nothing here claims a wink.
+            // Lean in, paw waggle, lean back pleased with itself. The
+            // wink is real now (Slice 2, D1): the painter carries a
+            // "wink" eye — the facing-side eye closed in a narrow lid
+            // with an upward flick, the other a bead — and a "smirk"
+            // mouth, drawn for exactly this clip.
             return .init(frames: [
                 f(0.14, sx: 1.04, sy: 0.96, tilt: 5, armL: -10, armR: 40, tail: 10, crest: 8, mouth: "small", gx: 0.4),
-                f(0.13, lift: 0.030, sx: 0.97, sy: 1.05, tilt: 13, armL: 14, armR: 112, wing: 16, tail: 18, crest: -10, eyes: "happy", mouth: "open", gx: 0.5),
-                f(0.13, lift: 0.012, tilt: 6, armL: 10, armR: 88, wing: 8, tail: 12, crest: 5, eyes: "happy", mouth: "open", gx: 0.5),
-                f(0.13, lift: 0.032, sx: 0.97, sy: 1.05, tilt: 9, armL: 14, armR: 116, wing: 18, tail: 20, crest: -11, eyes: "happy", mouth: "open", gx: 0.5),
+                f(0.13, lift: 0.030, sx: 0.97, sy: 1.05, tilt: 13, armL: 14, armR: 112, wing: 16, tail: 18, crest: -10, eyes: "wink", mouth: "smirk", gx: 0.5),
+                f(0.13, lift: 0.012, tilt: 6, armL: 10, armR: 88, wing: 8, tail: 12, crest: 5, eyes: "wink", mouth: "smirk", gx: 0.5),
+                f(0.13, lift: 0.032, sx: 0.97, sy: 1.05, tilt: 9, armL: 14, armR: 116, wing: 18, tail: 20, crest: -11, eyes: "wink", mouth: "smirk", gx: 0.5),
                 f(0.18, tilt: -4, armL: 22, armR: 26, tail: 14, crest: -7, eyes: "happy"),
                 f(0.22, tail: 6),
             ], loops: false, stillIndex: 1)
+
+        case .proud:
+            // Chest out, chin up, brows raised (Slice 2, D1): the
+            // painter's "proud" eyes and mouth, drawn for this clip.
+            // Worn briefly after a real milestone's celebration — the
+            // adapter only reaches it from the plan's proud clip, which
+            // only the life driver's post-milestone settle shows.
+            return .init(frames: [
+                f(0.22, sx: 1.03, sy: 0.97, armL: -8, armR: -8, tail: 4, crest: 2, eyes: "proud", mouth: "proud"),
+                f(0.30, lift: 0.020, sx: 0.98, sy: 1.04, armL: -16, armR: -16, tail: 8, crest: 5, eyes: "proud", mouth: "proud"),
+                f(0.30, lift: 0.026, sx: 0.975, sy: 1.05, armL: -18, armR: -18, tail: 10, crest: 6, eyes: "proud", mouth: "proud"),
+                f(0.24, lift: 0.010, sx: 0.99, sy: 1.02, armL: -12, armR: -12, tail: 6, crest: 3, eyes: "proud", mouth: "proud"),
+                f(0.26, tail: 2),
+            ], loops: false, stillIndex: 2)
 
         case .happy:
             // Small hops, arms up on the way up, down on the landing.
