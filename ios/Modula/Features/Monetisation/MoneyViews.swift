@@ -220,11 +220,14 @@ struct MoneyPanelHost: View {
 /// A panel, not a tab: Money earns a tab only when there is a real
 /// provider-held balance, and v1 has none -- so the hero carries the
 /// state, never a balance, and no fake zero is dressed as earnings.
-/// Below it: quick actions in their honest states, activity, creator
-/// payout status, limits and help, and the Finance door. The full
-/// honest sentences stay one tap away; the home wears designed cards
-/// and icon rows, not walls of text (Andrei, 2026-12-18: "Money shows
-/// now, but nothing fancy, not so nice, so we need UI, actual nice UI").
+/// Below it: quick actions in their honest states (the Finance door
+/// among them), activity, and one calm "How Money will work" card
+/// carrying payout status and every rule of a tip. The full honest
+/// sentences stay one tap away; the home wears designed cards and
+/// icon rows, not walls of text (Andrei, 2026-12-18: "Money shows
+/// now, but nothing fancy, not so nice, so we need UI, actual nice
+/// UI"; and on the first designed pass, 2026-12-18 20:40: "at least
+/// they could see a nice UI. Not this.").
 struct MoneyPanelView: View {
     let visibility: MoneyVisibility
     let status: MonetisationStatus?
@@ -257,8 +260,7 @@ struct MoneyPanelView: View {
                 MoneyHeroCard(visibility: visibility)
                 quickActions
                 activitySection
-                creatorSection
-                limitsAndHelpSection
+                howMoneyWorksSection
                 Button("Done") { dismiss() }
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
@@ -298,14 +300,14 @@ struct MoneyPanelView: View {
     /// destination until a provider is connected. Finance is the one
     /// real door, exactly as it was when it stood as its own section.
     private var quickActions: some View {
-        HStack(spacing: 10) {
+        HStack(alignment: .top, spacing: 10) {
             actionTile(
-                symbol: "heart.fill", tint: .pink,
+                symbol: "heart",
                 title: "Tip someone",
                 caption: visibility == .developerPreview ? "Not connected" : "On posts and identities",
                 identifier: "money.quickTip")
             actionTile(
-                symbol: "building.columns.fill", tint: .indigo,
+                symbol: "building.columns",
                 title: "Payouts",
                 caption: (status?.money?.onboarding ?? .unknown).title,
                 identifier: "money.quickPayouts")
@@ -314,7 +316,7 @@ struct MoneyPanelView: View {
                 HapticEngine.shared.play(.selection)
             } label: {
                 actionTileLabel(
-                    symbol: "banknote.fill", tint: .teal,
+                    symbol: "banknote",
                     title: "Finance",
                     caption: "Bookkeeping and invoices")
             }
@@ -325,22 +327,30 @@ struct MoneyPanelView: View {
     }
 
     private func actionTile(
-        symbol: String, tint: Color, title: String, caption: String, identifier: String
+        symbol: String, title: String, caption: String, identifier: String
     ) -> some View {
-        actionTileLabel(symbol: symbol, tint: tint, title: title, caption: caption)
+        actionTileLabel(symbol: symbol, title: title, caption: caption)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier(identifier)
     }
 
+    /// One tile treatment for all three actions: the shared lit disc --
+    /// the live accent at rest behind a primary glyph, the treatment
+    /// `ModulaListRow` carries -- over the shared card surface, so the
+    /// row reads as one designed set instead of three clip-art icons.
+    /// The spacers centre the group vertically and every tile fills
+    /// the row's height, so a two-line caption on one tile can no
+    /// longer leave the three tiles uneven.
     private func actionTileLabel(
-        symbol: String, tint: Color, title: String, caption: String
+        symbol: String, title: String, caption: String
     ) -> some View {
-        VStack(spacing: 7) {
+        VStack(spacing: 8) {
+            Spacer(minLength: 0)
             Image(systemName: symbol)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(width: 38, height: 38)
-                .background(tint.gradient, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 40, height: 40)
+                .background(Circle().fill(app.appearance.liveAccent.opacity(0.12)))
                 .accessibilityHidden(true)
             Text(title)
                 .font(.subheadline.weight(.semibold))
@@ -353,10 +363,11 @@ struct MoneyPanelView: View {
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
         }
         .padding(.vertical, 12)
         .padding(.horizontal, 6)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .settingsThemeSurface(radius: 18)
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
@@ -420,32 +431,51 @@ struct MoneyPanelView: View {
         }
     }
 
+    /// A compact empty state: a small lit disc beside the words, one
+    /// short block inside the group card -- an honest "nothing here
+    /// yet" without a whole panel of centred grey text.
     private func emptyState(symbol: String, title: String, detail: String) -> some View {
-        VStack(spacing: 7) {
+        HStack(alignment: .center, spacing: 12) {
             Image(systemName: symbol)
-                .font(.system(size: 20, weight: .semibold))
+                .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(.secondary)
-                .frame(width: 44, height: 44)
+                .frame(width: 38, height: 38)
                 .background(Color.secondary.opacity(0.12), in: Circle())
                 .accessibilityHidden(true)
-            Text(title).font(.subheadline.weight(.semibold))
-            Text(detail)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.subheadline.weight(.semibold))
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
         }
-        .padding(.vertical, 14)
-        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 
-    // MARK: Creator payouts
+    // MARK: How Money will work
 
+    private var limitsLine: String {
+        visibility == .live
+            ? "Tip limits come from the server and haven't been sent yet, so no limit is stated here."
+            : "Tip limits come from the server when payments are real, so no amount is stated in this preview."
+    }
+
+    /// Everything the home has to say about payouts, tax and the
+    /// rules of a tip, in one calm card of short rows. Nothing the two
+    /// old sections said is dropped: payout status and any figures
+    /// the server actually sent, the provider owning the checks, tips
+    /// as income, the About disclosure, the live limits, and every
+    /// rule the Limits and help section carried. The full sentences
+    /// sit behind "Full details"; the home no longer wears them as
+    /// two walls of grey paragraphs.
     @ViewBuilder
-    private var creatorSection: some View {
+    private var howMoneyWorksSection: some View {
         let onboarding = status?.money?.onboarding ?? .unknown
-        SettingsGroup(title: "Creator payouts") {
+        SettingsGroup(title: "How Money will work") {
             factRow(symbol: "building.columns", title: onboarding.title, subtitle: onboarding.detail)
             if visibility == .live, let money = status?.money {
                 Divider().padding(.leading, 54)
@@ -470,6 +500,21 @@ struct MoneyPanelView: View {
             Divider().padding(.leading, 54)
             factRow(symbol: "doc.text", title: "Tips are income",
                     subtitle: "You're responsible for your tax.")
+            Divider().padding(.leading, 54)
+            factRow(symbol: "gift", title: "A tip is a gift",
+                    subtitle: "It doesn't unlock anything.")
+            Divider().padding(.leading, 54)
+            factRow(symbol: "lock", title: "Private by default",
+                    subtitle: "It won't appear on your identity.")
+            Divider().padding(.leading, 54)
+            factRow(symbol: "percent", title: "modula takes 0%",
+                    subtitle: "No modula fee is taken from a tip.")
+            Divider().padding(.leading, 54)
+            factRow(symbol: "hand.raised", title: "18+ only",
+                    subtitle: "To send and to receive.")
+            Divider().padding(.leading, 54)
+            factRow(symbol: "arrow.uturn.backward", title: "Usually can't be taken back",
+                    subtitle: "Every receipt carries the payments provider's reference for help with that tip.")
             Divider().padding(.leading, 54)
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) { payoutAboutExpanded.toggle() }
@@ -499,22 +544,9 @@ struct MoneyPanelView: View {
                     .padding(.bottom, 10)
                     .accessibilityIdentifier("money.payouts.aboutText")
             }
-        }
-    }
-
-    // MARK: Limits and help
-
-    private var limitsLine: String {
-        visibility == .live
-            ? "Tip limits come from the server and haven't been sent yet, so no limit is stated here."
-            : "Tip limits come from the server when payments are real, so no amount is stated in this preview."
-    }
-
-    @ViewBuilder
-    private var limitsAndHelpSection: some View {
-        SettingsGroup(title: "Limits and help") {
             if visibility == .live, let money = status?.money,
                money.tipMinimumMinor != nil || money.tipMaximumMinor != nil {
+                Divider().padding(.leading, 54)
                 let currency = money.tipCurrency ?? status?.currency ?? ""
                 if let minimum = money.tipMinimumMinor {
                     amountRow("Smallest tip", minor: minimum, currency: currency)
@@ -523,22 +555,7 @@ struct MoneyPanelView: View {
                     if money.tipMinimumMinor != nil { Divider().padding(.leading, 14) }
                     amountRow("Largest tip at once", minor: maximum, currency: currency)
                 }
-                Divider().padding(.leading, 54)
             }
-            factRow(symbol: "gift", title: "A tip is a gift",
-                    subtitle: "It doesn't unlock anything.")
-            Divider().padding(.leading, 54)
-            factRow(symbol: "lock", title: "Private by default",
-                    subtitle: "It won't appear on your identity.")
-            Divider().padding(.leading, 54)
-            factRow(symbol: "percent", title: "modula takes 0%",
-                    subtitle: "No modula fee is taken from a tip.")
-            Divider().padding(.leading, 54)
-            factRow(symbol: "hand.raised", title: "18+ only",
-                    subtitle: "To send and to receive.")
-            Divider().padding(.leading, 54)
-            factRow(symbol: "arrow.uturn.backward", title: "Usually can't be taken back",
-                    subtitle: "Every receipt carries the payments provider's reference for help with that tip.")
             Divider().padding(.leading, 54)
             SettingsTileRow(
                 title: "Full details", subtitle: limitsLine, symbol: "questionmark.circle"
@@ -593,72 +610,59 @@ struct MoneyPanelView: View {
     }
 }
 
-/// The wallet card at the top of the Money home: the real flower mark
-/// and wordmark on a deep teal card, a heart motif, and the state told
-/// straight. There is deliberately no balance and no amount on it, in
-/// any state: v1 holds no provider balance, and a developer preview
-/// must never dress an invented figure as money. The developer mark
-/// rides the card as a small chip instead of the old grey box.
+/// The header card at the top of the Money home: the real flower
+/// mark and wordmark on the same tinted glass the Premium hero
+/// carries, the state told once and plainly, and the three facts as
+/// quiet pills. There is deliberately no balance and no amount on
+/// it, in any state: v1 holds no provider balance, and a developer
+/// preview must never dress an invented figure as money. The
+/// developer mark rides the card as a small chip instead of the old
+/// grey box. (The first designed pass wore a flat teal gradient and
+/// a heart watermark; Andrei, 2026-12-18 20:40: "at least they could
+/// see a nice UI. Not this.")
 struct MoneyHeroCard: View {
     let visibility: MoneyVisibility
 
     private var isPreview: Bool { visibility == .developerPreview }
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Image(systemName: "heart.fill")
-                .font(.system(size: 168, weight: .bold))
-                .foregroundStyle(.white.opacity(0.07))
-                .rotationEffect(.degrees(12))
-                .offset(x: 42, y: 30)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .top, spacing: 10) {
-                    Image("ModulaAppIcon")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 44, height: 44)
-                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                        .accessibilityHidden(true)
-                    ModulaWordmark(height: 16, onDark: true)
-                        .padding(.top, 4)
-                    Spacer(minLength: 8)
-                    if isPreview {
-                        Label("Developer preview — not working", systemImage: "hammer")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(.white.opacity(0.16), in: Capsule())
-                            .accessibilityIdentifier("money.developerPreview")
-                    }
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(isPreview ? "Payments aren't connected yet" : "Tips are live")
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(.white)
-                    Text(isPreview
-                         ? "This is the real Money home to look at. Nothing here can send, receive or pay out money, and no amount shown is real."
-                         : "Tips are on for your account, with a server quote before every tip.")
-                        .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.78))
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                HStack(spacing: 6) {
-                    heroPill("heart.fill", "Tips only")
-                    heroPill("percent", "0% modula fee")
-                    heroPill("hand.raised.fill", "18+")
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            HStack(alignment: .center, spacing: ModulaSpacing.sm) {
+                ModulaUnitMark(style: .glass(ModulaBrandPalette.lavenderDeep))
+                    .frame(width: 40, height: 40)
+                    .accessibilityHidden(true)
+                ModulaWordmark(height: 15)
+                Spacer(minLength: 8)
+                if isPreview {
+                    Label("Developer preview — not working", systemImage: "hammer")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(Color.primary.opacity(0.07), in: Capsule())
+                        .accessibilityIdentifier("money.developerPreview")
                 }
             }
-            .padding(18)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(isPreview ? "Payments aren't connected yet" : "Tips are live")
+                    .font(.title3.weight(.semibold))
+                Text(isPreview
+                     ? "This is the real Money home to look at. Nothing here can send, receive or pay out money, and no amount shown is real."
+                     : "Tips are on for your account, with a server quote before every tip.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 6) {
+                heroPill("heart", "Tips only")
+                heroPill("percent", "0% modula fee")
+                heroPill("hand.raised", "18+")
+            }
         }
-        .background(
-            LinearGradient(
-                colors: [Color(red: 0.05, green: 0.47, blue: 0.52),
-                         Color(red: 0.02, green: 0.22, blue: 0.30)],
-                startPoint: .topLeading, endPoint: .bottomTrailing),
-            in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .padding(ModulaSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous),
+                     interactive: false, tint: ModulaBrandPalette.lavender, specular: true)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(isPreview
             ? "modula Money. Payments aren't connected yet. Developer preview, not working."
@@ -669,10 +673,10 @@ struct MoneyHeroCard: View {
     private func heroPill(_ symbol: String, _ text: String) -> some View {
         Label(text, systemImage: symbol)
             .font(.caption2.weight(.semibold))
-            .foregroundStyle(.white.opacity(0.92))
+            .foregroundStyle(.secondary)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(.white.opacity(0.13), in: Capsule())
+            .background(Color.primary.opacity(0.06), in: Capsule())
             .accessibilityHidden(true)
     }
 }
