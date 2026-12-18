@@ -1432,63 +1432,61 @@ enum AppIconService {
 struct AppIconPickerView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var selection: AppearanceStore.AppIcon = .default
     @State private var activeIcon: AppearanceStore.AppIcon = .default
-    @State private var carouselIcon: AppearanceStore.AppIcon?
     @State private var refusal: String?
     @State private var applying = false
 
-    private var icons: [AppearanceStore.AppIcon] { AppearanceStore.AppIcon.allCases }
-    private var selectionIndex: Int { icons.firstIndex(of: selection) ?? 0 }
+    private var groups: [(section: AppearanceStore.AppIconSection, icons: [AppearanceStore.AppIcon])] {
+        AppearanceStore.AppIcon.groupedBySection
+    }
+
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: AppIconGridMetrics.tileSpacing),
+              count: AppIconGridMetrics.columnCount)
+    }
 
     var body: some View {
-        ZStack {
-            stageBackdrop
-            ScrollView {
-                VStack(spacing: 26) {
-                    heroCarousel
-                    VStack(spacing: 26) {
-                        nameBlock
-                        progressTrail
-                        devicePreview
-                        iconGrid
-                        footnote
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                Text("Choose a custom app icon for your device's home screen. Change it any time.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                previewHeader
+
+                ForEach(groups, id: \.section) { group in
+                    VStack(alignment: .leading, spacing: 16) {
+                        sectionHeader(group.section)
+
+                        LazyVGrid(columns: columns, spacing: AppIconGridMetrics.rowSpacing) {
+                            ForEach(group.icons) { icon in
+                                iconTile(icon)
+                            }
+                        }
                     }
-                    .padding(.horizontal, 18)
                 }
-                .padding(.top, 10)
-                .padding(.bottom, 24)
+
+                if !AppIconService.supportsAlternateIcons {
+                    Text("This iPhone does not let apps change their Home Screen icon, so these icons cannot be applied.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("appicon.unsupported-note")
+                }
             }
-            .modulaSoftScrollEdge()
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 24)
         }
-        .background(Color.black)
-        .preferredColorScheme(.dark)
         .navigationTitle("App Icon")
-        .safeAreaInset(edge: .bottom) {
-            useButton
-                .padding(.horizontal, 18)
-                .padding(.top, 12)
-                .padding(.bottom, 6)
-                .background(
-                    LinearGradient(colors: [.clear, .black.opacity(0.9)],
-                                   startPoint: .top, endPoint: .bottom)
-                )
-        }
+        .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             // The system value wins: the icon may have been changed in a
             // previous session, so the stored cache follows it.
             activeIcon = AppIconService.currentIcon
-            selection = activeIcon
-            carouselIcon = activeIcon
             if app.appearance.appIcon != activeIcon {
                 app.appearance.appIcon = activeIcon
             }
-        }
-        .onChange(of: carouselIcon) { _, newValue in
-            if let newValue, newValue != selection { selection = newValue }
-        }
-        .onChange(of: selection) { _, newValue in
-            if carouselIcon != newValue { carouselIcon = newValue }
         }
         .alert("Icon not changed", isPresented: Binding(
             get: { refusal != nil },
@@ -1500,357 +1498,221 @@ struct AppIconPickerView: View {
         }
     }
 
-    /// The stage: near-black, washed with the selected icon's own light,
-    /// crossfading as the selection moves. A faint oversized phone
-    /// silhouette curves behind the hero — drawn, not an image, and far
-    /// too subtle to read as a fake device; the literal Home Screen
-    /// proof is the device mockup further down.
-    private var stageBackdrop: some View {
-        ZStack {
-            LinearGradient(colors: [Color(red: 0.05, green: 0.05, blue: 0.07),
-                                    selection.glowDeepColor],
-                           startPoint: .top, endPoint: .bottom)
-            RoundedRectangle(cornerRadius: 120, style: .continuous)
-                .stroke(.white.opacity(0.055), lineWidth: 1.5)
-                .frame(width: 600, height: 1080)
-                .offset(y: -280)
-            RadialGradient(colors: [selection.glowColor.opacity(0.38), .clear],
-                           center: .top, startRadius: 10, endRadius: 430)
-                .offset(y: -150)
-            RadialGradient(colors: [selection.glowColor.opacity(0.15), .clear],
-                           center: .center, startRadius: 20, endRadius: 380)
-                .offset(y: 200)
-        }
-        .ignoresSafeArea()
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.55), value: selection)
-        .accessibilityHidden(true)
-    }
-
-    /// The hero carousel: one icon large at centre stage, its neighbours
-    /// peeking at the edges, shrinking and dimming as they leave centre,
-    /// with a slight parallax drift against the scroll. Dragging slides
-    /// the rail; whichever icon settles at centre becomes the selection.
-    private var heroCarousel: some View {
-        GeometryReader { proxy in
-            let pageWidth = proxy.size.width * 0.58
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 22) {
-                    ForEach(icons) { icon in
-                        Image(icon.previewImageName)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 188, height: 188)
-                            .clipShape(RoundedRectangle(cornerRadius: 43, style: .continuous))
-                            .shadow(color: icon.glowColor.opacity(0.5), radius: 30, y: 14)
-                            .shadow(color: .black.opacity(0.5), radius: 16, y: 9)
-                            .frame(width: pageWidth, height: 212)
-                            .scrollTransition(.interactive, axis: .horizontal) { content, phase in
-                                let distance = min(abs(phase.value), 1.0)
-                                return content
-                                    .scaleEffect(reduceMotion ? 1 : 1 - distance * 0.24)
-                                    .opacity(1 - distance * 0.5)
-                                    .offset(x: reduceMotion ? 0 : phase.value * -16)
-                            }
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel("\(icon.title) icon. \(icon.accessibilityDescription). \(icon.iconDescription)")
-                            .accessibilityAddTraits(icon == activeIcon ? [.isSelected] : [])
-                            .accessibilityIdentifier("appicon.page.\(icon.rawValue)")
-                            .id(icon)
-                    }
+    /// The icon the phone is wearing, shown large on a soft wash of
+    /// its own light — the one fancy surface on the page; the grid
+    /// below stays calm. The artwork and copy swap with an identity
+    /// content transition and the wash colours interpolate, all in a
+    /// single layer, so the old icon never ghosts through the new
+    /// one. Reduce Motion makes the swap a plain cut.
+    private var previewHeader: some View {
+        HStack(spacing: 16) {
+            Image(activeIcon.previewImageName)
+                .resizable()
+                .scaledToFill()
+                .frame(width: AppIconGridMetrics.previewSide,
+                       height: AppIconGridMetrics.previewSide)
+                .clipShape(RoundedRectangle(cornerRadius: AppIconGridMetrics.previewCornerRadius, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: AppIconGridMetrics.previewCornerRadius, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.35), Color.white.opacity(0.05), Color.black.opacity(0.06)],
+                                startPoint: .top, endPoint: .bottom
+                            ),
+                            lineWidth: 1
+                        )
                 }
-                .scrollTargetLayout()
-                .padding(.horizontal, (proxy.size.width - pageWidth) / 2)
-            }
-            .scrollTargetBehavior(.viewAligned)
-            .scrollPosition(id: $carouselIcon)
-            .scrollClipDisabled()
-        }
-        .frame(height: 216)
-    }
+                .shadow(color: .black.opacity(0.20), radius: 10, x: 0, y: 4)
+                .contentTransition(.opacity)
 
-    /// Name in large type, the one-line description, and the badge when
-    /// the icon on stage is the one the phone is already wearing.
-    private var nameBlock: some View {
-        VStack(spacing: 9) {
-            Text(selection.title)
-                .font(.largeTitle.weight(.bold))
-                .multilineTextAlignment(.center)
-            Text(selection.iconDescription)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 300)
-            if selection == activeIcon {
-                yourIconBadge
-            }
-        }
-        .id(selection)
-        .transition(.opacity)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: selection)
-    }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Your icon")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                    .tracking(0.8)
 
-    private var yourIconBadge: some View {
-        Text("Your icon")
-            .font(.caption.weight(.bold))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background(Color.accentColor, in: Capsule())
-            .foregroundStyle(.white)
-    }
+                Text(activeIcon.title)
+                    .font(.headline)
+                    .contentTransition(.opacity)
 
-    /// The progress trail: a row of dots with the current one stretched
-    /// into a dash. It stays a slim indicator at any icon count — the
-    /// chevrons step one by one and the grid below jumps anywhere, so
-    /// nobody has to swipe through a long rail to reach the far end.
-    private var progressTrail: some View {
-        HStack(spacing: 14) {
-            Button {
-                moveSelection(by: -1)
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 32, height: 32)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .disabled(selectionIndex == 0)
-            .accessibilityLabel("Previous icon")
-
-            HStack(spacing: 6) {
-                ForEach(icons) { icon in
-                    Capsule()
-                        .fill(icon == selection ? Color.white : Color.white.opacity(0.28))
-                        .frame(width: icon == selection ? 24 : 6, height: 6)
-                }
-            }
-            .animation(reduceMotion ? nil : .spring(duration: 0.35), value: selection)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Icon \(selectionIndex + 1) of \(icons.count)")
-
-            Button {
-                moveSelection(by: 1)
-            } label: {
-                Image(systemName: "chevron.right")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 32, height: 32)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .disabled(selectionIndex == icons.count - 1)
-            .accessibilityLabel("Next icon")
-        }
-        .accessibilityIdentifier("appicon.page-controls")
-    }
-
-    /// The proof: the selected icon on a phone, at home. A drawn device —
-    /// bezel, Dynamic Island, a quiet wallpaper washed with the icon's
-    /// own colour, neutral tiles with no glyphs or names, a dock — and
-    /// modula's icon at true relative size among them, labelled exactly
-    /// as a real Home Screen labels it. Compact on purpose: it is the
-    /// evidence, not a second hero.
-    private var devicePreview: some View {
-        VStack(spacing: 12) {
-            deviceMockup
-            Text("On your Home Screen")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private var deviceMockup: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 40, style: .continuous)
-                .fill(Color(red: 0.02, green: 0.02, blue: 0.03))
-            ZStack {
-                LinearGradient(colors: [selection.glowColor.opacity(0.30),
-                                        Color(red: 0.07, green: 0.09, blue: 0.13)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                VStack(spacing: 0) {
-                    Capsule()
-                        .fill(.black)
-                        .frame(width: 46, height: 13)
-                        .padding(.top, 7)
-                    deviceTileGrid
-                        .padding(.top, 12)
-                    Spacer(minLength: 0)
-                    deviceDock
-                        .padding(.bottom, 7)
-                }
-                .padding(.horizontal, 9)
-            }
-            .padding(4)
-            .clipShape(RoundedRectangle(cornerRadius: 36, style: .continuous))
-        }
-        .frame(width: 150, height: 302)
-        .overlay(RoundedRectangle(cornerRadius: 40, style: .continuous).stroke(.white.opacity(0.16), lineWidth: 1))
-        .shadow(color: .black.opacity(0.5), radius: 18, y: 10)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Preview of the \(selection.title) icon on a phone Home Screen. \(selection.accessibilityDescription).")
-        .accessibilityIdentifier("appicon.home-preview")
-    }
-
-    /// Muted, glyph-free tiles in soft tones — wallpaper furniture that
-    /// reads as "other apps live here" without imitating any real app.
-    /// modula sits among them at the same size, with its real label.
-    private var deviceTileGrid: some View {
-        let tones: [Color] = [
-            Color(red: 0.36, green: 0.44, blue: 0.55), Color(red: 0.45, green: 0.55, blue: 0.42),
-            Color(red: 0.60, green: 0.45, blue: 0.45), Color(red: 0.58, green: 0.52, blue: 0.38),
-            Color(red: 0.48, green: 0.44, blue: 0.60), Color(red: 0.38, green: 0.52, blue: 0.55),
-            Color(red: 0.55, green: 0.48, blue: 0.36), Color(red: 0.42, green: 0.47, blue: 0.62),
-            Color(red: 0.52, green: 0.40, blue: 0.50), Color(red: 0.40, green: 0.56, blue: 0.48),
-            Color(red: 0.62, green: 0.55, blue: 0.44), Color(red: 0.44, green: 0.50, blue: 0.58),
-            Color(red: 0.57, green: 0.47, blue: 0.52), Color(red: 0.39, green: 0.48, blue: 0.44),
-            Color(red: 0.50, green: 0.54, blue: 0.40)
-        ]
-        return LazyVGrid(columns: Array(repeating: GridItem(.fixed(25), spacing: 8), count: 4), spacing: 9) {
-            ForEach(0..<16, id: \.self) { index in
-                if index == 5 {
-                    VStack(spacing: 1.5) {
-                        Image(selection.previewImageName)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 25, height: 25)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .id(selection)
-                            .transition(.opacity)
-                        Text("modula")
-                            .font(.system(size: 6.5, weight: .medium))
-                            .foregroundStyle(.white)
-                            .frame(height: 8)
-                    }
-                } else {
-                    VStack(spacing: 1.5) {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(tones[index % tones.count].opacity(0.55))
-                            .frame(width: 25, height: 25)
-                        Color.clear.frame(height: 8)
-                    }
-                }
-            }
-        }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: selection)
-        .accessibilityHidden(true)
-    }
-
-    private var deviceDock: some View {
-        HStack(spacing: 7) {
-            ForEach(0..<4, id: \.self) { index in
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(deviceTileTones[index].opacity(0.5))
-                    .frame(width: 22, height: 22)
-            }
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 5)
-        .background(.white.opacity(0.13), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .accessibilityHidden(true)
-    }
-
-    private var deviceTileTones: [Color] {
-        [Color(red: 0.36, green: 0.44, blue: 0.55), Color(red: 0.45, green: 0.55, blue: 0.42),
-         Color(red: 0.60, green: 0.45, blue: 0.45), Color(red: 0.58, green: 0.52, blue: 0.38)]
-    }
-
-    private var useButton: some View {
-        Button {
-            applySelection()
-        } label: {
-            Text(selection == activeIcon ? "This is your icon" : "Use \(selection.title)")
-                .font(.headline)
-                .frame(maxWidth: .infinity, minHeight: 54)
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .modulaPrimaryCTA()
-        .disabled(selection == activeIcon || applying || !AppIconService.supportsAlternateIcons)
-        .accessibilityIdentifier("appicon.use")
-    }
-
-    /// The jump-anywhere overview: every icon as a thumbnail with its
-    /// name, the selected one ringed, the active one badged. With ten or
-    /// fifteen icons this is how you reach the far end in one tap.
-    private var iconGrid: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("All icons")
-                .font(.headline)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 82), spacing: 12)], spacing: 16) {
-                ForEach(icons) { icon in
-                    Button {
-                        selection = icon
-                    } label: {
-                        VStack(spacing: 7) {
-                            Image(icon.previewImageName)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 58, height: 58)
-                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .stroke(icon == selection ? Color.white : .clear, lineWidth: 2)
-                                )
-                            Text(icon.title)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.primary)
-                            ZStack {
-                                if icon == activeIcon {
-                                    Text("Your icon")
-                                        .font(.caption2.weight(.bold))
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2)
-                                        .background(Color.accentColor, in: Capsule())
-                                        .foregroundStyle(.white)
-                                }
-                            }
-                            .frame(height: 18)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(icon.title) icon. \(icon.accessibilityDescription).")
-                    .accessibilityHint(icon == activeIcon ? "This is your current icon." : "Shows this icon on the stage above.")
-                    .accessibilityAddTraits(icon == activeIcon ? [.isSelected] : [])
-                    .accessibilityIdentifier("appicon.row.\(icon.rawValue)")
-                }
-            }
-        }
-    }
-
-    private var footnote: some View {
-        VStack(spacing: 10) {
-            Text("Changing the icon changes only how modula looks on your Home Screen. Your account, data and settings stay exactly as they are.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            if !AppIconService.supportsAlternateIcons {
-                Text("This iPhone does not let apps change their Home Screen icon, so the icons here are previews only.")
+                Text(activeIcon.iconDescription)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .accessibilityIdentifier("appicon.unsupported-note")
+                    .fixedSize(horizontal: false, vertical: true)
+                    .contentTransition(.opacity)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .background {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            activeIcon.glowColor.opacity(0.38),
+                            activeIcon.glowColor.opacity(0.10),
+                            Color.clear
+                        ],
+                        center: .leading,
+                        startRadius: 8,
+                        endRadius: 280
+                    )
+                )
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: activeIcon)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Your icon: \(activeIcon.title). \(activeIcon.accessibilityDescription).")
+        .accessibilityIdentifier("appicon.preview")
+    }
+
+    /// A quiet shelf title over one section of the grid: small caps,
+    /// letterspaced, with a hairline under it, plus the shelf's
+    /// explainer line where it has one.
+    private func sectionHeader(_ section: AppearanceStore.AppIconSection) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(section.title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+                .tracking(1.2)
+
+            if let subtitle = section.subtitle {
+                Text(subtitle)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Divider()
+        }
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("appicon.section.\(section.rawValue)")
+    }
+
+    /// One tile: the artwork filling a large squircle, and under it the
+    /// selection indicator — an empty ring, or the green check when this
+    /// is the icon the phone is wearing. No name caption: the artwork is
+    /// the label, exactly as it is on the Home Screen itself. Tapping
+    /// applies at once; the check moves only when iOS confirms the
+    /// change, so the grid never claims an icon the phone is not
+    /// wearing, and a refusal is shown plainly instead.
+    private func iconTile(_ icon: AppearanceStore.AppIcon) -> some View {
+        Button {
+            apply(icon)
+        } label: {
+            VStack(spacing: 10) {
+                Color.clear
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        Image(icon.previewImageName)
+                            .resizable()
+                            .scaledToFill()
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: AppIconGridMetrics.tileCornerRadius, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: AppIconGridMetrics.tileCornerRadius, style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.32), Color.white.opacity(0.04), Color.black.opacity(0.05)],
+                                    startPoint: .top, endPoint: .bottom
+                                ),
+                                lineWidth: 1
+                            )
+                    }
+                    .shadow(color: .black.opacity(0.18), radius: 9, x: 0, y: 4)
+                selectionIndicator(for: icon)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(AppIconTileButtonStyle(reduceMotion: reduceMotion))
+        .disabled(applying)
+        .accessibilityLabel("\(icon.title) icon. \(icon.accessibilityDescription).")
+        .accessibilityHint(icon == activeIcon ? "This is your current icon." : "Applies this icon to your Home Screen.")
+        .accessibilityAddTraits(icon == activeIcon ? [.isSelected] : [])
+        .accessibilityIdentifier("appicon.row.\(icon.rawValue)")
+    }
+
+    /// The ring under a tile, or the green check when this is the
+    /// icon the phone is wearing. The check springs in when it
+    /// lands; Reduce Motion swaps it with a plain fade.
+    @ViewBuilder
+    private func selectionIndicator(for icon: AppearanceStore.AppIcon) -> some View {
+        let isActive = AppIconGridMetrics.showsCheck(for: icon, active: activeIcon)
+        ZStack {
+            if isActive {
+                ZStack {
+                    Circle()
+                        .fill(AppIconGridMetrics.checkColour)
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
+            } else {
+                Circle()
+                    .strokeBorder(Color.secondary.opacity(0.45), lineWidth: 1.5)
+                    .transition(.opacity)
             }
         }
+        .frame(width: AppIconGridMetrics.indicatorDiameter,
+               height: AppIconGridMetrics.indicatorDiameter)
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.35, dampingFraction: 0.55),
+                   value: isActive)
     }
 
-    private func moveSelection(by delta: Int) {
-        let next = min(max(selectionIndex + delta, 0), icons.count - 1)
-        selection = icons[next]
-    }
-
-    private func applySelection() {
+    private func apply(_ icon: AppearanceStore.AppIcon) {
+        guard icon != activeIcon, !applying else { return }
         applying = true
-        AppIconService.apply(selection) { refusalMessage in
+        AppIconService.apply(icon) { refusalMessage in
             applying = false
             if let refusalMessage {
                 refusal = refusalMessage
             } else {
-                activeIcon = selection
-                app.appearance.appIcon = selection
+                activeIcon = icon
+                app.appearance.appIcon = icon
                 HapticEngine.shared.play(.selection)
             }
         }
+    }
+}
+
+/// The tile's press: a small spring bounce under the finger, so
+/// the grid answers the tap before iOS answers the apply. Reduce
+/// Motion keeps the press still.
+private struct AppIconTileButtonStyle: ButtonStyle {
+    var reduceMotion: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? AppIconGridMetrics.pressScale : 1)
+            .animation(.spring(response: 0.32, dampingFraction: 0.55), value: configuration.isPressed)
+    }
+}
+
+/// Pure layout facts for the App Icon grid, pinned by tests so the page
+/// stays the sectioned settings grid it is: three columns of large
+/// tiles, one indicator under each, and the check on the active icon
+/// only. The grid is data-driven from the sectioned variant list, so a
+/// future icon is a new case, its artwork and its section — never a
+/// layout change.
+enum AppIconGridMetrics {
+    static let columnCount = 3
+    static let tileSpacing: CGFloat = 18
+    static let rowSpacing: CGFloat = 24
+    static let tileCornerRadius: CGFloat = 26
+    static let indicatorDiameter: CGFloat = 26
+    static let previewSide: CGFloat = 84
+    static let previewCornerRadius: CGFloat = 20
+    static let pressScale: CGFloat = 0.93
+    static let checkColour = Color(red: 0.08, green: 0.72, blue: 0.38)
+
+    /// The green check marks the icon the phone is wearing — that one
+    /// and no other.
+    static func showsCheck(for icon: AppearanceStore.AppIcon,
+                           active: AppearanceStore.AppIcon) -> Bool {
+        icon == active
     }
 }
 

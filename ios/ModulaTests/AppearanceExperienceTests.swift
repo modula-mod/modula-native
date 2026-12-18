@@ -948,7 +948,7 @@ final class AccentChannelStepTests: XCTestCase {
 final class AppIconVariantTests: XCTestCase {
     func testEveryVariantHasAUniqueSystemIdentity() {
         let icons = AppearanceStore.AppIcon.allCases
-        XCTAssertEqual(icons.count, 5)
+        XCTAssertEqual(icons.count, 21)
         XCTAssertEqual(Set(icons.map { $0.rawValue }).count, icons.count)
         let alternateNames = icons.compactMap { $0.alternateIconName }
         XCTAssertEqual(alternateNames.count, icons.count - 1, "Only the primary icon has no alternate name")
@@ -983,13 +983,136 @@ final class AppIconVariantTests: XCTestCase {
         XCTAssertEqual(decoded, .default)
     }
 
-    func testEveryVariantHasItsOwnStageLight() {
-        // The picker washes its stage in the selected icon's own light;
-        // two icons sharing a glow would make the stage lie about which
-        // one is on it.
+    func testEveryVariantHasItsOwnGlowPair() {
+        // Each variant carries its own glow pair as data; two icons
+        // sharing one would make any surface lit from the artwork
+        // lie about which icon it is showing.
         let glows = AppearanceStore.AppIcon.allCases.map { $0.glowHex }
         XCTAssertEqual(Set(glows).count, glows.count)
         let deeps = AppearanceStore.AppIcon.allCases.map { $0.glowDeepHex }
         XCTAssertEqual(Set(deeps).count, deeps.count)
+    }
+
+    func testAppIconGridStaysThreeColumns() {
+        // The picker is a plain settings grid: three columns of large
+        // tiles whatever the variant count — future icons arrive as new
+        // cases and the layout never changes.
+        XCTAssertEqual(AppIconGridMetrics.columnCount, 3)
+        XCTAssertGreaterThan(AppIconGridMetrics.indicatorDiameter, 0)
+    }
+
+    func testNewArtworkVariantsCarryTheirSystemNames() {
+        // The eight artworks Andrei sent on 2026-12-18, pinned to the
+        // names iOS knows them by — the same names as their app icon
+        // sets and their CFBundleAlternateIcons entries.
+        XCTAssertEqual(AppearanceStore.AppIcon.newYear2027.alternateIconName, "AppIconNewYear")
+        XCTAssertEqual(AppearanceStore.AppIcon.halloween.alternateIconName, "AppIconHalloween")
+        XCTAssertEqual(AppearanceStore.AppIcon.christmas.alternateIconName, "AppIconChristmas")
+        XCTAssertEqual(AppearanceStore.AppIcon.christmasCosy.alternateIconName, "AppIconChristmasCosy")
+        XCTAssertEqual(AppearanceStore.AppIcon.spectrum.alternateIconName, "AppIconSpectrum")
+        XCTAssertEqual(AppearanceStore.AppIcon.spectrumGlass.alternateIconName, "AppIconSpectrumGlass")
+        XCTAssertEqual(AppearanceStore.AppIcon.spectrumPearl.alternateIconName, "AppIconSpectrumPearl")
+        XCTAssertEqual(AppearanceStore.AppIcon.spectrumPop.alternateIconName, "AppIconSpectrumPop")
+        XCTAssertEqual(AppearanceStore.AppIcon.newYear2027.title, "New Year 2027")
+        XCTAssertEqual(AppearanceStore.AppIcon.christmasCosy.title, "Christmas Cosy")
+        XCTAssertEqual(AppearanceStore.AppIcon.spectrumPop.title, "Spectrum Pop")
+    }
+
+    func testAccentVariantsCarryTheirSystemNames() {
+        // The Accents palette: the classic flower recoloured eight
+        // ways, pre-rendered and bundled — iOS only applies icons
+        // that ship in the app, so the palette is the customisation.
+        // Names pinned to their app icon sets and plist entries.
+        XCTAssertEqual(AppearanceStore.AppIcon.amber.alternateIconName, "AppIconAmber")
+        XCTAssertEqual(AppearanceStore.AppIcon.coral.alternateIconName, "AppIconCoral")
+        XCTAssertEqual(AppearanceStore.AppIcon.crimson.alternateIconName, "AppIconCrimson")
+        XCTAssertEqual(AppearanceStore.AppIcon.violet.alternateIconName, "AppIconViolet")
+        XCTAssertEqual(AppearanceStore.AppIcon.indigo.alternateIconName, "AppIconIndigo")
+        XCTAssertEqual(AppearanceStore.AppIcon.ocean.alternateIconName, "AppIconOcean")
+        XCTAssertEqual(AppearanceStore.AppIcon.forest.alternateIconName, "AppIconForest")
+        XCTAssertEqual(AppearanceStore.AppIcon.graphite.alternateIconName, "AppIconGraphite")
+        XCTAssertEqual(AppearanceStore.AppIcon.amber.title, "Amber")
+        XCTAssertEqual(AppearanceStore.AppIcon.coral.title, "Coral")
+        XCTAssertEqual(AppearanceStore.AppIcon.crimson.title, "Crimson")
+        XCTAssertEqual(AppearanceStore.AppIcon.violet.title, "Violet")
+        XCTAssertEqual(AppearanceStore.AppIcon.indigo.title, "Indigo")
+        XCTAssertEqual(AppearanceStore.AppIcon.ocean.title, "Ocean")
+        XCTAssertEqual(AppearanceStore.AppIcon.forest.title, "Forest")
+        XCTAssertEqual(AppearanceStore.AppIcon.graphite.title, "Graphite")
+    }
+
+    func testSectionsCoverEveryVariantExactlyOnce() {
+        // The sectioned picker is driven by groupedBySection: every
+        // variant appears in exactly one section, no section is
+        // empty, and the shelves keep their display order.
+        let groups = AppearanceStore.AppIcon.groupedBySection
+        XCTAssertEqual(groups.map { $0.section }, [.classics, .accents, .seasonal, .spectrum])
+        let grouped = groups.flatMap { $0.icons }
+        XCTAssertEqual(grouped.count, AppearanceStore.AppIcon.allCases.count)
+        XCTAssertEqual(Set(grouped), Set(AppearanceStore.AppIcon.allCases))
+        for group in groups {
+            XCTAssertFalse(group.icons.isEmpty, group.section.rawValue)
+            for icon in group.icons {
+                XCTAssertEqual(icon.section, group.section, icon.rawValue)
+            }
+        }
+    }
+
+    func testSectionMembershipMatchesTheShelves() {
+        XCTAssertEqual(AppearanceStore.AppIcon.default.section, .classics)
+        XCTAssertEqual(AppearanceStore.AppIcon.mono.section, .classics)
+        XCTAssertEqual(AppearanceStore.AppIcon.amber.section, .accents)
+        XCTAssertEqual(AppearanceStore.AppIcon.coral.section, .accents)
+        XCTAssertEqual(AppearanceStore.AppIcon.crimson.section, .accents)
+        XCTAssertEqual(AppearanceStore.AppIcon.violet.section, .accents)
+        XCTAssertEqual(AppearanceStore.AppIcon.indigo.section, .accents)
+        XCTAssertEqual(AppearanceStore.AppIcon.ocean.section, .accents)
+        XCTAssertEqual(AppearanceStore.AppIcon.forest.section, .accents)
+        XCTAssertEqual(AppearanceStore.AppIcon.graphite.section, .accents)
+        XCTAssertEqual(AppearanceStore.AppIcon.newYear2027.section, .seasonal)
+        XCTAssertEqual(AppearanceStore.AppIcon.halloween.section, .seasonal)
+        XCTAssertEqual(AppearanceStore.AppIcon.christmas.section, .seasonal)
+        XCTAssertEqual(AppearanceStore.AppIcon.christmasCosy.section, .seasonal)
+        XCTAssertEqual(AppearanceStore.AppIcon.spectrum.section, .spectrum)
+        XCTAssertEqual(AppearanceStore.AppIcon.spectrumGlass.section, .spectrum)
+        XCTAssertEqual(AppearanceStore.AppIcon.spectrumPearl.section, .spectrum)
+        XCTAssertEqual(AppearanceStore.AppIcon.spectrumPop.section, .spectrum)
+
+        let counts = Dictionary(uniqueKeysWithValues: AppearanceStore.AppIcon.groupedBySection.map { ($0.section, $0.icons.count) })
+        XCTAssertEqual(counts[.classics], 5)
+        XCTAssertEqual(counts[.accents], 8)
+        XCTAssertEqual(counts[.seasonal], 4)
+        XCTAssertEqual(counts[.spectrum], 4)
+        XCTAssertEqual(AppearanceStore.AppIconSection.classics.title, "Classics")
+        XCTAssertEqual(AppearanceStore.AppIconSection.accents.title, "Accents")
+        XCTAssertEqual(AppearanceStore.AppIconSection.accents.subtitle, "The classic flower, in your colour.")
+        XCTAssertNil(AppearanceStore.AppIconSection.classics.subtitle)
+        XCTAssertNil(AppearanceStore.AppIconSection.seasonal.subtitle)
+        XCTAssertNil(AppearanceStore.AppIconSection.spectrum.subtitle)
+        XCTAssertEqual(AppearanceStore.AppIconSection.seasonal.title, "Seasonal")
+        XCTAssertEqual(AppearanceStore.AppIconSection.spectrum.title, "Spectrum")
+    }
+
+    func testAppIconPreviewHeaderMetricsStayPinned() {
+        // The preview header shows the current icon large — about
+        // 84pt — and the tile press scale stays a small bounce, not
+        // a squash.
+        XCTAssertEqual(AppIconGridMetrics.previewSide, 84)
+        XCTAssertGreaterThan(AppIconGridMetrics.previewCornerRadius, 0)
+        XCTAssertLessThan(AppIconGridMetrics.pressScale, 1)
+        XCTAssertGreaterThan(AppIconGridMetrics.pressScale, 0.85)
+    }
+
+    func testAppIconGridCheckMarksOnlyTheActiveIcon() {
+        // The green check is the honest state of the grid: it sits on
+        // the icon the phone is wearing and nowhere else, so a failed
+        // apply can never leave it pointing at the wrong tile.
+        for active in AppearanceStore.AppIcon.allCases {
+            for icon in AppearanceStore.AppIcon.allCases {
+                XCTAssertEqual(AppIconGridMetrics.showsCheck(for: icon, active: active),
+                               icon == active,
+                               "\(icon.rawValue) against active \(active.rawValue)")
+            }
+        }
     }
 }
