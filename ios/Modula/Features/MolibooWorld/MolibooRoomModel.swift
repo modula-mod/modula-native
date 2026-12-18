@@ -92,6 +92,14 @@ enum MolibooRoomCatalogue {
                         line: "Pale blue with drifting waves", motif: "waves",
                         primary: c(0.76, 0.86, 0.94), secondary: c(0.62, 0.76, 0.90),
                         accent: c(0.34, 0.52, 0.76)),
+        MolibooRoomItem(id: "wall.petal", category: .wall, name: "Petal blush",
+                        line: "Soft pink with drifting petals", motif: "petals",
+                        primary: c(0.95, 0.84, 0.82), secondary: c(0.90, 0.74, 0.72),
+                        accent: c(0.98, 0.62, 0.66)),
+        MolibooRoomItem(id: "wall.horizon", category: .wall, name: "Dusk horizon",
+                        line: "Calm bands of evening colour", motif: "bands",
+                        primary: c(0.88, 0.76, 0.70), secondary: c(0.72, 0.62, 0.72),
+                        accent: c(0.96, 0.80, 0.58)),
         // Floor
         MolibooRoomItem(id: "floor.honey-oak", category: .floor, name: "Honey oak",
                         line: "Warm boards, softly worn", motif: "boards",
@@ -109,6 +117,14 @@ enum MolibooRoomCatalogue {
                         line: "Handmade-looking terracotta squares", motif: "tiles",
                         primary: c(0.78, 0.52, 0.40), secondary: c(0.70, 0.45, 0.34),
                         accent: c(0.92, 0.84, 0.74)),
+        MolibooRoomItem(id: "floor.herringbone", category: .floor, name: "Herringbone",
+                        line: "Zigzag boards, carefully laid", motif: "herringbone",
+                        primary: c(0.72, 0.55, 0.38), secondary: c(0.62, 0.46, 0.31),
+                        accent: c(0.48, 0.34, 0.21)),
+        MolibooRoomItem(id: "floor.riverstone", category: .floor, name: "River stone",
+                        line: "Smooth stones in soft grey", motif: "stones",
+                        primary: c(0.72, 0.72, 0.70), secondary: c(0.60, 0.61, 0.60),
+                        accent: c(0.44, 0.46, 0.45)),
         // Rug
         MolibooRoomItem(id: "rug.bloom", category: .rug, name: "Bloom rug",
                         line: "A round rug with one big flower", motif: "bloom",
@@ -126,6 +142,14 @@ enum MolibooRoomCatalogue {
                         line: "A little grass, indoors", motif: "meadow",
                         primary: c(0.52, 0.72, 0.48), secondary: c(0.42, 0.62, 0.40),
                         accent: c(0.98, 0.86, 0.52)),
+        MolibooRoomItem(id: "rug.cloud", category: .rug, name: "Cloud drift",
+                        line: "Soft white puffs on a pale sky", motif: "clouds",
+                        primary: c(0.78, 0.86, 0.94), secondary: c(0.94, 0.96, 0.98),
+                        accent: c(0.62, 0.74, 0.90)),
+        MolibooRoomItem(id: "rug.picnic", category: .rug, name: "Picnic check",
+                        line: "Red and cream checks, ready for tea", motif: "checks",
+                        primary: c(0.94, 0.90, 0.84), secondary: c(0.84, 0.44, 0.40),
+                        accent: c(0.70, 0.32, 0.30)),
         MolibooRoomItem(id: "rug.none", category: .rug, name: "Bare floor",
                         line: "No rug at all", motif: "none",
                         primary: c(0.85, 0.82, 0.78), secondary: c(0.75, 0.72, 0.68),
@@ -147,6 +171,14 @@ enum MolibooRoomCatalogue {
                         line: "A bed under a curtain of leaves", motif: "canopy",
                         primary: c(0.44, 0.64, 0.46), secondary: c(0.94, 0.90, 0.80),
                         accent: c(0.86, 0.58, 0.42)),
+        MolibooRoomItem(id: "bed.hammock", category: .bed, name: "Hammock bed",
+                        line: "A swaying sling between two posts", motif: "hammock",
+                        primary: c(0.94, 0.88, 0.74), secondary: c(0.52, 0.70, 0.66),
+                        accent: c(0.86, 0.52, 0.36)),
+        MolibooRoomItem(id: "bed.loft", category: .bed, name: "Loft bed",
+                        line: "Up the ladder, into the blankets", motif: "loft",
+                        primary: c(0.66, 0.50, 0.36), secondary: c(0.82, 0.58, 0.48),
+                        accent: c(0.98, 0.86, 0.52)),
         // Seat
         MolibooRoomItem(id: "seat.pebble", category: .seat, name: "Pebble chair",
                         line: "One soft chair, just their size", motif: "chair",
@@ -164,6 +196,14 @@ enum MolibooRoomCatalogue {
                         line: "High back, made for stories", motif: "reading",
                         primary: c(0.44, 0.40, 0.68), secondary: c(0.36, 0.32, 0.58),
                         accent: c(0.98, 0.86, 0.52)),
+        MolibooRoomItem(id: "seat.rocker", category: .seat, name: "Rocking chair",
+                        line: "It creaks in a friendly way", motif: "rocker",
+                        primary: c(0.70, 0.52, 0.36), secondary: c(0.60, 0.44, 0.30),
+                        accent: c(0.94, 0.80, 0.58)),
+        MolibooRoomItem(id: "seat.bench", category: .seat, name: "Window bench",
+                        line: "A low bench with room to sprawl", motif: "bench",
+                        primary: c(0.80, 0.72, 0.60), secondary: c(0.52, 0.62, 0.78),
+                        accent: c(0.88, 0.62, 0.52)),
         // Lamp
         MolibooRoomItem(id: "lamp.paper-moon", category: .lamp, name: "Paper moon",
                         line: "A round paper lamp that glows at night", motif: "moon",
@@ -177,6 +217,14 @@ enum MolibooRoomCatalogue {
                         line: "A tall arc leaning over the seat", motif: "arc",
                         primary: c(0.80, 0.66, 0.38), secondary: c(0.62, 0.50, 0.28),
                         accent: c(0.99, 0.90, 0.66)),
+        MolibooRoomItem(id: "lamp.mushroom", category: .lamp, name: "Mushroom lamp",
+                        line: "A toadstool that glows after dark", motif: "mushroom",
+                        primary: c(0.88, 0.48, 0.40), secondary: c(0.96, 0.90, 0.80),
+                        accent: c(0.99, 0.86, 0.54)),
+        MolibooRoomItem(id: "lamp.firefly", category: .lamp, name: "Firefly jar lamp",
+                        line: "A jar of gentle lights on a stand", motif: "jar",
+                        primary: c(0.80, 0.88, 0.90), secondary: c(0.50, 0.38, 0.28),
+                        accent: c(0.99, 0.90, 0.55)),
         MolibooRoomItem(id: "lamp.none", category: .lamp, name: "No lamp",
                         line: "Just the window light", motif: "none",
                         primary: c(0.85, 0.82, 0.78), secondary: c(0.75, 0.72, 0.68),
@@ -198,6 +246,14 @@ enum MolibooRoomCatalogue {
                         line: "A picture still being painted", motif: "easel",
                         primary: c(0.66, 0.50, 0.34), secondary: c(0.94, 0.92, 0.86),
                         accent: c(0.86, 0.52, 0.36)),
+        MolibooRoomItem(id: "corner.globe", category: .corner, name: "Globe stand",
+                        line: "The whole world, on a stand", motif: "globe",
+                        primary: c(0.48, 0.66, 0.82), secondary: c(0.50, 0.38, 0.28),
+                        accent: c(0.56, 0.76, 0.52)),
+        MolibooRoomItem(id: "corner.telescope", category: .corner, name: "Telescope",
+                        line: "Pointed at the window's stars", motif: "telescope",
+                        primary: c(0.80, 0.66, 0.38), secondary: c(0.36, 0.34, 0.44),
+                        accent: c(0.94, 0.90, 0.80)),
     ]
 
     static func items(in category: MolibooRoomCategory) -> [MolibooRoomItem] {
@@ -300,6 +356,30 @@ final class MolibooRoomStore {
         defaults.set(data, forKey: Self.keyPrefix + accountID)
         saved = clean
         return true
+    }
+}
+
+/// The catalogue panel's resting heights over the full-bleed room,
+/// as fractions of the room screen's height (2026-12-18: the room
+/// fills the screen and the catalogue draws over its lower part,
+/// instead of the room being squeezed into a card above a list).
+/// Pure values, so the drag snapping is a rule tests can pin: a drag
+/// ends on whichever resting height the panel was let go nearest to.
+enum MolibooRoomPanelDetent: Int, CaseIterable, Sendable {
+    case low, mid, high
+
+    var fraction: CGFloat {
+        switch self {
+        case .low: 0.42
+        case .mid: 0.66
+        case .high: 0.94
+        }
+    }
+
+    /// The detent a panel let go at `fraction` of the screen height
+    /// settles into: simply the nearest resting height.
+    static func snapped(fraction: CGFloat) -> MolibooRoomPanelDetent {
+        allCases.min(by: { abs($0.fraction - fraction) < abs($1.fraction - fraction) }) ?? .low
     }
 }
 

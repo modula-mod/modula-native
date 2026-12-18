@@ -1,12 +1,15 @@
 import SwiftUI
 
-// The room itself, painted (2026-12-17). One original vector scene:
-// a small room seen from its open side, an arched window showing the
-// real local light, a wall clock telling the real local time, and
-// the starter furniture from MolibooRoomCatalogue. No image asset, no
-// borrowed art, nothing traced from anywhere -- every shape below is
-// drawn from the item's own palette and motif, so the editor's
-// thumbnails and the room can never disagree about what a piece is.
+// The room itself, painted (2026-12-17; drawn richer 2026-12-18 --
+// gradient walls, the window's light pooled on the floor, a far hill
+// range behind the near one, and the second set of pieces). One
+// original vector scene: a small room seen from its open side, an
+// arched window showing the real local light, a wall clock telling
+// the real local time, and the furniture from MolibooRoomCatalogue.
+// No image asset, no borrowed art, nothing traced from anywhere --
+// every shape below is drawn from the item's own palette and motif,
+// so the editor's thumbnails and the room can never disagree about
+// what a piece is.
 //
 // The being is not painted here: the screen stands the resident's own
 // DNA figure, in their real worn outfit, on the rug above this canvas.
@@ -120,17 +123,26 @@ enum MolibooRoomPaint {
         let wall = selection.item(.wall)
 
         // Side walls and ceiling first, in the wall's deeper tone, so
-        // the back wall reads as the lit one.
+        // the back wall reads as the lit one. Each is a gradient, not
+        // a flat fill: the side walls darken towards the room's open
+        // edge, the way light falls off, and the ceiling stays pale.
         let leftWall = polygon([p(0, 0), p(0.14, 0.05), p(0.14, 0.60), p(0, 1)])
         let rightWall = polygon([p(1, 0), p(0.86, 0.05), p(0.86, 0.60), p(1, 1)])
-        ctx.fill(leftWall, with: .color(wall.secondary.opacity(0.82)))
-        ctx.fill(rightWall, with: .color(wall.secondary.opacity(0.68)))
+        ctx.fill(leftWall, with: .linearGradient(
+            Gradient(colors: [wall.secondary.opacity(0.62), wall.secondary.opacity(0.88)]),
+            startPoint: p(0, 0.3), endPoint: p(0.14, 0.3)))
+        ctx.fill(rightWall, with: .linearGradient(
+            Gradient(colors: [wall.secondary.opacity(0.86), wall.secondary.opacity(0.58)]),
+            startPoint: p(0.86, 0.3), endPoint: p(1, 0.3)))
         ctx.fill(polygon([p(0, 0), p(1, 0), p(0.86, 0.05), p(0.14, 0.05)]),
-                 with: .color(Color.white.opacity(0.92)))
+                 with: .linearGradient(
+                    Gradient(colors: [Color.white, wall.primary.opacity(0.55)]),
+                    startPoint: p(0.5, 0), endPoint: p(0.5, 0.05)))
 
         let back = CGRect(x: w * 0.14, y: h * 0.05, width: w * 0.72, height: h * 0.55)
         wallSurface(&ctx, in: Path(back), bounds: back, item: wall)
-        // Skirting where wall meets floor.
+        // Skirting where wall meets floor, and the soft shadow the
+        // wall throws onto the floor just beneath it.
         ctx.fill(Path(CGRect(x: back.minX, y: back.maxY - h * 0.018,
                              width: back.width, height: h * 0.018)),
                  with: .color(Color.white.opacity(0.85)))
@@ -139,18 +151,45 @@ enum MolibooRoomPaint {
         floorSurface(&ctx, in: floorPath,
                      bounds: CGRect(x: 0, y: h * 0.60, width: w, height: h * 0.40),
                      item: selection.item(.floor), perspective: true)
+        ctx.drawLayer { layer in
+            layer.clip(to: floorPath)
+            layer.fill(Path(CGRect(x: 0, y: h * 0.60, width: w, height: h * 0.05)),
+                       with: .linearGradient(
+                        Gradient(colors: [Color.black.opacity(0.10), Color.black.opacity(0)]),
+                        startPoint: p(0.5, 0.60), endPoint: p(0.5, 0.65)))
+            // Daylight from the window, pooled on the boards: a soft
+            // bright patch under the window, gone once the day is.
+            layer.fill(ellipse(cx: w * 0.50, cy: h * 0.84, w: w * 0.52, h: h * 0.17),
+                       with: .radialGradient(
+                        Gradient(colors: [Color.white.opacity(period.isDark ? 0.03 : 0.13),
+                                          Color.white.opacity(0)]),
+                        center: p(0.50, 0.84), startRadius: 0, endRadius: w * 0.26))
+        }
 
+        // The window's light on the wall around it, laid down before
+        // the frame so the frame sits in its own glow.
+        ctx.fill(ellipse(cx: w * 0.50, cy: h * 0.27, w: w * 0.44, h: h * 0.52),
+                 with: .radialGradient(
+                    Gradient(colors: [Color(red: 1, green: 0.94, blue: 0.78)
+                                        .opacity(period.isDark ? 0.05 : 0.16),
+                                      Color(red: 1, green: 0.94, blue: 0.78).opacity(0)]),
+                    center: p(0.50, 0.27), startRadius: 0, endRadius: w * 0.22))
         window(&ctx, in: CGRect(x: w * 0.395, y: h * 0.095, width: w * 0.21, height: h * 0.36),
                period: period, now: now, wall: wall)
         clock(&ctx, centre: p(0.695, 0.165), radius: w * 0.042, now: now)
         // One small framed hill beside the clock, the room's own art.
         framedHill(&ctx, in: CGRect(x: w * 0.755, y: h * 0.115, width: w * 0.075, height: h * 0.10))
 
+        // A soft shadow where the corner piece meets the floor, so
+        // it stands in the room rather than floating on it.
+        shadow(&ctx, cx: w * 0.24, cy: h * 0.615, w: w * 0.17, h: h * 0.035)
         corner(&ctx, in: CGRect(x: w * 0.165, y: h * 0.24, width: w * 0.15, height: h * 0.37),
                item: selection.item(.corner))
 
         let rugItem = selection.item(.rug)
         if rugItem.motif != "none" {
+            ctx.fill(ellipse(cx: w * 0.50, cy: h * 0.865, w: w * 0.50, h: h * 0.21),
+                     with: .color(Color.black.opacity(0.10)))
             rug(&ctx, in: CGRect(x: w * 0.26, y: h * 0.76, width: w * 0.48, height: h * 0.20),
                 item: rugItem)
         }
@@ -249,6 +288,32 @@ enum MolibooRoomPaint {
                     }
                     layer.stroke(wave, with: .color(Color.white.opacity(0.55)), lineWidth: 2)
                 }
+            case "petals":
+                // Petals at rest on the wall: paired ellipses, one
+                // pale, one in the accent, scattered where a breeze
+                // through the window might have left them.
+                for i in 0..<16 {
+                    let x = bounds.minX + bounds.width * CGFloat((i * 23 + 7) % 88 + 6) / 100
+                    let y = bounds.minY + bounds.height * CGFloat((i * 29 + 11) % 82 + 9) / 100
+                    let s = 0.8 + CGFloat((i * 7) % 5) / 10
+                    layer.fill(ellipse(cx: x, cy: y, w: 13 * s, h: 8 * s),
+                               with: .color(item.accent.opacity(0.40)))
+                    layer.fill(ellipse(cx: x + 5 * s, cy: y + 3 * s, w: 9 * s, h: 6 * s),
+                               with: .color(Color.white.opacity(0.45)))
+                }
+            case "bands":
+                // Evening bands, deepening as they fall: the wall as a
+                // quiet horizon all of its own.
+                let bands = 5
+                for i in 0..<bands {
+                    let y = bounds.minY + bounds.height * CGFloat(i) / CGFloat(bands)
+                    layer.fill(Path(CGRect(x: bounds.minX, y: y,
+                                           width: bounds.width,
+                                           height: bounds.height / CGFloat(bands) + 1)),
+                               with: .color(i.isMultiple(of: 2)
+                                            ? item.accent.opacity(0.10 + Double(i) * 0.035)
+                                            : Color.white.opacity(0.10)))
+                }
             default:
                 break
             }
@@ -265,7 +330,55 @@ enum MolibooRoomPaint {
                         startPoint: CGPoint(x: bounds.midX, y: bounds.minY),
                         endPoint: CGPoint(x: bounds.midX, y: bounds.maxY)))
             let line = item.accent.opacity(0.55)
-            if item.motif == "tiles" {
+            if item.motif == "herringbone" {
+                // Short planks laid point to point: alternating
+                // diagonal strokes, row by row, so the zigzag reads
+                // flat in a thumbnail and in perspective in the room.
+                let rows = 6
+                let cols = 10
+                let cellW = bounds.width / CGFloat(cols)
+                let cellH = bounds.height / CGFloat(rows)
+                for row in 0..<rows {
+                    for col in 0..<cols {
+                        let x = bounds.minX + cellW * CGFloat(col)
+                        let y = bounds.minY + cellH * CGFloat(row)
+                        var plank = Path()
+                        if (row + col).isMultiple(of: 2) {
+                            plank.move(to: CGPoint(x: x, y: y + cellH))
+                            plank.addLine(to: CGPoint(x: x + cellW, y: y))
+                        } else {
+                            plank.move(to: CGPoint(x: x, y: y))
+                            plank.addLine(to: CGPoint(x: x + cellW, y: y + cellH))
+                        }
+                        layer.stroke(plank,
+                                     with: .color((row + col) % 3 == 0
+                                                  ? item.accent.opacity(0.65)
+                                                  : item.secondary.opacity(0.75)),
+                                     style: StrokeStyle(lineWidth: cellH * 0.62, lineCap: .square))
+                    }
+                }
+            } else if item.motif == "stones" {
+                // River stones: rounded ellipses in a loose grid,
+                // each one a slightly different grey, grout lines in
+                // the accent between them.
+                let rows = 4
+                let cols = 7
+                let cellW = bounds.width / CGFloat(cols)
+                let cellH = bounds.height / CGFloat(rows)
+                for row in 0..<rows {
+                    for col in 0..<cols {
+                        let jitter = CGFloat(((row * 7 + col) * 13) % 10) / 100
+                        let cx = bounds.minX + cellW * (CGFloat(col) + 0.5 + jitter - 0.05)
+                        let cy = bounds.minY + cellH * (CGFloat(row) + 0.5)
+                        let tone = (row * 3 + col) % 3
+                        layer.fill(ellipse(cx: cx, cy: cy,
+                                           w: cellW * 0.86, h: cellH * 0.80),
+                                   with: .color(tone == 0 ? item.secondary
+                                                : tone == 1 ? item.primary
+                                                : item.accent.opacity(0.55)))
+                    }
+                }
+            } else if item.motif == "tiles" {
                 let rows = 5
                 let cols = 8
                 for row in 0...rows {
@@ -383,6 +496,20 @@ enum MolibooRoomPaint {
                                with: .color(cloud))
                 }
             }
+            // A far hill range first, paler and higher, so the near
+            // hills have somewhere to be in front of.
+            var farHills = Path()
+            farHills.move(to: CGPoint(x: rect.minX, y: rect.maxY))
+            farHills.addLine(to: CGPoint(x: rect.minX, y: rect.minY + rect.height * 0.70))
+            farHills.addQuadCurve(to: CGPoint(x: rect.midX, y: rect.minY + rect.height * 0.62),
+                                  control: CGPoint(x: rect.minX + rect.width * 0.25,
+                                                   y: rect.minY + rect.height * 0.52))
+            farHills.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY + rect.height * 0.72),
+                                  control: CGPoint(x: rect.minX + rect.width * 0.78,
+                                                   y: rect.minY + rect.height * 0.58))
+            farHills.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            farHills.closeSubpath()
+            layer.fill(farHills, with: .color(period.ground.opacity(0.45)))
             // Hills and one tree, in the period's own ground tone.
             var hills = Path()
             hills.move(to: CGPoint(x: rect.minX, y: rect.maxY))
@@ -403,6 +530,13 @@ enum MolibooRoomPaint {
             layer.fill(ellipse(cx: tx, cy: rect.minY + rect.height * 0.66,
                                w: rect.width * 0.24, h: rect.height * 0.20),
                        with: .color(period.ground.opacity(0.82)))
+            // Glass sheen: one quiet diagonal of reflected light,
+            // dimmer after dark so the night stays outside.
+            layer.fill(polygon([CGPoint(x: rect.minX + rect.width * 0.08, y: rect.maxY),
+                                CGPoint(x: rect.minX + rect.width * 0.42, y: rect.minY),
+                                CGPoint(x: rect.minX + rect.width * 0.62, y: rect.minY),
+                                CGPoint(x: rect.minX + rect.width * 0.28, y: rect.maxY)]),
+                       with: .color(Color.white.opacity(period.isDark ? 0.05 : 0.13)))
         }
         // Panes and sill.
         var panes = Path()
@@ -437,6 +571,9 @@ enum MolibooRoomPaint {
 
     private static func clock(_ ctx: inout GraphicsContext, centre: CGPoint,
                               radius: CGFloat, now: Date) {
+        ctx.fill(ellipse(cx: centre.x, cy: centre.y + radius * 0.16,
+                         w: radius * 2.2, h: radius * 2.2),
+                 with: .color(Color.black.opacity(0.10)))
         ctx.fill(ellipse(cx: centre.x, cy: centre.y, w: radius * 2.2, h: radius * 2.2),
                  with: .color(Color(red: 0.50, green: 0.38, blue: 0.28)))
         ctx.fill(ellipse(cx: centre.x, cy: centre.y, w: radius * 2, h: radius * 2),
@@ -525,6 +662,34 @@ enum MolibooRoomPaint {
                         layer.stroke(blade, with: .color(item.secondary), lineWidth: 1.8)
                     }
                 }
+            case "clouds":
+                // Puffs on a sky: overlapping soft ellipses, the
+                // palest at the top where the light catches them.
+                for (fx, fy, s) in [(0.28, 0.38, 1.0), (0.55, 0.30, 0.8), (0.74, 0.42, 0.9),
+                                    (0.42, 0.58, 0.9), (0.66, 0.64, 0.75)] as [(CGFloat, CGFloat, CGFloat)] {
+                    let x = rect.minX + rect.width * fx
+                    let y = rect.minY + rect.height * fy
+                    layer.fill(ellipse(cx: x, cy: y, w: rect.width * 0.34 * s, h: rect.height * 0.42 * s),
+                               with: .color(item.secondary.opacity(0.95)))
+                    layer.fill(ellipse(cx: x - rect.width * 0.07 * s, cy: y - rect.height * 0.08 * s,
+                                       w: rect.width * 0.18 * s, h: rect.height * 0.26 * s),
+                               with: .color(item.secondary))
+                }
+            case "checks":
+                // Woven checks: stripes both ways in the secondary,
+                // so the crossings darken into squares by themselves.
+                let step = rect.width / 8
+                for i in 0..<8 {
+                    layer.fill(Path(CGRect(x: rect.minX + step * CGFloat(i), y: rect.minY,
+                                           width: step / 2, height: rect.height)),
+                               with: .color(item.secondary.opacity(0.5)))
+                }
+                let yStep = rect.height / 5
+                for i in 0..<5 {
+                    layer.fill(Path(CGRect(x: rect.minX, y: rect.minY + yStep * CGFloat(i),
+                                           width: rect.width, height: yStep / 2)),
+                               with: .color(item.secondary.opacity(0.5)))
+                }
             default: // bloom
                 for i in 0..<8 {
                     let angle = CGFloat(i) * .pi / 4
@@ -588,6 +753,72 @@ enum MolibooRoomPaint {
                 let y = rect.minY + rect.height * (0.56 + CGFloat((i * 11) % 30) / 100)
                 ctx.fill(star(cx: x, cy: y, r: 5), with: .color(item.accent))
             }
+        case "hammock":
+            // Two leaning posts, rope, and a sling that dips in the
+            // middle the way a real hammock gives under a sleeper.
+            let post = Color(red: 0.50, green: 0.38, blue: 0.28)
+            for (topX, baseX) in [(rect.minX + rect.width * 0.10, rect.minX + rect.width * 0.03),
+                                  (rect.maxX - rect.width * 0.10, rect.maxX - rect.width * 0.03)] {
+                var leg = Path()
+                leg.move(to: CGPoint(x: topX, y: rect.minY + rect.height * 0.06))
+                leg.addLine(to: CGPoint(x: baseX, y: rect.maxY - rect.height * 0.04))
+                ctx.stroke(leg, with: .color(post),
+                           style: StrokeStyle(lineWidth: 6, lineCap: .round))
+            }
+            let left = CGPoint(x: rect.minX + rect.width * 0.10, y: rect.minY + rect.height * 0.16)
+            let right = CGPoint(x: rect.maxX - rect.width * 0.10, y: rect.minY + rect.height * 0.16)
+            var ropes = Path()
+            ropes.move(to: left)
+            ropes.addLine(to: CGPoint(x: rect.minX + rect.width * 0.24, y: rect.minY + rect.height * 0.40))
+            ropes.move(to: right)
+            ropes.addLine(to: CGPoint(x: rect.maxX - rect.width * 0.24, y: rect.minY + rect.height * 0.40))
+            ctx.stroke(ropes, with: .color(item.accent), lineWidth: 2.4)
+            var sling = Path()
+            sling.move(to: CGPoint(x: rect.minX + rect.width * 0.24, y: rect.minY + rect.height * 0.40))
+            sling.addQuadCurve(to: CGPoint(x: rect.maxX - rect.width * 0.24, y: rect.minY + rect.height * 0.40),
+                               control: CGPoint(x: rect.midX, y: rect.minY + rect.height * 0.78))
+            sling.addQuadCurve(to: CGPoint(x: rect.minX + rect.width * 0.24, y: rect.minY + rect.height * 0.40),
+                               control: CGPoint(x: rect.midX, y: rect.minY + rect.height * 0.52))
+            sling.closeSubpath()
+            ctx.fill(sling, with: .color(item.secondary))
+            ctx.fill(Path(roundedRect: CGRect(x: rect.minX + rect.width * 0.16,
+                                              y: rect.minY + rect.height * 0.34,
+                                              width: rect.width * 0.22, height: rect.height * 0.22),
+                          cornerRadius: 9),
+                     with: .color(Color.white.opacity(0.95)))
+            ctx.fill(star(cx: rect.maxX - rect.width * 0.30, cy: rect.minY + rect.height * 0.50,
+                          r: rect.width * 0.07),
+                     with: .color(item.accent))
+        case "loft":
+            // Posts, a ladder, the bed up top and a cushion corner
+            // underneath, because the space under a loft is a den.
+            let wood = item.primary
+            for x in [rect.minX + rect.width * 0.05, rect.maxX - rect.width * 0.05] {
+                ctx.fill(Path(roundedRect: CGRect(x: x - 3.5, y: rect.minY + rect.height * 0.04,
+                                                  width: 7, height: rect.height * 0.92),
+                              cornerRadius: 3.5),
+                         with: .color(wood))
+            }
+            mattress(&ctx, in: CGRect(x: rect.minX + rect.width * 0.03,
+                                      y: rect.minY,
+                                      width: rect.width * 0.94, height: rect.height * 0.42),
+                     quilt: item.secondary, trim: item.accent)
+            for i in 0..<3 {
+                let y = rect.minY + rect.height * (0.52 + CGFloat(i) * 0.15)
+                ctx.fill(Path(CGRect(x: rect.maxX - rect.width * 0.24, y: y,
+                                     width: rect.width * 0.16, height: 5)),
+                         with: .color(wood))
+            }
+            ctx.fill(Path(roundedRect: CGRect(x: rect.minX + rect.width * 0.10,
+                                              y: rect.minY + rect.height * 0.72,
+                                              width: rect.width * 0.52, height: rect.height * 0.22),
+                          cornerRadius: 10),
+                     with: .color(item.accent.opacity(0.85)))
+            ctx.fill(Path(roundedRect: CGRect(x: rect.minX + rect.width * 0.14,
+                                              y: rect.minY + rect.height * 0.66,
+                                              width: rect.width * 0.20, height: rect.height * 0.14),
+                          cornerRadius: 7),
+                     with: .color(Color.white.opacity(0.95)))
         default: // daybed
             headboard(&ctx, in: rect, colour: item.primary)
             mattress(&ctx, in: CGRect(x: rect.minX + rect.width * 0.06,
@@ -677,6 +908,49 @@ enum MolibooRoomPaint {
             sofaBody(&ctx, in: CGRect(x: rect.minX + rect.width * 0.16, y: rect.minY,
                                       width: rect.width * 0.68, height: rect.height),
                      item: item, seats: 1, backHeight: 0.72)
+        case "rocker":
+            // A wooden chair on two curved rails: the chair from the
+            // seat family, the rockers drawn as one sweep each side.
+            sofaBody(&ctx, in: CGRect(x: rect.minX + rect.width * 0.18,
+                                      y: rect.minY,
+                                      width: rect.width * 0.64, height: rect.height * 0.86),
+                     item: item, seats: 1, backHeight: 0.62)
+            let rail = Color(red: 0.44, green: 0.32, blue: 0.22)
+            for inset in [rect.width * 0.16, rect.width * 0.30] {
+                var arc = Path()
+                arc.move(to: CGPoint(x: rect.minX + inset * 0.4, y: rect.maxY - rect.height * 0.05))
+                arc.addQuadCurve(to: CGPoint(x: rect.maxX - inset * 0.4, y: rect.maxY - rect.height * 0.05),
+                                 control: CGPoint(x: rect.midX, y: rect.maxY + rect.height * 0.05))
+                ctx.stroke(arc, with: .color(rail),
+                           style: StrokeStyle(lineWidth: 5, lineCap: .round))
+            }
+        case "bench":
+            // A low, long bench: cushion top in the secondary, one
+            // accent cushion to lean on, short legs, a shelf below.
+            for x in [rect.minX + rect.width * 0.08, rect.maxX - rect.width * 0.08] {
+                ctx.fill(Path(CGRect(x: x - 3, y: rect.maxY - rect.height * 0.16,
+                                     width: 6, height: rect.height * 0.16)),
+                         with: .color(Color(red: 0.44, green: 0.32, blue: 0.22)))
+            }
+            ctx.fill(Path(roundedRect: CGRect(x: rect.minX + rect.width * 0.03,
+                                              y: rect.minY + rect.height * 0.58,
+                                              width: rect.width * 0.94, height: rect.height * 0.16),
+                          cornerRadius: 7),
+                     with: .color(item.primary))
+            ctx.fill(Path(roundedRect: CGRect(x: rect.minX, y: rect.minY + rect.height * 0.30,
+                                              width: rect.width, height: rect.height * 0.32),
+                          cornerRadius: 13),
+                     with: .color(item.secondary))
+            ctx.fill(Path(roundedRect: CGRect(x: rect.minX + rect.width * 0.06,
+                                              y: rect.minY + rect.height * 0.08,
+                                              width: rect.width * 0.40, height: rect.height * 0.30),
+                          cornerRadius: 11),
+                     with: .color(item.secondary.opacity(0.85)))
+            ctx.fill(Path(roundedRect: CGRect(x: rect.minX + rect.width * 0.58,
+                                              y: rect.minY + rect.height * 0.14,
+                                              width: rect.width * 0.30, height: rect.height * 0.26),
+                          cornerRadius: 10),
+                     with: .color(item.accent))
         default: // pebble chair
             sofaBody(&ctx, in: CGRect(x: rect.minX + rect.width * 0.14,
                                       y: rect.minY + rect.height * 0.14,
@@ -782,6 +1056,66 @@ enum MolibooRoomPaint {
                                               width: rect.width * 0.20, height: 7),
                           cornerRadius: 3.5),
                      with: .color(item.secondary))
+        case "mushroom":
+            // A toadstool: a pale stem and a spotted cap, glowing
+            // from underneath when the room is dark.
+            if lit {
+                ctx.fill(ellipse(cx: rect.midX, cy: rect.minY + rect.height * 0.42,
+                                 w: rect.width * 1.5, h: rect.height * 0.5),
+                         with: .radialGradient(
+                            Gradient(colors: [item.accent.opacity(0.5), item.accent.opacity(0)]),
+                            center: CGPoint(x: rect.midX, y: rect.minY + rect.height * 0.42),
+                            startRadius: 0, endRadius: rect.width * 0.75))
+            }
+            var stem = Path()
+            stem.move(to: CGPoint(x: rect.midX - rect.width * 0.10, y: rect.maxY - 4))
+            stem.addQuadCurve(to: CGPoint(x: rect.midX - rect.width * 0.07, y: rect.minY + rect.height * 0.36),
+                              control: CGPoint(x: rect.midX - rect.width * 0.13, y: rect.minY + rect.height * 0.6))
+            stem.addLine(to: CGPoint(x: rect.midX + rect.width * 0.07, y: rect.minY + rect.height * 0.36))
+            stem.addQuadCurve(to: CGPoint(x: rect.midX + rect.width * 0.10, y: rect.maxY - 4),
+                              control: CGPoint(x: rect.midX + rect.width * 0.13, y: rect.minY + rect.height * 0.6))
+            stem.closeSubpath()
+            ctx.fill(stem, with: .color(item.secondary))
+            var cap = Path()
+            cap.move(to: CGPoint(x: rect.minX + rect.width * 0.06, y: rect.minY + rect.height * 0.38))
+            cap.addArc(center: CGPoint(x: rect.midX, y: rect.minY + rect.height * 0.38),
+                       radius: rect.width * 0.44, startAngle: .degrees(180),
+                       endAngle: .degrees(0), clockwise: false)
+            cap.closeSubpath()
+            ctx.fill(cap, with: .color(item.primary))
+            ctx.fill(Path(CGRect(x: rect.minX + rect.width * 0.06, y: rect.minY + rect.height * 0.36,
+                                 width: rect.width * 0.88, height: rect.height * 0.05)),
+                     with: .color(lit ? item.accent : item.primary.opacity(0.8)))
+            for (fx, fy, s) in [(0.32, 0.16, 1.0), (0.55, 0.08, 0.7), (0.72, 0.20, 0.8)] as [(CGFloat, CGFloat, CGFloat)] {
+                ctx.fill(ellipse(cx: rect.minX + rect.width * fx, cy: rect.minY + rect.height * fy,
+                                 w: rect.width * 0.13 * s, h: rect.height * 0.09 * s),
+                         with: .color(Color.white.opacity(0.85)))
+            }
+        case "jar":
+            // A firefly jar on a wooden stand: glass you can half
+            // see through, and the lights inside it, brighter when
+            // the room is dark and they are the point of it.
+            ctx.fill(Path(CGRect(x: rect.midX - 3, y: rect.minY + rect.height * 0.52,
+                                 width: 6, height: rect.height * 0.46)),
+                     with: .color(item.secondary))
+            ctx.fill(ellipse(cx: rect.midX, cy: rect.maxY - 4, w: rect.width * 0.44, h: 9),
+                     with: .color(item.secondary))
+            let jar = CGRect(x: rect.minX + rect.width * 0.16, y: rect.minY + rect.height * 0.08,
+                             width: rect.width * 0.68, height: rect.height * 0.46)
+            ctx.fill(Path(roundedRect: jar, cornerRadius: 12),
+                     with: .color(item.primary.opacity(0.45)))
+            ctx.stroke(Path(roundedRect: jar, cornerRadius: 12),
+                       with: .color(item.primary.opacity(0.9)), lineWidth: 2.5)
+            ctx.fill(Path(roundedRect: CGRect(x: jar.minX + jar.width * 0.18, y: jar.minY - 7,
+                                              width: jar.width * 0.64, height: 9),
+                          cornerRadius: 4),
+                     with: .color(item.secondary))
+            for i in 0..<6 {
+                let x = jar.minX + jar.width * CGFloat((i * 29 + 13) % 72 + 14) / 100
+                let y = jar.minY + jar.height * CGFloat((i * 17 + 19) % 64 + 16) / 100
+                ctx.fill(ellipse(cx: x, cy: y, w: lit ? 9 : 7, h: lit ? 9 : 7),
+                         with: .color(item.accent.opacity(lit ? 0.95 : 0.55)))
+            }
         default: // paper moon
             ctx.fill(Path(CGRect(x: rect.midX - 2.5, y: rect.minY + rect.height * 0.34,
                                  width: 5, height: rect.height * 0.64)),
@@ -854,6 +1188,69 @@ enum MolibooRoomPaint {
                                  y: rect.minY + rect.height * 0.68,
                                  width: rect.width * 0.92, height: 6)),
                      with: .color(wood))
+        case "globe":
+            // The whole world on a stand: a sea-blue sphere with the
+            // land drawn as soft blobs, a meridian ring, and a
+            // wooden base heavy enough to hold it.
+            let wood = item.secondary
+            ctx.fill(Path(CGRect(x: rect.midX - 3, y: rect.minY + rect.height * 0.62,
+                                 width: 6, height: rect.height * 0.30)),
+                     with: .color(wood))
+            ctx.fill(Path(roundedRect: CGRect(x: rect.minX + rect.width * 0.16,
+                                              y: rect.maxY - rect.height * 0.09,
+                                              width: rect.width * 0.68, height: rect.height * 0.09),
+                          cornerRadius: 4),
+                     with: .color(wood))
+            let globe = CGRect(x: rect.minX + rect.width * 0.10, y: rect.minY + rect.height * 0.04,
+                               width: rect.width * 0.80, height: rect.width * 0.80)
+            ctx.drawLayer { layer in
+                layer.clip(to: Path(ellipseIn: globe))
+                layer.fill(Path(globe), with: .color(item.primary))
+                for (fx, fy, fw, fh) in [(0.26, 0.28, 0.30, 0.22), (0.60, 0.20, 0.24, 0.18),
+                                         (0.44, 0.55, 0.34, 0.26), (0.18, 0.62, 0.20, 0.16)] as [(CGFloat, CGFloat, CGFloat, CGFloat)] {
+                    layer.fill(ellipse(cx: globe.minX + globe.width * fx,
+                                       cy: globe.minY + globe.height * fy,
+                                       w: globe.width * fw, h: globe.height * fh),
+                               with: .color(item.accent))
+                }
+                layer.fill(Path(globe), with: .linearGradient(
+                    Gradient(colors: [Color.white.opacity(0.22), Color.white.opacity(0),
+                                      Color.black.opacity(0.10)]),
+                    startPoint: CGPoint(x: globe.minX, y: globe.minY),
+                    endPoint: CGPoint(x: globe.maxX, y: globe.maxY)))
+            }
+            ctx.stroke(Path(ellipseIn: CGRect(x: globe.midX - globe.width * 0.20, y: globe.minY,
+                                              width: globe.width * 0.40, height: globe.height)),
+                       with: .color(wood.opacity(0.8)), lineWidth: 2.4)
+        case "telescope":
+            // A brass tube on a tripod, tipped up towards the
+            // window: three legs, a mount, and the tube itself with
+            // its wide end catching the light.
+            let brass = item.primary
+            let dark = item.secondary
+            for baseX in [rect.minX + rect.width * 0.16, rect.midX, rect.maxX - rect.width * 0.16] {
+                var leg = Path()
+                leg.move(to: CGPoint(x: rect.midX, y: rect.minY + rect.height * 0.52))
+                leg.addLine(to: CGPoint(x: baseX, y: rect.maxY - 2))
+                ctx.stroke(leg, with: .color(dark),
+                           style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
+            }
+            var tube = Path()
+            tube.move(to: CGPoint(x: rect.minX + rect.width * 0.14, y: rect.minY + rect.height * 0.52))
+            tube.addLine(to: CGPoint(x: rect.minX + rect.width * 0.26, y: rect.minY + rect.height * 0.58))
+            tube.addLine(to: CGPoint(x: rect.maxX - rect.width * 0.08, y: rect.minY + rect.height * 0.10))
+            tube.addLine(to: CGPoint(x: rect.maxX - rect.width * 0.20, y: rect.minY + rect.height * 0.04))
+            tube.closeSubpath()
+            ctx.fill(tube, with: .color(brass))
+            ctx.fill(ellipse(cx: rect.maxX - rect.width * 0.14, cy: rect.minY + rect.height * 0.07,
+                             w: rect.width * 0.15, h: rect.height * 0.10),
+                     with: .color(item.accent))
+            ctx.fill(ellipse(cx: rect.midX, cy: rect.minY + rect.height * 0.52,
+                             w: rect.width * 0.16, h: rect.width * 0.16),
+                     with: .color(dark))
+            ctx.fill(star(cx: rect.maxX - rect.width * 0.10, cy: rect.minY + rect.height * 0.30,
+                          r: rect.width * 0.07),
+                     with: .color(item.accent))
         default: // books and keepsakes share the shelf, not the things
             let frame = item.primary
             ctx.fill(Path(roundedRect: rect, cornerRadius: 6), with: .color(frame))

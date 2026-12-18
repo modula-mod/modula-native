@@ -19,6 +19,17 @@ import UIKit
 // server room route exists in this build. The screen says exactly
 // that, and an account switch purges it with the rest of the
 // departing account's things.
+//
+// Layout (Andrei, 2026-12-18: "full bleed room, more nicer UI
+// alignments and more"): the room fills the screen edge to edge,
+// under floating Liquid Glass controls -- back, the room's name and
+// the options menu -- and the light chip sits over the scene. The
+// catalogue is a panel that draws over the room's lower part at
+// three resting heights and can be dragged between them; the room
+// stays visible above it, and tapping a card still changes the room
+// at once. One inset (ModulaSpacing.lg) lines up the chip rail, the
+// panel's header and the card grid, and every card in a row is the
+// same height, swatch, name, line and status in the same places.
 
 struct MolibooRoomView: View {
     let resident: MolibooGenesisCompanion
@@ -45,6 +56,11 @@ struct MolibooRoomView: View {
     @State private var hearts = 0
     @State private var confirmReset = false
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+    /// The catalogue panel's resting height, and how far a drag in
+    /// progress has pulled it from there.
+    @State private var panelDetent: MolibooRoomPanelDetent = .low
+    @State private var panelDrag: CGFloat = 0
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -77,42 +93,15 @@ struct MolibooRoomView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            room
-                .padding(.horizontal, ModulaSpacing.lg)
-                .padding(.top, ModulaSpacing.sm)
-            categoryRail
-            ScrollView {
-                VStack(alignment: .leading, spacing: ModulaSpacing.lg) {
-                    editor
-                    wardrobeRow
-                    honestNotes
-                }
-                .padding(.horizontal, ModulaSpacing.lg)
-                .padding(.top, ModulaSpacing.sm)
-                .padding(.bottom, 36)
-                .frame(maxWidth: 760)
-                .frame(maxWidth: .infinity)
-            }
-            .scrollIndicators(.hidden)
-        }
-        .navigationTitle("\(name)'s room")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.visible, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button(role: .destructive) { confirmReset = true } label: {
-                        Label("Start again with the starter room", systemImage: "arrow.counterclockwise")
-                    }
-                    .disabled(selection.sanitised == .starter)
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-                .accessibilityLabel("Room options")
-                .accessibilityIdentifier("world.room.options")
+        GeometryReader { geo in
+            ZStack(alignment: .top) {
+                room(in: geo)
+                panel(in: geo)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                floatingHeader
             }
         }
+        .toolbar(.hidden, for: .navigationBar)
         .confirmationDialog("Start again with the starter room?",
                             isPresented: $confirmReset, titleVisibility: .visible) {
             Button("Start again", role: .destructive) {
@@ -139,26 +128,154 @@ struct MolibooRoomView: View {
         .accessibilityIdentifier("world.room")
     }
 
-    // MARK: The room
+    // MARK: The room, full bleed
 
-    private var room: some View {
-        GeometryReader { geo in
+    /// The scene fills the screen's width with no card around it and
+    /// reaches up under the floating header. The light chip's
+    /// clearance is the top safe area plus the header's height, so
+    /// the chip sits over the wall, below the controls, under
+    /// neither. The being and the furniture targets are fractions of
+    /// the scene, so a taller scene moves nothing out of place.
+    private func room(in geo: GeometryProxy) -> some View {
+        let sceneHeight = geo.size.height
+            * (dynamicTypeSize.isAccessibilitySize ? 0.60 : 0.74)
+        return GeometryReader { sceneGeo in
             ZStack {
                 MolibooRoomScene(selection: selection, period: period, now: now)
-                furnitureTargets(in: geo.size)
-                being(in: geo.size)
+                furnitureTargets(in: sceneGeo.size)
+                being(in: sceneGeo.size)
                 lightChip
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(10)
+                    .padding(.top, geo.safeAreaInsets.top + 60)
+                    .padding(.leading, ModulaSpacing.md)
             }
         }
-        .aspectRatio(dynamicTypeSize.isAccessibilitySize ? 1.22 : 1.04, contentMode: .fit)
-        .frame(maxWidth: 620)
+        .frame(width: geo.size.width, height: sceneHeight)
+        .ignoresSafeArea(edges: .top)
+    }
+
+    /// Back, the room's name and the options menu, floating in
+    /// Liquid Glass over the scene -- the same glass circles the
+    /// World itself uses, so the room reads as part of the World.
+    private var floatingHeader: some View {
+        HStack(spacing: ModulaSpacing.sm) {
+            Button { dismiss() } label: {
+                Image(systemName: "chevron.left")
+                    .font(.headline)
+                    .frame(width: 44, height: 44)
+                    .modulaGlass(in: Circle(), interactive: true, specular: true)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Back")
+            .accessibilityIdentifier("world.room.back")
+            Spacer(minLength: ModulaSpacing.xs)
+            Text("\(name)'s room")
+                .font(.headline)
+                .lineLimit(1)
+                .padding(.horizontal, ModulaSpacing.md)
+                .frame(minHeight: 44)
+                .modulaGlass(in: Capsule(), interactive: false)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: ModulaSpacing.xs)
+            Menu {
+                Button(role: .destructive) { confirmReset = true } label: {
+                    Label("Start again with the starter room", systemImage: "arrow.counterclockwise")
+                }
+                .disabled(selection.sanitised == .starter)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.headline)
+                    .frame(width: 44, height: 44)
+                    .modulaGlass(in: Circle(), interactive: true, specular: true)
+                    .contentShape(Circle())
+            }
+            .accessibilityLabel("Room options")
+            .accessibilityIdentifier("world.room.options")
+        }
+        .padding(.horizontal, ModulaSpacing.md)
+        .padding(.top, ModulaSpacing.xs)
+    }
+
+    // MARK: The catalogue panel
+
+    /// The catalogue as a panel over the room: grab handle, the
+    /// kinds rail, then the cards, the wardrobe and the plain notes,
+    /// scrolling inside the panel. The panel rests at the detent's
+    /// height and follows a drag on its handle, settling on the
+    /// nearest resting height when let go.
+    private func panel(in geo: GeometryProxy) -> some View {
+        let fullHeight = geo.size.height
+            + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
+        let resting = panelDetent.fraction * fullHeight
+        let height = min(fullHeight * 0.97,
+                         max(fullHeight * 0.30, resting - panelDrag))
+        return VStack(spacing: 0) {
+            panelHandle(fullHeight: fullHeight)
+            categoryRail
+            ScrollView {
+                VStack(alignment: .leading, spacing: ModulaSpacing.lg) {
+                    editor
+                    wardrobeRow
+                    honestNotes
+                }
+                .padding(.horizontal, ModulaSpacing.lg)
+                .padding(.top, ModulaSpacing.xs)
+                .padding(.bottom, 36)
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .frame(height: height)
         .frame(maxWidth: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous)
-            .stroke(Color.primary.opacity(0.10), lineWidth: 1))
-        .shadow(color: .black.opacity(0.16), radius: 18, y: 8)
+        .background(reduceTransparency ? AnyShapeStyle(Color(uiColor: .systemBackground))
+                                       : AnyShapeStyle(.regularMaterial),
+                    in: UnevenRoundedRectangle(topLeadingRadius: 26,
+                                               topTrailingRadius: 26,
+                                               style: .continuous))
+        .shadow(color: .black.opacity(0.18), radius: 20, y: -6)
+        .accessibilityIdentifier("world.room.panel")
+    }
+
+    private func panelHandle(fullHeight: CGFloat) -> some View {
+        Capsule()
+            .fill(Color.primary.opacity(0.28))
+            .frame(width: 40, height: 5)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+            .gesture(panelDragGesture(fullHeight: fullHeight))
+            .accessibilityLabel("Catalogue panel")
+            .accessibilityHint("Drag to make the catalogue taller or shorter")
+            .accessibilityIdentifier("world.room.panel.handle")
+            .accessibilityAction(named: "Make the catalogue taller") {
+                stepPanel(up: true)
+            }
+            .accessibilityAction(named: "Make the catalogue shorter") {
+                stepPanel(up: false)
+            }
+    }
+
+    private func stepPanel(up: Bool) {
+        let next = min(MolibooRoomPanelDetent.allCases.count - 1,
+                       max(0, panelDetent.rawValue + (up ? 1 : -1)))
+        withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.86)) {
+            panelDetent = MolibooRoomPanelDetent(rawValue: next) ?? .low
+        }
+    }
+
+    private func panelDragGesture(fullHeight: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { panelDrag = $0.translation.height }
+            .onEnded { value in
+                let fraction = (panelDetent.fraction * fullHeight
+                                - value.translation.height) / fullHeight
+                withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.86)) {
+                    panelDetent = MolibooRoomPanelDetent.snapped(fraction: fraction)
+                    panelDrag = 0
+                }
+            }
     }
 
     private var lightChip: some View {
@@ -359,14 +476,22 @@ struct MolibooRoomView: View {
                     .foregroundStyle(.secondary)
             }
             LazyVGrid(
-                columns: [GridItem(.adaptive(
-                    minimum: dynamicTypeSize.isAccessibilitySize ? 220 : 148), spacing: 12)],
+                columns: editorColumns,
                 alignment: .leading, spacing: 12) {
                 ForEach(MolibooRoomCatalogue.items(in: category)) { item in
                     card(item)
                 }
             }
         }
+    }
+
+    /// Two even columns (one at accessibility sizes), so every row
+    /// of the grid is a row of equals -- the adaptive grid's uneven
+    /// last-minute widths are what made the old cards wander.
+    private var editorColumns: [GridItem] {
+        dynamicTypeSize.isAccessibilitySize
+            ? [GridItem(.flexible(), spacing: 12)]
+            : [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
     }
 
     private func card(_ item: MolibooRoomItem) -> some View {
@@ -377,6 +502,10 @@ struct MolibooRoomView: View {
             store.save(selection)
             focused = item.category
         } label: {
+            // Fixed places for swatch, name, line and status, so the
+            // cards in a row line up with each other whatever the
+            // words' lengths: the name always gets two lines' room,
+            // the line always two, the status always one.
             VStack(alignment: .leading, spacing: 6) {
                 MolibooRoomItemArt(item: item)
                     .frame(height: 84)
@@ -389,18 +518,22 @@ struct MolibooRoomView: View {
                 Text(item.name)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(2)
+                    .frame(height: 38, alignment: .topLeading)
                 Text(item.line)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(2)
+                    .frame(height: 30, alignment: .topLeading)
                 Label(chosen ? "In the room" : "Free",
                       systemImage: chosen ? "checkmark.circle.fill" : "gift")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(chosen ? Color.accentColor : Color.secondary)
+                    .frame(height: 18, alignment: .leading)
             }
             .padding(ModulaSpacing.sm)
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .topLeading)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(height: dynamicTypeSize.isAccessibilitySize ? nil : 212)
             .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.large, style: .continuous))
         }
         .buttonStyle(.plain)
