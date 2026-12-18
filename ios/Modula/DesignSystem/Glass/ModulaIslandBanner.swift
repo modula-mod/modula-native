@@ -1340,8 +1340,14 @@ struct ModulaIslandToastContent: View {
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(Color.accentColor)
                     .buttonStyle(.plain)
+                    .padding(.horizontal, 10)
                     .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                    // A real pill, not bare text floating on the
+                    // material: on the black island a quiet white
+                    // capsule, on glass a soft accent wash.
+                    .background(Capsule().fill(dark ? Color.white.opacity(0.16)
+                                                  : Color.accentColor.opacity(0.12)))
+                    .contentShape(Capsule())
                     .padding(.leading, ModulaSpacing.xxs)
                     .accessibilityIdentifier("shell.toast.action")
                     .accessibilityAction(named: "Dismiss") { center.dismiss() }
@@ -1377,10 +1383,15 @@ struct ModulaIslandToastContent: View {
                                dark: dark)
                 .accessibilityHidden(true)
         } else {
+            // The tone chip: the symbol sits in a soft disc of its
+            // own tone, so the row opens with a designed mark
+            // instead of a bare glyph floating on the material.
             Image(systemName: toast.symbol)
-                .font(.subheadline.weight(.semibold))
+                .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(toast.tone.tint)
                 .symbolRenderingMode(.hierarchical)
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(toast.tone.tint.opacity(dark ? 0.28 : 0.15)))
                 .contentTransition(calm ? .identity : .symbolEffect(.replace))
                 .accessibilityHidden(true)
         }
@@ -1606,7 +1617,9 @@ struct ModulaToastHost: View {
 /// Same metaball technique as Settings' Telegram avatar merge (`IslandAvatarMerge`):
 /// black shapes drawn in a Canvas layer with blur + alpha threshold so the island
 /// capsule and the growing toast body fuse with a gooey neck. Only used on Dynamic
-/// Island devices with motion allowed; everything else uses the glass pill.
+/// Island devices in portrait: with motion allowed it flows, with the motion
+/// policy reduced the same silhouette fades settled in place; everything else
+/// (notch/bar devices, landscape) uses the glass pill.
 private struct IslandToastPresenter: View {
     var center: ModulaToastCenter
     var metrics: IslandBannerMetrics
@@ -1634,9 +1647,9 @@ private struct IslandToastPresenter: View {
                     .allowsHitTesting(false)
                 content(toast)
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { contentSize = $0 }
-                    .opacity(Double(smoothstepToast(0.6, 0.92, m)))
-                    .blur(radius: (1 - smoothstepToast(0.6, 0.95, m)) * 6)
-                    .scaleEffect(bumpScale * (0.88 + 0.12 * smoothstepToast(0.5, 1, m)), anchor: .top)
+                    .opacity(Double(smoothstepToast(0.5, 0.88, m)))
+                    .blur(radius: (1 - smoothstepToast(0.5, 0.92, m)) * 5)
+                    .scaleEffect(bumpScale * (0.9 + 0.1 * smoothstepToast(0.45, 1, m)), anchor: .top)
                     .padding(.top, bodyTop(m))
                     .gesture(swipe)
                     .onLongPressGesture(minimumDuration: 0.05, maximumDistance: 30, pressing: { center.setPaused($0) }, perform: {})
@@ -1698,7 +1711,13 @@ private struct IslandToastPresenter: View {
             }
             displayed = next
             morph = 0
-            withAnimation(.spring(response: 0.36, dampingFraction: 0.78)) { morph = 1 }
+            // The liquid flow: a soft, under-damped spring so the
+            // shape pours out of the cutout, overshoots a breath
+            // past settled (the geometry follows it, capped) and
+            // settles -- Telegram's banner elasticity, not a cut.
+            // The old 0.36/0.78 spring was over before the eye
+            // could follow it and read as instant on device.
+            withAnimation(.spring(response: 0.52, dampingFraction: 0.66)) { morph = 1 }
             return
         }
         guard displayed != nil else { return }
@@ -1711,9 +1730,13 @@ private struct IslandToastPresenter: View {
             }
             return
         }
-        withAnimation(.spring(response: 0.42, dampingFraction: 0.92)) { morph = 0 }
+        // The melt back: the same film in reverse -- body shrinks,
+        // bead reforms, strand swallows it into the cutout. Nearly
+        // critically damped so it pours home without bouncing,
+        // and the view outlives the whole journey.
+        withAnimation(.spring(response: 0.46, dampingFraction: 0.86)) { morph = 0 }
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(460))
+            try? await Task.sleep(for: .milliseconds(580))
             guard gen == generation, center.visible == nil else { return }
             displayed = nil
         }
@@ -1770,41 +1793,85 @@ enum IslandToastGeometry {
     /// How far the neck reaches into the island and into the body,
     /// so blur and threshold can never pinch it apart.
     static let neckOverlap: CGFloat = 14
+    /// How far past settled the expansion spring's overshoot may
+    /// carry the geometry. The spring itself settles near 0.06;
+    /// the cap keeps a wild value from blowing the shape up.
+    static let maxOvershoot: CGFloat = 0.16
 
     struct Layout: Equatable {
         var island: CGRect
         var body: CGRect
         var neck: CGRect
+        /// The liquid bead that leads the flow out of the island:
+        /// it swells at the cutout's foot, rides the neck down
+        /// into the forming body and is absorbed before the shape
+        /// settles. Zero-size at rest and at settled.
+        var drip: CGRect
         var stretch: CGFloat
         var widen: CGFloat
+        /// 0 at rest and at settled, 1 mid-flow: the shape is
+        /// travelling, not parked.
+        var flow: CGFloat
+        /// Spring overshoot past settled (0 at and below morph 1).
+        var overshoot: CGFloat
     }
 
     static func bodyTop(metrics: IslandBannerMetrics, morph: CGFloat) -> CGFloat {
-        let m = max(0, morph)
+        let t = min(max(morph, 0), 1)
+        let over = min(max(morph - 1, 0), maxOvershoot)
         let islandBottom = metrics.topPadding + metrics.seedHeight
-        return metrics.topPadding + (islandBottom + bodyGap - metrics.topPadding) * m
+        // Settled (morph 1) and rest (morph 0) are exact -- the
+        // tests pin them. Overshoot dips the body a breath lower
+        // before the spring pulls it back up into place.
+        return metrics.topPadding
+            + (islandBottom + bodyGap - metrics.topPadding) * t
+            + over * 20
     }
 
     static func resolve(metrics: IslandBannerMetrics, containerWidth: CGFloat,
                         bodySize: CGSize, morph: CGFloat, bump: CGFloat = 1) -> Layout {
         let island = CGRect(x: (containerWidth - metrics.seedWidth) / 2, y: metrics.topPadding,
                             width: metrics.seedWidth, height: metrics.seedHeight)
-        let m = max(0, morph)
-        // Body starts as the island itself, then stretches down and widens into the toast.
-        let stretch = smoothstepToast(0, 0.55, m)
-        let widen = smoothstepToast(0.3, 1, m)
-        let w = (island.width + (bodySize.width - island.width) * widen) * bump
-        let h = island.height + (bodySize.height - island.height) * widen
+        let t = min(max(morph, 0), 1)
+        let over = min(max(morph - 1, 0), maxOvershoot)
+        // Stretch leads, widen trails: the shape pours down out of
+        // the cutout first, then spreads sideways into the toast.
+        // The old staging (stretch done by 0.55, widen from 0.3)
+        // read as a quick pop; the flow now has a visible journey.
+        let stretch = smoothstepToast(0, 0.5, t)
+        let widen = smoothstepToast(0.32, 1, t)
+        let flow = sin(.pi * t)
+        // Mid-flow the forming body runs a little long and wide --
+        // liquid under tension -- and the overshoot swells it once
+        // more before it settles into the pinned settled shape.
+        let swell = 1 + flow * 0.03 + over * 0.5
+        let w = (island.width + (bodySize.width - island.width) * widen) * bump * swell
+        let h = (island.height + (bodySize.height - island.height) * widen) * (1 + over * 0.35)
+            + flow * 5 * stretch
         let body = CGRect(x: (containerWidth - w) / 2,
-                          y: bodyTop(metrics: metrics, morph: m), width: w, height: h)
-        // Narrower as it settles, never shorter: the neck always
-        // starts inside the island and ends inside the body.
-        let neckW = island.width * (0.56 - 0.20 * widen)
+                          y: bodyTop(metrics: metrics, morph: morph), width: w, height: h)
+        // The neck is a strand: widest while the shape is still
+        // mostly island, thinnest while the flow is running, and
+        // it always starts inside the island and ends inside the
+        // body, at every morph value including the overshoot.
+        let neckW = island.width * (0.58 - 0.16 * widen - 0.14 * flow - over * 0.2)
         let neckTop = island.maxY - neckOverlap
         let neck = CGRect(x: (containerWidth - neckW) / 2, y: neckTop, width: neckW,
                           height: max(0, body.minY + neckOverlap - neckTop))
-        return Layout(island: island, body: body, neck: neck,
-                      stretch: stretch, widen: widen)
+        // The bead. Pure function of morph, so dismissal runs the
+        // same film backwards: the body shrinks, the bead reforms
+        // at its head and is swallowed back into the cutout.
+        let dripAmount = smoothstepToast(0.03, 0.2, t) * (1 - smoothstepToast(0.52, 0.82, t))
+        let dripDiameter = 34 * dripAmount
+        let dripTravel = smoothstepToast(0.05, 0.58, t)
+        let dripRestY = island.maxY - 2
+        let dripSettledY = body.minY + min(body.height * 0.42, 20)
+        let dripCenterY = dripRestY + (dripSettledY - dripRestY) * dripTravel
+        let drip = CGRect(x: (containerWidth - dripDiameter) / 2,
+                          y: dripCenterY - dripDiameter / 2,
+                          width: dripDiameter, height: dripDiameter)
+        return Layout(island: island, body: body, neck: neck, drip: drip,
+                      stretch: stretch, widen: widen, flow: flow, overshoot: over)
     }
 }
 
@@ -1830,7 +1897,9 @@ private struct IslandToastMorph: View, @MainActor Animatable {
         let neck = layout.neck
         Canvas { ctx, _ in
             ctx.addFilter(.alphaThreshold(min: 0.5, color: .black))
-            ctx.addFilter(.blur(radius: 6 + 4 * layout.stretch * (1 - layout.widen)))
+            // Softest while the shape is travelling, crisp at rest
+            // and settled: the fusion itself breathes with the flow.
+            ctx.addFilter(.blur(radius: 6 + 5 * layout.flow))
             ctx.drawLayer { layer in
                 layer.fill(Path(roundedRect: island, cornerRadius: island.height / 2), with: .color(.black))
                 if morph > 0.01 {
@@ -1840,6 +1909,14 @@ private struct IslandToastMorph: View, @MainActor Animatable {
                         // thinnest exactly where it meets the two
                         // shapes it has to join.
                         layer.fill(Path(roundedRect: neck, cornerRadius: neck.width / 2), with: .color(.black))
+                    }
+                    if layout.drip.width > 1 {
+                        // The bead leading the flow; under blur +
+                        // threshold it never reads as a separate
+                        // circle, only as the strand swelling as it
+                        // pours -- and swelling again on the way
+                        // back as the toast melts into the island.
+                        layer.fill(Path(ellipseIn: layout.drip), with: .color(.black))
                     }
                 }
             }

@@ -1604,6 +1604,65 @@ final class HomeStoriesIslandTests: XCTestCase {
                        island.topPadding)
     }
 
+    /// The liquid flow (Andrei, 2026-12-18: the island notification
+    /// "needs some animation... like a liquid flowing from it"):
+    /// at rest and at settled there is no bead and no flow; in
+    /// between, a bead forms at the island's foot, rides down into
+    /// the body and is absorbed -- centred on the strand the whole
+    /// way, never a detached circle.
+    func testIslandFlowBeadFormsTravelsAndIsAbsorbed() {
+        let size = CGSize(width: 190, height: 44)
+        let rest = IslandToastGeometry.resolve(
+            metrics: island, containerWidth: 440, bodySize: size, morph: 0)
+        XCTAssertEqual(rest.drip.width, 0, accuracy: 0.001)
+        XCTAssertEqual(rest.flow, 0, accuracy: 0.001)
+        let settled = IslandToastGeometry.resolve(
+            metrics: island, containerWidth: 440, bodySize: size, morph: 1)
+        XCTAssertEqual(settled.drip.width, 0, accuracy: 0.001)
+        XCTAssertEqual(settled.flow, 0, accuracy: 0.001)
+        XCTAssertEqual(settled.overshoot, 0, accuracy: 0.001)
+
+        var widest = rest.drip.width
+        var deepest = -CGFloat.greatestFiniteMagnitude
+        for step in 1..<20 {
+            let layout = IslandToastGeometry.resolve(
+                metrics: island, containerWidth: 440,
+                bodySize: size, morph: CGFloat(step) / 20)
+            widest = max(widest, layout.drip.width)
+            deepest = max(deepest, layout.drip.midY)
+            XCTAssertEqual(layout.drip.midX, 220, accuracy: 0.001,
+                           "bead left the strand at step \(step)")
+            XCTAssertTrue(layout.drip.maxY > layout.island.maxY - 20
+                          && layout.drip.minY < layout.body.maxY,
+                          "bead detached at step \(step)")
+        }
+        XCTAssertGreaterThan(widest, 24, "the bead must actually form mid-flow")
+        XCTAssertGreaterThan(deepest, island.topPadding + island.seedHeight,
+                             "the bead rides below the cutout before it is absorbed")
+    }
+
+    /// The expansion spring overshoots past settled; the geometry
+    /// follows it -- the body swells and dips a breath -- without
+    /// ever detaching, and the overshoot is capped so a wild spring
+    /// value cannot blow the shape up.
+    func testIslandOvershootSwellsButStaysAttached() {
+        let size = CGSize(width: 190, height: 44)
+        let settled = IslandToastGeometry.resolve(
+            metrics: island, containerWidth: 440, bodySize: size, morph: 1)
+        let over = IslandToastGeometry.resolve(
+            metrics: island, containerWidth: 440, bodySize: size, morph: 1.08)
+        XCTAssertGreaterThan(over.overshoot, 0)
+        XCTAssertGreaterThan(over.body.width, settled.body.width)
+        XCTAssertGreaterThan(over.body.minY, settled.body.minY)
+        XCTAssertLessThan(over.neck.minY, over.island.maxY)
+        XCTAssertGreaterThan(over.neck.maxY, over.body.minY)
+
+        let wild = IslandToastGeometry.resolve(
+            metrics: island, containerWidth: 440, bodySize: size, morph: 1.6)
+        XCTAssertEqual(wild.overshoot, IslandToastGeometry.maxOvershoot, accuracy: 0.001)
+        XCTAssertLessThan(wild.body.width, settled.body.width * 1.12)
+    }
+
     /// The finger grows the cutout itself: exact seed at rest,
     /// top edge and centre pinned while it grows, visually whole
     /// before the long directional arm, mark below the hardware.
