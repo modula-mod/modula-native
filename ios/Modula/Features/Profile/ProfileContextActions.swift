@@ -170,10 +170,12 @@ enum ProfileContextActions {
         return availableTitle
     }
 
-    /// Facts the identity screen actually holds, so the panel offers
-    /// only doors that open: a shelf only where the shelf set can open
-    /// it, Message only where a send capability exists, media only
-    /// where there is media. Defaults are the established bare menu.
+    /// Facts the identity screen actually holds. The header, the
+    /// hero pills and the shelf bar read them; the dropdown no
+    /// longer repeats the doors those surfaces already show
+    /// (Andrei, 2026-12-18), so several facts now feed only the
+    /// screen's own controls and subtitles. Defaults are the
+    /// established bare menu.
     struct IdentityOptions: Sendable, Equatable {
         var muteState: IdentityMuteState = .unmuted
         var muteBusy = false
@@ -189,33 +191,13 @@ enum ProfileContextActions {
         var canShowDashboard = false
     }
 
-    private static func shelfItems(_ options: IdentityOptions) -> [ModulaContextAction] {
-        let known: [(String, String, String)] = [
-            ("posts", "Posts", "text.bubble"),
-            ("media", "Media", "photo.on.rectangle"),
-            ("modules", "Modules", "shippingbox"),
-            ("followers", "Followers", "person.2"),
-            ("following", "Following", "person.crop.circle.badge.checkmark"),
-            ("connections", "Connections", "person.2.wave.2"),
-            ("links", "Links", "link"),
-        ]
-        return known.filter { options.shelves.contains($0.0) }
-            .map { .init(id: "shelf-" + $0.0, title: $0.1, systemImage: $0.2) }
-    }
-
-    private static func commonItems(_ options: IdentityOptions) -> [ModulaContextAction] {
-        var items = shelfItems(options)
-        if options.hasPhoto {
-            items.append(.init(id: "view-photo", title: "View identity picture", systemImage: "person.crop.circle"))
-        }
-        if options.hasCover {
-            items.append(.init(id: "view-cover", title: "View cover", systemImage: "photo"))
-        }
-        if options.canCopyHandle {
-            items.append(.init(id: "copy-handle", title: "Copy handle", systemImage: "at"))
-        }
-        return items
-    }
+    /// The shelves, the identity picture, the cover and the handle
+    /// are NOT dropdown items any more (Andrei, 2026-12-18: the
+    /// dropdown repeated what the screen already shows). The shelf
+    /// bar on the identity page carries every shelf; tapping the
+    /// picture opens it full screen, tapping the cover opens the
+    /// cover, and tapping the @handle copies it. The dropdown keeps
+    /// only the doors no visible control already offers.
 
     private static func muteItem(_ options: IdentityOptions) -> ModulaContextAction {
         if options.muteBusy {
@@ -243,12 +225,14 @@ enum ProfileContextActions {
         options: IdentityOptions = IdentityOptions()
     ) -> [ModulaContextAction] {
         if isOwn {
+            // Slimmed (Andrei, 2026-12-18): Edit Identity is the
+            // toolbar pencil, My modula Code is the toolbar QR
+            // button, Share is the hero "Share identity" pill and
+            // the Creator dashboard is its own row on the page --
+            // the dropdown no longer repeats any of them.
             var items: [ModulaContextAction] = []
             if capabilities.canShowAbout {
                 items.append(.init(id: "about-identity", title: "About this identity", systemImage: "info.circle"))
-            }
-            if capabilities.canShare {
-                items.append(.init(id: "share", title: "Share Identity", systemImage: "square.and.arrow.up"))
             }
             if capabilities.canCopyLink {
                 items.append(.init(id: "copy-link", title: "Copy Identity Link", systemImage: "link"))
@@ -257,25 +241,15 @@ enum ProfileContextActions {
             items.append(.init(id: "drafts", title: "Drafts", systemImage: "doc.text"))
             items.append(.init(id: "profiles", title: "Arrangements", systemImage: "square.grid.2x2"))
             items.append(.init(id: "identities", title: "Identities", systemImage: "person.2.badge.gearshape"))
-            if capabilities.canShowModulaCode {
-                items.append(.init(id: "modula-code", title: "My modula Code", systemImage: "qrcode"))
-            }
             if capabilities.canPreviewAsVisitor {
                 items.append(.init(id: "preview-visitor", title: "Preview as Visitor", systemImage: "eye"))
             }
             if capabilities.canOpenSettings {
                 items.append(.init(id: "settings", title: "Identity Settings", systemImage: "gearshape"))
             }
-            if capabilities.canEdit {
-                items.append(.init(id: "edit", title: "Edit Identity", systemImage: "pencil"))
-            }
             if options.canShowInsights {
                 items.append(.init(id: "insights", title: "Creator insights", systemImage: "chart.line.uptrend.xyaxis"))
             }
-            if options.canShowDashboard {
-                items.append(.init(id: "dashboard", title: dashboardMenuTitle, systemImage: "heart.circle"))
-            }
-            items += commonItems(options)
             return ModulaContextMenuOrder.normalized(items)
         }
 
@@ -289,19 +263,12 @@ enum ProfileContextActions {
         if capabilities.canCopyLink {
             items.append(.init(id: "copy-link", title: "Copy Identity Link", systemImage: "link"))
         }
-        if let messageTitle = options.messageTitle {
-            items.append(.init(id: "message", title: messageTitle, systemImage: "bubble.left.and.bubble.right"))
-        }
-        if options.canFollow {
-            items.append(.init(
-                id: "follow-toggle",
-                title: options.isFollowing ? "Unfollow" : "Follow",
-                systemImage: options.isFollowing ? "person.badge.minus" : "person.badge.plus"))
-        }
+        // Message and Follow/Unfollow are not repeated here: they
+        // are the hero pills under the stranger's cover, calling the
+        // very same actions (Andrei, 2026-12-18).
         if options.canShowCode, capabilities.canShowModulaCode {
             items.append(.init(id: "modula-code", title: "modula Code", systemImage: "qrcode"))
         }
-        items += commonItems(options)
         if capabilities.canMute {
             items.append(muteItem(options))
         }
@@ -346,18 +313,16 @@ enum ProfileContextActions {
         case .other:
             return moreMenu(isOwn: false, capabilities: capabilities, options: options)
         case .acting, .owned, .pageRole:
+            // Slimmed like the primary's (Andrei, 2026-12-18): a
+            // managed identity's Share is the hero pill and its
+            // modula Code is the toolbar QR button, so neither is
+            // repeated here.
             var items: [ModulaContextAction] = []
             if capabilities.canShowAbout {
                 items.append(.init(id: "about-identity", title: "About this identity", systemImage: "info.circle"))
             }
-            if capabilities.canShare {
-                items.append(.init(id: "share", title: "Share Identity", systemImage: "square.and.arrow.up"))
-            }
             if capabilities.canCopyLink {
                 items.append(.init(id: "copy-link", title: "Copy Identity Link", systemImage: "link"))
-            }
-            if capabilities.canShowModulaCode {
-                items.append(.init(id: "modula-code", title: "modula Code", systemImage: "qrcode"))
             }
             if canManageIdentity {
                 items.append(.init(id: "manage-identity", title: "Manage Identity",
@@ -370,7 +335,6 @@ enum ProfileContextActions {
                 items.append(.init(id: "act-as", title: "Act as This Identity",
                                    systemImage: "person.crop.circle.badge.checkmark"))
             }
-            items += commonItems(options)
             return ModulaContextMenuOrder.normalized(items)
         }
     }
@@ -687,9 +651,10 @@ struct IdentityMenuDropdown: View {
         .padding(.vertical, 4)
     }
 
-    /// The shelves, one step inside the same dropdown: they already
-    /// stand in the identity's own shelf bar, so the menu names
-    /// the door instead of repeating every shelf down its length.
+    /// The shelves once stood one step inside the same dropdown;
+    /// since the 2026-12-18 slimming the layout's explore set is
+    /// always empty (the shelf bar carries them), so this door
+    /// never renders. Kept for the layout's shape.
     private var exploreRow: some View {
         Button {
             HapticEngine.shared.play(.selection)

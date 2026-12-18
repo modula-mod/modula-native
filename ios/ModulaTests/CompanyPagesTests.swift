@@ -660,7 +660,8 @@ final class MyAffiliationsTests: XCTestCase {
             XCTAssertTrue(ids.isDisjoint(with: stranger), "\(relationship) offered \(ids.intersection(stranger))")
             XCTAssertTrue(ids.isDisjoint(with: primaryPrivate),
                           "\(relationship) leaked the main account's \(ids.intersection(primaryPrivate))")
-            XCTAssertTrue(ids.contains("share"))
+            XCTAssertFalse(ids.contains("share"),
+                           "\(relationship) repeated the hero Share pill")
             XCTAssertTrue(ids.contains("copy-link"))
             XCTAssertFalse(relationship.showsStrangerActions)
         }
@@ -679,7 +680,8 @@ final class MyAffiliationsTests: XCTestCase {
         // The established menus are untouched.
         XCTAssertTrue(Set(ProfileContextActions.moreMenu(relationship: .other).map(\.id)).isSuperset(of: stranger))
         let primary = Set(ProfileContextActions.moreMenu(relationship: .primary).map(\.id))
-        XCTAssertTrue(primary.contains("saved") && primary.contains("edit"))
+        XCTAssertTrue(primary.contains("saved") && primary.contains("settings"))
+        XCTAssertFalse(primary.contains("edit"), "Edit is the toolbar pencil since 2026-12-18")
         XCTAssertTrue(ProfileViewerRelationship.other.showsStrangerActions)
         XCTAssertTrue(ProfileViewerRelationship.acting.isCurrentVoice)
         XCTAssertFalse(ProfileViewerRelationship.owned.isCurrentVoice,
