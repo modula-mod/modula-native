@@ -175,8 +175,11 @@ struct DiscoverScreen: View {
             .padding(.top, 8 + expandedHeaderHeight)
             // The shell's own number, not a copy of it: 140 was right for
             // one chrome configuration and wrong whenever the Tools row
-            // or tab bar changed height.
-            .padding(.bottom, shellChromeMetrics.contentBottomInset)
+            // or tab bar changed height. Floored at the Settings clearance
+            // (SettingsInsets.bottom): the audit caught the last module
+            // strip half-covered by the floating tab bar when the shell
+            // number alone came up short (B11).
+            .padding(.bottom, max(shellChromeMetrics.contentBottomInset, SettingsInsets.bottom))
             .modulaPullContentEffects()
             .modulaScrollsToTopOnReselect(.discover)
         }
