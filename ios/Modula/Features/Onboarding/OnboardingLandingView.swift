@@ -487,10 +487,13 @@ private struct GlassStream: View {
                 .opacity(streamOpacity)
                 .zIndex(-1)
             ForEach(0..<OnboardingLanding.Emitter.poolSize, id: \.self) { slot in
-                let bubble = slots[slot]
-                BubbleView(bubble: bubble, style: style, isDark: isDark)
-                    .opacity(streamOpacity)
-                    .zIndex(Self.order(of: bubble))
+                // Idle slots render nothing: a zero-frame BubbleView still
+                // surfaced as an accessibility element (B17).
+                if let bubble = slots[slot] {
+                    BubbleView(bubble: bubble, style: style, isDark: isDark)
+                        .opacity(streamOpacity)
+                        .zIndex(Self.order(of: bubble))
+                }
             }
             PlusView(diameter: plusDiameter, style: style, isDark: isDark)
                 .opacity(plusOpacity)
@@ -612,6 +615,9 @@ private struct BubbleView: View {
         // birth/exit fades; depth reads through size, speed and symbol strength.
         .opacity(opacity(state: state, depth: depth))
         .position(bubble?.center ?? .zero)
+        // The stage exposes one combined accessibility label; individual
+        // bubbles are decoration (B17).
+        .accessibilityHidden(true)
     }
 
     private var moduleIndex: Int {
