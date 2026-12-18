@@ -267,10 +267,8 @@ struct ReelFeedView: View {
         .accessibilityAction(.escape) { app.navigation.close() }
         .sheet(isPresented: $showsComments) {
             Group {
-                ModulaSheet(sizing: .full) {
-                    if let reel = current, reel.postID != nil {
-                        PostCommentsSheet(postID: reel.postID ?? reel.id, overVideo: true)
-                    }
+                if let reel = current, reel.postID != nil {
+                    PostCommentsSheet(postID: reel.postID ?? reel.id, overVideo: true)
                 }
             }
             .modulaSheetStyle()
