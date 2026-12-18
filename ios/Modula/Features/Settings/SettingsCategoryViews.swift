@@ -488,7 +488,7 @@ struct ModuleSettingsHost: View {
                     symbol: "shippingbox", showsTitle: false)
                 SettingsGroup(title: "Manage") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Library", subtitle: "Yours, and what is included with Modula", symbol: "square.stack") {
+                        SettingsNavigationRow(title: "Library", subtitle: "Yours, and what is included with modula", symbol: "square.stack") {
                             app.navigation.open(.settings(.modules(.installed)))
                         }
                         SettingsDivider()
@@ -1505,7 +1505,7 @@ struct AccessibilitySettingsHost: View {
                 SettingsGroup(title: "Text", subtitle: "Modula follows the text size and Bold Text you set in iOS. Modula Text Size adds a small extra scale on top and never overrides Dynamic Type.") {
     SettingsToggleCard {
         AccessibilityPreviewGraphic(
-            sample: "Modula text follows the system size you choose.",
+            sample: "modula text follows the system size you choose.",
             scale: dynamicTypeSize.isAccessibilitySize ? 1.35 : 1
         )
         LabeledContent("Dynamic Type", value: dynamicTypeSize.settingsLabel)
@@ -1657,7 +1657,7 @@ struct UpdateSettingsHost: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsGroup(title: "The Modula app", subtitle: "App updates are managed by the App Store. Modula cannot switch or downgrade the installed app from here.") {
+            SettingsGroup(title: "The modula app", subtitle: "App updates are managed by the App Store. modula cannot switch or downgrade the installed app from here.") {
                 VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                     SettingsToggleCard {
                         LabeledContent("Distribution", value: channelTitle)
@@ -1687,7 +1687,7 @@ struct UpdateSettingsHost: View {
                         app.navigation.open(.settings(.modules(.updates)))
                     }
                     SettingsDivider()
-                    SettingsNavigationRow(title: "Library", subtitle: "Yours, and what is included with Modula", symbol: "square.stack") {
+                    SettingsNavigationRow(title: "Library", subtitle: "Yours, and what is included with modula", symbol: "square.stack") {
                         app.navigation.open(.settings(.modules(.installed)))
                     }
                 }
@@ -1914,7 +1914,7 @@ struct AboutSettingsHost: View {
                 }
             case .licenses:
                 SettingsGroup(title: "Open-source licences", subtitle: "Full licence texts ship with the components themselves in the iOS workspace.") {
-                    Text("React Native, Hermes and CocoaPods components are used under their upstream licences. The Modula application itself is Modula’s own source.")
+                    Text("React Native, Hermes and CocoaPods components are used under their upstream licences. The modula application itself is modula’s own source.")
                         .font(.subheadline)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.vertical, ModulaSpacing.sm)
