@@ -2618,7 +2618,13 @@ struct ConversationView: View {
             let id = conversationID
             async let thread: Void = messaging.loadThreadIfNeeded(id)
             async let probe: Void = messaging.probeCapabilities()
-            _ = await (thread, probe)
+            // B5: a conversation opened by route may not have its
+            // record in the store yet, and the header reads the record
+            // for the peer's name and photo. Load the inbox page that
+            // carries it alongside; until it lands, the header falls
+            // back to the thread's own senders (headerPeer).
+            async let inbox: Void = messaging.loadInboxIfNeeded()
+            _ = await (thread, probe, inbox)
             // The probe may have landed after the thread: switch
             // history, and the thread judged under it, are owed once.
             if messaging.capabilities.e2eeModeSwitch, messaging.encryptionEvents[id] == nil,
@@ -2790,8 +2796,8 @@ struct ConversationView: View {
             showInfo = true
         } label: {
             HStack(spacing: 8) {
-                ModulaAvatar(initials: conversation?.participants.first?.initials ?? "?",
-                             url: conversation?.participants.first?.avatarURL, size: 32)
+                ModulaAvatar(initials: headerPeer?.initials ?? "?",
+                             url: headerPeer?.avatarURL, size: 32)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(headerTitle)
                         .font(.body.weight(.semibold))
@@ -2823,17 +2829,24 @@ struct ConversationView: View {
         .accessibilityIdentifier("messages.conversation.header")
     }
 
+    /// Who the header shows: the record's first participant, or —
+    /// when the conversation was opened by route before its record
+    /// loaded — the newest incoming sender (B5).
+    private var headerPeer: ConversationParticipant? {
+        app.messaging.headerPeer(for: conversationID)
+    }
+
     /// Display name (or nickname), then the username/handle if the name is missing.
     private var headerTitle: String {
         if let conversation {
             let titled = app.messaging.title(for: conversation).trimmingCharacters(in: .whitespacesAndNewlines)
             if !titled.isEmpty, titled != "Conversation" { return titled }
-            if let person = conversation.participants.first {
-                let name = person.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !name.isEmpty { return name }
-                let handle = person.handle.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !handle.isEmpty { return handle.hasPrefix("@") ? handle : "@\(handle)" }
-            }
+        }
+        if let person = headerPeer {
+            let name = person.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty { return name }
+            let handle = person.handle.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !handle.isEmpty { return handle.hasPrefix("@") ? handle : "@\(handle)" }
         }
         return "Conversation"
     }
@@ -4675,7 +4688,7 @@ struct MessageBubble: View {
                     let long = !isPreview && parsed.text.count > 700
                     VStack(alignment: .leading, spacing: 6) {
                         Text(MessageLinkText.attributed(parsed.text))
-                            .font(.body)
+                            .font(MessageBodyFont.font(for: parsed.text))
                             .lineLimit(long && !textExpanded ? 14 : nil)
                             .textSelection(.disabled)
                         if long {
