@@ -146,14 +146,15 @@ enum ModulaKeyboardLogic {
         ComposerDockPanelLayout.height(compact: compact, pad: pad, accessibilitySize: accessibilitySize)
     }
 
-    /// The whole input view around that panel: the same air above and
-    /// below it the other panels sit in, plus whatever home-indicator
-    /// safe area the system really gives this device -- read live, not
-    /// assumed at 34pt, so a home-button phone gets no phantom slab.
+    /// The whole input view around the keys: the shared height itself,
+    /// plus whatever home-indicator safe area the system really gives
+    /// this device -- read live, not assumed at 34pt, so a home-button
+    /// phone gets no phantom slab. No air above or below any more
+    /// (Andrei, 2026-12-18): there is no floating panel to float, the
+    /// keys sit on the app's own background, edge to edge.
     static func inputHeight(compact: Bool, pad: Bool, accessibilitySize: Bool,
                             safeAreaBottom: CGFloat) -> CGFloat {
-        ComposerDockPanelLayout.gap * 2
-            + height(compact: compact, pad: pad, accessibilitySize: accessibilitySize)
+        height(compact: compact, pad: pad, accessibilitySize: accessibilitySize)
             + max(safeAreaBottom, 0)
     }
 
@@ -343,8 +344,9 @@ final class ModulaKeyboardHost {
             return
         }
         // .default, not .keyboard: the system keyboard style paints its
-        // own full-bleed slab behind the view, and this keyboard is an
-        // inset rounded panel floating in a clear input view now.
+        // own full-bleed slab behind the view, and this keyboard paints
+        // no background of its own at all now -- the keys sit directly
+        // on the app's background (Andrei, 2026-12-18).
         let keyboard = keyboard ?? ModulaKeyboardView(frame: CGRect(x: 0, y: 0, width: 390, height: 308), inputViewStyle: .default)
         self.keyboard = keyboard
         keyboard.textView = textView
@@ -462,10 +464,12 @@ final class ModulaKeyboardView: UIInputView {
     private var deleteTouched = false
     private var preview: UILabel?
     private var lastSuggestionKey = ""
-    private let material = CAGradientLayer()
-    /// The keyboard itself: one inset, rounded, opaque panel in a clear
-    /// input view, at the shared dock geometry -- never the full-bleed
-    /// slab of Andrei's 2026-12-17 screenshot.
+    /// The keys' container: fully transparent -- no fill, no gradient,
+    /// no border, no rounding (Andrei, 2026-12-18: the keyboard "still
+    /// has a background behind it and what's with the border?"). It
+    /// exists only to hold the key stack; the keys sit directly on the
+    /// app's own background, edge to edge, the way the system
+    /// keyboard's keys sit on theirs.
     private let panel = UIView()
     /// The "Aa" strip is up in place of suggestions. The keys never
     /// move for it: the strip is the same height either way.
@@ -499,8 +503,9 @@ final class ModulaKeyboardView: UIInputView {
     /// percent of the surface tint (a chat theme, else the app accent),
     /// letters are the lightest thing in light and the most lifted in
     /// dark, function keys recede, and ink is always the palette's own
-    /// primary. Everything is opaque, so Reduce Transparency is honoured
-    /// by construction and no message can bleed through the keys.
+    /// primary. The key faces stay opaque; there is no slab under them
+    /// any more (Andrei, 2026-12-18), so what shows between the keys is
+    /// the app's own background.
     private struct Colours {
         var materialTop: UIColor; var materialBottom: UIColor
         var key: UIColor; var keyPressed: UIColor
@@ -556,17 +561,15 @@ final class ModulaKeyboardView: UIInputView {
     override init(frame: CGRect, inputViewStyle: UIInputView.Style) {
         super.init(frame: frame, inputViewStyle: inputViewStyle)
         allowsSelfSizing = true
-        // Clear around the panel, so the thread or comments show in the
-        // air the other panels float in. The panel itself stays opaque:
-        // no message ever bleeds through the keys, and Reduce
-        // Transparency is honoured by construction.
+        // No plate (Andrei, 2026-12-18): the input view and the key
+        // container are both fully clear -- no fill, no gradient, no
+        // border, no rounded card outline -- so the app's own
+        // background shows everywhere the keys are not, exactly as it
+        // does around the system keyboard.
         backgroundColor = .clear
         isOpaque = false
-        panel.layer.cornerRadius = ComposerDockPanelLayout.cornerRadius
-        panel.layer.cornerCurve = .continuous
-        panel.layer.borderWidth = 0.5
-        panel.clipsToBounds = true
-        panel.layer.addSublayer(material)
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
         addSubview(panel)
         root.axis = .vertical
         root.spacing = 8
@@ -574,8 +577,8 @@ final class ModulaKeyboardView: UIInputView {
         root.translatesAutoresizingMaskIntoConstraints = false
         panel.addSubview(root)
         NSLayoutConstraint.activate([
-            // 7pt at the sides: the panel already took the shared inset,
-            // so the keys keep every point of width that is left.
+            // 7pt at the sides of a container that now runs edge to
+            // edge, so the keys keep every point of width that is left.
             root.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 7),
             root.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -7),
             root.topAnchor.constraint(equalTo: panel.topAnchor, constant: 8),
@@ -622,21 +625,18 @@ final class ModulaKeyboardView: UIInputView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        // The shared footprint, measured live: the panels' side inset
-        // inside the safe area, the same air above and below, capped and
-        // centred on a wide iPad so the keys stay keys. A frame, not
-        // constraints, because the inset is a preference that can change
-        // under a keyboard the host keeps.
+        // Edge to edge (Andrei, 2026-12-18): the container takes the
+        // whole input view, honouring only the side safe areas the
+        // system keyboard honours too (a landscape notch), so on a
+        // portrait phone the keys run the full width with nothing
+        // behind them. A frame, not constraints, because the safe area
+        // can change under a keyboard the host keeps.
         let safe = safeAreaInsets
-        let available = bounds.width - safe.left - safe.right
-            - ComposerDockPanelLayout.horizontalInset * 2
-        let width = min(max(available, 0), 780)
         panel.frame = CGRect(
-            x: (bounds.width - width) / 2,
-            y: ComposerDockPanelLayout.gap,
-            width: width,
-            height: max(bounds.height - safeAreaBottom - ComposerDockPanelLayout.gap * 2, 0))
-        material.frame = panel.bounds
+            x: safe.left,
+            y: 0,
+            width: max(bounds.width - safe.left - safe.right, 0),
+            height: max(bounds.height - safeAreaBottom, 0))
         if let pending = pendingFormattingOffset, let scroll = formattingScroll {
             scroll.layoutIfNeeded()
             let furthest = max(scroll.contentSize.width - scroll.bounds.width, 0)
@@ -659,10 +659,7 @@ final class ModulaKeyboardView: UIInputView {
         cachedColours = nil
         let colours = colours
         backgroundColor = .clear
-        panel.backgroundColor = colours.materialBottom
-        panel.layer.borderColor = colours.hairline.cgColor
-        panel.layer.borderWidth = traitCollection.accessibilityContrast == .high ? 1 : 0.5
-        material.colors = [colours.materialTop.cgColor, colours.materialBottom.cgColor]
+        panel.backgroundColor = .clear
         root.spacing = traitCollection.verticalSizeClass == .compact ? 6 : 8
         // A rebuild under the formatting strip (shift coming off, a page
         // change) keeps the tools where the person scrolled them.
@@ -1043,7 +1040,7 @@ final class ModulaKeyboardView: UIInputView {
 
     /// One key treatment everywhere: continuous corners, a hairline edge
     /// and a 1pt shadow under the face -- enough to lift it off the
-    /// material, never a card floating over it.
+    /// app's background behind the keys, never a card floating over it.
     private func styled(function: Bool = false) -> ModulaKeyboardKey {
         let button = ModulaKeyboardKey(frame: .zero)
         let colours = colours

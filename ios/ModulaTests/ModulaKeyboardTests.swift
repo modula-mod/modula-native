@@ -153,14 +153,16 @@ final class ModulaKeyboardTests: XCTestCase {
                                  ComposerDockPanelLayout.height(compact: false, pad: false, accessibilitySize: true))
     }
 
-    func testInputViewIsThePanelItsAirAndTheRealSafeArea() {
+    func testInputViewIsTheKeysAndTheRealSafeArea() {
+        // No plate, no air around it (Andrei, 2026-12-18): the input
+        // view is the shared height itself plus the real safe area --
         // Face ID, a home button, and a safe area nobody should trust.
         XCTAssertEqual(ModulaKeyboardLogic.inputHeight(compact: false, pad: false, accessibilitySize: false,
-                                                       safeAreaBottom: 34), 292 + 16 + 34)
+                                                       safeAreaBottom: 34), 292 + 34)
         XCTAssertEqual(ModulaKeyboardLogic.inputHeight(compact: false, pad: false, accessibilitySize: false,
-                                                       safeAreaBottom: 0), 292 + 16)
+                                                       safeAreaBottom: 0), 292)
         XCTAssertEqual(ModulaKeyboardLogic.inputHeight(compact: false, pad: false, accessibilitySize: false,
-                                                       safeAreaBottom: -10), 292 + 16)
+                                                       safeAreaBottom: -10), 292)
     }
 
     func testFormattingBelongsToTheKeyboardOnlyWhileItShows() {
