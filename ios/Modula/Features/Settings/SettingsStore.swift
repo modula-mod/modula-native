@@ -49,6 +49,7 @@ final class AppearanceStore {
     /// reconciles against — this stored value is a cache, never proof.
     enum AppIcon: String, CaseIterable, Codable, Identifiable {
         case `default`, ember, porcelain, neon, mono
+        case amber, coral, crimson, violet, indigo, ocean, forest, graphite
         case newYear2027, halloween, christmas, christmasCosy
         case spectrum, spectrumGlass, spectrumPearl, spectrumPop
         var id: Self { self }
@@ -61,6 +62,14 @@ final class AppearanceStore {
             case .porcelain: "AppIconPorcelain"
             case .neon: "AppIconNeon"
             case .mono: "AppIconMono"
+            case .amber: "AppIconAmber"
+            case .coral: "AppIconCoral"
+            case .crimson: "AppIconCrimson"
+            case .violet: "AppIconViolet"
+            case .indigo: "AppIconIndigo"
+            case .ocean: "AppIconOcean"
+            case .forest: "AppIconForest"
+            case .graphite: "AppIconGraphite"
             case .newYear2027: "AppIconNewYear"
             case .halloween: "AppIconHalloween"
             case .christmas: "AppIconChristmas"
@@ -83,6 +92,14 @@ final class AppearanceStore {
             case .porcelain: "Porcelain"
             case .neon: "Neon"
             case .mono: "Mono"
+            case .amber: "Amber"
+            case .coral: "Coral"
+            case .crimson: "Crimson"
+            case .violet: "Violet"
+            case .indigo: "Indigo"
+            case .ocean: "Ocean"
+            case .forest: "Forest"
+            case .graphite: "Graphite"
             case .newYear2027: "New Year 2027"
             case .halloween: "Halloween"
             case .christmas: "Christmas"
@@ -101,6 +118,14 @@ final class AppearanceStore {
             case .porcelain: "The teal flower on a clean, bright porcelain white."
             case .neon: "A bright flower with a neon teal glow on near-black."
             case .mono: "The flower in chalk white on a soft charcoal ground."
+            case .amber: "The classic modula flower on a warm amber gradient."
+            case .coral: "The classic modula flower on a soft coral gradient."
+            case .crimson: "The classic modula flower on a deep crimson gradient."
+            case .violet: "The classic modula flower on a rich violet gradient."
+            case .indigo: "The classic modula flower on a deep indigo gradient."
+            case .ocean: "The classic modula flower on a deep ocean-blue gradient."
+            case .forest: "The classic modula flower on a calm forest-green gradient."
+            case .graphite: "The classic modula flower on a quiet graphite gradient."
             case .newYear2027: "The black flower edged in gold over midnight fireworks, welcoming 2027."
             case .halloween: "The black flower glowing orange for Halloween, witch's hat and all."
             case .christmas: "The glossy red flower dressed for Christmas with a Santa hat and bow."
@@ -120,6 +145,14 @@ final class AppearanceStore {
             case .porcelain: "AppIconPorcelainPreview"
             case .neon: "AppIconNeonPreview"
             case .mono: "AppIconMonoPreview"
+            case .amber: "AppIconAmberPreview"
+            case .coral: "AppIconCoralPreview"
+            case .crimson: "AppIconCrimsonPreview"
+            case .violet: "AppIconVioletPreview"
+            case .indigo: "AppIconIndigoPreview"
+            case .ocean: "AppIconOceanPreview"
+            case .forest: "AppIconForestPreview"
+            case .graphite: "AppIconGraphitePreview"
             case .newYear2027: "AppIconNewYearPreview"
             case .halloween: "AppIconHalloweenPreview"
             case .christmas: "AppIconChristmasPreview"
@@ -138,6 +171,14 @@ final class AppearanceStore {
             case .porcelain: "Teal modula flower on bright white"
             case .neon: "Bright white modula flower with a teal glow on near-black"
             case .mono: "Chalk white modula flower on charcoal grey"
+            case .amber: "White modula flower on an amber gradient"
+            case .coral: "White modula flower on a coral gradient"
+            case .crimson: "White modula flower on a crimson gradient"
+            case .violet: "White modula flower on a violet gradient"
+            case .indigo: "White modula flower on an indigo gradient"
+            case .ocean: "White modula flower on a deep blue gradient"
+            case .forest: "White modula flower on a forest green gradient"
+            case .graphite: "White modula flower on a graphite grey gradient"
             case .newYear2027: "Black modula flower with a gold glow over a midnight-blue fireworks sky"
             case .halloween: "Black modula flower with an orange glow, wearing a witch's hat, with bats and a ghost"
             case .christmas: "Glossy red modula flower wearing a Santa hat with a red bow and holly"
@@ -160,6 +201,14 @@ final class AppearanceStore {
             case .porcelain: "#BFE0E5"
             case .neon: "#26F2D9"
             case .mono: "#B8BCC4"
+            case .amber: "#AA7E36"
+            case .coral: "#AA4C36"
+            case .crimson: "#AA3653"
+            case .violet: "#6F36AA"
+            case .indigo: "#3636AA"
+            case .ocean: "#3670AA"
+            case .forest: "#36AA63"
+            case .graphite: "#9EA4AA"
             case .newYear2027: "#E9A93C"
             case .halloween: "#F2760A"
             case .christmas: "#D92323"
@@ -178,6 +227,14 @@ final class AppearanceStore {
             case .porcelain: "#12161D"
             case .neon: "#041210"
             case .mono: "#101012"
+            case .amber: "#2B2407"
+            case .coral: "#2B1407"
+            case .crimson: "#2B0709"
+            case .violet: "#1F072B"
+            case .indigo: "#0E072B"
+            case .ocean: "#07122B"
+            case .forest: "#072B1C"
+            case .graphite: "#27292B"
             case .newYear2027: "#0C1132"
             case .halloween: "#200B03"
             case .christmas: "#23060B"
@@ -198,6 +255,7 @@ final class AppearanceStore {
         var section: AppIconSection {
             switch self {
             case .default, .ember, .porcelain, .neon, .mono: .classics
+            case .amber, .coral, .crimson, .violet, .indigo, .ocean, .forest, .graphite: .accents
             case .newYear2027, .halloween, .christmas, .christmasCosy: .seasonal
             case .spectrum, .spectrumGlass, .spectrumPearl, .spectrumPop: .spectrum
             }
@@ -214,15 +272,29 @@ final class AppearanceStore {
         }
     }
     /// A shelf of the App Icon picker: the everyday Classics, the
-    /// Seasonal set, and the Spectrum colour family.
+    /// Accents palette, the Seasonal set, and the Spectrum colour
+    /// family. Accents is how icon customisation works on iOS: the
+    /// classic flower pre-rendered in a palette of colours that ship
+    /// in the app, because iOS only applies bundled icons — there is
+    /// no live recolouring, and the shelf says so by being a palette.
     enum AppIconSection: String, CaseIterable, Codable, Identifiable {
-        case classics, seasonal, spectrum
+        case classics, accents, seasonal, spectrum
         var id: Self { self }
         var title: String {
             switch self {
             case .classics: "Classics"
+            case .accents: "Accents"
             case .seasonal: "Seasonal"
             case .spectrum: "Spectrum"
+            }
+        }
+
+        /// One honest line under a shelf title, where a shelf needs
+        /// explaining; nil keeps the other shelves title-only.
+        var subtitle: String? {
+            switch self {
+            case .accents: "The classic flower, in your colour."
+            case .classics, .seasonal, .spectrum: nil
             }
         }
     }

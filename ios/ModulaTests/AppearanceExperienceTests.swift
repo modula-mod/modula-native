@@ -948,7 +948,7 @@ final class AccentChannelStepTests: XCTestCase {
 final class AppIconVariantTests: XCTestCase {
     func testEveryVariantHasAUniqueSystemIdentity() {
         let icons = AppearanceStore.AppIcon.allCases
-        XCTAssertEqual(icons.count, 13)
+        XCTAssertEqual(icons.count, 21)
         XCTAssertEqual(Set(icons.map { $0.rawValue }).count, icons.count)
         let alternateNames = icons.compactMap { $0.alternateIconName }
         XCTAssertEqual(alternateNames.count, icons.count - 1, "Only the primary icon has no alternate name")
@@ -1018,12 +1018,35 @@ final class AppIconVariantTests: XCTestCase {
         XCTAssertEqual(AppearanceStore.AppIcon.spectrumPop.title, "Spectrum Pop")
     }
 
+    func testAccentVariantsCarryTheirSystemNames() {
+        // The Accents palette: the classic flower recoloured eight
+        // ways, pre-rendered and bundled — iOS only applies icons
+        // that ship in the app, so the palette is the customisation.
+        // Names pinned to their app icon sets and plist entries.
+        XCTAssertEqual(AppearanceStore.AppIcon.amber.alternateIconName, "AppIconAmber")
+        XCTAssertEqual(AppearanceStore.AppIcon.coral.alternateIconName, "AppIconCoral")
+        XCTAssertEqual(AppearanceStore.AppIcon.crimson.alternateIconName, "AppIconCrimson")
+        XCTAssertEqual(AppearanceStore.AppIcon.violet.alternateIconName, "AppIconViolet")
+        XCTAssertEqual(AppearanceStore.AppIcon.indigo.alternateIconName, "AppIconIndigo")
+        XCTAssertEqual(AppearanceStore.AppIcon.ocean.alternateIconName, "AppIconOcean")
+        XCTAssertEqual(AppearanceStore.AppIcon.forest.alternateIconName, "AppIconForest")
+        XCTAssertEqual(AppearanceStore.AppIcon.graphite.alternateIconName, "AppIconGraphite")
+        XCTAssertEqual(AppearanceStore.AppIcon.amber.title, "Amber")
+        XCTAssertEqual(AppearanceStore.AppIcon.coral.title, "Coral")
+        XCTAssertEqual(AppearanceStore.AppIcon.crimson.title, "Crimson")
+        XCTAssertEqual(AppearanceStore.AppIcon.violet.title, "Violet")
+        XCTAssertEqual(AppearanceStore.AppIcon.indigo.title, "Indigo")
+        XCTAssertEqual(AppearanceStore.AppIcon.ocean.title, "Ocean")
+        XCTAssertEqual(AppearanceStore.AppIcon.forest.title, "Forest")
+        XCTAssertEqual(AppearanceStore.AppIcon.graphite.title, "Graphite")
+    }
+
     func testSectionsCoverEveryVariantExactlyOnce() {
         // The sectioned picker is driven by groupedBySection: every
         // variant appears in exactly one section, no section is
         // empty, and the shelves keep their display order.
         let groups = AppearanceStore.AppIcon.groupedBySection
-        XCTAssertEqual(groups.map { $0.section }, [.classics, .seasonal, .spectrum])
+        XCTAssertEqual(groups.map { $0.section }, [.classics, .accents, .seasonal, .spectrum])
         let grouped = groups.flatMap { $0.icons }
         XCTAssertEqual(grouped.count, AppearanceStore.AppIcon.allCases.count)
         XCTAssertEqual(Set(grouped), Set(AppearanceStore.AppIcon.allCases))
@@ -1038,6 +1061,14 @@ final class AppIconVariantTests: XCTestCase {
     func testSectionMembershipMatchesTheShelves() {
         XCTAssertEqual(AppearanceStore.AppIcon.default.section, .classics)
         XCTAssertEqual(AppearanceStore.AppIcon.mono.section, .classics)
+        XCTAssertEqual(AppearanceStore.AppIcon.amber.section, .accents)
+        XCTAssertEqual(AppearanceStore.AppIcon.coral.section, .accents)
+        XCTAssertEqual(AppearanceStore.AppIcon.crimson.section, .accents)
+        XCTAssertEqual(AppearanceStore.AppIcon.violet.section, .accents)
+        XCTAssertEqual(AppearanceStore.AppIcon.indigo.section, .accents)
+        XCTAssertEqual(AppearanceStore.AppIcon.ocean.section, .accents)
+        XCTAssertEqual(AppearanceStore.AppIcon.forest.section, .accents)
+        XCTAssertEqual(AppearanceStore.AppIcon.graphite.section, .accents)
         XCTAssertEqual(AppearanceStore.AppIcon.newYear2027.section, .seasonal)
         XCTAssertEqual(AppearanceStore.AppIcon.halloween.section, .seasonal)
         XCTAssertEqual(AppearanceStore.AppIcon.christmas.section, .seasonal)
@@ -1049,9 +1080,15 @@ final class AppIconVariantTests: XCTestCase {
 
         let counts = Dictionary(uniqueKeysWithValues: AppearanceStore.AppIcon.groupedBySection.map { ($0.section, $0.icons.count) })
         XCTAssertEqual(counts[.classics], 5)
+        XCTAssertEqual(counts[.accents], 8)
         XCTAssertEqual(counts[.seasonal], 4)
         XCTAssertEqual(counts[.spectrum], 4)
         XCTAssertEqual(AppearanceStore.AppIconSection.classics.title, "Classics")
+        XCTAssertEqual(AppearanceStore.AppIconSection.accents.title, "Accents")
+        XCTAssertEqual(AppearanceStore.AppIconSection.accents.subtitle, "The classic flower, in your colour.")
+        XCTAssertNil(AppearanceStore.AppIconSection.classics.subtitle)
+        XCTAssertNil(AppearanceStore.AppIconSection.seasonal.subtitle)
+        XCTAssertNil(AppearanceStore.AppIconSection.spectrum.subtitle)
         XCTAssertEqual(AppearanceStore.AppIconSection.seasonal.title, "Seasonal")
         XCTAssertEqual(AppearanceStore.AppIconSection.spectrum.title, "Spectrum")
     }

@@ -1568,7 +1568,8 @@ struct AppIconPickerView: View {
     }
 
     /// A quiet shelf title over one section of the grid: small caps,
-    /// letterspaced, with a hairline under it.
+    /// letterspaced, with a hairline under it, plus the shelf's
+    /// explainer line where it has one.
     private func sectionHeader(_ section: AppearanceStore.AppIconSection) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(section.title)
@@ -1576,6 +1577,13 @@ struct AppIconPickerView: View {
                 .foregroundStyle(.secondary)
                 .textCase(.uppercase)
                 .tracking(1.2)
+
+            if let subtitle = section.subtitle {
+                Text(subtitle)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             Divider()
         }
