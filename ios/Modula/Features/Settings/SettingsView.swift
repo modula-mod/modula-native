@@ -1434,6 +1434,7 @@ struct AppIconPickerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selection: AppearanceStore.AppIcon = .default
     @State private var activeIcon: AppearanceStore.AppIcon = .default
+    @State private var carouselIcon: AppearanceStore.AppIcon?
     @State private var refusal: String?
     @State private var applying = false
 
@@ -1441,40 +1442,53 @@ struct AppIconPickerView: View {
     private var selectionIndex: Int { icons.firstIndex(of: selection) ?? 0 }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 22) {
-                homeScreenPreview
-                carousel
-                pageControls
-                useButton
-                allIconsList
-                Text("Changing the icon changes only how modula looks on your Home Screen. Your account, data and settings stay exactly as they are.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                if !AppIconService.supportsAlternateIcons {
-                    Text("This iPhone does not let apps change their Home Screen icon, so the icons here are previews only.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .accessibilityIdentifier("appicon.unsupported-note")
+        ZStack {
+            stageBackdrop
+            ScrollView {
+                VStack(spacing: 26) {
+                    heroCarousel
+                    VStack(spacing: 26) {
+                        nameBlock
+                        progressTrail
+                        devicePreview
+                        iconGrid
+                        footnote
+                    }
+                    .padding(.horizontal, 18)
                 }
+                .padding(.top, 10)
+                .padding(.bottom, 24)
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 20)
+            .modulaSoftScrollEdge()
         }
-        .modulaSoftScrollEdge()
-        .modulaCanvas()
+        .background(Color.black)
         .preferredColorScheme(.dark)
         .navigationTitle("App Icon")
+        .safeAreaInset(edge: .bottom) {
+            useButton
+                .padding(.horizontal, 18)
+                .padding(.top, 12)
+                .padding(.bottom, 6)
+                .background(
+                    LinearGradient(colors: [.clear, .black.opacity(0.9)],
+                                   startPoint: .top, endPoint: .bottom)
+                )
+        }
         .onAppear {
             // The system value wins: the icon may have been changed in a
             // previous session, so the stored cache follows it.
             activeIcon = AppIconService.currentIcon
             selection = activeIcon
+            carouselIcon = activeIcon
             if app.appearance.appIcon != activeIcon {
                 app.appearance.appIcon = activeIcon
             }
+        }
+        .onChange(of: carouselIcon) { _, newValue in
+            if let newValue, newValue != selection { selection = newValue }
+        }
+        .onChange(of: selection) { _, newValue in
+            if carouselIcon != newValue { carouselIcon = newValue }
         }
         .alert("Icon not changed", isPresented: Binding(
             get: { refusal != nil },
@@ -1486,127 +1500,140 @@ struct AppIconPickerView: View {
         }
     }
 
-    /// A small Home Screen: wallpaper, muted empty tiles and the selected
-    /// icon at full size with its real name underneath. The tiles carry
-    /// no symbols or names — they are wallpaper furniture, not fake apps.
-    private var homeScreenPreview: some View {
+    /// The stage: near-black, washed with the selected icon's own light,
+    /// crossfading as the selection moves. A faint oversized phone
+    /// silhouette curves behind the hero — drawn, not an image, and far
+    /// too subtle to read as a fake device; the literal Home Screen
+    /// proof is the device mockup further down.
+    private var stageBackdrop: some View {
         ZStack {
-            LinearGradient(colors: [Color(red: 0.13, green: 0.20, blue: 0.27),
-                                    Color(red: 0.05, green: 0.08, blue: 0.12)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            VStack(spacing: 20) {
-                tileRow
-                VStack(spacing: 7) {
-                    Image(selection.previewImageName)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 92, height: 92)
-                        .clipShape(RoundedRectangle(cornerRadius: 21, style: .continuous))
-                        .shadow(color: .black.opacity(0.35), radius: 10, y: 5)
-                    Text("modula")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.5), radius: 3)
-                }
-                tileRow
-            }
-            .padding(.vertical, 22)
+            LinearGradient(colors: [Color(red: 0.05, green: 0.05, blue: 0.07),
+                                    selection.glowDeepColor],
+                           startPoint: .top, endPoint: .bottom)
+            RoundedRectangle(cornerRadius: 120, style: .continuous)
+                .stroke(.white.opacity(0.055), lineWidth: 1.5)
+                .frame(width: 600, height: 1080)
+                .offset(y: -280)
+            RadialGradient(colors: [selection.glowColor.opacity(0.38), .clear],
+                           center: .top, startRadius: 10, endRadius: 430)
+                .offset(y: -150)
+            RadialGradient(colors: [selection.glowColor.opacity(0.15), .clear],
+                           center: .center, startRadius: 20, endRadius: 380)
+                .offset(y: 200)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).stroke(.white.opacity(0.14), lineWidth: 1))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Preview of the \(selection.title) icon on a Home Screen. \(selection.accessibilityDescription).")
-        .accessibilityIdentifier("appicon.home-preview")
-    }
-
-    private var tileRow: some View {
-        HStack(spacing: 18) {
-            ForEach(0..<4, id: \.self) { _ in
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(.white.opacity(0.10))
-                    .frame(width: 54, height: 54)
-            }
-        }
+        .ignoresSafeArea()
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.55), value: selection)
         .accessibilityHidden(true)
     }
 
-    private var carousel: some View {
-        TabView(selection: $selection) {
-            ForEach(icons) { icon in
-                VStack(spacing: 13) {
-                    Image(icon.previewImageName)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 148, height: 148)
-                        .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
-                        .shadow(color: .black.opacity(0.4), radius: 14, y: 7)
-                    if icon == activeIcon {
-                        Text("Your icon")
-                            .font(.caption.weight(.bold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Color.accentColor, in: Capsule())
-                            .foregroundStyle(.white)
+    /// The hero carousel: one icon large at centre stage, its neighbours
+    /// peeking at the edges, shrinking and dimming as they leave centre,
+    /// with a slight parallax drift against the scroll. Dragging slides
+    /// the rail; whichever icon settles at centre becomes the selection.
+    private var heroCarousel: some View {
+        GeometryReader { proxy in
+            let pageWidth = proxy.size.width * 0.58
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 22) {
+                    ForEach(icons) { icon in
+                        Image(icon.previewImageName)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 188, height: 188)
+                            .clipShape(RoundedRectangle(cornerRadius: 43, style: .continuous))
+                            .shadow(color: icon.glowColor.opacity(0.5), radius: 30, y: 14)
+                            .shadow(color: .black.opacity(0.5), radius: 16, y: 9)
+                            .frame(width: pageWidth, height: 212)
+                            .scrollTransition(.interactive, axis: .horizontal) { content, phase in
+                                let distance = min(abs(phase.value), 1.0)
+                                return content
+                                    .scaleEffect(reduceMotion ? 1 : 1 - distance * 0.24)
+                                    .opacity(1 - distance * 0.5)
+                                    .offset(x: reduceMotion ? 0 : phase.value * -16)
+                            }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("\(icon.title) icon. \(icon.accessibilityDescription). \(icon.iconDescription)")
+                            .accessibilityAddTraits(icon == activeIcon ? [.isSelected] : [])
+                            .accessibilityIdentifier("appicon.page.\(icon.rawValue)")
+                            .id(icon)
                     }
-                    Text(icon.title)
-                        .font(.title2.weight(.bold))
-                    Text(icon.iconDescription)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.horizontal, 26)
-                .tag(icon)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(icon.title) icon. \(icon.accessibilityDescription). \(icon.iconDescription)")
-                .accessibilityAddTraits(icon == activeIcon ? [.isSelected] : [])
-                .accessibilityIdentifier("appicon.page.\(icon.rawValue)")
+                .scrollTargetLayout()
+                .padding(.horizontal, (proxy.size.width - pageWidth) / 2)
             }
+            .scrollTargetBehavior(.viewAligned)
+            .scrollPosition(id: $carouselIcon)
+            .scrollClipDisabled()
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
-        .frame(height: 330)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: selection)
+        .frame(height: 216)
     }
 
-    /// Tappable dots plus chevrons, so paging never depends on a swipe.
-    private var pageControls: some View {
-        HStack(spacing: 16) {
+    /// Name in large type, the one-line description, and the badge when
+    /// the icon on stage is the one the phone is already wearing.
+    private var nameBlock: some View {
+        VStack(spacing: 9) {
+            Text(selection.title)
+                .font(.largeTitle.weight(.bold))
+                .multilineTextAlignment(.center)
+            Text(selection.iconDescription)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 300)
+            if selection == activeIcon {
+                yourIconBadge
+            }
+        }
+        .id(selection)
+        .transition(.opacity)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: selection)
+    }
+
+    private var yourIconBadge: some View {
+        Text("Your icon")
+            .font(.caption.weight(.bold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(Color.accentColor, in: Capsule())
+            .foregroundStyle(.white)
+    }
+
+    /// The progress trail: a row of dots with the current one stretched
+    /// into a dash. It stays a slim indicator at any icon count — the
+    /// chevrons step one by one and the grid below jumps anywhere, so
+    /// nobody has to swipe through a long rail to reach the far end.
+    private var progressTrail: some View {
+        HStack(spacing: 14) {
             Button {
                 moveSelection(by: -1)
             } label: {
                 Image(systemName: "chevron.left")
                     .font(.body.weight(.semibold))
-                    .frame(width: 40, height: 40)
+                    .frame(width: 32, height: 32)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
             .disabled(selectionIndex == 0)
             .accessibilityLabel("Previous icon")
 
-            HStack(spacing: 9) {
+            HStack(spacing: 6) {
                 ForEach(icons) { icon in
-                    Button {
-                        selection = icon
-                    } label: {
-                        Circle()
-                            .fill(icon == selection ? Color.white : Color.white.opacity(0.3))
-                            .frame(width: icon == selection ? 9 : 7, height: icon == selection ? 9 : 7)
-                            .frame(width: 28, height: 28)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Show the \(icon.title) icon")
-                    .accessibilityAddTraits(icon == selection ? [.isSelected] : [])
+                    Capsule()
+                        .fill(icon == selection ? Color.white : Color.white.opacity(0.28))
+                        .frame(width: icon == selection ? 24 : 6, height: 6)
                 }
             }
+            .animation(reduceMotion ? nil : .spring(duration: 0.35), value: selection)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Icon \(selectionIndex + 1) of \(icons.count)")
 
             Button {
                 moveSelection(by: 1)
             } label: {
                 Image(systemName: "chevron.right")
                     .font(.body.weight(.semibold))
-                    .frame(width: 40, height: 40)
+                    .frame(width: 32, height: 32)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -1614,6 +1641,116 @@ struct AppIconPickerView: View {
             .accessibilityLabel("Next icon")
         }
         .accessibilityIdentifier("appicon.page-controls")
+    }
+
+    /// The proof: the selected icon on a phone, at home. A drawn device —
+    /// bezel, Dynamic Island, a quiet wallpaper washed with the icon's
+    /// own colour, neutral tiles with no glyphs or names, a dock — and
+    /// modula's icon at true relative size among them, labelled exactly
+    /// as a real Home Screen labels it. Compact on purpose: it is the
+    /// evidence, not a second hero.
+    private var devicePreview: some View {
+        VStack(spacing: 12) {
+            deviceMockup
+            Text("On your Home Screen")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var deviceMockup: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 40, style: .continuous)
+                .fill(Color(red: 0.02, green: 0.02, blue: 0.03))
+            ZStack {
+                LinearGradient(colors: [selection.glowColor.opacity(0.30),
+                                        Color(red: 0.07, green: 0.09, blue: 0.13)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                VStack(spacing: 0) {
+                    Capsule()
+                        .fill(.black)
+                        .frame(width: 46, height: 13)
+                        .padding(.top, 7)
+                    deviceTileGrid
+                        .padding(.top, 12)
+                    Spacer(minLength: 0)
+                    deviceDock
+                        .padding(.bottom, 7)
+                }
+                .padding(.horizontal, 9)
+            }
+            .padding(4)
+            .clipShape(RoundedRectangle(cornerRadius: 36, style: .continuous))
+        }
+        .frame(width: 150, height: 302)
+        .overlay(RoundedRectangle(cornerRadius: 40, style: .continuous).stroke(.white.opacity(0.16), lineWidth: 1))
+        .shadow(color: .black.opacity(0.5), radius: 18, y: 10)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Preview of the \(selection.title) icon on a phone Home Screen. \(selection.accessibilityDescription).")
+        .accessibilityIdentifier("appicon.home-preview")
+    }
+
+    /// Muted, glyph-free tiles in soft tones — wallpaper furniture that
+    /// reads as "other apps live here" without imitating any real app.
+    /// modula sits among them at the same size, with its real label.
+    private var deviceTileGrid: some View {
+        let tones: [Color] = [
+            Color(red: 0.36, green: 0.44, blue: 0.55), Color(red: 0.45, green: 0.55, blue: 0.42),
+            Color(red: 0.60, green: 0.45, blue: 0.45), Color(red: 0.58, green: 0.52, blue: 0.38),
+            Color(red: 0.48, green: 0.44, blue: 0.60), Color(red: 0.38, green: 0.52, blue: 0.55),
+            Color(red: 0.55, green: 0.48, blue: 0.36), Color(red: 0.42, green: 0.47, blue: 0.62),
+            Color(red: 0.52, green: 0.40, blue: 0.50), Color(red: 0.40, green: 0.56, blue: 0.48),
+            Color(red: 0.62, green: 0.55, blue: 0.44), Color(red: 0.44, green: 0.50, blue: 0.58),
+            Color(red: 0.57, green: 0.47, blue: 0.52), Color(red: 0.39, green: 0.48, blue: 0.44),
+            Color(red: 0.50, green: 0.54, blue: 0.40)
+        ]
+        return LazyVGrid(columns: Array(repeating: GridItem(.fixed(25), spacing: 8), count: 4), spacing: 9) {
+            ForEach(0..<16, id: \.self) { index in
+                if index == 5 {
+                    VStack(spacing: 1.5) {
+                        Image(selection.previewImageName)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 25, height: 25)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .id(selection)
+                            .transition(.opacity)
+                        Text("modula")
+                            .font(.system(size: 6.5, weight: .medium))
+                            .foregroundStyle(.white)
+                            .frame(height: 8)
+                    }
+                } else {
+                    VStack(spacing: 1.5) {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(tones[index % tones.count].opacity(0.55))
+                            .frame(width: 25, height: 25)
+                        Color.clear.frame(height: 8)
+                    }
+                }
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: selection)
+        .accessibilityHidden(true)
+    }
+
+    private var deviceDock: some View {
+        HStack(spacing: 7) {
+            ForEach(0..<4, id: \.self) { index in
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(deviceTileTones[index].opacity(0.5))
+                    .frame(width: 22, height: 22)
+            }
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .background(.white.opacity(0.13), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .accessibilityHidden(true)
+    }
+
+    private var deviceTileTones: [Color] {
+        [Color(red: 0.36, green: 0.44, blue: 0.55), Color(red: 0.45, green: 0.55, blue: 0.42),
+         Color(red: 0.60, green: 0.45, blue: 0.45), Color(red: 0.58, green: 0.52, blue: 0.38)]
     }
 
     private var useButton: some View {
@@ -1631,57 +1768,70 @@ struct AppIconPickerView: View {
         .accessibilityIdentifier("appicon.use")
     }
 
-    /// The list alternative to the carousel: every icon, tappable, with
-    /// the active one badged. Selecting a row pages the carousel too.
-    private var allIconsList: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(icons.enumerated()), id: \.element.id) { index, icon in
-                Button {
-                    selection = icon
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(icon.previewImageName)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 44, height: 44)
-                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                        VStack(alignment: .leading, spacing: 2) {
+    /// The jump-anywhere overview: every icon as a thumbnail with its
+    /// name, the selected one ringed, the active one badged. With ten or
+    /// fifteen icons this is how you reach the far end in one tap.
+    private var iconGrid: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("All icons")
+                .font(.headline)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 82), spacing: 12)], spacing: 16) {
+                ForEach(icons) { icon in
+                    Button {
+                        selection = icon
+                    } label: {
+                        VStack(spacing: 7) {
+                            Image(icon.previewImageName)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 58, height: 58)
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .stroke(icon == selection ? Color.white : .clear, lineWidth: 2)
+                                )
                             Text(icon.title)
-                                .font(.body.weight(.semibold))
-                            Text(icon.iconDescription)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            ZStack {
+                                if icon == activeIcon {
+                                    Text("Your icon")
+                                        .font(.caption2.weight(.bold))
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(Color.accentColor, in: Capsule())
+                                        .foregroundStyle(.white)
+                                }
+                            }
+                            .frame(height: 18)
                         }
-                        Spacer()
-                        if icon == activeIcon {
-                            Text("Your icon")
-                                .font(.caption.weight(.bold))
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.accentColor, in: Capsule())
-                                .foregroundStyle(.white)
-                        }
-                        if icon == selection {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(Color.accentColor)
-                        }
+                        .frame(maxWidth: .infinity)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.vertical, 10)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(icon.title) icon. \(icon.accessibilityDescription).")
-                .accessibilityHint(icon == activeIcon ? "This is your current icon." : "Shows this icon in the preview above.")
-                .accessibilityAddTraits(icon == activeIcon ? [.isSelected] : [])
-                .accessibilityIdentifier("appicon.row.\(icon.rawValue)")
-                if index < icons.count - 1 {
-                    Divider()
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(icon.title) icon. \(icon.accessibilityDescription).")
+                    .accessibilityHint(icon == activeIcon ? "This is your current icon." : "Shows this icon on the stage above.")
+                    .accessibilityAddTraits(icon == activeIcon ? [.isSelected] : [])
+                    .accessibilityIdentifier("appicon.row.\(icon.rawValue)")
                 }
             }
         }
-        .padding(.horizontal, 14)
-        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private var footnote: some View {
+        VStack(spacing: 10) {
+            Text("Changing the icon changes only how modula looks on your Home Screen. Your account, data and settings stay exactly as they are.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            if !AppIconService.supportsAlternateIcons {
+                Text("This iPhone does not let apps change their Home Screen icon, so the icons here are previews only.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("appicon.unsupported-note")
+            }
+        }
     }
 
     private func moveSelection(by delta: Int) {
@@ -1703,6 +1853,7 @@ struct AppIconPickerView: View {
         }
     }
 }
+
 struct ComponentCatalogView: View {
     @Environment(AppEnvironment.self) private var app
     @State private var query = ""

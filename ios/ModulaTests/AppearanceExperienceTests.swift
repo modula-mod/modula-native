@@ -982,4 +982,14 @@ final class AppIconVariantTests: XCTestCase {
         let decoded = try JSONDecoder().decode(AppearanceStore.AppIcon.self, from: Data("\"default\"".utf8))
         XCTAssertEqual(decoded, .default)
     }
+
+    func testEveryVariantHasItsOwnStageLight() {
+        // The picker washes its stage in the selected icon's own light;
+        // two icons sharing a glow would make the stage lie about which
+        // one is on it.
+        let glows = AppearanceStore.AppIcon.allCases.map { $0.glowHex }
+        XCTAssertEqual(Set(glows).count, glows.count)
+        let deeps = AppearanceStore.AppIcon.allCases.map { $0.glowDeepHex }
+        XCTAssertEqual(Set(deeps).count, deeps.count)
+    }
 }

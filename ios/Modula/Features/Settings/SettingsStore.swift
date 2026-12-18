@@ -106,6 +106,34 @@ final class AppearanceStore {
             case .mono: "Chalk white modula flower on charcoal grey"
             }
         }
+
+        /// The icon's signature light, as a hex pair the picker washes
+        /// its stage with: `glowHex` is the artwork's own dominant
+        /// colour, `glowDeepHex` the dark ground it settles into. Pure
+        /// data — a future icon only needs a case, its artwork and a
+        /// pair here to take the stage like the rest.
+        var glowHex: String {
+            switch self {
+            case .default: "#369CAA"
+            case .ember: "#F2701D"
+            case .porcelain: "#BFE0E5"
+            case .neon: "#26F2D9"
+            case .mono: "#B8BCC4"
+            }
+        }
+
+        var glowDeepHex: String {
+            switch self {
+            case .default: "#07202B"
+            case .ember: "#1A0D06"
+            case .porcelain: "#12161D"
+            case .neon: "#041210"
+            case .mono: "#101012"
+            }
+        }
+
+        var glowColor: Color { Color(hex: glowHex) }
+        var glowDeepColor: Color { Color(hex: glowDeepHex) }
     }
     enum Density: String, CaseIterable, Codable, Identifiable { case compact, standard, comfortable; var id: Self { self }; var spacingScale: Double { switch self { case .compact: 0.84; case .standard: 1; case .comfortable: 1.18 } } }
     enum MotionPersonality: String, CaseIterable, Codable, Identifiable { case calm, standard, expressive; var id: Self { self } }
