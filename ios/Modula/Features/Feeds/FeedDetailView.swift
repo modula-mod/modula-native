@@ -82,10 +82,15 @@ struct FeedDetailView: View {
             }
         }
         .sheet(isPresented: $showingBuilder) {
-            if let feed {
-                FeedBuilderView(feed: feed)
-                    .modulaSheetStyle()
+            Group {
+                ModulaSheet(sizing: .form) {
+                    if let feed {
+                        FeedBuilderView(feed: feed)
+                            .modulaSheetStyle()
+                    }
+                }
             }
+            .modulaSheetStyle()
         }
         .confirmationDialog(
             "Delete this feed?",

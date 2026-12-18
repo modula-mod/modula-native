@@ -315,13 +315,18 @@ private struct SearchScreenContent: View {
             scheduleSearch()
         }
         .sheet(isPresented: $showsAdvanced) {
-            AdvancedSearchEditor(
-                query: SearchQuerySyntax.term(query),
-                entityTypes: chromeScope == .posts ? ["post"] : chromeScope == .people ? ["profile"] : [],
-                filters: advanced,
-                onApply: { advanced = $0 },
-                onSaved: { savedReload += 1 }
-            )
+            Group {
+                ModulaSheet(sizing: .form) {
+                    AdvancedSearchEditor(
+                        query: SearchQuerySyntax.term(query),
+                        entityTypes: chromeScope == .posts ? ["post"] : chromeScope == .people ? ["profile"] : [],
+                        filters: advanced,
+                        onApply: { advanced = $0 },
+                        onSaved: { savedReload += 1 }
+                    )
+                }
+            }
+            .modulaSheetStyle()
         }
         .onDisappear { searchTask?.cancel() }
         .accessibilityIdentifier("search.root")

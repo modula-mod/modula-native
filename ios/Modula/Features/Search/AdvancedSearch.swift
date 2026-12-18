@@ -430,10 +430,15 @@ struct SavedSocialSearchesRow: View {
             loaded = true
         }
         .sheet(item: $editing) { item in
-            AdvancedSearchEditor(query: item.query, entityTypes: item.entityTypes,
-                                 filters: item.filters, editing: item,
-                                 onApply: { _ in localReload += 1 },
-                                 onSaved: { localReload += 1 })
+            Group {
+                ModulaSheet(sizing: .form) {
+                    AdvancedSearchEditor(query: item.query, entityTypes: item.entityTypes,
+                                         filters: item.filters, editing: item,
+                                         onApply: { _ in localReload += 1 },
+                                         onSaved: { localReload += 1 })
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 }
