@@ -1569,25 +1569,29 @@ struct AppIconPickerView: View {
     }
 
     /// Name in large type, the one-line description, and the badge when
-    /// the icon on stage is the one the phone is already wearing.
+    /// the icon on stage is the one the phone is already wearing. The
+    /// texts are single layers whose words swap in place: the first cut
+    /// keyed this block by selection and crossfaded it, so mid-swipe the
+    /// old and new names drew over each other. The only animation left
+    /// is the badge's height coming and going.
     private var nameBlock: some View {
         VStack(spacing: 9) {
             Text(selection.title)
                 .font(.largeTitle.weight(.bold))
                 .multilineTextAlignment(.center)
+                .contentTransition(.identity)
             Text(selection.iconDescription)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 300)
+                .contentTransition(.identity)
             if selection == activeIcon {
                 yourIconBadge
             }
         }
-        .id(selection)
-        .transition(.opacity)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: selection)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: selection == activeIcon)
     }
 
     private var yourIconBadge: some View {
@@ -1643,114 +1647,24 @@ struct AppIconPickerView: View {
         .accessibilityIdentifier("appicon.page-controls")
     }
 
-    /// The proof: the selected icon on a phone, at home. A drawn device —
-    /// bezel, Dynamic Island, a quiet wallpaper washed with the icon's
-    /// own colour, neutral tiles with no glyphs or names, a dock — and
-    /// modula's icon at true relative size among them, labelled exactly
-    /// as a real Home Screen labels it. Compact on purpose: it is the
-    /// evidence, not a second hero.
+    /// The proof: the selected icon on a phone, at home. The mockup is
+    /// a drawn replica of the studio product shot Andrei sent — a
+    /// titanium iPhone tilted in three-quarter perspective on a soft
+    /// studio backdrop, its screen carrying only modula's icon at true
+    /// Home Screen size. See AppIconDeviceMockup below; the flat
+    /// straight-on outline with filler tiles that stood here before
+    /// read as a diagram, not a device, and its tile grid crossfaded
+    /// the icon over itself on every swipe.
     private var devicePreview: some View {
         VStack(spacing: 12) {
-            deviceMockup
+            AppIconDeviceMockup(icon: selection, reduceMotion: reduceMotion)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Preview of the \(selection.title) icon on a phone Home Screen. \(selection.accessibilityDescription).")
+                .accessibilityIdentifier("appicon.home-preview")
             Text("On your Home Screen")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
         }
-    }
-
-    private var deviceMockup: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 40, style: .continuous)
-                .fill(Color(red: 0.02, green: 0.02, blue: 0.03))
-            ZStack {
-                LinearGradient(colors: [selection.glowColor.opacity(0.30),
-                                        Color(red: 0.07, green: 0.09, blue: 0.13)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                VStack(spacing: 0) {
-                    Capsule()
-                        .fill(.black)
-                        .frame(width: 46, height: 13)
-                        .padding(.top, 7)
-                    deviceTileGrid
-                        .padding(.top, 12)
-                    Spacer(minLength: 0)
-                    deviceDock
-                        .padding(.bottom, 7)
-                }
-                .padding(.horizontal, 9)
-            }
-            .padding(4)
-            .clipShape(RoundedRectangle(cornerRadius: 36, style: .continuous))
-        }
-        .frame(width: 150, height: 302)
-        .overlay(RoundedRectangle(cornerRadius: 40, style: .continuous).stroke(.white.opacity(0.16), lineWidth: 1))
-        .shadow(color: .black.opacity(0.5), radius: 18, y: 10)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Preview of the \(selection.title) icon on a phone Home Screen. \(selection.accessibilityDescription).")
-        .accessibilityIdentifier("appicon.home-preview")
-    }
-
-    /// Muted, glyph-free tiles in soft tones — wallpaper furniture that
-    /// reads as "other apps live here" without imitating any real app.
-    /// modula sits among them at the same size, with its real label.
-    private var deviceTileGrid: some View {
-        let tones: [Color] = [
-            Color(red: 0.36, green: 0.44, blue: 0.55), Color(red: 0.45, green: 0.55, blue: 0.42),
-            Color(red: 0.60, green: 0.45, blue: 0.45), Color(red: 0.58, green: 0.52, blue: 0.38),
-            Color(red: 0.48, green: 0.44, blue: 0.60), Color(red: 0.38, green: 0.52, blue: 0.55),
-            Color(red: 0.55, green: 0.48, blue: 0.36), Color(red: 0.42, green: 0.47, blue: 0.62),
-            Color(red: 0.52, green: 0.40, blue: 0.50), Color(red: 0.40, green: 0.56, blue: 0.48),
-            Color(red: 0.62, green: 0.55, blue: 0.44), Color(red: 0.44, green: 0.50, blue: 0.58),
-            Color(red: 0.57, green: 0.47, blue: 0.52), Color(red: 0.39, green: 0.48, blue: 0.44),
-            Color(red: 0.50, green: 0.54, blue: 0.40)
-        ]
-        return LazyVGrid(columns: Array(repeating: GridItem(.fixed(25), spacing: 8), count: 4), spacing: 9) {
-            ForEach(0..<16, id: \.self) { index in
-                if index == 5 {
-                    VStack(spacing: 1.5) {
-                        Image(selection.previewImageName)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 25, height: 25)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                            .id(selection)
-                            .transition(.opacity)
-                        Text("modula")
-                            .font(.system(size: 6.5, weight: .medium))
-                            .foregroundStyle(.white)
-                            .frame(height: 8)
-                    }
-                } else {
-                    VStack(spacing: 1.5) {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(tones[index % tones.count].opacity(0.55))
-                            .frame(width: 25, height: 25)
-                        Color.clear.frame(height: 8)
-                    }
-                }
-            }
-        }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: selection)
-        .accessibilityHidden(true)
-    }
-
-    private var deviceDock: some View {
-        HStack(spacing: 7) {
-            ForEach(0..<4, id: \.self) { index in
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(deviceTileTones[index].opacity(0.5))
-                    .frame(width: 22, height: 22)
-            }
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 5)
-        .background(.white.opacity(0.13), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .accessibilityHidden(true)
-    }
-
-    private var deviceTileTones: [Color] {
-        [Color(red: 0.36, green: 0.44, blue: 0.55), Color(red: 0.45, green: 0.55, blue: 0.42),
-         Color(red: 0.60, green: 0.45, blue: 0.45), Color(red: 0.58, green: 0.52, blue: 0.38)]
     }
 
     private var useButton: some View {
@@ -1851,6 +1765,370 @@ struct AppIconPickerView: View {
                 HapticEngine.shared.play(.selection)
             }
         }
+    }
+}
+
+// MARK: - App icon device mockup
+
+/// Pure geometry for the drawn device, pinned by tests so the preview
+/// keeps the real phone's proportions: the front's aspect matches a
+/// current iPhone, and the icon's share of the screen width matches a
+/// real Home Screen (60pt of icon on a 383pt screen). Every other
+/// measurement hangs off these, so the device can never drift back
+/// into a diagram.
+enum AppIconDeviceMockupMetrics {
+    static let frontWidth: CGFloat = 178
+    static let frontHeight: CGFloat = 387
+    static let frameCornerRadius: CGFloat = 26
+    static let bezelInset: CGFloat = 3
+    static let screenInset: CGFloat = 6.5
+    static var screenWidth: CGFloat { frontWidth - screenInset * 2 }
+    static var screenHeight: CGFloat { frontHeight - screenInset * 2 }
+    static let iconSide: CGFloat = 26
+    static let iconCornerRadius: CGFloat = 6
+    /// How far the titanium slab behind the front face peeks out on the
+    /// left — the side of the phone the three-quarter tilt turns to us.
+    static let sideDepth: CGFloat = 10
+    static let frontOffsetX: CGFloat = 4
+    static let frontOffsetY: CGFloat = -3
+    static var bodyOffsetX: CGFloat { frontOffsetX - sideDepth }
+    static var bodyOffsetY: CGFloat { frontOffsetY + 8 }
+    static var containerWidth: CGFloat { frontWidth + sideDepth }
+    static var containerHeight: CGFloat { frontHeight + 8 }
+    static var buttonCentreX: CGFloat { frontOffsetX - frontWidth / 2 - 1 }
+    static var actionButtonCentreY: CGFloat { frontOffsetY - frontHeight / 2 + 74 }
+    static var volumeUpCentreY: CGFloat { frontOffsetY - frontHeight / 2 + 114 }
+    static var volumeDownCentreY: CGFloat { frontOffsetY - frontHeight / 2 + 149 }
+    static var antennaCentreX: CGFloat { frontOffsetX - frontWidth / 2 - sideDepth / 2 }
+    static var antennaTopY: CGFloat { frontOffsetY - frontHeight / 2 + 30 }
+    static var antennaBottomY: CGFloat { frontOffsetY + frontHeight / 2 - 30 }
+    static let tiltDegrees: Double = 15
+}
+
+/// Every colour the mockup paints, resolved from the active colour
+/// scheme — nothing in the device is hard-coded to one theme. The
+/// studio backdrop and the titanium shading follow the scheme, and the
+/// screen stays a believable Home Screen in both: near-black wallpaper
+/// with a white label in dark, a pale glow-washed wallpaper with a dark
+/// label in light. The bezel and the Dynamic Island stay black in both,
+/// because the hardware does.
+struct AppIconStudioPalette {
+    let backdropTop: Color
+    let backdropBottom: Color
+    let backdropGlowOpacity: Double
+    let frameLight: Color
+    let frameMid: Color
+    let frameDeep: Color
+    let sideSlab: Color
+    let rimOpacity: Double
+    let wallpaper: Color
+    let wallpaperGlowOpacity: Double
+    let screenInk: Color
+    let sheenOpacity: Double
+    let shadowOpacity: Double
+    let cardStroke: Color
+
+    init(scheme: ColorScheme) {
+        switch scheme {
+        case .light:
+            backdropTop = Color(red: 0.96, green: 0.95, blue: 0.94)
+            backdropBottom = Color(red: 0.83, green: 0.82, blue: 0.80)
+            backdropGlowOpacity = 0.10
+            frameLight = Color(red: 0.94, green: 0.93, blue: 0.90)
+            frameMid = Color(red: 0.74, green: 0.72, blue: 0.68)
+            frameDeep = Color(red: 0.53, green: 0.51, blue: 0.47)
+            sideSlab = Color(red: 0.45, green: 0.43, blue: 0.40)
+            rimOpacity = 0.9
+            wallpaper = Color(red: 0.93, green: 0.94, blue: 0.95)
+            wallpaperGlowOpacity = 0.16
+            screenInk = Color(red: 0.05, green: 0.05, blue: 0.06)
+            sheenOpacity = 0.16
+            shadowOpacity = 0.28
+            cardStroke = Color.black.opacity(0.10)
+        case .dark:
+            backdropTop = Color(red: 0.21, green: 0.21, blue: 0.23)
+            backdropBottom = Color(red: 0.07, green: 0.07, blue: 0.08)
+            backdropGlowOpacity = 0.13
+            frameLight = Color(red: 0.60, green: 0.58, blue: 0.54)
+            frameMid = Color(red: 0.36, green: 0.35, blue: 0.32)
+            frameDeep = Color(red: 0.15, green: 0.145, blue: 0.13)
+            sideSlab = Color(red: 0.09, green: 0.085, blue: 0.08)
+            rimOpacity = 0.38
+            wallpaper = Color(red: 0.012, green: 0.012, blue: 0.016)
+            wallpaperGlowOpacity = 0.20
+            screenInk = .white
+            sheenOpacity = 0.10
+            shadowOpacity = 0.55
+            cardStroke = Color.white.opacity(0.16)
+        }
+    }
+}
+
+/// The device preview on the App Icon stage: an original SwiftUI
+/// drawing of the studio product shot Andrei sent — a titanium iPhone
+/// in three-quarter perspective, left edge turned toward the viewer,
+/// action and volume buttons on the rim, antenna bands, a specular rim
+/// light and a soft studio shadow — its screen showing a true status
+/// bar and only the selected icon at real Home Screen size, labelled
+/// "modula" exactly as iOS labels it. No image assets and no borrowed
+/// renders: frame, buttons, glyphs and sheen are all drawn here. The
+/// studied references agree on the traits that sell it — a thin bright
+/// rim along the frame's outer edge, elongated pill buttons that sit
+/// proud of the side band, a near-black screen with one soft diagonal
+/// sheen, and a grey studio backdrop with a single soft floor shadow.
+struct AppIconDeviceMockup: View {
+    let icon: AppearanceStore.AppIcon
+    let reduceMotion: Bool
+
+    @Environment(AppEnvironment.self) private var app
+
+    /// The scheme the device is drawn for: the app's own appearance
+    /// choice, with "system" resolved from the screen's traits (the
+    /// picker page forces its stage dark, so the environment scheme
+    /// cannot be trusted here).
+    private var studioScheme: ColorScheme {
+        switch app.appearance.theme {
+        case .light: return .light
+        case .dark: return .dark
+        case .system: return UIScreen.main.traitCollection.userInterfaceStyle == .light ? .light : .dark
+        }
+    }
+
+    private var palette: AppIconStudioPalette { AppIconStudioPalette(scheme: studioScheme) }
+
+    var body: some View {
+        let palette = palette
+        ZStack {
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(LinearGradient(colors: [palette.backdropTop, palette.backdropBottom],
+                                     startPoint: .top, endPoint: .bottom))
+            RadialGradient(colors: [icon.glowColor.opacity(palette.backdropGlowOpacity), .clear],
+                           center: UnitPoint(x: 0.5, y: 0.36), startRadius: 12, endRadius: 250)
+            Ellipse()
+                .fill(Color.black.opacity(palette.shadowOpacity))
+                .frame(width: 225, height: 28)
+                .blur(radius: 13)
+                .offset(y: 184)
+            device(palette: palette)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 440)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous)
+            .stroke(palette.cardStroke, lineWidth: 1))
+        .allowsHitTesting(false)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.45), value: icon)
+    }
+
+    /// The phone itself: titanium slab, side buttons and front face in
+    /// one group, tilted together so the left side turns toward us.
+    /// When the selection changes the washes above and inside animate;
+    /// the icon artwork itself swaps in place, never crossfading over
+    /// its own ghost.
+    private func device(palette: AppIconStudioPalette) -> some View {
+        let m = AppIconDeviceMockupMetrics.self
+        return ZStack {
+            RoundedRectangle(cornerRadius: m.frameCornerRadius, style: .continuous)
+                .fill(LinearGradient(colors: [palette.frameMid, palette.sideSlab],
+                                     startPoint: .top, endPoint: .bottom))
+                .frame(width: m.frontWidth, height: m.frontHeight)
+                .offset(x: m.bodyOffsetX, y: m.bodyOffsetY)
+            sideButtons(palette: palette)
+            frontFace(palette: palette)
+                .offset(x: m.frontOffsetX, y: m.frontOffsetY)
+        }
+        .frame(width: m.containerWidth, height: m.containerHeight)
+        .rotation3DEffect(.degrees(m.tiltDegrees), axis: (x: 0.14, y: 1, z: 0), anchor: .center, perspective: 0.55)
+        .shadow(color: .black.opacity(palette.shadowOpacity * 0.75), radius: 22, x: -12, y: 20)
+    }
+
+    /// The action button above the two volume pills, sitting proud of
+    /// the side band, plus the antenna bands that cross the rim near
+    /// the top and bottom — the details the reference shots all share.
+    private func sideButtons(palette: AppIconStudioPalette) -> some View {
+        let m = AppIconDeviceMockupMetrics.self
+        return ZStack {
+            sideButton(palette: palette, height: 22)
+                .offset(x: m.buttonCentreX, y: m.actionButtonCentreY)
+            sideButton(palette: palette, height: 38)
+                .offset(x: m.buttonCentreX, y: m.volumeUpCentreY)
+            sideButton(palette: palette, height: 38)
+                .offset(x: m.buttonCentreX, y: m.volumeDownCentreY)
+            Rectangle()
+                .fill(palette.frameLight.opacity(0.5))
+                .frame(width: m.sideDepth, height: 1.6)
+                .offset(x: m.antennaCentreX, y: m.antennaTopY)
+            Rectangle()
+                .fill(palette.frameLight.opacity(0.5))
+                .frame(width: m.sideDepth, height: 1.6)
+                .offset(x: m.antennaCentreX, y: m.antennaBottomY)
+        }
+    }
+
+    private func sideButton(palette: AppIconStudioPalette, height: CGFloat) -> some View {
+        Capsule()
+            .fill(LinearGradient(colors: [palette.frameLight, palette.frameMid],
+                                 startPoint: .top, endPoint: .bottom))
+            .frame(width: 5, height: height)
+            .overlay(Capsule().stroke(Color.white.opacity(palette.rimOpacity * 0.5), lineWidth: 0.5))
+    }
+
+    /// Titanium frame with its specular rim, the black bezel, and the
+    /// screen inset inside both.
+    private func frontFace(palette: AppIconStudioPalette) -> some View {
+        let m = AppIconDeviceMockupMetrics.self
+        return ZStack {
+            RoundedRectangle(cornerRadius: m.frameCornerRadius, style: .continuous)
+                .fill(LinearGradient(colors: [palette.frameLight, palette.frameMid, palette.frameDeep],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+            RoundedRectangle(cornerRadius: m.frameCornerRadius, style: .continuous)
+                .stroke(LinearGradient(colors: [Color.white.opacity(palette.rimOpacity),
+                                                Color.white.opacity(palette.rimOpacity * 0.12),
+                                                Color.black.opacity(0.18)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing),
+                        lineWidth: 1.2)
+            RoundedRectangle(cornerRadius: m.frameCornerRadius - m.bezelInset, style: .continuous)
+                .fill(Color.black)
+                .padding(m.bezelInset)
+            screen(palette: palette)
+                .padding(m.screenInset)
+                .clipShape(RoundedRectangle(cornerRadius: m.frameCornerRadius - m.screenInset, style: .continuous))
+        }
+        .frame(width: m.frontWidth, height: m.frontHeight)
+    }
+
+    /// Wallpaper washed with the icon's own light, the status bar, the
+    /// one icon in its first-slot place, the home indicator — and one
+    /// soft diagonal sheen across the glass, like the studio light
+    /// catching the real screen.
+    private func screen(palette: AppIconStudioPalette) -> some View {
+        let m = AppIconDeviceMockupMetrics.self
+        return ZStack {
+            palette.wallpaper
+            RadialGradient(colors: [icon.glowColor.opacity(palette.wallpaperGlowOpacity), .clear],
+                           center: UnitPoint(x: 0.28, y: 0.16), startRadius: 4, endRadius: 150)
+            VStack(spacing: 0) {
+                statusBar(palette: palette)
+                iconCell(palette: palette)
+                    .padding(.top, 18)
+                Spacer(minLength: 0)
+                Capsule()
+                    .fill(palette.screenInk.opacity(0.35))
+                    .frame(width: 46, height: 3.5)
+                    .padding(.bottom, 4)
+            }
+            .padding(.horizontal, 11)
+            .padding(.top, 9)
+            LinearGradient(colors: [Color.white.opacity(palette.sheenOpacity),
+                                    Color.white.opacity(palette.sheenOpacity * 0.25),
+                                    .clear],
+                           startPoint: .topLeading,
+                           endPoint: UnitPoint(x: 0.8, y: 0.6))
+        }
+        .frame(width: m.screenWidth, height: m.screenHeight)
+    }
+
+    /// Time on the left, signal/wifi/battery on the right, and the
+    /// Dynamic Island centred over both — black in either scheme, with
+    /// its camera lens sitting inside, because that is the hardware.
+    private func statusBar(palette: AppIconStudioPalette) -> some View {
+        ZStack {
+            Capsule()
+                .fill(Color.black)
+                .frame(width: 50, height: 15)
+                .overlay(alignment: .trailing) {
+                    Circle()
+                        .fill(Color(red: 0.10, green: 0.11, blue: 0.14))
+                        .frame(width: 5, height: 5)
+                        .padding(.trailing, 4)
+                }
+            HStack {
+                Text("9:41")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(palette.screenInk)
+                Spacer()
+                statusGlyphs(palette: palette)
+            }
+        }
+        .frame(height: 20)
+    }
+
+    /// Signal bars, a wifi fan and a battery, each drawn from simple
+    /// shapes in the screen's ink — no glyph fonts, no images.
+    private func statusGlyphs(palette: AppIconStudioPalette) -> some View {
+        HStack(spacing: 4) {
+            HStack(alignment: .bottom, spacing: 1.3) {
+                ForEach(0..<4, id: \.self) { index in
+                    RoundedRectangle(cornerRadius: 0.8, style: .continuous)
+                        .fill(palette.screenInk)
+                        .frame(width: 2.4, height: 3.5 + CGFloat(index) * 1.6)
+                }
+            }
+            wifiGlyph(palette: palette)
+            batteryGlyph(palette: palette)
+        }
+    }
+
+    private func wifiGlyph(palette: AppIconStudioPalette) -> some View {
+        Canvas { context, size in
+            let centre = CGPoint(x: size.width / 2, y: size.height + 1)
+            for radius in [3.4, 6.2, 9.0] {
+                var path = Path()
+                let steps = 12
+                for step in 0...steps {
+                    let angle = Double.pi * (1.22 + 0.56 * Double(step) / Double(steps))
+                    let point = CGPoint(x: centre.x + radius * CGFloat(cos(angle)),
+                                        y: centre.y + radius * CGFloat(sin(angle)))
+                    if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
+                }
+                context.stroke(path, with: .color(palette.screenInk),
+                               style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+            }
+            context.fill(Path(ellipseIn: CGRect(x: centre.x - 1, y: centre.y - 2.4, width: 2, height: 2)),
+                         with: .color(palette.screenInk))
+        }
+        .frame(width: 13, height: 9)
+    }
+
+    private func batteryGlyph(palette: AppIconStudioPalette) -> some View {
+        HStack(spacing: 1) {
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 2.4, style: .continuous)
+                    .stroke(palette.screenInk.opacity(0.5), lineWidth: 0.8)
+                    .frame(width: 16, height: 8)
+                RoundedRectangle(cornerRadius: 1.4, style: .continuous)
+                    .fill(palette.screenInk)
+                    .frame(width: 11, height: 5)
+                    .padding(.leading, 1.5)
+            }
+            RoundedRectangle(cornerRadius: 1, style: .continuous)
+                .fill(palette.screenInk.opacity(0.5))
+                .frame(width: 1.6, height: 3.4)
+        }
+    }
+
+    /// The first Home Screen slot, and the only one filled — the
+    /// reference screen is clean, so this one is too. The artwork swaps
+    /// in place when the carousel settles; nothing crossfades.
+    private func iconCell(palette: AppIconStudioPalette) -> some View {
+        let m = AppIconDeviceMockupMetrics.self
+        return HStack {
+            VStack(spacing: 2.5) {
+                Image(icon.previewImageName)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: m.iconSide, height: m.iconSide)
+                    .clipShape(RoundedRectangle(cornerRadius: m.iconCornerRadius, style: .continuous))
+                    .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+                Text("modula")
+                    .font(.system(size: 8, weight: .medium))
+                    .foregroundStyle(palette.screenInk)
+                    .shadow(color: studioScheme == .dark ? .black.opacity(0.45) : .clear, radius: 1, y: 0.5)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, 1)
+        .accessibilityHidden(true)
     }
 }
 

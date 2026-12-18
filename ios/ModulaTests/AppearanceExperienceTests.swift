@@ -992,4 +992,26 @@ final class AppIconVariantTests: XCTestCase {
         let deeps = AppearanceStore.AppIcon.allCases.map { $0.glowDeepHex }
         XCTAssertEqual(Set(deeps).count, deeps.count)
     }
+
+    func testDeviceMockupKeepsRealHomeScreenProportions() {
+        // The drawn device is the proof, so it may not flatter the
+        // artwork: the front keeps a current iPhone's aspect, and the
+        // icon keeps its real share of the screen width (60pt of icon
+        // on a 383pt screen).
+        let m = AppIconDeviceMockupMetrics.self
+        XCTAssertEqual(m.frontHeight / m.frontWidth, 2.17, accuracy: 0.03)
+        XCTAssertEqual(m.iconSide / m.screenWidth, 0.157, accuracy: 0.012)
+    }
+
+    func testStudioPaletteFollowsTheScheme() {
+        // The mockup renders in both themes: the light studio is a
+        // bright backdrop with a pale screen and dark ink, the dark
+        // studio the reverse — never one hard-coded look.
+        let light = AppIconStudioPalette(scheme: .light)
+        let dark = AppIconStudioPalette(scheme: .dark)
+        XCTAssertEqual(light.screenInk, Color(red: 0.05, green: 0.05, blue: 0.06))
+        XCTAssertEqual(dark.screenInk, .white)
+        XCTAssertNotEqual(light.backdropTop, dark.backdropTop)
+        XCTAssertNotEqual(light.wallpaper, dark.wallpaper)
+    }
 }
