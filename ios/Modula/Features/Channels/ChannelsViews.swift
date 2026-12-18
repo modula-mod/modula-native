@@ -358,7 +358,12 @@ struct ChannelsScreen: View {
             await store.refreshList(filter)
         }
         .sheet(isPresented: $showCreate) {
-            NavigationStack { ChannelCreateView() }
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack { ChannelCreateView() }
+                }
+            }
+            .modulaSheetStyle()
         }
         .alert("Channels", isPresented: $showBlockAlert) {
             Button("OK", role: .cancel) {}
@@ -800,14 +805,24 @@ struct ChannelDetailView: View {
         .task { await load() }
         .modulaRefreshable { await load() }
         .sheet(isPresented: $showComposer) {
-            if let channel {
-                NavigationStack { ChannelComposerSheet(channel: channel) }
+            Group {
+                ModulaSheet(sizing: .full) {
+                    if let channel {
+                        NavigationStack { ChannelComposerSheet(channel: channel) }
+                    }
+                }
             }
+            .modulaSheetStyle()
         }
         .sheet(isPresented: $showEdit) {
-            if let channel {
-                NavigationStack { ChannelEditView(channel: channel) }
+            Group {
+                ModulaSheet(sizing: .full) {
+                    if let channel {
+                        NavigationStack { ChannelEditView(channel: channel) }
+                    }
+                }
             }
+            .modulaSheetStyle()
         }
         .alert("Channels", isPresented: $showBlockAlert) {
             Button("OK", role: .cancel) {}

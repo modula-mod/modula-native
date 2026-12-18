@@ -73,7 +73,14 @@ struct DiscoverScreen: View {
             await app.discover.loadIfNeeded(section)
         }
         .onAppear { app.discover.markVisited(section) }
-        .sheet(isPresented: $showingAlgorithm) { YourAlgorithmSheet() }
+        .sheet(isPresented: $showingAlgorithm) {
+            Group {
+                ModulaSheet(sizing: .form) {
+                    YourAlgorithmSheet()
+                }
+            }
+            .modulaSheetStyle()
+        }
         .accessibilityIdentifier("discover.\(section.rawValue)")
         .accessibilityValue(RouteSerializer.serialize(.discover(section)))
     }
