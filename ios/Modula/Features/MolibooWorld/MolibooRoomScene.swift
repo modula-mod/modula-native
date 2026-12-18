@@ -683,8 +683,10 @@ enum MolibooRoomPaint {
                     layer.fill(Path(CGRect(x: rect.minX + step * CGFloat(i), y: rect.minY,
                                            width: step / 2, height: rect.height)),
                                with: .color(item.secondary.opacity(0.5)))
-                    let yStep = rect.height / 5
-                    layer.fill(Path(CGRect(x: rect.minX, y: rect.minY + yStep * CGFloat(i % 5),
+                }
+                let yStep = rect.height / 5
+                for i in 0..<5 {
+                    layer.fill(Path(CGRect(x: rect.minX, y: rect.minY + yStep * CGFloat(i),
                                            width: rect.width, height: yStep / 2)),
                                with: .color(item.secondary.opacity(0.5)))
                 }
