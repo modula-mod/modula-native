@@ -714,15 +714,79 @@ final class StoryCameraPolicyTests: XCTestCase {
 
     // MARK: - Camera truth (2026-12-17 video pass)
 
-    func testModeWindowNeverRestsOnAClippedLabel() {
-        let modes = StoryCaptureMode.allCases
-        XCTAssertEqual(StoryCameraModeWindow.visible(modes: modes, selected: .photo), [.text, .photo, .video])
-        XCTAssertEqual(StoryCameraModeWindow.visible(modes: modes, selected: .boomerang), [.video, .boomerang, .handsFree])
-        XCTAssertEqual(StoryCameraModeWindow.visible(modes: modes, selected: .ar), [.handsFree, .ar, .layout])
-        XCTAssertEqual(StoryCameraModeWindow.visible(modes: [.photo, .video], selected: .video), [.photo, .video])
+    func testModeRailCentresTheSelectionAtRest() {
+        // Every label rests whole in its own bay, and the
+        // selected label's centre is the bar's centre, for
+        // every position in the row — the highlight names the
+        // selection, so the two must agree at rest.
+        let slot = StoryCameraModeRail.slotWidth
+        for index in 0..<5 {
+            let offset = StoryCameraModeRail.restingOffset(selectedIndex: index, viewportWidth: 393)
+            XCTAssertEqual(offset + CGFloat(index) * slot + slot / 2, 393 / 2, accuracy: 0.001)
+            XCTAssertEqual(StoryCameraModeRail.highlightedIndex(offset: offset, count: 5, viewportWidth: 393), index)
+        }
         // Full words, always.
         XCTAssertEqual(StoryCaptureMode.boomerang.rawValue, "Boomerang")
         XCTAssertEqual(StoryCaptureMode.handsFree.rawValue, "Hands-free")
+    }
+
+    func testModeRailDragFollowsResistsAndSnaps() {
+        // Free travel while there is a mode that way.
+        XCTAssertEqual(StoryCameraModeRail.dragOffset(translation: -50, selectedIndex: 1, count: 3), -50)
+        // Resistance past either end, so the row never promises
+        // a mode that is not there.
+        XCTAssertEqual(StoryCameraModeRail.dragOffset(translation: 80, selectedIndex: 0, count: 3), 20)
+        XCTAssertEqual(StoryCameraModeRail.dragOffset(translation: -80, selectedIndex: 2, count: 3), -20)
+        // A release lands on the label nearest the centre...
+        XCTAssertEqual(StoryCameraModeRail.targetIndex(translation: -20, predicted: -20, selectedIndex: 0, count: 5), 0)
+        XCTAssertEqual(StoryCameraModeRail.targetIndex(translation: -60, predicted: -60, selectedIndex: 0, count: 5), 1)
+        XCTAssertEqual(StoryCameraModeRail.targetIndex(translation: -200, predicted: -200, selectedIndex: 0, count: 5), 2)
+        XCTAssertEqual(StoryCameraModeRail.targetIndex(translation: 60, predicted: 60, selectedIndex: 2, count: 5), 1)
+        // ...a flick carries further than the finger travelled...
+        XCTAssertEqual(StoryCameraModeRail.targetIndex(translation: -16, predicted: -200, selectedIndex: 0, count: 5), 2)
+        // ...and nothing ever wraps or leaves the row.
+        XCTAssertEqual(StoryCameraModeRail.targetIndex(translation: -900, predicted: -900, selectedIndex: 0, count: 5), 4)
+        XCTAssertEqual(StoryCameraModeRail.targetIndex(translation: 900, predicted: 900, selectedIndex: 4, count: 5), 0)
+        // Mid-drag, the centre names the label sliding under it.
+        let midDrag = StoryCameraModeRail.restingOffset(selectedIndex: 1, viewportWidth: 393) - 60
+        XCTAssertEqual(StoryCameraModeRail.highlightedIndex(offset: midDrag, count: 5, viewportWidth: 393), 2)
+    }
+
+    func testModeRailOnlyFadesWhenItCanSlide() {
+        // Five modes at a bay each overflow a phone-width bar:
+        // the ends fade so the slide is discoverable.
+        XCTAssertTrue(StoryCameraModeRail.fadesEdges(count: 5, viewportWidth: 373))
+        // Two modes fit whole: nothing to hint at.
+        XCTAssertFalse(StoryCameraModeRail.fadesEdges(count: 2, viewportWidth: 373))
+    }
+
+    // MARK: Focus lock and the sun drag
+
+    func testFocusLockNamesOnlyWhatLocked() {
+        XCTAssertEqual(StoryCameraFocusLock.label(focus: true, exposure: true), "AE/AF LOCKED")
+        XCTAssertEqual(StoryCameraFocusLock.label(focus: true, exposure: false), "AF LOCKED")
+        XCTAssertEqual(StoryCameraFocusLock.label(focus: false, exposure: true), "AE LOCKED")
+        XCTAssertNil(StoryCameraFocusLock.label(focus: false, exposure: false))
+    }
+
+    func testExposureDragBrightensUpwardAndClampsToTheLens() {
+        let range: ClosedRange<Float> = -2...2
+        // Up is brighter, down is darker, from where the drag began.
+        XCTAssertEqual(StoryCameraExposureDrag.bias(start: 0, translationY: -70, range: range), 1, accuracy: 0.001)
+        XCTAssertEqual(StoryCameraExposureDrag.bias(start: 0, translationY: 70, range: range), -1, accuracy: 0.001)
+        XCTAssertEqual(StoryCameraExposureDrag.bias(start: 0.5, translationY: -70, range: range), 1.5, accuracy: 0.001)
+        // The full travel is two stops; the lens's own range is the wall.
+        XCTAssertEqual(StoryCameraExposureDrag.bias(start: 0, translationY: -700, range: range), 2, accuracy: 0.001)
+        XCTAssertEqual(StoryCameraExposureDrag.bias(start: 0, translationY: -700, range: -0.8...0.8), 0.8, accuracy: 0.001)
+        // Only a slide that begins on the reticle's patch is the sun's;
+        // the same slide anywhere else stays the trays' swipe.
+        XCTAssertTrue(StoryCameraExposureDrag.claims(start: CGPoint(x: 120, y: 300), reticle: CGPoint(x: 100, y: 320)))
+        XCTAssertFalse(StoryCameraExposureDrag.claims(start: CGPoint(x: 300, y: 300), reticle: CGPoint(x: 100, y: 320)))
+        XCTAssertFalse(StoryCameraExposureDrag.claims(start: CGPoint(x: 100, y: 600), reticle: CGPoint(x: 100, y: 320)))
+        // The readout names a dialled bias and rests at zero.
+        XCTAssertEqual(StoryCameraExposureDrag.label(bias: 0.7), "+0.7")
+        XCTAssertEqual(StoryCameraExposureDrag.label(bias: -1.2), "-1.2")
+        XCTAssertNil(StoryCameraExposureDrag.label(bias: 0))
     }
 
     func testFiltersAndEffectsOnlyWhereCaptureCarriesThem() {
@@ -850,25 +914,10 @@ final class StoryCameraPolicyTests: XCTestCase {
         XCTAssertNil(StoryCameraModeCarousel.stepped(modes, from: .text, by: 1))
     }
 
-    func testCarouselDragDistanceFlickAndEndResistance() {
-        // Left brings the next mode in; a short flick counts by
-        // where the finger was heading, a wobble counts for nothing.
-        XCTAssertEqual(StoryCameraModeCarousel.step(translation: -40, predicted: -40), 1)
-        XCTAssertEqual(StoryCameraModeCarousel.step(translation: 40, predicted: 40), -1)
-        XCTAssertEqual(StoryCameraModeCarousel.step(translation: -16, predicted: -160), 1)
-        XCTAssertEqual(StoryCameraModeCarousel.step(translation: 16, predicted: 160), -1)
-        XCTAssertEqual(StoryCameraModeCarousel.step(translation: -10, predicted: -30), 0)
-
-        let modes: [StoryCaptureMode] = [.photo, .video, .boomerang]
-        // Freely while there is a mode that way, capped inside the glass.
-        XCTAssertEqual(StoryCameraModeCarousel.offset(translation: -50, modes: modes, selected: .video), -50)
-        XCTAssertEqual(StoryCameraModeCarousel.offset(translation: -300, modes: modes, selected: .video), -76)
-        // Resistance at either end, so the labels never promise a
-        // mode that is not there.
-        XCTAssertEqual(StoryCameraModeCarousel.offset(translation: 80, modes: modes, selected: .photo), 20)
-        XCTAssertEqual(StoryCameraModeCarousel.offset(translation: -80, modes: modes, selected: .boomerang), -20)
-        XCTAssertEqual(StoryCameraModeCarousel.offset(translation: 50, modes: modes, selected: .text), 0)
-    }
+    /// The rail's drag has its own test above; what remains
+    /// here is the preview swipe's single step, pinned by
+    /// testCarouselStepsOnceAndNeverWraps and
+    /// testPreviewSwipeMeansOneThingPerMode.
 
     /// One travelling finger, one meaning: filters where the
     /// photo carries them, modes where a filter would be a lie
