@@ -83,9 +83,13 @@ final class Round10Tests: XCTestCase {
         XCTAssertEqual(ModulaContextMenuOrder.rank(for: actions[4]), .destructive)
     }
 
-    func testOwnProfileMenuPutsEditFirst() {
+    func testOwnProfileMenuIsTheSlimmedSet() {
+        // 2026-12-18: Edit, Share, the modula Code and the Creator
+        // dashboard left the dropdown -- each already stands on the
+        // identity page itself (toolbar pencil, hero pill, toolbar
+        // QR, dashboard row). Copy link now leads; Settings ends.
         let items = ProfileContextActions.moreMenu(isOwn: true)
-        XCTAssertEqual(items.first?.id, "edit")
+        XCTAssertEqual(items.first?.id, "copy-link")
         XCTAssertEqual(items.last?.id, "settings")
         XCTAssertEqual(Set(items.map(\.id)).count, items.count)
     }

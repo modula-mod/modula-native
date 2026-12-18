@@ -295,8 +295,17 @@ final class ProfileTests: XCTestCase {
 
     func testContextActionsOwnVersusOther() {
         let own = ProfileContextActions.moreMenu(isOwn: true)
-        XCTAssertTrue(own.contains { $0.id == "edit" })
-        XCTAssertTrue(own.contains { $0.id == "modula-code" })
+        // Slimmed 2026-12-18: Edit is the toolbar pencil, the modula
+        // Code is the toolbar QR button, Share is the hero pill and
+        // the dashboard is its own row on the page -- the dropdown
+        // no longer repeats them.
+        XCTAssertFalse(own.contains { $0.id == "edit" })
+        XCTAssertFalse(own.contains { $0.id == "modula-code" })
+        XCTAssertFalse(own.contains { $0.id == "share" })
+        XCTAssertFalse(own.contains { $0.id == "dashboard" })
+        // Saved and Drafts are sidebar items (Andrei, 2026-12-18).
+        XCTAssertFalse(own.contains { $0.id == "saved" })
+        XCTAssertFalse(own.contains { $0.id == "drafts" })
         XCTAssertTrue(own.contains { $0.id == "preview-visitor" })
         XCTAssertFalse(own.contains { $0.id == "mute" })
         XCTAssertFalse(own.contains { $0.id == "block" })

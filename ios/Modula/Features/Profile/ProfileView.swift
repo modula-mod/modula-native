@@ -4127,9 +4127,11 @@ private struct ProfileTopEdgeEffectHidden: ViewModifier {
 /// rather than vanishing, and nothing appears twice.
 struct ProfileMoreMenuLayout {
     let groups: [[ModulaContextAction]]
-    /// The identity's shelves, its picture and cover, and the handle
-    /// -- one step inside the panel, never a second menu's worth of
-    /// rows down the first one.
+    /// Always empty since the 2026-12-18 slimming: the shelves live
+    /// in the identity's own shelf bar, the picture and the cover
+    /// open by tapping them, and the handle copies by tapping it, so
+    /// the dropdown carries no Explore step any more. The property
+    /// stays so the layout keeps one shape and vocabulary.
     let explore: [ModulaContextAction]
     /// Mute, Block, Report: a stranger's alone, always the end.
     let safety: [ModulaContextAction]
@@ -4142,17 +4144,14 @@ struct ProfileMoreMenuLayout {
         func pick(_ ids: [String]) -> [ModulaContextAction] {
             ids.compactMap { id in actions.first { $0.id == id } }
         }
-        let exploreIDs = ["shelf-posts", "shelf-media", "shelf-modules", "shelf-followers",
-                          "shelf-following", "shelf-connections", "shelf-links",
-                          "view-photo", "view-cover", "copy-handle"]
+        let exploreIDs: [String] = []
         let safetyIDs = isOwn ? [] : ["mute", "mute-retry", "block", "report"]
         let groupIDs: [[String]] = isOwn
-            ? [["edit", "manage-identity", "act-as", "act-as-yourself",
-                "insights", "dashboard", "settings"],
-               ["saved", "drafts", "profiles", "identities"],
-               ["share", "copy-link", "modula-code", "preview-visitor", "about-identity"]]
-            : [["message", "follow-toggle"],
-               ["share", "copy-link", "modula-code", "about-identity"]]
+            ? [["manage-identity", "act-as", "act-as-yourself",
+                "insights", "settings"],
+               ["profiles", "identities"],
+               ["copy-link", "preview-visitor", "about-identity"]]
+            : [["share", "copy-link", "modula-code", "about-identity"]]
         explore = pick(exploreIDs)
         safety = pick(safetyIDs)
         var kept = groupIDs.map(pick).filter { !$0.isEmpty }

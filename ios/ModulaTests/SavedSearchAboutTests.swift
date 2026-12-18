@@ -348,22 +348,25 @@ final class IdentityMenuMuteTests: XCTestCase {
         let actions = ProfileContextActions.moreMenu(relationship: .other, options: options)
         let ids = Set(actions.map(\.id))
         XCTAssertTrue(ids.isSuperset(of: [
-            "message", "follow-toggle", "mute", "shelf-posts", "shelf-media",
-            "shelf-followers", "view-photo", "copy-handle", "modula-code",
-            "about-identity", "block", "report"]))
-        // No cover, no following shelf for a team, no invented doors.
-        XCTAssertFalse(ids.contains("view-cover"))
-        XCTAssertFalse(ids.contains("shelf-following"))
-        XCTAssertFalse(ids.contains("shelf-not-a-shelf"))
-        XCTAssertEqual(actions.first { $0.id == "follow-toggle" }?.title, "Unfollow")
+            "mute", "modula-code", "about-identity", "block", "report",
+            "share", "copy-link"]))
+        // Slimmed 2026-12-18: Message and Follow/Unfollow are the
+        // hero pills under the cover, the shelves stand in the shelf
+        // bar, the picture opens by tapping it and the handle copies
+        // by tapping it -- the dropdown repeats none of them, and
+        // invents no doors either.
+        for repeated in ["message", "follow-toggle", "shelf-posts", "shelf-media",
+                         "shelf-followers", "shelf-following", "view-photo",
+                         "view-cover", "copy-handle", "shelf-not-a-shelf"] {
+            XCTAssertFalse(ids.contains(repeated), repeated)
+        }
         let layout = ProfileMoreMenuLayout(actions: actions, isOwn: false)
-        // Plain groups, shelves behind Explore, safety last -- no
-        // tile row, no section cards (Andrei, 2026-12-17).
+        // One plain group, no Explore step, safety last -- no tile
+        // row, no section cards (Andrei, 2026-12-17; slimmed
+        // 2026-12-18).
         XCTAssertEqual(layout.groups.map { $0.map(\.id) },
-                       [["message", "follow-toggle"],
-                        ["share", "copy-link", "modula-code", "about-identity"]])
-        XCTAssertEqual(layout.explore.map(\.id),
-                       ["shelf-posts", "shelf-media", "shelf-followers", "view-photo", "copy-handle"])
+                       [["share", "copy-link", "modula-code", "about-identity"]])
+        XCTAssertTrue(layout.explore.isEmpty)
         XCTAssertEqual(layout.safety.map(\.id), ["mute", "block", "report"])
         XCTAssertEqual(Set(layout.allActions.map(\.id)), ids,
                        "No action vanishes between menu and panel")
@@ -378,7 +381,15 @@ final class IdentityMenuMuteTests: XCTestCase {
         options.canShowDashboard = true
         let primary = Set(ProfileContextActions.moreMenu(
             relationship: .primary, options: options).map(\.id))
-        XCTAssertTrue(primary.isSuperset(of: ["edit", "insights", "dashboard", "saved", "drafts"]))
+        XCTAssertTrue(primary.isSuperset(of: ["insights"]))
+        // Saved and Drafts live in the sidebar, not the dropdown
+        // (Andrei, 2026-12-18).
+        XCTAssertFalse(primary.contains("saved"))
+        XCTAssertFalse(primary.contains("drafts"))
+        // Edit and the dashboard stand on the page itself since the
+        // 2026-12-18 slimming (toolbar pencil, dashboard row).
+        XCTAssertFalse(primary.contains("edit"))
+        XCTAssertFalse(primary.contains("dashboard"))
         for relationship in [ProfileViewerRelationship.primary, .acting, .owned, .pageRole] {
             let ids = Set(ProfileContextActions.moreMenu(
                 relationship: relationship, canManageIdentity: true,
@@ -395,7 +406,7 @@ final class IdentityMenuMuteTests: XCTestCase {
         XCTAssertTrue(team.contains("manage-identity"))
     }
 
-    func testOwnMenuIsCompactGroupsWithShelvesBehindExplore() {
+    func testOwnMenuIsCompactGroupsAndNoExploreStep() {
         var options = ProfileContextActions.IdentityOptions()
         options.shelves = ["posts", "media", "modules", "followers", "following", "connections", "links"]
         options.hasPhoto = true
@@ -406,17 +417,18 @@ final class IdentityMenuMuteTests: XCTestCase {
         let actions = ProfileContextActions.moreMenu(relationship: .primary, options: options)
         let layout = ProfileMoreMenuLayout(actions: actions, isOwn: true)
         XCTAssertEqual(layout.groups.map { $0.map(\.id) },
-                       [["edit", "insights", "dashboard", "settings"],
-                        ["saved", "drafts", "profiles", "identities"],
-                        ["share", "copy-link", "modula-code", "preview-visitor", "about-identity"]])
-        XCTAssertEqual(layout.explore.count, 10)
+                       [["insights", "settings"],
+                        ["profiles", "identities"],
+                        ["copy-link", "preview-visitor", "about-identity"]])
+        XCTAssertTrue(layout.explore.isEmpty)
         XCTAssertTrue(layout.safety.isEmpty)
         XCTAssertEqual(Set(layout.allActions.map(\.id)), Set(actions.map(\.id)))
         XCTAssertEqual(layout.allActions.count, actions.count, "Nothing appears twice")
-        // Thirteen rows plus Explore at rest, not twenty-three down
-        // a clipped card; the estimate stands on a phone screen.
-        let rows = layout.groups.flatMap { $0 }.count + 1
-        XCTAssertEqual(rows, 14)
+        // Seven rows at rest since the 2026-12-18 slimming (Saved
+        // and Drafts moved out to the sidebar), no Explore step;
+        // the estimate stands on a phone screen.
+        let rows = layout.groups.flatMap { $0 }.count
+        XCTAssertEqual(rows, 7)
         XCTAssertLessThan(IdentityMenuDropdownLayout.estimatedListHeight(
             rowCount: rows, separatorCount: 3), 700)
         // Identity, not profile: the arrangements row says so.
@@ -427,7 +439,10 @@ final class IdentityMenuMuteTests: XCTestCase {
         // included, so no title or dashboard subtitle may name
         // monetisation, subscriptions, tips, gifts or payouts until
         // payments are real (PR #912 review 6391136363).
-        XCTAssertEqual(actions.first { $0.id == "dashboard" }?.title, "Creator dashboard")
+        // The dashboard door left the menu (its row stands on the
+        // page); its pinned wording stays with the constants.
+        XCTAssertNil(actions.first { $0.id == "dashboard" })
+        XCTAssertEqual(ProfileContextActions.dashboardMenuTitle, "Creator dashboard")
         XCTAssertEqual(ProfileContextActions.dashboardMenuSubtitle,
                        "Insights and creator tools")
         for word in ["monetis", "monetiz", "subscription", "tip", "gift",
@@ -611,12 +626,13 @@ final class IdentityMenuMuteTests: XCTestCase {
         XCTAssertNil(ProfileContextActions.identityMessageTitle(
             relationship: .other, presentation: .personal, availableTitle: nil))
 
-        // The panel itself: a team stranger keeps Follow, gets no Message.
+        // The panel itself: a team stranger's Follow and Message
+        // live on the hero pills, never in the dropdown (2026-12-18).
         var options = ProfileContextActions.IdentityOptions()
         options.canFollow = true
         options.messageTitle = title(.other, .team)
         let ids = Set(ProfileContextActions.moreMenu(relationship: .other, options: options).map(\.id))
-        XCTAssertTrue(ids.contains("follow-toggle"))
+        XCTAssertFalse(ids.contains("follow-toggle"))
         XCTAssertFalse(ids.contains("message"))
     }
 }
