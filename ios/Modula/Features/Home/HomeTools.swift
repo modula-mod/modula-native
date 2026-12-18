@@ -3643,16 +3643,10 @@ struct BoardView: View {
     /// frame it was given -- no claiming the safe areas, and no top
     /// edge blur under a row of plain text tabs.
     var isEmbedded = false
-    /// Presented as Home's full-body Board panel (the Board's only
-    /// home now that the standalone tab and page are gone): the panel
-    /// owns the header -- Board title leading, Done trailing -- and
-    /// the page chrome (safe areas, edge blur) stays with the sheet.
-    var isPanel = false
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.shellChromeMetrics) private var shellChromeMetrics
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var systemScheme
     private var store: BoardStore { BoardStore.shared }
     @State private var editing = false
@@ -3693,7 +3687,7 @@ struct BoardView: View {
                 // No wallpaper (deleted 2026-12-17): the canvas, and
                 // the ambience lives inside the tiles themselves.
                 ModulaPalette.resolve(app.appearance, scheme: systemScheme).canvas
-                    .ignoresSafeArea(.all, edges: (isEmbedded || isPanel) ? [] : .all)
+                    .ignoresSafeArea(.all, edges: isEmbedded ? [] : .all)
                 TabView(selection: $page) {
                     ForEach(Array(layout.pages.enumerated()), id: \.element.id) { index, boardPage in
                         pageView(boardPage, at: index, topClearance: topClearance, bottomClearance: bottomClearance).tag(index)
@@ -3702,10 +3696,10 @@ struct BoardView: View {
                 .tabViewStyle(.page(indexDisplayMode: .never))
                 // Round 19: widgets scroll under the glass navigation bar and the floating tab bar, and the
                 // shared progressive blur (ModulaEdgeBlur) takes them out gradually at both edges instead of a hard cut.
-                .ignoresSafeArea(.container, edges: (isEmbedded || isPanel) ? [] : [.top, .bottom])
+                .ignoresSafeArea(.container, edges: isEmbedded ? [] : [.top, .bottom])
             }
             .overlay(alignment: .top) {
-              if !isEmbedded && !isPanel {
+              if !isEmbedded {
                 // Progressive blur under the inline nav bar (same component as
                 // Discover/Profile): fades in as the page scrolls, so content
                 // never collides with the bar. At rest nothing sits behind it.
@@ -3745,7 +3739,7 @@ struct BoardView: View {
                     // Embedded, no Board bottom blur: the shell chrome
                     // already floats there, and a blur under its glass
                     // was bars piling on bars. Dots sit above the chrome.
-                    if !isEmbedded && !isPanel {
+                    if !isEmbedded {
                         ModulaEdgeBlur(edge: .bottom, base: .canvas)
                             .frame(height: BoardEdges.bottomBlurHeight)
                     }
@@ -3846,21 +3840,6 @@ struct BoardView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        if isPanel {
-            ToolbarItem(placement: .topBarLeading) {
-                Label("Board", systemImage: "square.grid.2x2")
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                    .accessibilityIdentifier("board.panel.title")
-            }
-            if !editing {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                        .buttonStyle(.modulaPrimary)
-                        .accessibilityIdentifier("board.panel.done")
-                }
-            }
-        }
         ToolbarItem(placement: .topBarTrailing) {
             if editing {
                 Button { stopEditing() } label: {
