@@ -580,3 +580,66 @@ final class MolibooBirthJourneyTests: XCTestCase {
                        ["Meet", "Name", "Together", "Certificate"])
     }
 }
+
+
+/// The World store binding decision (cold-start fix, 2026-12-18): the
+/// World could be presented before the session finished restoring the
+/// account, its one-shot arrival task then never created the Genesis
+/// store, and residentState sat at .loading for the whole visit while
+/// the resident centre resolved the same account in parallel.
+final class MolibooWorldStoreBindingTests: XCTestCase {
+
+    func testBindsWhenTheVisitHasNoStoreYet() {
+        XCTAssertTrue(MolibooWorldStoreBinding.needsStore(existingAccountID: nil,
+                                                          currentAccountID: "account-1"))
+    }
+
+    func testStandsWhenBoundToTheSameAccount() {
+        XCTAssertFalse(MolibooWorldStoreBinding.needsStore(existingAccountID: "account-1",
+                                                           currentAccountID: "account-1"))
+    }
+
+    func testRebindsWhenTheAccountChangedUnderTheVisit() {
+        XCTAssertTrue(MolibooWorldStoreBinding.needsStore(existingAccountID: "account-1",
+                                                          currentAccountID: "account-2"))
+    }
+
+    func testNeverBindsWhileTheAccountIsUnknown() {
+        XCTAssertFalse(MolibooWorldStoreBinding.needsStore(existingAccountID: nil,
+                                                           currentAccountID: nil))
+        XCTAssertFalse(MolibooWorldStoreBinding.needsStore(existingAccountID: nil,
+                                                           currentAccountID: ""))
+        XCTAssertFalse(MolibooWorldStoreBinding.needsStore(existingAccountID: "account-1",
+                                                           currentAccountID: nil))
+    }
+
+    /// The live shape for an account whose in-app reveal never ran
+    /// (verified live 2026-12-18, @muse): revealedAt is null and the
+    /// reveal block says isNew — the companion is still a RESIDENT.
+    /// Reveal state must never gate residency into a loading state.
+    func testUnrevealedCompanionResolvesAsResident() throws {
+        let json: JSONValue = .object([
+            "instanceId": .string("018e0000-0000-7000-8000-000000000001"),
+            "registryId": .string("MLB-GEN-018e0000-0000-7000-8000-000000000002"),
+            "name": .string("Matei"),
+            "characterId": .null,
+            "origin": .string("Modula Genesis"),
+            "bond": .string("Original"),
+            "transferStatus": .string("non-transferable"),
+            "bornAt": .string("2026-12-08T10:00:00.000Z"),
+            "revealedAt": .null,
+            "reveal": .object([
+                "isNew": .bool(true),
+                "bornAt": .string("2026-12-08T10:00:00.000Z"),
+                "certificateRegistryId": .string("MLB-CERT-018e0000-0000-7000-8000-000000000003"),
+            ]),
+        ])
+        let companion = try XCTUnwrap(MolibooGenesisCompanion(json: json))
+        XCTAssertEqual(companion.revealIsNew, true)
+        let state = MolibooResidentState.resolve(accountID: "account-1",
+                                                 phase: .loaded,
+                                                 companion: companion)
+        XCTAssertEqual(state, .resident(companion))
+        XCTAssertTrue(state.isResident)
+    }
+}

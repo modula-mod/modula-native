@@ -745,11 +745,7 @@ struct MolibooWorldView: View {
             // safe-area inset is in the first layout and the home
             // never jumps when the chat model arrives.
             if chat == nil { chat = MolibooChatModel(backend: MolibooIntelligenceChatBackend(service: app.intelligence, memory: app.nodusMemoryStore)) }
-            if genesisStore == nil, let accountID = app.auth.account?.accountId {
-                let created = MolibooGenesisStore(client: app.client, accountID: accountID)
-                genesisStore = created
-                await created.load()   // adopts into the centre through the guarded store path
-            }
+            await ensureGenesisStoreLoaded()
             // Presence S2: the bonding read-back for the revealed
             // companion (keyed by the Genesis instance id the server
             // sends), and this view's Focus read-back. Both are
@@ -834,6 +830,26 @@ struct MolibooWorldView: View {
             // confirmation before the figure may sound.
             await soundFenceSession.load(client: app.client,
                                          accountID: app.auth.account?.accountId)
+            // The resident store follows the account too. At a cold
+            // start the arrival task can run before the session has
+            // finished restoring the account, so its single pass must
+            // not be the visit's only chance to bind the store:
+            // unbound, residentState stays at .loading for the whole
+            // visit even though the server has answered and the
+            // resident centre has resolved the same account.
+            let boundAccountID = genesisStore?.accountID
+            await ensureGenesisStoreLoaded()
+            if let genesisStore, genesisStore.accountID != boundAccountID {
+                // Bound after the arrival pass: run the read-backs the
+                // arrival task keyed on a companion it did not have.
+                if bondingStore == nil { bondingStore = MolibooBondingStore(client: app.client) }
+                if let instanceId = genesisStore.genesis?.instanceId {
+                    await bondingStore?.load(instanceId: instanceId)
+                }
+                if genesisStore.certificates.isEmpty {
+                    await genesisStore.loadCertificates()
+                }
+            }
         }
         .task {
             // Presence S1 idle tick: low-frequency and coalescable (every
@@ -1176,6 +1192,23 @@ struct MolibooWorldView: View {
             try? await Task.sleep(for: delay)
             open(s)
         }
+    }
+
+    /// Binds this visit's Genesis store to the signed-in account and
+    /// loads it, unless the store is already bound to that account.
+    /// Called from the arrival task AND from the account-keyed task:
+    /// at a cold start the World can be presented before the session
+    /// finishes restoring the account (token refresh, then
+    /// /v1/accounts/me), so the arrival pass may find no account yet.
+    /// The check-and-create is synchronous up to the load, so the two
+    /// callers can never create two stores for one account.
+    private func ensureGenesisStoreLoaded() async {
+        guard MolibooWorldStoreBinding.needsStore(existingAccountID: genesisStore?.accountID,
+                                                  currentAccountID: app.auth.account?.accountId),
+              let accountID = app.auth.account?.accountId else { return }
+        let created = MolibooGenesisStore(client: app.client, accountID: accountID)
+        genesisStore = created
+        await created.load()   // adopts into the centre through the guarded store path
     }
 
     private func settleNav() {
