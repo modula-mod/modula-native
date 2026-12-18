@@ -27,7 +27,9 @@ final class NativeFoundationTests: XCTestCase {
     func testIslandBannerMetricsPreferIslandSeedOnTallSafeArea() {
         let island = IslandBannerMetrics.resolve(safeAreaTop: 59, containerWidth: 430)
         XCTAssertEqual(island.style, .island)
-        XCTAssertEqual(island.seedWidth, 126)
+        XCTAssertEqual(island.seedWidth, 168)
+        XCTAssertEqual(island.seedHeight, 37)
+        XCTAssertEqual(island.topPadding, 11)
         XCTAssertLessThan(island.seedWidth, island.expandedWidth)
 
         let notch = IslandBannerMetrics.resolve(safeAreaTop: 47, containerWidth: 390)
@@ -43,7 +45,7 @@ final class NativeFoundationTests: XCTestCase {
         let seed = IslandGooeyLayout.resolve(metrics: metrics, morph: 0, containerWidth: 430)
         XCTAssertFalse(seed.dripVisible)
         XCTAssertFalse(seed.bodyVisible)
-        XCTAssertEqual(seed.islandRect.width, 126, accuracy: 0.5)
+        XCTAssertEqual(seed.islandRect.width, 168, accuracy: 0.5)
 
         let drip = IslandGooeyLayout.resolve(metrics: metrics, morph: 0.22, containerWidth: 430)
         XCTAssertTrue(drip.dripVisible)

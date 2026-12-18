@@ -441,10 +441,20 @@ struct IslandBannerMetrics: Equatable {
         let expandedHeight: CGFloat = 44
 
         // Dynamic Island devices (14 Pro → current Pros / island phones): top inset ≥ 59.
+        // The seed IS the hardware cutout: 168 × 37 pt with its top
+        // edge ~11 pt from the top of the screen, on every island
+        // phone (the same ~28 mm sensor pill at the same ~6 pt/mm
+        // of every @3x island model; measured on Andrei's iPhone
+        // 17 Pro Max from his 2026-12-18 screen recording, where
+        // the composited island spans 168 of the 440 pt width).
+        // The old 126 pt seed was ~21 pt short on each side, so
+        // the app's black shape never coincided with the cutout
+        // and its growth read as a separate, larger pill floating
+        // around the notch (Andrei, 2026-12-18).
         if safeAreaTop >= 59 {
             return Self(
                 style: .island,
-                seedWidth: 126,
+                seedWidth: 168,
                 seedHeight: 37,
                 expandedWidth: expandedWidth,
                 expandedHeight: expandedHeight,
@@ -1470,6 +1480,24 @@ private struct IslandCachedAvatar: View {
     }
 }
 
+/// Which presenter a toast takes, kept pure so the matrix can be
+/// proved without a phone. On a Dynamic Island device in portrait
+/// the island always presents: the gooey morph when motion is
+/// allowed, the settled island body (fade only) when the motion
+/// policy is reduced. The detached glass pill remains for
+/// notch/bar devices and for landscape, where the island sits on
+/// the side and cannot host a top-centre item.
+enum ModulaToastPresenterChoice: Equatable {
+    case islandMorph
+    case islandSettled
+    case glass
+
+    static func resolve(style: IslandBannerMetrics.Style, calm: Bool, portrait: Bool) -> Self {
+        guard style == .island, portrait else { return .glass }
+        return calm ? .islandSettled : .islandMorph
+    }
+}
+
 struct ModulaToastHost: View {
     @State private var center = ModulaToastCenter.shared
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
@@ -1484,9 +1512,22 @@ struct ModulaToastHost: View {
         GeometryReader { geo in
             let metrics = IslandBannerMetrics.resolve(safeAreaTop: ModulaToastWindow.effectiveSafeAreaTop(geo.safeAreaInsets.top), containerWidth: geo.size.width)
             ZStack {
-                if metrics.style == .island && !calm && geo.size.height >= geo.size.width {
-                    IslandToastPresenter(center: center, metrics: metrics, containerWidth: geo.size.width)
-                } else {
+                // An island phone in portrait always presents from
+                // the island. Calm (Reduce Motion, Extra motion
+                // reduction, Passenger Calm, thermal shed) changes
+                // HOW it presents -- settled body, fade only -- never
+                // WHERE: before this, any reduced-motion state
+                // silently swapped every confirmation for a detached
+                // glass pill under the header, so on a calm phone
+                // only the pull seed (motion-exempt by design) ever
+                // touched the island (Andrei, 2026-12-18: "it's only
+                // refresh... it also needs to be the rest").
+                switch ModulaToastPresenterChoice.resolve(
+                    style: metrics.style, calm: calm,
+                    portrait: geo.size.height >= geo.size.width) {
+                case .islandMorph, .islandSettled:
+                    IslandToastPresenter(center: center, metrics: metrics, containerWidth: geo.size.width, calm: calm)
+                case .glass:
                     glassHost(geo)
                 }
                 IslandSendLayer(size: geo.size, safeTop: geo.safeAreaInsets.top, calm: calm)
@@ -1570,17 +1611,21 @@ private struct IslandToastPresenter: View {
     var center: ModulaToastCenter
     var metrics: IslandBannerMetrics
     var containerWidth: CGFloat
+    /// Reduced motion: the settled island body fades in and out;
+    /// no morph, no blur, no bump. The surface is the same island.
+    var calm: Bool
 
     @State private var displayed: ModulaToast?
     @State private var morph: CGFloat = 0
     @State private var contentSize = CGSize(width: 200, height: 44)
     @State private var generation = 0
     @State private var bumpScale: CGFloat = 1
+    @State private var calmOpacity: Double = 0
     @GestureState private var drag: CGFloat = 0
 
     var body: some View {
         // Swiping up pulls the toast back toward the island.
-        let pull = drag < 0 ? max(0, 1 + drag / 140) : 1
+        let pull = !calm && drag < 0 ? max(0, 1 + drag / 140) : 1
         let m = morph * pull
         ZStack(alignment: .top) {
             if let toast = displayed {
@@ -1599,6 +1644,9 @@ private struct IslandToastPresenter: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea(edges: .top)
+        // Calm: the settled silhouette fades as one shape; there is
+        // no morph for the fade to travel through.
+        .opacity(calm ? calmOpacity : 1)
         .onAppear { sync(center.visible) }
         // Find 136: `displayed` outlives `current` by the closing morph, so
         // an account change cuts it at once rather than fading the previous
@@ -1607,6 +1655,7 @@ private struct IslandToastPresenter: View {
             generation += 1
             displayed = nil
             morph = 0
+            calmOpacity = 0
         }
         .onChange(of: center.visible?.id) { _, _ in sync(center.visible) }
         // Same item, new words or a real progress fraction: update in
@@ -1615,6 +1664,7 @@ private struct IslandToastPresenter: View {
             if let next, next.id == displayed?.id { displayed = next }
         }
         .onChange(of: center.visible?.bump) { _, _ in
+            guard !calm else { return }
             bumpScale = 1.05
             withAnimation(.spring(response: 0.28, dampingFraction: 0.55)) { bumpScale = 1 }
         }
@@ -1631,6 +1681,16 @@ private struct IslandToastPresenter: View {
         generation += 1
         let gen = generation
         if let next {
+            if calm {
+                // Reduced motion: no morph. The settled silhouette
+                // (island + neck + body at morph 1) fades in and
+                // out in place -- the confirmation still comes from
+                // the island, it simply does not travel to get there.
+                displayed = next
+                morph = 1
+                withAnimation(.easeOut(duration: 0.16)) { calmOpacity = 1 }
+                return
+            }
             if displayed != nil, morph > 0.85 {
                 // Already open: swap content in place.
                 withAnimation(.easeInOut(duration: 0.2)) { displayed = next }
@@ -1642,6 +1702,15 @@ private struct IslandToastPresenter: View {
             return
         }
         guard displayed != nil else { return }
+        if calm {
+            withAnimation(.easeOut(duration: 0.14)) { calmOpacity = 0 }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(160))
+                guard gen == generation, center.visible == nil else { return }
+                displayed = nil
+            }
+            return
+        }
         withAnimation(.spring(response: 0.42, dampingFraction: 0.92)) { morph = 0 }
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(460))
@@ -1656,14 +1725,14 @@ private struct IslandToastPresenter: View {
             .onEnded { value in
                 if value.translation.height < -16 || value.predictedEndTranslation.height < -40 {
                     // Continue from the pulled position so it keeps melting upward.
-                    morph = max(0, 1 + value.translation.height / 140)
+                    if !calm { morph = max(0, 1 + value.translation.height / 140) }
                     center.dismiss()
                 }
             }
     }
 
     private func content(_ toast: ModulaToast) -> some View {
-        ModulaIslandToastContent(toast: toast, center: center, dark: true, calm: false,
+        ModulaIslandToastContent(toast: toast, center: center, dark: true, calm: calm,
                                  maxWidth: containerWidth - 32)
             .frame(width: toast.isRich ? min(containerWidth - 32, 380) : nil)
             .fixedSize(horizontal: !toast.isRich && !toast.held, vertical: true)
@@ -1867,7 +1936,8 @@ struct IslandSendLayer: View {
     private let duration: Double = 1.2
     private var hasIsland: Bool { safeTop >= 58 }
     private var island: CGRect {
-        let w: CGFloat = hasIsland ? 125 : 110, h: CGFloat = hasIsland ? 37 : 30
+        // Same cutout the toast seed uses (IslandBannerMetrics): 168 × 37.
+        let w: CGFloat = hasIsland ? 168 : 110, h: CGFloat = hasIsland ? 37 : 30
         let y = hasIsland ? max(safeTop - 48, 9) : max(safeTop, 20) + 4
         return CGRect(x: (size.width - w) / 2, y: y, width: w, height: h)
     }

@@ -1604,6 +1604,32 @@ final class HomeStoriesIslandTests: XCTestCase {
             metrics: island, containerWidth: 440, progress: 2), armed)
     }
 
+    /// The grown seed stays an extension of the cutout, never a
+    /// second, larger pill around it (Andrei, 2026-12-18): at full
+    /// pull it is at most a quarter wider than the cutout and at
+    /// most twice its height, and the grown band below the
+    /// hardware still leaves room for the destination mark.
+    func testPullSeedGrowthStaysAnExtensionOfTheCutout() {
+        let armed = ModulaPullIslandGeometry.resolve(
+            metrics: island, containerWidth: 440, progress: 1)
+        XCTAssertLessThanOrEqual(armed.frame.width, island.seedWidth * 1.25)
+        XCTAssertLessThanOrEqual(armed.frame.height, island.seedHeight * 2)
+        XCTAssertGreaterThan(armed.frame.height - island.seedHeight, 20)
+    }
+
+    /// Every confirmation on an island phone presents from the
+    /// island: the morph when motion is allowed, the settled
+    /// island body when it is reduced. The detached glass pill is
+    /// only for notch/bar devices and for landscape.
+    func testToastPresenterChoiceKeepsIslandPhonesOnTheIsland() {
+        XCTAssertEqual(ModulaToastPresenterChoice.resolve(style: .island, calm: false, portrait: true), .islandMorph)
+        XCTAssertEqual(ModulaToastPresenterChoice.resolve(style: .island, calm: true, portrait: true), .islandSettled)
+        XCTAssertEqual(ModulaToastPresenterChoice.resolve(style: .island, calm: false, portrait: false), .glass)
+        XCTAssertEqual(ModulaToastPresenterChoice.resolve(style: .island, calm: true, portrait: false), .glass)
+        XCTAssertEqual(ModulaToastPresenterChoice.resolve(style: .notch, calm: false, portrait: true), .glass)
+        XCTAssertEqual(ModulaToastPresenterChoice.resolve(style: .bar, calm: false, portrait: true), .glass)
+    }
+
     /// A photo only when one is real, teal for a live or own
     /// story without an authorised still, quiet surface when
     /// there is no story -- and words that read on each.
