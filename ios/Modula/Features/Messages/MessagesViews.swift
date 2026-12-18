@@ -1820,6 +1820,9 @@ enum MessageSearchHighlight {
 }
 
 /// Liquid Glass search capsule (local filter over loaded chats).
+/// The Messages search field. Forwarding shim: the rendering now lives in
+/// the one shared `ModulaSearchField` (style `.compact`), which reproduces
+/// it exactly.
 struct MessagesGlassSearchField: View {
     @Binding var text: String
     var prompt = "Search"
@@ -1827,25 +1830,8 @@ struct MessagesGlassSearchField: View {
     var showsClear = true
     /// Round 61: each change focuses the field (pull-to-search, "Search" in a menu).
     var focusTick = 0
-    @FocusState private var focused: Bool
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-            TextField(prompt, text: $text)
-                .textFieldStyle(.plain)
-                .focused($focused)
-                .submitLabel(.search)
-                .autocorrectionDisabled()
-            ModulaClearFieldButton(isVisible: showsClear && !text.isEmpty) { text = "" }
-        }
-        .padding(.horizontal, 14)
-        .frame(height: 40)
-        .modulaGlass(in: Capsule(), interactive: true)
-        .contentShape(Capsule())
-        .onTapGesture { focused = true }
-        .onChange(of: focusTick) { _, _ in focused = true }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("messages.search")
+        ModulaSearchField(text: $text, prompt: prompt, style: .compact, showsClear: showsClear, focusTick: focusTick, identifier: "messages.search")
     }
 }
 

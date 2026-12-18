@@ -557,6 +557,7 @@ struct FamilyLinkTeenView: View {
             SettingsGroup(title: "Teen’s account") {
                 SettingsToggleCard {
                     TextField("Teen’s handle, e.g. alex.modula", text: $handle)
+                        .modulaTextFieldStyle(.plain)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .disabled(sending)
@@ -1030,9 +1031,11 @@ struct FamilyReportSheet: View {
                         }
                     }
                     TextField("Account involved (required)", text: $targetHandle)
+                        .modulaTextFieldStyle(.plain)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     TextField("What happened? (optional)", text: $details, axis: .vertical)
+                        .modulaTextFieldStyle(.plain)
                         .lineLimit(3...6)
                 } header: {
                     Text("Report for \(child.teenTitle)")

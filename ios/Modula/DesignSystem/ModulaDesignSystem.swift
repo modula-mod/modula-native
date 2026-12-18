@@ -948,6 +948,90 @@ struct ModulaFormField<Focus: Hashable>: View {
         return Color.primary.opacity(contrast == .increased ? 0.28 : 0.1)
     }
 }
+// MARK: - Text field family
+//
+// One family for every text input that is not the composer (which has its
+// own keyboard system) or Auth (which keeps its own floating-label field):
+// - `ModulaFormField` (above): the rich labelled field — leading symbol,
+//   accent focus ring, inline validation message, secure reveal toggle.
+// - `ModulaLabeledField` (below): the everyday labelled field — a caption
+//   label over the input, plain on the caller's surface or with the quiet
+//   filled chrome.
+// - `.modulaTextFieldStyle(.plain)`: pins the borderless style every card
+//   and Form-row field already renders with, so it cannot drift per screen.
+// - `ModulaSearchField`: the one search field (glass / bare / compact /
+//   filled).
+
+/// The shared text-field styles for fields that sit in a card, a Form row
+/// or another container that already provides the surface.
+enum ModulaTextFieldStyle {
+    /// Borderless, exactly as card and Form fields render today; pinning it
+    /// keeps a screen from drifting back to a system bezel.
+    case plain
+}
+
+private struct ModulaTextFieldStyleModifier: ViewModifier {
+    var style: ModulaTextFieldStyle
+
+    func body(content: Content) -> some View {
+        switch style {
+        case .plain:
+            content.textFieldStyle(.plain)
+        }
+    }
+}
+
+extension View {
+    /// Applies a shared `ModulaTextFieldStyle` to a `TextField` or `SecureField`.
+    func modulaTextFieldStyle(_ style: ModulaTextFieldStyle) -> some View {
+        modifier(ModulaTextFieldStyleModifier(style: style))
+    }
+}
+
+/// The everyday labelled field: a caption label (with an optional counter)
+/// over the input. `.plain` sits on whatever surface the caller provides (a
+/// SettingsGroup card, a Form); `.filled` gives the input the quiet filled
+/// chrome — 14/10 padding, 44 pt minimum, `Color.primary` at 6% in the
+/// control radius — that In-Mail's compose form uses.
+struct ModulaLabeledField<Content: View>: View {
+    enum Style {
+        case plain
+        case filled
+    }
+
+    var title: String
+    var style: Style = .plain
+    var counter: String?
+    var counterIsOver = false
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: style == .filled ? ModulaSpacing.xs : 4) {
+            HStack {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if let counter {
+                    Text(counter)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(counterIsOver ? Color.red : Color.secondary)
+                }
+            }
+            switch style {
+            case .plain:
+                content
+            case .filled:
+                content
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .frame(minHeight: 44, alignment: .leading)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+            }
+        }
+    }
+}
+
 struct ModulaIconButton: View {
     let title: String
     let symbol: String
@@ -1519,12 +1603,67 @@ struct ModulaListRow: View {
     }
 }
 struct ModulaSection<Content: View>: View { var title: String; @ViewBuilder var content: Content; var body: some View { VStack(alignment: .leading, spacing: ModulaSpacing.sm) { ModulaText(text: title, role: .headline).accessibilityAddTraits(.isHeader); content }.frame(maxWidth: .infinity, alignment: .leading) } }
-/// The shared search field. A bare `TextField` by default; callers opt into
-/// focus + clear + submit (A11, In-Mail): pass a `FocusState` binding to
-/// drive focus from outside, `showsClearButton` for the × that clears
-/// without dismissing, and `onSubmit` for the Search return key, which
-/// dismisses the keyboard. Other call sites are unchanged.
+/// THE search field — one component for every search surface in the app.
+///
+/// Four styles, one per real pattern in the 2026-12-18 field survey:
+/// - `.glass`: Liquid Glass capsule, leading magnifying glass, shared clear
+///   button (the former `ModulaGlassSearchField` rendering, verbatim).
+/// - `.bare`: glass capsule without the icon; callers opt into focus + clear
+///   + submit (A11, In-Mail): pass a `FocusState` binding to drive focus from
+///   outside, `showsClearButton` for the × that clears without dismissing,
+///   and `onSubmit` for the Search return key, which dismisses the keyboard.
+/// - `.compact`: the Messages variant — 40 pt, semibold icon, tap anywhere
+///   to focus, programmatic focus via `focusTick` (the former
+///   `MessagesGlassSearchField` rendering, verbatim).
+/// - `.filled`: the Settings variant — a quiet `Color.primary` fill instead
+///   of glass, 48 pt, text "Clear" button (the former SettingsAccountPages
+///   relationships-search rendering, verbatim).
+/// Each style reproduces its original rendering exactly; the styles exist so
+/// adoption never changes a pixel.
 struct ModulaSearchField: View {
+    enum Style {
+        case bare
+        case glass
+        case compact
+        case filled
+    }
+
+    @Binding var text: String
+    var prompt = "Search"
+    var style: Style = .bare
+    /// `.bare` only: drive focus from outside.
+    var focus: FocusState<Bool>.Binding?
+    /// `.bare` only: show the × that clears without dismissing.
+    var showsClearButton = false
+    /// `.compact` only: hide the in-field clear (thread search has its own Cancel).
+    var showsClear = true
+    /// `.compact` only: bump to focus the field (pull-to-search, "Search" in a menu).
+    var focusTick = 0
+    /// Accessibility identifier: the input for `.glass` (default
+    /// "modula.search") and `.filled`; the whole control for `.compact`.
+    var identifier: String?
+    /// `.filled` only: accessibility identifier for the text Clear button.
+    var clearIdentifier: String?
+    /// `.glass` only: reports focus changes (the emoji panel morphs on it).
+    var onFocusChange: ((Bool) -> Void)?
+    var onSubmit: (() -> Void)?
+
+    var body: some View {
+        switch style {
+        case .bare:
+            ModulaBareSearchField(text: $text, prompt: prompt, focus: focus, showsClearButton: showsClearButton, onSubmit: onSubmit)
+        case .glass:
+            ModulaGlassSearchFieldCore(prompt: prompt, text: $text, onSubmit: onSubmit ?? {}, onFocusChange: onFocusChange, identifier: identifier ?? "modula.search")
+        case .compact:
+            ModulaCompactSearchFieldCore(text: $text, prompt: prompt, showsClear: showsClear, focusTick: focusTick, identifier: identifier)
+        case .filled:
+            ModulaFilledSearchFieldCore(text: $text, prompt: prompt, identifier: identifier, clearIdentifier: clearIdentifier)
+        }
+    }
+}
+
+/// The `.bare` search rendering: the original `ModulaSearchField` body.
+private struct ModulaBareSearchField: View {
     @Binding var text: String
     var prompt = "Search"
     var focus: FocusState<Bool>.Binding?
@@ -1564,6 +1703,101 @@ struct ModulaSearchField: View {
         .padding(.horizontal, ModulaLayout.fieldHorizontalPadding)
         .frame(minHeight: ModulaLayout.minimumTouch)
         .modulaGlass(in: Capsule(), interactive: true)
+    }
+}
+
+/// The `.glass` search rendering: the former `ModulaGlassSearchField` body.
+private struct ModulaGlassSearchFieldCore: View {
+    let prompt: String
+    @Binding var text: String
+    var onSubmit: () -> Void = {}
+    /// Reports TextField focus changes (the emoji panel uses it to morph into search mode).
+    var onFocusChange: ((Bool) -> Void)? = nil
+    /// Accessibility identifier for the field itself (defaults to a generic one).
+    var identifier: String = "modula.search"
+    @FocusState private var focused: Bool
+    @ModulaLivePalette private var palette
+
+    var body: some View {
+        HStack(spacing: ModulaSpacing.xs) {
+            Image(systemName: "magnifyingglass").foregroundStyle(palette.secondary)
+            TextField(prompt, text: $text)
+                .textFieldStyle(.plain)
+                .foregroundStyle(palette.primary)
+                .focused($focused)
+                .onChange(of: focused) { _, new in onFocusChange?(new) }
+                .accessibilityIdentifier(identifier)
+                .submitLabel(.search)
+                .onSubmit(onSubmit)
+                .autocorrectionDisabled()
+            ModulaClearFieldButton(isVisible: !text.isEmpty) { text = "" }
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 44)
+        .modulaGlass(in: Capsule())
+    }
+}
+
+/// The `.compact` search rendering: the former `MessagesGlassSearchField` body.
+private struct ModulaCompactSearchFieldCore: View {
+    @Binding var text: String
+    var prompt = "Search"
+    /// Thread search uses a single Cancel beside the field, so the in-field clear is hidden there.
+    var showsClear = true
+    /// Round 61: each change focuses the field (pull-to-search, "Search" in a menu).
+    var focusTick = 0
+    var identifier: String?
+    @FocusState private var focused: Bool
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+            TextField(prompt, text: $text)
+                .textFieldStyle(.plain)
+                .focused($focused)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+            ModulaClearFieldButton(isVisible: showsClear && !text.isEmpty) { text = "" }
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 40)
+        .modulaGlass(in: Capsule(), interactive: true)
+        .contentShape(Capsule())
+        .onTapGesture { focused = true }
+        .onChange(of: focusTick) { _, _ in focused = true }
+        .accessibilityElement(children: .contain)
+        .modifier(ModulaOptionalIdentifier(identifier: identifier))
+    }
+}
+
+/// The `.filled` search rendering: the former SettingsAccountPages
+/// relationships-search body.
+private struct ModulaFilledSearchFieldCore: View {
+    @Binding var text: String
+    var prompt: String
+    var identifier: String?
+    var clearIdentifier: String?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField(prompt, text: $text)
+                .textFieldStyle(.plain)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .modifier(ModulaOptionalIdentifier(identifier: identifier))
+            if !text.isEmpty {
+                Button("Clear") { text = "" }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .modifier(ModulaOptionalIdentifier(identifier: clearIdentifier))
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 48)
+        .background(Color.primary.opacity(0.06), in: Capsule())
     }
 }
 struct ModulaMetric: View { var value: String; var label: String; var body: some View { VStack(alignment: .leading, spacing: ModulaSpacing.hairline) { ModulaText(text: value, role: .metric); ModulaText(text: label, role: .caption, color: .secondary) }.accessibilityElement(children: .combine) } }
