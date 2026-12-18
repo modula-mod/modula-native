@@ -459,11 +459,7 @@ struct ComposerWritingDeskView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: ModulaSpacing.md) {
-                    Text("Suggestions run on this iPhone. Nothing changes until you accept it, and nothing is posted from here.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    stats
+                    deskHeader
                     if let suggestion { suggestionCard(suggestion) }
                     if let message {
                         Text(message)
@@ -478,14 +474,16 @@ struct ComposerWritingDeskView: View {
                             Text(busyLabel).font(.footnote).foregroundStyle(.secondary)
                         }
                     }
-                    modelActions
+                    deskCard { modelActions }
                     if onApply != nil {
-                        translationActions
-                        spellcheckSection
-                        voiceSection
+                        deskCard { translationActions }
+                        deskCard { spellcheckSection }
+                        deskCard { voiceSection }
                     }
-                    searchSection
-                    contentsSection
+                    deskCard { searchSection }
+                    if !contents.isEmpty {
+                        deskCard { contentsSection }
+                    }
                 }
                 .padding(ModulaSpacing.md)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -533,12 +531,84 @@ struct ComposerWritingDeskView: View {
         }
     }
 
+    /// The desk's header card: the Moliboo mark beside the honesty
+    /// caption (suggestions are on-device, nothing is posted from here),
+    /// over the draft's numbers as one stat row.
+    private var deskHeader: some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            HStack(alignment: .top, spacing: ModulaSpacing.sm) {
+                Image(systemName: "pawprint.fill")
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(width: 38, height: 38)
+                    .contentShape(Circle())
+                    .modulaGlass(in: Circle())
+                    .accessibilityHidden(true)
+                Text("Suggestions run on this iPhone. Nothing changes until you accept it, and nothing is posted from here.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Divider()
+            stats
+        }
+        .padding(ModulaSpacing.md)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+        }
+    }
+
     private var stats: some View {
         let words = ComposerLongWriting.wordCount(text)
-        return Text("\(words) words · \(text.count) characters · about \(ComposerLongWriting.readingMinutes(words: words)) min to read")
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
-            .accessibilityIdentifier("composer.desk.stats")
+        let minutes = ComposerLongWriting.readingMinutes(words: words)
+        return HStack(spacing: ModulaSpacing.lg) {
+            deskStat(value: "\(words)", label: words == 1 ? "word" : "words")
+            deskStat(value: "\(text.count)", label: text.count == 1 ? "character" : "characters")
+            deskStat(value: "\(minutes)", label: "min to read")
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(words) words · \(text.count) characters · about \(minutes) min to read")
+        .accessibilityIdentifier("composer.desk.stats")
+    }
+
+    private func deskStat(value: String, label: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(value)
+                .font(.headline.monospacedDigit())
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    /// One designed section card, so every desk section sits on the
+    /// same surface with the same inset instead of floating on the sheet.
+    private func deskCard<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(ModulaSpacing.md)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+        }
+    }
+
+    /// One full-width glass action row, shared by every desk action so
+    /// the controls match the panel instead of the bordered-button look.
+    private func deskActionLabel(_ title: String, systemImage: String) -> some View {
+        Label(title, systemImage: systemImage)
+            .font(.subheadline.weight(.semibold))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, ModulaSpacing.md)
+            .frame(minHeight: 48)
+            .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
     }
 
     @ViewBuilder
@@ -570,12 +640,11 @@ struct ComposerWritingDeskView: View {
         Button {
             Task { await run(action) }
         } label: {
-            Label(action.label, systemImage: systemImage)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(minHeight: ModulaLayout.minimumTouch)
+            deskActionLabel(action.label, systemImage: systemImage)
         }
-        .buttonStyle(.bordered)
+        .buttonStyle(.plain)
         .disabled(!hasText || suggestionWorkBlocked)
+        .opacity(!hasText || suggestionWorkBlocked ? 0.5 : 1)
         .accessibilityIdentifier("composer.desk.\(action.rawValue)")
     }
 
@@ -618,22 +687,20 @@ struct ComposerWritingDeskView: View {
             Button {
                 Task { await translate(from: "en", to: "ro", label: "English to Romanian") }
             } label: {
-                Label("English to Romanian", systemImage: "translate")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(minHeight: ModulaLayout.minimumTouch)
+                deskActionLabel("English to Romanian", systemImage: "translate")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.plain)
             .disabled(!hasText || suggestionWorkBlocked)
+            .opacity(!hasText || suggestionWorkBlocked ? 0.5 : 1)
             .accessibilityIdentifier("composer.desk.translate.ro")
             Button {
                 Task { await translate(from: "ro", to: "en", label: "Romanian to English") }
             } label: {
-                Label("Romanian to English", systemImage: "translate")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(minHeight: ModulaLayout.minimumTouch)
+                deskActionLabel("Romanian to English", systemImage: "translate")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.plain)
             .disabled(!hasText || suggestionWorkBlocked)
+            .opacity(!hasText || suggestionWorkBlocked ? 0.5 : 1)
             .accessibilityIdentifier("composer.desk.translate.en")
             Text("Apple Translation on this iPhone. iOS may ask to download a language the first time.")
                 .font(.caption)
@@ -692,12 +759,11 @@ struct ComposerWritingDeskView: View {
                 spellFindings = ComposerSpellcheck.findings(in: text)
                 message = nil
             } label: {
-                Label("Check spelling", systemImage: "textformat.abc")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(minHeight: ModulaLayout.minimumTouch)
+                deskActionLabel("Check spelling", systemImage: "textformat.abc")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.plain)
             .disabled(!hasText || suggestionWorkBlocked)
+            .opacity(!hasText || suggestionWorkBlocked ? 0.5 : 1)
             .accessibilityIdentifier("composer.desk.spellcheck")
             if let findings = spellFindings {
                 if findings.isEmpty {
@@ -767,15 +833,14 @@ struct ComposerWritingDeskView: View {
                     }
                 )
             } label: {
-                Label(
+                deskActionLabel(
                     dictation.isListening ? "Stop dictating" : "Dictate into this draft",
                     systemImage: dictation.isListening ? "stop.fill" : "mic"
                 )
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(minHeight: ModulaLayout.minimumTouch)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.plain)
             .disabled(textMutationBlocked && !dictation.isListening)
+            .opacity(textMutationBlocked && !dictation.isListening ? 0.5 : 1)
             .accessibilityIdentifier("composer.desk.dictate")
             .accessibilityHint("Speech is recognised on this iPhone and written into your draft")
             Button {
@@ -789,12 +854,11 @@ struct ComposerWritingDeskView: View {
                 text += text.hasSuffix("\n\n") || text.isEmpty ? "" : "\n\n"
                 onApply?(text)
             } label: {
-                Label("New paragraph", systemImage: "paragraphsign")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(minHeight: ModulaLayout.minimumTouch)
+                deskActionLabel("New paragraph", systemImage: "paragraphsign")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.plain)
             .disabled(!hasText || textMutationBlocked || dictationActive)
+            .opacity(!hasText || textMutationBlocked || dictationActive ? 0.5 : 1)
             .accessibilityIdentifier("composer.desk.paragraph")
             if let status = dictation.status {
                 Text(status)
@@ -814,9 +878,7 @@ struct ComposerWritingDeskView: View {
     private var searchSection: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             Text("Find in this draft").font(.headline)
-            TextField("Words to find", text: $searchQuery)
-                .textFieldStyle(.roundedBorder)
-                .accessibilityIdentifier("composer.desk.search")
+            ModulaGlassSearchField(prompt: "Words to find", text: $searchQuery, identifier: "composer.desk.search")
             if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 let count = ComposerLongWriting.occurrences(of: searchQuery, in: text)
                 Text(count == 1 ? "1 match" : "\(count) matches")
@@ -881,8 +943,12 @@ struct ComposerWritingDeskView: View {
                     .accessibilityIdentifier("composer.desk.accept")
             }
         }
-        .padding(ModulaSpacing.sm)
-        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
+        .padding(ModulaSpacing.md)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+        }
         .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
     }
 
