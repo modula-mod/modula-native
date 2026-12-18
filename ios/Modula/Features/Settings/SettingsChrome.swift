@@ -1321,11 +1321,13 @@ struct PrivacySafetySettingsPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showsSetup) {
             Group {
-                NavigationStack {
-                    PasscodeSetupView(title: "App Lock") { passcode in
-                        try app.appLock.setPasscode(passcode)
-                        try app.appLock.setEnabled(true)
-                        app.refreshLaunchState()
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        PasscodeSetupView(title: "App Lock") { passcode in
+                            try app.appLock.setPasscode(passcode)
+                            try app.appLock.setEnabled(true)
+                            app.refreshLaunchState()
+                        }
                     }
                 }
             }
@@ -1333,9 +1335,11 @@ struct PrivacySafetySettingsPage: View {
         }
         .sheet(isPresented: $showsChange) {
             Group {
-                NavigationStack {
-                    PasscodeSetupView(title: "Change Passcode") { passcode in
-                        try app.appLock.setPasscode(passcode)
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        PasscodeSetupView(title: "Change Passcode") { passcode in
+                            try app.appLock.setPasscode(passcode)
+                        }
                     }
                 }
             }
@@ -1343,9 +1347,11 @@ struct PrivacySafetySettingsPage: View {
         }
         .sheet(item: $setupMethod) { method in
             Group {
-                NavigationStack {
-                    LockSecretSetupView(method: method) { secret in
-                        try app.appLock.setAlternativeSecret(secret, for: method)
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        LockSecretSetupView(method: method) { secret in
+                            try app.appLock.setAlternativeSecret(secret, for: method)
+                        }
                     }
                 }
             }

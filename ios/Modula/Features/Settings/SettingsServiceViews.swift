@@ -269,9 +269,11 @@ struct HelpContactView: View {
         .modulaRefreshable { await load() }
         .sheet(isPresented: $composing) {
             Group {
-                SupportCaseComposer(contact: contact) { opened in
-                    lastOpened = opened
-                    cases.insert(opened, at: 0)
+                ModulaSheet(sizing: .form) {
+                    SupportCaseComposer(contact: contact) { opened in
+                        lastOpened = opened
+                        cases.insert(opened, at: 0)
+                    }
                 }
             }
             .modulaSheetStyle()

@@ -91,7 +91,12 @@ struct FamilyCentreView: View {
         .task { await store.loadIfNeeded() }
         .modulaRefreshable { await store.refresh() }
         .sheet(isPresented: $showDateOfBirth) {
-            FamilyDateOfBirthView()
+            Group {
+                ModulaSheet(sizing: .form) {
+                    FamilyDateOfBirthView()
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 
@@ -342,7 +347,12 @@ struct TeenSafetySettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await store.loadIfNeeded() }
         .sheet(isPresented: $showDateOfBirth) {
-            FamilyDateOfBirthView()
+            Group {
+                ModulaSheet(sizing: .form) {
+                    FamilyDateOfBirthView()
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 
@@ -706,9 +716,14 @@ struct FamilyDashboardView: View {
             Text("You’ll stop seeing their dashboard and won’t be able to set their limits. They can still use Modula.")
         }
         .sheet(isPresented: $showReportSheet) {
-            if let child = store.selectedChild {
-                FamilyReportSheet(child: child)
+            Group {
+                ModulaSheet(sizing: .form) {
+                    if let child = store.selectedChild {
+                        FamilyReportSheet(child: child)
+                    }
+                }
             }
+            .modulaSheetStyle()
         }
     }
 

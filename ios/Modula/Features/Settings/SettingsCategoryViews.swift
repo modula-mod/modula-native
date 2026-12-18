@@ -331,11 +331,13 @@ struct AppLockSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showsSetup) {
             Group {
-                NavigationStack {
-                    PasscodeSetupView(title: "App Lock") { passcode in
-                        try app.appLock.setPasscode(passcode)
-                        try app.appLock.setEnabled(true)
-                        app.refreshLaunchState()
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        PasscodeSetupView(title: "App Lock") { passcode in
+                            try app.appLock.setPasscode(passcode)
+                            try app.appLock.setEnabled(true)
+                            app.refreshLaunchState()
+                        }
                     }
                 }
             }
@@ -343,9 +345,11 @@ struct AppLockSettingsView: View {
         }
         .sheet(isPresented: $showsChange) {
             Group {
-                NavigationStack {
-                    PasscodeSetupView(title: "Change Passcode") { passcode in
-                        try app.appLock.setPasscode(passcode)
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        PasscodeSetupView(title: "Change Passcode") { passcode in
+                            try app.appLock.setPasscode(passcode)
+                        }
                     }
                 }
             }
@@ -2694,22 +2698,27 @@ struct DeviceSettingsBackupGroup: View {
             }
         }
         .sheet(item: $pendingPlan) { plan in
-            DeviceSettingsRestorePreview(plan: plan) {
-                do {
-                    let count = try DeviceSettingsBackup.apply(plan)
-                    HapticEngine.shared.play(.success)
-                    withAnimation(motionPolicy.animation(.snappy)) { status = "Restored \(count) preferences." }
-                    keyCount = DeviceSettingsBackup.snapshot().count
-                } catch let error as DeviceSettingsBackup.BackupError {
-                    HapticEngine.shared.play(.failure)
-                    withAnimation(motionPolicy.animation(.snappy)) { status = error.userMessage }
-                } catch {
-                    HapticEngine.shared.play(.failure)
-                    withAnimation(motionPolicy.animation(.snappy)) { status = "The restore didn’t take, so your settings were put back as they were." }
+            Group {
+                ModulaSheet(sizing: .form) {
+                    DeviceSettingsRestorePreview(plan: plan) {
+                        do {
+                            let count = try DeviceSettingsBackup.apply(plan)
+                            HapticEngine.shared.play(.success)
+                            withAnimation(motionPolicy.animation(.snappy)) { status = "Restored \(count) preferences." }
+                            keyCount = DeviceSettingsBackup.snapshot().count
+                        } catch let error as DeviceSettingsBackup.BackupError {
+                            HapticEngine.shared.play(.failure)
+                            withAnimation(motionPolicy.animation(.snappy)) { status = error.userMessage }
+                        } catch {
+                            HapticEngine.shared.play(.failure)
+                            withAnimation(motionPolicy.animation(.snappy)) { status = "The restore didn’t take, so your settings were put back as they were." }
+                        }
+                        pendingPlan = nil
+                    }
                 }
-                pendingPlan = nil
+                }
             }
-        }
+            .modulaSheetStyle()
     }
 }
 

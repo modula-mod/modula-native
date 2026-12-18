@@ -148,12 +148,16 @@ struct AppearanceSettingsView: View {
             Button("Cancel", role: .cancel) { renamingLook = nil }
         }
         .sheet(isPresented: $showsAccentPicker) {
-            AccentColourPickerView(initialHex: store.storedAccentHex, scheme: effectiveScheme(store)) { hex in
-                if let match = AppearanceStore.Accent.allCases.first(where: { $0.hex.caseInsensitiveCompare(hex) == .orderedSame }) {
-                    store.selectNamedAccent(match)
-                    return true
+            Group {
+                ModulaSheet(sizing: .form) {
+                    AccentColourPickerView(initialHex: store.storedAccentHex, scheme: effectiveScheme(store)) { hex in
+                        if let match = AppearanceStore.Accent.allCases.first(where: { $0.hex.caseInsensitiveCompare(hex) == .orderedSame }) {
+                            store.selectNamedAccent(match)
+                            return true
+                        }
+                        return store.selectCustomAccent(hex: hex)
+                    }
                 }
-                return store.selectCustomAccent(hex: hex)
             }
             .modulaSheetStyle()
         }
