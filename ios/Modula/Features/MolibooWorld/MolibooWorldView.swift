@@ -148,12 +148,21 @@ enum MolibooHomeInsets {
         shellReserved + (composerShown ? max(composerHeight, 0) : 0) + breathingRoom
     }
 
-    /// Extra room on the edge notch's side, beyond the sheet's own
-    /// horizontal padding: the notch at its awake depth plus a gap,
-    /// so no card or action ever runs under the flag. Zero when no
-    /// notch is built (off, or accessibility sizes).
-    static func notchClearance(notchBuilt: Bool, sheetPadding: CGFloat) -> CGFloat {
-        notchBuilt ? max(0, ProductHubDistricts.notchAwakeDepth + 8 - sheetPadding) : 0
+    /// The breathing gap between the awake notch and the content
+    /// column that reserves its side.
+    static let notchGap: CGFloat = 8
+
+    /// The width the home's content column reserves on the edge
+    /// notch's side: the notch at its awake depth -- the widest the
+    /// picker ever gets, read from the picker's own metrics so the
+    /// two never drift -- plus the gap. The whole column (the facts
+    /// sheet and the chat bar alike) is laid out in the width that
+    /// remains and centred there, so no card or action ever runs
+    /// under the flag and the column never centres on space the
+    /// flag owns. Zero when no notch is built (off, or
+    /// accessibility sizes).
+    static func contentReservation(notchBuilt: Bool) -> CGFloat {
+        notchBuilt ? ProductHubDistricts.notchAwakeDepth + notchGap : 0
     }
 }
 
@@ -356,8 +365,10 @@ struct MolibooWorldView: View {
         (ProductHubSpineSide(rawValue: modeReelSide) ?? .right) != .off
             && dynamicTypeSize < .accessibility1 && shows("stage") && residentState.isResident
     }
-    private var notchClearance: CGFloat {
-        MolibooHomeInsets.notchClearance(notchBuilt: notchInLayout, sheetPadding: ModulaSpacing.lg)
+    /// The width this visit's layout reserves on the notch's side,
+    /// taken by the content column and the chat bar alike.
+    private var contentReservation: CGFloat {
+        MolibooHomeInsets.contentReservation(notchBuilt: notchInLayout)
     }
     /// The notch is physical (left / right), padding is leading /
     /// trailing: map, never assume.
@@ -547,9 +558,6 @@ struct MolibooWorldView: View {
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.25),
                                value: greetingStore?.line)
                     .padding(.horizontal, ModulaSpacing.lg)
-                    // The mode flag owns its edge: cards and actions
-                    // stop clear of it instead of running underneath.
-                    .padding(notchEdge, notchClearance)
                     .frame(maxWidth: 860)
                     .padding(.top, ModulaSpacing.lg)
                     // Extra bottom room so the last cards settle fully
@@ -563,6 +571,13 @@ struct MolibooWorldView: View {
                         in: UnevenRoundedRectangle(topLeadingRadius: 36, topTrailingRadius: 36,
                                                    style: .continuous))
                     .shadow(color: .black.opacity(0.14), radius: 24, y: -6)
+                    // The mode flag owns its edge: the whole sheet
+                    // is laid out in the width left after reserving
+                    // the notch's side and centres there, so no card
+                    // or action ever runs underneath the flag and
+                    // the column never centres on space the flag
+                    // owns (Andrei, 2026-12-18).
+                    .padding(notchEdge, contentReservation)
                 }
             }
             .scrollIndicators(.hidden)
@@ -604,6 +619,9 @@ struct MolibooWorldView: View {
                 if shows("composer"), residentState.isResident {
                     composer
                         .padding(.horizontal, ModulaSpacing.md).padding(.top, 10).padding(.bottom, ModulaSpacing.xs)
+                        // The chat bar lives in the same reserved
+                        // column as the sheet above it.
+                        .padding(notchEdge, contentReservation)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
                             if abs($0 - composerHeight) > 0.5 { composerHeight = $0 }
                         }
