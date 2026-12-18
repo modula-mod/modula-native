@@ -2018,6 +2018,7 @@ struct ChannelCreateView: View {
             }
             Section("Channel") {
                 TextField("Channel name", text: $title)
+                    .modulaTextFieldStyle(.plain)
                     .focused($focus, equals: .title)
                     .submitLabel(.next)
                     .onSubmit { focus = .description }
@@ -2028,6 +2029,7 @@ struct ChannelCreateView: View {
                 // Find 921: Name's return key goes here; this multiline
                 // field keeps Return for new lines and never creates.
                 TextField("What is this channel about? (optional)", text: $description, axis: .vertical)
+                    .modulaTextFieldStyle(.plain)
                     .lineLimit(3...)
                     .focused($focus, equals: .description)
                     .accessibilityIdentifier("channels.create.description")
@@ -2112,6 +2114,7 @@ struct ChannelEditView: View {
             }
             Section("Channel") {
                 TextField("Channel name", text: $title)
+                    .modulaTextFieldStyle(.plain)
                     .focused($focus, equals: .title)
                     .submitLabel(.next)
                     .onSubmit { focus = .description }
@@ -2120,6 +2123,7 @@ struct ChannelEditView: View {
                     .font(.caption)
                     .foregroundStyle(trimmedTitle.count > 80 ? .red : .secondary)
                 TextField("What is this channel about? (optional)", text: $description, axis: .vertical)
+                    .modulaTextFieldStyle(.plain)
                     .lineLimit(3...)
                     .focused($focus, equals: .description)
                     .accessibilityIdentifier("channels.edit.description")
