@@ -1116,6 +1116,7 @@ struct StoryTray: View {
         // times (ForEach, composer check, suggestions), and the suggestions walked every Home feed.
         let displayGroups = self.displayGroups
         let suggestions: [SocialAuthor] = compact ? [] : self.suggestedAuthors(excluding: displayGroups)
+        let titles = trayTitles(groups: displayGroups, suggestions: suggestions)
         return ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top,
                        spacing: morphs ? StoriesLiquidMorph.lerp(10, 12, morphProgress) : (compact ? 8 : 10)) {
@@ -1123,13 +1124,13 @@ struct StoryTray: View {
                     composerCell
                 }
                 ForEach(displayGroups) { group in
-                    groupCell(group)
+                    groupCell(group, title: titles["group:\(group.id)"] ?? trayTitle(group))
                 }
                 // Nobody you follow has a story up: show people from your feed as dashed
                 // "suggested" rings (tap to their identity) so the row isn't just "Your story".
                 if !compact {
                     ForEach(suggestions) { author in
-                        suggestionCell(author)
+                        suggestionCell(author, title: titles["author:\(author.id)"] ?? author.displayName)
                     }
                 }
             }
@@ -1206,7 +1207,7 @@ struct StoryTray: View {
         .accessibilityIdentifier("home.story.own")
     }
 
-    private func groupCell(_ group: StoryGroup) -> some View {
+    private func groupCell(_ group: StoryGroup, title: String) -> some View {
         Button {
             perform {
                 onSelect(group)
@@ -1215,7 +1216,7 @@ struct StoryTray: View {
         } label: {
             if morphs {
                 StoriesLiquidCell(kind: group.isComposerPlaceholder ? .create : .story,
-                                  title: trayTitle(group), subtitle: morphSubtitle(group),
+                                  title: title, subtitle: morphSubtitle(group),
                                   initials: group.author.initials, avatarURL: group.author.avatarURL,
                                   group: group, accent: app.appearance.liveAccent,
                                   progress: morphProgress, labelHeight: morphLabelHeight)
@@ -1224,7 +1225,7 @@ struct StoryTray: View {
                 trayCell(
                     avatar: StoryAvatar(group: group, size: avatarSize, accent: app.appearance.liveAccent)
                         .modulaHeroSource("story", key: group.id),
-                    title: trayTitle(group)
+                    title: title
                 )
             }
         }
@@ -1279,7 +1280,7 @@ struct StoryTray: View {
         }
     }
 
-    private func suggestionCell(_ author: SocialAuthor) -> some View {
+    private func suggestionCell(_ author: SocialAuthor, title: String) -> some View {
         Button {
             perform {
                 app.navigation.push(.profile(author.routeID, .overview))
@@ -1288,7 +1289,7 @@ struct StoryTray: View {
         } label: {
             if morphs {
                 StoriesLiquidCell(kind: .noStory,
-                                  title: author.displayName.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? author.displayName,
+                                  title: title,
                                   subtitle: "No story yet", initials: author.initials,
                                   avatarURL: author.avatarURL, group: nil,
                                   accent: app.appearance.liveAccent, progress: morphProgress,
@@ -1307,7 +1308,7 @@ struct StoryTray: View {
                                 style: StrokeStyle(lineWidth: 1.5, dash: [3, 3])
                             )
                         ),
-                    title: author.displayName.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? author.displayName,
+                    title: title,
                     secondary: true
                 )
             }
@@ -1353,6 +1354,56 @@ struct StoryTray: View {
         if group.isOwn { return "Your story" }
         let name = group.author.displayName.trimmingCharacters(in: .whitespaces)
         return name.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? name
+    }
+
+    /// Tray titles, disambiguated (audit B10): two different identities
+    /// can share a first name — the row showed two tiles both reading
+    /// "Andrei" with nothing to tell them apart, because titles are
+    /// first names while the de-duplication compares full names. A
+    /// first name that is unique in the row stays; one that collides
+    /// falls back to the full name, and if that collides too, the
+    /// handle decides. Nobody is renamed when their short title
+    /// already reads clearly on its own.
+    private func trayTitles(groups: [StoryGroup], suggestions: [SocialAuthor]) -> [String: String] {
+        struct Entry {
+            let key: String
+            let short: String
+            let full: String
+            let handle: String
+        }
+        func shortName(_ displayName: String) -> String {
+            let name = displayName.trimmingCharacters(in: .whitespaces)
+            return name.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? name
+        }
+        var entries: [Entry] = []
+        for group in groups where !group.isOwn {
+            entries.append(Entry(
+                key: "group:\(group.id)",
+                short: trayTitle(group),
+                full: group.author.displayName.trimmingCharacters(in: .whitespaces),
+                handle: group.author.handle
+            ))
+        }
+        for author in suggestions {
+            entries.append(Entry(
+                key: "author:\(author.id)",
+                short: shortName(author.displayName),
+                full: author.displayName.trimmingCharacters(in: .whitespaces),
+                handle: author.handle
+            ))
+        }
+        var titles: [String: String] = [:]
+        for entry in entries {
+            let sameShort = entries.filter { $0.short.lowercased() == entry.short.lowercased() }
+            if sameShort.count <= 1 {
+                titles[entry.key] = entry.short
+            } else if sameShort.filter({ $0.full.lowercased() == entry.full.lowercased() }).count <= 1 {
+                titles[entry.key] = entry.full
+            } else {
+                titles[entry.key] = entry.handle.isEmpty ? entry.full : "\(entry.full) (@\(entry.handle))"
+            }
+        }
+        return titles
     }
 
     /// People from your feeds shown after real stories while the row is short. Never you,

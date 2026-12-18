@@ -3677,12 +3677,18 @@ struct BoardView: View {
         let layout = store.layout
         GeometryReader { outer in
             let topClearance = outer.safeAreaInsets.top
-            // Embedded, the shell floats its accessory strip and tab
-            // capsule over the Board: the last widget must be able to
-            // rest clear of both, which the standalone clearance
-            // (safe bottom + dots) never included (2026-12-15 QA).
+            // The shell floats its accessory strip and tab capsule
+            // over the Board in both of its homes — embedded in Home's
+            // Board tab and pushed as its own page — so the last
+            // widget must be able to rest clear of the chrome either
+            // way. The standalone allowance (safe bottom + dots room)
+            // never included the capsule, and the last tile sat half
+            // under it (2026-12-15 QA for embedded; audit B11 for the
+            // pushed page). Where no shell provides metrics the
+            // environment default reserves nothing, so a shell-less
+            // Board keeps the old allowance.
             let bottomClearance = BoardEdges.bottomClearance(safeBottom: outer.safeAreaInsets.bottom, pages: layout.pages.count)
-                + (isEmbedded ? shellChromeMetrics.reservedBottomHeight : 0)
+                + shellChromeMetrics.reservedBottomHeight
             ZStack {
                 // No wallpaper (deleted 2026-12-17): the canvas, and
                 // the ambience lives inside the tiles themselves.
@@ -3745,7 +3751,7 @@ struct BoardView: View {
                     }
                     if layout.pages.count > 1 {
                         BoardPageDots(count: layout.pages.count, page: $page)
-                            .padding(.bottom, isEmbedded ? shellChromeMetrics.reservedBottomHeight + 8 : 12)
+                            .padding(.bottom, shellChromeMetrics.reservedBottomHeight + 8)
                     }
                 }
             }
@@ -3850,6 +3856,17 @@ struct BoardView: View {
             } else {
                 ModulaHeaderActionGroup {
                     addWidgetButton
+                    // Edit gets its own visible control in the Board's
+                    // chrome: it used to live only inside the overflow
+                    // menu and behind a long press, so the Board read
+                    // as fixed when it is anything but (audit B11
+                    // follow-on). The menu keeps its own Edit Board
+                    // item for anyone already looking there.
+                    Button { startEditing() } label: {
+                        Image(systemName: "square.and.pencil")
+                    }
+                    .accessibilityLabel("Edit Board")
+                    .accessibilityIdentifier("board.edit")
                     Menu {
                         Button("Add Widget", systemImage: "plus.square.on.square") { showsGallery = true }
                         Button("Edit Board", systemImage: "square.and.pencil") { startEditing() }

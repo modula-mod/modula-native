@@ -3824,7 +3824,7 @@ private struct HomeModulesBanner: View {
                     HapticEngine.shared.play(.navigation)
                 } label: {
                     HStack(spacing: 8) {
-                        Text(app.catalogue.installedIDs.isEmpty ? "Explore what you can add to Modula" : "\(app.catalogue.installedIDs.count) installed")
+                        Text(app.catalogue.installedIDs.isEmpty ? "Explore what you can add to modula" : "\(app.catalogue.installedIDs.count) installed")
                             .font(.subheadline.weight(.medium)).foregroundStyle(.primary)
                         Spacer(minLength: 8)
                         Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.tertiary)
