@@ -224,18 +224,23 @@ struct ProductUIHostView: View {
             get: { previewURL != nil },
             set: { if !$0 { previewURL = nil } }
         )) {
-            if let previewURL {
-                NavigationStack {
-                    ModuleAttachmentPreview(url: previewURL)
-                        .navigationTitle(previewFilename)
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .confirmationAction) {
-                                Button("Done") { self.previewURL = nil }
-                            }
+            Group {
+                ModulaSheet(sizing: .full) {
+                    if let previewURL {
+                        NavigationStack {
+                            ModuleAttachmentPreview(url: previewURL)
+                                .navigationTitle(previewFilename)
+                                .navigationBarTitleDisplayMode(.inline)
+                                .toolbar {
+                                    ToolbarItem(placement: .confirmationAction) {
+                                        Button("Done") { self.previewURL = nil }
+                                    }
+                                }
                         }
+                    }
                 }
             }
+            .modulaSheetStyle()
         }
         .confirmationDialog("Unsaved changes", isPresented: Binding(
             get: { runtime.showsUnsavedChanges },

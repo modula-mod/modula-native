@@ -58,12 +58,17 @@ struct StarterPacksScreen: View {
         .task { await app.starterPacks.loadMyPacksIfNeeded() }
         .modulaRefreshable { await app.starterPacks.refreshMyPacks() }
         .sheet(isPresented: $showingCreate) {
-            NavigationStack {
-                StarterPackCreateView { pack in
-                    showingCreate = false
-                    app.navigation.push(.starterPack(.detail(pack.id)))
+            Group {
+                ModulaSheet(sizing: .form) {
+                    NavigationStack {
+                        StarterPackCreateView { pack in
+                            showingCreate = false
+                            app.navigation.push(.starterPack(.detail(pack.id)))
+                        }
+                    }
                 }
             }
+            .modulaSheetStyle()
         }
         .overlay(alignment: .bottom) {
             if let message = app.starterPacks.actionError {

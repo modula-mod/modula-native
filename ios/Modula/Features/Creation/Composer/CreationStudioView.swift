@@ -211,24 +211,32 @@ struct CreationStudioView: View {
                  : "\(missing) photos or videos have no description. Descriptions help people who use VoiceOver.")
         }
         .sheet(isPresented: $showsLens) {
-            ComposerLensSheet(
-                audience: store.draft.audience,
-                replyPermission: store.draft.effectiveReplyPermission,
-                identityName: lensIdentityName,
-                identityKind: lensIdentityKind,
-                hasMedia: !store.draft.media.isEmpty,
-                scheduled: store.draft.scheduledAt != nil,
-                findings: privacyFindings(store),
-                onCustomise: { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showsDockCustomise = true } }
-            )
+            Group {
+                ModulaSheet(sizing: .form) {
+                    ComposerLensSheet(
+                        audience: store.draft.audience,
+                        replyPermission: store.draft.effectiveReplyPermission,
+                        identityName: lensIdentityName,
+                        identityKind: lensIdentityKind,
+                        hasMedia: !store.draft.media.isEmpty,
+                        scheduled: store.draft.scheduledAt != nil,
+                        findings: privacyFindings(store),
+                        onCustomise: { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showsDockCustomise = true } }
+                    )
+                }
+            }
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showsDockCustomise) {
-            ComposerDockCustomiseSheet(
-                scope: dockScope,
-                tools: builtInToolDescriptors(store),
-                forgeTools: forgeToolDescriptors
-            )
+            Group {
+                ModulaSheet(sizing: .form) {
+                    ComposerDockCustomiseSheet(
+                        scope: dockScope,
+                        tools: builtInToolDescriptors(store),
+                        forgeTools: forgeToolDescriptors
+                    )
+                }
+            }
             .modulaSheetStyle()
         }
         .alert("Not posted", isPresented: Binding(

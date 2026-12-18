@@ -174,13 +174,18 @@ struct HandlesView: View {
                 await loadWatchlist()
             }
             .sheet(item: $stepUpFor) { target in
-                PasswordStepUpSheet(reason: "Confirm it’s you before changing your handle.") {
-                    // Bound to the identity that chose the handle: if the
-                    // account changed while the sheet was up, this must
-                    // never claim it for whoever is signed in now.
-                    guard target.accountID == accountID else { return }
-                    Task { await claim(target.handle) }
+                Group {
+                    ModulaSheet(sizing: .form) {
+                        PasswordStepUpSheet(reason: "Confirm it’s you before changing your handle.") {
+                            // Bound to the identity that chose the handle: if the
+                            // account changed while the sheet was up, this must
+                            // never claim it for whoever is signed in now.
+                            guard target.accountID == accountID else { return }
+                            Task { await claim(target.handle) }
+                        }
+                    }
                 }
+                .modulaSheetStyle()
             }
             .accessibilityIdentifier("handles")
         }

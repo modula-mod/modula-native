@@ -116,9 +116,14 @@ struct MolibooGenesisCertificatesPanel: View {
             .frame(maxWidth: .infinity)
         }
         .sheet(isPresented: $showRename) {
-            if let genesis = store.genesis {
-                MolibooGenesisRenameSheet(genesis: genesis, store: store)
+            Group {
+                ModulaSheet(sizing: .form) {
+                    if let genesis = store.genesis {
+                        MolibooGenesisRenameSheet(genesis: genesis, store: store)
+                    }
+                }
             }
+            .modulaSheetStyle()
         }
     }
 }
@@ -320,16 +325,20 @@ struct MolibooGenesisCertificateEntry: View {
         .accessibilityIdentifier("genesis.certificate.entry")
         .accessibilityHint("Opens your Moliboo's identity and certificates")
         .sheet(isPresented: $shown) {
-            NavigationStack {
-                MolibooGenesisCertificatesPanel(characterID: characterID)
-                    .navigationTitle("Certificates")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done") { shown = false }
-                                .accessibilityIdentifier("genesis.certificate.done")
-                        }
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        MolibooGenesisCertificatesPanel(characterID: characterID)
+                            .navigationTitle("Certificates")
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar {
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("Done") { shown = false }
+                                        .accessibilityIdentifier("genesis.certificate.done")
+                                }
+                            }
                     }
+                }
             }
             .modulaSheetStyle()
         }

@@ -283,10 +283,15 @@ struct MoneyPanelView: View {
                 app.navigation.open(route)
             }
         }) {
-            FinanceDiscoverySheet { route in
-                financePendingRoute = route
-                showsFinance = false
+            Group {
+                ModulaSheet(sizing: .full) {
+                    FinanceDiscoverySheet { route in
+                        financePendingRoute = route
+                        showsFinance = false
+                    }
+                }
             }
+            .modulaSheetStyle()
         }
     }
 

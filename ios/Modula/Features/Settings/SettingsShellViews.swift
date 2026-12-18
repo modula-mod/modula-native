@@ -565,7 +565,14 @@ struct ChatsSettingsHost: View {
                         }
                     }
                 }
-                .sheet(isPresented: $showsQuickReplies) { QuickRepliesManageSheet().modulaSheetStyle() }
+                .sheet(isPresented: $showsQuickReplies) {
+                    Group {
+                        ModulaSheet(sizing: .form) {
+                            QuickRepliesManageSheet()
+                        }
+                    }
+                    .modulaSheetStyle()
+                }
                 // Round 15: pinned chats as a grid of avatars at the top of the inbox.
                 SettingsGroup(title: "Inbox") {
                     ModulaGlassToggleRow(title: "Pinned chats as avatars", detail: "Big avatars at the top, with unread messages above them",

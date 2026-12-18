@@ -434,11 +434,16 @@ struct CommentFileRow: View {
             get: { localURL != nil },
             set: { if !$0 { discardLocalCopy() } }
         )) {
-            if let localURL {
-                ModulaLocalFilePreviewSheet(url: localURL, title: name, shareGate: .post(postID)) {
-                    discardLocalCopy()
+            Group {
+                ModulaSheet(sizing: .full) {
+                    if let localURL {
+                        ModulaLocalFilePreviewSheet(url: localURL, title: name, shareGate: .post(postID)) {
+                            discardLocalCopy()
+                        }
+                    }
                 }
             }
+            .modulaSheetStyle()
         }
         .accessibilityLabel("File \(name)")
         .accessibilityHint("Opens a preview")
