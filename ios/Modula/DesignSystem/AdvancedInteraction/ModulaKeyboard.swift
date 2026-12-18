@@ -17,6 +17,16 @@ import UIKit
 // per-identity list, clearable in Settings and purged with the account.
 // Secure, password, payment, email and handle fields never get it --
 // eligibility is opt-in at the editor, and those fields are not editors.
+//
+// Emoji is not a page of this keyboard any more (Andrei, 2026-12-18:
+// "we have a button for emojis inside the keyboard, should open the one
+// we already have"). The emoji key asks the surface for its real emoji
+// panel -- the same Emoji/Faces/Stickers panel, with search, frequently
+// used and categories, that the field's own emoji button opens -- and
+// the keyboard steps aside while it is up, exactly as it does for the
+// "+" tray; tapping the text brings the keyboard back. A surface with
+// no panel hands no handler, and then the keyboard has no emoji key at
+// all: never a second, lesser grid of the keyboard's own.
 
 enum ModulaKeyboardLanguage: String, CaseIterable, Sendable {
     case english = "en"
@@ -44,12 +54,6 @@ enum ModulaKeyboardLogic {
         ["_", "\\", "|", "~", "<", ">", "€", "$", "•", "·"],
         [".", ",", "?", "!", "'", "…", "—"],
     ]
-    static let emojiRows = [
-        ["😀", "😂", "🥰", "😍", "😎", "🤔", "😮", "😢", "🙏", "👀"],
-        ["❤️", "🔥", "👍", "👏", "🎉", "✨", "💡", "🤞", "🫶", "💪"],
-        ["🌸", "⭐️", "🌙", "☀️", "🍀", "🎮", "📸", "🎵"],
-    ]
-
     /// Long-press alternates. Romanian diacritics are first in Romanian;
     /// they stay reachable in English too, because people mix languages.
     static func alternates(for key: String, language: ModulaKeyboardLanguage) -> [String] {
@@ -278,6 +282,15 @@ enum ModulaKeyboardFormattingPolicy {
     }
 }
 
+/// Where the keyboard's emoji key leads. Pure, so the one-picker rule
+/// is testable: a surface with the app's emoji panel hands the keyboard
+/// a handler and the key opens that panel; a surface without one gets
+/// no emoji key at all, rather than a cut-down grid of the keyboard's
+/// own (Andrei, 2026-12-18).
+enum ModulaKeyboardEmojiPolicy {
+    static func showsEmojiKey(hasPanelHandler: Bool) -> Bool { hasPanelHandler }
+}
+
 /// What an editor hands the keyboard. `identity` nil means suggestions
 /// still work but nothing is learned.
 struct ModulaKeyboardConfiguration {
@@ -295,6 +308,13 @@ struct ModulaKeyboardConfiguration {
     /// tools return the moment Apple's keyboard takes over.
     var onKeyboardChange: ((Bool) -> Void)?
     var onReturn: () -> Void = {}
+    /// The surface's real emoji panel (Emoji/Faces/Stickers, search,
+    /// frequently used, categories) -- the same panel, state and
+    /// presentation the field's own emoji button opens. The keyboard's
+    /// emoji key calls this and the surface swaps the keyboard for the
+    /// panel; nil means the surface has no panel, and the keyboard
+    /// shows no emoji key at all.
+    var onEmojiPanel: (() -> Void)? = nil
 }
 
 /// Owns the input view and the Apple-side accessory for one editor, and
@@ -415,15 +435,16 @@ final class ModulaKeyboardView: UIInputView {
             let formattingChanged = (configuration.formatting == nil) != (oldValue.formatting == nil)
                 || (formattingShown
                     && (configuration.formatting?.onTranslate == nil) != (oldValue.formatting?.onTranslate == nil))
+            let emojiPanelChanged = (configuration.onEmojiPanel == nil) != (oldValue.onEmojiPanel == nil)
             if configuration.returnSends != oldValue.returnSends || configuration.tint != oldValue.tint
-                || formattingChanged {
+                || formattingChanged || emojiPanelChanged {
                 rebuild()
             }
         }
     }
     var onApple: () -> Void = {}
 
-    private enum Page { case letters, numbers, symbols, emoji }
+    private enum Page { case letters, numbers, symbols }
     private var page: Page = .letters
     private var shifted = false
     private var capsLocked = false
@@ -662,8 +683,6 @@ final class ModulaKeyboardView: UIInputView {
             let pageRows = page == .numbers ? ModulaKeyboardLogic.numberRows : ModulaKeyboardLogic.symbolRows
             rows = [keyRow(pageRows[0]), keyRow(pageRows[1]),
                     thirdRow(pageRows[2], pageKey: page == .numbers ? "#+=" : "123")]
-        case .emoji:
-            rows = ModulaKeyboardLogic.emojiRows.map { keyRow($0, emoji: true) }
         }
         rows.append(bottomRow())
         rows.forEach { root.addArrangedSubview($0) }
@@ -872,9 +891,9 @@ final class ModulaKeyboardView: UIInputView {
         return wrapper
     }
 
-    private func keyRow(_ keys: [String], emoji: Bool = false) -> UIStackView {
-        let stack = UIStackView(arrangedSubviews: keys.map { keyButton($0, emoji: emoji) })
-        stack.spacing = 5
+    private func keyRow(_ keys: [String]) -> UIStackView {
+        let stack = UIStackView(arrangedSubviews: keys.map { keyButton($0) })
+        stack.spacing = 6
         stack.distribution = .fillEqually
         return stack
     }
@@ -923,14 +942,15 @@ final class ModulaKeyboardView: UIInputView {
         return stack
     }
 
-    /// 123, emoji, a wide space bar naming the language, a full stop and
-    /// return -- the proportions fingers already know. The permanent
+    /// 123, the emoji key where the surface has its real panel, a wide
+    /// space bar naming the language, a full stop and return -- the
+    /// proportions fingers already know. The permanent
     /// cursor arrows are gone: holding the space bar and dragging moves
     /// the caret, and VoiceOver gets the same moves as custom actions.
     private func bottomRow() -> UIStackView {
         let stack = UIStackView()
         stack.spacing = 6
-        let showsNumbers = page == .letters || page == .emoji
+        let showsNumbers = page == .letters
         let pageButton = functionButton(showsNumbers ? "123" : "ABC",
                                         label: showsNumbers ? "Numbers and symbols" : "Letters",
                                         id: "keyboard.page") { [weak self] in
@@ -938,12 +958,13 @@ final class ModulaKeyboardView: UIInputView {
             page = showsNumbers ? .numbers : .letters
             rebuild()
         }
-        let emoji = functionButton(nil, symbol: page == .emoji ? "keyboard" : "face.smiling",
-                                   label: page == .emoji ? "Letters" : "Emoji",
-                                   id: "keyboard.emoji") { [weak self] in
-            guard let self else { return }
-            page = page == .emoji ? .letters : .emoji
-            rebuild()
+        // The emoji key is the panel's key now: it asks the surface for
+        // the real emoji panel and the keyboard steps aside for it, and
+        // tapping the text brings the keyboard back. No handler from
+        // the surface, no key -- never the keyboard's own lesser grid.
+        let emoji: UIButton? = configuration.onEmojiPanel == nil ? nil : functionButton(
+            nil, symbol: "face.smiling", label: "Emoji", id: "keyboard.emoji") { [weak self] in
+            self?.configuration.onEmojiPanel?()
         }
         let space = keyButton(language.title, space: true)
         space.accessibilityLabel = "Space"
@@ -974,9 +995,13 @@ final class ModulaKeyboardView: UIInputView {
             key.pressed = colours.primaryPressed
         }
         ret.tintColor = colours.primaryInk
-        [pageButton, emoji, space, punctuation, ret].forEach { stack.addArrangedSubview($0) }
+        stack.addArrangedSubview(pageButton)
+        if let emoji { stack.addArrangedSubview(emoji) }
+        [space, punctuation, ret].forEach { stack.addArrangedSubview($0) }
         pageButton.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.13).isActive = true
-        emoji.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.11).isActive = true
+        if let emoji {
+            emoji.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.11).isActive = true
+        }
         punctuation.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.09).isActive = true
         ret.widthAnchor.constraint(equalTo: stack.widthAnchor, multiplier: 0.15).isActive = true
         return stack
@@ -1024,7 +1049,7 @@ final class ModulaKeyboardView: UIInputView {
         let colours = colours
         button.resting = function ? colours.function : colours.key
         button.pressed = function ? colours.functionPressed : colours.keyPressed
-        button.layer.cornerRadius = 9
+        button.layer.cornerRadius = 10
         button.layer.cornerCurve = .continuous
         button.layer.borderWidth = traitCollection.accessibilityContrast == .high ? 1 : 0.5
         button.layer.borderColor = colours.edge.cgColor
@@ -1053,19 +1078,18 @@ final class ModulaKeyboardView: UIInputView {
                 withConfiguration: UIImage.SymbolConfiguration(pointSize: size, weight: weight))
     }
 
-    private func keyButton(_ key: String, emoji: Bool = false, space: Bool = false) -> UIButton {
+    private func keyButton(_ key: String, space: Bool = false) -> UIButton {
         let button = styled()
         button.setTitle(key, for: .normal)
         button.setTitleColor(space ? colours.secondaryInk : colours.ink, for: .normal)
-        button.titleLabel?.font = emoji ? font(27, style: .title2, maximum: 34)
-            : space ? font(15, weight: .medium, style: .subheadline, maximum: 19)
+        button.titleLabel?.font = space ? font(15, weight: .medium, style: .subheadline, maximum: 19)
             : font(page == .letters ? 24 : 20, maximum: page == .letters ? 30 : 26)
         button.accessibilityLabel = key
         button.addAction(UIAction { [weak self] _ in
             guard let self else { return }
             if space { spaceTapped() } else { insert(key); afterCharacter() }
         }, for: .touchUpInside)
-        if !emoji && !space {
+        if !space {
             button.addAction(UIAction { [weak self, weak button] _ in
                 guard let self, let button else { return }
                 showPreview(key, over: button)
@@ -1146,7 +1170,7 @@ final class ModulaKeyboardView: UIInputView {
 
     private func deleteButton() -> UIButton {
         let button = styled(function: true)
-        button.setImage(symbol("delete.left", size: 21), for: .normal)
+        button.setImage(symbol("delete.left", size: 20), for: .normal)
         button.tintColor = colours.ink
         button.accessibilityLabel = "Delete"
         button.accessibilityIdentifier = "keyboard.delete"

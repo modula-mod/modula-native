@@ -196,6 +196,15 @@ final class ModulaKeyboardTests: XCTestCase {
         }
     }
 
+    func testEmojiKeyOnlyEverOpensTheRealPanel() {
+        // Andrei, 2026-12-18: one emoji experience. The keyboard's
+        // emoji key exists only where the surface hands it the real
+        // emoji panel to open; without a handler there is no key, and
+        // the keyboard keeps no emoji page of its own to fall back to.
+        XCTAssertTrue(ModulaKeyboardEmojiPolicy.showsEmojiKey(hasPanelHandler: true))
+        XCTAssertFalse(ModulaKeyboardEmojiPolicy.showsEmojiKey(hasPanelHandler: false))
+    }
+
     func testKeyboardIsOffByDefaultAndPurgedWithAccount() {
         let defaults = defaults()
         XCTAssertNil(defaults.object(forKey: ModulaPreferences.Key.modulaKeyboard))

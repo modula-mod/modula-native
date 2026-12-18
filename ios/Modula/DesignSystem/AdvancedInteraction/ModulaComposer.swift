@@ -472,6 +472,16 @@ struct ModulaComposer: View {
                           mediaPanelOpen: mediaPanelActive?.wrappedValue == true)
     }
 
+    /// What the modula keyboard's emoji key asks for: this composer's
+    /// real emoji panel, opened through the same dock state as every
+    /// other request for it -- keyboard off, tray closed, panel up, and
+    /// tapping the text brings the keyboard back. Nil while the host
+    /// gave this composer no panel binding: no panel, no emoji key.
+    private var keyboardEmojiPanelRequest: (() -> Void)? {
+        guard mediaPanelActive != nil else { return nil }
+        return { apply(dockState.openingMediaPanel()) }
+    }
+
     /// All three in one action, so the dock never renders a frame with
     /// the keyboard and a panel up together.
     private func apply(_ next: ComposerDockState) {
@@ -922,6 +932,7 @@ struct ModulaComposer: View {
                         onLink: { linkSheet = .link },
                         onTranslate: state.trimmed.isEmpty ? nil : { showTranslate = true }) : nil,
                     onModulaKeyboardChange: { modulaKeyboardShowing = $0 },
+                    onKeyboardEmojiPanel: keyboardEmojiPanelRequest,
                     writingTools: writingTools
                 )
                 .overlay(alignment: .topLeading) {

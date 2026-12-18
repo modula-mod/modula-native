@@ -1029,6 +1029,11 @@ struct ModulaRichTextEditor: UIViewRepresentable {
     /// Which keyboard is really showing, so a host can hand its field
     /// tools back the moment the person switches to Apple's.
     var onModulaKeyboardChange: ((Bool) -> Void)? = nil
+    /// The surface's real emoji panel, for the modula keyboard's emoji
+    /// key (Andrei, 2026-12-18): the same panel, state and presentation
+    /// the surface's own emoji button uses. Nil leaves the keyboard
+    /// without an emoji key, never with a lesser grid of its own.
+    var onKeyboardEmojiPanel: (() -> Void)? = nil
     /// Find 560: fail closed. A surface opts in by name; chat, In-Mail
     /// and other sensitive composers never do until Writing Tools data
     /// handling is verified on a real device.
@@ -1072,7 +1077,8 @@ struct ModulaRichTextEditor: UIViewRepresentable {
                 tint: keyboardTint,
                 formatting: keyboardFormatting,
                 onKeyboardChange: onModulaKeyboardChange,
-                onReturn: onReturn))
+                onReturn: onReturn,
+                onEmojiPanel: onKeyboardEmojiPanel))
         tv.returnSends = returnSends
         tv.writingToolsBehavior = writingTools.uiKit
         // Smart quotes/dashes would break HTML attributes like title="…".
