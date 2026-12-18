@@ -293,6 +293,28 @@ struct HomeView: View {
         reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97))
     }
 
+    /// Board <-> feed is a page change, not a content swap, so it
+    /// moves like one: the Board sits before Following in the tab
+    /// row, so it slides in from the leading edge while the feed
+    /// leaves toward the trailing edge, and the reverse on the way
+    /// back -- one continuous horizontal motion, the way paging
+    /// between feeds reads. The branch swap this replaces took
+    /// whatever animation the tap carried and crossfaded the two
+    /// pages (Andrei, 2026-12-18 recording: both pages
+    /// semi-visible mid-transition, doubled text and widgets --
+    /// the ghosting), or cut outright. A slide cannot ghost: at
+    /// every frame each page is whole, one beside the other.
+    /// Opacity only with Reduce Motion.
+    private var boardBranchTransition: AnyTransition {
+        reduceMotion ? .opacity
+            : .asymmetric(insertion: .move(edge: .leading), removal: .move(edge: .leading))
+    }
+
+    private var feedBranchTransition: AnyTransition {
+        reduceMotion ? .opacity
+            : .asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .trailing))
+    }
+
     /// Pull-to-refresh (and the back-to-top long-press) refresh only the
     /// feed Home is showing: the social store for the three modes, the
     /// feeds store for server feeds.
@@ -321,10 +343,18 @@ struct HomeView: View {
                 homeFeedSwitcher
                 BoardView(isEmbedded: true)
             }
+            // The feed's content opens with this same top padding
+            // (homeScrollContent), so the tab row rests at the
+            // identical Y on the Board as on a feed and cannot
+            // nudge the few points between the two states
+            // (Andrei, 2026-12-18 recording).
+            .padding(.top, ModulaSpacing.xxs)
+            .transition(boardBranchTransition)
           } else {
             ScrollView {
                 homeScrollContent(state, visibleSections: visibleSections)
             }
+            .transition(feedBranchTransition)
             .scrollPosition($scrollPosition)
             .scrollDisabled(feedPickerOpen)
             .accessibilityHidden(feedPickerOpen)
@@ -396,6 +426,14 @@ struct HomeView: View {
             }
           }
         }
+        // The one animation for the Board <-> feed page change,
+        // whichever door flipped it (tab row, picker, the showBoard
+        // notification): the branches' slide transitions above run
+        // on the house navigation timing, so the two pages travel
+        // together as one pager. Clipped, so a page mid-slide can
+        // never paint past Home's own frame.
+        .animation(ModulaMotion.animation(.navigation, personality: app.appearance.motion, reduceMotion: reduceMotion), value: showsBoard)
+        .clipped()
         // No floating companion overlay (2026-12-17 video): fixed to
         // the screen it stood on the composer icons and the modules
         // shelf as the page moved under it. It lives in its own
@@ -445,14 +483,20 @@ struct HomeView: View {
         // item is the title, and a centred text title beside it
         // would be the double header the video showed ghosting.
         // On the Board tab the bar names the Board's page instead,
-        // the way the Board's own header did, and the Board's own
-        // toolbar takes the bar: Home's wordmark and Search /
-        // Activity / Messages capsule would only duplicate the
-        // header the Board already brings.
+        // the way the Board's own header did -- but the wordmark
+        // stays (Andrei, 2026-12-18: keep the logo in the Board
+        // too): Home contributes its leading wordmark item in
+        // both states, the page name keeps the centred title, and
+        // the Board's own toolbar brings the trailing actions.
+        // Only Home's Search / Activity / Messages capsule stays
+        // feed-only -- those act on feeds, and the Board's own
+        // group already fills that side of its bar.
         .navigationTitle(showsBoard ? boardTitle : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if !showsBoard {
+            if showsBoard {
+                homeWordmarkToolbar
+            } else {
                 homeToolbar
             }
         }
@@ -849,6 +893,23 @@ struct HomeView: View {
             // plus the optical gap (HomeVideoLayout).
             .modulaPullContentEffects()
             .modulaScrollsToTopOnReselect(.home)
+        }
+    }
+
+    /// The wordmark alone, for the Board tab: the logo never
+    /// leaves the bar (Andrei, 2026-12-18), in the same leading
+    /// item a feed carries it in, so it cannot move between the
+    /// two states. The Board's centred page title and its own
+    /// trailing toolbar complete the bar there; the feed-name
+    /// pill and the Search / Activity / Messages capsule stay
+    /// feed-only, in `homeToolbar`.
+    @ToolbarContentBuilder
+    private var homeWordmarkToolbar: some ToolbarContent {
+        if #available(iOS 26.0, *) {
+            ToolbarItem(placement: .topBarLeading) { homePrincipal }
+                .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .topBarLeading) { homePrincipal }
         }
     }
 

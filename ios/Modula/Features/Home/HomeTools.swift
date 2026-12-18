@@ -3637,6 +3637,34 @@ enum BoardTopBlurPolicy {
     }
 }
 
+/// The feed's bottom clearance, for a Board page scroll view
+/// embedded in Home's Board tab: the feed reserves the floating
+/// chrome's height as a scroll CONTENT MARGIN on its own scroll
+/// view (`HomeVideoLayout.bottomScrollMargin`), so its last post
+/// can always rest whole above the tab capsule. The Board's page
+/// scroll views carried no margin of their own -- the shell's
+/// stack-level margin lands on the Board's horizontal pager, not
+/// on the vertical page scroll views inside it, and the trailing
+/// spacer's allowance is measured from the embedded frame, whose
+/// bottom safe-area inset is 0 under the tab row. The last widget
+/// was left resting under the floating chrome (Andrei,
+/// 2026-12-18 recording: the Messages card cut under the tab
+/// bar). Same margin, same formula, on the scroll view itself.
+/// Not embedded, nothing is applied: the pushed Board keeps the
+/// clearance it already had, never an explicit zero over it.
+private struct BoardEmbeddedBottomMargin: ViewModifier {
+    let isEmbedded: Bool
+    let metrics: ShellChromeMetrics
+
+    func body(content: Content) -> some View {
+        if isEmbedded {
+            content.contentMargins(.bottom, HomeVideoLayout.bottomScrollMargin(metrics), for: .scrollContent)
+        } else {
+            content
+        }
+    }
+}
+
 struct BoardView: View {
     /// Inside Home's Board tab, under the text tabs: the Board keeps
     /// its pages, gallery, edit mode and toolbar, but stays in the
@@ -4036,6 +4064,7 @@ struct BoardView: View {
                 Color.clear.frame(height: bottomClearance)
             }
             .scrollIndicators(.hidden)
+            .modifier(BoardEmbeddedBottomMargin(isEmbedded: isEmbedded, metrics: shellChromeMetrics))
             .onScrollGeometryChange(for: CGFloat.self) { geo in
                 BoardTopBlurPolicy.quantisedOffset(geo.contentOffset.y + geo.contentInsets.top)
             } action: { _, offset in
