@@ -69,6 +69,14 @@ struct MolibooRoomView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    /// The app's own palette, resolved here at the leaf. The
+    /// panel's secondary words take its secondary colour -- the
+    /// standard secondary-text treatment -- because the semantic
+    /// `.secondary` style renders near-black inside this panel
+    /// (Andrei's phone, 2026-12-18: the cards' lines and Free
+    /// labels all but invisible on the dark panel) while
+    /// `.primary` beside them renders white.
+    @ModulaLivePalette private var palette
 
     @MainActor
     init(resident: MolibooGenesisCompanion, accountID: String?,
@@ -141,16 +149,27 @@ struct MolibooRoomView: View {
     /// reaches up under the floating header. The light chip's
     /// clearance is the top safe area plus the header's height, so
     /// the chip sits over the wall, below the controls, under
-    /// neither. Inside the frame the scene is painted at its design
-    /// aspect (MolibooRoomSceneLayout) and its floor carries on
-    /// below in its own tones, so a tall screen shows more floor,
-    /// never a taller window. The being and the furniture targets
-    /// are placed inside the same fitted rect the painter uses, so
-    /// a tap lands on the piece a person sees and the being stands
-    /// on the rug the door card shows.
+    /// neither. The canvas is exactly the space above the catalogue
+    /// panel at the panel's current height, so the painted room
+    /// ends where the panel begins at every resting height and
+    /// follows a drag of the panel's handle. Inside the canvas the
+    /// scene is painted at its design aspect
+    /// (MolibooRoomSceneLayout), standing on the canvas's bottom
+    /// edge -- the panel's top edge -- with its wall carried on
+    /// above it in its own tones, so a tall screen shows a taller
+    /// wall, never a taller window, and the room never reads as a
+    /// band floating over a flat slab of floor. The being and the
+    /// furniture targets are placed inside the same fitted rect
+    /// the painter uses, so a tap lands on the piece a person sees
+    /// and the being stands on the rug the door card shows.
     private func room(in geo: GeometryProxy) -> some View {
-        let sceneHeight = geo.size.height
-            * (dynamicTypeSize.isAccessibilitySize ? 0.60 : 0.74)
+        // The canvas starts at the screen's top edge (the top safe
+        // area is ignored below) and its bottom edge is the panel's
+        // top edge: the panel rests against the geometry reader's
+        // bottom, which sits one top safe area above the screen's
+        // bottom, hence the added inset.
+        let sceneHeight = max(0, geo.size.height + geo.safeAreaInsets.top
+                                 - panelHeight(in: geo))
         return GeometryReader { sceneGeo in
             let frame = MolibooRoomSceneLayout.fittedRect(
                 in: CGRect(origin: .zero, size: sceneGeo.size))
@@ -170,6 +189,19 @@ struct MolibooRoomView: View {
         // shell's chrome (the shell's clearance inset), so there is
         // nothing to reach under.
         .ignoresSafeArea(edges: embeddedInShell ? [] : .top)
+    }
+
+    /// The catalogue panel's current height: its resting height at
+    /// the chosen detent, pulled by a drag in progress, kept
+    /// between the panel's floor and nearly the whole screen. The
+    /// room above reads the same number, so the two can never
+    /// disagree about where the panel begins.
+    private func panelHeight(in geo: GeometryProxy) -> CGFloat {
+        let fullHeight = geo.size.height
+            + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
+        let resting = panelDetent.fraction * fullHeight
+        return min(fullHeight * 0.97,
+                   max(fullHeight * 0.30, resting - panelDrag))
     }
 
     /// Back, the room's name and the options menu, floating in
@@ -231,9 +263,7 @@ struct MolibooRoomView: View {
     private func panel(in geo: GeometryProxy) -> some View {
         let fullHeight = geo.size.height
             + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
-        let resting = panelDetent.fraction * fullHeight
-        let height = min(fullHeight * 0.97,
-                         max(fullHeight * 0.30, resting - panelDrag))
+        let height = panelHeight(in: geo)
         return VStack(spacing: 0) {
             panelHandle(fullHeight: fullHeight)
             categoryRail
@@ -506,7 +536,7 @@ struct MolibooRoomView: View {
                 Spacer(minLength: 8)
                 Text("Free starter set")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.secondary)
             }
             LazyVGrid(
                 columns: editorColumns,
@@ -555,13 +585,13 @@ struct MolibooRoomView: View {
                     .frame(height: 38, alignment: .topLeading)
                 Text(item.line)
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(palette.secondary)
                     .lineLimit(2)
                     .frame(height: 30, alignment: .topLeading)
                 Label(chosen ? "In the room" : "Free",
                       systemImage: chosen ? "checkmark.circle.fill" : "gift")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(chosen ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(chosen ? Color.accentColor : palette.secondary)
                     .frame(height: 18, alignment: .leading)
             }
             .padding(ModulaSpacing.sm)
@@ -607,7 +637,7 @@ struct MolibooRoomView: View {
                     }
                     Text("Worn now · free resident pieces, saved on this iPhone")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -644,7 +674,7 @@ struct MolibooRoomView: View {
                   systemImage: "heart")
         }
         .font(.caption)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(palette.secondary)
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityIdentifier("world.room.notes")
     }

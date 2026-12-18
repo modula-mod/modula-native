@@ -21,8 +21,9 @@ import SwiftUI
 // door card -- the same scene at its design aspect -- looked right.
 // Both surfaces now fit the scene through MolibooRoomSceneLayout,
 // and whatever canvas a tall screen leaves around the fitted rect
-// is the room's own environment extended (the floor carried on
-// below), never a stretched painting and never a foreign letterbox.
+// is the room's own environment extended (the wall carried on
+// above the fitted room, the floor carried on below it), never a
+// stretched painting and never a foreign letterbox.
 
 /// How the painted room meets a canvas of any shape: one design
 /// aspect and one fitting, shared by the door card and the full
@@ -42,16 +43,21 @@ enum MolibooRoomSceneLayout {
     /// The rect the scene is painted into inside `bounds`: as wide
     /// as the bounds allow at the design aspect (height-limited
     /// only when the bounds are too short for that), centred
-    /// horizontally and anchored to the top, where the room's
-    /// ceiling belongs. Width and height both come from the one
-    /// aspect, so the scale is uniform by construction and nothing
-    /// in the room can stretch.
+    /// horizontally and anchored to the bottom, where the room's
+    /// floor belongs. The floor rests on the bottom of whatever
+    /// canvas holds the room -- on the room screen that is the
+    /// catalogue panel's top edge, so the room stands on the panel
+    /// and the canvas's slack gathers above it as wall; on the
+    /// door card the canvas is exactly the fitted size, so the
+    /// anchor makes no difference there. Width and height both
+    /// come from the one aspect, so the scale is uniform by
+    /// construction and nothing in the room can stretch.
     static func fittedRect(in bounds: CGRect) -> CGRect {
         guard bounds.width > 0, bounds.height > 0 else { return bounds }
         let width = min(bounds.width, bounds.height * designAspect)
         let height = width / designAspect
         return CGRect(x: bounds.minX + (bounds.width - width) / 2,
-                      y: bounds.minY, width: width, height: height)
+                      y: bounds.maxY - height, width: width, height: height)
     }
 }
 
@@ -177,10 +183,11 @@ enum MolibooRoomPaint {
 
     /// Everything outside the design frame, in the room's own
     /// palette: a wash running from the wall's tones into the
-    /// floor's over the whole canvas, the floor itself carried on
-    /// below the frame, and the hour's dim over all of it. A tall
-    /// screen shows more room, never a stretched one, and the slack
-    /// is never a foreign colour.
+    /// floor's over the whole canvas, the wall itself carried on
+    /// above the frame and the floor itself carried on below it,
+    /// and the hour's dim over all of it. A tall screen shows more
+    /// room, never a stretched one, and the slack is never a
+    /// foreign colour.
     private static func backdrop(_ ctx: inout GraphicsContext, bounds: CGRect,
                                  frame: CGRect, selection: MolibooRoomSelection,
                                  period: MolibooTimeOfDay) {
@@ -191,6 +198,12 @@ enum MolibooRoomPaint {
                               floor.primary]),
             startPoint: CGPoint(x: bounds.midX, y: bounds.minY),
             endPoint: CGPoint(x: bounds.midX, y: bounds.maxY)))
+        if frame.minY > bounds.minY {
+            wallContinuation(&ctx, in: CGRect(x: bounds.minX, y: bounds.minY,
+                                              width: bounds.width,
+                                              height: frame.minY - bounds.minY),
+                             item: wall)
+        }
         if frame.maxY < bounds.maxY {
             floorContinuation(&ctx, in: CGRect(x: bounds.minX, y: frame.maxY,
                                                width: bounds.width,
@@ -203,6 +216,20 @@ enum MolibooRoomPaint {
             // there, so every part of the canvas is dimmed once.
             ctx.fill(Path(bounds), with: .color(nightDim(period)))
         }
+    }
+
+    /// The wall carried on above the design frame: the wall's own
+    /// gradient, lit at the top and deepening towards the fitted
+    /// room's ceiling line, in the same tones the back wall itself
+    /// is painted with, so the eye reads one tall wall, not a
+    /// painting hung on a slab.
+    private static func wallContinuation(_ ctx: inout GraphicsContext,
+                                         in rect: CGRect,
+                                         item: MolibooRoomItem) {
+        ctx.fill(Path(rect), with: .linearGradient(
+            Gradient(colors: [item.primary, item.secondary.opacity(0.72)]),
+            startPoint: CGPoint(x: rect.midX, y: rect.minY),
+            endPoint: CGPoint(x: rect.midX, y: rect.maxY)))
     }
 
     /// The floor carried on below the design frame: the floor's own
