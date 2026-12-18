@@ -1472,6 +1472,13 @@ struct ModulaCardSurface: ViewModifier {
         RoundedRectangle(cornerRadius: radius, style: .continuous)
     }
 
+    /// The overlay hairline keeps the corner path ModulaCard has always
+    /// drawn: a default (circular) rounded rectangle, not the continuous
+    /// shape used for the fill — pixel parity with the pre-unification card.
+    private var overlayStrokeShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: radius)
+    }
+
     func body(content: Content) -> some View {
         content
             .background {
@@ -1492,7 +1499,7 @@ struct ModulaCardSurface: ViewModifier {
             .overlay {
                 switch stroke {
                 case .overlay(let color, let lineWidth):
-                    shape.stroke(color, lineWidth: lineWidth)
+                    overlayStrokeShape.stroke(color, lineWidth: lineWidth)
                 case .inside(let color, let lineWidth):
                     shape.strokeBorder(color, lineWidth: lineWidth)
                 }
