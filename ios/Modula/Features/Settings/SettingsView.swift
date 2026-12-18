@@ -1860,6 +1860,21 @@ struct AppIconStudioPalette {
             sheenOpacity = 0.10
             shadowOpacity = 0.55
             cardStroke = Color.white.opacity(0.16)
+        @unknown default:
+            backdropTop = Color(red: 0.21, green: 0.21, blue: 0.23)
+            backdropBottom = Color(red: 0.07, green: 0.07, blue: 0.08)
+            backdropGlowOpacity = 0.13
+            frameLight = Color(red: 0.60, green: 0.58, blue: 0.54)
+            frameMid = Color(red: 0.36, green: 0.35, blue: 0.32)
+            frameDeep = Color(red: 0.15, green: 0.145, blue: 0.13)
+            sideSlab = Color(red: 0.09, green: 0.085, blue: 0.08)
+            rimOpacity = 0.38
+            wallpaper = Color(red: 0.012, green: 0.012, blue: 0.016)
+            wallpaperGlowOpacity = 0.20
+            screenInk = .white
+            sheenOpacity = 0.10
+            shadowOpacity = 0.55
+            cardStroke = Color.white.opacity(0.16)
         }
     }
 }
