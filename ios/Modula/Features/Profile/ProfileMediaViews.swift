@@ -93,8 +93,10 @@ struct ProfileMediaWorkspace: ViewModifier {
                 if cropSession == nil { action = nil }
             }) {
                 Group {
-                    ShellSceneCoverPicker { data in
-                        Task { await beginCrop(data: data, kind: .cover) }
+                    ModulaSheet(sizing: .form) {
+                        ShellSceneCoverPicker { data in
+                            Task { await beginCrop(data: data, kind: .cover) }
+                        }
                     }
                 }
                 .modulaSheetStyle()
@@ -343,11 +345,16 @@ private struct ProfileMediaCropper: View {
         .statusBarHidden(true)
         .accessibilityIdentifier("profile.media.crop")
         .sheet(isPresented: $showsAdjustments) {
-            IdentityPhotoAdjustmentSheet(
-                adjustments: $adjustments,
-                altText: $altText,
-                allowsAltText: session.allowsAltText,
-                kind: session.kind)
+            Group {
+                ModulaSheet(sizing: .form) {
+                    IdentityPhotoAdjustmentSheet(
+                        adjustments: $adjustments,
+                        altText: $altText,
+                        allowsAltText: session.allowsAltText,
+                        kind: session.kind)
+                }
+            }
+            .modulaSheetStyle()
         }
         .task(id: adjustments) {
             guard !adjustments.isIdentity else {
@@ -1348,9 +1355,14 @@ struct IdentityPictureViewer: View {
         .task { await store.load(profileID: profile.id, client: app.client) }
         .modulaShareSheet(item: $shareItem)
         .sheet(isPresented: $showsComments) {
-            if let item {
-                IdentityMediaCommentsView(item: item, store: store)
+            Group {
+                ModulaSheet(sizing: .full) {
+                    if let item {
+                        IdentityMediaCommentsView(item: item, store: store)
+                    }
+                }
             }
+            .modulaSheetStyle()
         }
         .confirmationDialog(
             "Report this photo?", isPresented: $confirmsReportPhoto, titleVisibility: .visible
