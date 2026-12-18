@@ -1250,6 +1250,88 @@ final class StoriesLiquidMorphTests: XCTestCase {
         XCTAssertEqual(StoriesLiquidMorph.subtitleTextRoom, 96)
     }
 
+    /// The words are anchored to the body's bottom edge and
+    /// cross it only inside the name's short tuck window: at
+    /// every other progress the name is wholly below the body
+    /// or wholly inside it. On the old independent lerp tracks
+    /// the name straddled the growing edge for the first third
+    /// of the travel -- half the glyphs on the card, half on
+    /// the canvas -- the flash in Andrei's 2026-12-18 second
+    /// video, dark mode. The label line is the geometry's own
+    /// half-height convention: the resting name centre is
+    /// defined as the circle plus 5 plus label / 2.
+    func testNameCrossesTheCardEdgeOnlyInsideTheTuckWindow() {
+        let label: CGFloat = 16
+        var straddle: [CGFloat] = []
+        for step in 0...200 {
+            let p = CGFloat(step) / 200
+            let g = StoriesLiquidMorph.geometry(progress: p, labelHeight: label)
+            let nameTop = g.nameCenterY - label / 2
+            let nameBottom = g.nameCenterY + label / 2
+            if nameTop < g.bodyHeight, nameBottom > g.bodyHeight {
+                straddle.append(p)
+            }
+        }
+        XCTAssertFalse(straddle.isEmpty)
+        XCTAssertLessThanOrEqual((straddle.last ?? 0) - (straddle.first ?? 0), 0.08,
+                                 "the name straddles the edge from \(straddle.first ?? -1) to \(straddle.last ?? -1)")
+        // Settled states untouched: wholly below the circle at
+        // rest, wholly inside the foot on the card.
+        let rest = StoriesLiquidMorph.geometry(progress: 0, labelHeight: label)
+        XCTAssertEqual(rest.nameCenterY, 66 + 5 + label / 2)
+        XCTAssertGreaterThanOrEqual(rest.nameCenterY - label / 2, rest.bodyHeight)
+        let card = StoriesLiquidMorph.geometry(progress: 1, labelHeight: label)
+        XCTAssertEqual(card.nameCenterY, card.bodyHeight - 44)
+        XCTAssertLessThanOrEqual(card.nameCenterY + label / 2, card.bodyHeight)
+    }
+
+    /// The subtitle pill is only ever visible once its tuck
+    /// has carried it wholly inside the body. A pill at any
+    /// opacity straddling the card's bottom edge was the
+    /// ghost line under the name in the same video. The pill
+    /// is 20 tall (its minHeight), so 10 is its half.
+    func testSubtitleIsNeverVisibleOutsideTheCard() {
+        let label: CGFloat = 16
+        for step in 0...200 {
+            let p = CGFloat(step) / 200
+            guard StoriesLiquidMorph.subtitleOpacity(p) > 0 else { continue }
+            let g = StoriesLiquidMorph.geometry(progress: p, labelHeight: label)
+            XCTAssertLessThanOrEqual(g.subtitleCenterY + 10, g.bodyHeight + 0.5,
+                                     "pill visible but straddling at progress \(p)")
+        }
+        XCTAssertEqual(StoriesLiquidMorph.subtitleOpacity(0), 0)
+        XCTAssertEqual(StoriesLiquidMorph.subtitleOpacity(1), 1)
+        // Settled measures unchanged.
+        let rest = StoriesLiquidMorph.geometry(progress: 0, labelHeight: label)
+        XCTAssertEqual(rest.subtitleCenterY, 66 + 5 + label)
+        let card = StoriesLiquidMorph.geometry(progress: 1, labelHeight: label)
+        XCTAssertEqual(card.subtitleCenterY, card.bodyHeight - 19)
+    }
+
+    /// The avatar's card ring arrives with the foot, inside
+    /// one short window -- not faded over half the travel,
+    /// where it hung at half strength inside the body's own
+    /// edge: two rings around one face.
+    func testAvatarRingArrivesWithTheFoot() {
+        XCTAssertEqual(StoriesLiquidMorph.avatarRingOpacity(0), 0)
+        XCTAssertEqual(StoriesLiquidMorph.avatarRingOpacity(0.45), 0)
+        XCTAssertEqual(StoriesLiquidMorph.avatarRingOpacity(0.62), 1)
+        XCTAssertEqual(StoriesLiquidMorph.avatarRingOpacity(1), 1)
+    }
+
+    /// The resting dashed outline hands over to the card's
+    /// hairline in sequence: at no progress are both drawn.
+    func testEdgeHandoverNeverShowsBothOutlines() {
+        for step in 0...200 {
+            let p = CGFloat(step) / 200
+            XCTAssertTrue(StoriesLiquidMorph.edgeDashOpacity(p) == 0
+                          || StoriesLiquidMorph.edgeHairlineOpacity(p) == 0,
+                          "both outlines visible at progress \(p)")
+        }
+        XCTAssertEqual(StoriesLiquidMorph.edgeDashOpacity(0), 1)
+        XCTAssertEqual(StoriesLiquidMorph.edgeHairlineOpacity(1), 1)
+    }
+
     /// "Your story" over "Your story" is gone: the second line is
     /// a real state, and a rail summary claims no time it was
     /// never told.

@@ -296,6 +296,45 @@ enum StoriesLiquidMorph {
     /// pill, before any scale factor is asked to help.
     static var subtitleTextRoom: CGFloat { subtitlePillMaxWidth - subtitlePillPadding * 2 }
 
+    /// The windows the morph's words and outlines arrive in.
+    /// A layer may cross the body's edge, or hand over to its
+    /// card state, only inside its own window, and the windows
+    /// are short: outside them every layer sits settled in
+    /// exactly one state, so no frame carries two states at
+    /// once. The name tucks from under the circle into the
+    /// card's foot; the subtitle tucks later and is only ever
+    /// visible once it is wholly inside; the avatar's card
+    /// ring arrives with the foot instead of fading over the
+    /// body's own edge for half the travel; the resting
+    /// dashed outline hands over to the card's hairline in
+    /// sequence, never both at once.
+    static func nameTuck(_ progress: CGFloat) -> CGFloat {
+        fade(progress, from: 0.24, to: 0.46)
+    }
+
+    static func subtitleTuck(_ progress: CGFloat) -> CGFloat {
+        fade(progress, from: 0.55, to: 0.80)
+    }
+
+    /// The subtitle pill's opacity. The window opens only
+    /// once the tuck has carried the pill wholly inside the
+    /// body, so a visible pill never straddles the edge.
+    static func subtitleOpacity(_ progress: CGFloat) -> CGFloat {
+        fade(progress, from: 0.74, to: 0.92)
+    }
+
+    static func avatarRingOpacity(_ progress: CGFloat) -> CGFloat {
+        fade(progress, from: 0.45, to: 0.62)
+    }
+
+    static func edgeDashOpacity(_ progress: CGFloat) -> CGFloat {
+        1 - fade(progress, from: 0.02, to: 0.14)
+    }
+
+    static func edgeHairlineOpacity(_ progress: CGFloat) -> CGFloat {
+        fade(progress, from: 0.14, to: 0.26)
+    }
+
     static func geometry(progress: CGFloat, labelHeight: CGFloat,
                          avatar: AvatarPlacement = .corner) -> Geometry {
         let p = min(max(progress, 0), 1)
@@ -326,11 +365,23 @@ enum StoriesLiquidMorph {
                           y: lerp(circleDiameter / 2, expandedHeight * 0.42, p))
                 : CGPoint(x: lerp(collapsedWidth / 2, 31, p),
                           y: lerp(circleDiameter / 2, 31, p)),
-            // A real foot, with air under it: the subtitle used
-            // to sit 13 pt from the card's edge, so its line
-            // rested on the corner curve (2026-12-17 video).
-            nameCenterY: lerp(circleDiameter + 5 + label / 2, expandedHeight - 44, p),
-            subtitleCenterY: lerp(collapsedHeight, expandedHeight - 19, p),
+            // The words are anchored to the body's bottom
+            // edge, not lerped through the cell on independent
+            // tracks. On independent tracks the name crossed
+            // the growing edge for the first third of every
+            // expand (and the last third of every minimise):
+            // half its glyphs on the card, half on the canvas,
+            // which is the dark-mode flash that survived the
+            // opaque ground (Andrei, 2026-12-18, second
+            // video). Anchored to the edge, each word rides at
+            // a fixed distance from it while the body is
+            // short, tucks across inside its short window, and
+            // rides the foot for the rest of the travel -- at
+            // every other progress it is wholly below the body
+            // or wholly inside it. Both settled measures are
+            // exactly what the lerps produced.
+            nameCenterY: bodyHeight + lerp(5 + label / 2, -44, nameTuck(p)),
+            subtitleCenterY: bodyHeight + lerp(5 + label, -19, subtitleTuck(p)),
             plusSize: lerp(20, 38, p),
             // Andrei, 2026-12-17: "The plus must go in the middle
             // when expanding." One badge, interpolated with the
@@ -800,15 +851,17 @@ struct StoriesLiquidCell: View {
             // Dashed is the resting circle's honesty (no story
             // here); a dashed card just looked unfinished, and
             // its subtitle already says "No story yet". The dash
-            // hands over to a clean hairline as the card forms.
-            let reveal = StoriesLiquidMorph.fade(p, from: 0.02, to: 0.35)
+            // hands over to a clean hairline as the card forms --
+            // in sequence, not in a crossfade: the dash is gone
+            // before the hairline arrives, so the outline is
+            // never two outlines at once.
             ZStack {
                 shape.strokeBorder(Color.primary.opacity(0.2),
                                    style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
-                    .opacity(Double(1 - reveal))
+                    .opacity(Double(StoriesLiquidMorph.edgeDashOpacity(p)))
                 shape.strokeBorder(treatment == .quiet ? palette.separator : .white.opacity(0.30),
                                    lineWidth: 1)
-                    .opacity(Double(reveal))
+                    .opacity(Double(StoriesLiquidMorph.edgeHairlineOpacity(p)))
             }
         } else if group?.isCloseFriends == true {
             shape.strokeBorder(Color(hex: "#30D158"), lineWidth: StoriesLiquidMorph.lerp(2.6, 2, p))
@@ -824,14 +877,17 @@ struct StoriesLiquidCell: View {
 
     private func avatar(_ g: StoriesLiquidMorph.Geometry) -> some View {
         ZStack {
-            // The small ring the avatar wears on the card arrives as
-            // the outer ring leaves it, so there is always exactly
-            // one ring around the face.
+            // The small ring the avatar wears on the card. It
+            // arrives late and quickly, with the foot: faded
+            // in over half the travel it hung around the face
+            // at half strength while the body's own edge was
+            // still drawn -- two rings, one of them a ghost
+            // (2026-12-18 video).
             Circle()
                 .strokeBorder(treatment == .quiet ? palette.separator : .white.opacity(0.92),
                               lineWidth: 2.5)
                 .frame(width: g.avatarSize + 6, height: g.avatarSize + 6)
-                .opacity(Double(StoriesLiquidMorph.fade(progress, from: 0.3, to: 0.75)))
+                .opacity(Double(StoriesLiquidMorph.avatarRingOpacity(progress)))
             if avatarURL == nil, group?.isOwn == true {
                 // No photo of your own: your Moliboo's face, as the
                 // circle already draws it.
@@ -878,11 +934,11 @@ struct StoriesLiquidCell: View {
         let resting = kind == .noStory ? Color.secondary : Color.primary
         return Text(title)
             .font(.system(size: nameSize * StoriesLiquidMorph.lerp(1, 1.27, p), weight: .semibold))
-            // White as the name crosses into the card, not long
-            // before (invisible on the canvas) or long after
-            // (dark on the gradient): the crossing is near 0.26.
+            // White as the name tucks into the card, on the
+            // tuck's own window: the colour crosses with the
+            // words, not before them or after them.
             .foregroundStyle(treatment.wordsOnDark
-                ? resting.mix(with: .white, by: Double(StoriesLiquidMorph.fade(p, from: 0.20, to: 0.38)))
+                ? resting.mix(with: .white, by: Double(StoriesLiquidMorph.nameTuck(p)))
                 : palette.primary)
             .lineLimit(1)
             .minimumScaleFactor(0.85)
@@ -912,7 +968,7 @@ struct StoriesLiquidCell: View {
                         in: Capsule())
             .frame(maxWidth: StoriesLiquidMorph.subtitlePillMaxWidth)
             .position(x: g.cellWidth / 2, y: g.subtitleCenterY)
-            .opacity(Double(StoriesLiquidMorph.fade(progress, from: 0.55, to: 0.9)))
+            .opacity(Double(StoriesLiquidMorph.subtitleOpacity(progress)))
     }
 }
 
