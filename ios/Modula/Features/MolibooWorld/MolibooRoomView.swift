@@ -39,6 +39,11 @@ struct MolibooRoomView: View {
     /// World the same way its stage resolves it.
     let reduceMotion: Bool
     var onOpenStudio: () -> Void
+    /// True when the room is a tab of the World shell rather than a
+    /// pushed screen: the shell owns the back button and the title
+    /// zone, so the room drops its own floating pair (keeping its
+    /// options menu) and does not reach up under the shell's chrome.
+    let embeddedInShell: Bool
 
     @State private var store: MolibooRoomStore
     @State private var selection: MolibooRoomSelection
@@ -76,11 +81,13 @@ struct MolibooRoomView: View {
     @MainActor
     init(resident: MolibooGenesisCompanion, accountID: String?,
          outfit: ResidentOutfit, family: String, reduceMotion: Bool,
+         embeddedInShell: Bool = false,
          onOpenStudio: @escaping () -> Void) {
         self.resident = resident
         self.outfit = outfit
         self.family = family
         self.reduceMotion = reduceMotion
+        self.embeddedInShell = embeddedInShell
         self.onOpenStudio = onOpenStudio
         let store = MolibooRoomStore(accountID: accountID, registryID: resident.registryID)
         _store = State(initialValue: store)
@@ -177,7 +184,11 @@ struct MolibooRoomView: View {
             }
         }
         .frame(width: geo.size.width, height: sceneHeight)
-        .ignoresSafeArea(edges: .top)
+        // Pushed, the scene reaches up under the floating header.
+        // Embedded in the shell, the frame already starts below the
+        // shell's chrome (the shell's clearance inset), so there is
+        // nothing to reach under.
+        .ignoresSafeArea(edges: embeddedInShell ? [] : .top)
     }
 
     /// The catalogue panel's current height: its resting height at
@@ -198,25 +209,31 @@ struct MolibooRoomView: View {
     /// World itself uses, so the room reads as part of the World.
     private var floatingHeader: some View {
         HStack(spacing: ModulaSpacing.sm) {
-            Button { dismiss() } label: {
-                Image(systemName: "chevron.left")
+            if embeddedInShell {
+                // The shell's chrome owns Back and the title; the
+                // room keeps only its options, at the trailing edge.
+                Spacer(minLength: 0)
+            } else {
+                Button { dismiss() } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.headline)
+                        .frame(width: 44, height: 44)
+                        .modulaGlass(in: Circle(), interactive: true, specular: true)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Back")
+                .accessibilityIdentifier("world.room.back")
+                Spacer(minLength: ModulaSpacing.xs)
+                Text("\(name)'s room")
                     .font(.headline)
-                    .frame(width: 44, height: 44)
-                    .modulaGlass(in: Circle(), interactive: true, specular: true)
-                    .contentShape(Circle())
+                    .lineLimit(1)
+                    .padding(.horizontal, ModulaSpacing.md)
+                    .frame(minHeight: 44)
+                    .modulaGlass(in: Capsule(), interactive: false)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: ModulaSpacing.xs)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Back")
-            .accessibilityIdentifier("world.room.back")
-            Spacer(minLength: ModulaSpacing.xs)
-            Text("\(name)'s room")
-                .font(.headline)
-                .lineLimit(1)
-                .padding(.horizontal, ModulaSpacing.md)
-                .frame(minHeight: 44)
-                .modulaGlass(in: Capsule(), interactive: false)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: ModulaSpacing.xs)
             Menu {
                 Button(role: .destructive) { confirmReset = true } label: {
                     Label("Start again with the starter room", systemImage: "arrow.counterclockwise")
@@ -297,7 +314,7 @@ struct MolibooRoomView: View {
     private func stepPanel(up: Bool) {
         let next = min(MolibooRoomPanelDetent.allCases.count - 1,
                        max(0, panelDetent.rawValue + (up ? 1 : -1)))
-        withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.86)) {
+        withAnimation(reduceMotion ? nil : MolibooMotionLanguage.panel) {
             panelDetent = MolibooRoomPanelDetent(rawValue: next) ?? .low
         }
     }
@@ -308,7 +325,7 @@ struct MolibooRoomView: View {
             .onEnded { value in
                 let fraction = (panelDetent.fraction * fullHeight
                                 - value.translation.height) / fullHeight
-                withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.86)) {
+                withAnimation(reduceMotion ? nil : MolibooMotionLanguage.panel) {
                     panelDetent = MolibooRoomPanelDetent.snapped(fraction: fraction)
                     panelDrag = 0
                 }

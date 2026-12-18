@@ -539,7 +539,12 @@ struct IdentityKindSurface<Posts: View>: View {
             ownedSections = await app.companyPages.loadOwnedSections(pageActorId: actorID)
         }
         .sheet(isPresented: $showsAffiliationRequest) {
-            NavigationStack { RequestAffiliationView(presetHandle: profile.handle) }
+            Group {
+                ModulaSheet(sizing: .form) {
+                    NavigationStack { RequestAffiliationView(presetHandle: profile.handle) }
+                }
+            }
+            .modulaSheetStyle()
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("identity.kind.surface")

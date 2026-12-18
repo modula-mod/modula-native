@@ -208,14 +208,19 @@ struct MolibooNeedRing: View {
     let value: Double
     let symbol: String
     let tint: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         let v = min(1, max(0, value / 100))
         VStack(spacing: 6) {
             ZStack {
                 Circle().stroke(Color.primary.opacity(0.08), lineWidth: 5)
+                // The ring sweeps to its new value on the morph token
+                // (Slice 2): the card's own state animates, the card
+                // itself never crossfades.
                 Circle().trim(from: 0, to: v)
                     .stroke(tint, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
+                    .animation(MolibooMotionLanguage.resolve(.morph, reduceMotion: reduceMotion), value: v)
                 Image(systemName: symbol).font(.footnote.weight(.semibold)).foregroundStyle(tint)
             }
             .frame(width: 46, height: 46)
@@ -236,6 +241,7 @@ struct MolibooStatusPanel: View {
     let state: MolibooCareState
     let life: MolibooLifeState
     let checkIn: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         let now = Date()
         let streak = life.currentStreak(at: now)
@@ -262,7 +268,10 @@ struct MolibooStatusPanel: View {
                     GeometryReader { g in
                         ZStack(alignment: .leading) {
                             Capsule().fill(Color.primary.opacity(0.08))
+                            // The bond bar fills on the morph token
+                            // (Slice 2), like the rings above it.
                             Capsule().fill(Color.orange.gradient).frame(width: max(6, g.size.width * state.bondProgress))
+                                .animation(MolibooMotionLanguage.resolve(.morph, reduceMotion: reduceMotion), value: state.bondProgress)
                         }
                     }
                     .frame(height: 6)
@@ -394,35 +403,47 @@ struct MolibooCareSheet: View {
     let characterID: String
     let name: String
     let care: MolibooCareStore
+    /// True when the World shell presents this as its Care panel:
+    /// the panel owns the chrome (title, close), so the content
+    /// stands without its own NavigationStack.
+    var embeddedInPanel = false
     let perform: (MolibooCareAction) -> Void
 
     var body: some View {
+        if embeddedInPanel {
+            content
+        } else {
+            NavigationStack {
+                content
+                    .navigationTitle("Care").navigationBarTitleDisplayMode(.inline)
+            }
+        }
+    }
+
+    private var content: some View {
         let s = care.state(for: characterID)
         let life = care.life(for: characterID)
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    HStack(spacing: 14) {
-                        if let img = MolibooPortrait.image(for: characterID) {
-                            Image(uiImage: img).resizable().interpolation(.high).scaledToFit().frame(width: 72, height: 72)
-                        }
-                        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                            Text(name).font(.title2.weight(.bold))
-                            Label(s.emotion.label, systemImage: s.emotion.symbol)
-                                .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                                .accessibilityIdentifier("care.feeling")
-                        }
-                        Spacer()
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(spacing: 14) {
+                    if let img = MolibooPortrait.image(for: characterID) {
+                        Image(uiImage: img).resizable().interpolation(.high).scaledToFit().frame(width: 72, height: 72)
                     }
-                    MolibooStatusPanel(state: s, life: life) { _ = care.checkIn(characterID, name: name) }
-                    Text("Activities").font(.headline)
-                    MolibooActionGrid(life: life, asleep: s.asleep, columns: 3, perform: perform)
-                    Text("Recent moments").font(.headline)
-                    MolibooMomentsList(moments: life.moments, limit: 6)
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
+                        Text(name).font(.title2.weight(.bold))
+                        Label(s.emotion.label, systemImage: s.emotion.symbol)
+                            .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("care.feeling")
+                    }
+                    Spacer()
                 }
-                .padding(20)
+                MolibooStatusPanel(state: s, life: life) { _ = care.checkIn(characterID, name: name) }
+                Text("Activities").font(.headline)
+                MolibooActionGrid(life: life, asleep: s.asleep, columns: 3, perform: perform)
+                Text("Recent moments").font(.headline)
+                MolibooMomentsList(moments: life.moments, limit: 6)
             }
-            .navigationTitle("Care").navigationBarTitleDisplayMode(.inline)
+            .padding(20)
         }
     }
 }
@@ -500,6 +521,10 @@ struct MolibooStickerSheet: View {
     /// unresolved -- never the presentation Companion, and never
     /// the stored posture a pending pre-selection is not in.
     var visitMode: MolibooVisitModeResolution
+    /// True when the World shell presents this as its Stickers
+    /// panel: the panel owns the chrome (title, close), so the
+    /// content stands without its own NavigationStack.
+    var embeddedInPanel = false
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -526,8 +551,23 @@ struct MolibooStickerSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
+        Group {
+            if embeddedInPanel {
+                content
+            } else {
+                NavigationStack {
+                    content
+                        .navigationTitle("\(resident.displayName) stickers").navigationBarTitleDisplayMode(.inline)
+                }
+            }
+        }
+        .task(id: app.auth.account?.accountId) {
+            await fenceSession.load(client: app.client, accountID: app.auth.account?.accountId)
+        }
+    }
+
+    private var content: some View {
+        ScrollView {
                 VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                     if resident.dna == nil {
                         Text("Your Moliboo's DNA has not loaded, so no sticker is invented.")
@@ -570,11 +610,6 @@ struct MolibooStickerSheet: View {
                 .padding()
                 .frame(maxWidth: 720)
                 .frame(maxWidth: .infinity)
-            }
-            .navigationTitle("\(resident.displayName) stickers").navigationBarTitleDisplayMode(.inline)
-        }
-        .task(id: app.auth.account?.accountId) {
-            await fenceSession.load(client: app.client, accountID: app.auth.account?.accountId)
         }
     }
 

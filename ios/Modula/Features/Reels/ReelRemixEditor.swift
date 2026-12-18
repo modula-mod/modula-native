@@ -98,16 +98,21 @@ struct ReelRemixEditorView: View {
             }
             .task { await loadSettings() }
             .sheet(isPresented: $showTemplates) {
-                ReelTemplatePickerView(selected: template, kind: kind) { picked in
-                    template = picked
-                    if let picked {
-                        // Server templates declare no kind; never invent one.
-                        if let declared = picked.declaredKind { kind = declared }
-                        if caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            caption = picked.captionPrompt
+                Group {
+                    ModulaSheet(sizing: .form) {
+                        ReelTemplatePickerView(selected: template, kind: kind) { picked in
+                            template = picked
+                            if let picked {
+                                // Server templates declare no kind; never invent one.
+                                if let declared = picked.declaredKind { kind = declared }
+                                if caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    caption = picked.captionPrompt
+                                }
+                            }
                         }
                     }
                 }
+                .modulaSheetStyle()
             }
         }
     }
@@ -860,9 +865,14 @@ struct ReelRemixDraftsView: View {
             }
             .task { syncFailure = await app.reels.syncServerSeries() }
             .sheet(item: $editingDraft) { draft in
-                if let reel = app.reels.reel(id: draft.sourceReelID) {
-                    ReelRemixEditorView(source: reel, draft: draft)
+                Group {
+                    ModulaSheet(sizing: .full) {
+                        if let reel = app.reels.reel(id: draft.sourceReelID) {
+                            ReelRemixEditorView(source: reel, draft: draft)
+                        }
+                    }
                 }
+                .modulaSheetStyle()
             }
         }
     }

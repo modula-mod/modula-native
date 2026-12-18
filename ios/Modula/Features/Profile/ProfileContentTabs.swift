@@ -687,7 +687,12 @@ struct ProfileTabsEditorView: View {
                 }
             }
             .sheet(isPresented: $showsCreate) {
-                ProfileTabCreateView()
+                Group {
+                    ModulaSheet(sizing: .form) {
+                        ProfileTabCreateView()
+                    }
+                }
+                .modulaSheetStyle()
             }
             .alert("Rename Tab", isPresented: Binding(
                 get: { renameTarget != nil }, set: { if !$0 { renameTarget = nil } }

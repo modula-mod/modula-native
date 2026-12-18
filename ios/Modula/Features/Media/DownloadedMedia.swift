@@ -308,7 +308,12 @@ struct MediaDownloadsView: View {
         // carries its own share door, which would hand a private post's
         // file to the iOS sheet with no audience check at all.
         .sheet(item: $preview) { item in
-            ModulaLocalFilePreviewSheet(url: item.url, title: item.title, shareGate: item.shareGate) { preview = nil }
+            Group {
+                ModulaSheet(sizing: .full) {
+                    ModulaLocalFilePreviewSheet(url: item.url, title: item.title, shareGate: item.shareGate) { preview = nil }
+                }
+            }
+            .modulaSheetStyle()
         }
         .modulaShareSheet(item: $shareItem)
         .task { await reload() }

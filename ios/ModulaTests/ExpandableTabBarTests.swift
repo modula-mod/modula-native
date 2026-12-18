@@ -1286,11 +1286,17 @@ final class MolibooWorldStackGuardTests: XCTestCase {
         for piece in ["worldBase", "worldPresented", "worldTasks", "header",
                       "stageArea", "homeSceneBleed", "navBar",
                       "heroDashboardCard", "atHomeCard", "composer",
-                      "modeEdgeReel", "careSections", "switcher"] {
+                      "modeEdgeReel", "careSections", "switcher",
+                      // The Slice 1 shell pieces (tab shell, one
+                      // chrome, in-shell panels) are erased too.
+                      "tabStage", "shellChrome", "homeTab", "roomTab",
+                      "studioTab", "inventoryTab", "shellPanels"] {
             XCTAssertTrue(source.contains("var \(piece): AnyView"),
                           "\(piece) must stay type-erased")
         }
         XCTAssertTrue(source.contains("func destination(_ r: Route) -> AnyView"))
-        XCTAssertTrue(source.contains("func sectionSheet(_ s: Section) -> AnyView"))
+        // sectionSheet is gone on purpose (Overhaul Slice 1):
+        // Stickers is a panel of the shell, not a sheet, so there
+        // is no erased sheet piece left to guard.
     }
 }

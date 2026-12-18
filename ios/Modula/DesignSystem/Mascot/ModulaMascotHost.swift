@@ -607,7 +607,9 @@ struct ModulaComposerMascot: View {
             }
             .sheet(isPresented: $dressing) {
                 Group {
-                    MascotDressUpSheet()
+                    ModulaSheet(sizing: .full) {
+                        MascotDressUpSheet()
+                    }
                 }
                 .modulaSheetStyle()
             }

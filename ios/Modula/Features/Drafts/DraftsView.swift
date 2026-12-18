@@ -369,7 +369,12 @@ struct DraftsView: View {
             get: { timeMachineDraftID.map { TimeMachineTarget(id: $0) } },
             set: { timeMachineDraftID = $0?.id }
         )) { target in
-            DraftTimeMachineSheet(draftID: target.id)
+            Group {
+                ModulaSheet(sizing: .form) {
+                    DraftTimeMachineSheet(draftID: target.id)
+                }
+            }
+            .modulaSheetStyle()
         }
         .confirmationDialog(
             pendingCancelScheduled?.state == .failed
@@ -398,26 +403,31 @@ struct DraftsView: View {
                 : "It won’t publish at the scheduled time.")
         }
         .sheet(item: $rescheduleTarget) { item in
-            NavigationStack {
-                PostScheduleSheet(
-                    // A failed post's time is in the past, outside the
-                    // picker's range: start from the sheet's own default.
-                    initial: item.state == .failed ? nil : item.publishAt,
-                    policy: app.creationCapabilities.schedulePolicy,
-                    onSave: { date in
-                        Task {
-                            if item.state == .failed {
-                                await app.scheduledPosts.retry(id: item.id, publishAt: date)
-                            } else {
-                                await app.scheduledPosts.reschedule(id: item.id, to: date)
-                            }
-                        }
-                        rescheduleTarget = nil
-                    },
-                    onClear: { rescheduleTarget = nil },
-                    onCancel: { rescheduleTarget = nil }
-                )
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        PostScheduleSheet(
+                            // A failed post's time is in the past, outside the
+                            // picker's range: start from the sheet's own default.
+                            initial: item.state == .failed ? nil : item.publishAt,
+                            policy: app.creationCapabilities.schedulePolicy,
+                            onSave: { date in
+                                Task {
+                                    if item.state == .failed {
+                                        await app.scheduledPosts.retry(id: item.id, publishAt: date)
+                                    } else {
+                                        await app.scheduledPosts.reschedule(id: item.id, to: date)
+                                    }
+                                }
+                                rescheduleTarget = nil
+                            },
+                            onClear: { rescheduleTarget = nil },
+                            onCancel: { rescheduleTarget = nil }
+                        )
+                    }
+                }
             }
+            .modulaSheetStyle()
         }
     }
 

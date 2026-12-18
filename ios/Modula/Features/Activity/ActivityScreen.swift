@@ -241,8 +241,12 @@ struct ActivityScreen: View {
             }
         }
         .sheet(isPresented: $showsTray) {
-            NavigationStack { NotificationTrayView() }
-                .modulaSheetStyle()
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack { NotificationTrayView() }
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 

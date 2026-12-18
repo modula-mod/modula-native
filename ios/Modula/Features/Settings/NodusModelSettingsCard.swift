@@ -51,6 +51,17 @@ final class NodusModelManager {
 
     var isShipped: Bool { NodusChatFeature.isShipped() }
 
+    /// The chat toggle may only be live when a model can actually run:
+    /// downloaded and installed, or bundled in a developer build. In every
+    /// other phase the card itself says the model cannot run, so an enabled
+    /// ON toggle would promise a chat backend that is not there (B13).
+    var canRunForChat: Bool {
+        switch phase {
+        case .installed, .bundled: return true
+        default: return false
+        }
+    }
+
     func refresh() async {
         if case .downloading = phase { return }
         let capability = capability()
@@ -137,7 +148,7 @@ struct NodusModelSettingsCard: View {
         @Bindable var models = app.nodusModels
         SettingsGroup(
             title: "Nodus",
-            subtitle: "Modula’s on-device model. Runs entirely on this iPhone. AI Chat uses Apple Intelligence when Nodus isn’t installed."
+            subtitle: "modula’s on-device model. Runs entirely on this iPhone. AI Chat uses Apple Intelligence when Nodus isn’t installed."
         ) {
             VStack(alignment: .leading, spacing: 0) {
                 status(models.phase)
@@ -150,6 +161,7 @@ struct NodusModelSettingsCard: View {
                     Toggle("Use Nodus for AI Chat", isOn: $models.usesNodusForChat)
                         .padding(.horizontal, ModulaSpacing.sm)
                         .frame(minHeight: 52)
+                        .disabled(!models.canRunForChat)
                         .accessibilityIdentifier("settings.intelligence.nodus.useForChat")
                 }
                 actions(models)

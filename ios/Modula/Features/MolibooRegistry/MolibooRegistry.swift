@@ -50,6 +50,11 @@ enum MolibooSemanticExpression: String, CaseIterable, Codable, Sendable {
         case .sleepy: p.blink = max(p.blink, 0.62)
         case .surprised: p.mouthOpen = max(p.mouthOpen, 0.85); p.look.height = -0.25
         case .sad: p.blink = max(p.blink, 0.3); p.look = CGSize(width: -0.2, height: 0.7)
+        // Slice 2 (D1): the two drawn faces beyond the seven contract
+        // states. They are moods, not contract states — the registry's
+        // seven stay exactly as they were.
+        case .tease: p.eyes = .wink; p.look = CGSize(width: 0.3, height: -0.05)
+        case .proud: p.eyes = .proud; p.look.height = -0.15
         default: break
         }
     }

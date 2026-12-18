@@ -360,19 +360,16 @@ final class MolibooInventoryStickersPolishTests: XCTestCase {
         XCTAssertFalse(wisp.contains { $0.title == "Walking" || $0.title == "Running" })
     }
 
-    func testHomeInsetsClearChromeComposerAndNotch() {
-        // The old fixed 36 cleared neither; the margin is the sum.
-        XCTAssertEqual(MolibooHomeInsets.bottomContentMargin(
-            shellReserved: 90, composerHeight: 64, composerShown: true), 170)
-        XCTAssertEqual(MolibooHomeInsets.bottomContentMargin(
-            shellReserved: 0, composerHeight: 64, composerShown: true), 80)
-        XCTAssertEqual(MolibooHomeInsets.bottomContentMargin(
-            shellReserved: 90, composerHeight: 64, composerShown: false), 106)
-        // A chat status line grows the composer and the margin with it.
-        XCTAssertGreaterThan(MolibooHomeInsets.bottomContentMargin(
-            shellReserved: 0, composerHeight: 120, composerShown: true),
-            MolibooHomeInsets.bottomContentMargin(
-                shellReserved: 0, composerHeight: 64, composerShown: true))
+    func testHomeInsetsClearChromeAndNotch() {
+        // The composer is docked by the container inset, so the
+        // margin is the shell's chrome plus breathing room only --
+        // the old sum also counted the composer, which would leave a
+        // dead band of scroll space now the inset reserves the real
+        // thing.
+        XCTAssertEqual(MolibooHomeInsets.bottomContentMargin(shellReserved: 90), 106)
+        XCTAssertEqual(MolibooHomeInsets.bottomContentMargin(shellReserved: 0), 16)
+        XCTAssertGreaterThan(MolibooHomeInsets.bottomContentMargin(shellReserved: 90),
+                             MolibooHomeInsets.bottomContentMargin(shellReserved: 0))
         XCTAssertEqual(MolibooHomeInsets.contentReservation(notchBuilt: false), 0)
         // The reservation is the picker's own awake depth plus the
         // gap, read from the picker's metrics so the two never drift.

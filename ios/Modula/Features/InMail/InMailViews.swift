@@ -136,9 +136,7 @@ struct InMailInboxView: View {
 
     private var search: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ModulaSearchField(text: Bindable(app.inMail).query, prompt: "Search In-Mail", focus: $searchFocused, showsClearButton: true) {
-                searchFocused = false
-            }
+            ModulaSearchField(text: Bindable(app.inMail).query, prompt: "Search In-Mail", focus: $searchFocused, showsClearButton: true, onSubmit: { searchFocused = false })
             if !app.inMail.query.isEmpty, !app.inMail.capabilities.serverSearch {
                 // A11: local search now covers loaded message bodies too —
                 // but only for threads already opened, so the copy names
@@ -1913,13 +1911,6 @@ struct InMailComposer: View {
     }
 
     private func field<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            content()
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .frame(minHeight: 44, alignment: .leading)
-                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
-        }
+        ModulaLabeledField(title: title, style: .filled) { content() }
     }
 }

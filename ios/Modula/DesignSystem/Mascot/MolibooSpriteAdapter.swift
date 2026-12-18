@@ -198,6 +198,7 @@ enum MolibooSpriteAdapter {
         if clips.contains("sleepy") { return .sleep }
         if clips.first == "walk" || clips.first == "run" { return .run }
         if clips.first == "jump" { return clips.contains("laugh") ? .happy : .jump }
+        if clips.contains("proud") { return .proud }
         if clips.contains("tease") { return .tease }
         if clips.contains("laugh") { return .happy }
         return .idle

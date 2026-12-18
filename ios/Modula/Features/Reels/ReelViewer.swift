@@ -266,9 +266,12 @@ struct ReelFeedView: View {
         }
         .accessibilityAction(.escape) { app.navigation.close() }
         .sheet(isPresented: $showsComments) {
-            if let reel = current, reel.postID != nil {
-                PostCommentsSheet(postID: reel.postID ?? reel.id, overVideo: true)
+            Group {
+                if let reel = current, reel.postID != nil {
+                    PostCommentsSheet(postID: reel.postID ?? reel.id, overVideo: true)
+                }
             }
+            .modulaSheetStyle()
         }
         .fullScreenCover(isPresented: $showsLive) { LiveHostFlow() }
         .task {
@@ -278,18 +281,40 @@ struct ReelFeedView: View {
                 await created.load()
             }
         }
-        .sheet(isPresented: $showsLiveNow) { LiveNowView() }
-        .sheet(isPresented: $showsTemplates) {
-            ReelTemplatePickerView(selected: nil, kind: nil) { template in
-                guard let template, let reel = current else { return }
-                pendingTemplatePick = ReelRemixTarget(reel: reel, kind: template.kind, template: template)
+        .sheet(isPresented: $showsLiveNow) {
+            Group {
+                ModulaSheet(sizing: .full) {
+                    LiveNowView()
+                }
             }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsTemplates) {
+            Group {
+                ModulaSheet(sizing: .form) {
+                    ReelTemplatePickerView(selected: nil, kind: nil) { template in
+                        guard let template, let reel = current else { return }
+                        pendingTemplatePick = ReelRemixTarget(reel: reel, kind: template.kind, template: template)
+                    }
+                }
+            }
+            .modulaSheetStyle()
         }
         .sheet(isPresented: $showsDrafts) {
-            ReelRemixDraftsView()
+            Group {
+                ModulaSheet(sizing: .form) {
+                    ReelRemixDraftsView()
+                }
+            }
+            .modulaSheetStyle()
         }
         .sheet(item: $remixTarget) { target in
-            ReelRemixEditorView(source: target.reel, kind: target.kind, template: target.template)
+            Group {
+                ModulaSheet(sizing: .full) {
+                    ReelRemixEditorView(source: target.reel, kind: target.kind, template: target.template)
+                }
+            }
+            .modulaSheetStyle()
         }
         .onChange(of: showsTemplates) { _, shown in
             if !shown, let pick = pendingTemplatePick {
@@ -829,15 +854,30 @@ struct ReelPageView: View {
         .onChange(of: isActive) { _, active in activeChanged(active) }
         .onDisappear { finishWatch() }
         .sheet(item: $seriesReel) { target in
-            ReelAddToSeriesSheet(reel: target)
+            Group {
+                ModulaSheet(sizing: .content()) {
+                    ReelAddToSeriesSheet(reel: target)
+                }
+            }
+            .modulaSheetStyle()
         }
         .sheet(item: $insightsReel) { target in
-            ReelInsightsView(reel: target)
+            Group {
+                ModulaSheet(sizing: .form) {
+                    ReelInsightsView(reel: target)
+                }
+            }
+            .modulaSheetStyle()
         }
         .sheet(item: $seriesDetail) { series in
-            ReelSeriesDetailView(series: series) { reelID in
-                app.reels.activate(reelID)
+            Group {
+                ModulaSheet(sizing: .full) {
+                    ReelSeriesDetailView(series: series) { reelID in
+                        app.reels.activate(reelID)
+                    }
+                }
             }
+            .modulaSheetStyle()
         }
         .onAppear { pageAppeared() }
         .onChange(of: autoScroll) { _, enabled in applyEndBehavior(enabled) }

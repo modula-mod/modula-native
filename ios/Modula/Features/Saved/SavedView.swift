@@ -187,7 +187,14 @@ struct SavedView: View {
         .safeAreaInset(edge: .bottom) {
             if isSelecting { selectionBar }
         }
-        .sheet(item: $pickedPost) { post in pickSheet(post) }
+        .sheet(item: $pickedPost) { post in
+            Group {
+                ModulaSheet(sizing: .full) {
+                    pickSheet(post)
+                }
+            }
+            .modulaSheetStyle()
+        }
         .toolbar {
             if showsPosts, !app.saved.posts.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {

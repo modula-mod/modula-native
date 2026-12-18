@@ -97,7 +97,12 @@ struct MiniAppCatalogueView: View {
         .navigationBarTitleDisplayMode(.large)
         .task { await app.miniApps.load() }
         .sheet(item: $presented) { item in
-            MiniAppHost(item: item)
+            Group {
+                ModulaSheet(sizing: .full) {
+                    MiniAppHost(item: item)
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 
@@ -201,7 +206,12 @@ struct MiniAppCardView: View {
             item = try? await app.miniApps.repositoryAccess.miniApp(id: link.miniAppId)
         }
         .sheet(item: $presented) { appItem in
-            MiniAppHost(item: appItem, conversationId: link.context)
+            Group {
+                ModulaSheet(sizing: .full) {
+                    MiniAppHost(item: appItem, conversationId: link.context)
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 }
@@ -257,7 +267,12 @@ struct BotKeyboardView: View {
             }
         }
         .sheet(item: $presentedApp) { item in
-            MiniAppHost(item: item, conversationId: conversationId)
+            Group {
+                ModulaSheet(sizing: .full) {
+                    MiniAppHost(item: item, conversationId: conversationId)
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 
@@ -351,7 +366,14 @@ struct BotProfileView: View {
             Text("Your report goes to the same moderation queue as reports about posts and identities.")
         }
         .task { profile = try? await app.miniApps.repositoryAccess.botProfile(botId: botId) }
-        .sheet(item: $presentedApp) { item in MiniAppHost(item: item) }
+        .sheet(item: $presentedApp) { item in
+            Group {
+                ModulaSheet(sizing: .full) {
+                    MiniAppHost(item: item)
+                }
+            }
+            .modulaSheetStyle()
+        }
     }
 
     private func report(category: String) async {

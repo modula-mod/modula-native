@@ -459,13 +459,16 @@ struct GoalFormView: View {
             Form {
                 Section("Goal") {
                     TextField("Title", text: $title)
+                        .modulaTextFieldStyle(.plain)
                         .accessibilityIdentifier("goals.form.title")
                     if isCreate {
                         HStack {
                             TextField("Target", text: $targetText)
+                                .modulaTextFieldStyle(.plain)
                                 .keyboardType(.decimalPad)
                                 .accessibilityIdentifier("goals.form.target")
                             TextField("Unit", text: $unit)
+                                .modulaTextFieldStyle(.plain)
                                 .autocorrectionDisabled()
                                 .accessibilityIdentifier("goals.form.unit")
                         }
@@ -579,6 +582,7 @@ struct RecordProgressView: View {
                             .font(.title3.weight(.semibold))
                             .frame(width: 24)
                         TextField("Amount", text: $amountText)
+                            .modulaTextFieldStyle(.plain)
                             .keyboardType(.decimalPad)
                             .accessibilityIdentifier("goals.progress.amount")
                         Text(goal.unit)
@@ -587,6 +591,7 @@ struct RecordProgressView: View {
                     .modulaValueDustAnchor(.source)
                     Toggle("This is a correction", isOn: $isCorrection)
                     TextField("Note (optional)", text: $note)
+                        .modulaTextFieldStyle(.plain)
                         .accessibilityIdentifier("goals.progress.note")
                     Text("So far: \(GoalAmountText.progressLine(for: goal)). Progress is added as an entry — it is never set to a total, and never entered as a percent.")
                         .font(.caption)
