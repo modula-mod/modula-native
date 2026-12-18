@@ -42,7 +42,7 @@ struct IntelligenceSettingsRootView: View {
             NodusModelSettingsCard()
             SettingsGroup(title: "Chat") {
                 VStack(spacing: 0) {
-                    SettingsNavigationRow(title: "Open \(IntelligenceChatIdentity.title)", subtitle: "Local chat, projects, and prompts", symbol: "bubble.left.and.bubble.right") {
+                    ModulaListRow(title: "Open \(IntelligenceChatIdentity.title)", subtitle: "Local chat, projects, and prompts", symbol: "bubble.left.and.bubble.right", style: .settingsTile) {
                         PresentationCoordinator.present(.intelligenceChat, in: app.navigation)
                     }
                     SettingsDivider()
@@ -126,23 +126,23 @@ struct IntelligenceSettingsRootView: View {
             }
             SettingsGroup(title: "Models, knowledge and privacy") {
                 VStack(spacing: 0) {
-                    SettingsNavigationRow(title: "Models", subtitle: "Registered providers on this device", symbol: "cpu") {
+                    ModulaListRow(title: "Models", subtitle: "Registered providers on this device", symbol: "cpu", style: .settingsTile) {
                         app.navigation.open(.settings(.intelligence(.models)))
                     }
                     SettingsDivider()
-                    SettingsNavigationRow(title: "Knowledge", subtitle: "\(knowledge.collections.count) collections on this iPhone", symbol: "books.vertical") {
+                    ModulaListRow(title: "Knowledge", subtitle: "\(knowledge.collections.count) collections on this iPhone", symbol: "books.vertical", style: .settingsTile) {
                         app.navigation.open(.settings(.intelligence(.knowledge)))
                     }
                     SettingsDivider()
-                    SettingsNavigationRow(title: "Privacy", subtitle: "Local-only policy", symbol: "hand.raised.fill") {
+                    ModulaListRow(title: "Privacy", subtitle: "Local-only policy", symbol: "hand.raised.fill", style: .settingsTile) {
                         app.navigation.open(.settings(.intelligence(.privacy)))
                     }
                     SettingsDivider()
-                    SettingsNavigationRow(title: "Tools", subtitle: "Registered tool descriptors", symbol: "wrench.and.screwdriver") {
+                    ModulaListRow(title: "Tools", subtitle: "Registered tool descriptors", symbol: "wrench.and.screwdriver", style: .settingsTile) {
                         app.navigation.open(.settings(.intelligence(.tools)))
                     }
                     SettingsDivider()
-                    SettingsNavigationRow(title: "Missions & approvals", subtitle: "Governed missions and approval queue", symbol: "checkmark.seal") {
+                    ModulaListRow(title: "Missions & approvals", subtitle: "Governed missions and approval queue", symbol: "checkmark.seal", style: .settingsTile) {
                         PresentationCoordinator.present(.intelligenceMissions, in: app.navigation)
                     }
                 }

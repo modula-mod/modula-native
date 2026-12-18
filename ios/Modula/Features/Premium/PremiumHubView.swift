@@ -106,21 +106,21 @@ struct PremiumHubView: View {
             }
 
             TelegramSettingsCard {
-                TelegramRow(title: "Dashboard", symbol: "square.grid.2x2", tint: app.appearance.liveAccent, value: store.plan.shortTitle) {
+                ModulaListRow(title: "Dashboard", symbol: "square.grid.2x2", style: .telegram, value: store.plan.shortTitle, tileTint: app.appearance.liveAccent) {
                     app.navigation.open(.settings(.premium(.dashboard)))
                 }
                 .accessibilityIdentifier("premium.dashboard.link")
                 TelegramDivider()
-                TelegramRow(title: "Compare plans", symbol: "checklist", tint: app.appearance.liveAccent) {
+                ModulaListRow(title: "Compare plans", symbol: "checklist", style: .telegram, tileTint: app.appearance.liveAccent) {
                     app.navigation.open(.settings(.premium(.compare)))
                 }
                 TelegramDivider()
-                TelegramRow(title: "Why Horizon", symbol: "sun.horizon.fill", tint: app.appearance.liveAccent) {
+                ModulaListRow(title: "Why Horizon", symbol: "sun.horizon.fill", style: .telegram, tileTint: app.appearance.liveAccent) {
                     app.navigation.open(.settings(.premium(.intro)))
                 }
                 .accessibilityIdentifier("premium.intro.link")
                 TelegramDivider()
-                TelegramRow(title: "Premium badge", symbol: "seal.fill", tint: app.appearance.liveAccent, value: store.plan.showsBadge ? store.plan.shortTitle : "Core") {
+                ModulaListRow(title: "Premium badge", symbol: "seal.fill", style: .telegram, value: store.plan.showsBadge ? store.plan.shortTitle : "Core", tileTint: app.appearance.liveAccent) {
                     app.navigation.open(.settings(.premium(.badge)))
                 }
                 .accessibilityIdentifier("premium.badge.link")

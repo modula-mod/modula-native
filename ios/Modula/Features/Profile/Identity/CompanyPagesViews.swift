@@ -464,7 +464,7 @@ struct PageTeamView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 6)
-                    SettingsTileRow(title: "Try Again", symbol: "arrow.clockwise", showsChevron: false) {
+                    ModulaListRow(title: "Try Again", symbol: "arrow.clockwise", style: .settingsTile, showsChevron: false) {
                         Task { await store.loadTeam(pageActorId: pageActorId) }
                     }
                 } else {
@@ -595,7 +595,7 @@ struct PagePeopleView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 6)
-                    SettingsTileRow(title: "Try Again", symbol: "arrow.clockwise", showsChevron: false) {
+                    ModulaListRow(title: "Try Again", symbol: "arrow.clockwise", style: .settingsTile, showsChevron: false) {
                         Task { await store.loadTeam(pageActorId: pageActorId) }
                     }
                 } else {
@@ -763,11 +763,11 @@ struct PageInvitesSection: View {
                 if invite.affiliationId != store.invites.last?.affiliationId { SettingsDivider() }
             }
             SettingsDivider()
-            SettingsTileRow(title: "My Affiliations", subtitle: "All of yours, every state — hide or revoke", symbol: "person.2.badge.gearshape") {
+            ModulaListRow(title: "My Affiliations", subtitle: "All of yours, every state — hide or revoke", symbol: "person.2.badge.gearshape", style: .settingsTile) {
                 showsMyAffiliations = true
             }
             SettingsDivider()
-            SettingsTileRow(title: "Request Affiliation", subtitle: "Ask a page to show you as affiliated, with your title", symbol: "person.badge.plus") {
+            ModulaListRow(title: "Request Affiliation", subtitle: "Ask a page to show you as affiliated, with your title", symbol: "person.badge.plus", style: .settingsTile) {
                 showsRequest = true
             }
         }
@@ -960,7 +960,7 @@ struct MyAffiliationsView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.vertical, 6)
-                    SettingsTileRow(title: "Try Again", symbol: "arrow.clockwise", showsChevron: false) {
+                    ModulaListRow(title: "Try Again", symbol: "arrow.clockwise", style: .settingsTile, showsChevron: false) {
                         Task { await store.loadMyAffiliations() }
                     }
                     .disabled(store.isLoadingMyAffiliations)
@@ -1139,11 +1139,11 @@ struct PageManageSheet: View {
                 subtitle: "Who can act as this page, and who is shown with it.",
                 symbol: "person.2.badge.gearshape")
             SettingsGroup(title: "Page") {
-                SettingsTileRow(title: "Team", subtitle: "Roles: who can act as this page", symbol: "person.2.badge.gearshape") {
+                ModulaListRow(title: "Team", subtitle: "Roles: who can act as this page", symbol: "person.2.badge.gearshape", style: .settingsTile) {
                     showsTeam = true
                 }
                 SettingsDivider()
-                SettingsTileRow(title: "People", subtitle: "Affiliations: who is shown with this page", symbol: "person.2") {
+                ModulaListRow(title: "People", subtitle: "Affiliations: who is shown with this page", symbol: "person.2", style: .settingsTile) {
                     showsPeople = true
                 }
             }

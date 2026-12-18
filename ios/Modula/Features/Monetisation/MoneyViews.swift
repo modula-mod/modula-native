@@ -148,11 +148,7 @@ struct MoneyPanelDoor: View {
         switch style {
         case .settings:
             SettingsGroup(title: "Money") {
-                SettingsTileRow(
-                    title: "Money",
-                    subtitle: preview ? "Developer preview — not working" : "Tips and receipts",
-                    symbol: "heart.circle.fill"
-                ) { showsPanel = true }
+                ModulaListRow(title: "Money", subtitle: preview ? "Developer preview — not working" : "Tips and receipts", symbol: "heart.circle.fill", style: .settingsTile) { showsPanel = true }
                 .accessibilityIdentifier("settings.money")
             }
         case .identity:
@@ -540,9 +536,7 @@ struct MoneyPanelView: View {
             factRow(symbol: "arrow.uturn.backward", title: "Usually can't be taken back",
                     subtitle: "Every receipt carries the payments provider's reference for help with that tip.")
             Divider().padding(.leading, 54)
-            SettingsTileRow(
-                title: "Full details", subtitle: limitsLine, symbol: "questionmark.circle"
-            ) { showsHelp = true }
+            ModulaListRow(title: "Full details", subtitle: limitsLine, symbol: "questionmark.circle", style: .settingsTile) { showsHelp = true }
             .accessibilityIdentifier("money.help.details")
         }
     }

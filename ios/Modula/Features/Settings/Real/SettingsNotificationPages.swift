@@ -514,11 +514,11 @@ struct QuietHoursSettingsView: View {
                 }
                 SettingsGroup(title: "Related") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Push", subtitle: "Permission and categories", symbol: "iphone.radiowaves.left.and.right") {
+                        ModulaListRow(title: "Push", subtitle: "Permission and categories", symbol: "iphone.radiowaves.left.and.right", style: .settingsTile) {
                             app.navigation.open(.settings(.notifications(.push)))
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Digests", subtitle: "Weekly and morning summaries", symbol: "envelope.open") {
+                        ModulaListRow(title: "Digests", subtitle: "Weekly and morning summaries", symbol: "envelope.open", style: .settingsTile) {
                             app.navigation.open(.settings(.digests(.root)))
                         }
                     }

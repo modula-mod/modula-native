@@ -111,12 +111,12 @@ struct CreatorStudioView: View {
     private var nextUpCard: some View {
         SettingsGroup(title: "Next up", subtitle: nextUpSubtitle) {
             VStack(spacing: 0) {
-                SettingsNavigationRow(title: "Create a post", subtitle: "Text, photos, video and more", symbol: "square.and.pencil") {
+                ModulaListRow(title: "Create a post", subtitle: "Text, photos, video and more", symbol: "square.and.pencil", style: .settingsTile) {
                     app.navigation.open(.compose(.post))
                 }
                 if draftCount > 0 {
                     SettingsDivider()
-                    SettingsNavigationRow(title: "Drafts", subtitle: "\(draftCount) waiting", symbol: "doc.text") {
+                    ModulaListRow(title: "Drafts", subtitle: "\(draftCount) waiting", symbol: "doc.text", style: .settingsTile) {
                         app.navigation.open(.drafts(.root))
                     }
                 }
@@ -136,7 +136,7 @@ struct CreatorStudioView: View {
                         }
                     }
                     SettingsDivider()
-                    SettingsNavigationRow(title: "See all activity", subtitle: "Every like, follow and reply", symbol: "bell") {
+                    ModulaListRow(title: "See all activity", subtitle: "Every like, follow and reply", symbol: "bell", style: .settingsTile) {
                         app.navigation.open(.activity(.all))
                     }
                 }
@@ -279,7 +279,7 @@ struct CreatorStudioView: View {
 
     private var molibooCard: some View {
         SettingsGroup(title: "Ask your Moliboo", subtitle: "Your Moliboo chats with you — ask it for a post idea") {
-            SettingsNavigationRow(title: "Open your Moliboo world", subtitle: "Double-tap your Moliboo to chat", symbol: "pawprint") {
+            ModulaListRow(title: "Open your Moliboo world", subtitle: "Double-tap your Moliboo to chat", symbol: "pawprint", style: .settingsTile) {
                 app.navigation.open(.settings(.moliboo))
             }
         }
@@ -316,7 +316,7 @@ struct CreatorStudioView: View {
                     if let error {
                         Text(error).font(.caption).foregroundStyle(.secondary)
                     }
-                    SettingsNavigationRow(title: "View analytics", subtitle: "Charts, trends and top posts", symbol: "chart.line.uptrend.xyaxis") {
+                    ModulaListRow(title: "View analytics", subtitle: "Charts, trends and top posts", symbol: "chart.line.uptrend.xyaxis", style: .settingsTile) {
                         app.navigation.open(.settings(.creator(.insights)))
                     }
                 } else if let error {
@@ -444,10 +444,10 @@ struct CreatorStudioView: View {
                 } else {
                     ProgressView().frame(maxWidth: .infinity)
                 }
-                SettingsNavigationRow(title: "Payouts", subtitle: payoutsSubtitle, symbol: "banknote") {
+                ModulaListRow(title: "Payouts", subtitle: payoutsSubtitle, symbol: "banknote", style: .settingsTile) {
                     app.navigation.open(.settings(.monetisation(.payouts)))
                 }
-                SettingsNavigationRow(title: "Invoices", subtitle: "Billing history", symbol: "doc.richtext") {
+                ModulaListRow(title: "Invoices", subtitle: "Billing history", symbol: "doc.richtext", style: .settingsTile) {
                     app.navigation.open(.settings(.monetisation(.invoices)))
                 }
             }
@@ -485,7 +485,7 @@ struct CreatorStudioView: View {
         SettingsGroup(title: "LIVE", subtitle: "Go live with your audience") {
             VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                 if liveGate?.canBroadcast == true {
-                    SettingsNavigationRow(title: "Go Live", subtitle: "Live video to your followers", symbol: "dot.radiowaves.left.and.right") {
+                    ModulaListRow(title: "Go Live", subtitle: "Live video to your followers", symbol: "dot.radiowaves.left.and.right", style: .settingsTile) {
                         showsLive = true
                     }
                 } else if liveGate != nil {
@@ -497,7 +497,7 @@ struct CreatorStudioView: View {
                 } else {
                     ProgressView().frame(maxWidth: .infinity)
                 }
-                SettingsNavigationRow(title: "Voice calls", subtitle: "Talk live, one to one", symbol: "phone") {
+                ModulaListRow(title: "Voice calls", subtitle: "Talk live, one to one", symbol: "phone", style: .settingsTile) {
                     app.navigation.open(.messages(.calls))
                 }
             }

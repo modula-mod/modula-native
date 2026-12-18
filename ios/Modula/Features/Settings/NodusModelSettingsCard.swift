@@ -190,33 +190,33 @@ struct NodusModelSettingsCard: View {
         switch models.phase {
         case .notInstalled, .failed:
             SettingsDivider()
-            SettingsNavigationRow(title: "Download Nodus", subtitle: "Verified with SHA-256 before install", symbol: "arrow.down.circle") {
+            ModulaListRow(title: "Download Nodus", subtitle: "Verified with SHA-256 before install", symbol: "arrow.down.circle", style: .settingsTile) {
                 models.download()
             }
             .accessibilityIdentifier("settings.intelligence.nodus.download")
         case .downloading:
             SettingsDivider()
-            SettingsNavigationRow(title: "Cancel download", subtitle: nil, symbol: "xmark.circle") {
+            ModulaListRow(title: "Cancel download", subtitle: nil, symbol: "xmark.circle", style: .settingsTile) {
                 models.cancelDownload()
             }
         case .installed:
             SettingsDivider()
-            SettingsNavigationRow(title: "Open Nodus", subtitle: "Chat on this iPhone", symbol: "bubble.left.and.bubble.right") {
+            ModulaListRow(title: "Open Nodus", subtitle: "Chat on this iPhone", symbol: "bubble.left.and.bubble.right", style: .settingsTile) {
                 PresentationCoordinator.present(.intelligenceChat, in: app.navigation)
             }
             SettingsDivider()
-            SettingsNavigationRow(title: "Remove Nodus", subtitle: "Frees space. AI Chat switches to Apple Intelligence.", symbol: "trash") {
+            ModulaListRow(title: "Remove Nodus", subtitle: "Frees space. AI Chat switches to Apple Intelligence.", symbol: "trash", style: .settingsTile) {
                 Task { await models.deleteModel() }
             }
             .accessibilityIdentifier("settings.intelligence.nodus.remove")
         case .unavailable:
             SettingsDivider()
-            SettingsNavigationRow(title: "Check again", subtitle: nil, symbol: "arrow.clockwise") {
+            ModulaListRow(title: "Check again", subtitle: nil, symbol: "arrow.clockwise", style: .settingsTile) {
                 Task { await models.refresh() }
             }
         case .bundled:
             SettingsDivider()
-            SettingsNavigationRow(title: "Open Nodus", subtitle: "Chat on this iPhone", symbol: "bubble.left.and.bubble.right") {
+            ModulaListRow(title: "Open Nodus", subtitle: "Chat on this iPhone", symbol: "bubble.left.and.bubble.right", style: .settingsTile) {
                 PresentationCoordinator.present(.intelligenceChat, in: app.navigation)
             }
         case .checking, .unsupported:

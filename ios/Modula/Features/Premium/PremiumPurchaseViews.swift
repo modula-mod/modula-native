@@ -515,15 +515,15 @@ struct PremiumMemberSettingsView: View {
         SettingsScrollCanvas {
             ModulaPageTitle(title: "Premium settings", subtitle: store.plan.title)
             TelegramSettingsCard {
-                TelegramRow(title: "Membership mark", symbol: "seal.fill", tint: app.appearance.liveAccent, value: store.badgeVisible ? "Shown" : "Hidden") {
+                ModulaListRow(title: "Membership mark", symbol: "seal.fill", style: .telegram, value: store.badgeVisible ? "Shown" : "Hidden", tileTint: app.appearance.liveAccent) {
                     app.navigation.open(.settings(.premium(.badge)))
                 }
                 TelegramDivider()
-                TelegramRow(title: "Manage subscription", symbol: "creditcard", tint: app.appearance.liveAccent) {
+                ModulaListRow(title: "Manage subscription", symbol: "creditcard", style: .telegram, tileTint: app.appearance.liveAccent) {
                     app.navigation.open(.settings(.premium(.manage)))
                 }
                 TelegramDivider()
-                TelegramRow(title: "Payment method", symbol: "creditcard", tint: app.appearance.liveAccent, value: "Managed by Apple") {
+                ModulaListRow(title: "Payment method", symbol: "creditcard", style: .telegram, value: "Managed by Apple", tileTint: app.appearance.liveAccent) {
                     app.navigation.open(.settings(.premium(.manage)))
                 }
             }

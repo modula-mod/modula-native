@@ -1474,50 +1474,256 @@ extension View {
             .toolbarBackground(.hidden, for: .navigationBar)
     }
 }
+/// How the shared list row dresses itself. `.glass` is the original
+/// `ModulaListRow` rendering; `.settingsTile` and `.telegram` are the two
+/// big Settings row families folded into the shared row in phase 2. Each
+/// style keeps its own tile, metrics and trailing behaviour, so adoption
+/// changes no pixels — only where the code lives.
+enum ModulaListRowStyle {
+    /// Glass icon disc, medium title, optional 16/12 insets (the original row).
+    case glass
+    /// Settings tile row: symbol-coloured tile, the value rides beside the
+    /// title stack and the row stacks whole at accessibility sizes.
+    case settingsTile
+    /// Telegram-style row: lit tile in an explicit tint, badge and value on
+    /// the trailing edge, chevron only on plain (untinted-title) rows.
+    case telegram
+}
+
+/// The lit colour tile of the Telegram-style row: top-light gradient in the
+/// tint plus a bright hairline rim, the glyph contrast-checked against it.
+struct ModulaLitIconTile: View {
+    let symbol: String
+    let tint: Color
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(SettingsTileContrast.glyph(on: tint, scheme: scheme))
+            .shadow(color: .black.opacity(0.18), radius: 0.5, y: 0.5)
+            .frame(width: 30, height: 30)
+            .background {
+                // Lit tile: top-light gradient + a bright hairline rim.
+                let tile = RoundedRectangle(cornerRadius: 8, style: .continuous)
+                tile.fill(LinearGradient(colors: [tint.mix(with: .white, by: 0.24), tint], startPoint: .top, endPoint: .bottom))
+                    .overlay(tile.strokeBorder(LinearGradient(colors: [.white.opacity(0.45), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom), lineWidth: 0.7))
+            }
+            .accessibilityHidden(true)
+    }
+}
+
 /// THE tappable list row: glass icon disc, wrapping title / subtitle, chevron (Round 23 folded
 /// ModulaGlassActionRow into it). `insets` adds the 16/12 padding used inside glass sheet sections.
 /// Press: soft row highlight (shared `ModulaRowPressStyle`) and the chevron nudges right.
+///
+/// Phase 2 folded the Settings tile row (`SettingsTileRow`, also spelled
+/// `SettingsNavigationRow`) and the Telegram-style row (`TelegramRow`) in
+/// as the `.settingsTile` and `.telegram` styles. The extra slots are all
+/// opt-in: with the default `.glass` style and no slots set, the rendering
+/// is exactly the pre-phase-2 row. The `.settingsTile` and `.telegram`
+/// styles tap with the selection haptic their old types played; `.glass`
+/// keeps the icon bounce instead.
 struct ModulaListRow: View {
     var title: String
     var subtitle: String?
     var symbol: String
     var insets = false
     var action: (() -> Void)?
+    /// Visual family; `.glass` (the original row) unless a folded-in
+    /// Settings family says otherwise.
+    var style: ModulaListRowStyle = .glass
+    /// Trailing value text. `.settingsTile` sets it beside the title stack
+    /// (middle-truncated, read whole at accessibility sizes); `.telegram`
+    /// and `.glass` set it on the trailing edge after the badge.
+    var value: String?
+    /// Trailing count badge, Telegram-style: red capsule, "99+" cap,
+    /// hidden unless positive.
+    var badge: Int?
+    /// Tile tint for the `.telegram` lit tile.
+    var tileTint: Color?
+    /// Title colour override (`.telegram` tinted-title rows; also hides
+    /// the chevron there, as `TelegramRow` did).
+    var titleColor: Color?
+    /// Chevron visibility override; `nil` keeps the style's own rule
+    /// (`.glass`: when tappable; `.settingsTile`: shown; `.telegram`:
+    /// on rows whose title is not tinted).
+    var showsChevron: Bool?
+    /// Search text to bold inside the title (`.settingsTile`, Settings
+    /// search results).
+    var highlight: String?
     @State private var taps = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
+        if style == .glass {
+            rowButton
+                .accessibilityLabel(title)
+                .accessibilityValue(accessibilitySummary)
+        } else if style == .telegram {
+            rowButton
+                .accessibilityElement(children: .combine)
+                .accessibilityValue(accessibilitySummary)
+        } else {
+            rowButton
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+        }
+    }
+
+    /// VoiceOver value for the `.glass` and `.telegram` styles: subtitle,
+    /// then value, then the badge read as "N new". With no slots set this
+    /// is exactly the old glass value (the subtitle, or ""); Telegram rows
+    /// never carry a subtitle, so theirs is unchanged too.
+    private var accessibilitySummary: String {
+        [subtitle, value, badge.map { "\($0) new" }]
+            .compactMap { $0 }
+            .joined(separator: ", ")
+    }
+
+    private var showsChevronResolved: Bool {
+        if let showsChevron { return showsChevron }
+        switch style {
+        case .glass: return action != nil
+        case .settingsTile: return true
+        case .telegram: return titleColor == nil
+        }
+    }
+
+    private var horizontalPadding: CGFloat {
+        switch style {
+        case .glass: return insets ? 16 : 0
+        case .settingsTile: return 0
+        case .telegram: return 16
+        }
+    }
+
+    private var rowButton: some View {
         Button {
+            if style != .glass { HapticEngine.shared.play(.selection) }
             taps += 1
             action?()
         } label: {
-            HStack(spacing: ModulaLayout.listRowSpacing) {
-                ModulaGlassSheetIcon(symbol: symbol)
-                    .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? 0 : taps)
-                VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
-                    Text(title).font(.body.weight(.medium)).foregroundStyle(.primary)
+            HStack(spacing: style == .settingsTile ? 12 : ModulaLayout.listRowSpacing) {
+                leadingView
+                if style == .settingsTile {
+                    ModulaAdaptiveRow {
+                        titleStack
+                        if let value, !value.isEmpty {
+                            Spacer(minLength: 8)
+                            Text(value)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                                .truncationMode(.middle)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.trailing, showsChevronResolved ? 4 : 0)
+                        }
+                    }
+                } else {
+                    titleStack
+                    Spacer(minLength: 8)
+                    badgeView
+                    valueView
+                }
+                if showsChevronResolved {
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, style == .glass && insets ? 12 : 0)
+            .frame(minHeight: style == .settingsTile ? 52 : ModulaLayout.listRowMinHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ModulaRowPressStyle(nudgesChevron: showsChevronResolved))
+        .disabled(action == nil)
+    }
+
+    @ViewBuilder private var leadingView: some View {
+        switch style {
+        case .glass:
+            ModulaGlassSheetIcon(symbol: symbol)
+                .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? 0 : taps)
+        case .settingsTile:
+            SettingsIconTile(symbol: symbol)
+        case .telegram:
+            ModulaLitIconTile(symbol: symbol, tint: tileTint ?? .accentColor)
+        }
+    }
+
+    @ViewBuilder private var titleStack: some View {
+        switch style {
+        case .glass:
+            VStack(alignment: .leading, spacing: ModulaSpacing.hairline) {
+                Text(title).font(.body.weight(.medium)).foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let subtitle {
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    if let subtitle {
+                }
+            }
+        case .settingsTile:
+            VStack(alignment: .leading, spacing: 1) {
+                Text(highlight.map { ModulaSearchHighlight.attributed(title, query: $0) } ?? AttributedString(title))
+                    .foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        case .telegram:
+            Text(title)
+                .foregroundStyle(titleColor ?? .primary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder private var badgeView: some View {
+        if let badge, badge > 0 {
+            Text(badge > 99 ? "99+" : "\(badge)")
+                .font(.footnote.weight(.semibold).monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 7)
+                .frame(minWidth: 22, minHeight: 22)
+                .background(Color.red, in: Capsule())
+        }
+    }
+
+    @ViewBuilder private var valueView: some View {
+        if let value, !value.isEmpty {
+            Text(value).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
+        }
+    }
+}
+
+/// THE settings toggle row (phase 2: `SettingsTileToggle` folded into the
+/// design system beside `ModulaListRow`): tile · title (+ optional
+/// subtitle) · system switch, 52pt, the `.settingsTile` row's metrics.
+struct ModulaToggleRow: View {
+    var title: String
+    var subtitle: String? = nil
+    var symbol: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            HStack(spacing: 12) {
+                SettingsIconTile(symbol: symbol)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).fixedSize(horizontal: false, vertical: true)
+                    if let subtitle, !subtitle.isEmpty {
                         Text(subtitle).font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                Spacer(minLength: 8)
-                if action != nil {
-                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                }
             }
-            .padding(.horizontal, insets ? 16 : 0)
-            .padding(.vertical, insets ? 12 : 0)
-            .frame(minHeight: ModulaLayout.listRowMinHeight)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(ModulaRowPressStyle(nudgesChevron: action != nil))
-        .disabled(action == nil)
-        .accessibilityLabel(title)
-        .accessibilityValue(subtitle ?? "")
+        .toggleStyle(SettingsHapticToggleStyle())
+        .frame(minHeight: 52)
     }
 }
+
 struct ModulaSection<Content: View>: View { var title: String; @ViewBuilder var content: Content; var body: some View { VStack(alignment: .leading, spacing: ModulaSpacing.sm) { ModulaText(text: title, role: .headline).accessibilityAddTraits(.isHeader); content }.frame(maxWidth: .infinity, alignment: .leading) } }
 /// The shared search field. A bare `TextField` by default; callers opt into
 /// focus + clear + submit (A11, In-Mail): pass a `FocusState` binding to

@@ -44,11 +44,11 @@ struct PersonalisationSettingsHost: View {
             }
             SettingsGroup(title: "Related") {
                 VStack(spacing: 0) {
-                    SettingsNavigationRow(title: "Feed", subtitle: "Home defaults and filters", symbol: "rectangle.stack") {
+                    ModulaListRow(title: "Feed", subtitle: "Home defaults and filters", symbol: "rectangle.stack", style: .settingsTile) {
                         app.navigation.open(.settings(.feed(.root)))
                     }
                     SettingsDivider()
-                    SettingsNavigationRow(title: "Appearance", subtitle: "Theme, type and the Edge Picker", symbol: "paintpalette") {
+                    ModulaListRow(title: "Appearance", subtitle: "Theme, type and the Edge Picker", symbol: "paintpalette", style: .settingsTile) {
                         app.navigation.open(.settings(.appearance(.root)))
                     }
                 }
@@ -90,11 +90,7 @@ struct LanguageSettingsHost: View {
                 // offers a per-app language picker, so link to it instead.
                 SettingsGroup(title: "App language", subtitle: "iOS keeps a separate language for each app. Tapping opens modula in iOS Settings, where you pick it; modula restarts in that language.") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(
-                            title: "App Language",
-                            subtitle: "\(currentLanguageName) · Change in iOS Settings",
-                            symbol: "globe"
-                        ) {
+                        ModulaListRow(title: "App Language", subtitle: "\(currentLanguageName) · Change in iOS Settings", symbol: "globe", style: .settingsTile) {
                             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                         }
                     }
@@ -106,11 +102,11 @@ struct LanguageSettingsHost: View {
                 }
                 SettingsGroup(title: "Region", subtitle: "Translation options and how times and measurements are shown on this device.") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Translate", subtitle: "Translation hints", symbol: "character.book.closed") {
+                        ModulaListRow(title: "Translate", subtitle: "Translation hints", symbol: "character.book.closed", style: .settingsTile) {
                             app.navigation.open(.settings(.translate(.root)))
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Time & Units", subtitle: "Clocks and measurement", symbol: "clock") {
+                        ModulaListRow(title: "Time & Units", subtitle: "Clocks and measurement", symbol: "clock", style: .settingsTile) {
                             app.navigation.open(.settings(.timeUnits(.root)))
                         }
                     }
@@ -178,15 +174,15 @@ struct MediaSettingsHost: View {
                 }
                 SettingsGroup(title: "More media") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Downloads", subtitle: "Offline media", symbol: "arrow.down.circle") {
+                        ModulaListRow(title: "Downloads", subtitle: "Offline media", symbol: "arrow.down.circle", style: .settingsTile) {
                             app.navigation.open(.settings(.media(.downloads)))
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Camera", subtitle: "Capture framing and save", symbol: "camera") {
+                        ModulaListRow(title: "Camera", subtitle: "Capture framing and save", symbol: "camera", style: .settingsTile) {
                             app.navigation.open(.settings(.camera(.root)))
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Photos", subtitle: "Library access and saves", symbol: "photo.on.rectangle") {
+                        ModulaListRow(title: "Photos", subtitle: "Library access and saves", symbol: "photo.on.rectangle", style: .settingsTile) {
                             app.navigation.open(.settings(.photos(.root)))
                         }
                     }
@@ -313,15 +309,15 @@ struct SafetySettingsHost: View {
                     symbol: ModulaSystemSymbol.validated("shield.checkered", fallback: "shield"), showsTitle: false)
                 SettingsGroup(title: "Tools") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Reporting", subtitle: "How reports work", symbol: "exclamationmark.bubble") {
+                        ModulaListRow(title: "Reporting", subtitle: "How reports work", symbol: "exclamationmark.bubble", style: .settingsTile) {
                             app.navigation.open(.settings(.safety(.reporting)))
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Muted", subtitle: "Words and accounts", symbol: "speaker.slash") {
+                        ModulaListRow(title: "Muted", subtitle: "Words and accounts", symbol: "speaker.slash", style: .settingsTile) {
                             app.navigation.open(.settings(.safety(.muted)))
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Sensitive content", subtitle: "Media warnings", symbol: "eye.trianglebadge.exclamationmark") {
+                        ModulaListRow(title: "Sensitive content", subtitle: "Media warnings", symbol: "eye.trianglebadge.exclamationmark", style: .settingsTile) {
                             app.navigation.open(.settings(.safety(.sensitive)))
                         }
                     }
@@ -340,7 +336,7 @@ struct SafetySettingsHost: View {
                 SettingsHeroBanner(title: "Sensitive content", subtitle: "Warnings before opening media.", symbol: "eye.trianglebadge.exclamationmark", showsTitle: false)
                 SettingsGroup(title: "What you can do now") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Report a safety concern", subtitle: "Open a case with the team", symbol: "shield.lefthalf.filled") {
+                        ModulaListRow(title: "Report a safety concern", subtitle: "Open a case with the team", symbol: "shield.lefthalf.filled", style: .settingsTile) {
                             app.navigation.open(.settings(.help(.contact)))
                         }
                     }
@@ -485,15 +481,15 @@ struct MonetisationSettingsHost: View {
                 SettingsSceneGraphic(style: .meter)
                 SettingsGroup(title: "Money") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Creator dashboard", subtitle: "Insights and tips", symbol: "heart.circle") {
+                        ModulaListRow(title: "Creator dashboard", subtitle: "Insights and tips", symbol: "heart.circle", style: .settingsTile) {
                             app.navigation.open(.settings(.monetisation(.dashboard)))
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Payouts", subtitle: "Creator payouts", symbol: "banknote") {
+                        ModulaListRow(title: "Payouts", subtitle: "Creator payouts", symbol: "banknote", style: .settingsTile) {
                             app.navigation.open(.settings(.monetisation(.payouts)))
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Invoices", subtitle: "Billing history", symbol: "doc.richtext") {
+                        ModulaListRow(title: "Invoices", subtitle: "Billing history", symbol: "doc.richtext", style: .settingsTile) {
                             app.navigation.open(.settings(.monetisation(.invoices)))
                         }
                     }
@@ -545,20 +541,20 @@ struct ChatsSettingsHost: View {
                 ChatsPrivacyGraphic(receipts: readReceiptsDisplay)
                 SettingsGroup(title: "Writing and privacy") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Composer", subtitle: "Moliboo, enter to send, spell check", symbol: "keyboard") {
+                        ModulaListRow(title: "Composer", subtitle: "Moliboo, enter to send, spell check", symbol: "keyboard", style: .settingsTile) {
                             app.navigation.open(.settings(.chats(.composer)))
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Previews", subtitle: "Media and links", symbol: "eye") {
+                        ModulaListRow(title: "Previews", subtitle: "Media and links", symbol: "eye", style: .settingsTile) {
                             app.navigation.open(.settings(.chats(.previews)))
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Chat privacy", subtitle: app.messaging.capabilities.privacyControls ? "Receipts, typing, last seen, lock screen" : "Receipts on this device", symbol: "lock.rectangle.on.rectangle") {
+                        ModulaListRow(title: "Chat privacy", subtitle: app.messaging.capabilities.privacyControls ? "Receipts, typing, last seen, lock screen" : "Receipts on this device", symbol: "lock.rectangle.on.rectangle", style: .settingsTile) {
                             app.navigation.open(.settings(.chats(.privacy)))
                         }
                         if app.messaging.capabilities.features4.quickReplies {
                             SettingsDivider()
-                            SettingsNavigationRow(title: "Quick replies", subtitle: "Type / in a chat to use them", symbol: "text.bubble") {
+                            ModulaListRow(title: "Quick replies", subtitle: "Type / in a chat to use them", symbol: "text.bubble", style: .settingsTile) {
                                 showsQuickReplies = true
                             }
                             .accessibilityIdentifier("settings.chats.quickReplies")

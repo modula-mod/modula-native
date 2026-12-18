@@ -1675,7 +1675,7 @@ struct InMailPreferencesView: View {
 
     var body: some View {
         // Canonical Settings pattern: SettingsScrollCanvas + SettingsGroup +
-        // SettingsTileRow. Every destination and identifier is unchanged.
+        // ModulaListRow (.settingsTile). Every destination and identifier is unchanged.
         SettingsScrollCanvas {
             SettingsGroup(title: "Mail") {
                 SettingsToggleCard {
@@ -1727,7 +1727,7 @@ struct InMailPreferencesView: View {
     /// A navigation row in the Settings language: label on the left, chevron
     /// on the right. Destinations and identifiers are unchanged.
     private func prefsRow(_ title: String, systemImage: String, id: String, action: @escaping () -> Void) -> some View {
-        SettingsTileRow(title: title, symbol: systemImage, action: action)
+        ModulaListRow(title: title, symbol: systemImage, action: action, style: .settingsTile)
             .accessibilityIdentifier(id)
     }
 }

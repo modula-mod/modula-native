@@ -36,10 +36,15 @@ final class Round23Tests: XCTestCase {
         XCTAssertNil(still.action)
     }
 
-    func testSettingsNavigationRowIsTheTileRow() {
-        let row: SettingsTileRow = SettingsNavigationRow(title: "Privacy", symbol: "hand.raised") {}
-        XCTAssertTrue(row.showsChevron)
+    func testSettingsTileRowsAreTheSharedRow() {
+        // Phase 2: the Settings tile family (SettingsTileRow, also spelled
+        // SettingsNavigationRow) folded into ModulaListRow as the
+        // .settingsTile style — same arguments, one shared type.
+        let row = ModulaListRow(title: "Privacy", symbol: "hand.raised", style: .settingsTile) {}
+        XCTAssertEqual(row.style, .settingsTile)
         XCTAssertNil(row.subtitle)
+        XCTAssertNil(row.showsChevron, "nil keeps the style's own chevron rule (shown for tiles)")
+        XCTAssertNotNil(row.action)
     }
 
     func testBackToTopVisibilityStillHysteretic() {

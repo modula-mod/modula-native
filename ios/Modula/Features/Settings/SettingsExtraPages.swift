@@ -16,34 +16,31 @@ struct HelpSettingsHost: View {
                 SettingsSceneGraphic(style: .badges)
                 SettingsGroup(title: "Get help", subtitle: "Start with a guide; if it doesn’t answer your question, open a case and a person replies by email. Check Status first if something looks broken for everyone.") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Guides", subtitle: "How the main settings work", symbol: "book") {
+                        ModulaListRow(title: "Guides", subtitle: "How the main settings work", symbol: "book", style: .settingsTile) {
                             app.navigation.open(.settings(.help(.guides)))
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Contact", subtitle: "Open a case or email support", symbol: "envelope") {
+                        ModulaListRow(title: "Contact", subtitle: "Open a case or email support", symbol: "envelope", style: .settingsTile) {
                             app.navigation.open(.settings(.help(.contact)))
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Status", subtitle: "Live service health", symbol: "waveform.path.ecg") {
+                        ModulaListRow(title: "Status", subtitle: "Live service health", symbol: "waveform.path.ecg", style: .settingsTile) {
                             app.navigation.open(.settings(.help(.status)))
                         }
                     }
                 }
                 SettingsGroup(title: "About this app", subtitle: "Legal documents, version details and what changed in this build.") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "About & Legal", subtitle: "Version, privacy policy, terms", symbol: "info.circle") {
+                        ModulaListRow(title: "About & Legal", subtitle: "Version, privacy policy, terms", symbol: "info.circle", style: .settingsTile) {
                             app.navigation.open(.settings(.about(.root)))
                         }
                     }
                 }
                 SettingsGroup(title: "Tips", subtitle: "Occasional hints in context, at most one a day. They stop once you have done the thing they describe.") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(
-                            title: "Replay tips",
-                            subtitle: tipsReplayRequested
+                        ModulaListRow(title: "Replay tips", subtitle: tipsReplayRequested
                                 ? "Tips will start again next time you open Modula"
-                                : "Show Modula’s hints again from the beginning",
-                            symbol: "lightbulb") {
+                                : "Show Modula’s hints again from the beginning", symbol: "lightbulb", style: .settingsTile) {
                             // TipKit can only wipe its datastore before it
                             // configures, so this takes effect next launch
                             // and says so (ModulaTips).
@@ -81,11 +78,11 @@ struct WhatsNewSettingsHost: View {
                 SettingsSceneGraphic(style: .ribbon)
                 SettingsGroup(title: "See it now", subtitle: "Each row opens the real place. Nothing here needs fake content to exist.") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Eight canvases", subtitle: "Appearance — tap Midnight, Forest, Plum or Paper and it applies straight away, including from System", symbol: "paintpalette") {
+                        ModulaListRow(title: "Eight canvases", subtitle: "Appearance — tap Midnight, Forest, Plum or Paper and it applies straight away, including from System", symbol: "paintpalette", style: .settingsTile) {
                             app.navigation.open(.settings(.appearance(.root)))
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Handles, near the top", subtitle: "Product Hub, Discover with no filters — find a handle and, where the server provides it, see how rare its shape is. Handles can’t be bought or sold", symbol: "at.circle") {
+                        ModulaListRow(title: "Handles, near the top", subtitle: "Product Hub, Discover with no filters — find a handle and, where the server provides it, see how rare its shape is. Handles can’t be bought or sold", symbol: "at.circle", style: .settingsTile) {
                             // The featured route keeps wherever the Hub
                             // was left (Yours, a kind, a search, Coming
                             // soon), so this explicit tap clears the
@@ -95,19 +92,19 @@ struct WhatsNewSettingsHost: View {
                             app.navigation.open(.productHub(.collection(.featured)))
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Break Reminder", subtitle: "Gestures, Typing and Sharing — off until you turn it on", symbol: "cup.and.saucer") {
+                        ModulaListRow(title: "Break Reminder", subtitle: "Gestures, Typing and Sharing — off until you turn it on", symbol: "cup.and.saucer", style: .settingsTile) {
                             app.navigation.open(.settings(.gestures(.root)))
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Downloads", subtitle: "What you have actually downloaded — empty until you download something", symbol: "arrow.down.to.line") {
+                        ModulaListRow(title: "Downloads", subtitle: "What you have actually downloaded — empty until you download something", symbol: "arrow.down.to.line", style: .settingsTile) {
                             app.navigation.open(.settings(.dataStorage(.downloads)))
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Board", subtitle: "If the Focus timer widget is on your Board, starting it is the step that should put it on the Lock Screen", symbol: "square.grid.2x2") {
+                        ModulaListRow(title: "Board", subtitle: "If the Focus timer widget is on your Board, starting it is the step that should put it on the Lock Screen", symbol: "square.grid.2x2", style: .settingsTile) {
                             app.navigation.open(.board)
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Your notification rules", subtitle: "Notifications, signed in — the corrections you made from Activity, viewable and deletable. Empty until you make one", symbol: "bell.badge") {
+                        ModulaListRow(title: "Your notification rules", subtitle: "Notifications, signed in — the corrections you made from Activity, viewable and deletable. Empty until you make one", symbol: "bell.badge", style: .settingsTile) {
                             app.navigation.open(.settings(.notifications(.root)))
                         }
                     }
@@ -185,11 +182,11 @@ struct CreatorSettingsHost: View {
                 }
                 SettingsGroup(title: "Your work") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Insights", subtitle: "Reach overview, when real data is available", symbol: "chart.line.uptrend.xyaxis") {
+                        ModulaListRow(title: "Insights", subtitle: "Reach overview, when real data is available", symbol: "chart.line.uptrend.xyaxis", style: .settingsTile) {
                             app.navigation.open(.settings(.creator(.insights)))
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Open Creator Studio", subtitle: "Create, reply and analytics", symbol: "paintbrush.pointed") {
+                        ModulaListRow(title: "Open Creator Studio", subtitle: "Create, reply and analytics", symbol: "paintbrush.pointed", style: .settingsTile) {
                             app.navigation.open(.creatorStudio)
                         }
                     }
@@ -328,11 +325,11 @@ struct QRCodeSettingsHost: View {
                 preview
                 SettingsGroup(title: "Actions") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Show My Modula Code", subtitle: "Share, save or copy your identity code", symbol: "qrcode") {
+                        ModulaListRow(title: "Show My Modula Code", subtitle: "Share, save or copy your identity code", symbol: "qrcode", style: .settingsTile) {
                             presentedMode = .myCode
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Scan a Code", subtitle: "Camera, torch or a photo", symbol: "qrcode.viewfinder") {
+                        ModulaListRow(title: "Scan a Code", subtitle: "Camera, torch or a photo", symbol: "qrcode.viewfinder", style: .settingsTile) {
                             presentedMode = .scan
                         }
                     }
@@ -565,23 +562,23 @@ private struct MigrationOverviewPage: View {
             }
             SettingsGroup(title: "About migration") {
                 VStack(spacing: 0) {
-                    SettingsNavigationRow(title: "What is Migration?", subtitle: "Changing your account’s home node", symbol: "info.circle") { showsWhat = true }
+                    ModulaListRow(title: "What is Migration?", subtitle: "Changing your account’s home node", symbol: "info.circle", style: .settingsTile) { showsWhat = true }
                     SettingsDivider()
-                    SettingsNavigationRow(title: "Why isn’t migration available?", subtitle: "Stage MX-00 — Explain", symbol: "questionmark.circle") { showsWhyNot = true }
+                    ModulaListRow(title: "Why isn’t migration available?", subtitle: "Stage MX-00 — Explain", symbol: "questionmark.circle", style: .settingsTile) { showsWhyNot = true }
                     SettingsDivider()
-                    SettingsNavigationRow(title: "My GreenField Node", subtitle: "What this app connects to", symbol: "server.rack") {
+                    ModulaListRow(title: "My GreenField Node", subtitle: "What this app connects to", symbol: "server.rack", style: .settingsTile) {
                         app.navigation.open(.settings(.migration(.node)))
                     }
                     SettingsDivider()
-                    SettingsNavigationRow(title: "Data Portability", subtitle: "What a transfer would and wouldn’t include", symbol: "tray.and.arrow.up") {
+                    ModulaListRow(title: "Data Portability", subtitle: "What a transfer would and wouldn’t include", symbol: "tray.and.arrow.up", style: .settingsTile) {
                         app.navigation.open(.settings(.migration(.data)))
                     }
                     SettingsDivider()
-                    SettingsNavigationRow(title: "Identity & Recovery", subtitle: "Portable identity explained", symbol: "person.badge.shield.checkmark") {
+                    ModulaListRow(title: "Identity & Recovery", subtitle: "Portable identity explained", symbol: "person.badge.shield.checkmark", style: .settingsTile) {
                         app.navigation.open(.settings(.migration(.identity)))
                     }
                     SettingsDivider()
-                    SettingsNavigationRow(title: "Migration Help", subtitle: "Nodes, federation and moving", symbol: "book") {
+                    ModulaListRow(title: "Migration Help", subtitle: "Nodes, federation and moving", symbol: "book", style: .settingsTile) {
                         app.navigation.open(.settings(.migration(.help)))
                     }
                 }
@@ -731,7 +728,7 @@ private struct MigrationIdentityPage: View {
                 }
             }
             SettingsGroup(title: "Security") {
-                SettingsNavigationRow(title: "Open Security Centre", subtitle: "Passkeys, sessions and sign-in protection", symbol: "lock.shield") {
+                ModulaListRow(title: "Open Security Centre", subtitle: "Passkeys, sessions and sign-in protection", symbol: "lock.shield", style: .settingsTile) {
                     app.navigation.open(.settings(.privacy(.security)))
                 }
             }

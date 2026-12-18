@@ -116,8 +116,8 @@ extension ContainerValues {
     @Entry var settingsIsDivider: Bool = false
 }
 
-/// Round 23: was a pass-through wrapper view; now the same type as `SettingsTileRow` (same arguments).
-typealias SettingsNavigationRow = SettingsTileRow
+/// Round 23's `SettingsNavigationRow` was a pass-through alias of the tile row;
+/// phase 2 folded both spellings into `ModulaListRow` (`.settingsTile`).
 
 struct SettingsRouteView: View {
     let route: SettingsRoute
@@ -443,7 +443,7 @@ struct SettingsView: View {
                         ForEach(groups, id: \.category) { group in
                             SettingsGroup(title: group.category) {
                                 ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
-                                    SettingsTileRow(title: item.title, subtitle: searchSubtitle(item, category: group.category, values: values), symbol: item.symbol, highlight: query) {
+                                    ModulaListRow(title: item.title, subtitle: searchSubtitle(item, category: group.category, values: values), symbol: item.symbol, style: .settingsTile, highlight: query) {
                                         SettingsRecentSearches.add(query)
                                         openSearchResult(item)
                                     }
@@ -462,7 +462,7 @@ struct SettingsView: View {
 
                     if identityAvatarURL == nil, app.auth.account != nil {
                         SettingsGroup(title: "") {
-                            SettingsTileRow(title: "Set identity photo", symbol: "camera.fill") { openProfileEdit() }
+                            ModulaListRow(title: "Set identity photo", symbol: "camera.fill", style: .settingsTile) { openProfileEdit() }
                         }
                     }
 
@@ -471,22 +471,22 @@ struct SettingsView: View {
                     molibooHero
 
                     SettingsGroup(title: "Account & Membership") {
-                        SettingsTileRow(title: "Account", symbol: "person.fill") { app.navigation.open(.settings(.account(.root))) }
-                        SettingsTileRow(title: "Arrangements", subtitle: "Setups you can switch, export and fork", symbol: "square.grid.2x2") { showsProfiles = true }
-                        SettingsTileRow(title: "Identities", subtitle: "Company identities you own and their transfers", value: app.identities.incomingPendingCount > 0 ? "\(app.identities.incomingPendingCount) incoming" : nil, symbol: "person.2.badge.gearshape") { showsIdentities = true }
+                        ModulaListRow(title: "Account", symbol: "person.fill", style: .settingsTile) { app.navigation.open(.settings(.account(.root))) }
+                        ModulaListRow(title: "Arrangements", subtitle: "Setups you can switch, export and fork", symbol: "square.grid.2x2", style: .settingsTile) { showsProfiles = true }
+                        ModulaListRow(title: "Identities", subtitle: "Company identities you own and their transfers", symbol: "person.2.badge.gearshape", style: .settingsTile, value: app.identities.incomingPendingCount > 0 ? "\(app.identities.incomingPendingCount) incoming" : nil) { showsIdentities = true }
                         SettingsDivider()
-                        SettingsTileRow(title: "Insights", subtitle: "How your posts are doing", symbol: "chart.line.uptrend.xyaxis") {
+                        ModulaListRow(title: "Insights", subtitle: "How your posts are doing", symbol: "chart.line.uptrend.xyaxis", style: .settingsTile) {
                             app.navigation.open(.settings(.creator(.insights)))
                         }
                         if PremiumFeatureFlags.premiumEnabled() {
                             SettingsDivider()
-                            SettingsTileRow(title: "Modula Premium", value: PremiumEntitlementStore.shared.plan.shortTitle, symbol: "sun.horizon.fill") {
+                            ModulaListRow(title: "Modula Premium", symbol: "sun.horizon.fill", style: .settingsTile, value: PremiumEntitlementStore.shared.plan.shortTitle) {
                                 app.navigation.open(.settings(.premium(.root)))
                             }
                             .accessibilityIdentifier("settings.premium")
                         }
                         SettingsDivider()
-                        SettingsTileRow(title: "Verification", symbol: "checkmark.seal.fill") {
+                        ModulaListRow(title: "Verification", symbol: "checkmark.seal.fill", style: .settingsTile) {
                             app.navigation.open(.settings(.verification))
                         }
                         .accessibilityIdentifier("settings.verification.open")
@@ -496,58 +496,58 @@ struct SettingsView: View {
 
                     SettingsGroup(title: "Appearance & Accessibility") {
                             // A plain row into the Appearance page (the inline preview block is gone).
-                            SettingsTileRow(title: "Appearance", value: themeValue, symbol: "paintbrush.fill") { app.navigation.open(.settings(.appearance(.root))) }
+                            ModulaListRow(title: "Appearance", symbol: "paintbrush.fill", style: .settingsTile, value: themeValue) { app.navigation.open(.settings(.appearance(.root))) }
                                 .accessibilityIdentifier("settings.appearance")
                             SettingsDivider()
-                            SettingsTileRow(title: "Personalisation", symbol: "slider.horizontal.3") { app.navigation.open(.settings(.personalisation(.root))) }
+                            ModulaListRow(title: "Personalisation", symbol: "slider.horizontal.3", style: .settingsTile) { app.navigation.open(.settings(.personalisation(.root))) }
                             SettingsDivider()
-                            SettingsTileRow(title: "Accessibility", symbol: "accessibility") { app.navigation.open(.settings(.accessibility(.root))) }
+                            ModulaListRow(title: "Accessibility", symbol: "accessibility", style: .settingsTile) { app.navigation.open(.settings(.accessibility(.root))) }
                             SettingsDivider()
                             // Find 421: data usage beside Accessibility, where
                             // a person on a small plan looks for it, not only
                             // under storage. Same page, same keys.
-                            SettingsTileRow(title: "Data usage", subtitle: SettingsBatteryDataSummary.subtitle(dataSaver: dataSaver, pauseAutoplayOnLowPower: pauseAutoplay), symbol: "antenna.radiowaves.left.and.right") { app.navigation.open(.settings(.battery(.root))) }
+                            ModulaListRow(title: "Data usage", subtitle: SettingsBatteryDataSummary.subtitle(dataSaver: dataSaver, pauseAutoplayOnLowPower: pauseAutoplay), symbol: "antenna.radiowaves.left.and.right", style: .settingsTile) { app.navigation.open(.settings(.battery(.root))) }
                                 .accessibilityIdentifier("settings.data-usage.open")
                             SettingsDivider()
-                            SettingsTileRow(title: "Language", symbol: "globe") { app.navigation.open(.settings(.language(.root))) }
+                            ModulaListRow(title: "Language", symbol: "globe", style: .settingsTile) { app.navigation.open(.settings(.language(.root))) }
                     }
     }
 
     @ViewBuilder
     private var settingsHomeMiddle: some View {
                     SettingsGroup(title: "Notifications & Communication") {
-                        SettingsTileRow(title: "Notifications and Sounds", symbol: "bell.fill") { app.navigation.open(.settings(.notifications(.root))) }
+                        ModulaListRow(title: "Notifications and Sounds", symbol: "bell.fill", style: .settingsTile) { app.navigation.open(.settings(.notifications(.root))) }
                         SettingsDivider()
-                        SettingsTileRow(title: "Chats", symbol: "bubble.left.and.bubble.right.fill") { app.navigation.open(.settings(.chats(.root))) }
+                        ModulaListRow(title: "Chats", symbol: "bubble.left.and.bubble.right.fill", style: .settingsTile) { app.navigation.open(.settings(.chats(.root))) }
                         SettingsDivider()
-                        SettingsTileRow(title: "Audio and Haptics", symbol: "speaker.wave.2.fill") { app.navigation.open(.settings(.audio(.root))) }
+                        ModulaListRow(title: "Audio and Haptics", symbol: "speaker.wave.2.fill", style: .settingsTile) { app.navigation.open(.settings(.audio(.root))) }
                     }
 
                     SettingsGroup(title: "Privacy & Security") {
-                        SettingsTileRow(title: "Privacy and Security", symbol: "lock.fill") { app.navigation.open(.settings(.privacy(.root))) }
+                        ModulaListRow(title: "Privacy and Security", symbol: "lock.fill", style: .settingsTile) { app.navigation.open(.settings(.privacy(.root))) }
                         SettingsDivider()
-                        SettingsTileRow(title: "Security Centre", symbol: "lock.shield.fill") { app.navigation.open(.settings(.privacy(.security))) }
+                        ModulaListRow(title: "Security Centre", symbol: "lock.shield.fill", style: .settingsTile) { app.navigation.open(.settings(.privacy(.security))) }
                             .accessibilityIdentifier("settings.security-center.open")
                         if SettingsEligibility.decision(forRoute: .family(.root), developerMode: SettingsEligibility.currentDeveloperMode) != .hidden {
                             SettingsDivider()
-                            SettingsTileRow(title: "Family Centre", symbol: "figure.2.and.child.holdinghands") { app.navigation.open(.settings(.family(.root))) }
+                            ModulaListRow(title: "Family Centre", symbol: "figure.2.and.child.holdinghands", style: .settingsTile) { app.navigation.open(.settings(.family(.root))) }
                                 .accessibilityIdentifier("settings.family-centre.open")
                         }
                         SettingsDivider()
-                        SettingsTileRow(title: "Privacy Dashboard", symbol: "checkmark.shield.fill") { showsPrivacyDashboard = true }
+                        ModulaListRow(title: "Privacy Dashboard", symbol: "checkmark.shield.fill", style: .settingsTile) { showsPrivacyDashboard = true }
                             .accessibilityIdentifier("settings.privacy-dashboard.open")
                     }
 
                     SettingsGroup(title: "Content, Social & Activity") {
-                        SettingsTileRow(title: "Saved", symbol: "bookmark.fill") { app.navigation.open(.saved(.root)) }
+                        ModulaListRow(title: "Saved", symbol: "bookmark.fill", style: .settingsTile) { app.navigation.open(.saved(.root)) }
                         SettingsDivider()
-                        SettingsTileRow(title: "Recent Activity", value: app.activity.state(for: .all).unreadCount.flatMap { $0 > 0 ? "\($0) new" : nil }, symbol: "clock.fill") { app.navigation.open(.activity(.all)) }
+                        ModulaListRow(title: "Recent Activity", symbol: "clock.fill", style: .settingsTile, value: app.activity.state(for: .all).unreadCount.flatMap { $0 > 0 ? "\($0) new" : nil }) { app.navigation.open(.activity(.all)) }
                         SettingsDivider()
-                        SettingsTileRow(title: "Feed", value: feedValue, symbol: "rectangle.stack.fill") { app.navigation.open(.settings(.feed(.root))) }
+                        ModulaListRow(title: "Feed", symbol: "rectangle.stack.fill", style: .settingsTile, value: feedValue) { app.navigation.open(.settings(.feed(.root))) }
                         SettingsDivider()
-                        SettingsTileRow(title: "Media and Camera", symbol: "photo.on.rectangle.angled") { app.navigation.open(.settings(.media(.root))) }
+                        ModulaListRow(title: "Media and Camera", symbol: "photo.on.rectangle.angled", style: .settingsTile) { app.navigation.open(.settings(.media(.root))) }
                         SettingsDivider()
-                        SettingsTileRow(title: "Gestures, Typing and Sharing", symbol: "hand.draw.fill") { app.navigation.open(.settings(.gestures(.root))) }
+                        ModulaListRow(title: "Gestures, Typing and Sharing", symbol: "hand.draw.fill", style: .settingsTile) { app.navigation.open(.settings(.gestures(.root))) }
                     }
 
                     // modula Money: absent for a normal user until a fresh
@@ -556,33 +556,31 @@ struct SettingsView: View {
                     MoneyPanelDoor()
 
                     SettingsGroup(title: "Modules & Intelligence") {
-                        SettingsTileRow(title: "Modules", value: "\(app.catalogue.installedIDs.count)", symbol: "shippingbox.fill") { app.navigation.open(.settings(.modules(.root))) }
+                        ModulaListRow(title: "Modules", symbol: "shippingbox.fill", style: .settingsTile, value: "\(app.catalogue.installedIDs.count)") { app.navigation.open(.settings(.modules(.root))) }
                         SettingsDivider()
-                        SettingsTileRow(title: "Finance",
-                                        value: app.catalogue.installations[FinanceBridge.moduleID]?.isRunnable == true ? "Installed"
+                        ModulaListRow(title: "Finance", symbol: "banknote.fill", style: .settingsTile, value: app.catalogue.installations[FinanceBridge.moduleID]?.isRunnable == true ? "Installed"
                                             : app.catalogue.product(FinanceBridge.moduleID) != nil ? "In Product Hub"
-                                            : app.catalogue.loaded ? "Not yet available" : nil,
-                                        symbol: "banknote.fill") { showsFinance = true }
+                                            : app.catalogue.loaded ? "Not yet available" : nil) { showsFinance = true }
                             .accessibilityHint("Creator earnings, invoices and bookkeeping. Opens an explanation; nothing is installed from here unless Finance is a real catalogue product.")
                             .accessibilityIdentifier("settings.finance")
                         SettingsDivider()
-                        SettingsTileRow(title: "Intelligence", value: intelligenceStatus, symbol: "brain") { app.navigation.open(.settings(.intelligence(.root))) }
+                        ModulaListRow(title: "Intelligence", symbol: "brain", style: .settingsTile, value: intelligenceStatus) { app.navigation.open(.settings(.intelligence(.root))) }
                     }
 
                     SettingsGroup(title: "Devices, Storage & Sync") {
-                        SettingsTileRow(title: "Devices", symbol: "laptopcomputer") { app.navigation.open(.settings(.account(.sessions))) }
+                        ModulaListRow(title: "Devices", symbol: "laptopcomputer", style: .settingsTile) { app.navigation.open(.settings(.account(.sessions))) }
                         SettingsDivider()
-                        SettingsTileRow(title: "Data and Storage", symbol: "internaldrive.fill") { app.navigation.open(.settings(.dataStorage(.root))) }
+                        ModulaListRow(title: "Data and Storage", symbol: "internaldrive.fill", style: .settingsTile) { app.navigation.open(.settings(.dataStorage(.root))) }
                         SettingsDivider()
-                        SettingsTileRow(title: "Storage & Downloads", symbol: "square.stack.3d.up.fill") { app.navigation.open(.settings(.dataStorage(.packages))) }
+                        ModulaListRow(title: "Storage & Downloads", symbol: "square.stack.3d.up.fill", style: .settingsTile) { app.navigation.open(.settings(.dataStorage(.packages))) }
                         SettingsDivider()
-                        SettingsTileRow(title: SettingsBatteryDataSummary.title, subtitle: SettingsBatteryDataSummary.subtitle(dataSaver: dataSaver, pauseAutoplayOnLowPower: pauseAutoplay), symbol: "battery.100.bolt") { app.navigation.open(.settings(.battery(.root))) }
+                        ModulaListRow(title: SettingsBatteryDataSummary.title, subtitle: SettingsBatteryDataSummary.subtitle(dataSaver: dataSaver, pauseAutoplayOnLowPower: pauseAutoplay), symbol: "battery.100.bolt", style: .settingsTile) { app.navigation.open(.settings(.battery(.root))) }
                             .accessibilityIdentifier("settings.battery-data.open")
                         // Atlas v5.0 M-01: after Devices/Storage, before Help & About.
                         // Listable as an honest explanation, never a working command.
                         if SettingsEligibility.decision(forRoute: .migration(.root), developerMode: SettingsEligibility.currentDeveloperMode) != .hidden {
                             SettingsDivider()
-                            SettingsTileRow(title: "Migration", value: "Not yet available", symbol: "arrow.triangle.swap") { app.navigation.open(.settings(.migration(.root))) }
+                            ModulaListRow(title: "Migration", symbol: "arrow.triangle.swap", style: .settingsTile, value: "Not yet available") { app.navigation.open(.settings(.migration(.root))) }
                                 .accessibilityHint("Explanation only. Moving your account to another GreenField node is not available yet.")
                                 .accessibilityIdentifier("settings.migration")
                         }
@@ -592,13 +590,13 @@ struct SettingsView: View {
     @ViewBuilder
     private var settingsHomeBottom: some View {
                     SettingsGroup(title: "Help, Legal & About") {
-                        SettingsTileRow(title: "Help and Status", symbol: "questionmark.bubble.fill") { app.navigation.open(.settings(.help(.root))) }
+                        ModulaListRow(title: "Help and Status", symbol: "questionmark.bubble.fill", style: .settingsTile) { app.navigation.open(.settings(.help(.root))) }
                         SettingsDivider()
-                        SettingsTileRow(title: "What’s New", symbol: "sparkles") { app.navigation.open(.settings(.whatsNew(.root))) }
+                        ModulaListRow(title: "What’s New", symbol: "sparkles", style: .settingsTile) { app.navigation.open(.settings(.whatsNew(.root))) }
                         SettingsDivider()
-                        SettingsTileRow(title: "About", value: shortVersion, symbol: "info.circle.fill") { app.navigation.open(.settings(.about(.root))) }
+                        ModulaListRow(title: "About", symbol: "info.circle.fill", style: .settingsTile, value: shortVersion) { app.navigation.open(.settings(.about(.root))) }
                         SettingsDivider()
-                        SettingsTileRow(title: "Changed Settings", value: changedCount == 0 ? "None" : "\(changedCount)", symbol: "arrow.uturn.backward.circle.fill") { showsChanged = true }
+                        ModulaListRow(title: "Changed Settings", symbol: "arrow.uturn.backward.circle.fill", style: .settingsTile, value: changedCount == 0 ? "None" : "\(changedCount)") { showsChanged = true }
                             .accessibilityHint("Settings on this device that differ from their defaults")
                             .accessibilityIdentifier("settings.changed.open")
                     }
@@ -609,7 +607,7 @@ struct SettingsView: View {
                         SettingsDivider()
                         row("Labs", "flask.fill", value: nil, .labs(.root))
                         SettingsDivider()
-                        SettingsTileRow(title: "Component Catalog", symbol: "square.grid.3x3.fill") { app.navigation.open(.developer(.components)) }
+                        ModulaListRow(title: "Component Catalog", symbol: "square.grid.3x3.fill", style: .settingsTile) { app.navigation.open(.developer(.components)) }
                         SettingsDivider()
                         row("Runtime diagnostics", "stethoscope", value: nil, .developer(.runtime))
                             .accessibilityIdentifier("settings.runtime")
@@ -644,7 +642,7 @@ struct SettingsView: View {
                                 Text("Signing out clears the session on this device. You can sign back in any time.")
                             }
                             SettingsDivider()
-                            SettingsTileRow(title: "Delete Account", symbol: "trash.fill") {
+                            ModulaListRow(title: "Delete Account", symbol: "trash.fill", style: .settingsTile) {
                                 app.navigation.open(.settings(.account(.deleteAccount)))
                             }
                             .accessibilityIdentifier("settings.delete-account")
@@ -787,11 +785,11 @@ struct SettingsView: View {
 
     /// Developer rows: each gets its own symbol and colour tile (they all looked like the same puzzle piece).
     private func tinted(_ title: String, _ symbol: String, _ tint: Color, _ route: SettingsRoute) -> some View {
-        SettingsTileRow(title: title, symbol: symbol) { app.navigation.open(.settings(route)) }
+        ModulaListRow(title: title, symbol: symbol, style: .settingsTile) { app.navigation.open(.settings(route)) }
     }
 
     private func row(_ title: String, _ symbol: String, value: String?, _ route: SettingsRoute) -> some View {
-        SettingsTileRow(title: title, value: value, symbol: symbol) { app.navigation.open(.settings(route)) }
+        ModulaListRow(title: title, symbol: symbol, style: .settingsTile, value: value) { app.navigation.open(.settings(route)) }
     }
 
     private var themeValue: String {
@@ -953,7 +951,7 @@ struct SettingsView: View {
     }
 
     private func category(_ title: String, _ subtitle: String, _ symbol: String, _ route: SettingsRoute) -> some View {
-        SettingsNavigationRow(title: title, subtitle: subtitle, symbol: symbol) { app.navigation.open(.settings(route)) }
+        ModulaListRow(title: title, subtitle: subtitle, symbol: symbol, style: .settingsTile) { app.navigation.open(.settings(route)) }
     }
 
     private func sectionHeader(_ title: String) -> some View {
@@ -1070,7 +1068,7 @@ struct SettingsView: View {
     private var suggestedGroup: some View {
         SettingsGroup(title: "Suggested") {
             ForEach(Array(Self.suggestions.enumerated()), id: \.element.0) { index, suggestion in
-                SettingsTileRow(title: suggestion.0, symbol: suggestion.1) { query = suggestion.0 }
+                ModulaListRow(title: suggestion.0, symbol: suggestion.1, style: .settingsTile) { query = suggestion.0 }
                 if index < Self.suggestions.count - 1 { SettingsDivider() }
             }
         }
@@ -2859,7 +2857,7 @@ struct SettingsRecentSearchesGroup: View {
             SettingsGroup(title: "Recent") {
                 VStack(spacing: 0) {
                     ForEach(Array(recents.enumerated()), id: \.element) { index, q in
-                        SettingsTileRow(title: q, symbol: "clock.arrow.circlepath") { pick(q) }
+                        ModulaListRow(title: q, symbol: "clock.arrow.circlepath", style: .settingsTile) { pick(q) }
                             .contextMenu {
                                 Button(role: .destructive) {
                                     SettingsRecentSearches.remove(q)

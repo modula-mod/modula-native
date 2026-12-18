@@ -344,7 +344,7 @@ struct CreatorDashboardView: View {
                     }
                 }
                 SettingsDivider()
-                SettingsNavigationRow(title: "Full insights", subtitle: "Charts, trends and every metric", symbol: "chart.line.uptrend.xyaxis") {
+                ModulaListRow(title: "Full insights", subtitle: "Charts, trends and every metric", symbol: "chart.line.uptrend.xyaxis", style: .settingsTile) {
                     app.navigation.open(.settings(.creator(.insights)))
                 }
             }
@@ -492,33 +492,25 @@ struct CreatorDashboardView: View {
     private var nextUpSection: some View {
         SettingsGroup(title: "Next up", subtitle: "What is waiting for you") {
             VStack(spacing: 0) {
-                SettingsNavigationRow(
-                    title: "Replies",
-                    subtitle: repliesFailed
+                ModulaListRow(title: "Replies", subtitle: repliesFailed
                         ? "Couldn’t load replies — pull to try again"
                         : replies.map { CreatorDashboardPresentation.repliesSubtitle(waiting: $0.waiting, hasMore: $0.hasMore) }
-                            ?? "Comments and mentions",
-                    symbol: "bubble.left.and.bubble.right"
-                ) {
+                            ?? "Comments and mentions", symbol: "bubble.left.and.bubble.right", style: .settingsTile) {
                     app.navigation.open(.activity(.all))
                 }
                 SettingsDivider()
-                SettingsNavigationRow(
-                    title: "Drafts",
-                    subtitle: CreatorDashboardPresentation.draftsSubtitle(
-                        posts: app.drafts.posts.count, stories: app.drafts.stories.count),
-                    symbol: "doc.text"
-                ) {
+                ModulaListRow(title: "Drafts", subtitle: CreatorDashboardPresentation.draftsSubtitle(
+                        posts: app.drafts.posts.count, stories: app.drafts.stories.count), symbol: "doc.text", style: .settingsTile) {
                     app.navigation.open(.drafts(.root))
                 }
                 if app.creationCapabilities.scheduledPublish {
                     SettingsDivider()
-                    SettingsNavigationRow(title: "Scheduled", subtitle: scheduledSubtitle, symbol: "calendar.badge.clock") {
+                    ModulaListRow(title: "Scheduled", subtitle: scheduledSubtitle, symbol: "calendar.badge.clock", style: .settingsTile) {
                         app.navigation.open(.drafts(.root))
                     }
                 }
                 SettingsDivider()
-                SettingsNavigationRow(title: "Creator Studio", subtitle: "Best post, replies and your workbench", symbol: "wand.and.stars") {
+                ModulaListRow(title: "Creator Studio", subtitle: "Best post, replies and your workbench", symbol: "wand.and.stars", style: .settingsTile) {
                     app.navigation.open(.creatorStudio)
                 }
             }
@@ -627,23 +619,23 @@ struct CreatorDashboardView: View {
     private var contentSection: some View {
         SettingsGroup(title: "Your content") {
             VStack(spacing: 0) {
-                SettingsNavigationRow(title: "Your posts", subtitle: "Everything on your identity", symbol: "text.bubble") {
+                ModulaListRow(title: "Your posts", subtitle: "Everything on your identity", symbol: "text.bubble", style: .settingsTile) {
                     app.navigation.open(.me(.posts))
                 }
                 SettingsDivider()
-                SettingsNavigationRow(title: "Media", subtitle: "Photos and videos you posted", symbol: "photo.on.rectangle") {
+                ModulaListRow(title: "Media", subtitle: "Photos and videos you posted", symbol: "photo.on.rectangle", style: .settingsTile) {
                     app.navigation.open(.me(.media))
                 }
                 SettingsDivider()
-                SettingsNavigationRow(title: "Stories", subtitle: "Your story and the people you follow", symbol: "circle.dashed") {
+                ModulaListRow(title: "Stories", subtitle: "Your story and the people you follow", symbol: "circle.dashed", style: .settingsTile) {
                     app.navigation.open(.stories(.root))
                 }
                 SettingsDivider()
-                SettingsNavigationRow(title: "Saved", subtitle: "Posts you kept", symbol: "bookmark") {
+                ModulaListRow(title: "Saved", subtitle: "Posts you kept", symbol: "bookmark", style: .settingsTile) {
                     app.navigation.open(.saved(.root))
                 }
                 SettingsDivider()
-                SettingsNavigationRow(title: "Collections", subtitle: "Saved posts, organised", symbol: "rectangle.stack") {
+                ModulaListRow(title: "Collections", subtitle: "Saved posts, organised", symbol: "rectangle.stack", style: .settingsTile) {
                     app.navigation.open(.collections(.root))
                 }
             }
@@ -656,17 +648,17 @@ struct CreatorDashboardView: View {
             SettingsGroup(title: "Your places") {
                 VStack(spacing: 0) {
                     if channelsAvailable {
-                        SettingsNavigationRow(title: "Channels", subtitle: ownedChannelsSubtitle, symbol: "megaphone") {
+                        ModulaListRow(title: "Channels", subtitle: ownedChannelsSubtitle, symbol: "megaphone", style: .settingsTile) {
                             app.navigation.open(.channel(.list))
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "New channel", subtitle: "Broadcast to people who follow it", symbol: "plus.circle") {
+                        ModulaListRow(title: "New channel", subtitle: "Broadcast to people who follow it", symbol: "plus.circle", style: .settingsTile) {
                             app.navigation.open(.channel(.create))
                         }
                     }
                     if CommunityAPIFeatureFlags.isEnabled {
                         if channelsAvailable { SettingsDivider() }
-                        SettingsNavigationRow(title: "Communities", subtitle: "Communities, topics and events", symbol: "person.3") {
+                        ModulaListRow(title: "Communities", subtitle: "Communities, topics and events", symbol: "person.3", style: .settingsTile) {
                             app.navigation.open(.community(.hub))
                         }
                     }
@@ -688,23 +680,23 @@ struct CreatorDashboardView: View {
     private var audienceSection: some View {
         SettingsGroup(title: "Audience and identity") {
             VStack(spacing: 0) {
-                SettingsNavigationRow(title: "Followers", subtitle: followersSubtitle, symbol: "person.2") {
+                ModulaListRow(title: "Followers", subtitle: followersSubtitle, symbol: "person.2", style: .settingsTile) {
                     app.navigation.open(.me(.followers))
                 }
                 SettingsDivider()
-                SettingsNavigationRow(title: "Following", subtitle: "People you follow", symbol: "person.crop.circle.badge.checkmark") {
+                ModulaListRow(title: "Following", subtitle: "People you follow", symbol: "person.crop.circle.badge.checkmark", style: .settingsTile) {
                     app.navigation.open(.me(.following))
                 }
                 SettingsDivider()
-                SettingsNavigationRow(title: "Activity", subtitle: "Every like, follow and reply", symbol: "bell") {
+                ModulaListRow(title: "Activity", subtitle: "Every like, follow and reply", symbol: "bell", style: .settingsTile) {
                     app.navigation.open(.activity(.all))
                 }
                 SettingsDivider()
-                SettingsNavigationRow(title: "Edit identity", subtitle: "Name, picture, cover and links", symbol: "person.crop.circle") {
+                ModulaListRow(title: "Edit identity", subtitle: "Name, picture, cover and links", symbol: "person.crop.circle", style: .settingsTile) {
                     app.navigation.open(.me(.edit))
                 }
                 SettingsDivider()
-                SettingsNavigationRow(title: "Verification", subtitle: "Prove this identity is really you", symbol: "checkmark.seal") {
+                ModulaListRow(title: "Verification", subtitle: "Prove this identity is really you", symbol: "checkmark.seal", style: .settingsTile) {
                     app.navigation.open(.settings(.verification))
                 }
             }
@@ -719,19 +711,19 @@ struct CreatorDashboardView: View {
     private var buildingSection: some View {
         SettingsGroup(title: "Build on modula", subtitle: "Forge submission isn’t in the app yet — these doors are real today") {
             VStack(spacing: 0) {
-                SettingsNavigationRow(title: "Developer Studio", subtitle: "Local module drafts on this iPhone — nothing submitted or published", symbol: "hammer") {
+                ModulaListRow(title: "Developer Studio", subtitle: "Local module drafts on this iPhone — nothing submitted or published", symbol: "hammer", style: .settingsTile) {
                     app.navigation.open(.developer(.studio))
                 }
                 SettingsDivider()
-                SettingsNavigationRow(title: "Modules", subtitle: "The module catalogue", symbol: "square.grid.2x2") {
+                ModulaListRow(title: "Modules", subtitle: "The module catalogue", symbol: "square.grid.2x2", style: .settingsTile) {
                     app.navigation.open(.productHub(.collection(.modules)))
                 }
                 SettingsDivider()
-                SettingsNavigationRow(title: "Installed", subtitle: "What is on your identity", symbol: "arrow.down.circle") {
+                ModulaListRow(title: "Installed", subtitle: "What is on your identity", symbol: "arrow.down.circle", style: .settingsTile) {
                     app.navigation.open(.productHub(.collection(.installed)))
                 }
                 SettingsDivider()
-                SettingsNavigationRow(title: "Your modules", subtitle: "Modules on your identity", symbol: "square.grid.3x3") {
+                ModulaListRow(title: "Your modules", subtitle: "Modules on your identity", symbol: "square.grid.3x3", style: .settingsTile) {
                     app.navigation.open(.me(.modules))
                 }
             }
@@ -768,11 +760,11 @@ struct CreatorDashboardView: View {
     private var payoutsAndInvoices: some View {
         SettingsGroup(title: "Payouts and invoices") {
             VStack(spacing: 0) {
-                SettingsNavigationRow(title: "Payouts", subtitle: "Your creator ledger", symbol: "banknote") {
+                ModulaListRow(title: "Payouts", subtitle: "Your creator ledger", symbol: "banknote", style: .settingsTile) {
                     app.navigation.open(.settings(.monetisation(.payouts)))
                 }
                 SettingsDivider()
-                SettingsNavigationRow(title: "Invoices", subtitle: "Billing history", symbol: "doc.richtext") {
+                ModulaListRow(title: "Invoices", subtitle: "Billing history", symbol: "doc.richtext", style: .settingsTile) {
                     app.navigation.open(.settings(.monetisation(.invoices)))
                 }
             }

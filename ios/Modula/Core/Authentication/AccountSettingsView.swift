@@ -40,11 +40,11 @@ private struct AccountRootView: View {
                 identityCard(account)
 
                 SettingsGroup(title: "Account details") {
-                    SettingsTileRow(title: "Username", value: "@\(account.primaryHandle)", symbol: "at") {
+                    ModulaListRow(title: "Username", symbol: "at", style: .settingsTile, value: "@\(account.primaryHandle)") {
                         app.navigation.open(.settings(.account(.username)))
                     }
                     SettingsDivider()
-                    SettingsTileRow(title: "Email", value: account.email ?? "Not provided", symbol: "envelope.fill") {
+                    ModulaListRow(title: "Email", symbol: "envelope.fill", style: .settingsTile, value: account.email ?? "Not provided") {
                         app.navigation.open(.settings(.account(.email)))
                     }
                     SettingsDivider()
@@ -54,19 +54,19 @@ private struct AccountRootView: View {
                 }
 
                 SettingsGroup(title: "Security", subtitle: "Password, signed-in devices and this iPhone's lock.") {
-                    SettingsTileRow(title: "Password", subtitle: "Reset by email", symbol: "key.fill") {
+                    ModulaListRow(title: "Password", subtitle: "Reset by email", symbol: "key.fill", style: .settingsTile) {
                         app.navigation.open(.settings(.account(.password)))
                     }
                     SettingsDivider()
-                    SettingsTileRow(title: "Sessions", subtitle: "Where this account is signed in", symbol: "laptopcomputer.and.iphone") {
+                    ModulaListRow(title: "Sessions", subtitle: "Where this account is signed in", symbol: "laptopcomputer.and.iphone", style: .settingsTile) {
                         app.navigation.open(.settings(.account(.sessions)))
                     }
                     SettingsDivider()
-                    SettingsTileRow(title: "Security Centre", subtitle: "Passkeys, two-factor and recovery codes", symbol: "lock.shield.fill") {
+                    ModulaListRow(title: "Security Centre", subtitle: "Passkeys, two-factor and recovery codes", symbol: "lock.shield.fill", style: .settingsTile) {
                         app.navigation.open(.settings(.privacy(.security)))
                     }
                     SettingsDivider()
-                    SettingsTileRow(title: "App Lock & Face ID", symbol: "lock.fill") {
+                    ModulaListRow(title: "App Lock & Face ID", symbol: "lock.fill", style: .settingsTile) {
                         app.navigation.open(.settings(.privacy(.appLock)))
                     }
                 }
@@ -78,7 +78,7 @@ private struct AccountRootView: View {
                         .disabled(app.auth.busy)
                         .accessibilityIdentifier("account.sign-out")
                     SettingsDivider()
-                    SettingsTileRow(title: "Delete Account", symbol: "trash.fill") {
+                    ModulaListRow(title: "Delete Account", symbol: "trash.fill", style: .settingsTile) {
                         app.navigation.open(.settings(.account(.deleteAccount)))
                     }
                 }
@@ -294,7 +294,7 @@ private struct AccountPasswordView: View {
                 }
             }
             SettingsGroup(title: "More ways to sign in") {
-                SettingsTileRow(title: "Security Centre", subtitle: "Passkeys, two-factor and recovery codes", symbol: "lock.shield.fill") {
+                ModulaListRow(title: "Security Centre", subtitle: "Passkeys, two-factor and recovery codes", symbol: "lock.shield.fill", style: .settingsTile) {
                     app.navigation.open(.settings(.privacy(.security)))
                 }
             }

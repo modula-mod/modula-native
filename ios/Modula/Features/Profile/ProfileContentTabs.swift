@@ -820,7 +820,7 @@ struct ProfileTabCreateView: View {
                     }
                 }
                 SettingsGroup(title: "") {
-                    SettingsTileRow(title: "Create Tab", symbol: "plus.circle.fill", showsChevron: false) {
+                    ModulaListRow(title: "Create Tab", symbol: "plus.circle.fill", style: .settingsTile, showsChevron: false) {
                         Task { await create() }
                     }
                     .disabled(!canCreate)
@@ -851,7 +851,7 @@ struct ProfileTabCreateView: View {
                         .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 6)
                 }
                 ForEach(app.collections.collections) { collection in
-                    SettingsTileRow(title: collection.name, symbol: "folder", showsChevron: false) {
+                    ModulaListRow(title: collection.name, symbol: "folder", style: .settingsTile, showsChevron: false) {
                         collectionId = collection.id
                         if title.isEmpty { title = collection.name }
                     }
@@ -866,7 +866,7 @@ struct ProfileTabCreateView: View {
                         .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 6)
                 }
                 ForEach(custom) { feed in
-                    SettingsTileRow(title: feed.title, symbol: "newspaper", showsChevron: false) {
+                    ModulaListRow(title: feed.title, symbol: "newspaper", style: .settingsTile, showsChevron: false) {
                         feedId = feed.id
                         if title.isEmpty { title = feed.title }
                     }
@@ -881,7 +881,7 @@ struct ProfileTabCreateView: View {
                         .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 6)
                 }
                 ForEach(installed) { product in
-                    SettingsTileRow(title: product.name, symbol: "shippingbox", showsChevron: false) {
+                    ModulaListRow(title: product.name, symbol: "shippingbox", style: .settingsTile, showsChevron: false) {
                         moduleId = product.id
                         if title.isEmpty { title = product.name }
                     }
