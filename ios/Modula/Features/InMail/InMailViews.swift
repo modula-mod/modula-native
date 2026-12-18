@@ -403,8 +403,19 @@ struct InMailInboxView: View {
     private var content: some View {
         let items = app.inMail.visibleThreads
         switch app.inMail.loadState {
-        case .loading where items.isEmpty:
-            MessagesSkeletonList(label: "Loading In-Mail")
+        case .loading where items.isEmpty, .idle where items.isEmpty:
+            // The loading-state law (audit B3): the skeleton is bounded.
+            // `.idle` waits here too — the inbox loads folders before the
+            // list, and a stall in either must never read as an empty
+            // mailbox. Try Again re-runs the pull-to-refresh load.
+            ModulaBoundedLoading(onRetry: {
+                Task {
+                    await app.inMail.loadFoldersIfNeeded()
+                    await app.inMail.refresh()
+                }
+            }) {
+                MessagesSkeletonList(label: "Loading In-Mail")
+            }
         case .failed(let message) where items.isEmpty:
             MessagesFriendlyEmpty(scope: .inMail, retryMessage: message, title: emptyCopy?.title, message: emptyCopy?.message) { await app.inMail.refresh() }
         case _ where items.isEmpty:

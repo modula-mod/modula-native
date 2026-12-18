@@ -126,8 +126,17 @@ struct ActivityScreen: View {
                 }
                 Group {
                     switch state.loadState {
-                    case .loading where state.events.isEmpty:
-                        ActivityCardSkeleton()
+                    case .loading where state.events.isEmpty, .idle where state.events.isEmpty:
+                        // The loading-state law (audit B3): the skeleton is
+                        // bounded — past the shared limit it becomes the
+                        // shared error state, and Try Again re-runs the load.
+                        // `.idle` waits here too, so a load that never
+                        // started can never read as an empty feed.
+                        ModulaBoundedLoading(onRetry: {
+                            Task { await app.activity.refresh(mode, signedIn: true) }
+                        }) {
+                            ActivityCardSkeleton()
+                        }
                     case .failed(let message) where state.events.isEmpty:
                         ModulaEmptyState(
                             title: "Couldn't load activity",
