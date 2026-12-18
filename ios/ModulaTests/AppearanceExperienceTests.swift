@@ -983,35 +983,34 @@ final class AppIconVariantTests: XCTestCase {
         XCTAssertEqual(decoded, .default)
     }
 
-    func testEveryVariantHasItsOwnStageLight() {
-        // The picker washes its stage in the selected icon's own light;
-        // two icons sharing a glow would make the stage lie about which
-        // one is on it.
+    func testEveryVariantHasItsOwnGlowPair() {
+        // Each variant carries its own glow pair as data; two icons
+        // sharing one would make any surface lit from the artwork
+        // lie about which icon it is showing.
         let glows = AppearanceStore.AppIcon.allCases.map { $0.glowHex }
         XCTAssertEqual(Set(glows).count, glows.count)
         let deeps = AppearanceStore.AppIcon.allCases.map { $0.glowDeepHex }
         XCTAssertEqual(Set(deeps).count, deeps.count)
     }
 
-    func testDeviceMockupKeepsRealHomeScreenProportions() {
-        // The drawn device is the proof, so it may not flatter the
-        // artwork: the front keeps a current iPhone's aspect, and the
-        // icon keeps its real share of the screen width (60pt of icon
-        // on a 383pt screen).
-        let m = AppIconDeviceMockupMetrics.self
-        XCTAssertEqual(m.frontHeight / m.frontWidth, 2.17, accuracy: 0.03)
-        XCTAssertEqual(m.iconSide / m.screenWidth, 0.157, accuracy: 0.012)
+    func testAppIconGridStaysThreeColumns() {
+        // The picker is a plain settings grid: three columns of large
+        // tiles whatever the variant count — future icons arrive as new
+        // cases and the layout never changes.
+        XCTAssertEqual(AppIconGridMetrics.columnCount, 3)
+        XCTAssertGreaterThan(AppIconGridMetrics.indicatorDiameter, 0)
     }
 
-    func testStudioPaletteFollowsTheScheme() {
-        // The mockup renders in both themes: the light studio is a
-        // bright backdrop with a pale screen and dark ink, the dark
-        // studio the reverse — never one hard-coded look.
-        let light = AppIconStudioPalette(scheme: .light)
-        let dark = AppIconStudioPalette(scheme: .dark)
-        XCTAssertEqual(light.screenInk, Color(red: 0.05, green: 0.05, blue: 0.06))
-        XCTAssertEqual(dark.screenInk, .white)
-        XCTAssertNotEqual(light.backdropTop, dark.backdropTop)
-        XCTAssertNotEqual(light.wallpaper, dark.wallpaper)
+    func testAppIconGridCheckMarksOnlyTheActiveIcon() {
+        // The green check is the honest state of the grid: it sits on
+        // the icon the phone is wearing and nowhere else, so a failed
+        // apply can never leave it pointing at the wrong tile.
+        for active in AppearanceStore.AppIcon.allCases {
+            for icon in AppearanceStore.AppIcon.allCases {
+                XCTAssertEqual(AppIconGridMetrics.showsCheck(for: icon, active: active),
+                               icon == active,
+                               "\(icon.rawValue) against active \(active.rawValue)")
+            }
+        }
     }
 }

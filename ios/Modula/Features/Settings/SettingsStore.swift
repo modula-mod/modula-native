@@ -107,11 +107,10 @@ final class AppearanceStore {
             }
         }
 
-        /// The icon's signature light, as a hex pair the picker washes
-        /// its stage with: `glowHex` is the artwork's own dominant
-        /// colour, `glowDeepHex` the dark ground it settles into. Pure
-        /// data — a future icon only needs a case, its artwork and a
-        /// pair here to take the stage like the rest.
+        /// The icon's signature light, as a hex pair carried as pure
+        /// data with the variant: glowHex is the artwork's own dominant
+        /// colour, glowDeepHex the dark ground it settles into. A future
+        /// icon only needs a case, its artwork and a pair here.
         var glowHex: String {
             switch self {
             case .default: "#369CAA"
