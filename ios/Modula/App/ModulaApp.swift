@@ -243,11 +243,29 @@ import Darwin
 /// DEBUG-only main-thread hang watchdog. When the main thread stops answering
 /// for >1.2 s it signals it repeatedly and appends the main-thread backtrace to
 /// Documents/hangs/hang-<ts>.txt (pull with `devicectl device copy from`).
+///
+/// Signal-safety contract: the SIGUSR2 handler runs in signal context on the
+/// main thread and interrupts whatever it was doing — including code that
+/// holds the Objective-C runtime lock (a message send in flight). The handler
+/// may therefore only read storage allocated before it was installed and call
+/// async-signal-safe functions. The previous handler allocated a Swift Array
+/// on every sample; the first allocation triggered generic metadata
+/// initialisation for the array storage type, which re-entered the ObjC
+/// runtime lock and aborted the process with
+/// _os_unfair_lock_recursive_abort (Modula-2026-12-18-141451.ips and
+/// Modula-2026-12-18-143433.ips — both fault on exactly that path). The
+/// capture buffer is now allocated and warmed up in start(), and the sample
+/// header is written by the watchdog thread, outside the handler.
 enum MainThreadHangWatchdog {
     nonisolated(unsafe) static var fd: Int32 = -1
     nonisolated(unsafe) static var mainThread: pthread_t?
     nonisolated(unsafe) static var lastPong = Date()
     nonisolated(unsafe) static var started = false
+
+    /// Frames captured per sample. The storage behind `framesBuffer` is
+    /// allocated once by prepareBuffers() — never inside the signal handler.
+    static let sampleCapacity = 128
+    nonisolated(unsafe) static var framesBuffer: UnsafeMutableBufferPointer<UnsafeMutableRawPointer?>?
 
     static func start() {
         // XCTest startup can briefly stall the simulator main thread. Its
@@ -256,13 +274,8 @@ enum MainThreadHangWatchdog {
         guard !started else { return }
         started = true
         mainThread = pthread_self()
-        signal(SIGUSR2) { _ in
-            var frames = [UnsafeMutableRawPointer?](repeating: nil, count: 128)
-            let n = backtrace(&frames, 128)
-            let header = "\n--- main thread sample ---\n"
-            _ = header.withCString { write(MainThreadHangWatchdog.fd, $0, strlen($0)) }
-            backtrace_symbols_fd(&frames, n, MainThreadHangWatchdog.fd)
-        }
+        prepareBuffers()
+        signal(SIGUSR2) { _ in MainThreadHangWatchdog.captureSample() }
         let thread = Thread {
             var hangSamples = 0
             while true {
@@ -272,6 +285,7 @@ enum MainThreadHangWatchdog {
                 if stalled > 1.2 {
                     if hangSamples == 0 { openFile() }
                     if hangSamples < 12, fd >= 0, let main = mainThread {
+                        writeSampleHeader()
                         pthread_kill(main, SIGUSR2)
                         hangSamples += 1
                     }
@@ -284,6 +298,38 @@ enum MainThreadHangWatchdog {
         thread.name = "modula.hang-watchdog"
         thread.qualityOfService = .userInteractive
         thread.start()
+    }
+
+    /// Allocates the capture buffer and performs one throwaway capture so
+    /// any lazy initialisation inside backtrace()/backtrace_symbols_fd()
+    /// happens here, in ordinary thread context — not later, for the first
+    /// time, inside the signal handler.
+    static func prepareBuffers() {
+        guard framesBuffer == nil else { return }
+        let buffer = UnsafeMutableBufferPointer<UnsafeMutableRawPointer?>.allocate(capacity: sampleCapacity)
+        framesBuffer = buffer
+        guard let base = buffer.baseAddress else { return }
+        let n = backtrace(base, Int32(sampleCapacity))
+        let devNull = open("/dev/null", O_WRONLY)
+        if devNull >= 0 {
+            backtrace_symbols_fd(base, n, devNull)
+            close(devNull)
+        }
+    }
+
+    /// The entire signal-handler body; also called directly by tests.
+    /// Async-signal-safe by construction: reads preallocated storage and
+    /// calls only backtrace()/backtrace_symbols_fd() — no Swift allocation,
+    /// no type metadata initialisation, no locking.
+    static func captureSample() {
+        guard let base = framesBuffer?.baseAddress else { return }
+        let n = backtrace(base, Int32(sampleCapacity))
+        if fd >= 0 { backtrace_symbols_fd(base, n, fd) }
+    }
+
+    private static func writeSampleHeader() {
+        let header = "\n--- main thread sample ---\n"
+        _ = header.withCString { write(fd, $0, strlen($0)) }
     }
 
     private static func openFile() {
