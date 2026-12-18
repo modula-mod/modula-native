@@ -36,34 +36,83 @@ enum ActivityChip: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
-/// Liquid Glass chip strip. The selected chip grows an icon and an accent glass
-/// fill that morphs between chips; unread counts ride along as small numerals.
+/// Labelled filter chips (Andrei, 2026-12-18: the old strip read as eight
+/// tiny bare icons in one cramped pill — no labels, no counts). Every chip
+/// carries its icon AND its name, the selected chip is a solid accent
+/// capsule, and a chip's unread count rides inside it as a small numeral.
+/// The row scrolls horizontally and the selection auto-centres.
 struct ActivityChipBar: View {
     @Binding var selection: ActivityChip
     var unread: [ActivityChip: Int]
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Shared segmented control: 8 chips scroll, the selection auto-centres; unread counts are badges.
     var body: some View {
-        ModulaSegmentedControl(
-            segments: ActivityChip.allCases.map { chip in
-                .init(id: chip, title: chip.title, systemImage: chip.symbol,
-                      badgeCount: chip == .all ? nil : (unread[chip].flatMap { $0 > 0 ? $0 : nil }))
-            },
-            selection: $selection,
-            compact: true,
-            accessibilityLabel: "Activity filter",
-            identifier: { "activity.chip.\($0.rawValue)" }
-        )
-        // The rail's own inset, as Calls and InMail use it: the content
-        // margins line the first and last chips up with the page margin,
-        // and a soft fade — never a hard cut — shows where more chips
-        // hide. The manual padding this replaced fought the rail's bleed
-        // measurement, so a chip could rest clipped mid-label at the
-        // screen edge (Andrei, 2026-12-17).
-        .scrollInset(ModulaLayout.contentInset)
-        .padding(.vertical, 4)
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(ActivityChip.allCases) { chip in
+                        chipButton(chip)
+                    }
+                }
+                // The content margins line the first and last chips up
+                // with the page margin (Andrei, 2026-12-17).
+                .padding(.horizontal, ModulaLayout.contentInset)
+                .padding(.vertical, 4)
+            }
+            .onAppear { proxy.scrollTo(selection, anchor: .center) }
+            .onChange(of: selection) { _, newValue in
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.3)) {
+                    proxy.scrollTo(newValue, anchor: .center)
+                }
+            }
+        }
         .frame(maxWidth: .infinity)
+        .accessibilityLabel("Activity filter")
         .accessibilityIdentifier("activity.chips")
+    }
+
+    private func chipButton(_ chip: ActivityChip) -> some View {
+        let selected = selection == chip
+        let count = chip == .all ? nil : (unread[chip].flatMap { $0 > 0 ? $0 : nil })
+        let accent = app.appearance.liveAccent
+        return Button {
+            selection = chip
+            HapticEngine.shared.play(.selection)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: chip.symbol)
+                    .font(.caption.weight(.bold))
+                Text(chip.title)
+                    .font(.subheadline.weight(selected ? .semibold : .regular))
+                    .lineLimit(1)
+                if let count {
+                    Text("\(count)")
+                        .font(.caption2.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 6)
+                        .frame(minHeight: 18)
+                        .background(Capsule().fill(selected ? Color.white.opacity(0.28) : accent))
+                }
+            }
+            .foregroundStyle(selected ? .white : .primary)
+            .padding(.horizontal, 13)
+            .frame(minHeight: 34)
+            .background {
+                if selected {
+                    Capsule().fill(accent)
+                } else {
+                    Capsule().fill(Color.primary.opacity(0.06))
+                }
+            }
+            .overlay(Capsule().stroke(Color.primary.opacity(selected ? 0 : 0.07), lineWidth: 0.5))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityLabel(count.map { "\(chip.title), \($0) unread" } ?? chip.title)
+        .accessibilityIdentifier("activity.chip.\(chip.rawValue)")
     }
 }
 
@@ -427,11 +476,26 @@ struct ActivityClusterCard: View {
             HStack(alignment: .top, spacing: ActivityLayoutMetrics.rowSpacing) {
                 ActivityIdentityBlock(actors: cluster.actors, kind: lead.kind, size: ActivityLayoutMetrics.rowAvatarSize)
                 VStack(alignment: .leading, spacing: 3) {
-                    headline
-                        .font(.subheadline)
-                        .lineLimit(3)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
+                    // The time is its own view, never a suffix of the
+                    // wrapping headline text: as a suffix it split across
+                    // lines ("…your post · 2 / wk ago") whenever the names
+                    // wrapped (Andrei, 2026-12-18). Fixed-size and
+                    // layout-prioritised, it rides the headline's first
+                    // line whole, however the names wrap.
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        headline
+                            .font(.subheadline)
+                            .lineLimit(3)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Text(ActivityRelativeTime.string(from: lead.createdAt))
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .layoutPriority(1)
+                    }
                     if let t = lead.preview?.text, !t.isEmpty {
                         if isConversation {
                             // Round 34: long previews expand in place instead of cutting off.
@@ -499,21 +563,23 @@ struct ActivityClusterCard: View {
         .accessibilityIdentifier("activity.row.\(lead.id)")
     }
 
+    /// Names + action only. The time is drawn beside this text as its own
+    /// fixed-size view (see the row body), so it can never be torn in half
+    /// by the headline wrapping.
     private var headline: Text {
-        let time = Text(" · \(ActivityRelativeTime.string(from: lead.createdAt))").foregroundStyle(.tertiary)
         let names = cluster.actors
         let desc = Text(cluster.descriptionText).foregroundStyle(Color.primary.opacity(0.85))
         let bold = { (s: String) in Text(s).fontWeight(.semibold) }
         switch names.count {
         case 0:
-            return Text("\(desc)\(time)")
+            return Text("\(desc)")
         case 1:
             let suffix = cluster.events.count > 1 ? Text(" · \(cluster.events.count)×").foregroundStyle(.secondary) : Text("")
-            return Text("\(bold(names[0].displayName)) \(desc)\(suffix)\(time)")
+            return Text("\(bold(names[0].displayName)) \(desc)\(suffix)")
         case 2:
-            return Text("\(bold(names[0].displayName)) and \(bold(names[1].displayName)) \(desc)\(time)")
+            return Text("\(bold(names[0].displayName)) and \(bold(names[1].displayName)) \(desc)")
         default:
-            return Text("\(bold(names[0].displayName)), \(bold(names[1].displayName)) and \(bold(ActivityCluster.others(names.count - 2))) \(desc)\(time)")
+            return Text("\(bold(names[0].displayName)), \(bold(names[1].displayName)) and \(bold(ActivityCluster.others(names.count - 2))) \(desc)")
         }
     }
 
@@ -759,44 +825,49 @@ struct ActivityClusterFeed: View {
 
     /// Chunking (Miller): one header per type turns a long mixed feed into a few scannable groups.
     private var groupingToggle: some View {
+        // Part of the filter area, not a control floating at the right
+        // edge (Andrei, 2026-12-18): the two view toggles sit at the
+        // leading edge directly under the filter chips, drawn as chips
+        // in the same language — a solid accent capsule while on, a
+        // quiet capsule while off, so the state reads at a glance.
         HStack(spacing: 8) {
-            Spacer(minLength: 0)
-            // One compact joined control on a single tidy row: Unread and
-            // Group by type used to float at the right edge as two loose
-            // full-height pills (Andrei, 2026-12-17).
-            HStack(spacing: 2) {
-                viewToggle(title: "Unread", symbol: unreadOnly ? "circle.inset.filled" : "circle",
-                           isOn: unreadOnly, identifier: "activity.unread-only",
-                           hint: "Shows only notifications you haven't read") {
-                    unreadOnly.toggle()
-                    HapticEngine.shared.play(.selection)
-                }
-                viewToggle(title: groupByType ? "Grouped by type" : "Group by type",
-                           symbol: groupByType ? "square.stack.3d.up.fill" : "square.stack.3d.up",
-                           isOn: groupByType, identifier: "activity.group-by-type") {
-                    groupByType.toggle()
-                }
+            viewToggle(title: "Unread", symbol: unreadOnly ? "circle.inset.filled" : "circle",
+                       isOn: unreadOnly, identifier: "activity.unread-only",
+                       hint: "Shows only notifications you haven't read") {
+                unreadOnly.toggle()
+                HapticEngine.shared.play(.selection)
             }
-            .padding(2)
-            .modulaGlass(in: Capsule(), interactive: false)
+            viewToggle(title: groupByType ? "Grouped by type" : "Group by type",
+                       symbol: groupByType ? "square.stack.3d.up.fill" : "square.stack.3d.up",
+                       isOn: groupByType, identifier: "activity.group-by-type") {
+                groupByType.toggle()
+            }
+            Spacer(minLength: 0)
         }
-        .padding(.top, 2)
+        .padding(.top, 6)
+        .padding(.bottom, 2)
     }
 
-    /// One segment of the joined view control: quiet symbol and text, an
-    /// accent wash only while on, so the pair reads as one control.
+    /// One view toggle chip: solid accent with white text while on, a
+    /// quiet filled capsule with secondary text while off — the same
+    /// on/off language as the filter chips above it.
     private func viewToggle(title: String, symbol: String, isOn: Bool, identifier: String, hint: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Image(systemName: symbol).font(.caption.weight(.semibold))
                 Text(title).font(.footnote.weight(isOn ? .semibold : .regular)).lineLimit(1)
             }
-            .foregroundStyle(isOn ? .primary : .secondary)
-            .padding(.horizontal, 10)
+            .foregroundStyle(isOn ? .white : .secondary)
+            .padding(.horizontal, 12)
             .frame(minHeight: ActivityLayoutMetrics.toggleMinHeight)
             .background {
-                if isOn { Capsule().fill(app.appearance.liveAccent.opacity(0.22)) }
+                if isOn {
+                    Capsule().fill(app.appearance.liveAccent)
+                } else {
+                    Capsule().fill(Color.primary.opacity(0.06))
+                }
             }
+            .overlay(Capsule().stroke(Color.primary.opacity(isOn ? 0 : 0.07), lineWidth: 0.5))
             .contentShape(Capsule())
         }
         .buttonStyle(ModulaPressStyle(scale: 0.95, haptic: nil))
@@ -1026,6 +1097,13 @@ struct ActivityClusterFeed: View {
             .accessibilityIdentifier("activity.cluster-toggle.\(cluster.id)")
             if isOpen { secondLayer(cluster) }
         }
+        // Hairline rhythm (Andrei, 2026-12-18: rows were bare text
+        // floating on black): one quiet rule under every row, inset to
+        // the text column, expanded layers included.
+        Divider()
+            .padding(.leading, ActivityLayoutMetrics.rowTextIndent)
+            .padding(.top, 2)
+            .opacity(0.55)
         }
     }
 
