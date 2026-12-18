@@ -999,33 +999,48 @@ private struct AppearanceCanvasCard: View {
 private struct AppearanceMiniature: View {
     let palette: ModulaPalette
 
+    /// The width the sketch is drawn at: a full theme card's preview on
+    /// the 402pt canvas. At or above it the miniature renders exactly as
+    /// drawn; below it every bar, row and capsule scales in proportion,
+    /// so the System card's two half-width miniatures (about 50pt, about
+    /// 45pt on a 375pt screen) render whole inside their half instead of
+    /// their fixed frames overflowing across the centre seam (B6).
+    private static let referenceWidth: CGFloat = 100
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 4) {
-                RoundedRectangle(cornerRadius: 3, style: .continuous).fill(palette.primary).frame(width: 30, height: 6)
+        GeometryReader { proxy in
+            let scale = min(1, max(0, proxy.size.width / Self.referenceWidth))
+            sketch(scale: scale)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func sketch(scale s: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 6 * s) {
+            HStack(spacing: 4 * s) {
+                RoundedRectangle(cornerRadius: 3 * s, style: .continuous).fill(palette.primary).frame(width: 30 * s, height: 6 * s)
                 Spacer()
-                Circle().fill(palette.accent).frame(width: 9, height: 9)
-                    .shadow(color: palette.accent.opacity(0.65), radius: 5)
+                Circle().fill(palette.accent).frame(width: 9 * s, height: 9 * s)
+                    .shadow(color: palette.accent.opacity(0.65), radius: 5 * s)
             }
-            VStack(alignment: .leading, spacing: 4) {
-                RoundedRectangle(cornerRadius: 3, style: .continuous).fill(palette.secondary).frame(width: 52, height: 5)
-                RoundedRectangle(cornerRadius: 3, style: .continuous).fill(palette.tertiary).frame(width: 36, height: 5)
+            VStack(alignment: .leading, spacing: 4 * s) {
+                RoundedRectangle(cornerRadius: 3 * s, style: .continuous).fill(palette.secondary).frame(width: 52 * s, height: 5 * s)
+                RoundedRectangle(cornerRadius: 3 * s, style: .continuous).fill(palette.tertiary).frame(width: 36 * s, height: 5 * s)
             }
-            .padding(6)
+            .padding(6 * s)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(palette.surface, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(palette.separator, lineWidth: 1))
-            HStack(spacing: 5) {
-                Capsule().fill(palette.accent).frame(width: 18, height: 7)
-                Capsule().fill(palette.elevated).frame(width: 34, height: 7)
+            .background(palette.surface, in: RoundedRectangle(cornerRadius: 6 * s, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 6 * s, style: .continuous).strokeBorder(palette.separator, lineWidth: 1))
+            HStack(spacing: 5 * s) {
+                Capsule().fill(palette.accent).frame(width: 18 * s, height: 7 * s)
+                Capsule().fill(palette.elevated).frame(width: 34 * s, height: 7 * s)
                 Spacer(minLength: 0)
-                Circle().fill(palette.secondary).frame(width: 6, height: 6)
+                Circle().fill(palette.secondary).frame(width: 6 * s, height: 6 * s)
             }
         }
-        .padding(8)
+        .padding(8 * s)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(palette.canvas)
-        .accessibilityHidden(true)
     }
 }
 
