@@ -1295,6 +1295,14 @@ struct HomeView: View {
     /// this bar's real height either way, so the name in the top bar
     /// still appears only once the whole bar has scrolled away.
     ///
+    /// The Board icon leads the row, before the first tab
+    /// (Andrei, 2026-12-18, on the phone build of #939: the Board
+    /// icon should be the first on the left in the menu, as it is
+    /// still part of the menu): a peer of the menu, not a trailing
+    /// action beside Filters and +. At accessibility sizes it
+    /// takes its own line above the full-width tabs, as the other
+    /// actions take theirs below.
+    ///
     /// Nothing about what the row does changes. The binding reads the
     /// current feed id, so the tabs also follow the edge-loop swipe
     /// and the Feeds sheet; tapping a tab selects that feed in place,
@@ -1306,6 +1314,7 @@ struct HomeView: View {
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
             : AnyLayout(HStackLayout(spacing: ModulaQuietTextTabMetrics.rowSpacing))
         return layout {
+            boardPanelButton
             ModulaSegmentedControl(
                 "Home tabs",
                 selection: Binding(
@@ -1361,12 +1370,11 @@ struct HomeView: View {
     /// that does not name it. An active filter still names itself
     /// beside its glyph, at every text size -- at accessibility
     /// sizes the actions have their own line, so the name never has
-    /// to shrink to a dot nobody can read. The Board icon stands
-    /// first in the row: the Board lives inside Home now, and its
-    /// widgets are added from the Board panel itself.
+    /// to shrink to a dot nobody can read. The Board icon is not
+    /// here: it leads the row itself, before the first tab, and
+    /// its widgets are added from the Board panel it opens.
     private var homeFeedControls: some View {
         HStack(spacing: ModulaQuietTextTabMetrics.actionSpacing) {
-            boardPanelButton
             // The filter only filters the social timelines (a server
             // feed's items never passed through it), so Customise
             // takes its place where the filter would do nothing.
@@ -1385,8 +1393,11 @@ struct HomeView: View {
     /// The Board, as an icon (Andrei, 2026-12-17): the grid glyph
     /// in the tab row, wearing the same quiet action label as
     /// Customise and +, so it sits as a peer of the text tabs
-    /// without being one. Tapping opens the Board as a full-body
-    /// panel over Home; VoiceOver hears "Board", never the glyph.
+    /// without being one. It stands first in the row, before
+    /// "Following" (Andrei, 2026-12-18: still part of the menu,
+    /// so first on the left in it). Tapping opens the Board as a
+    /// full-body panel over Home; VoiceOver hears "Board", never
+    /// the glyph.
     private var boardPanelButton: some View {
         Button {
             boardPanelOpen = true
