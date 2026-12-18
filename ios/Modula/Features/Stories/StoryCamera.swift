@@ -14,7 +14,7 @@ enum StoryCaptureMode: String, CaseIterable, Identifiable, Sendable {
     case text = "Create", photo = "Photo", video = "Video", boomerang = "Boomerang", handsFree = "Hands-free", ar = "AR", layout = "Layout"
     var id: String { rawValue }
 
-    /// The mode's own glyph in the carousel and on the shutter.
+    /// The mode's own glyph in the rail and on the shutter.
     /// Every one names a mode that really runs: Boomerang is the
     /// forward/reverse export in StoryBoomerang, AR is ARKit world
     /// tracking and is only offered where the device supports it.
@@ -37,25 +37,80 @@ enum StoryCameraLayout {
     static let minimumControl: CGFloat = 44
 }
 
-/// Which mode labels rest on screen together. The old scrolling
-/// strip rested with a word cut in half at the edge; this shows
-/// the selected mode and its neighbours in full, and tapping a
-/// neighbour moves the window, so every full label is reachable
-/// and none is ever clipped as the resting state.
-enum StoryCameraModeWindow {
-    static func visible(modes: [StoryCaptureMode], selected: StoryCaptureMode) -> [StoryCaptureMode] {
-        guard modes.count > 3, let index = modes.firstIndex(of: selected) else { return modes }
-        let start = min(max(index - 1, 0), modes.count - 3)
-        return Array(modes[start..<(start + 3)])
+/// The mode rail: every capture mode's label in one row, the
+/// selected mode resting at the centre of the bar under a fixed
+/// highlight, in the pattern Apple's camera uses. The window
+/// this replaces rested with three whole labels, but it read as
+/// a fixed pill; the rail instead slides — the labels travel
+/// under the finger, fade at the bar's ends so the slide is
+/// discoverable, and on release the row snaps so the label
+/// nearest the centre becomes the mode. All of the maths is
+/// here, value-typed and tested: the view only draws what
+/// these return. Tapping a label still selects it directly, so
+/// the drag is never the only way to move.
+enum StoryCameraModeRail {
+    /// One mode's bay in the row. Wide enough for the longest
+    /// label (HANDS-FREE) in full at the rail's type size, so
+    /// no label is ever clipped by its own bay.
+    static let slotWidth: CGFloat = 96
+
+    /// Where the row rests for a selection: the selected
+    /// label's centre exactly on the bar's centre.
+    static func restingOffset(selectedIndex: Int, viewportWidth: CGFloat,
+                              slotWidth: CGFloat = slotWidth) -> CGFloat {
+        viewportWidth / 2 - slotWidth / 2 - CGFloat(selectedIndex) * slotWidth
+    }
+
+    /// How far the row follows the finger: freely while there
+    /// is a mode that way, with resistance past either end, so
+    /// the labels never promise a mode that is not there.
+    static func dragOffset(translation: CGFloat, selectedIndex: Int, count: Int) -> CGFloat {
+        guard count > 0 else { return 0 }
+        let atStart = selectedIndex <= 0
+        let atEnd = selectedIndex >= count - 1
+        return (translation > 0 && atStart) || (translation < 0 && atEnd)
+            ? translation * 0.25 : translation
+    }
+
+    /// The label nearest the bar's centre for a given row
+    /// offset: the one the highlight names while the row is
+    /// travelling, and the one a release selects.
+    static func highlightedIndex(offset: CGFloat, count: Int, viewportWidth: CGFloat,
+                                 slotWidth: CGFloat = slotWidth) -> Int {
+        guard count > 0 else { return 0 }
+        let index = ((viewportWidth / 2 - offset - slotWidth / 2) / slotWidth).rounded()
+        return min(max(Int(index), 0), count - 1)
+    }
+
+    /// Where a released drag lands: the label nearest the
+    /// centre once the finger's travel — and, on a flick, where
+    /// the finger was heading — is counted. Never wraps, never
+    /// leaves the row.
+    static func targetIndex(translation: CGFloat, predicted: CGFloat,
+                            selectedIndex: Int, count: Int,
+                            slotWidth: CGFloat = slotWidth) -> Int {
+        guard count > 0 else { return 0 }
+        let travel = abs(predicted) > abs(translation) * 1.5 ? predicted : translation
+        let steps = Int((-travel / slotWidth).rounded())
+        return min(max(selectedIndex + steps, 0), count - 1)
+    }
+
+    /// The ends fade only when the row can actually slide: a
+    /// rail that fits whole has nothing to hint at.
+    static func fadesEdges(count: Int, viewportWidth: CGFloat,
+                           slotWidth: CGFloat = slotWidth) -> Bool {
+        CGFloat(count) * slotWidth > viewportWidth + 1
     }
 }
 
-/// The mode carousel under the finger. Create and Layout are
-/// routes out of the camera, not capture modes, so they live in
-/// the glass dock at the side and the carousel only ever steps
-/// between modes the shutter can really fire — a swipe can never
-/// eject somebody into a text story. Tapping a label always
-/// remains, so the drag is never the only way to move.
+/// Which modes the shutter can step between, and the single
+/// step a preview swipe takes through them. Create and Layout
+/// are routes out of the camera, not capture modes, so they
+/// live in the glass dock at the side and this only ever holds
+/// modes the shutter can really fire — a swipe can never eject
+/// somebody into a text story. The rail at the bottom draws
+/// the same list (StoryCameraModeRail) and remains tappable,
+/// so a step is never the only way to move either.
 enum StoryCameraModeCarousel {
     static func captureModes(from modes: [StoryCaptureMode]) -> [StoryCaptureMode] {
         modes.filter { $0 != .text && $0 != .layout }
@@ -70,29 +125,6 @@ enum StoryCameraModeCarousel {
         guard modes.indices.contains(next) else { return nil }
         return modes[next]
     }
-
-    /// Dragging the carousel left brings the next mode in. A
-    /// deliberate drag counts by distance; a short flick counts
-    /// by where the finger was heading, so a quick swipe does not
-    /// have to travel the whole bar.
-    static func step(translation: CGFloat, predicted: CGFloat) -> Int {
-        if translation <= -36 || predicted <= -110 { return 1 }
-        if translation >= 36 || predicted >= 110 { return -1 }
-        return 0
-    }
-
-    /// How far the labels follow the finger: freely while there
-    /// is a mode that way, with resistance at either end, and
-    /// never so far that the selected label leaves the glass.
-    static func offset(translation: CGFloat, modes: [StoryCaptureMode],
-                       selected: StoryCaptureMode) -> CGFloat {
-        guard let index = modes.firstIndex(of: selected) else { return 0 }
-        let atStart = index == modes.startIndex
-        let atEnd = index == modes.index(before: modes.endIndex)
-        let resisted = (translation > 0 && atStart) || (translation < 0 && atEnd)
-            ? translation * 0.25 : translation
-        return min(max(resisted, -76), 76)
-    }
 }
 
 /// What one swipe across the preview means, decided in one place
@@ -101,7 +133,9 @@ enum StoryCameraModeCarousel {
 /// this. In Photo a horizontal swipe steps the real Core Image
 /// filter (the Filters button and tray remain); in the recording
 /// modes, where no filter may be promised over a raw file, the
-/// same swipe steps the mode (the carousel labels remain). A
+/// same swipe steps the mode (the rail labels remain). A still
+/// finger held is the focus lock, and a vertical slide begun
+/// on the reticle is the exposure drag; neither is a swipe. A
 /// vertical swipe in Photo opens and closes the trays. Nothing
 /// here fires while recording or while a pinch is (or just was)
 /// under the fingers, and a mode step never fires while a
@@ -278,8 +312,10 @@ enum StoryCameraRecordAction {
 }
 
 /// What one tap-to-focus request actually did on the device.
-/// The reticle is shown only for .applied, so it can never be a
-/// dummy drawing over a camera that ignored the tap.
+/// The reticle is drawn the moment the finger lands, in an
+/// aiming state; it firms up only for .applied, and a refusal
+/// removes it and says why, so the drawing can never stand as
+/// a claim the camera did not keep.
 enum StoryCameraFocusOutcome: Equatable, Sendable {
     case applied(focused: Bool, exposed: Bool)
     /// Neither a focus nor an exposure point of interest exists
@@ -288,6 +324,68 @@ enum StoryCameraFocusOutcome: Equatable, Sendable {
     /// No matching live device, or it would not lock for
     /// configuration (for example mid flip).
     case unavailable
+}
+
+/// What one long-press lock request actually did on the
+/// device, reported as plainly as the focus outcome: the
+/// halves the device really locked, or that this camera
+/// cannot lock at all.
+enum StoryCameraLockOutcome: Equatable, Sendable {
+    case locked(focus: Bool, exposure: Bool)
+    /// Neither a focus lock nor an exposure lock exists on
+    /// this camera.
+    case unsupported
+    /// No matching live device, or it would not lock for
+    /// configuration (for example mid flip).
+    case unavailable
+}
+
+/// The words a lock carries. A fixed-focus front camera can
+/// lock its exposure but not its focus, so the halves are
+/// named separately rather than the label claiming a lock
+/// the device never made.
+enum StoryCameraFocusLock {
+    static func label(focus: Bool, exposure: Bool) -> String? {
+        switch (focus, exposure) {
+        case (true, true): return "AE/AF LOCKED"
+        case (true, false): return "AF LOCKED"
+        case (false, true): return "AE LOCKED"
+        case (false, false): return nil
+        }
+    }
+}
+
+/// The exposure drag beside the reticle: slide up to
+/// brighten, down to darken, Apple's sun pattern. Pure
+/// maths, so the drag the finger makes and the bias the
+/// device gets can be pinned without a camera: the full
+/// travel is worth two stops from where the drag started,
+/// and the result never leaves the live device's own bias
+/// range.
+enum StoryCameraExposureDrag {
+    /// Points of vertical travel worth the full two stops.
+    static let travel: CGFloat = 140
+    static let span: Float = 2
+
+    static func bias(start: Float, translationY: CGFloat, range: ClosedRange<Float>) -> Float {
+        let delta = Float(-translationY / travel) * span
+        return min(max(start + delta, range.lowerBound), range.upperBound)
+    }
+
+    /// Whether a preview drag began on the reticle's patch:
+    /// the only drags the exposure slide may claim, so a
+    /// travelling finger anywhere else keeps its swipe
+    /// meaning (filters, modes, trays).
+    static func claims(start: CGPoint, reticle: CGPoint) -> Bool {
+        abs(start.x - reticle.x) <= 72 && abs(start.y - reticle.y) <= 92
+    }
+
+    /// The readout beside the sun while a bias is dialled
+    /// in: a signed stop count, and nothing at rest.
+    static func label(bias: Float) -> String? {
+        guard abs(bias) >= 0.05 else { return nil }
+        return String(format: "%+.1f", bias)
+    }
 }
 
 /// Tap-to-focus coordinate conversion for this camera.
@@ -398,6 +496,12 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
     /// once it is configured. 1 until then, so no zoom stop is
     /// drawn for a lens nobody has asked yet.
     @Published var maxZoom: CGFloat = 1
+    /// The live lens's own exposure-bias range, read from the
+    /// device once it is configured, so the reticle's sun drag
+    /// never promises a stop this lens cannot give. The
+    /// default is the range most lenses report, replaced by
+    /// the real one at configure time.
+    @Published var exposureBiasRange: ClosedRange<Float> = -2...2
     @Published var position: AVCaptureDevice.Position = .back
     @Published var recordsWithoutSound = false
 
@@ -525,8 +629,10 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
     ///
     /// The expected position is checked on the session queue, so
     /// a tap that raced a camera flip can never land on the other
-    /// lens. The caller shows its reticle only from the outcome
-    /// this returns.
+    /// lens. The caller draws its aiming reticle at once and
+    /// firms it up — or removes it — from the outcome this
+    /// returns, so the confirmed state never claims more than
+    /// the device did.
     func focus(at point: CGPoint, position: AVCaptureDevice.Position) async -> StoryCameraFocusOutcome {
         await withCheckedContinuation { continuation in
             sessionQueue.async { [weak self] in
@@ -559,7 +665,139 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
             device.exposurePointOfInterest = point
             device.exposureMode = exposureMode
         }
+        // A new point is a new reading: any bias dialled in
+        // beside the old reticle is centred again, so the sun
+        // never biases a subject nobody dialled it in for.
+        // Setting a point also ends any lock on either half —
+        // the modes above are the continuous ones — which is
+        // what makes a fresh tap the way out of a lock.
+        device.setExposureTargetBias(0, completionHandler: nil)
         return .applied(focused: focusMode != nil, exposed: exposureMode != nil)
+    }
+
+    /// Dial in an exposure bias on the live device, clamped
+    /// to its own range: the sun drag beside the reticle. The
+    /// point of interest is untouched — the bias shifts how
+    /// the device meters wherever it is already looking.
+    func setExposureBias(_ bias: Float, position: AVCaptureDevice.Position) {
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.device, device.position == position,
+                  (try? device.lockForConfiguration()) != nil else { return }
+            defer { device.unlockForConfiguration() }
+            let clamped = min(max(bias, device.minExposureTargetBias), device.maxExposureTargetBias)
+            device.setExposureTargetBias(clamped, completionHandler: nil)
+        }
+    }
+
+    /// Long press: lock focus and exposure at a point. The
+    /// point is driven to first with the one-shot modes, the
+    /// wait for the lens to settle happens on the session
+    /// queue, and only then are the halves that support it
+    /// switched to locked — so the label the caller shows is
+    /// a lock the device really holds, at the point the
+    /// finger chose. A half with no lock, or no auto mode to
+    /// drive it to the point, is simply not locked, and the
+    /// outcome says which halves were.
+    func lockFocus(at point: CGPoint, position: AVCaptureDevice.Position) async -> StoryCameraLockOutcome {
+        await withCheckedContinuation { continuation in
+            sessionQueue.async { [weak self] in
+                guard let self, let device = self.device, device.position == position else {
+                    continuation.resume(returning: .unavailable)
+                    return
+                }
+                Self.beginLock(point, on: device, queue: self.sessionQueue,
+                               deadline: Date().addingTimeInterval(1.5),
+                               continuation: continuation)
+            }
+        }
+    }
+
+    private nonisolated static func beginLock(_ point: CGPoint, on device: AVCaptureDevice,
+                                              queue: DispatchQueue, deadline: Date,
+                                              continuation: CheckedContinuation<StoryCameraLockOutcome, Never>) {
+        let focusLockable = device.isFocusPointOfInterestSupported && device.isFocusModeSupported(.locked)
+            && (device.isFocusModeSupported(.autoFocus) || device.isFocusModeSupported(.continuousAutoFocus))
+        let exposureLockable = device.isExposurePointOfInterestSupported && device.isExposureModeSupported(.locked)
+            && (device.isExposureModeSupported(.autoExpose) || device.isExposureModeSupported(.continuousAutoExposure))
+        guard focusLockable || exposureLockable else {
+            continuation.resume(returning: .unsupported)
+            return
+        }
+        guard (try? device.lockForConfiguration()) != nil else {
+            continuation.resume(returning: .unavailable)
+            return
+        }
+        if focusLockable {
+            device.focusPointOfInterest = point
+            device.focusMode = device.isFocusModeSupported(.autoFocus) ? .autoFocus : .continuousAutoFocus
+        }
+        if exposureLockable {
+            device.exposurePointOfInterest = point
+            device.exposureMode = device.isExposureModeSupported(.autoExpose) ? .autoExpose : .continuousAutoExposure
+        }
+        // A lock starts centred, as a fresh focus point does:
+        // a bias dialled in earlier must not be frozen into
+        // the locked exposure while the reticle reads zero.
+        device.setExposureTargetBias(0, completionHandler: nil)
+        device.unlockForConfiguration()
+        settleLock(on: device, focus: focusLockable, exposure: exposureLockable,
+                   queue: queue, deadline: deadline, continuation: continuation)
+    }
+
+    /// Wait for the device to finish travelling to the point,
+    /// then hold it there. The poll rides the session queue,
+    /// behind the same queue as every other device change;
+    /// the deadline means a lens that hunts still locks where
+    /// it rests rather than the press being ignored.
+    private nonisolated static func settleLock(on device: AVCaptureDevice, focus: Bool, exposure: Bool,
+                                               queue: DispatchQueue, deadline: Date,
+                                               continuation: CheckedContinuation<StoryCameraLockOutcome, Never>) {
+        let settled = (!focus || !device.isAdjustingFocus) && (!exposure || !device.isAdjustingExposure)
+        guard settled || Date() >= deadline else {
+            queue.asyncAfter(deadline: .now() + 0.06) {
+                settleLock(on: device, focus: focus, exposure: exposure,
+                           queue: queue, deadline: deadline, continuation: continuation)
+            }
+            return
+        }
+        guard (try? device.lockForConfiguration()) != nil else {
+            continuation.resume(returning: .unavailable)
+            return
+        }
+        if focus { device.focusMode = .locked }
+        if exposure { device.exposureMode = .locked }
+        device.unlockForConfiguration()
+        continuation.resume(returning: .locked(focus: focus, exposure: exposure))
+    }
+
+    /// Give the exposure half of a lock back to the device at
+    /// the same point — the sun drag does this, because a
+    /// locked exposure cannot be biased. Focus stays locked;
+    /// exposure meters continuously from the reticle again.
+    func unlockExposure(at point: CGPoint, position: AVCaptureDevice.Position) {
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.device, device.position == position,
+                  device.isExposurePointOfInterestSupported,
+                  (try? device.lockForConfiguration()) != nil else { return }
+            defer { device.unlockForConfiguration() }
+            device.exposurePointOfInterest = point
+            if device.isExposureModeSupported(.continuousAutoExposure) {
+                device.exposureMode = .continuousAutoExposure
+            } else if device.isExposureModeSupported(.autoExpose) {
+                device.exposureMode = .autoExpose
+            }
+        }
+    }
+
+    /// A locked mark that goes away (a flip, a mode change)
+    /// must not leave the device locked with nothing on
+    /// screen to say so: both halves return to the centre,
+    /// continuously, exactly as a restarted session begins.
+    func unlockToCentre(position: AVCaptureDevice.Position) {
+        sessionQueue.async { [weak self] in
+            guard let self, let device = self.device, device.position == position else { return }
+            _ = Self.applyFocus(CGPoint(x: 0.5, y: 0.5), to: device)
+        }
     }
 
     func startRecording(maxSeconds: Double, torch: Bool) {
@@ -664,10 +902,12 @@ private final class StoryCameraEngine: NSObject, ObservableObject, AVCaptureVide
             // The format is settled after the commit, so this is
             // the ceiling the pinch and the zoom stops share.
             let ceiling = min(device.activeFormat.videoMaxZoomFactor, StoryCameraZoom.ceiling)
+            let biasRange = device.minExposureTargetBias...device.maxExposureTargetBias
             DispatchQueue.main.async {
                 self.unavailable = nil
                 self.isReady = true
                 self.maxZoom = ceiling
+                self.exposureBiasRange = biasRange
             }
             if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
                 AVCaptureDevice.requestAccess(for: .audio) { granted in
@@ -859,24 +1099,48 @@ struct StoryCameraStill: View {
     }
 }
 
-/// One confirmed tap: where the finger landed, and whether the
-/// device really focused there (a fixed-focus front camera can
-/// still meter exposure, and the mark says so instead of
-/// claiming a focus it never did).
+/// One focus mark: where the finger landed, and the state
+/// the device has actually reached there. The mark is drawn
+/// the moment the finger lands, still `confirmed == false` —
+/// the aiming state — and firms up only when the device
+/// accepts the point. `focused` stays false where the device
+/// could only meter exposure (a fixed-focus front camera),
+/// so the mark never claims a focus it never made. A lock
+/// fills the halves the device really locked, and the bias
+/// is the exposure the sun drag has dialled in.
 private struct StoryCameraFocusMark: Equatable {
     let id: UUID
     let point: CGPoint
-    let focused: Bool
+    var confirmed = false
+    var focused = false
+    var lockedFocus = false
+    var lockedExposure = false
+    var bias: Float = 0
+    var isLocked: Bool { lockedFocus || lockedExposure }
+    var lockLabel: String? { StoryCameraFocusLock.label(focus: lockedFocus, exposure: lockedExposure) }
 }
 
-/// The focus reticle. It only exists after the device accepted
-/// the point, settles from slightly wide onto the tapped spot,
-/// and is removed by the stage about a second later. Under
-/// Reduce Motion it simply appears and fades, with no scale.
+/// The focus reticle. It appears on the tapped spot at once,
+/// pale while the device answers, settles from slightly wide
+/// onto the spot as it firms up, and is removed by the stage
+/// about a second later — unless it is locked, in which case
+/// it stays, carrying its LOCKED label, until the lock is
+/// released. Under Reduce Motion it simply appears and
+/// fades, with no scale.
 private struct StoryCameraFocusReticle: View {
     let mark: StoryCameraFocusMark
+    let biasRange: ClosedRange<Float>
     let motion: ModulaMotionPolicy
     @State private var settled = false
+
+    /// How far the sun rides from the reticle's centre: up
+    /// as the picture brightens, down as it darkens, scaled
+    /// by the wider half of the lens's own bias range.
+    private var sunTravel: CGFloat {
+        let half = max(abs(biasRange.lowerBound), abs(biasRange.upperBound))
+        guard half > 0 else { return 0 }
+        return CGFloat(mark.bias / half) * -34
+    }
 
     var body: some View {
         ZStack {
@@ -884,14 +1148,35 @@ private struct StoryCameraFocusReticle: View {
                 .strokeBorder(Color.white, lineWidth: 2)
                 .frame(width: 76, height: 76)
             Circle().fill(Color.white).frame(width: 5, height: 5)
-            if !mark.focused {
-                Image(systemName: "sun.max.fill")
-                    .font(.system(size: 13, weight: .semibold))
+            // The sun rides the reticle's right edge: at rest
+            // for an exposure-only mark, as it always was, and
+            // travelling with the dialled bias otherwise, with
+            // the stop count beside it while a bias is in.
+            if mark.confirmed, !mark.focused || mark.bias != 0 {
+                HStack(spacing: 3) {
+                    Image(systemName: "sun.max.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                    if let label = StoryCameraExposureDrag.label(bias: mark.bias) {
+                        Text(label)
+                            .font(.system(size: 11, weight: .bold).monospacedDigit())
+                    }
+                }
+                .foregroundStyle(.white)
+                .offset(x: 52, y: sunTravel)
+            }
+            if let lockLabel = mark.lockLabel {
+                Text(lockLabel)
+                    .font(.system(size: 10, weight: .heavy))
+                    .kerning(0.6)
                     .foregroundStyle(.white)
-                    .offset(x: 48, y: 0)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.black.opacity(0.55), in: Capsule())
+                    .offset(y: 54)
             }
         }
         .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
+        .opacity(mark.confirmed ? 1 : 0.55)
         .scaleEffect(settled || motion.isReduced ? 1 : 1.32)
         .position(mark.point)
         .allowsHitTesting(false)
@@ -903,7 +1188,7 @@ private struct StoryCameraFocusReticle: View {
 }
 
 /// Full-bleed capture surface: Liquid Glass dock, zoom stops,
-/// shutter and mode carousel over the live preview, with a
+/// shutter and mode rail over the live preview, with a
 /// visible control for every gesture (tap to focus, double tap
 /// to flip, pinch to zoom, swipe for filters, modes and trays).
 struct StoryCaptureStage: View {
@@ -947,10 +1232,11 @@ struct StoryCaptureStage: View {
     // filter or mode swipe when the fingers lift, whichever
     // gesture SwiftUI ends first.
     @State private var swipeSuppressedUntil = Date.distantPast
-    // The carousel labels under the finger, the preview's size
-    // (so the dock's Focus control can place a real reticle in
-    // the centre), and the filter a swipe just landed on.
-    @State private var modeDragOffset: CGFloat = 0
+    // The mode rail's travel under the finger, the preview's
+    // size (so the dock's Focus control can place a real
+    // reticle in the centre), and the filter a swipe just
+    // landed on.
+    @State private var railDragOffset: CGFloat = 0
     @State private var previewSize: CGSize = .zero
     @State private var filterNotice: String?
     @State private var filterNoticeTask: Task<Void, Never>?
@@ -960,6 +1246,18 @@ struct StoryCaptureStage: View {
     @State private var focusMark: StoryCameraFocusMark?
     @State private var focusNotice: String?
     @State private var focusTask: Task<Void, Never>?
+    // The mark's device-space point (the sun drag hands it back
+    // when it takes the exposure out of a lock), when the last
+    // lock landed (so the lock's own finger lifting is not read
+    // as a fresh tap), the long-press timer and its engine
+    // call, and the sun drag's starting bias.
+    @State private var focusDevicePoint: CGPoint?
+    @State private var focusLockedAt: Date?
+    @State private var focusLockTask: Task<Void, Never>?
+    @State private var lockApplyTask: Task<Void, Never>?
+    @State private var pressStartPoint: CGPoint?
+    @State private var pressStill = false
+    @State private var exposureDragStartBias: Float?
     @State private var backdropItems: [PhotosPickerItem] = []
     // In-app PhotoKit library (replaces the system picker)
     @StateObject private var library = ModulaPhotoLibraryModel(includeVideos: true)
@@ -994,7 +1292,7 @@ struct StoryCaptureStage: View {
         }
     }
 
-    /// What the carousel steps between: capture modes only.
+    /// What the rail and the preview swipe step between: capture modes only.
     /// Create and Layout stay visible in the side dock.
     private var captureModes: [StoryCaptureMode] {
         StoryCameraModeCarousel.captureModes(from: modes)
@@ -1149,7 +1447,7 @@ struct StoryCaptureStage: View {
                 await effectsStore?.loadThumbnailsIfNeeded()
             }
         }
-        .onDisappear { countdownTask?.cancel(); holdTask?.cancel(); focusTask?.cancel(); filterNoticeTask?.cancel(); engine.stop(); arEffect.stop() }
+        .onDisappear { countdownTask?.cancel(); holdTask?.cancel(); focusTask?.cancel(); focusLockTask?.cancel(); lockApplyTask?.cancel(); filterNoticeTask?.cancel(); engine.stop(); arEffect.stop() }
         .onChange(of: filterID) { _, id in
             engine.set(filter: id ?? "none")
             HapticEngine.shared.play(.selection)
@@ -1275,7 +1573,7 @@ struct StoryCaptureStage: View {
                         StoryFaceDecorations(faces: engine.faces, effect: effect, frameSize: frameSize, overlayGlyph: faceOverlayGlyph, overlayScale: 1)
                     }
                     if let focusMark {
-                        StoryCameraFocusReticle(mark: focusMark, motion: motion)
+                        StoryCameraFocusReticle(mark: focusMark, biasRange: engine.exposureBiasRange, motion: motion)
                             .id(focusMark.id)
                             .transition(.opacity)
                     }
@@ -1284,7 +1582,7 @@ struct StoryCaptureStage: View {
                 // Tap to focus lives on the preview itself, under
                 // the chrome in the ZStack, so every control above
                 // it (close, flash, timer, flip, the rail, effects,
-                // the carousel, the shutter, the mode picker) wins
+                // the rail, the shutter, the mode picker) wins
                 // its own touches and a tap on a control can never
                 // focus behind it. A tap is a still finger: the
                 // travelling-finger swipe and the two-finger pinch
@@ -1294,6 +1592,14 @@ struct StoryCaptureStage: View {
                 .gesture(SpatialTapGesture().onEnded { value in
                     focusCamera(at: value.location, previewSize: geo.size, frameSize: frameSize)
                 })
+                // The press and the sun drag ride along with
+                // the tap: each decides by where the finger
+                // landed, so a still finger can become the
+                // long-press lock, a vertical slide off the
+                // reticle becomes the exposure drag, and every
+                // other finger keeps the meaning it already had.
+                .simultaneousGesture(pressGesture(previewSize: geo.size, frameSize: frameSize))
+                .simultaneousGesture(exposureDragGesture)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Camera preview")
                 .accessibilityAddTraits(.isButton)
@@ -1943,47 +2249,85 @@ struct StoryCaptureStage: View {
         .accessibilityLabel("Zoom")
     }
 
-    /// The mode carousel: the selected mode and its neighbours in
-    /// one glass capsule, every label in full with its glyph, the
-    /// chosen mode solid white. Dragging or flicking the capsule
-    /// steps one capture mode (the labels follow the finger and
-    /// resist at the ends); tapping a neighbour moves the window
-    /// exactly as before, so Boomerang and Hands-free are reached
-    /// whole and the gesture is never the only way. A real drag
-    /// past a tap's wobble wins over the buttons underneath; a
-    /// still finger still taps.
+    /// The mode rail: every capture mode's label in one row
+    /// inside the glass, sliding under a fixed centre highlight
+    /// in Apple's pattern. The selected mode rests centred on
+    /// the highlight; a drag carries the whole row with the
+    /// finger (resisted past either end), the labels fade where
+    /// the glass ends so the slide is discoverable, and on
+    /// release the row snaps to whichever label the drag left
+    /// nearest the centre — a flick carries further than the
+    /// finger travelled. Tapping a label still selects it
+    /// directly, so the drag is never the only way to move, and
+    /// VoiceOver keeps the buttons. A real drag past a tap's
+    /// wobble wins over the buttons underneath; a still finger
+    /// still taps.
     private var modePicker: some View {
-        HStack(spacing: 2) {
-            ForEach(StoryCameraModeWindow.visible(modes: captureModes, selected: mode), id: \.self) { item in
-                let on = item == mode
-                Button { select(item) } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: item.systemImage)
-                            .font(.system(size: 13, weight: .bold))
-                        Text(item.rawValue.uppercased())
-                            .font(.system(size: 11, weight: on ? .bold : .semibold))
-                            .kerning(0.5)
-                            .fixedSize()
+        GeometryReader { geo in
+            let viewport = geo.size.width
+            let modes = captureModes
+            let selectedIndex = modes.firstIndex(of: mode) ?? 0
+            let offset = StoryCameraModeRail.restingOffset(selectedIndex: selectedIndex, viewportWidth: viewport)
+                + railDragOffset
+            let highlighted = StoryCameraModeRail.highlightedIndex(
+                offset: offset, count: modes.count, viewportWidth: viewport)
+            // Top-leading, not centred: the rail's maths place
+            // the row's leading edge, so the row must start at
+            // the bar's own leading edge for the offsets to
+            // mean what StoryCameraModeRail says they mean.
+            // The highlight is then centred explicitly.
+            ZStack(alignment: .topLeading) {
+                Capsule()
+                    .fill(.white)
+                    .frame(width: StoryCameraModeRail.slotWidth - 12, height: 50)
+                    .position(x: viewport / 2, y: 30)
+                HStack(spacing: 0) {
+                    ForEach(modes, id: \.self) { item in
+                        let on = modes.indices.contains(highlighted) && modes[highlighted] == item
+                        Button { select(item) } label: {
+                            VStack(spacing: 2) {
+                                Image(systemName: item.systemImage)
+                                    .font(.system(size: 13, weight: .bold))
+                                Text(item.rawValue.uppercased())
+                                    .font(.system(size: 11, weight: on ? .bold : .semibold))
+                                    .kerning(0.5)
+                                    .fixedSize()
+                            }
+                            .foregroundStyle(on ? Color.black : Color.white.opacity(0.88))
+                            .frame(width: StoryCameraModeRail.slotWidth, height: 50)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(item.rawValue)
+                        .accessibilityAddTraits(item == mode ? .isSelected : [])
+                        .accessibilityIdentifier("story.camera.mode.\(item.rawValue)")
                     }
-                    .foregroundStyle(on ? Color.black : Color.white.opacity(0.88))
-                    .padding(.horizontal, 15)
-                    .frame(minWidth: StoryCameraLayout.minimumControl, minHeight: 50)
-                    .background { if on { Capsule().fill(.white) } }
-                    .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(item.rawValue)
-                .accessibilityAddTraits(on ? .isSelected : [])
-                .accessibilityIdentifier("story.camera.mode.\(item.rawValue)")
+                .offset(x: offset, y: 5)
             }
+            .frame(width: viewport, height: 60)
+            // The fade lives on the bar, not the row: the
+            // labels dissolve where the glass ends, whichever
+            // of them is passing, while the highlight at the
+            // centre — where the gradient is fully opaque —
+            // and the glass behind (a background, added after
+            // the mask) stay solid.
+            .mask {
+                LinearGradient(gradient: Gradient(stops: StoryCameraModeRail.fadesEdges(count: modes.count, viewportWidth: viewport)
+                    ? [Gradient.Stop(color: .clear, location: 0),
+                       Gradient.Stop(color: .black, location: 0.13),
+                       Gradient.Stop(color: .black, location: 0.87),
+                       Gradient.Stop(color: .clear, location: 1)]
+                    : [Gradient.Stop(color: .black, location: 0),
+                       Gradient.Stop(color: .black, location: 1)]),
+                    startPoint: .leading, endPoint: .trailing)
+            }
+            .clipShape(Capsule())
+            .storyCameraGlass(in: Capsule(), interactive: false)
+            .contentShape(Capsule())
+            .highPriorityGesture(railDragGesture)
         }
-        .padding(5)
-        .offset(x: modeDragOffset)
-        .frame(maxWidth: .infinity)
-        .clipShape(Capsule())
-        .storyCameraGlass(in: Capsule(), interactive: false)
-        .contentShape(Capsule())
-        .highPriorityGesture(modeDragGesture)
+        .frame(height: 60)
         .animation(motion.animation(.spring(response: 0.34, dampingFraction: 0.84)), value: mode)
         .disabled(modeLocked)
         .opacity(modeLocked ? 0.55 : 1)
@@ -1991,28 +2335,32 @@ struct StoryCaptureStage: View {
         .accessibilityLabel("Capture mode")
     }
 
-    private var modeDragGesture: some Gesture {
-        DragGesture(minimumDistance: 14)
+    private var railDragGesture: some Gesture {
+        DragGesture(minimumDistance: 10)
             .onChanged { value in
                 guard !modeLocked,
                       abs(value.translation.width) > abs(value.translation.height) else { return }
-                modeDragOffset = StoryCameraModeCarousel.offset(
-                    translation: value.translation.width, modes: captureModes, selected: mode)
+                railDragOffset = StoryCameraModeRail.dragOffset(
+                    translation: value.translation.width,
+                    selectedIndex: captureModes.firstIndex(of: mode) ?? 0,
+                    count: captureModes.count)
             }
             .onEnded { value in
+                let modes = captureModes
+                let selectedIndex = modes.firstIndex(of: mode) ?? 0
                 defer {
                     withAnimation(motion.animation(.spring(response: 0.34, dampingFraction: 0.84))) {
-                        modeDragOffset = 0
+                        railDragOffset = 0
                     }
                 }
                 guard !modeLocked,
                       abs(value.translation.width) > abs(value.translation.height) else { return }
-                let step = StoryCameraModeCarousel.step(
+                let target = StoryCameraModeRail.targetIndex(
                     translation: value.translation.width,
-                    predicted: value.predictedEndTranslation.width)
-                guard let next = StoryCameraModeCarousel.stepped(captureModes, from: mode, by: step)
-                else { return }
-                select(next)
+                    predicted: value.predictedEndTranslation.width,
+                    selectedIndex: selectedIndex, count: modes.count)
+                guard modes.indices.contains(target), modes[target] != mode else { return }
+                select(modes[target])
             }
     }
 
@@ -2292,45 +2640,206 @@ struct StoryCaptureStage: View {
 
     /// One tap, converted through the aspect-fill crop, the
     /// connection rotation and the front mirror, then applied to
-    /// the real device. The reticle appears only once the device
-    /// has accepted the point; a camera with no point of interest
-    /// says so plainly instead of drawing a dummy. Works while
-    /// recording and during the countdown. There is deliberately
-    /// no exposure drag or long-press lock here yet: a vertical
-    /// drag beside the reticle would fight the filter swipe and
-    /// the shutter slide-to-zoom, and a lock needs its own
-    /// unlock state to be honest, so both wait for a designed
-    /// pass rather than arriving half-working.
+    /// the real device. The aiming reticle is on the spot the
+    /// moment the finger lands; it firms up only once the device
+    /// has accepted the point, and a camera with no point of
+    /// interest removes it and says so plainly instead of leaving
+    /// a dummy standing. Works while recording and during the
+    /// countdown. The two companions this design pairs with the
+    /// tap — the sun drag and the long-press lock — are built so
+    /// they cannot fight the gestures that were already here:
+    /// the drag is claimed only by a vertical slide that begins
+    /// on the reticle's own patch (the swipe policy is told to
+    /// leave those alone), and the lock is a finger held still,
+    /// which no swipe or pinch ever is.
     private func focusCamera(at point: CGPoint, previewSize: CGSize, frameSize: CGSize) {
         guard engine.isReady, !merging else { return }
+        // The release of the very press that locked can land as
+        // a tap on the same spot: that is the lock's own finger
+        // leaving, not a request to focus again and unlock.
+        if let lockedAt = focusLockedAt, Date().timeIntervalSince(lockedAt) < 1,
+           let mark = focusMark, mark.isLocked,
+           hypot(point.x - mark.point.x, point.y - mark.point.y) < 30 { return }
         let position = engine.position
         guard let devicePoint = StoryCameraFocusPoint.devicePoint(
             tap: point, previewSize: previewSize, frameSize: frameSize, position: position
         ) else { return }
+        focusDevicePoint = devicePoint
+        focusLockedAt = nil
+        // The intent shows at once. Applying a point on the
+        // device also ends any lock and centres the bias, so a
+        // fresh tap is always the way back to the camera's own
+        // judgement.
+        let mark = StoryCameraFocusMark(id: UUID(), point: point)
+        withAnimation(motion.animation(.easeOut(duration: 0.12))) {
+            focusMark = mark
+            focusNotice = nil
+        }
         focusTask?.cancel()
         focusTask = Task { @MainActor in
             let outcome = await engine.focus(at: devicePoint, position: position)
             // A newer tap, a flip or a mode change owns the mark
             // now; this answer is stale whatever it says.
-            guard !Task.isCancelled, engine.position == position else { return }
+            guard !Task.isCancelled, engine.position == position, focusMark?.id == mark.id else { return }
             switch outcome {
             case .applied(let focused, _):
-                let mark = StoryCameraFocusMark(id: UUID(), point: point, focused: focused)
-                withAnimation(motion.animation(.easeOut(duration: 0.12))) {
-                    focusMark = mark
-                    focusNotice = nil
-                }
+                focusMark?.confirmed = true
+                focusMark?.focused = focused
                 HapticEngine.shared.play(.selection)
                 AccessibilityNotification.Announcement(focused ? "Focused" : "Exposure set").post()
-                try? await Task.sleep(for: .milliseconds(1250))
-                guard !Task.isCancelled, focusMark?.id == mark.id else { return }
-                withAnimation(motion.animation(.easeIn(duration: 0.3))) { focusMark = nil }
+                scheduleFocusDismissal()
             case .unsupported:
                 showFocusNotice("This camera can’t focus on a tap")
             case .unavailable:
                 showFocusNotice("Couldn’t focus there")
             }
         }
+    }
+
+    /// A confirmed, unlocked mark rests for a beat and fades.
+    /// A locked mark, and a mark whose sun is being dragged,
+    /// are never dismissed from under the person using them:
+    /// the task checks both when it wakes.
+    private func scheduleFocusDismissal() {
+        guard let mark = focusMark, mark.confirmed, !mark.isLocked else { return }
+        focusTask?.cancel()
+        focusTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1250))
+            guard !Task.isCancelled, focusMark?.id == mark.id,
+                  focusMark?.isLocked == false, exposureDragStartBias == nil else { return }
+            withAnimation(motion.animation(.easeIn(duration: 0.3))) { focusMark = nil }
+        }
+    }
+
+    /// The long press: lock focus and exposure where the finger
+    /// rests. The mark goes aiming at once, as a tap's does, and
+    /// the LOCKED label appears only for the halves the device
+    /// really locked — a fixed-focus front camera can hold its
+    /// exposure and says exactly that. The lock then holds until
+    /// a tap moves focus somewhere else, the sun drag takes the
+    /// exposure half back, or the mark is cleared by a flip or a
+    /// mode change, which returns the device to the centre
+    /// rather than leaving it locked with nothing on screen.
+    private func lockCamera(at point: CGPoint, previewSize: CGSize, frameSize: CGSize) {
+        guard engine.isReady, !merging else { return }
+        let position = engine.position
+        guard let devicePoint = StoryCameraFocusPoint.devicePoint(
+            tap: point, previewSize: previewSize, frameSize: frameSize, position: position
+        ) else { return }
+        focusDevicePoint = devicePoint
+        let markID: UUID
+        if let existing = focusMark,
+           hypot(point.x - existing.point.x, point.y - existing.point.y) < 30 {
+            // The press grew out of the tap that placed this
+            // mark: same reticle, now to be held.
+            markID = existing.id
+        } else {
+            markID = UUID()
+            withAnimation(motion.animation(.easeOut(duration: 0.12))) {
+                focusMark = StoryCameraFocusMark(id: markID, point: point)
+                focusNotice = nil
+            }
+        }
+        focusTask?.cancel()
+        lockApplyTask?.cancel()
+        lockApplyTask = Task { @MainActor in
+            let outcome = await engine.lockFocus(at: devicePoint, position: position)
+            guard !Task.isCancelled, engine.position == position, focusMark?.id == markID else { return }
+            switch outcome {
+            case .locked(let focusLocked, let exposureLocked):
+                guard var mark = focusMark else { return }
+                mark.confirmed = true
+                mark.focused = focusLocked || mark.focused
+                mark.lockedFocus = focusLocked
+                mark.lockedExposure = exposureLocked
+                mark.bias = 0
+                focusMark = mark
+                focusLockedAt = Date()
+                HapticEngine.shared.play(.lightImpact)
+                let announcement = focusLocked && exposureLocked ? "Focus and exposure locked"
+                    : focusLocked ? "Focus locked" : "Exposure locked"
+                AccessibilityNotification.Announcement(announcement).post()
+            case .unsupported:
+                showFocusNotice("This camera can’t lock focus or exposure")
+            case .unavailable:
+                showFocusNotice("Couldn’t lock there")
+            }
+        }
+    }
+
+    /// The long press itself. A DragGesture with no minimum
+    /// distance is the only press that reports where it landed;
+    /// it decides nothing on its own — a still finger starts a
+    /// half-second timer, any travel past a tap's wobble cancels
+    /// it, and the tap, the swipes and the pinch keep their own
+    /// meanings exactly as before.
+    private func pressGesture(previewSize: CGSize, frameSize: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .local)
+            .onChanged { value in
+                if pressStartPoint == nil {
+                    pressStartPoint = value.startLocation
+                    pressStill = true
+                    let start = value.startLocation
+                    focusLockTask?.cancel()
+                    focusLockTask = Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(500))
+                        guard !Task.isCancelled, pressStill, pressStartPoint == start,
+                              pinchBase == nil else { return }
+                        lockCamera(at: start, previewSize: previewSize, frameSize: frameSize)
+                    }
+                } else if pressStill,
+                          hypot(value.location.x - value.startLocation.x,
+                                value.location.y - value.startLocation.y) > 12 {
+                    pressStill = false
+                    focusLockTask?.cancel()
+                }
+            }
+            .onEnded { _ in
+                pressStartPoint = nil
+                pressStill = false
+                focusLockTask?.cancel()
+            }
+    }
+
+    /// The sun drag: a vertical slide that begins on the
+    /// reticle's patch dials the exposure bias in on the real
+    /// device, the sun riding the reticle as it goes. It claims
+    /// nothing else — the same slide begun anywhere else is the
+    /// trays' swipe, and the swipe policy leaves reticle-born
+    /// vertical drags to this. Taking the slide while the
+    /// exposure is locked hands that half back to the device
+    /// first: a locked exposure cannot be biased, and the
+    /// label updates to say only the focus remains held.
+    private var exposureDragGesture: some Gesture {
+        DragGesture(minimumDistance: 6, coordinateSpace: .local)
+            .onChanged { value in
+                guard let mark = focusMark, mark.confirmed,
+                      StoryCameraExposureDrag.claims(start: value.startLocation, reticle: mark.point),
+                      abs(value.translation.height) > abs(value.translation.width)
+                else { return }
+                if exposureDragStartBias == nil {
+                    exposureDragStartBias = mark.bias
+                    if mark.lockedExposure, let devicePoint = focusDevicePoint {
+                        engine.unlockExposure(at: devicePoint, position: engine.position)
+                        focusMark?.lockedExposure = false
+                    }
+                    // The mark stays while it is being worked.
+                    focusTask?.cancel()
+                }
+                let bias = StoryCameraExposureDrag.bias(
+                    start: exposureDragStartBias ?? 0,
+                    translationY: value.translation.height,
+                    range: engine.exposureBiasRange)
+                if bias != focusMark?.bias {
+                    focusMark?.bias = bias
+                    engine.setExposureBias(bias, position: engine.position)
+                }
+            }
+            .onEnded { _ in
+                guard exposureDragStartBias != nil else { return }
+                exposureDragStartBias = nil
+                scheduleFocusDismissal()
+            }
     }
 
     private func showFocusNotice(_ message: String) {
@@ -2347,10 +2856,26 @@ struct StoryCaptureStage: View {
     }
 
     private func clearFocusMark() {
+        let wasLocked = focusMark?.isLocked == true
         focusTask?.cancel()
         focusTask = nil
+        lockApplyTask?.cancel()
+        lockApplyTask = nil
+        focusLockTask?.cancel()
+        focusLockTask = nil
+        pressStartPoint = nil
+        pressStill = false
+        exposureDragStartBias = nil
         focusMark = nil
         focusNotice = nil
+        focusLockedAt = nil
+        focusDevicePoint = nil
+        if wasLocked {
+            // Nothing on screen may outlive its lock: the
+            // device goes back to metering the centre,
+            // continuously, as a restarted session begins.
+            engine.unlockToCentre(position: engine.position)
+        }
     }
 
     /// The dock's Focus control: the same real focus a preview
@@ -2401,6 +2926,12 @@ struct StoryCaptureStage: View {
     private var previewSwipeGesture: some Gesture {
         DragGesture(minimumDistance: 32)
             .onEnded { value in
+                // A vertical slide that began on the reticle is
+                // the sun drag, never the trays: the exposure
+                // gesture has been metering it all along.
+                if let mark = focusMark, mark.confirmed,
+                   abs(value.translation.height) > abs(value.translation.width),
+                   StoryCameraExposureDrag.claims(start: value.startLocation, reticle: mark.point) { return }
                 guard let action = StoryCameraSwipePolicy.action(
                     translation: value.translation, mode: mode,
                     isRecording: engine.isRecording, modeLocked: modeLocked,
