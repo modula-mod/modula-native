@@ -536,6 +536,7 @@
 		C5010000000000000000000C /* N4FTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4010000000000000000000C /* N4FTests.swift */; };
 		C5321327FFFE3ADE609BB112 /* AppEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 084039C8EE9493F07C7F4946 /* AppEnvironment.swift */; };
 		C59E2B2B2C1ADAAEF63808CA /* NativeFoundationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E17CCA9EFD0695360504B5D2 /* NativeFoundationTests.swift */; };
+		D06B2A11C12180000000F001 /* HangWatchdogSignalSafetyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D06B2A11C12180000000F002 /* HangWatchdogSignalSafetyTests.swift */; };
 		EE42BFC40C8F63E8648D72B7 /* FinanceBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 110D0D6E3C38AD5EE2F1DA9B /* FinanceBridgeTests.swift */; };
 		F196000000000000000000B1 /* ProfileBadgeClaimTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F196000000000000000000A1 /* ProfileBadgeClaimTests.swift */; };
 		D98B000000000000000000B1 /* AppearanceExperienceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D98B000000000000000000A1 /* AppearanceExperienceTests.swift */; };
@@ -1665,6 +1666,7 @@
 		7F3A9C1D4E5B4820A1B2C3D4 /* ProfileFramesTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProfileFramesTests.swift; sourceTree = "<group>"; };
 		3691CD8353680A38BB8EBF86 /* Round25Tests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = Round25Tests.swift; path = Round25Tests.swift; sourceTree = "<group>"; };
 		E17CCA9EFD0695360504B5D2 /* NativeFoundationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NativeFoundationTests.swift; sourceTree = "<group>"; };
+		D06B2A11C12180000000F002 /* HangWatchdogSignalSafetyTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HangWatchdogSignalSafetyTests.swift; sourceTree = "<group>"; };
 		110D0D6E3C38AD5EE2F1DA9B /* FinanceBridgeTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FinanceBridgeTests.swift; sourceTree = "<group>"; };
 		F196000000000000000000A1 /* ProfileBadgeClaimTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ProfileBadgeClaimTests.swift; sourceTree = "<group>"; };
 		D98B000000000000000000A1 /* AppearanceExperienceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppearanceExperienceTests.swift; sourceTree = "<group>"; };
@@ -2243,6 +2245,7 @@
 				C4010000000000000000000C /* N4FTests.swift */,
 				G40100000000000000000007 /* N4GTests.swift */,
 				E17CCA9EFD0695360504B5D2 /* NativeFoundationTests.swift */,
+				D06B2A11C12180000000F002 /* HangWatchdogSignalSafetyTests.swift */,
 				110D0D6E3C38AD5EE2F1DA9B /* FinanceBridgeTests.swift */,
 				F196000000000000000000A1 /* ProfileBadgeClaimTests.swift */,
 				D98B000000000000000000A1 /* AppearanceExperienceTests.swift */,
@@ -3621,6 +3624,7 @@
 				R50100000000000000001219 /* MoneyGateTests.swift in Sources */,
 				Q50100000000000000000006 /* SettingsServiceTests.swift in Sources */,
 				C59E2B2B2C1ADAAEF63808CA /* NativeFoundationTests.swift in Sources */,
+				D06B2A11C12180000000F001 /* HangWatchdogSignalSafetyTests.swift in Sources */,
 				EE42BFC40C8F63E8648D72B7 /* FinanceBridgeTests.swift in Sources */,
 				F196000000000000000000B1 /* ProfileBadgeClaimTests.swift in Sources */,
 				D98B000000000000000000B1 /* AppearanceExperienceTests.swift in Sources */,
