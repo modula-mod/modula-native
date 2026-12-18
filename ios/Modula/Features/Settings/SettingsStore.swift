@@ -49,6 +49,8 @@ final class AppearanceStore {
     /// reconciles against — this stored value is a cache, never proof.
     enum AppIcon: String, CaseIterable, Codable, Identifiable {
         case `default`, ember, porcelain, neon, mono
+        case newYear2027, halloween, christmas, christmasCosy
+        case spectrum, spectrumGlass, spectrumPearl, spectrumPop
         var id: Self { self }
 
         /// The name iOS knows this icon by; nil is the primary icon.
@@ -59,6 +61,14 @@ final class AppearanceStore {
             case .porcelain: "AppIconPorcelain"
             case .neon: "AppIconNeon"
             case .mono: "AppIconMono"
+            case .newYear2027: "AppIconNewYear"
+            case .halloween: "AppIconHalloween"
+            case .christmas: "AppIconChristmas"
+            case .christmasCosy: "AppIconChristmasCosy"
+            case .spectrum: "AppIconSpectrum"
+            case .spectrumGlass: "AppIconSpectrumGlass"
+            case .spectrumPearl: "AppIconSpectrumPearl"
+            case .spectrumPop: "AppIconSpectrumPop"
             }
         }
 
@@ -73,6 +83,14 @@ final class AppearanceStore {
             case .porcelain: "Porcelain"
             case .neon: "Neon"
             case .mono: "Mono"
+            case .newYear2027: "New Year 2027"
+            case .halloween: "Halloween"
+            case .christmas: "Christmas"
+            case .christmasCosy: "Christmas Cosy"
+            case .spectrum: "Spectrum"
+            case .spectrumGlass: "Spectrum Glass"
+            case .spectrumPearl: "Spectrum Pearl"
+            case .spectrumPop: "Spectrum Pop"
             }
         }
 
@@ -83,6 +101,14 @@ final class AppearanceStore {
             case .porcelain: "The teal flower on a clean, bright porcelain white."
             case .neon: "A bright flower with a neon teal glow on near-black."
             case .mono: "The flower in chalk white on a soft charcoal ground."
+            case .newYear2027: "The black flower edged in gold over midnight fireworks, welcoming 2027."
+            case .halloween: "The black flower glowing orange for Halloween, witch's hat and all."
+            case .christmas: "The glossy red flower dressed for Christmas with a Santa hat and bow."
+            case .christmasCosy: "The black flower with a warm glow and a Santa hat, over soft festive colour."
+            case .spectrum: "The navy flower flat on bold colour — teal, amber, coral, violet and blue."
+            case .spectrumGlass: "The glowing flower behind glass, over the Spectrum colour field."
+            case .spectrumPearl: "The pearl-white flower floating over sweeping colour waves."
+            case .spectrumPop: "The glossy flower split four ways over a pop-art colour grid."
             }
         }
 
@@ -94,6 +120,14 @@ final class AppearanceStore {
             case .porcelain: "AppIconPorcelainPreview"
             case .neon: "AppIconNeonPreview"
             case .mono: "AppIconMonoPreview"
+            case .newYear2027: "AppIconNewYearPreview"
+            case .halloween: "AppIconHalloweenPreview"
+            case .christmas: "AppIconChristmasPreview"
+            case .christmasCosy: "AppIconChristmasCosyPreview"
+            case .spectrum: "AppIconSpectrumPreview"
+            case .spectrumGlass: "AppIconSpectrumGlassPreview"
+            case .spectrumPearl: "AppIconSpectrumPearlPreview"
+            case .spectrumPop: "AppIconSpectrumPopPreview"
             }
         }
 
@@ -104,6 +138,14 @@ final class AppearanceStore {
             case .porcelain: "Teal modula flower on bright white"
             case .neon: "Bright white modula flower with a teal glow on near-black"
             case .mono: "Chalk white modula flower on charcoal grey"
+            case .newYear2027: "Black modula flower with a gold glow over a midnight-blue fireworks sky"
+            case .halloween: "Black modula flower with an orange glow, wearing a witch's hat, with bats and a ghost"
+            case .christmas: "Glossy red modula flower wearing a Santa hat with a red bow and holly"
+            case .christmasCosy: "Black modula flower with a warm orange glow wearing a Santa hat, over soft pastel colour with snowflakes"
+            case .spectrum: "Navy modula flower on bold flat colour blobs in teal, amber, coral, violet and blue"
+            case .spectrumGlass: "Glowing modula flower inside a glass tile over soft colour blobs"
+            case .spectrumPearl: "Pearl-white glossy modula flower over sweeping teal, orange, pink and purple waves"
+            case .spectrumPop: "Glossy modula flower in red, blue, yellow and purple over a four-panel colour grid"
             }
         }
 
@@ -118,6 +160,14 @@ final class AppearanceStore {
             case .porcelain: "#BFE0E5"
             case .neon: "#26F2D9"
             case .mono: "#B8BCC4"
+            case .newYear2027: "#E9A93C"
+            case .halloween: "#F2760A"
+            case .christmas: "#D92323"
+            case .christmasCosy: "#F2B183"
+            case .spectrum: "#F2A007"
+            case .spectrumGlass: "#35B6D9"
+            case .spectrumPearl: "#F2637E"
+            case .spectrumPop: "#7A4FD0"
             }
         }
 
@@ -128,11 +178,53 @@ final class AppearanceStore {
             case .porcelain: "#12161D"
             case .neon: "#041210"
             case .mono: "#101012"
+            case .newYear2027: "#0C1132"
+            case .halloween: "#200B03"
+            case .christmas: "#23060B"
+            case .christmasCosy: "#26140E"
+            case .spectrum: "#0D1B3E"
+            case .spectrumGlass: "#0A2036"
+            case .spectrumPearl: "#1E1032"
+            case .spectrumPop: "#150A2C"
             }
         }
 
         var glowColor: Color { Color(hex: glowHex) }
         var glowDeepColor: Color { Color(hex: glowDeepHex) }
+
+        /// The picker section this icon sits in. A future icon names
+        /// its section here and nowhere else — the picker layout is
+        /// driven by `groupedBySection`, never by the case list alone.
+        var section: AppIconSection {
+            switch self {
+            case .default, .ember, .porcelain, .neon, .mono: .classics
+            case .newYear2027, .halloween, .christmas, .christmasCosy: .seasonal
+            case .spectrum, .spectrumGlass, .spectrumPearl, .spectrumPop: .spectrum
+            }
+        }
+
+        /// Every section in display order with its icons in case
+        /// order. Sections with no icons are omitted, so an empty
+        /// section can never draw a header over nothing.
+        static var groupedBySection: [(section: AppIconSection, icons: [AppIcon])] {
+            AppIconSection.allCases.compactMap { section in
+                let icons = allCases.filter { $0.section == section }
+                return icons.isEmpty ? nil : (section: section, icons: icons)
+            }
+        }
+    }
+    /// A shelf of the App Icon picker: the everyday Classics, the
+    /// Seasonal set, and the Spectrum colour family.
+    enum AppIconSection: String, CaseIterable, Codable, Identifiable {
+        case classics, seasonal, spectrum
+        var id: Self { self }
+        var title: String {
+            switch self {
+            case .classics: "Classics"
+            case .seasonal: "Seasonal"
+            case .spectrum: "Spectrum"
+            }
+        }
     }
     enum Density: String, CaseIterable, Codable, Identifiable { case compact, standard, comfortable; var id: Self { self }; var spacingScale: Double { switch self { case .compact: 0.84; case .standard: 1; case .comfortable: 1.18 } } }
     enum MotionPersonality: String, CaseIterable, Codable, Identifiable { case calm, standard, expressive; var id: Self { self } }

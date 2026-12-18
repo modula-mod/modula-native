@@ -1431,11 +1431,14 @@ enum AppIconService {
 
 struct AppIconPickerView: View {
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var activeIcon: AppearanceStore.AppIcon = .default
     @State private var refusal: String?
     @State private var applying = false
 
-    private var icons: [AppearanceStore.AppIcon] { AppearanceStore.AppIcon.allCases }
+    private var groups: [(section: AppearanceStore.AppIconSection, icons: [AppearanceStore.AppIcon])] {
+        AppearanceStore.AppIcon.groupedBySection
+    }
 
     private var columns: [GridItem] {
         Array(repeating: GridItem(.flexible(), spacing: AppIconGridMetrics.tileSpacing),
@@ -1450,9 +1453,17 @@ struct AppIconPickerView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                LazyVGrid(columns: columns, spacing: AppIconGridMetrics.rowSpacing) {
-                    ForEach(icons) { icon in
-                        iconTile(icon)
+                previewHeader
+
+                ForEach(groups, id: \.section) { group in
+                    VStack(alignment: .leading, spacing: 16) {
+                        sectionHeader(group.section)
+
+                        LazyVGrid(columns: columns, spacing: AppIconGridMetrics.rowSpacing) {
+                            ForEach(group.icons) { icon in
+                                iconTile(icon)
+                            }
+                        }
                     }
                 }
 
@@ -1487,6 +1498,91 @@ struct AppIconPickerView: View {
         }
     }
 
+    /// The icon the phone is wearing, shown large on a soft wash of
+    /// its own light — the one fancy surface on the page; the grid
+    /// below stays calm. The artwork and copy swap with an identity
+    /// content transition and the wash colours interpolate, all in a
+    /// single layer, so the old icon never ghosts through the new
+    /// one. Reduce Motion makes the swap a plain cut.
+    private var previewHeader: some View {
+        HStack(spacing: 16) {
+            Image(activeIcon.previewImageName)
+                .resizable()
+                .scaledToFill()
+                .frame(width: AppIconGridMetrics.previewSide,
+                       height: AppIconGridMetrics.previewSide)
+                .clipShape(RoundedRectangle(cornerRadius: AppIconGridMetrics.previewCornerRadius, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: AppIconGridMetrics.previewCornerRadius, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.35), Color.white.opacity(0.05), Color.black.opacity(0.06)],
+                                startPoint: .top, endPoint: .bottom
+                            ),
+                            lineWidth: 1
+                        )
+                }
+                .shadow(color: .black.opacity(0.20), radius: 10, x: 0, y: 4)
+                .contentTransition(.opacity)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Your icon")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                    .tracking(0.8)
+
+                Text(activeIcon.title)
+                    .font(.headline)
+                    .contentTransition(.opacity)
+
+                Text(activeIcon.iconDescription)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .contentTransition(.opacity)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .background {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            activeIcon.glowColor.opacity(0.38),
+                            activeIcon.glowColor.opacity(0.10),
+                            Color.clear
+                        ],
+                        center: .leading,
+                        startRadius: 8,
+                        endRadius: 280
+                    )
+                )
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: activeIcon)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Your icon: \(activeIcon.title). \(activeIcon.accessibilityDescription).")
+        .accessibilityIdentifier("appicon.preview")
+    }
+
+    /// A quiet shelf title over one section of the grid: small caps,
+    /// letterspaced, with a hairline under it.
+    private func sectionHeader(_ section: AppearanceStore.AppIconSection) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(section.title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+                .tracking(1.2)
+
+            Divider()
+        }
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("appicon.section.\(section.rawValue)")
+    }
+
     /// One tile: the artwork filling a large squircle, and under it the
     /// selection indicator — an empty ring, or the green check when this
     /// is the icon the phone is wearing. No name caption: the artwork is
@@ -1507,11 +1603,22 @@ struct AppIconPickerView: View {
                             .scaledToFill()
                     }
                     .clipShape(RoundedRectangle(cornerRadius: AppIconGridMetrics.tileCornerRadius, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: AppIconGridMetrics.tileCornerRadius, style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.32), Color.white.opacity(0.04), Color.black.opacity(0.05)],
+                                    startPoint: .top, endPoint: .bottom
+                                ),
+                                lineWidth: 1
+                            )
+                    }
+                    .shadow(color: .black.opacity(0.18), radius: 9, x: 0, y: 4)
                 selectionIndicator(for: icon)
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(AppIconTileButtonStyle(reduceMotion: reduceMotion))
         .disabled(applying)
         .accessibilityLabel("\(icon.title) icon. \(icon.accessibilityDescription).")
         .accessibilityHint(icon == activeIcon ? "This is your current icon." : "Applies this icon to your Home Screen.")
@@ -1519,24 +1626,32 @@ struct AppIconPickerView: View {
         .accessibilityIdentifier("appicon.row.\(icon.rawValue)")
     }
 
+    /// The ring under a tile, or the green check when this is the
+    /// icon the phone is wearing. The check springs in when it
+    /// lands; Reduce Motion swaps it with a plain fade.
     @ViewBuilder
     private func selectionIndicator(for icon: AppearanceStore.AppIcon) -> some View {
-        if AppIconGridMetrics.showsCheck(for: icon, active: activeIcon) {
-            ZStack {
+        let isActive = AppIconGridMetrics.showsCheck(for: icon, active: activeIcon)
+        ZStack {
+            if isActive {
+                ZStack {
+                    Circle()
+                        .fill(AppIconGridMetrics.checkColour)
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
+            } else {
                 Circle()
-                    .fill(AppIconGridMetrics.checkColour)
-                Image(systemName: "checkmark")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(.white)
+                    .strokeBorder(Color.secondary.opacity(0.45), lineWidth: 1.5)
+                    .transition(.opacity)
             }
-            .frame(width: AppIconGridMetrics.indicatorDiameter,
-                   height: AppIconGridMetrics.indicatorDiameter)
-        } else {
-            Circle()
-                .strokeBorder(Color.secondary.opacity(0.45), lineWidth: 1.5)
-                .frame(width: AppIconGridMetrics.indicatorDiameter,
-                       height: AppIconGridMetrics.indicatorDiameter)
         }
+        .frame(width: AppIconGridMetrics.indicatorDiameter,
+               height: AppIconGridMetrics.indicatorDiameter)
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.35, dampingFraction: 0.55),
+                   value: isActive)
     }
 
     private func apply(_ icon: AppearanceStore.AppIcon) {
@@ -1555,17 +1670,34 @@ struct AppIconPickerView: View {
     }
 }
 
+/// The tile's press: a small spring bounce under the finger, so
+/// the grid answers the tap before iOS answers the apply. Reduce
+/// Motion keeps the press still.
+private struct AppIconTileButtonStyle: ButtonStyle {
+    var reduceMotion: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? AppIconGridMetrics.pressScale : 1)
+            .animation(.spring(response: 0.32, dampingFraction: 0.55), value: configuration.isPressed)
+    }
+}
+
 /// Pure layout facts for the App Icon grid, pinned by tests so the page
-/// stays the plain settings grid it is: three columns of large tiles,
-/// one indicator under each, and the check on the active icon only. The
-/// grid is data-driven from the variant list, so a future icon is a new
-/// case and its artwork — never a layout change.
+/// stays the sectioned settings grid it is: three columns of large
+/// tiles, one indicator under each, and the check on the active icon
+/// only. The grid is data-driven from the sectioned variant list, so a
+/// future icon is a new case, its artwork and its section — never a
+/// layout change.
 enum AppIconGridMetrics {
     static let columnCount = 3
     static let tileSpacing: CGFloat = 18
     static let rowSpacing: CGFloat = 24
     static let tileCornerRadius: CGFloat = 26
     static let indicatorDiameter: CGFloat = 26
+    static let previewSide: CGFloat = 84
+    static let previewCornerRadius: CGFloat = 20
+    static let pressScale: CGFloat = 0.93
     static let checkColour = Color(red: 0.08, green: 0.72, blue: 0.38)
 
     /// The green check marks the icon the phone is wearing — that one
