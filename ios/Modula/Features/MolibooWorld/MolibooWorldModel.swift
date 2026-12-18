@@ -696,3 +696,16 @@ extension MolibooCareStore {
     /// so a later save cannot resurrect the departing resident.
     func resetForAccountChange() { states = [:]; lives = [:] }
 }
+
+// MARK: - World store binding
+
+/// Whether a Moliboo World visit must (re)create its Genesis store:
+/// there is no store yet, or the store belongs to a different account
+/// than the one now signed in. A visit whose account is not known yet
+/// never binds — the account-keyed task calls again when it lands.
+enum MolibooWorldStoreBinding {
+    static func needsStore(existingAccountID: String?, currentAccountID: String?) -> Bool {
+        guard let currentAccountID, !currentAccountID.isEmpty else { return false }
+        return existingAccountID != currentAccountID
+    }
+}
