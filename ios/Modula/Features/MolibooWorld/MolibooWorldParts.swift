@@ -208,14 +208,19 @@ struct MolibooNeedRing: View {
     let value: Double
     let symbol: String
     let tint: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         let v = min(1, max(0, value / 100))
         VStack(spacing: 6) {
             ZStack {
                 Circle().stroke(Color.primary.opacity(0.08), lineWidth: 5)
+                // The ring sweeps to its new value on the morph token
+                // (Slice 2): the card's own state animates, the card
+                // itself never crossfades.
                 Circle().trim(from: 0, to: v)
                     .stroke(tint, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
+                    .animation(MolibooMotionLanguage.resolve(.morph, reduceMotion: reduceMotion), value: v)
                 Image(systemName: symbol).font(.footnote.weight(.semibold)).foregroundStyle(tint)
             }
             .frame(width: 46, height: 46)
@@ -236,6 +241,7 @@ struct MolibooStatusPanel: View {
     let state: MolibooCareState
     let life: MolibooLifeState
     let checkIn: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         let now = Date()
         let streak = life.currentStreak(at: now)
@@ -262,7 +268,10 @@ struct MolibooStatusPanel: View {
                     GeometryReader { g in
                         ZStack(alignment: .leading) {
                             Capsule().fill(Color.primary.opacity(0.08))
+                            // The bond bar fills on the morph token
+                            // (Slice 2), like the rings above it.
                             Capsule().fill(Color.orange.gradient).frame(width: max(6, g.size.width * state.bondProgress))
+                                .animation(MolibooMotionLanguage.resolve(.morph, reduceMotion: reduceMotion), value: state.bondProgress)
                         }
                     }
                     .frame(height: 6)
