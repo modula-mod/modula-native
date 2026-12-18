@@ -87,7 +87,6 @@ struct ProfileView: View {
     @State private var followBusy = false
     /// People-list rows with a follow/unfollow request in flight.
     @State private var followBusyIDs: Set<String> = []
-    @State private var copiedBanner = false
     /// Dominant colour of the real avatar image; tints the aurora hero and glow ring.
     @State private var avatarTint: Color?
     @State private var contentTab: ProfileContentTab = .posts
@@ -505,17 +504,6 @@ struct ProfileView: View {
             // P20: probe once per session so the entry can appear outside
             // December when a recap already exists.
             await app.recap.checkAvailabilityIfNeeded()
-        }
-        .overlay(alignment: .top) {
-            if copiedBanner {
-                Text("Link copied")
-                    .font(.footnote.weight(.semibold))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .modulaGlass(in: Capsule(), interactive: false)
-                    .padding(.top, 56)
-                    .transition(.opacity)
-            }
         }
         .overlay(alignment: .bottom) {
             if let profile, relationship.showsStrangerActions,
@@ -1997,12 +1985,8 @@ struct ProfileView: View {
                       selected: false) {
                     UIPasteboard.general.string = ModulaShareLink
                         .link("profile", profile.routeID, currentView.section.rawValue).absoluteString
-                    withAnimation { copiedBanner = true }
+                    ModulaToastCenter.shared.show("Link copied", symbol: "link", tone: .info)
                     HapticEngine.shared.play(.confirmation)
-                    Task {
-                        try? await Task.sleep(for: .seconds(1.4))
-                        await MainActor.run { withAnimation { copiedBanner = false } }
-                    }
                 },
             ]))
         }
@@ -3548,14 +3532,8 @@ struct ProfileView: View {
 
     private func copyProfileLink(_ profile: ModulaProfile) {
         UIPasteboard.general.string = profile.shareURL.absoluteString
-        withAnimation { copiedBanner = true }
+        ModulaToastCenter.shared.show("Link copied", symbol: "link", tone: .info)
         HapticEngine.shared.play(.confirmation)
-        Task {
-            try? await Task.sleep(for: .seconds(1.4))
-            await MainActor.run {
-                withAnimation { copiedBanner = false }
-            }
-        }
     }
 
 
