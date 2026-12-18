@@ -223,4 +223,73 @@ final class MolibooRoomTests: XCTestCase {
         XCTAssertFalse(enough.hops, "the breather answer is still, never louder")
         XCTAssertEqual(enough.line, MolibooRoomReaction.enoughLine)
     }
+
+    // MARK: The fuller catalogue (2026-12-18)
+
+    func testEveryCategoryGrewBeyondTheFirstSet() {
+        // The first set was four or five a category; the room Andrei
+        // asked to be "much better" offers at least six everywhere,
+        // so each kind is a real shelf, not a token row.
+        for category in MolibooRoomCategory.allCases {
+            XCTAssertGreaterThanOrEqual(
+                MolibooRoomCatalogue.items(in: category).count, 6,
+                "\(category.title) must offer the fuller choice")
+        }
+    }
+
+    func testTheNewPiecesAreRealChoicesInTheRoom() {
+        // Every second-set piece must be choosable and readable
+        // back, in its own category only -- a card the room cannot
+        // paint or save would be a fake piece.
+        let newIDs = ["wall.petal", "wall.horizon",
+                      "floor.herringbone", "floor.riverstone",
+                      "rug.cloud", "rug.picnic",
+                      "bed.hammock", "bed.loft",
+                      "seat.rocker", "seat.bench",
+                      "lamp.mushroom", "lamp.firefly",
+                      "corner.globe", "corner.telescope"]
+        var room = MolibooRoomSelection.starter
+        for id in newIDs {
+            let item = MolibooRoomCatalogue.item(id: id)
+            XCTAssertNotNil(item, "\(id) must be in the catalogue")
+            room.choose(item!)
+            XCTAssertEqual(room.item(item!.category).id, id,
+                           "\(id) must be the piece in the room once chosen")
+        }
+    }
+
+    func testTheNewLampsStillLightTheRoomHonestly() {
+        for id in ["lamp.mushroom", "lamp.firefly"] {
+            let lamp = MolibooRoomCatalogue.item(id: id)!
+            XCTAssertTrue(MolibooRoomLight.lampLit(period: .night, lamp: lamp),
+                          "\(id) is a lamp, so the night room is lamp-lit")
+            XCTAssertEqual(MolibooRoomLight.line(period: .night, lamp: lamp),
+                           "Night — the lamp is on")
+        }
+    }
+
+    // MARK: The catalogue panel's resting heights
+
+    func testPanelDetentsRiseInOrder() {
+        let fractions = MolibooRoomPanelDetent.allCases.map(\.fraction)
+        XCTAssertEqual(fractions, fractions.sorted())
+        XCTAssertEqual(Set(fractions).count, fractions.count)
+        for fraction in fractions {
+            XCTAssertTrue((0...1).contains(fraction))
+        }
+    }
+
+    func testPanelSnapsToTheNearestRestingHeight() {
+        XCTAssertEqual(MolibooRoomPanelDetent.snapped(fraction: 0.10), .low)
+        XCTAssertEqual(MolibooRoomPanelDetent.snapped(fraction: 0.42), .low)
+        XCTAssertEqual(MolibooRoomPanelDetent.snapped(fraction: 0.60), .mid)
+        XCTAssertEqual(MolibooRoomPanelDetent.snapped(fraction: 0.66), .mid)
+        XCTAssertEqual(MolibooRoomPanelDetent.snapped(fraction: 0.85), .high)
+        XCTAssertEqual(MolibooRoomPanelDetent.snapped(fraction: 1.0), .high)
+        // The midpoint between two rests settles on one of them,
+        // never in between -- a panel left floating mid-air would
+        // cover the room at a height nobody chose.
+        let mid = MolibooRoomPanelDetent.snapped(fraction: 0.54)
+        XCTAssertTrue(mid == .low || mid == .mid)
+    }
 }
