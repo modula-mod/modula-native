@@ -725,7 +725,7 @@ struct ImmersivePostCard: View {
                 .frame(width: size.width, height: size.height)
             } else {
                 PostMediaAspectImage(attachment: attachment, displaySize: size,
-                                     fillsFrame: fillsFrame, cornerRadius: isDetail && fillsFrame ? 0 : 16)
+                                     fillsFrame: fillsFrame, cornerRadius: isDetail && fillsFrame ? 0 : ModulaRadius.postMedia)
                     .scaleEffect(pinchScale)
                     .animation(calm ? nil : .interactiveSpring(response: 0.28, dampingFraction: 0.82), value: pinchScale)
                     .contentShape(Rectangle())

@@ -12,6 +12,11 @@ extension ModulaRadius {
     static let control: CGFloat = 12
     /// Grid tiles, icon tiles, media thumbnails in lists.
     static let tile: CGFloat = 14
+    /// Post images in feed cards, post detail and multi-image grids:
+    /// one shared value so a post picture rounds the same everywhere
+    /// (Andrei, 2026-12-18: "just a little, little bit of border
+    /// radius, a little").
+    static let postMedia: CGFloat = 10
     /// The standard content card: glass cards, grouped rows, post cards.
     static let card: CGFloat = 18
     /// Large panels: sheet sections, hero cards, composer panels.
