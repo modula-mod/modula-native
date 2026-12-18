@@ -325,7 +325,7 @@ struct ModulaPostImage: View {
                 attachment: attachment,
                 displaySize: plan.itemSizes.first ?? CGSize(width: plan.containerWidth, height: plan.mediaHeight),
                 fillsFrame: plan.fillsFrame,
-                cornerRadius: immersive ? ModulaRadius.small : ModulaRadius.medium)
+                cornerRadius: ModulaRadius.postMedia)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onOpen)
@@ -422,7 +422,7 @@ struct ModulaPostImageGallery: View {
                         PostMediaAspectImage(
                             attachment: attachment,
                             displaySize: plan.itemSizes.indices.contains(index) ? plan.itemSizes[index] : CGSize(width: plan.containerWidth, height: plan.mediaHeight),
-                            cornerRadius: ModulaRadius.small)
+                            cornerRadius: ModulaRadius.postMedia)
                             .frame(height: plan.mediaHeight)
                             .contentShape(Rectangle())
                             .onTapGesture { onOpen(attachment) }
@@ -510,11 +510,11 @@ struct ModulaPostImageGallery: View {
             // whole picture fits its tile, from the smallest source
             // that is sharp at tile size.
             PostMediaAspectImage(attachment: attachment, displaySize: size,
-                                 cornerRadius: ModulaRadius.small)
+                                 cornerRadius: ModulaRadius.postMedia)
             .overlay {
                 if index == page {
                     // The page the person gathered from, still marked.
-                    RoundedRectangle(cornerRadius: ModulaRadius.small, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.postMedia, style: .continuous)
                         .strokeBorder(.white.opacity(0.9), lineWidth: 2)
                 }
             }

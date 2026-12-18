@@ -448,7 +448,7 @@ struct PostMediaAspectImage: View {
     let attachment: ModulaAttachment
     let displaySize: CGSize
     var fillsFrame = false
-    var cornerRadius: CGFloat = 16
+    var cornerRadius: CGFloat = ModulaRadius.postMedia
     @Environment(\.displayScale) private var displayScale
     @State private var localRetryID = 0
     /// Hoisted above the swipe's conditional where one stands
