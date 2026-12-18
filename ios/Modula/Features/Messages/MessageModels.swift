@@ -134,6 +134,22 @@ struct Conversation: Identifiable, Hashable, Sendable {
     var isUnread: Bool { unreadCount > 0 || markedUnread }
 }
 
+/// Who a conversation header shows. The conversation record's first
+/// participant when the record is loaded; otherwise the newest
+/// incoming message's sender — a thread's own messages always know
+/// who has been writing, even when the conversation was opened by
+/// route before the inbox page carrying its record arrived, which
+/// left the header on the "?" avatar and the "Conversation" fallback
+/// while the chat list showed the real name and photo (B5).
+/// `messages` are in chronological order, as `MessagingStore`
+/// returns them.
+enum ConversationHeaderPeer {
+    static func resolve(record: Conversation?, messages: [Message]) -> ConversationParticipant? {
+        if let record, let peer = record.participants.first { return peer }
+        return messages.last(where: { !$0.isOwn })?.sender
+    }
+}
+
 struct Message: Identifiable, Hashable, Sendable {
     let id: MessageID
     let conversationID: ConversationID

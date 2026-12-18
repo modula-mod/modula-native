@@ -678,3 +678,76 @@ final class GroupCreationP0Tests: XCTestCase {
         XCTAssertEqual(InboxTitleCollapse.resolve(scrolled: 0, titleHeight: 41), .expanded)
     }
 }
+
+
+/// B5/B7 — conversation header peer resolution, message body font
+/// coverage, and the bounded chat GIF load.
+@MainActor
+final class ChatHeaderAndBodyTests: XCTestCase {
+
+    private func participant(_ id: String, name: String) -> ConversationParticipant {
+        ConversationParticipant(id: id, handle: "", displayName: name, avatarURL: nil)
+    }
+
+    private func message(_ id: String, sender: ConversationParticipant, own: Bool) -> Message {
+        Message(id: id, conversationID: "c1-header", sender: sender,
+                body: .text("hi"), sentAt: Date(timeIntervalSince1970: 1_700_000_000),
+                delivery: .sent, isOwn: own)
+    }
+
+    // MARK: - B5: header peer resolution
+
+    func testHeaderPeerPrefersRecordParticipant() {
+        let peer = participant("u1", name: "Andrei Milea")
+        let record = Conversation(id: "c1-header", kind: .direct, participants: [peer],
+                                  lastMessage: nil, unreadCount: 0,
+                                  updatedAt: Date(timeIntervalSince1970: 1_700_000_000),
+                                  titleOverride: nil)
+        let other = participant("u2", name: "Someone Else")
+        let resolved = ConversationHeaderPeer.resolve(
+            record: record, messages: [message("m1", sender: other, own: false)])
+        XCTAssertEqual(resolved?.id, "u1")
+    }
+
+    func testHeaderPeerFallsBackToNewestIncomingSender() {
+        let older = participant("u2", name: "Older Sender")
+        let newer = participant("u1", name: "Andrei Milea")
+        let me = participant("me", name: "You")
+        let messages = [message("m1", sender: older, own: false),
+                        message("m2", sender: me, own: true),
+                        message("m3", sender: newer, own: false)]
+        XCTAssertEqual(ConversationHeaderPeer.resolve(record: nil, messages: messages)?.id, "u1")
+    }
+
+    func testHeaderPeerIsNilWithoutRecordOrIncomingMessages() {
+        let me = participant("me", name: "You")
+        XCTAssertNil(ConversationHeaderPeer.resolve(record: nil, messages: [message("m1", sender: me, own: true)]))
+        XCTAssertNil(ConversationHeaderPeer.resolve(record: nil, messages: []))
+    }
+
+    // MARK: - B7: kaomoji coverage and the text pipeline
+
+    func testMessageBodyFontRequiresFullCoverageForKaomoji() {
+        XCTAssertTrue(MessageBodyFont.needsFullCoverage("(◕‿◕) (ﾉ◕ヮ◕)ﾉ*:･ﾟ✧"))
+        XCTAssertTrue(MessageBodyFont.needsFullCoverage("こんにちは"))
+        XCTAssertTrue(MessageBodyFont.needsFullCoverage("반가워요"))
+        XCTAssertFalse(MessageBodyFont.needsFullCoverage("How are you ?"))
+        XCTAssertFalse(MessageBodyFont.needsFullCoverage("Yoooo ❤️ My friend!"))
+        XCTAssertFalse(MessageBodyFont.needsFullCoverage("Testing modula.digital"))
+    }
+
+    func testKaomojiSurviveTheMessageTextPipeline() {
+        let kaomoji = "(◕‿◕) (ﾉ◕ヮ◕)ﾉ*:･ﾟ✧"
+        let resolved = MessageDisplayContent.resolve(body: kaomoji)
+        XCTAssertEqual(resolved.text, kaomoji)
+        let rendered = MessageLinkText.attributed(kaomoji)
+        XCTAssertEqual(String(rendered.characters), kaomoji)
+    }
+
+    // MARK: - B7: the GIF tile's load is bounded
+
+    func testInlineGifLoadIsBounded() {
+        XCTAssertGreaterThan(MessageInlineGifView.loadDeadline, .zero)
+        XCTAssertLessThanOrEqual(MessageInlineGifView.loadDeadline, .seconds(60))
+    }
+}

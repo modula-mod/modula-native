@@ -3416,6 +3416,13 @@ final class MessagingStore {
         conversations.first { $0.id == id }
     }
 
+    /// The person this conversation's header should show: the record's
+    /// participant when the record has loaded, the thread's own newest
+    /// incoming sender until then (B5).
+    func headerPeer(for id: ConversationID) -> ConversationParticipant? {
+        ConversationHeaderPeer.resolve(record: conversation(id: id), messages: messages(for: id))
+    }
+
     func messages(for id: ConversationID) -> [Message] {
         let raw = threads[id] ?? []  // read through `threads` so observation still tracks it
         let sorted: [Message]
