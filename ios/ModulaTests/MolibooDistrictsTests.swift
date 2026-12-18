@@ -373,8 +373,10 @@ final class MolibooInventoryStickersPolishTests: XCTestCase {
             shellReserved: 0, composerHeight: 120, composerShown: true),
             MolibooHomeInsets.bottomContentMargin(
                 shellReserved: 0, composerHeight: 64, composerShown: true))
-        XCTAssertEqual(MolibooHomeInsets.notchClearance(notchBuilt: false, sheetPadding: 24), 0)
-        let clearance = MolibooHomeInsets.notchClearance(notchBuilt: true, sheetPadding: 24)
-        XCTAssertGreaterThanOrEqual(24 + clearance, ProductHubDistricts.notchAwakeDepth + 8)
+        XCTAssertEqual(MolibooHomeInsets.contentReservation(notchBuilt: false), 0)
+        // The reservation is the picker's own awake depth plus the
+        // gap, read from the picker's metrics so the two never drift.
+        XCTAssertEqual(MolibooHomeInsets.contentReservation(notchBuilt: true),
+                       ProductHubDistricts.notchAwakeDepth + MolibooHomeInsets.notchGap)
     }
 }
