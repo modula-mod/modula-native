@@ -381,7 +381,11 @@ final class IdentityMenuMuteTests: XCTestCase {
         options.canShowDashboard = true
         let primary = Set(ProfileContextActions.moreMenu(
             relationship: .primary, options: options).map(\.id))
-        XCTAssertTrue(primary.isSuperset(of: ["insights", "saved", "drafts"]))
+        XCTAssertTrue(primary.isSuperset(of: ["insights"]))
+        // Saved and Drafts live in the sidebar, not the dropdown
+        // (Andrei, 2026-12-18).
+        XCTAssertFalse(primary.contains("saved"))
+        XCTAssertFalse(primary.contains("drafts"))
         // Edit and the dashboard stand on the page itself since the
         // 2026-12-18 slimming (toolbar pencil, dashboard row).
         XCTAssertFalse(primary.contains("edit"))
@@ -414,16 +418,17 @@ final class IdentityMenuMuteTests: XCTestCase {
         let layout = ProfileMoreMenuLayout(actions: actions, isOwn: true)
         XCTAssertEqual(layout.groups.map { $0.map(\.id) },
                        [["insights", "settings"],
-                        ["saved", "drafts", "profiles", "identities"],
+                        ["profiles", "identities"],
                         ["copy-link", "preview-visitor", "about-identity"]])
         XCTAssertTrue(layout.explore.isEmpty)
         XCTAssertTrue(layout.safety.isEmpty)
         XCTAssertEqual(Set(layout.allActions.map(\.id)), Set(actions.map(\.id)))
         XCTAssertEqual(layout.allActions.count, actions.count, "Nothing appears twice")
-        // Nine rows at rest since the 2026-12-18 slimming, no
-        // Explore step; the estimate stands on a phone screen.
+        // Seven rows at rest since the 2026-12-18 slimming (Saved
+        // and Drafts moved out to the sidebar), no Explore step;
+        // the estimate stands on a phone screen.
         let rows = layout.groups.flatMap { $0 }.count
-        XCTAssertEqual(rows, 9)
+        XCTAssertEqual(rows, 7)
         XCTAssertLessThan(IdentityMenuDropdownLayout.estimatedListHeight(
             rowCount: rows, separatorCount: 3), 700)
         // Identity, not profile: the arrangements row says so.

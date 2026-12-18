@@ -229,7 +229,9 @@ enum ProfileContextActions {
             // toolbar pencil, My modula Code is the toolbar QR
             // button, Share is the hero "Share identity" pill and
             // the Creator dashboard is its own row on the page --
-            // the dropdown no longer repeats any of them.
+            // the dropdown no longer repeats any of them. Saved and
+            // Drafts are not here either: both are sidebar items
+            // (Andrei, 2026-12-18).
             var items: [ModulaContextAction] = []
             if capabilities.canShowAbout {
                 items.append(.init(id: "about-identity", title: "About this identity", systemImage: "info.circle"))
@@ -237,8 +239,6 @@ enum ProfileContextActions {
             if capabilities.canCopyLink {
                 items.append(.init(id: "copy-link", title: "Copy Identity Link", systemImage: "link"))
             }
-            items.append(.init(id: "saved", title: "Saved", systemImage: "bookmark"))
-            items.append(.init(id: "drafts", title: "Drafts", systemImage: "doc.text"))
             items.append(.init(id: "profiles", title: "Arrangements", systemImage: "square.grid.2x2"))
             items.append(.init(id: "identities", title: "Identities", systemImage: "person.2.badge.gearshape"))
             if capabilities.canPreviewAsVisitor {

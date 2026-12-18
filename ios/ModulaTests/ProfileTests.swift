@@ -303,6 +303,9 @@ final class ProfileTests: XCTestCase {
         XCTAssertFalse(own.contains { $0.id == "modula-code" })
         XCTAssertFalse(own.contains { $0.id == "share" })
         XCTAssertFalse(own.contains { $0.id == "dashboard" })
+        // Saved and Drafts are sidebar items (Andrei, 2026-12-18).
+        XCTAssertFalse(own.contains { $0.id == "saved" })
+        XCTAssertFalse(own.contains { $0.id == "drafts" })
         XCTAssertTrue(own.contains { $0.id == "preview-visitor" })
         XCTAssertFalse(own.contains { $0.id == "mute" })
         XCTAssertFalse(own.contains { $0.id == "block" })

@@ -4171,7 +4171,7 @@ struct ProfileMoreMenuLayout {
         let groupIDs: [[String]] = isOwn
             ? [["manage-identity", "act-as", "act-as-yourself",
                 "insights", "settings"],
-               ["saved", "drafts", "profiles", "identities"],
+               ["profiles", "identities"],
                ["copy-link", "preview-visitor", "about-identity"]]
             : [["share", "copy-link", "modula-code", "about-identity"]]
         explore = pick(exploreIDs)

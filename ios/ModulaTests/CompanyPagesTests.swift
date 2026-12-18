@@ -680,7 +680,11 @@ final class MyAffiliationsTests: XCTestCase {
         // The established menus are untouched.
         XCTAssertTrue(Set(ProfileContextActions.moreMenu(relationship: .other).map(\.id)).isSuperset(of: stranger))
         let primary = Set(ProfileContextActions.moreMenu(relationship: .primary).map(\.id))
-        XCTAssertTrue(primary.contains("saved") && primary.contains("settings"))
+        XCTAssertTrue(primary.contains("settings"))
+        // Saved and Drafts are sidebar items, not dropdown rows
+        // (Andrei, 2026-12-18).
+        XCTAssertFalse(primary.contains("saved"))
+        XCTAssertFalse(primary.contains("drafts"))
         XCTAssertFalse(primary.contains("edit"), "Edit is the toolbar pencil since 2026-12-18")
         XCTAssertTrue(ProfileViewerRelationship.other.showsStrangerActions)
         XCTAssertTrue(ProfileViewerRelationship.acting.isCurrentVoice)
