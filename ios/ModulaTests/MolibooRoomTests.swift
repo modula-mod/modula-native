@@ -292,4 +292,47 @@ final class MolibooRoomTests: XCTestCase {
         let mid = MolibooRoomPanelDetent.snapped(fraction: 0.54)
         XCTAssertTrue(mid == .low || mid == .mid)
     }
+
+    // MARK: The scene's proportions (2026-12-18)
+
+    func testTheSceneKeepsItsDesignAspectInAnyCanvas() {
+        // Andrei's phone verdict on the full-bleed room: poured
+        // into the tall screen's frame, the scene stretched
+        // vertically -- tall narrow window, elongated shelf and
+        // lamp -- while the door card, the same scene at its design
+        // aspect, looked right. The fitted rect is the one mapping
+        // both surfaces share, so its aspect is the design aspect
+        // whatever the canvas, and it never spills out of it.
+        let canvases: [CGRect] = [
+            CGRect(x: 0, y: 0, width: 440, height: 707),   // the room's frame on his phone
+            CGRect(x: 0, y: 0, width: 371, height: 190),   // the door card itself
+            CGRect(x: 0, y: 0, width: 300, height: 300),   // square
+            CGRect(x: 0, y: 0, width: 900, height: 400),   // landscape, height-limited
+            CGRect(x: 20, y: 40, width: 120, height: 90),  // small and offset
+        ]
+        for canvas in canvases {
+            let rect = MolibooRoomSceneLayout.fittedRect(in: canvas)
+            XCTAssertEqual(rect.width / rect.height,
+                           MolibooRoomSceneLayout.designAspect,
+                           accuracy: 0.001,
+                           "the scene must never scale non-uniformly in \(canvas)")
+            XCTAssertTrue(canvas.contains(rect),
+                          "the fitted scene must stay inside its canvas \(canvas)")
+            XCTAssertEqual(rect.minY, canvas.minY,
+                           "the room anchors to the top, where its ceiling is")
+            XCTAssertEqual(rect.midX, canvas.midX,
+                           "the room stays centred in its canvas")
+        }
+    }
+
+    func testSceneHeightForWidthIsTheDesignAspect() {
+        XCTAssertEqual(MolibooRoomSceneLayout.height(forWidth: 390),
+                       390 / MolibooRoomSceneLayout.designAspect,
+                       accuracy: 0.001)
+        // The card the proportions were taken from: at this
+        // column's usual 371 pt wide it stands 190 pt tall, the
+        // height the door card has always used.
+        XCTAssertEqual(MolibooRoomSceneLayout.height(forWidth: 371),
+                       190, accuracy: 1.5)
+    }
 }

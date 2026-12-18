@@ -13,6 +13,47 @@ import SwiftUI
 //
 // The being is not painted here: the screen stands the resident's own
 // DNA figure, in their real worn outfit, on the rug above this canvas.
+//
+// Proportions (Andrei, 2026-12-18): the scene is authored for one
+// proportion and is never scaled non-uniformly. The full-bleed room
+// used to pour the painting into the tall screen's frame, so the
+// window, the shelf and the lamp all stretched vertically while the
+// door card -- the same scene at its design aspect -- looked right.
+// Both surfaces now fit the scene through MolibooRoomSceneLayout,
+// and whatever canvas a tall screen leaves around the fitted rect
+// is the room's own environment extended (the floor carried on
+// below), never a stretched painting and never a foreign letterbox.
+
+/// How the painted room meets a canvas of any shape: one design
+/// aspect and one fitting, shared by the door card and the full
+/// room so the two can never drift into different rooms again.
+enum MolibooRoomSceneLayout {
+    /// The scene's design proportion, width over height -- the
+    /// aspect the World's door card renders it at (371 x 190 pt on
+    /// the 440 pt phone the card was tuned on).
+    static let designAspect: CGFloat = 1.95
+
+    /// The height a scene of the given width stands at, for
+    /// surfaces that size themselves to the scene (the door card).
+    static func height(forWidth width: CGFloat) -> CGFloat {
+        width / designAspect
+    }
+
+    /// The rect the scene is painted into inside `bounds`: as wide
+    /// as the bounds allow at the design aspect (height-limited
+    /// only when the bounds are too short for that), centred
+    /// horizontally and anchored to the top, where the room's
+    /// ceiling belongs. Width and height both come from the one
+    /// aspect, so the scale is uniform by construction and nothing
+    /// in the room can stretch.
+    static func fittedRect(in bounds: CGRect) -> CGRect {
+        guard bounds.width > 0, bounds.height > 0 else { return bounds }
+        let width = min(bounds.width, bounds.height * designAspect)
+        let height = width / designAspect
+        return CGRect(x: bounds.minX + (bounds.width - width) / 2,
+                      y: bounds.minY, width: width, height: height)
+    }
+}
 
 struct MolibooRoomScene: View {
     let selection: MolibooRoomSelection
@@ -21,8 +62,8 @@ struct MolibooRoomScene: View {
 
     var body: some View {
         Canvas { ctx, size in
-            MolibooRoomPaint.room(&ctx, size: size, selection: selection,
-                                  period: period, now: now)
+            MolibooRoomPaint.roomScene(&ctx, size: size, selection: selection,
+                                       period: period, now: now)
         }
         .accessibilityHidden(true)
     }
@@ -112,11 +153,94 @@ enum MolibooRoomPaint {
                    style: StrokeStyle(lineWidth: 1.6, dash: [5, 5]))
     }
 
+    // MARK: The room on a canvas of any shape
+
+    /// Paints a whole canvas: the room's own environment first,
+    /// extended past the design frame in the room's own tones, then
+    /// the designed room itself inside its fitted rect.
+    static func roomScene(_ ctx: inout GraphicsContext, size: CGSize,
+                          selection: MolibooRoomSelection,
+                          period: MolibooTimeOfDay, now: Date) {
+        let bounds = CGRect(origin: .zero, size: size)
+        let frame = MolibooRoomSceneLayout.fittedRect(in: bounds)
+        backdrop(&ctx, bounds: bounds, frame: frame,
+                 selection: selection, period: period)
+        room(&ctx, in: frame, selection: selection, period: period, now: now)
+    }
+
+    /// The evening/night dim, one colour wherever it falls -- over
+    /// the designed room and over its extension alike.
+    static func nightDim(_ period: MolibooTimeOfDay) -> Color {
+        Color(red: 0.08, green: 0.10, blue: 0.28)
+            .opacity(period == .night ? 0.26 : 0.14)
+    }
+
+    /// Everything outside the design frame, in the room's own
+    /// palette: a wash running from the wall's tones into the
+    /// floor's over the whole canvas, the floor itself carried on
+    /// below the frame, and the hour's dim over all of it. A tall
+    /// screen shows more room, never a stretched one, and the slack
+    /// is never a foreign colour.
+    private static func backdrop(_ ctx: inout GraphicsContext, bounds: CGRect,
+                                 frame: CGRect, selection: MolibooRoomSelection,
+                                 period: MolibooTimeOfDay) {
+        let wall = selection.item(.wall)
+        let floor = selection.item(.floor)
+        ctx.fill(Path(bounds), with: .linearGradient(
+            Gradient(colors: [wall.primary, wall.secondary.opacity(0.72),
+                              floor.primary]),
+            startPoint: CGPoint(x: bounds.midX, y: bounds.minY),
+            endPoint: CGPoint(x: bounds.midX, y: bounds.maxY)))
+        if frame.maxY < bounds.maxY {
+            floorContinuation(&ctx, in: CGRect(x: bounds.minX, y: frame.maxY,
+                                               width: bounds.width,
+                                               height: bounds.maxY - frame.maxY),
+                              item: floor)
+        }
+        if period.isDark {
+            // The extension dims with the room. The designed room
+            // paints over this inside its own frame and dims itself
+            // there, so every part of the canvas is dimmed once.
+            ctx.fill(Path(bounds), with: .color(nightDim(period)))
+        }
+    }
+
+    /// The floor carried on below the design frame: the floor's own
+    /// tones deepening a little as they come towards the viewer,
+    /// and -- for the boarded and tiled floors -- the seams running
+    /// on at the same places they reach the frame's bottom edge, so
+    /// the eye reads one floor, not a painting and a slab.
+    private static func floorContinuation(_ ctx: inout GraphicsContext,
+                                          in rect: CGRect,
+                                          item: MolibooRoomItem) {
+        ctx.fill(Path(rect), with: .linearGradient(
+            Gradient(colors: [item.primary, item.secondary.opacity(0.85)]),
+            startPoint: CGPoint(x: rect.midX, y: rect.minY),
+            endPoint: CGPoint(x: rect.midX, y: rect.maxY)))
+        if item.motif == "boards" || item.motif == "tiles" {
+            let cols = 9
+            for col in 0...cols {
+                let x = rect.minX + rect.width * CGFloat(col) / CGFloat(cols)
+                var seam = Path()
+                seam.move(to: CGPoint(x: x, y: rect.minY))
+                seam.addLine(to: CGPoint(x: x, y: rect.maxY))
+                ctx.stroke(seam, with: .color(item.accent.opacity(0.55)),
+                           lineWidth: 1.6)
+            }
+        }
+    }
+
     // MARK: The room
 
-    static func room(_ ctx: inout GraphicsContext, size: CGSize,
+    /// The designed room, painted into `rect` and nowhere else. The
+    /// caller has fitted the rect to the design aspect, so every
+    /// fraction below lands exactly as it does on the door card.
+    static func room(_ ctx: inout GraphicsContext, in rect: CGRect,
                      selection: MolibooRoomSelection,
                      period: MolibooTimeOfDay, now: Date) {
+        ctx.translateBy(x: rect.minX, y: rect.minY)
+        ctx.clip(to: Path(CGRect(origin: .zero, size: rect.size)))
+        let size = rect.size
         let w = size.width
         let h = size.height
         func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: w * x, y: h * y) }
@@ -211,8 +335,7 @@ enum MolibooRoomPaint {
         // answers with its own warm pool. Day adds nothing.
         if period.isDark {
             ctx.fill(Path(CGRect(origin: .zero, size: size)),
-                     with: .color(Color(red: 0.08, green: 0.10, blue: 0.28)
-                        .opacity(period == .night ? 0.26 : 0.14)))
+                     with: .color(nightDim(period)))
             if lit {
                 let centre = p(0.82, 0.38)
                 ctx.fill(ellipse(cx: centre.x, cy: centre.y, w: w * 0.62, h: h * 0.62),

@@ -134,16 +134,23 @@ struct MolibooRoomView: View {
     /// reaches up under the floating header. The light chip's
     /// clearance is the top safe area plus the header's height, so
     /// the chip sits over the wall, below the controls, under
-    /// neither. The being and the furniture targets are fractions of
-    /// the scene, so a taller scene moves nothing out of place.
+    /// neither. Inside the frame the scene is painted at its design
+    /// aspect (MolibooRoomSceneLayout) and its floor carries on
+    /// below in its own tones, so a tall screen shows more floor,
+    /// never a taller window. The being and the furniture targets
+    /// are placed inside the same fitted rect the painter uses, so
+    /// a tap lands on the piece a person sees and the being stands
+    /// on the rug the door card shows.
     private func room(in geo: GeometryProxy) -> some View {
         let sceneHeight = geo.size.height
             * (dynamicTypeSize.isAccessibilitySize ? 0.60 : 0.74)
         return GeometryReader { sceneGeo in
+            let frame = MolibooRoomSceneLayout.fittedRect(
+                in: CGRect(origin: .zero, size: sceneGeo.size))
             ZStack {
                 MolibooRoomScene(selection: selection, period: period, now: now)
-                furnitureTargets(in: sceneGeo.size)
-                being(in: sceneGeo.size)
+                furnitureTargets(in: frame)
+                being(in: frame)
                 lightChip
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(.top, geo.safeAreaInsets.top + 60)
@@ -313,7 +320,7 @@ struct MolibooRoomView: View {
         }
     }
 
-    private func furnitureTargets(in size: CGSize) -> some View {
+    private func furnitureTargets(in frame: CGRect) -> some View {
         ForEach(MolibooRoomCategory.allCases) { kind in
             let rect = place(kind)
             Button {
@@ -328,8 +335,9 @@ struct MolibooRoomView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .frame(width: size.width * rect.width, height: size.height * rect.height)
-            .position(x: size.width * rect.midX, y: size.height * rect.midY)
+            .frame(width: frame.width * rect.width, height: frame.height * rect.height)
+            .position(x: frame.minX + frame.width * rect.midX,
+                      y: frame.minY + frame.height * rect.midY)
             .accessibilityLabel("\(kind.title): \(selection.item(kind).name)")
             .accessibilityHint("Opens \(kind.title.lowercased()) in the editor below")
             .accessibilityIdentifier("world.room.piece.\(kind.rawValue)")
@@ -343,9 +351,9 @@ struct MolibooRoomView: View {
     }
 
     @ViewBuilder
-    private func being(in size: CGSize) -> some View {
+    private func being(in frame: CGRect) -> some View {
         if let dna = resident.dna {
-            let figureSize = size.width * 0.30
+            let figureSize = frame.width * 0.30
             VStack(spacing: 2) {
                 // The bubble's place is held whether or not a line is
                 // being said, so the being never jumps to make room.
@@ -376,7 +384,15 @@ struct MolibooRoomView: View {
                 .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.55),
                            value: hopping)
             }
-            .position(x: size.width * 0.50, y: size.height * 0.705)
+            // Placed by the feet, not by a fraction of the frame:
+            // the bubble's room above the figure is a fixed height,
+            // so a centre fraction would walk the being off the rug
+            // whenever the frame's shape changed. The feet stand on
+            // the rug (painted at 0.76...0.96 of the scene) at 0.88
+            // of the fitted rect the painter uses.
+            .position(x: frame.midX,
+                      y: frame.minY + frame.height * 0.88
+                         - (52 + 2 + figureSize) / 2)
         }
     }
 
@@ -657,7 +673,11 @@ struct MolibooRoomDoor: View {
                         LinearGradient(colors: [.clear, Color.black.opacity(0.55)],
                                        startPoint: .top, endPoint: .bottom))
                 }
-                .frame(height: 190)
+                // The card stands at the scene's design aspect, the
+                // one the full room fits by -- at this column's usual
+                // width that is the 190 pt the card has always been,
+                // and the two surfaces can never drift apart.
+                .aspectRatio(MolibooRoomSceneLayout.designAspect, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: ModulaRadius.xl, style: .continuous)
                     .stroke(Color.primary.opacity(0.10), lineWidth: 1))
