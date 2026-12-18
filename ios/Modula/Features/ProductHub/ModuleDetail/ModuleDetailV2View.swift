@@ -261,9 +261,11 @@ struct ModuleDetailV2View: View {
         }
         .sheet(item: $zoomedShot) { shot in
             Group {
-                ModuleArtImage(source: shot.source, contentMode: .fit) { Color.clear }
-                    .padding()
-                    .accessibilityLabel(shot.alt)
+                ModulaSheet(sizing: .full) {
+                    ModuleArtImage(source: shot.source, contentMode: .fit) { Color.clear }
+                        .padding()
+                        .accessibilityLabel(shot.alt)
+                }
             }
             .modulaSheetStyle()
         }

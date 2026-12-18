@@ -344,26 +344,7 @@ struct RelationshipListView: View {
             } else if !items.isEmpty {
                 // Search stays primary and visible (find 637); it reads
                 // only the rows already loaded for this account.
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                    TextField("Search name or @handle", text: $query)
-                        .textFieldStyle(.plain)
-                        .submitLabel(.search)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .accessibilityIdentifier("settings.relationships.search")
-                    if !query.isEmpty {
-                        Button("Clear") { query = "" }
-                            .font(.subheadline.weight(.semibold))
-                            .frame(minHeight: 44)
-                            .accessibilityIdentifier("settings.relationships.search.clear")
-                    }
-                }
-                .padding(.horizontal, 14)
-                .frame(minHeight: 48)
-                .background(Color.primary.opacity(0.06), in: Capsule())
+                ModulaSearchField(text: $query, prompt: "Search name or @handle", style: .filled, identifier: "settings.relationships.search", clearIdentifier: "settings.relationships.search.clear")
 
                 if let count = RelationshipListSearch.announcement(matches: visibleItems.count, total: items.count, query: query) {
                     Text(count)
@@ -487,6 +468,7 @@ struct PasswordStepUpSheet: View {
             SettingsScrollCanvas {
                 SettingsGroup(title: "Confirm it’s you", subtitle: reason) {
                     SecureField("Password", text: $password)
+                        .modulaTextFieldStyle(.plain)
                         .textContentType(.password)
                         .focused($focused)
                         .submitLabel(.go)
@@ -609,6 +591,7 @@ struct DeleteAccountView: View {
             SettingsToggleCard {
                 Toggle("I understand this can’t be undone after 7 days", isOn: $acknowledged)
                 TextField("Type DELETE to confirm", text: $confirmText)
+                    .modulaTextFieldStyle(.plain)
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
                     .accessibilityHint("Type the word DELETE in capitals")
@@ -733,6 +716,7 @@ struct UsernameChangeView: View {
                 SettingsToggleCard {
                     LabeledContent("Current", value: "@\(app.auth.account?.primaryHandle ?? "—")")
                     TextField("new-username", text: $handle)
+                        .modulaTextFieldStyle(.plain)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         // The field is locked while a change is in flight; the snapshot

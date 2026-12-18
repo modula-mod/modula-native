@@ -91,7 +91,12 @@ struct FamilyCentreView: View {
         .task { await store.loadIfNeeded() }
         .modulaRefreshable { await store.refresh() }
         .sheet(isPresented: $showDateOfBirth) {
-            FamilyDateOfBirthView()
+            Group {
+                ModulaSheet(sizing: .form) {
+                    FamilyDateOfBirthView()
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 
@@ -342,7 +347,12 @@ struct TeenSafetySettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await store.loadIfNeeded() }
         .sheet(isPresented: $showDateOfBirth) {
-            FamilyDateOfBirthView()
+            Group {
+                ModulaSheet(sizing: .form) {
+                    FamilyDateOfBirthView()
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 
@@ -557,6 +567,7 @@ struct FamilyLinkTeenView: View {
             SettingsGroup(title: "Teen’s account") {
                 SettingsToggleCard {
                     TextField("Teen’s handle, e.g. alex.modula", text: $handle)
+                        .modulaTextFieldStyle(.plain)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .disabled(sending)
@@ -706,9 +717,14 @@ struct FamilyDashboardView: View {
             Text("You’ll stop seeing their dashboard and won’t be able to set their limits. They can still use Modula.")
         }
         .sheet(isPresented: $showReportSheet) {
-            if let child = store.selectedChild {
-                FamilyReportSheet(child: child)
+            Group {
+                ModulaSheet(sizing: .form) {
+                    if let child = store.selectedChild {
+                        FamilyReportSheet(child: child)
+                    }
+                }
             }
+            .modulaSheetStyle()
         }
     }
 
@@ -1030,9 +1046,11 @@ struct FamilyReportSheet: View {
                         }
                     }
                     TextField("Account involved (required)", text: $targetHandle)
+                        .modulaTextFieldStyle(.plain)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     TextField("What happened? (optional)", text: $details, axis: .vertical)
+                        .modulaTextFieldStyle(.plain)
                         .lineLimit(3...6)
                 } header: {
                     Text("Report for \(child.teenTitle)")

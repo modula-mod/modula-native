@@ -718,7 +718,9 @@ struct IdentityExpressiveContent: Equatable, Sendable {
             // talking about visibility is not a status.
             if !text.isEmpty, !lower.contains("public"), !lower.contains("private"),
                !lower.contains("sharing") {
-                focus = text
+                // The same display rule as the standard chips: the one
+                // rewordable Focus string goes through IdentityFocusDisplay.
+                focus = IdentityFocusDisplay.text(text)
             }
         }
         let placeState = IdentityPlaceState.make(location: profile.location, isOwn: isOwn)

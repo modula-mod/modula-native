@@ -1534,17 +1534,22 @@ struct StoryCaptureStage: View {
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showsEffectBrowser) {
-            if let store = effectsStore {
-                CameraEffectBrowser(
-                    store: store,
-                    selectedID: selectedEffect.id,
-                    intensity: $effectIntensity,
-                    onSelect: { effect in
-                        effectIntensity = effect.defaultIntensity
-                        selectedEffect = effect
+            Group {
+                ModulaSheet(sizing: .form) {
+                    if let store = effectsStore {
+                        CameraEffectBrowser(
+                            store: store,
+                            selectedID: selectedEffect.id,
+                            intensity: $effectIntensity,
+                            onSelect: { effect in
+                                effectIntensity = effect.defaultIntensity
+                                selectedEffect = effect
+                            }
+                        )
                     }
-                )
+                }
             }
+            .modulaSheetStyle()
         }
         .animation(motion.animation(.snappy(duration: 0.22)), value: showsEffects)
         .animation(motion.animation(.snappy(duration: 0.22)), value: showsFilters)

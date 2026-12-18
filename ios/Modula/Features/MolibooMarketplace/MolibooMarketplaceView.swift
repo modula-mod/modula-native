@@ -72,7 +72,14 @@ struct MolibooMarketplaceEntry: View {
         .buttonStyle(.plain)
         .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: true)
         .accessibilityIdentifier("moliboo.marketplace.entry")
-        .sheet(isPresented: $shown) { MolibooMarketplaceView().modulaSheetStyle() }
+        .sheet(isPresented: $shown) {
+            Group {
+                ModulaSheet(sizing: .full) {
+                    MolibooMarketplaceView()
+                }
+            }
+            .modulaSheetStyle()
+        }
     }
 }
 

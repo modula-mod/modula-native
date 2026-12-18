@@ -528,7 +528,14 @@ struct ConversationExtrasPresenter: ViewModifier {
                 }
                 .modulaSheetStyle()
             }
-            .sheet(isPresented: $showSchedule) { ChatScheduleSheet(conversationID: conversationID) }
+            .sheet(isPresented: $showSchedule) {
+                Group {
+                    ModulaSheet(sizing: .form) {
+                        ChatScheduleSheet(conversationID: conversationID)
+                    }
+                }
+                .modulaSheetStyle()
+            }
             .translationPresentation(isPresented: $showTranslate, text: translateText)
             .onAppear { MessagingExtras.shared.clearUnreadMark(conversationID) }
             .onChange(of: conversationID) { _, id in MessagingExtras.shared.clearUnreadMark(id) }

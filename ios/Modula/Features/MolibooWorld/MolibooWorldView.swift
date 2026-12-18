@@ -130,22 +130,29 @@ enum MolibooHomeSceneGeometry {
 
 /// What the home's scroll must clear, as pure numbers. An explicit
 /// bottom content margin replaces the safe-area one, so the old fixed
-/// 36pt both erased the shell's chrome reservation (RootView: "a
-/// screen that sets its own bottom margin still wins") and never
-/// counted the composer -- the last cards rested behind the chat
-/// field with nowhere left to scroll (Andrei's video, 2026-12-13).
-/// The margin is the shell's reserved chrome plus the composer's
-/// measured height plus breathing room, so a chat status line or a
-/// larger text size grows it with the field itself.
+/// 36pt erased the shell's chrome reservation (RootView: "a screen
+/// that sets its own bottom margin still wins"). The composer is NOT
+/// counted here any more: it used to float over the scroll view (its
+/// bottom safe-area inset hung on the ScrollView itself, which only
+/// ever extends the scrollable range -- the last cards could be
+/// scrolled clear, but mid-sheet cards still rested behind the
+/// near-opaque chat field; the At home card's Posture row sat clipped
+/// mid-text in Andrei's screenshot, 2026-12-18). The inset now docks
+/// on the container that holds the scroll view -- the
+/// PostCommentsView pattern -- so the layout reserves the composer's
+/// space and the scroll view's frame ends above it: no card can sit
+/// under the field at any scroll position. What the margin still
+/// clears is the shell's reserved chrome, plus breathing room.
 enum MolibooHomeInsets {
     static let breathingRoom: CGFloat = 16
     /// The resting composer (46pt field, 10 above, 8 below), held
     /// until the first measurement so the first layout is the layout.
+    /// Only the mode reel's placement reads this now; the margin
+    /// above no longer counts the composer at all.
     static let restingComposerHeight: CGFloat = 64
 
-    static func bottomContentMargin(shellReserved: CGFloat, composerHeight: CGFloat,
-                                    composerShown: Bool) -> CGFloat {
-        shellReserved + (composerShown ? max(composerHeight, 0) : 0) + breathingRoom
+    static func bottomContentMargin(shellReserved: CGFloat) -> CGFloat {
+        shellReserved + breathingRoom
     }
 
     /// The breathing gap between the awake notch and the content
@@ -588,6 +595,18 @@ struct MolibooWorldView: View {
         AnyView(
         ZStack(alignment: .topLeading) {
             homeSceneBleed
+            // The composer docks on this container, not on the scroll
+            // view: a bottom safe-area inset hung on a ScrollView only
+            // extends its scrollable range, so the sheet still ran
+            // full-height underneath the floating field and mid-sheet
+            // cards rested behind it (Andrei's screenshot,
+            // 2026-12-18). On the container -- the PostCommentsView
+            // pattern -- the layout reserves the composer's space and
+            // the scroll view's frame ends above it, so no card can
+            // sit under the field. The scene bleed and the mode reel
+            // are siblings outside this container and keep the full
+            // frame, so the stage and the reel do not move.
+            Group {
             ScrollView {
                 VStack(spacing: 0) {
                     if shows("stage") {
@@ -677,13 +696,13 @@ struct MolibooWorldView: View {
             // dismisses keyboard and bar together, interactively.
             .scrollDismissesKeyboard(.interactively)
             .scrollPosition($scrollPosition)
-            // The whole truth, measured: shell chrome plus this
-            // home's composer, so the last card always rests clear
-            // of both (see MolibooHomeInsets).
+            // The shell's reserved chrome plus breathing room, so
+            // the last card rests clear of the shell's floating bar.
+            // The composer needs no share of this margin: the
+            // container inset below reserves its space in the layout
+            // itself (see MolibooHomeInsets).
             .contentMargins(.bottom, MolibooHomeInsets.bottomContentMargin(
-                shellReserved: shellChromeMetrics.reservedBottomHeight,
-                composerHeight: composerHeight,
-                composerShown: shows("composer") && residentState.isResident),
+                shellReserved: shellChromeMetrics.reservedBottomHeight),
                 for: .scrollContent)
             // Nothing scrolls under the clock: content fades out beneath a scene-coloured status-bar scrim.
             // Find 842: steps, never a continuous offset (see
@@ -702,11 +721,26 @@ struct MolibooWorldView: View {
             // the Hub: simultaneous, so the home keeps every scroll and
             // tap -- this only closes the panel above it.
             .simultaneousGesture(TapGesture().onEnded { modeReelPanelOpen = false })
+            // Header (back · moliboos title · sparkle · more) is pinned
+            // below the safe area (never under the Dynamic Island) and
+            // stays put while content scrolls: floating glass straight
+            // over the scene, no blur strip behind it.
+            .safeAreaInset(edge: .top, spacing: 8) {
+                if shows("header") {
+                    header
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, ModulaSpacing.xs)
+                }
+            }
+            }
             // Sticky chat bar: pinned above the safe area / keyboard
             // (safeAreaInset follows the keyboard), floating as its own
             // glass field. Andrei, 2026-12-13: no progressive blur at
-            // the chat input -- the home stays visible around it, and
-            // the inset still pads the scroll so nothing hides beneath.
+            // the chat input -- the home stays visible around it. The
+            // bar itself is unchanged; only its anchor moved, from the
+            // scroll view to the container around it (see the Group
+            // above), so the space it occupies is reserved by layout
+            // and the sheet ends above it instead of scrolling beneath.
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if shows("composer"), residentState.isResident {
                     composer
