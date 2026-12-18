@@ -179,16 +179,21 @@ struct LiveViewerView: View {
             Text("Your report goes to Modula moderation. The host won't see who reported.")
         }
         .sheet(item: $modTarget) { message in
-            // The same real delete/mute/ban sheet the host uses; only
-            // shown when the server-reported context says moderator
-            // (or host), and the server re-checks every call. No
-            // appointing: that route is host-only.
-            LiveModerationSheet(
-                message: message, hostActorId: currentStream.host.actorId,
-                onDelete: { await deleteMessage(message) },
-                onMute: { await muteViewer(message) },
-                onBan: { await banViewer(message) }
-            )
+            Group {
+                ModulaSheet(sizing: .content()) {
+                    // The same real delete/mute/ban sheet the host uses; only
+                    // shown when the server-reported context says moderator
+                    // (or host), and the server re-checks every call. No
+                    // appointing: that route is host-only.
+                    LiveModerationSheet(
+                        message: message, hostActorId: currentStream.host.actorId,
+                        onDelete: { await deleteMessage(message) },
+                        onMute: { await muteViewer(message) },
+                        onBan: { await banViewer(message) }
+                    )
+                }
+            }
+            .modulaSheetStyle()
         }
         .statusBarHidden(currentStream.isLive)
         .accessibilityIdentifier("live.viewer")
