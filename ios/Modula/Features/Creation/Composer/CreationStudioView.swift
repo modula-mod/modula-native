@@ -1821,7 +1821,16 @@ struct CreationStudioView: View {
             keyboardEligible: true,
             keyboardFormatting: ModulaKeyboardFormatting(
                 controller: rich, onLink: { linkSheet = .link }, onTranslate: nil),
-            onModulaKeyboardChange: { modulaKeyboardShowing = $0 }
+            onModulaKeyboardChange: { modulaKeyboardShowing = $0 },
+            // The keyboard's emoji key opens the same media panel the
+            // format bar's emoji button opens, stepping aside the same
+            // way: focus off, media stage collapsed, panel up.
+            onKeyboardEmojiPanel: {
+                requestedExtensionID = nil
+                editorFocused = false
+                withAnimation(stageMotion) { mediaStage = .collapsed }
+                mediaPanelActive = true
+            }
         )
         .frame(minHeight: 110, alignment: .topLeading)
         .overlay(alignment: .topLeading) {
