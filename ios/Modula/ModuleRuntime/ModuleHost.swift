@@ -158,27 +158,32 @@ struct ModuleHost: View {
             }
         }
         .sheet(isPresented: $showsModuleInfo) {
-            NavigationStack {
-                Form {
-                    LabeledContent("Module", value: session?.manifest.name ?? "Module")
-                    if let version = displayedVersion {
-                        LabeledContent("Version", value: version)
-                    }
-                    // When the running frontend is older than the installed release
-                    // (stale slot), say so plainly instead of hiding the gap.
-                    if let installed = app.catalogue.installations[moduleID]?.version,
-                       let running = session?.manifest.version, running != installed {
-                        LabeledContent("Running version", value: running)
-                    }
-                }
-                .navigationTitle("Module info")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { showsModuleInfo = false }
+            Group {
+                ModulaSheet(sizing: .form) {
+                    NavigationStack {
+                        Form {
+                            LabeledContent("Module", value: session?.manifest.name ?? "Module")
+                            if let version = displayedVersion {
+                                LabeledContent("Version", value: version)
+                            }
+                            // When the running frontend is older than the installed release
+                            // (stale slot), say so plainly instead of hiding the gap.
+                            if let installed = app.catalogue.installations[moduleID]?.version,
+                               let running = session?.manifest.version, running != installed {
+                                LabeledContent("Running version", value: running)
+                            }
+                        }
+                        .navigationTitle("Module info")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { showsModuleInfo = false }
+                            }
+                        }
                     }
                 }
             }
+            .modulaSheetStyle()
         }
         #if DEBUG
         .sheet(isPresented: $showLifecycleLab) {

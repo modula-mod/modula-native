@@ -51,7 +51,9 @@ struct MolibooCardCollectionView: View {
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .sheet(item: $inspecting) { card in
             Group {
-                MolibooGalleryInspectView(card: card, outfit: outfit) { inspecting = nil }
+                ModulaSheet(sizing: .full) {
+                    MolibooGalleryInspectView(card: card, outfit: outfit) { inspecting = nil }
+                }
             }
             .modulaSheetStyle()
         }
