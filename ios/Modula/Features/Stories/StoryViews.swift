@@ -274,8 +274,27 @@ enum StoriesLiquidMorph {
     }
 
     static let circleDiameter: CGFloat = 66
-    static let cardWidth: CGFloat = 108
+    /// 120, not the 108 the cards were first drawn at: the foot's
+    /// subtitle pill has to hold the longest real subtitle --
+    /// "Add to your story", 94.5 pt wide in the pill's caption2
+    /// semibold -- at full size, with the pill's own padding and
+    /// a margin inside the card on either side. At 108 the pill
+    /// capped at 96 wide and left 80 pt for those 94.5 pt of
+    /// words, so the label truncated to "Add to your st\u{2026}"
+    /// (Andrei, 2026-12-18 video). The pill metrics below are
+    /// the whole contract, and a test measures every subtitle
+    /// the morph can produce against them.
+    static let cardWidth: CGFloat = 120
     static let cardHeight: CGFloat = 176
+    /// The subtitle pill's horizontal padding, each side.
+    static let subtitlePillPadding: CGFloat = 7
+    /// The pill never sits closer than this to the card's edges.
+    static let subtitlePillSideMargin: CGFloat = 5
+    /// The widest the subtitle pill may be on a settled card.
+    static var subtitlePillMaxWidth: CGFloat { cardWidth - subtitlePillSideMargin * 2 }
+    /// The room the subtitle's words themselves get inside the
+    /// pill, before any scale factor is asked to help.
+    static var subtitleTextRoom: CGFloat { subtitlePillMaxWidth - subtitlePillPadding * 2 }
 
     static func geometry(progress: CGFloat, labelHeight: CGFloat,
                          avatar: AvatarPlacement = .corner) -> Geometry {
@@ -658,18 +677,29 @@ struct StoriesLiquidCell: View {
     // MARK: The morphing body
 
     private func cardBody(_ g: StoriesLiquidMorph.Geometry) -> some View {
-        // Opaque almost at once: a ground still half transparent
-        // halfway through let the canvas wash through the card,
-        // which is the muddy ghosting in the 2026-12-17 video.
-        // It only waits long enough not to fill the resting
-        // circle's ring gap.
+        // The ground is opaque from the first movement; only the
+        // decoration fades in, over the solid ground. Until
+        // 2026-12-18 the ground shared the decoration's slower
+        // fade (0.02 to 0.22), so for the first fifth of every
+        // expand -- and the last fifth of every minimise -- the
+        // card was a translucent sheet over a feed the morph
+        // itself was re-placing: the resting state and the card
+        // state composited at once, white words doubled over
+        // white words, names over names. On the dark canvas
+        // that composite is unmissable; on the light canvas the
+        // bright page washed it out, which is why the flash was
+        // dark-mode only (Andrei, 2026-12-18 video). A ground
+        // opaque by 5% of the morph leaves exactly one state on
+        // screen at every frame: nothing behind the card can
+        // show through it, at either end of the travel.
+        let groundReveal = StoriesLiquidMorph.fade(progress, from: 0, to: 0.05)
         let reveal = StoriesLiquidMorph.fade(progress, from: 0.02, to: 0.22)
         return ZStack {
             // The card's own ground, under everything: opaque at
             // every setting, so Reduce Transparency never has to
             // rescue a name from the feed behind it.
             shape.fill(ground)
-                .opacity(Double(reveal))
+                .opacity(Double(groundReveal))
             // One soft light from the top leading corner, so a
             // previewless card reads as a made surface rather
             // than a flat slab. Decoration only, no fake media.
@@ -864,18 +894,23 @@ struct StoriesLiquidCell: View {
     private func subtitleText(_ g: StoriesLiquidMorph.Geometry) -> some View {
         // The state as one small pill, not a loose line on the
         // corner curve: real words only, at a size that reads.
+        // The pill's width is the morph's contract (see
+        // `subtitleTextRoom`): at the standard text size every
+        // real subtitle fits whole, and the scale factor below
+        // is only the degradation path at accessibility sizes,
+        // the same bargain the name above makes.
         Text(subtitle)
             .font(.caption2.weight(.semibold))
             .foregroundStyle(treatment.wordsOnDark ? .white : palette.secondary)
             .lineLimit(1)
             .minimumScaleFactor(0.85)
             .truncationMode(.tail)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, StoriesLiquidMorph.subtitlePillPadding)
             .frame(minHeight: 20)
             .background(treatment.wordsOnDark ? Color.white.opacity(0.18)
                                               : palette.primary.opacity(0.06),
                         in: Capsule())
-            .frame(maxWidth: StoriesLiquidMorph.cardWidth - 12)
+            .frame(maxWidth: StoriesLiquidMorph.subtitlePillMaxWidth)
             .position(x: g.cellWidth / 2, y: g.subtitleCenterY)
             .opacity(Double(StoriesLiquidMorph.fade(progress, from: 0.55, to: 0.9)))
     }
