@@ -136,9 +136,7 @@ struct InMailInboxView: View {
 
     private var search: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ModulaSearchField(text: Bindable(app.inMail).query, prompt: "Search In-Mail", focus: $searchFocused, showsClearButton: true) {
-                searchFocused = false
-            }
+            ModulaSearchField(text: Bindable(app.inMail).query, prompt: "Search In-Mail", focus: $searchFocused, showsClearButton: true, onSubmit: { searchFocused = false })
             if !app.inMail.query.isEmpty, !app.inMail.capabilities.serverSearch {
                 // A11: local search now covers loaded message bodies too —
                 // but only for threads already opened, so the copy names
