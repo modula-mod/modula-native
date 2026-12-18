@@ -318,8 +318,8 @@ final class MolibooRoomTests: XCTestCase {
                            "the scene must never scale non-uniformly in \(canvas)")
             XCTAssertTrue(canvas.contains(rect),
                           "the fitted scene must stay inside its canvas \(canvas)")
-            XCTAssertEqual(rect.minY, canvas.minY,
-                           "the room anchors to the top, where its ceiling is")
+            XCTAssertEqual(rect.maxY, canvas.maxY,
+                           "the room anchors to the bottom, where its floor is")
             XCTAssertEqual(rect.midX, canvas.midX,
                            "the room stays centred in its canvas")
         }
