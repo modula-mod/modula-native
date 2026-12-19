@@ -2448,7 +2448,6 @@ struct ProductHubView: View {
             // Content scrolls under the floating capsule; the last
             // section still rests clear of it. No blur band.
             .padding(.bottom, shellChromeMetrics.contentBottomInset)
-            .modulaPullContentEffects()
             .modulaScrollsToTopOnReselect(.modules)
         }
         .coordinateSpace(name: ProductHubScrollAnchors.coordinateSpace)

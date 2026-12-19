@@ -70,7 +70,7 @@ struct RootView: View {
             }
             .animation(.snappy(duration: 0.32), value: navigation.downloadedPanelID)
         }
-        // Pull menu frost covers the entire screen (header, tab bar, Tools bar, edge rail).
+        // Pull menu host: island seed + chooser at the top of the screen only — no full-screen frost (2026-12-19).
         .overlay { ModulaPullOverlayHost() }
         // Liquid Glass post menu: above tabs and chrome so it can blur the whole screen.
         .overlay { PostMenuHost() }

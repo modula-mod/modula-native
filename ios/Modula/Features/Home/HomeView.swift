@@ -383,6 +383,9 @@ struct HomeView: View {
                 let y = geometry.contentOffset.y + geometry.contentInsets.top
                 return feedSwitcherCollapsed ? y > 110 : y > 170
             } action: { _, collapsed in
+                // Same hold as the feed pill: no switcher fold or
+                // unfold while a pull cycle is live (2026-12-19).
+                guard !ModulaPullOverlayCenter.shared.engaged else { return }
                 withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
                     feedSwitcherCollapsed = collapsed
                 }
@@ -393,6 +396,12 @@ struct HomeView: View {
                 let y = geometry.contentOffset.y + geometry.contentInsets.top
                 return HomeFeedPickerSizing.tabsAway(offset: y, tabsHeight: homeTabsHeight, wasAway: homeTabsAway)
             } action: { _, away in
+                // Held while a pull cycle is live: geometry samples
+                // storm during the pull and the refresh's content
+                // swap, and the bar must not gain or lose the feed
+                // pill mid-presentation (2026-12-19). The next
+                // sample after the cycle ends applies as usual.
+                guard !ModulaPullOverlayCenter.shared.engaged else { return }
                 withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) {
                     homeTabsAway = away
                 }
@@ -891,7 +900,6 @@ struct HomeView: View {
             // No bottom padding of its own: the scroll view's one
             // bottom margin above already reserves the whole chrome
             // plus the optical gap (HomeVideoLayout).
-            .modulaPullContentEffects()
             .modulaScrollsToTopOnReselect(.home)
         }
     }
