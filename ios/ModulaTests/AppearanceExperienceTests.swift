@@ -539,9 +539,14 @@ final class ModulaPaletteRootTests: XCTestCase {
         XCTAssertTrue(app.contains("ModulaLiveAppearance.shared.store = environment.appearance"))
         XCTAssertTrue(try source("Modula/Features/Browser/ModulaInAppBrowser.swift")
             .contains(".modulaAppearanceEnvironment(environment.appearance, appliesPreferredColorScheme: true)"))
-        XCTAssertTrue(try source("Modula/DesignSystem/Glass/ModulaIslandBanner.swift")
-            .contains("UIHostingController(rootView: ModulaToastHost().modulaSeparateAppearanceRoot())"))
-        // The only two UIHostingController roots in the app are those two.
+        // The island surface used to be the second UIHostingController
+        // root (a separate toast window). The 2026-12-19 rewrite mounts
+        // it in the app's own window instead: RootView hosts
+        // ModulaIslandHost, and the island file builds no hosting
+        // controller root of its own — the browser's is the only one.
+        XCTAssertTrue(try source("Modula/App/RootView.swift").contains("ModulaIslandHost()"))
+        XCTAssertFalse(try source("Modula/DesignSystem/Glass/ModulaIslandBanner.swift")
+            .contains("UIHostingController(rootView:"))
         for relative in ["Modula/DesignSystem/Glass/ModulaGlass.swift",
                          "Modula/DesignSystem/Glass/ModulaEdgeBlur.swift",
                          "Modula/Core/AppGate/AppGateHost.swift"] {

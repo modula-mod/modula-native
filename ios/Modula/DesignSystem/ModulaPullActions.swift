@@ -213,7 +213,7 @@ struct ModulaPullActionsModifier: ViewModifier {
             }
             .gesture(directionGesture)
             .scrollClipDisabled()
-            // The chooser renders at the app root (ModulaPullOverlayHost), above the
+            // The chooser renders at the app root (ModulaIslandHost), above the
             // shell chrome, but draws nothing over the screen at large: no full-screen
             // frost or dim (2026-12-19 — reference apps keep pull feedback local).
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { if !ShellChromeFreeze.isSidebarDragging { anchorY = $0 } else { frozenAnchorY = $0 } }
@@ -516,91 +516,5 @@ enum ModulaPullIslandGeometry {
             markCenter: CGPoint(x: containerWidth / 2,
                                 y: (cutoutBottom + frame.maxY) / 2),
             markOpacity: min(max((stretch - 0.25) / 0.45, 0), 1))
-    }
-}
-
-/// Pull chooser + island seed, mounted at the app root above all chrome — local to the top, no full-screen frost.
-struct ModulaPullOverlayHost: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var center = ModulaPullOverlayCenter.shared
-
-    var body: some View {
-        if let state = center.state, !center.dismissed {
-            ZStack(alignment: .top) {
-                // No full-screen frost or dim (2026-12-19): Apple's
-                // refresh control, X and Telegram all keep pull
-                // feedback local to the top of the list — here the
-                // island seed and the chooser are the whole
-                // presentation. This clear layer draws nothing; it
-                // only keeps the tap-outside-to-dismiss behaviour
-                // the frost used to carry.
-                Color.clear
-                    .ignoresSafeArea()
-                    .contentShape(Rectangle())
-                    // While the finger drives the pull, let touches reach the scroll view; once released
-                    // (e.g. refreshing) this is a tap-to-dismiss surface.
-                    .allowsHitTesting(!state.interacting)
-                    .onTapGesture { center.dismiss() }
-                    .accessibilityLabel("Dismiss")
-                    .accessibilityAddTraits(.isButton)
-
-                // The island itself answers the finger. One black
-                // capsule anchored on the cutout (see
-                // ModulaPullIslandGeometry): the finger grows the
-                // island, the current destination's mark sits in
-                // the grown part below the hardware, and on a
-                // refresh commit the toast session takes over the
-                // same silhouette. It shows for every destination,
-                // not only Refresh -- sliding sideways used to
-                // make the island vanish mid-pull -- and it is not
-                // gated on decorative-motion policy, because a
-                // shape under the person's own finger is direct
-                // manipulation, not decoration; Reduce Motion only
-                // stills the mark's turn. No system spinner.
-                let islandMetrics = IslandBannerMetrics.resolve(
-                    safeAreaTop: ModulaToastWindow.effectiveSafeAreaTop(0),
-                    containerWidth: UIScreen.main.bounds.width)
-                if islandMetrics.style == .island {
-                    let seed = ModulaPullIslandGeometry.resolve(
-                        metrics: islandMetrics,
-                        containerWidth: UIScreen.main.bounds.width,
-                        progress: state.progress)
-                    ZStack(alignment: .topLeading) {
-                        Capsule(style: .continuous).fill(.black)
-                            .frame(width: seed.frame.width, height: seed.frame.height)
-                            .position(x: seed.frame.midX, y: seed.frame.midY)
-                        if seed.markOpacity > 0 {
-                            Image(systemName: state.destination.symbol)
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(.white)
-                                .rotationEffect(.degrees(
-                                    state.destination == .refresh
-                                        && !ModulaEffectGate.reduceMotion(reduceMotion)
-                                        ? Double(seed.stretch) * 180 : 0))
-                                .opacity(Double(seed.markOpacity))
-                                .position(seed.markCenter)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                }
-
-                if state.chooserVisible {
-                    ModulaPullActionsChooser(
-                        destination: state.destination,
-                        refreshing: state.refreshing,
-                        progress: state.chooserProgress,
-                        liftsAboveContent: state.liftsAboveContent,
-                        includeSearch: state.includeSearch
-                    )
-                    .padding(.top, max(state.anchorY, 0) + 6)
-                    .frame(maxWidth: .infinity, alignment: .top)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .ignoresSafeArea()
-            .transition(.opacity)
-        }
     }
 }
