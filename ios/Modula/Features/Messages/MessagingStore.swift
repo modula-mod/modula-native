@@ -3055,6 +3055,108 @@ final class MessagingStore {
         }
     }
 
+    // MARK: Tempo Chat (spec v1)
+
+    /// Tempo Chat creation: the normal start path with a lifetime.
+    /// The server's record is the only source of a tempo chat — if
+    /// the server doesn't carry Tempo yet, the person is told plainly
+    /// and no local pretend chat is created.
+    func startTempoConversation(handle: String, duration: TempoDuration) async -> Conversation? {
+        let cleanHandle = handle.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "@"))
+        guard !cleanHandle.isEmpty, capabilities.startConversation else {
+            actionError = "Couldn't start this Tempo Chat."
+            return nil
+        }
+        let startedAt = encryptionSwitchRevisions
+        do {
+            let fetched = try await repository.startTempoConversation(handle: cleanHandle, ttlSeconds: duration.seconds)
+            let conversation = rememberStartedConversation(fetched, startedAt: startedAt)
+            actionError = nil
+            return conversation
+        } catch {
+            actionError = tempoStartError(error)
+            return nil
+        }
+    }
+
+    /// Ask to keep a tempo chat (spec decision 3). Optimistic: the
+    /// record shows my request at once; a refusal puts it back.
+    /// Returns an error line for the caller to show, or nil.
+    func requestTempoKeep(conversation id: ConversationID, viewerID: String) async -> String? {
+        guard let i = conversations.firstIndex(where: { $0.id == id }) else { return nil }
+        let before = conversations[i].tempoKeepRequestedBy
+        conversations[i].tempoKeepRequestedBy = viewerID
+        do {
+            let saved = try await repository.tempoKeep(conversation: id, action: "request")
+            applyTempoRecord(saved)
+            return nil
+        } catch {
+            if let j = conversations.firstIndex(where: { $0.id == id }) { conversations[j].tempoKeepRequestedBy = before }
+            return tempoKeepError(error)
+        }
+    }
+
+    /// Answer a keep request. Confirm converts the chat — the
+    /// server's returned record replaces this one wholesale, kind,
+    /// expiry and all. Decline clears the request locally at once;
+    /// the timer keeps running either way until the server answers.
+    func respondTempoKeep(conversation id: ConversationID, accept: Bool) async -> String? {
+        guard conversations.contains(where: { $0.id == id }) else { return nil }
+        let before = conversations.first(where: { $0.id == id })?.tempoKeepRequestedBy
+        if !accept, let j = conversations.firstIndex(where: { $0.id == id }) {
+            conversations[j].tempoKeepRequestedBy = nil
+        }
+        do {
+            let saved = try await repository.tempoKeep(conversation: id, action: accept ? "confirm" : "decline")
+            applyTempoRecord(saved)
+            return nil
+        } catch {
+            if !accept, let j = conversations.firstIndex(where: { $0.id == id }) {
+                conversations[j].tempoKeepRequestedBy = before
+            }
+            return tempoKeepError(error)
+        }
+    }
+
+    private func applyTempoRecord(_ saved: Conversation) {
+        if let j = conversations.firstIndex(where: { $0.id == saved.id }) { conversations[j] = saved }
+    }
+
+    private func tempoStartError(_ error: Error) -> String {
+        if let api = error as? APIError {
+            if Self.isTempoUnavailable(api) {
+                return "Tempo Chat isn't available yet — it needs server support that isn't live."
+            }
+            return userMessage(api, fallback: "Couldn't start this Tempo Chat.")
+        }
+        return "Couldn't start this Tempo Chat."
+    }
+
+    private func tempoKeepError(_ error: Error) -> String {
+        if let api = error as? APIError {
+            if Self.isTempoUnavailable(api) {
+                return "Keeping a chat isn't available yet — it needs server support that isn't live."
+            }
+            return userMessage(api, fallback: "Couldn't update this chat.")
+        }
+        return "Couldn't update this chat."
+    }
+
+    /// The server has no Tempo routes yet: its own spellings of
+    /// "not here" — an unregistered route, or the UNAVAILABLE /
+    /// not-found refusals.
+    private static func isTempoUnavailable(_ api: APIError) -> Bool {
+        switch api {
+        case .routeNotFound:
+            return true
+        case .rejected(let status, _):
+            return status == 404 || status == 501
+        default:
+            return false
+        }
+    }
+
     private func rememberStartedConversation(_ fetched: Conversation,
                                              startedAt: [ConversationID: Int]) -> Conversation {
         // The server's answer is fresh evidence: a chat reached

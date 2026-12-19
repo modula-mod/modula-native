@@ -882,6 +882,9 @@ struct MessageImageViewer: View {
     let url: URL
     let preview: UIImage
     @Environment(\.dismiss) private var dismiss
+    /// Tempo Chat (spec decision 4): inside a tempo chat there is
+    /// no save action at all — media is view-only while temporary.
+    @Environment(\.modulaTempoMediaRestricted) private var tempoMediaRestricted
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scale: CGFloat = 1
     @State private var lastScale: CGFloat = 1
@@ -909,6 +912,7 @@ struct MessageImageViewer: View {
         }
         .overlay(alignment: .top) {
             HStack {
+                if !tempoMediaRestricted {
                 Button(action: saveVisibleImage) {
                     Image(systemName: "square.and.arrow.down")
                         .font(.body.weight(.bold))
@@ -920,6 +924,7 @@ struct MessageImageViewer: View {
                 .padding(.top, 8)
                 .accessibilityLabel("Save to Photos")
                 .accessibilityIdentifier("messages.imageViewer.save")
+                }
                 Spacer()
                 Button {
                     dismiss()

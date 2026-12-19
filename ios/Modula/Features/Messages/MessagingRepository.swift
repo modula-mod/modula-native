@@ -5,6 +5,8 @@ protocol MessagingRepository: Sendable {
     func conversation(_ id: ConversationID, cursor: String?) async throws -> MessagePage
     func send(conversation: ConversationID, message: MessageDraft) async throws -> Message
     func startConversation(handle: String, text: String?) async throws -> Conversation
+    func startTempoConversation(handle: String, ttlSeconds: Int) async throws -> Conversation
+    func tempoKeep(conversation: ConversationID, action: String) async throws -> Conversation
     func markRead(conversation: ConversationID) async throws
     func messageRequests() async throws -> [MessageRequest]
     func acceptRequest(id: String) async throws -> Conversation
@@ -160,6 +162,53 @@ actor GreenfieldMessagingRepository: MessagingRepository {
         if let conversation = MessagingPayloadDecoder.conversation(value["conversation"] ?? value) {
             conversationMemory["root"] = nil
             return conversation
+        }
+        throw APIError.invalidResponse
+    }
+
+    /// Tempo Chat creation (spec v1): the same start route, with the
+    /// kind and the lifetime named in the body. A server without
+    /// Tempo answers routeNotFound / UNAVAILABLE, which the store
+    /// turns into an honest "not available yet" — never a local
+    /// pretend chat with a fake timer.
+    func startTempoConversation(handle: String, ttlSeconds: Int) async throws -> Conversation {
+        guard capabilities.startConversation else {
+            throw APIError.unavailable("Couldn't start this chat.")
+        }
+        let started = Date()
+        let body: [String: JSONValue] = [
+            "handle": .string(handle),
+            "kind": .string("tempo"),
+            "ttlSeconds": .number(Double(ttlSeconds)),
+        ]
+        let value: JSONValue = try await client.authenticatedJSON(
+            "POST",
+            path: MessagingBackendCapabilities.Paths.startConversation,
+            body: .object(body)
+        )
+        log(op: "start-tempo", id: nil, started: started)
+        if let conversation = MessagingPayloadDecoder.conversation(value["conversation"] ?? value) {
+            conversationMemory["root"] = nil
+            return conversation
+        }
+        throw APIError.invalidResponse
+    }
+
+    /// Tempo keep handshake (spec v1): "request" asks, "confirm"
+    /// converts the chat to a normal conversation (the returned
+    /// record says so — kind direct, expiry gone), "decline" clears
+    /// the request and the timer keeps running.
+    func tempoKeep(conversation: ConversationID, action: String) async throws -> Conversation {
+        let started = Date()
+        let value: JSONValue = try await client.authenticatedJSON(
+            "POST",
+            path: MessagingBackendCapabilities.Paths.tempoKeep(conversation),
+            body: .object(["action": .string(action)])
+        )
+        log(op: "tempo-keep", id: conversation, started: started)
+        if let updated = MessagingPayloadDecoder.conversation(value["conversation"] ?? value) {
+            conversationMemory["root"] = nil
+            return updated
         }
         throw APIError.invalidResponse
     }
