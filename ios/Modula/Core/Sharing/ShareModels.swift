@@ -623,7 +623,9 @@ enum ShareAudience {
         switch conversation.kind {
         case .group, .request:
             return false
-        case .direct:
+        case .direct, .tempo:
+            // Tempo Chat is a one-to-one chat with a lifetime; for
+            // sharing it is a direct message like any other.
             return conversation.participants.count <= 2
         case .unknown:
             return conversation.participants.count <= 2 && !conversation.participants.isEmpty
