@@ -293,6 +293,28 @@ struct HomeView: View {
         reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.97))
     }
 
+    /// Board <-> feed is a page change, not a content swap, so it
+    /// moves like one: the Board sits before Following in the tab
+    /// row, so it slides in from the leading edge while the feed
+    /// leaves toward the trailing edge, and the reverse on the way
+    /// back -- one continuous horizontal motion, the way paging
+    /// between feeds reads. The branch swap this replaces took
+    /// whatever animation the tap carried and crossfaded the two
+    /// pages (Andrei, 2026-12-18 recording: both pages
+    /// semi-visible mid-transition, doubled text and widgets --
+    /// the ghosting), or cut outright. A slide cannot ghost: at
+    /// every frame each page is whole, one beside the other.
+    /// Opacity only with Reduce Motion.
+    private var boardBranchTransition: AnyTransition {
+        reduceMotion ? .opacity
+            : .asymmetric(insertion: .move(edge: .leading), removal: .move(edge: .leading))
+    }
+
+    private var feedBranchTransition: AnyTransition {
+        reduceMotion ? .opacity
+            : .asymmetric(insertion: .move(edge: .trailing), removal: .move(edge: .trailing))
+    }
+
     /// Pull-to-refresh (and the back-to-top long-press) refresh only the
     /// feed Home is showing: the social store for the three modes, the
     /// feeds store for server feeds.
@@ -321,10 +343,18 @@ struct HomeView: View {
                 homeFeedSwitcher
                 BoardView(isEmbedded: true)
             }
+            // The feed's content opens with this same top padding
+            // (homeScrollContent), so the tab row rests at the
+            // identical Y on the Board as on a feed and cannot
+            // nudge the few points between the two states
+            // (Andrei, 2026-12-18 recording).
+            .padding(.top, ModulaSpacing.xxs)
+            .transition(boardBranchTransition)
           } else {
             ScrollView {
                 homeScrollContent(state, visibleSections: visibleSections)
             }
+            .transition(feedBranchTransition)
             .scrollPosition($scrollPosition)
             .scrollDisabled(feedPickerOpen)
             .accessibilityHidden(feedPickerOpen)
@@ -353,6 +383,9 @@ struct HomeView: View {
                 let y = geometry.contentOffset.y + geometry.contentInsets.top
                 return feedSwitcherCollapsed ? y > 110 : y > 170
             } action: { _, collapsed in
+                // Same hold as the feed pill: no switcher fold or
+                // unfold while a pull cycle is live (2026-12-19).
+                guard !ModulaPullOverlayCenter.shared.engaged else { return }
                 withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
                     feedSwitcherCollapsed = collapsed
                 }
@@ -363,6 +396,12 @@ struct HomeView: View {
                 let y = geometry.contentOffset.y + geometry.contentInsets.top
                 return HomeFeedPickerSizing.tabsAway(offset: y, tabsHeight: homeTabsHeight, wasAway: homeTabsAway)
             } action: { _, away in
+                // Held while a pull cycle is live: geometry samples
+                // storm during the pull and the refresh's content
+                // swap, and the bar must not gain or lose the feed
+                // pill mid-presentation (2026-12-19). The next
+                // sample after the cycle ends applies as usual.
+                guard !ModulaPullOverlayCenter.shared.engaged else { return }
                 withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) {
                     homeTabsAway = away
                 }
@@ -396,6 +435,14 @@ struct HomeView: View {
             }
           }
         }
+        // The one animation for the Board <-> feed page change,
+        // whichever door flipped it (tab row, picker, the showBoard
+        // notification): the branches' slide transitions above run
+        // on the house navigation timing, so the two pages travel
+        // together as one pager. Clipped, so a page mid-slide can
+        // never paint past Home's own frame.
+        .animation(ModulaMotion.animation(.navigation, personality: app.appearance.motion, reduceMotion: reduceMotion), value: showsBoard)
+        .clipped()
         // No floating companion overlay (2026-12-17 video): fixed to
         // the screen it stood on the composer icons and the modules
         // shelf as the page moved under it. It lives in its own
@@ -445,14 +492,20 @@ struct HomeView: View {
         // item is the title, and a centred text title beside it
         // would be the double header the video showed ghosting.
         // On the Board tab the bar names the Board's page instead,
-        // the way the Board's own header did, and the Board's own
-        // toolbar takes the bar: Home's wordmark and Search /
-        // Activity / Messages capsule would only duplicate the
-        // header the Board already brings.
+        // the way the Board's own header did -- but the wordmark
+        // stays (Andrei, 2026-12-18: keep the logo in the Board
+        // too): Home contributes its leading wordmark item in
+        // both states, the page name keeps the centred title, and
+        // the Board's own toolbar brings the trailing actions.
+        // Only Home's Search / Activity / Messages capsule stays
+        // feed-only -- those act on feeds, and the Board's own
+        // group already fills that side of its bar.
         .navigationTitle(showsBoard ? boardTitle : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if !showsBoard {
+            if showsBoard {
+                homeWordmarkToolbar
+            } else {
                 homeToolbar
             }
         }
@@ -821,20 +874,50 @@ struct HomeView: View {
                     newerPill(state.newer)
                         .frame(maxWidth: .infinity)
                 }
-                // Sections in the order (and visibility) chosen in Edit Home; the feed stays last.
-                ForEach(visibleSections) { section in
-                    homeSection(section, state: state)
+                // Sections in the order (and visibility) chosen in Edit
+                // Home, split around the feed: the header zone leads, the
+                // feed follows immediately, and the dashboard sections
+                // close the page. Content leads (2026-12-18 audit
+                // overhaul): the whole dashboard used to sit between the
+                // composer and the first post, so no post ever reached
+                // the first screen. Per-feed gating lives in
+                // HomeFeedChrome.
+                ForEach(visibleSections.filter { HomeFeedChrome.isHeaderSection($0) }) { section in
+                    if HomeFeedChrome.showsSection(section, feedID: feedID, isServerFeed: isServerFeed) {
+                        homeSection(section, state: state)
+                    }
                 }
 
-
                 feedContent(state)
+
+                ForEach(visibleSections.filter { !HomeFeedChrome.isHeaderSection($0) }) { section in
+                    if HomeFeedChrome.showsSection(section, feedID: feedID, isServerFeed: isServerFeed) {
+                        homeSection(section, state: state)
+                    }
+                }
             }
             .padding(.top, ModulaSpacing.xxs)
             // No bottom padding of its own: the scroll view's one
             // bottom margin above already reserves the whole chrome
             // plus the optical gap (HomeVideoLayout).
-            .modulaPullContentEffects()
             .modulaScrollsToTopOnReselect(.home)
+        }
+    }
+
+    /// The wordmark alone, for the Board tab: the logo never
+    /// leaves the bar (Andrei, 2026-12-18), in the same leading
+    /// item a feed carries it in, so it cannot move between the
+    /// two states. The Board's centred page title and its own
+    /// trailing toolbar complete the bar there; the feed-name
+    /// pill and the Search / Activity / Messages capsule stay
+    /// feed-only, in `homeToolbar`.
+    @ToolbarContentBuilder
+    private var homeWordmarkToolbar: some ToolbarContent {
+        if #available(iOS 26.0, *) {
+            ToolbarItem(placement: .topBarLeading) { homePrincipal }
+                .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .topBarLeading) { homePrincipal }
         }
     }
 
@@ -1037,10 +1120,18 @@ struct HomeView: View {
                             .padding(.leading, ModulaLayout.contentInset + leadingInteractionInset)
                             .padding(.trailing, ModulaLayout.contentInset + trailingInteractionInset)
         case .greeting:
-            greetingHero
-                .padding(.leading, leading)
-                .padding(.trailing, trailing)
-                .padding(.bottom, ModulaSpacing.xxs)
+            // The compact header zone (2026-12-18 audit overhaul): the
+            // greeting is a slim banner on Following and a one-line strip
+            // on the ranked feeds, and the briefing is a compact tappable
+            // strip of its own under it. Every part of the old scenic
+            // hero is still here — it just no longer eats the feed.
+            VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                greetingHeader
+                HomeBriefingCard(onScene: false)
+            }
+            .padding(.leading, leading)
+            .padding(.trailing, trailing)
+            .padding(.bottom, ModulaSpacing.xxs)
         case .quickActions:
             // Quick actions sit on the page (not on the photo): primary text on glass
             // reads in light mode, where white-on-light-glass tiles were unreadable.
@@ -1086,15 +1177,18 @@ struct HomeView: View {
         }
     }
 
-    /// Greeting hero (reference: scenic card, name in display type, glass quick actions inside the card).
-    /// Name comes from the signed-in profile, the scene/greeting from the device clock.
-    private var greetingHero: some View {
-        // The minute tick is scoped to the hero by TimelineView. It used
+    /// The compact greeting header (2026-12-18 audit overhaul). Following
+    /// keeps the scenic card as a slim banner; the ranked feeds (For You,
+    /// Modules) get a one-line strip instead — the tabs stop wearing
+    /// identical chrome. Name comes from the signed-in profile, the
+    /// scene/greeting from the device clock.
+    private var greetingHeader: some View {
+        // The minute tick is scoped to the header by TimelineView. It used
         // to be @State on HomeView, so once a minute the clock invalidated
         // the whole page body — every section and the feed list with it —
-        // even while the hero itself was scrolled far off screen.
+        // even while the header itself was scrolled far off screen.
         TimelineView(.everyMinute) { context in
-            greetingHeroContent(now: context.date)
+            greetingHeaderContent(now: context.date)
         }
         .task {
             // Opening Home is the day the streak counts, so the chip
@@ -1105,7 +1199,22 @@ struct HomeView: View {
         }
     }
 
-    private func greetingHeroContent(now: Date) -> some View {
+    @ViewBuilder
+    private func greetingHeaderContent(now: Date) -> some View {
+        if mode == .following {
+            greetingBanner(now: now)
+        } else {
+            greetingStrip(now: now)
+        }
+    }
+
+    /// Following's header: the scenic card, slimmed to a banner. Same
+    /// scene, name, mood line, streak, glance chips and What's new as
+    /// the old hero — in about half its height, so Following's first
+    /// post reaches the first screen too. The briefing that used to sit
+    /// inside the card is a strip of its own below (see the .greeting
+    /// section).
+    private func greetingBanner(now: Date) -> some View {
         let name = HomeGreeting.name(
             displayName: app.profile.ownProfile?.displayName,
             handle: app.profile.ownProfile?.handle ?? app.auth.account?.primaryHandle
@@ -1134,7 +1243,7 @@ struct HomeView: View {
                     app.navigation.open(app.navigation.root(for: .profile))
                 } label: {
                     Text(name)
-                        .font(.system(size: 40, weight: .heavy, design: .rounded))
+                        .font(.system(size: 27, weight: .heavy, design: .rounded))
                 }
                 .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: nil))
                 .accessibilityHint("Opens your identity")
@@ -1144,7 +1253,7 @@ struct HomeView: View {
                     .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
                     // Same trailing reserve as the mood line: a long name
                     // scales down beside the figure, never under it.
-                    .padding(.trailing, 80)
+                    .padding(.trailing, 64)
                 // One line in the Moliboo's voice, with room kept for the
                 // figure beside it. The composed briefing sentence that
                 // used to sit under it repeated the glance chips' counts
@@ -1154,9 +1263,10 @@ struct HomeView: View {
                 Text(dayMood.line)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
+                    .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                     .shadow(color: .black.opacity(0.45), radius: 4, y: 1)
-                    .padding(.trailing, 80)
+                    .padding(.trailing, 64)
                     .accessibilityIdentifier("home.greeting.molibooMood")
                 HStack(spacing: 6) {
                     if streak > 1 {
@@ -1191,11 +1301,10 @@ struct HomeView: View {
                     .accessibilityIdentifier("home.greeting.whats-new")
                 }
                 HomeGlanceChips()
-                HomeBriefingCard()
             }
             .padding(.horizontal, ModulaLayout.contentInset)
-            .padding(.top, ModulaLayout.contentInset)
-            .padding(.bottom, ModulaLayout.contentInset)
+            .padding(.top, 12)
+            .padding(.bottom, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -1217,16 +1326,16 @@ struct HomeView: View {
         }
         .overlay(alignment: .topTrailing) {
             // Beside the name and mood line, whose trailing space is kept
-            // for it — never over the briefing card below.
+            // for it — never over the words.
             Image(HomeMolibooGreeting.sprout(hour: hour))
                 .resizable()
                 .scaledToFit()
-                .frame(width: 80, height: 80) // ends where the streak row begins
+                .frame(width: 56, height: 56) // ends where the streak row begins
                 .shadow(color: .black.opacity(0.3), radius: 10, y: 6)
                 .padding(.trailing, 10)
                 // Below the greeting/date row, beside the reserved name
                 // and mood lines; decorative, so it never eats their taps.
-                .padding(.top, 50)
+                .padding(.top, 42)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
@@ -1236,6 +1345,53 @@ struct HomeView: View {
                 .strokeBorder(LinearGradient(colors: [.white.opacity(0.5), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
         )
         .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home.greeting")
+    }
+
+    /// The ranked feeds' header (For You, Modules): one quiet strip, no
+    /// scenery. For You is "More of what matters" — the feed itself is
+    /// the event — so the header is the greeting and the name on one
+    /// line, the Moliboo's mood line under it, and the streak and glance
+    /// chips when they have something to say. Following carries the
+    /// scenic banner instead; the tabs stop wearing identical chrome.
+    private func greetingStrip(now: Date) -> some View {
+        let name = HomeGreeting.name(
+            displayName: app.profile.ownProfile?.displayName,
+            handle: app.profile.ownProfile?.handle ?? app.auth.account?.primaryHandle
+        )
+        let streak = MascotProgressStore.shared.streak
+        let dayMood = MolibooDayMood.resolve(now: now, resident: residentCenter.state.companion, streak: streak)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(HomeGreeting.line(for: now)) \(name)")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Spacer(minLength: 8)
+                Text(HomeGreeting.dateChip(now))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Text(dayMood.line)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .accessibilityIdentifier("home.greeting.molibooMood")
+            HStack(spacing: 6) {
+                if streak > 1 {
+                    Label("\(streak)-day streak", systemImage: "flame.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.secondary)
+                        .symbolRenderingMode(.multicolor)
+                        .accessibilityIdentifier("home.greeting.streak")
+                }
+                HomeGlanceChips()
+                Spacer(minLength: 0)
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.greeting")
     }
@@ -1250,7 +1406,7 @@ struct HomeView: View {
             }
         }
         .padding(.horizontal, 6)
-        .padding(.vertical, 8)
+        .padding(.vertical, 6)
         .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false)
         .sheet(isPresented: $editingQuickActions) {
             Group {
@@ -1290,11 +1446,11 @@ struct HomeView: View {
             action()
             HapticEngine.shared.play(.navigation)
         } label: {
-            VStack(spacing: 6) {
+            VStack(spacing: 5) {
                 Image(systemName: symbol)
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.primary)
-                    .frame(width: 40, height: 40)
+                    .frame(width: 36, height: 36)
                     .background(app.appearance.liveAccent.opacity(colorScheme == .dark ? 0.16 : 0.08), in: Circle())
                 Text(title)
                     .font(.caption.weight(.semibold))
@@ -1302,7 +1458,7 @@ struct HomeView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }
-            .frame(maxWidth: .infinity, minHeight: 66)
+            .frame(maxWidth: .infinity, minHeight: 60)
             .contentShape(Rectangle())
         }
         .buttonStyle(ModulaPressStyle(scale: 0.93, haptic: nil))
@@ -1650,7 +1806,19 @@ struct HomeView: View {
                 .padding(.top, 28)
                 .accessibilityIdentifier("home.error")
             case _ where detail.items.isEmpty:
-                if app.feeds.myFeedsState == .loaded, app.feeds.feed(id: feedID) == nil {
+                if feedID == "video" {
+                    // Honest and specific: this feed is only videos, so
+                    // say what is missing and what will fill it — never a
+                    // dressed-up placeholder.
+                    ModulaEmptyState(
+                        title: "No videos yet",
+                        message: "When people you follow post videos, they will play here.",
+                        symbol: "play.rectangle"
+                    )
+                    .padding(.horizontal, ModulaLayout.contentInset)
+                    .padding(.top, 20)
+                    .accessibilityIdentifier("home.empty.video")
+                } else if app.feeds.myFeedsState == .loaded, app.feeds.feed(id: feedID) == nil {
                     // No retry: this feed does not exist, so there is
                     // nothing to retry — a Try Again button here would be dead.
                     ModulaErrorState(message: "This feed does not exist.")
@@ -1676,8 +1844,17 @@ struct HomeView: View {
                 .padding(.horizontal, ModulaLayout.contentInset)
                 .padding(.top, 20)
             default:
-                FeedItemsTimeline(feedID: feedID, items: visibleItems)
-                    .padding(.horizontal, ModulaLayout.contentInset)
+                if feedID == "video" {
+                    // The Video feed presents video: posts render through
+                    // Home's shared coordinator (the most visible video
+                    // plays, the rest hold their posters) and reels
+                    // become full-width playing cells.
+                    FeedItemsTimeline(feedID: feedID, items: visibleItems, videoCoordinator: videoCoordinator, videoFirst: true)
+                        .padding(.horizontal, ModulaLayout.contentInset)
+                } else {
+                    FeedItemsTimeline(feedID: feedID, items: visibleItems)
+                        .padding(.horizontal, ModulaLayout.contentInset)
+                }
             }
         }
     }
@@ -3716,7 +3893,7 @@ private struct HomeModulesBanner: View {
                     HapticEngine.shared.play(.navigation)
                 } label: {
                     HStack(spacing: 8) {
-                        Text(app.catalogue.installedIDs.isEmpty ? "Explore what you can add to Modula" : "\(app.catalogue.installedIDs.count) installed")
+                        Text(app.catalogue.installedIDs.isEmpty ? "Explore what you can add to modula" : "\(app.catalogue.installedIDs.count) installed")
                             .font(.subheadline.weight(.medium)).foregroundStyle(.primary)
                         Spacer(minLength: 8)
                         Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(.tertiary)
@@ -3775,6 +3952,32 @@ private struct HomeModulesBanner: View {
         .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.modules.banner")
+    }
+}
+
+/// Which Home sections lead a feed, and which feeds wear which
+/// sections at all (2026-12-18 audit overhaul: content leads). The
+/// header zone — stories, greeting, quick actions, composer — sits
+/// above the feed; every other section is dashboard and now closes
+/// the page below the feed, in the order chosen in Edit Home.
+enum HomeFeedChrome {
+    static func isHeaderSection(_ section: HomeSection) -> Bool {
+        switch section {
+        case .stories, .greeting, .quickActions, .composer:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Social feeds (For You, Following, Modules) keep the full Home
+    /// the person arranged. Server feeds are focused surfaces: they
+    /// keep the story tray only, and the Video feed is pure video —
+    /// no greeting, no dashboard.
+    static func showsSection(_ section: HomeSection, feedID: String, isServerFeed: Bool) -> Bool {
+        guard isServerFeed else { return true }
+        if feedID == "video" { return false }
+        return section == .stories
     }
 }
 
@@ -5227,6 +5430,11 @@ struct HomeFeedRowKey: Equatable, Sendable {
 /// water, and whether you've checked in with your Moliboo. Everything is read from this phone; collapsed by
 /// default to one summary line, expands in place.
 struct HomeBriefingCard: View {
+    /// The card was born inside the scenic greeting hero (white on
+    /// scene). It now lives on the page as the compact briefing strip,
+    /// so the host says which surface it sits on; the words, the items
+    /// and the expansion are the same either way.
+    var onScene: Bool = true
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("home.briefing.expanded") private var expanded = false
@@ -5315,7 +5523,7 @@ struct HomeBriefingCard: View {
                     Image(systemName: "chevron.down").font(.caption2.weight(.bold))
                         .rotationEffect(.degrees(expanded ? 180 : 0))
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(onScene ? Color.white : Color.primary)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -5330,14 +5538,14 @@ struct HomeBriefingCard: View {
                         if let action = item.action {
                             Button(action: action) {
                                 Label(item.text, systemImage: item.symbol)
-                                    .font(.caption.weight(.semibold)).foregroundStyle(.white)
+                                    .font(.caption.weight(.semibold)).foregroundStyle(onScene ? Color.white : Color.primary)
                                     .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch, alignment: .leading)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         } else {
                             Label(item.text, systemImage: item.symbol)
-                                .font(.caption.weight(.semibold)).foregroundStyle(.white)
+                                .font(.caption.weight(.semibold)).foregroundStyle(onScene ? Color.white : Color.primary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
@@ -5347,7 +5555,7 @@ struct HomeBriefingCard: View {
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 9)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: false, tint: .black.opacity(0.30))
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 16, style: .continuous), interactive: false, tint: onScene ? .black.opacity(0.30) : nil)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.briefing")
     }

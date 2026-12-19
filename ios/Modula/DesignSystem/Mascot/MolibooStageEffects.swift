@@ -100,7 +100,7 @@ enum MolibooLife {
         case .spin: .spin
         case .yawn: .yawn
         case .sniff: .sniff
-        case .idle, .run, .failed, .waiting, .review, .sleep: nil
+        case .idle, .run, .failed, .waiting, .review, .sleep, .proud: nil
         }
     }
 }

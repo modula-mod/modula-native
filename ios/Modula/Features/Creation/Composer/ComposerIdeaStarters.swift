@@ -43,10 +43,23 @@ struct ComposerIdeaStarters: View {
     @AppStorage(ComposerIdeaBank.hiddenKey) private var hidden = false
     @State private var seed = Calendar.current.component(.weekday, from: .now)
     @State private var spin = 0.0
+    /// True when the view sits inside the composer's one bar (its
+    /// ideas face): a single row of the same chips, shuffle and hide,
+    /// without the block's own header and glass.
+    var railStyle = false
     var onPick: (String) -> Void
 
     var body: some View {
         if !hidden {
+            if railStyle {
+                railBody
+            } else {
+                blockBody
+            }
+        }
+    }
+
+    private var blockBody: some View {
             VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                 HStack(spacing: ModulaSpacing.xs) {
                     Text("Need an idea?")
@@ -101,6 +114,50 @@ struct ComposerIdeaStarters: View {
             }
             .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .top).combined(with: .opacity))
             .accessibilityIdentifier("compose.ideaStarters")
+    }
+
+    /// One row for the composer's bar: the same chips, shuffle and
+    /// hide as the block, without its header — the bar's lightbulb
+    /// face already says what these are, and the bar itself is the
+    /// one glass capsule.
+    private var railBody: some View {
+        HStack(spacing: ModulaSpacing.xs) {
+            ForEach(Array(ComposerIdeaBank.set(seed: seed).enumerated()), id: \.element.id) { _, idea in
+                Button {
+                    HapticEngine.shared.play(.selection)
+                    onPick(idea.starter)
+                } label: {
+                    Label(idea.title, systemImage: idea.symbol)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .fixedSize()
+                        .padding(.horizontal, ModulaSpacing.sm)
+                        .frame(minHeight: 36)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Starts your post with “\(idea.starter.trimmingCharacters(in: .whitespaces))”")
+            }
+            Button(action: shuffle) {
+                Image(systemName: "dice")
+                    .font(.footnote.weight(.semibold))
+                    .rotationEffect(.degrees(spin))
+                    .frame(width: 32, height: 32)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Show other ideas")
+            Button {
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.24)) { hidden = true }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Hide idea starters")
         }
     }
 

@@ -355,6 +355,8 @@ struct ModulaGlassSendButton: View {
 }
 
 /// Liquid Glass search field used by every custom search bar.
+/// Forwarding shim: the rendering now lives in the one shared
+/// `ModulaSearchField` (style `.glass`), which reproduces it exactly.
 struct ModulaGlassSearchField: View {
     let prompt: String
     @Binding var text: String
@@ -363,26 +365,9 @@ struct ModulaGlassSearchField: View {
     var onFocusChange: ((Bool) -> Void)? = nil
     /// Accessibility identifier for the field itself (defaults to a generic one).
     var identifier: String = "modula.search"
-    @FocusState private var focused: Bool
-    @ModulaLivePalette private var palette
 
     var body: some View {
-        HStack(spacing: ModulaSpacing.xs) {
-            Image(systemName: "magnifyingglass").foregroundStyle(palette.secondary)
-            TextField(prompt, text: $text)
-                .textFieldStyle(.plain)
-                .foregroundStyle(palette.primary)
-                .focused($focused)
-                .onChange(of: focused) { _, new in onFocusChange?(new) }
-                .accessibilityIdentifier(identifier)
-                .submitLabel(.search)
-                .onSubmit(onSubmit)
-                .autocorrectionDisabled()
-            ModulaClearFieldButton(isVisible: !text.isEmpty) { text = "" }
-        }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 44)
-        .modulaGlass(in: Capsule())
+        ModulaSearchField(text: $text, prompt: prompt, style: .glass, identifier: identifier, onFocusChange: onFocusChange, onSubmit: onSubmit)
     }
 }
 

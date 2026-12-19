@@ -226,13 +226,17 @@ struct AdvancedSearchEditor: View {
             Form {
                 Section("Words") {
                     TextField("Exact phrase", text: $draft.exactPhrase)
+                        .modulaTextFieldStyle(.plain)
                     TextField("Exclude words, comma separated", text: $draft.excludeWords)
+                        .modulaTextFieldStyle(.plain)
                         .textInputAutocapitalization(.never)
                 }
                 Section("Identities") {
                     TextField("From @handles, comma separated", text: $draft.authorHandles)
+                        .modulaTextFieldStyle(.plain)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                     TextField("Mentioning @handles", text: $draft.mentionedHandles)
+                        .modulaTextFieldStyle(.plain)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                 }
                 Section {
@@ -286,6 +290,7 @@ struct AdvancedSearchEditor: View {
                 if app.auth.account != nil, !query.trimmingCharacters(in: .whitespaces).isEmpty {
                     Section {
                         TextField("Name for this search", text: $name)
+                            .modulaTextFieldStyle(.plain)
                         Button(editing == nil ? "Save to my account" : "Save changes") {
                             Task { await save() }
                         }
@@ -430,10 +435,15 @@ struct SavedSocialSearchesRow: View {
             loaded = true
         }
         .sheet(item: $editing) { item in
-            AdvancedSearchEditor(query: item.query, entityTypes: item.entityTypes,
-                                 filters: item.filters, editing: item,
-                                 onApply: { _ in localReload += 1 },
-                                 onSaved: { localReload += 1 })
+            Group {
+                ModulaSheet(sizing: .form) {
+                    AdvancedSearchEditor(query: item.query, entityTypes: item.entityTypes,
+                                         filters: item.filters, editing: item,
+                                         onApply: { _ in localReload += 1 },
+                                         onSaved: { localReload += 1 })
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 }

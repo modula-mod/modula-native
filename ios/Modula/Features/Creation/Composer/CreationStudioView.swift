@@ -25,6 +25,10 @@ struct CreationStudioView: View {
     /// Which keyboard is really showing, reported by the keyboard host;
     /// nil until it first reports, and it always starts on modula's.
     @State private var modulaKeyboardShowing: Bool?
+    /// The face of the composer's one bar (audit candidate 5):
+    /// tools, formatting or idea starters — never three stacked bars.
+    @State private var barFace: ComposerBarFace = .tools
+    @AppStorage(ComposerIdeaBank.hiddenKey) private var ideaStartersHidden = false
     @State private var mediaPanelActive = false
 
     /// Andrei, 2026-12-17: with the modula keyboard up, formatting is
@@ -211,24 +215,32 @@ struct CreationStudioView: View {
                  : "\(missing) photos or videos have no description. Descriptions help people who use VoiceOver.")
         }
         .sheet(isPresented: $showsLens) {
-            ComposerLensSheet(
-                audience: store.draft.audience,
-                replyPermission: store.draft.effectiveReplyPermission,
-                identityName: lensIdentityName,
-                identityKind: lensIdentityKind,
-                hasMedia: !store.draft.media.isEmpty,
-                scheduled: store.draft.scheduledAt != nil,
-                findings: privacyFindings(store),
-                onCustomise: { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showsDockCustomise = true } }
-            )
+            Group {
+                ModulaSheet(sizing: .form) {
+                    ComposerLensSheet(
+                        audience: store.draft.audience,
+                        replyPermission: store.draft.effectiveReplyPermission,
+                        identityName: lensIdentityName,
+                        identityKind: lensIdentityKind,
+                        hasMedia: !store.draft.media.isEmpty,
+                        scheduled: store.draft.scheduledAt != nil,
+                        findings: privacyFindings(store),
+                        onCustomise: { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showsDockCustomise = true } }
+                    )
+                }
+            }
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showsDockCustomise) {
-            ComposerDockCustomiseSheet(
-                scope: dockScope,
-                tools: builtInToolDescriptors(store),
-                forgeTools: forgeToolDescriptors
-            )
+            Group {
+                ModulaSheet(sizing: .form) {
+                    ComposerDockCustomiseSheet(
+                        scope: dockScope,
+                        tools: builtInToolDescriptors(store),
+                        forgeTools: forgeToolDescriptors
+                    )
+                }
+            }
             .modulaSheetStyle()
         }
         .alert("Not posted", isPresented: Binding(
@@ -540,12 +552,9 @@ struct CreationStudioView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     threadRow(store)
 
-                    if store.draft.kind == .post, store.draft.text.isEmpty, store.draft.media.isEmpty, !store.kindUnavailable, !mediaStage.isExpanded {
-                        ComposerIdeaStarters { starter in
-                            store.handlePaste(starter)
-                            editorFocused = true
-                        }
-                    }
+                    // Idea starters live in the composer bar's ideas
+                    // face now (one bar, audit candidate 5), not as a
+                    // separate block stacked in the scroll.
 
                     if !store.mentionSuggestions.isEmpty || !store.hashtagSuggestions.isEmpty {
                         CreationSuggestionRail(
@@ -744,21 +753,9 @@ struct CreationStudioView: View {
                 }
             }
 
-            if editorFocused && !formattingInKeyboard && !recorder.isRecording && !store.kindUnavailable {
-                ModulaRichFormattingBar(
-                    controller: rich,
-                    onLink: { linkSheet = .link },
-                    onAbbr: { linkSheet = .abbr },
-                    onTranslate: nil,
-                    borderless: true
-                )
-                .padding(.leading, mascotShown ? 62 : 10)
-                .padding(.trailing, 10)
-                // Opacity only: a move transition here ran against the
-                // keyboard's own animation and the bar was seen twice.
-                .transition(.opacity)
-                .accessibilityIdentifier("compose.formatting")
-            }
+            // Formatting lives in the composer bar's formatting face
+            // now (one bar, audit candidate 5), not as a second bar
+            // stacked above the bar.
             if recorder.isRecording {
                 HStack(spacing: ModulaSpacing.xs) {
                     ModulaGlassIconButton(title: "Discard voice note", systemImage: "trash", size: ModulaLayout.minimumTouch, tint: .red) {
@@ -1684,6 +1681,15 @@ struct CreationStudioView: View {
     private func accessoryBar(_ store: CreationStudioStore) -> AnyView {
         let accent = app.appearance.liveAccent
         let caps = store.capabilities
+        let formattingOK = ComposerBarPolicy.formattingAvailable(
+            editorFocused: editorFocused, formattingInKeyboard: formattingInKeyboard,
+            isRecording: recorder.isRecording, kindUnavailable: store.kindUnavailable)
+        let ideasOK = ComposerBarPolicy.ideasAvailable(
+            isPost: store.draft.kind == .post, textIsEmpty: store.draft.text.isEmpty,
+            hasMedia: !store.draft.media.isEmpty, kindUnavailable: store.kindUnavailable,
+            mediaExpanded: mediaStage.isExpanded, startersHidden: ideaStartersHidden)
+        let face = ComposerBarPolicy.effective(
+            requested: barFace, formattingAvailable: formattingOK, ideasAvailable: ideasOK)
         return AnyView(ModulaGlassGroup(spacing: 6) {
             HStack(spacing: ModulaSpacing.xxs) {
                 if mascotShown {
@@ -1695,26 +1701,51 @@ struct CreationStudioView: View {
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: barSpacing(caps)) {
-                        // Slice A dock: v1 fixed order, or v2 favourites
-                        // first with hidden tools out. Lens and More are
-                        // pinned, so customising can never lock a person
-                        // out of who-sees-this or the way back.
-                        ForEach(dockStore.prefs(for: dockScope).ordered(availableToolIDs(store)), id: \.self) { toolID in
-                            dockTool(toolID, store, accent: accent)
-                        }
-                        barIcon("eye", "Who sees this", id: "compose.tool.lens", accent: accent) {
-                            editorFocused = false
-                            showsLens = true
-                        }
-                        barIcon("pencil.line", "Moliboo desk", id: "compose.tool.desk", accent: accent) {
-                            editorFocused = false
-                            showsWritingDesk = true
-                        }
-                        barIcon("ellipsis", "More options", id: "compose.tool.more", accent: accent) {
-                            editorFocused = false
-                            mediaPanelActive = false
-                            withAnimation(stageMotion) { mediaStage = .collapsed }
-                            showMoreOptions = true
+                        // One bar, three faces (audit candidate 5): the
+                        // dock tools, the formatting tools, or the idea
+                        // starters, swapping in place inside the same
+                        // capsule. Every action the three stacked bars
+                        // carried stays reachable, and a face whose
+                        // conditions have gone falls back to the tools.
+                        switch face {
+                        case .tools:
+                            // Slice A dock: v1 fixed order, or v2 favourites
+                            // first with hidden tools out. Lens and More are
+                            // pinned, so customising can never lock a person
+                            // out of who-sees-this or the way back.
+                            ForEach(dockStore.prefs(for: dockScope).ordered(availableToolIDs(store)), id: \.self) { toolID in
+                                dockTool(toolID, store, accent: accent)
+                            }
+                            barIcon("eye", "Who sees this", id: "compose.tool.lens", accent: accent) {
+                                editorFocused = false
+                                showsLens = true
+                            }
+                            barIcon("pencil.line", "Moliboo desk", id: "compose.tool.desk", accent: accent) {
+                                editorFocused = false
+                                showsWritingDesk = true
+                            }
+                            barIcon("ellipsis", "More options", id: "compose.tool.more", accent: accent) {
+                                editorFocused = false
+                                mediaPanelActive = false
+                                withAnimation(stageMotion) { mediaStage = .collapsed }
+                                showMoreOptions = true
+                            }
+                        case .formatting:
+                            ModulaRichFormattingBar(
+                                controller: rich,
+                                onLink: { linkSheet = .link },
+                                onAbbr: { linkSheet = .abbr },
+                                onTranslate: nil,
+                                borderless: true
+                            )
+                            .accessibilityIdentifier("compose.formatting")
+                        case .ideas:
+                            ComposerIdeaStarters(railStyle: true) { starter in
+                                store.handlePaste(starter)
+                                editorFocused = true
+                                barFace = .tools
+                            }
+                            .accessibilityIdentifier("compose.ideaStarters")
                         }
                     }
                     .padding(.horizontal, 6)
@@ -1728,6 +1759,16 @@ struct CreationStudioView: View {
                 // mention tool at the trailing edge (2026-12-15 QA).
                 // The capsule clip alone keeps icons inside the pill.
 
+                if formattingOK {
+                    barIcon("textformat", face == .formatting ? "Hide formatting" : "Formatting tools", id: "compose.tool.formatting", active: face == .formatting, accent: accent) {
+                        barFace = face == .formatting ? .tools : .formatting
+                    }
+                }
+                if ideasOK {
+                    barIcon("lightbulb", face == .ideas ? "Hide ideas" : "Idea starters", id: "compose.tool.ideas", active: face == .ideas, accent: accent) {
+                        barFace = face == .ideas ? .tools : .ideas
+                    }
+                }
                 ComposerReadingChip(text: store.draft.text)
                 if let limit = caps.characterLimit, limit > 0 {
                     CharacterRing(count: store.draft.text.count, limit: limit, accent: accent)
@@ -2609,6 +2650,42 @@ enum PanelExtensionMediaDownload {
                 return
             }
             continuation?.resume(returning: (data, mimeType))
+        }
+    }
+}
+
+
+/// The faces of the composer's one bar (audit candidate 5: the studio
+/// used to stack three toolbars — idea starters in the scroll, a
+/// formatting row above the bar, and the bar itself).
+enum ComposerBarFace: Equatable {
+    case tools, formatting, ideas
+}
+
+enum ComposerBarPolicy {
+    /// Formatting may take the bar's face only under the conditions
+    /// the standalone bar used: editor focused, the modula keyboard
+    /// not already owning formatting, not recording, kind available.
+    static func formattingAvailable(editorFocused: Bool, formattingInKeyboard: Bool, isRecording: Bool, kindUnavailable: Bool) -> Bool {
+        editorFocused && !formattingInKeyboard && !isRecording && !kindUnavailable
+    }
+
+    /// Idea starters may take the bar's face only under the
+    /// conditions the in-scroll block used: an empty post draft with
+    /// no media, the media stage closed, and the starters not hidden
+    /// for good.
+    static func ideasAvailable(isPost: Bool, textIsEmpty: Bool, hasMedia: Bool, kindUnavailable: Bool, mediaExpanded: Bool, startersHidden: Bool) -> Bool {
+        isPost && textIsEmpty && !hasMedia && !kindUnavailable && !mediaExpanded && !startersHidden
+    }
+
+    /// The requested face, or Tools when its conditions have gone
+    /// (text typed, keyboard switched, recording started): the bar
+    /// never shows a face whose actions no longer apply.
+    static func effective(requested: ComposerBarFace, formattingAvailable: Bool, ideasAvailable: Bool) -> ComposerBarFace {
+        switch requested {
+        case .formatting: return formattingAvailable ? .formatting : .tools
+        case .ideas: return ideasAvailable ? .ideas : .tools
+        case .tools: return .tools
         }
     }
 }

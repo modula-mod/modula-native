@@ -92,8 +92,11 @@ struct PremiumHubView: View {
                 }
                 .padding(.vertical, ModulaSpacing.sm)
             }
-            .modulaHorizontalRail()
-            .scrollClipDisabled()
+            // Audit #10: this rail sits inside the canvas's padded column,
+            // so it takes the edge-to-edge variant -- the plain rail let the
+            // third tier card draw past the page margin and clip mid-card at
+            // the screen edge. First/last cards still align with the inset.
+            .modulaEdgeToEdgeRail()
             .accessibilityIdentifier("premium.plans")
 
             Text(PremiumDisplayPrice.note)
@@ -436,7 +439,7 @@ struct PremiumPromiseMasthead: View {
                     .foregroundStyle(app.appearance.liveAccent)
                     .padding(.horizontal, 10).frame(height: 24)
                     .background(app.appearance.liveAccent.opacity(0.12), in: Capsule())
-                (Text("More possibilities with ") + Text("Modula.").foregroundStyle(app.appearance.liveAccent))
+                (Text("More possibilities with ") + Text("modula.").foregroundStyle(app.appearance.liveAccent))
                     .font(.title.weight(.bold))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
@@ -629,6 +632,14 @@ struct PremiumStickyCTA: View {
         .modulaPrimaryCTA()
         .padding(.horizontal, ModulaLayout.contentInset)
         .padding(.bottom, ModulaSpacing.xs)
+        .background {
+            // Audit #10: the pill floated over the tier cards with their
+            // feature lists reading through around it. A frosted bar behind
+            // the pill hides whatever scrolls beneath the CTA band.
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .ignoresSafeArea(edges: [.horizontal, .bottom])
+        }
         .accessibilityIdentifier("premium.continue")
     }
 }

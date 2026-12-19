@@ -480,7 +480,9 @@ struct IdentityAboutView: View {
                 }
                 .buttonStyle(.bordered)
                 if let profile {
-                    ShareLink(item: profile.shareURL) {
+                    Button {
+                        app.navigation.presented = .universalShare(.link(url: profile.shareURL, title: profile.displayName))
+                    } label: {
                         Label("Share", systemImage: "square.and.arrow.up")
                             .frame(maxWidth: .infinity, minHeight: 48)
                     }

@@ -2583,6 +2583,7 @@ struct CallsDeviceContactsSheet: View {
     @State private var phase: Phase = .intro
     @State private var onModula: [CallsContact] = []
     @State private var others: [String] = []
+    @State private var shareItem: ShareSheetItem?
     private static let invite = ModulaShareLink.base
 
     var body: some View {
@@ -2611,7 +2612,9 @@ struct CallsDeviceContactsSheet: View {
                             HStack {
                                 Text(name).fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 8)
-                                ShareLink(item: Self.invite, message: Text("Join me on Modula")) {
+                                Button {
+                                    shareItem = ShareSheetItem(.link(url: Self.invite, title: "Join me on Modula"))
+                                } label: {
                                     Text("Invite").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                                 }
                                 .buttonStyle(.plain)
@@ -2625,6 +2628,7 @@ struct CallsDeviceContactsSheet: View {
             .navigationTitle("Find Friends")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { MessagesDoneButton { dismiss() } } }
+            .modulaShareSheet(item: $shareItem)
         }
     }
 

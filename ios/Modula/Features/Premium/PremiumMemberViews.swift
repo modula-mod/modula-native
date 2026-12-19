@@ -669,7 +669,7 @@ struct PremiumPossibilitiesView: View {
         SettingsScrollCanvas {
             PremiumMasthead(
                 eyebrow: "PREMIUM",
-                title: "More possibilities with Modula.",
+                title: "More possibilities with modula.",
                 subtitle: "More reach. More room. More expression.",
                 unit: .premiumGold
             )

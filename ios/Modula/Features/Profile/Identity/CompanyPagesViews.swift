@@ -115,6 +115,7 @@ struct PageManagementView: View {
 
                 SettingsGroup(title: "About", subtitle: "The long-form About section on the page's identity. The short bio stays on the identity itself.") {
                     TextField("About (optional)", text: $about, axis: .vertical)
+                        .modulaTextFieldStyle(.plain)
                         .lineLimit(3...8)
                         .padding(.vertical, 8)
                 }
@@ -124,8 +125,10 @@ struct PageManagementView: View {
                         ForEach(links.indices, id: \.self) { index in
                             VStack(alignment: .leading, spacing: 6) {
                                 TextField("Label, e.g. Website", text: $links[index].label)
+                                    .modulaTextFieldStyle(.plain)
                                 HStack(spacing: 8) {
                                     TextField("https://…", text: $links[index].url)
+                                        .modulaTextFieldStyle(.plain)
                                         .textInputAutocapitalization(.never)
                                         .autocorrectionDisabled()
                                         .keyboardType(.URL)
@@ -189,6 +192,7 @@ struct PageManagementView: View {
                                 }
                             }
                             TextField("Away line while closed (optional)", text: $awayMessage, axis: .vertical)
+                                .modulaTextFieldStyle(.plain)
                                 .lineLimit(1...3)
                         }
                     }
@@ -480,6 +484,7 @@ struct PageTeamView: View {
                 SettingsGroup(title: "Grant a role", subtitle: "By handle — roles attach to a person's own identity, never to another page. Granting an Admin asks you to confirm it's you first.") {
                     VStack(alignment: .leading, spacing: 12) {
                         TextField("Handle, e.g. alex", text: $grantHandle)
+                            .modulaTextFieldStyle(.plain)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         ModulaSegmentedControl("Role", selection: $grantRole, segments: roleOptions)
@@ -611,9 +616,11 @@ struct PagePeopleView: View {
                 SettingsGroup(title: "Invite", subtitle: "Propose a person and their title. Nothing is displayed until they accept the title as written.") {
                     VStack(alignment: .leading, spacing: 12) {
                         TextField("Handle, e.g. alex", text: $inviteHandle)
+                            .modulaTextFieldStyle(.plain)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         TextField("Title, e.g. Designer", text: $inviteTitle)
+                            .modulaTextFieldStyle(.plain)
                     }
                     .padding(.vertical, 8)
                 }
@@ -844,9 +851,11 @@ struct RequestAffiliationView: View {
                 SettingsGroup(title: "Page") {
                     VStack(alignment: .leading, spacing: 12) {
                         TextField("Page handle, e.g. milea-studio", text: $pageHandle)
+                            .modulaTextFieldStyle(.plain)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         TextField("Your title, e.g. Designer", text: $title)
+                            .modulaTextFieldStyle(.plain)
                     }
                     .padding(.vertical, 8)
                 }

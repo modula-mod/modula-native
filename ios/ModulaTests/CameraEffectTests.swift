@@ -989,3 +989,21 @@ final class StoryCameraPolicyTests: XCTestCase {
         XCTAssertEqual(StoryCameraZoom.label(3.42), "3.4×")
     }
 }
+
+
+/// B8 — presenting the camera never requests access: an undetermined
+/// status shows the permission state and waits for an explicit tap.
+final class CameraPermissionGateTests: XCTestCase {
+    func testNotDeterminedAsksFirstAndNeverRuns() {
+        XCTAssertEqual(CameraPermissionGate.startAction(for: .notDetermined), .askFirst)
+    }
+
+    func testAuthorizedRuns() {
+        XCTAssertEqual(CameraPermissionGate.startAction(for: .authorized), .run)
+    }
+
+    func testDeniedAndRestrictedAreDenied() {
+        XCTAssertEqual(CameraPermissionGate.startAction(for: .denied), .denied)
+        XCTAssertEqual(CameraPermissionGate.startAction(for: .restricted), .denied)
+    }
+}

@@ -358,7 +358,12 @@ struct ChannelsScreen: View {
             await store.refreshList(filter)
         }
         .sheet(isPresented: $showCreate) {
-            NavigationStack { ChannelCreateView() }
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack { ChannelCreateView() }
+                }
+            }
+            .modulaSheetStyle()
         }
         .alert("Channels", isPresented: $showBlockAlert) {
             Button("OK", role: .cancel) {}
@@ -800,14 +805,24 @@ struct ChannelDetailView: View {
         .task { await load() }
         .modulaRefreshable { await load() }
         .sheet(isPresented: $showComposer) {
-            if let channel {
-                NavigationStack { ChannelComposerSheet(channel: channel) }
+            Group {
+                ModulaSheet(sizing: .full) {
+                    if let channel {
+                        NavigationStack { ChannelComposerSheet(channel: channel) }
+                    }
+                }
             }
+            .modulaSheetStyle()
         }
         .sheet(isPresented: $showEdit) {
-            if let channel {
-                NavigationStack { ChannelEditView(channel: channel) }
+            Group {
+                ModulaSheet(sizing: .full) {
+                    if let channel {
+                        NavigationStack { ChannelEditView(channel: channel) }
+                    }
+                }
             }
+            .modulaSheetStyle()
         }
         .alert("Channels", isPresented: $showBlockAlert) {
             Button("OK", role: .cancel) {}
@@ -2018,6 +2033,7 @@ struct ChannelCreateView: View {
             }
             Section("Channel") {
                 TextField("Channel name", text: $title)
+                    .modulaTextFieldStyle(.plain)
                     .focused($focus, equals: .title)
                     .submitLabel(.next)
                     .onSubmit { focus = .description }
@@ -2028,6 +2044,7 @@ struct ChannelCreateView: View {
                 // Find 921: Name's return key goes here; this multiline
                 // field keeps Return for new lines and never creates.
                 TextField("What is this channel about? (optional)", text: $description, axis: .vertical)
+                    .modulaTextFieldStyle(.plain)
                     .lineLimit(3...)
                     .focused($focus, equals: .description)
                     .accessibilityIdentifier("channels.create.description")
@@ -2112,6 +2129,7 @@ struct ChannelEditView: View {
             }
             Section("Channel") {
                 TextField("Channel name", text: $title)
+                    .modulaTextFieldStyle(.plain)
                     .focused($focus, equals: .title)
                     .submitLabel(.next)
                     .onSubmit { focus = .description }
@@ -2120,6 +2138,7 @@ struct ChannelEditView: View {
                     .font(.caption)
                     .foregroundStyle(trimmedTitle.count > 80 ? .red : .secondary)
                 TextField("What is this channel about? (optional)", text: $description, axis: .vertical)
+                    .modulaTextFieldStyle(.plain)
                     .lineLimit(3...)
                     .focused($focus, equals: .description)
                     .accessibilityIdentifier("channels.edit.description")

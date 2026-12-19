@@ -1562,13 +1562,17 @@ struct ProfileView: View {
         .task(id: profile.handle) { await app.stories.loadHighlights(handle: profile.handle) }
         .sheet(item: $openHighlight) { ref in
             Group {
-                StoryHighlightSheet(highlightID: ref.id, ownerHandle: profile.handle) { editingHighlight = ref }
+                ModulaSheet(sizing: .full) {
+                    StoryHighlightSheet(highlightID: ref.id, ownerHandle: profile.handle) { editingHighlight = ref }
+                }
             }
             .modulaSheetStyle()
         }
         .sheet(item: $editingHighlight) { ref in
             Group {
-                StoryHighlightEditor(highlightID: ref.id.hasPrefix("new:") ? nil : ref.id, ownerHandle: profile.handle)
+                ModulaSheet(sizing: .form) {
+                    StoryHighlightEditor(highlightID: ref.id.hasPrefix("new:") ? nil : ref.id, ownerHandle: profile.handle)
+                }
             }
             .modulaSheetStyle()
         }

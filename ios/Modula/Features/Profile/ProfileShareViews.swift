@@ -411,6 +411,7 @@ struct ModulaCodeView: View {
     @State private var appeared = false
     @State private var exportImage: UIImage?
     @State private var avatarImage: UIImage?
+    @State private var shareItem: ShareSheetItem?
     @AppStorage("modulaCode.brightnessBoost") private var brightnessBoost = true
     @Environment(\.scenePhase) private var scenePhase
 
@@ -459,6 +460,7 @@ struct ModulaCodeView: View {
                 }
             }
         }
+        .modulaShareSheet(item: $shareItem)
         .onAppear {
             mode = subject == nil ? .scan : initialMode
             withAnimation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.8)) { appeared = true }
@@ -703,7 +705,9 @@ struct ModulaCodeView: View {
                     .modulaGlass(in: Capsule(), interactive: true)
                     .disabled(exportImage == nil)
                     .accessibilityIdentifier("modulaCode.save")
-                    ShareLink(item: subject.url) {
+                    Button {
+                        shareItem = ShareSheetItem(.link(url: subject.url, title: subject.title))
+                    } label: {
                         actionLabel("Share Link", symbol: "paperplane", prominent: false)
                     }
                     .buttonStyle(.plain)

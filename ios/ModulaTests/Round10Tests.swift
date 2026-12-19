@@ -153,3 +153,64 @@ final class Round10Tests: XCTestCase {
         XCTAssertFalse(ModulaTabBarBadgeKind.shouldPulse(from: .count(4), to: .count(4)))
     }
 }
+
+
+// MARK: - Loading-state law (audit B3)
+
+final class ModulaLoadLawTests: XCTestCase {
+
+    func testLoadTimeoutBoundary() {
+        XCTAssertFalse(ModulaLoadTimeout.hasTimedOut(after: .zero))
+        XCTAssertFalse(ModulaLoadTimeout.hasTimedOut(after: ModulaLoadTimeout.limit - .milliseconds(1)))
+        XCTAssertTrue(ModulaLoadTimeout.hasTimedOut(after: ModulaLoadTimeout.limit))
+        XCTAssertTrue(ModulaLoadTimeout.hasTimedOut(after: ModulaLoadTimeout.limit + .seconds(30)))
+    }
+
+    func testLoadTimeoutRemainingClamps() {
+        XCTAssertEqual(ModulaLoadTimeout.remaining(after: .zero), ModulaLoadTimeout.limit)
+        XCTAssertEqual(ModulaLoadTimeout.remaining(after: ModulaLoadTimeout.limit), .zero)
+        XCTAssertEqual(ModulaLoadTimeout.remaining(after: .seconds(60)), .zero)
+        // A clock read before the start mark counts as no time passed.
+        XCTAssertEqual(ModulaLoadTimeout.remaining(after: .seconds(-5)), ModulaLoadTimeout.limit)
+        XCTAssertFalse(ModulaLoadTimeout.hasTimedOut(after: .seconds(-5)))
+    }
+
+    /// The timeout transition: under the limit the surface keeps loading;
+    /// at it, the error shows — and a stale small tick never un-shows it.
+    func testWatchTimesOutAndStaysTimedOut() {
+        var watch = ModulaLoadWatch()
+        XCTAssertFalse(watch.showsError)
+        watch.elapse(ModulaLoadTimeout.limit - .seconds(1))
+        XCTAssertFalse(watch.showsError)
+        watch.elapse(ModulaLoadTimeout.limit)
+        XCTAssertTrue(watch.showsError)
+        watch.elapse(.zero)
+        XCTAssertTrue(watch.showsError)
+    }
+
+    /// Retry re-invokes the load exactly once and restarts the clock, so
+    /// the retried load gets the full limit again before it can time out.
+    func testWatchRetryReinvokesTheLoadAndResetsTheClock() {
+        var watch = ModulaLoadWatch()
+        watch.elapse(.seconds(120))
+        XCTAssertTrue(watch.showsError)
+        var invocations = 0
+        watch.retry { invocations += 1 }
+        XCTAssertEqual(invocations, 1)
+        XCTAssertFalse(watch.showsError)
+        watch.elapse(ModulaLoadTimeout.limit - .seconds(1))
+        XCTAssertFalse(watch.showsError)
+    }
+
+    /// A load that lands (or a fresh visit) starts from a clean watch:
+    /// success never leaves the surface stuck on the timeout error.
+    func testWatchFreshLoadAfterSuccessIsNotStuckOnTheError() {
+        var watch = ModulaLoadWatch()
+        watch.elapse(.seconds(120))
+        XCTAssertTrue(watch.showsError)
+        watch.start()
+        XCTAssertFalse(watch.showsError)
+        watch.elapse(.seconds(1))
+        XCTAssertFalse(watch.showsError)
+    }
+}
