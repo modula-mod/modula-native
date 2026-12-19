@@ -1510,15 +1510,32 @@ struct ModulaIslandHost: View {
 
     private var calm: Bool { ModulaEffectGate.reduceMotion(systemReduceMotion) }
 
+    /// The host ignores the safe area so the seed can sit on the
+    /// hardware cutout, which makes its own GeometryReader report a
+    /// zero top inset (verified live on the simulator, 2026-12-19:
+    /// safeTop printed 0.0, so the metrics silently resolved to the
+    /// home-button bar style and the settle anchor floored at
+    /// 20 + 8 = 28 pt, inside the cutout band). The window still
+    /// knows the real inset; the metrics and the send layer are
+    /// resolved against it.
+    private var hostSafeAreaTop: CGFloat {
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+        let windows = scenes.flatMap(\.windows)
+        let window = windows.first(where: \.isKeyWindow) ?? windows.first
+        return window?.safeAreaInsets.top ?? 0
+    }
+
     var body: some View {
         GeometryReader { geo in
+            let safeTop = max(geo.safeAreaInsets.top, hostSafeAreaTop)
             let metrics = IslandBannerMetrics.resolve(
-                safeAreaTop: geo.safeAreaInsets.top,
+                safeAreaTop: safeTop,
                 containerWidth: geo.size.width)
             ZStack(alignment: .top) {
                 pullLayer(metrics: metrics, containerWidth: geo.size.width)
                 toastLayer(metrics: metrics, containerWidth: geo.size.width)
-                IslandSendLayer(size: geo.size, safeTop: geo.safeAreaInsets.top, calm: calm)
+                IslandSendLayer(size: geo.size, safeTop: safeTop, calm: calm)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
