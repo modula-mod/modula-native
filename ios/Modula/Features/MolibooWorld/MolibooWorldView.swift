@@ -171,6 +171,58 @@ struct MolibooWorldView: View {
         return MolibooHomeStageGeometry.placement(
             container: metrics.size, safeAreaTop: metrics.safeAreaTop, scene: residentScene)
     }
+
+    /// Stage metrics are SETTLED numbers, never a live feed. The
+    /// reader reports on every layout pass, and arriving at the World
+    /// animates the container's width (the shell's entry transition),
+    /// so a cold open used to write a fresh metrics value -- and
+    /// re-place the stage, the painting and the whole facts sheet --
+    /// on every animation frame: 139 writes on one simulator arrival,
+    /// each a full home layout, the tap blocked ~5s; on Andrei's
+    /// phone the same storm ran past the 10s scene-update watchdog
+    /// (0x8BADF00D, 2026-12-19 18:49). A value is therefore applied
+    /// only once it REPEATS -- during any continuous animation no two
+    /// consecutive reports are ever equal, and at rest they always
+    /// are -- with a short timer as the backstop for a visit whose
+    /// layout goes quiet before a confirming second report arrives.
+    /// The first frame is unaffected: it reads the window fallback,
+    /// which is the settled size already.
+    private func settleHomeStageMetrics(_ metrics: MolibooHomeStageMetrics) {
+        if metrics == homeStageMetrics { homeStageMetricsCandidate = nil; return }
+        if metrics == homeStageMetricsCandidate {
+            homeStageMetrics = metrics
+            homeStageMetricsCandidate = nil
+            return
+        }
+        homeStageMetricsCandidate = metrics
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(200))
+            if homeStageMetricsCandidate == metrics, homeStageMetrics != metrics {
+                homeStageMetrics = metrics
+                homeStageMetricsCandidate = nil
+            }
+        }
+    }
+
+    /// The stage width settles the same way, for the same reason: it
+    /// only ever feeds the ripple's origin and the gaze maths, which
+    /// want the resting width, not 79 intermediate widths on an arrival.
+    private func settleStageWidth(_ width: CGFloat) {
+        if width == stageWidth { stageWidthCandidate = nil; return }
+        if width == stageWidthCandidate {
+            stageWidth = width
+            stageWidthCandidate = nil
+            return
+        }
+        stageWidthCandidate = width
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(200))
+            if stageWidthCandidate == width, stageWidth != width {
+                stageWidth = width
+                stageWidthCandidate = nil
+            }
+        }
+    }
     @State private var chat: MolibooChatModel?
     @State private var stage = MolibooStageState()
     @State private var genesisStore: MolibooGenesisStore?
@@ -240,6 +292,9 @@ struct MolibooWorldView: View {
     @State private var heroGlanceTarget: MolibooLifeGlance = .user
     @State private var heroGlanceToken = 0
     @State private var stageWidth: CGFloat = 1
+    /// The last unconfirmed stage-width report: a width is only
+    /// applied once it repeats (see settleStageWidth).
+    @State private var stageWidthCandidate: CGFloat?
     @State private var route: Route?
     @State private var showSwitcher = false
     @State private var switcherQuery = ""
@@ -268,6 +323,9 @@ struct MolibooWorldView: View {
     /// derived from it, so the painting and the being can never be
     /// anchored to two different screens.
     @State private var homeStageMetrics: MolibooHomeStageMetrics?
+    /// The last unconfirmed stage-metrics report: metrics are only
+    /// applied once they repeat (see settleHomeStageMetrics).
+    @State private var homeStageMetricsCandidate: MolibooHomeStageMetrics?
     @State private var scrollPosition = ScrollPosition(edge: .top)
     @State private var toast: String?
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -530,7 +588,7 @@ struct MolibooWorldView: View {
         AnyView(
         ZStack(alignment: .topLeading) {
             MolibooHomeStageMetricsReader { metrics in
-                if homeStageMetrics != metrics { homeStageMetrics = metrics }
+                settleHomeStageMetrics(metrics)
             }
             MolibooHomeStageView(scene: residentScene, period: period, dnaSky: dnaSky,
                                  careDimAmount: careProfile.stageDimAmount,
@@ -1272,7 +1330,7 @@ struct MolibooWorldView: View {
                     .accessibilityHint("Opens the stage where \(displayName) can move, be poked and tickled. Teasing can be turned off there.")
                 }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stageWidth = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { settleStageWidth($0) }
             // Gaze follows a finger or tap near the figure (§1.3); a touch is
             // also stage interaction, so it wakes a dozing companion at once.
             .simultaneousGesture(
