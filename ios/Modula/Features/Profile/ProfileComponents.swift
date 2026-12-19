@@ -222,8 +222,8 @@ extension View {
 /// stays the edge-to-edge crop Andrei approved. A regular-width
 /// thread is a real split view wherever it occurs, and
 /// Reduce Transparency gets no mirrored art under text at all.
-/// Moliboo home scenes already carry their own measured mirrored
-/// extension (MolibooHomeSceneGeometry, tested at iPad size) and are
+/// Moliboo home scenes anchor their own ground-measured art
+/// (MolibooHomeStageGeometry, tested at iPad size) and are
 /// deliberately not reworked here.
 enum ModulaArtworkExtensionPolicy {
     static let largerWindowMinimumWidth: CGFloat = 700
