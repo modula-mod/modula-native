@@ -33,9 +33,9 @@ final class NativeFoundationTests: XCTestCase {
         XCTAssertEqual(island.seedWidth, 125)
         XCTAssertEqual(island.seedHeight, 37)
         XCTAssertEqual(island.topPadding, 11)
-        // The settled body rests below the navigation header:
-        // safe-area top + 52, the glass pill's anchor.
-        XCTAssertEqual(island.settledBodyTop, 111)
+        // The settled body rests at the researched anchor:
+        // safe-area top + 8 (RESEARCH-POSITION.md, 2026-12-19).
+        XCTAssertEqual(island.settledBodyTop, 67)
         XCTAssertLessThan(island.seedWidth, island.expandedWidth)
 
         let notch = IslandBannerMetrics.resolve(safeAreaTop: 47, containerWidth: 390)

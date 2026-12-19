@@ -23,12 +23,16 @@ struct IslandBannerMetrics: Equatable {
     var expandedHeight: CGFloat
     /// Distance from the absolute top of the screen to the seed’s top edge.
     var topPadding: CGFloat
-    /// Absolute Y of the below-header anchor (safe-area top + 52):
-    /// the line the glass pill has always used, and the settle
-    /// the legacy gooey layout (IslandGooeyLayout) still pins.
-    /// The live toast morph no longer settles here: Draft 6
-    /// (2026-12-19) moved the pill up onto the seed's own top
-    /// line; see IslandToastGeometry.
+    /// Absolute Y of the settled capsule top: the runtime
+    /// safe-area top + 8 pt. Researched 2026-12-19 (see
+    /// islandfix-1219/RESEARCH-POSITION.md): the hardware
+    /// cutout top (11 pt) is the SYSTEM island's anchor, but
+    /// this capsule is app-owned content, and app content
+    /// belongs below the safe area with one standard 8 pt
+    /// step. On a 59 pt island phone the settle is 67 pt:
+    /// 19 pt clear of the cutout's foot (48 pt), and 44 pt
+    /// above the old below-header settle (111 pt). The legacy
+    /// gooey layout (IslandGooeyLayout) reads the same field.
     var settledBodyTop: CGFloat
 
     /// The hardware Dynamic Island cutout, as a device class:
@@ -47,10 +51,15 @@ struct IslandBannerMetrics: Equatable {
         let expandedWidth = min(max(containerWidth - 48, 160), 300)
         // Tall enough for icon + label; still reads as island material, not a card.
         let expandedHeight: CGFloat = 44
-        // The below-header anchor the glass pill already used:
-        // the navigation header (44 pt bar + a little air) ends
-        // here, so a settled body starting here covers nothing.
-        let settledBodyTop = max(safeAreaTop, 20) + 52
+        // The researched settle anchor: safe-area top + 8 pt
+        // (RESEARCH-POSITION.md, 2026-12-19). The two previous
+        // settles were both internal guesses: +52 (111 pt on a
+        // 59 pt phone) hung over the feed tab row, and the
+        // cutout top line (11 pt) put app content in the
+        // status/cutout band. +8 clears the safe area on every
+        // device class: 67 pt at a 59 pt inset, 70 at 62,
+        // 55 at a 47 pt notch, 28 at a 20 pt status bar.
+        let settledBodyTop = max(safeAreaTop, 20) + 8
 
         // Dynamic Island devices (14 Pro → current Pros / island phones): top inset ≥ 59.
         // The seed IS the hardware cutout: ~125 × 37 pt with its
@@ -1353,9 +1362,10 @@ enum IslandToastGeometry {
         var island: CGRect
         /// The ONE silhouette at this morph value: a capsule that
         /// is the island itself at morph 0 and the settled pill at
-        /// morph 1. Its top edge is the seed's top line at every
-        /// value -- the pill is the island grown, never a second
-        /// shape hung below it on a strand.
+        /// morph 1. Its top edge starts on the seed's top line and
+        /// travels to the researched settle anchor (safe-area
+        /// top + 8) as the morph completes -- one shape the whole
+        /// way, never a second shape hung below it on a strand.
         var body: CGRect
         var stretch: CGFloat
         var widen: CGFloat
@@ -1366,18 +1376,20 @@ enum IslandToastGeometry {
         var overshoot: CGFloat
     }
 
-    /// The content's top edge: the seed's top line at every morph
-    /// value, rest and settled exact. Until Draft 6 the body
-    /// travelled down to the below-header anchor
-    /// (metrics.settledBodyTop) and a neck strand spanned the
-    /// drop; on Andrei's phone the settled pill hung over the
-    /// feed tab row and the strand read as a pinched stem with
-    /// concave notches on both sides (2026-12-19). The pill now
-    /// stays at the top and grows out of the cutout; the
-    /// spring's overshoot goes into the capsule's size, never
-    /// into a downward dip.
+    /// The content's top edge: the seed's top line at morph 0,
+    /// the researched settle anchor (metrics.settledBodyTop:
+    /// safe-area top + 8) at morph 1, interpolated between.
+    /// History: the pre-Draft-6 body travelled to safe-area
+    /// + 52 on a neck strand and hung over the feed tab row;
+    /// Draft 6/7 pinned the top to the seed line (11 pt) and
+    /// the settled capsule sat in the status/cutout band --
+    /// the system island's anchor, not an app banner's
+    /// (Andrei, Draft 7: "sits way to high", 2026-12-19).
+    /// The spring's overshoot goes into the capsule's size,
+    /// never into a dip past the settle anchor.
     static func bodyTop(metrics: IslandBannerMetrics, morph: CGFloat) -> CGFloat {
-        metrics.topPadding
+        let t = min(max(morph, 0), 1)
+        return metrics.topPadding + (metrics.settledBodyTop - metrics.topPadding) * t
     }
 
     static func resolve(metrics: IslandBannerMetrics, containerWidth: CGFloat,
@@ -1402,7 +1414,9 @@ enum IslandToastGeometry {
         let w = (island.width + (bodySize.width - island.width) * widen) * bump * swell
         let h = (island.height + (bodySize.height - island.height) * stretch) * (1 + over * 0.35)
             + flow * 5 * stretch
-        let body = CGRect(x: (containerWidth - w) / 2, y: metrics.topPadding, width: w, height: h)
+        let body = CGRect(x: (containerWidth - w) / 2,
+                          y: bodyTop(metrics: metrics, morph: morph),
+                          width: w, height: h)
         return Layout(island: island, body: body,
                       stretch: stretch, widen: widen, flow: flow, overshoot: over)
     }
@@ -1496,15 +1510,32 @@ struct ModulaIslandHost: View {
 
     private var calm: Bool { ModulaEffectGate.reduceMotion(systemReduceMotion) }
 
+    /// The host ignores the safe area so the seed can sit on the
+    /// hardware cutout, which makes its own GeometryReader report a
+    /// zero top inset (verified live on the simulator, 2026-12-19:
+    /// safeTop printed 0.0, so the metrics silently resolved to the
+    /// home-button bar style and the settle anchor floored at
+    /// 20 + 8 = 28 pt, inside the cutout band). The window still
+    /// knows the real inset; the metrics and the send layer are
+    /// resolved against it.
+    private var hostSafeAreaTop: CGFloat {
+        let scenes = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+        let windows = scenes.flatMap(\.windows)
+        let window = windows.first(where: \.isKeyWindow) ?? windows.first
+        return window?.safeAreaInsets.top ?? 0
+    }
+
     var body: some View {
         GeometryReader { geo in
+            let safeTop = max(geo.safeAreaInsets.top, hostSafeAreaTop)
             let metrics = IslandBannerMetrics.resolve(
-                safeAreaTop: geo.safeAreaInsets.top,
+                safeAreaTop: safeTop,
                 containerWidth: geo.size.width)
             ZStack(alignment: .top) {
                 pullLayer(metrics: metrics, containerWidth: geo.size.width)
                 toastLayer(metrics: metrics, containerWidth: geo.size.width)
-                IslandSendLayer(size: geo.size, safeTop: geo.safeAreaInsets.top, calm: calm)
+                IslandSendLayer(size: geo.size, safeTop: safeTop, calm: calm)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
