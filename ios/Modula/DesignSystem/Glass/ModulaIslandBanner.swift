@@ -23,11 +23,12 @@ struct IslandBannerMetrics: Equatable {
     var expandedHeight: CGFloat
     /// Distance from the absolute top of the screen to the seed’s top edge.
     var topPadding: CGFloat
-    /// Absolute Y the settled toast body's top edge rests at:
-    /// below the navigation header, never over it. The glass pill
-    /// has always used this anchor (safe-area top + 52); the
-    /// island body now settles at the same line and stays
-    /// connected to the cutout by its neck (see IslandToastGeometry).
+    /// Absolute Y of the below-header anchor (safe-area top + 52):
+    /// the line the glass pill has always used, and the settle
+    /// the legacy gooey layout (IslandGooeyLayout) still pins.
+    /// The live toast morph no longer settles here: Draft 6
+    /// (2026-12-19) moved the pill up onto the seed's own top
+    /// line; see IslandToastGeometry.
     var settledBodyTop: CGFloat
 
     /// The hardware Dynamic Island cutout, as a device class:
@@ -1342,23 +1343,20 @@ enum ModulaToastPresenterChoice: Equatable {
 // MARK: - Island toast geometry
 
 enum IslandToastGeometry {
-    /// How far the neck reaches into the island and into the body,
-    /// so blur and threshold can never pinch it apart.
-    static let neckOverlap: CGFloat = 14
     /// How far past settled the expansion spring's overshoot may
     /// carry the geometry. The spring itself settles near 0.06;
     /// the cap keeps a wild value from blowing the shape up.
     static let maxOvershoot: CGFloat = 0.16
 
     struct Layout: Equatable {
+        /// The hardware seed rect: the shape at morph 0.
         var island: CGRect
+        /// The ONE silhouette at this morph value: a capsule that
+        /// is the island itself at morph 0 and the settled pill at
+        /// morph 1. Its top edge is the seed's top line at every
+        /// value -- the pill is the island grown, never a second
+        /// shape hung below it on a strand.
         var body: CGRect
-        var neck: CGRect
-        /// The liquid bead that leads the flow out of the island:
-        /// it swells at the cutout's foot, rides the neck down
-        /// into the forming body and is absorbed before the shape
-        /// settles. Zero-size at rest and at settled.
-        var drip: CGRect
         var stretch: CGFloat
         var widen: CGFloat
         /// 0 at rest and at settled, 1 mid-flow: the shape is
@@ -1368,23 +1366,18 @@ enum IslandToastGeometry {
         var overshoot: CGFloat
     }
 
+    /// The content's top edge: the seed's top line at every morph
+    /// value, rest and settled exact. Until Draft 6 the body
+    /// travelled down to the below-header anchor
+    /// (metrics.settledBodyTop) and a neck strand spanned the
+    /// drop; on Andrei's phone the settled pill hung over the
+    /// feed tab row and the strand read as a pinched stem with
+    /// concave notches on both sides (2026-12-19). The pill now
+    /// stays at the top and grows out of the cutout; the
+    /// spring's overshoot goes into the capsule's size, never
+    /// into a downward dip.
     static func bodyTop(metrics: IslandBannerMetrics, morph: CGFloat) -> CGFloat {
-        let t = min(max(morph, 0), 1)
-        let over = min(max(morph - 1, 0), maxOvershoot)
-        // Settled (morph 1) and rest (morph 0) are exact -- the
-        // tests pin them. Overshoot dips the body a breath lower
-        // before the spring pulls it back up into place.
-        //
-        // The settle used to be the island's foot + 6 pt, which
-        // IS the header band: every message covered the wordmark
-        // or the header capsule (Andrei, 2026-12-18). The body
-        // now travels to the below-header anchor the glass pill
-        // already used (metrics.settledBodyTop) and rests there;
-        // the neck spans the whole drop at every morph value, so
-        // the shape is still one piece grown from the cutout.
-        return metrics.topPadding
-            + (metrics.settledBodyTop - metrics.topPadding) * t
-            + over * 20
+        metrics.topPadding
     }
 
     static func resolve(metrics: IslandBannerMetrics, containerWidth: CGFloat,
@@ -1393,43 +1386,24 @@ enum IslandToastGeometry {
                             width: metrics.seedWidth, height: metrics.seedHeight)
         let t = min(max(morph, 0), 1)
         let over = min(max(morph - 1, 0), maxOvershoot)
-        // Stretch leads, widen trails: the shape pours down out of
-        // the cutout first, then spreads sideways into the toast.
-        // The old staging (stretch done by 0.55, widen from 0.3)
-        // read as a quick pop; the flow now has a visible journey.
+        // Stretch leads, widen trails: the capsule lengthens a
+        // breath first, then spreads sideways into the toast.
+        // Both interpolate the ONE body rect between the seed
+        // rect and the settled pill rect -- there is no neck, no
+        // bead and no second shape for a waist to form between.
         let stretch = smoothstepToast(0, 0.5, t)
         let widen = smoothstepToast(0.32, 1, t)
         let flow = sin(.pi * t)
-        // Mid-flow the forming body runs a little long and wide --
-        // liquid under tension -- and the overshoot swells it once
-        // more before it settles into the pinned settled shape.
+        // Mid-flow the capsule runs a little long and wide --
+        // liquid under tension -- and the overshoot swells it
+        // once more before it settles into the pinned settled
+        // shape.
         let swell = 1 + flow * 0.03 + over * 0.5
         let w = (island.width + (bodySize.width - island.width) * widen) * bump * swell
-        let h = (island.height + (bodySize.height - island.height) * widen) * (1 + over * 0.35)
+        let h = (island.height + (bodySize.height - island.height) * stretch) * (1 + over * 0.35)
             + flow * 5 * stretch
-        let body = CGRect(x: (containerWidth - w) / 2,
-                          y: bodyTop(metrics: metrics, morph: morph), width: w, height: h)
-        // The neck is a strand: widest while the shape is still
-        // mostly island, thinnest while the flow is running, and
-        // it always starts inside the island and ends inside the
-        // body, at every morph value including the overshoot.
-        let neckW = island.width * (0.58 - 0.16 * widen - 0.14 * flow - over * 0.2)
-        let neckTop = island.maxY - neckOverlap
-        let neck = CGRect(x: (containerWidth - neckW) / 2, y: neckTop, width: neckW,
-                          height: max(0, body.minY + neckOverlap - neckTop))
-        // The bead. Pure function of morph, so dismissal runs the
-        // same film backwards: the body shrinks, the bead reforms
-        // at its head and is swallowed back into the cutout.
-        let dripAmount = smoothstepToast(0.03, 0.2, t) * (1 - smoothstepToast(0.52, 0.82, t))
-        let dripDiameter = 34 * dripAmount
-        let dripTravel = smoothstepToast(0.05, 0.58, t)
-        let dripRestY = island.maxY - 2
-        let dripSettledY = body.minY + min(body.height * 0.42, 20)
-        let dripCenterY = dripRestY + (dripSettledY - dripRestY) * dripTravel
-        let drip = CGRect(x: (containerWidth - dripDiameter) / 2,
-                          y: dripCenterY - dripDiameter / 2,
-                          width: dripDiameter, height: dripDiameter)
-        return Layout(island: island, body: body, neck: neck, drip: drip,
+        let body = CGRect(x: (containerWidth - w) / 2, y: metrics.topPadding, width: w, height: h)
+        return Layout(island: island, body: body,
                       stretch: stretch, widen: widen, flow: flow, overshoot: over)
     }
 }
@@ -1450,45 +1424,22 @@ private struct IslandToastMorph: View, @MainActor Animatable {
         let layout = IslandToastGeometry.resolve(
             metrics: metrics, containerWidth: containerWidth,
             bodySize: bodySize, morph: morph, bump: bump)
-        let island = layout.island
         let body = layout.body
-        let neck = layout.neck
-        Canvas { ctx, _ in
-            ctx.addFilter(.alphaThreshold(min: 0.5, color: .black))
-            // One blur at every morph value. The old radius breathed
-            // with the flow (6 → 11 → 6), so the threshold fusion
-            // fattened the island cluster more than the body
-            // mid-flight and the silhouette read lumpy and
-            // asymmetric on device (Andrei, 2026-12-19). A constant
-            // fusion behaves identically at every value; the
-            // spring alone carries the motion.
-            ctx.addFilter(.blur(radius: 8))
-            ctx.drawLayer { layer in
-                layer.fill(Path(roundedRect: island, cornerRadius: island.height / 2), with: .color(.black))
-                if morph > 0.01 {
-                    // Continuous radius: the old 58 pt switch
-                    // popped the body's corners mid-morph.
-                    layer.fill(Path(roundedRect: body, cornerRadius: min(28, body.height / 2, body.width / 2)), with: .color(.black))
-                    if neck.height > 0 {
-                        // A capsule, not an ellipse: an ellipse is
-                        // thinnest exactly where it meets the two
-                        // shapes it has to join.
-                        layer.fill(Path(roundedRect: neck, cornerRadius: neck.width / 2), with: .color(.black))
-                    }
-                    if layout.drip.width > 1 {
-                        // The bead leading the flow; under blur +
-                        // threshold it never reads as a separate
-                        // circle, only as the strand swelling as it
-                        // pours -- and swelling again on the way
-                        // back as the toast melts into the island.
-                        layer.fill(Path(ellipseIn: layout.drip), with: .color(.black))
-                    }
-                }
-            }
-        }
-        .frame(width: containerWidth, height: max(body.maxY + 30, island.maxY + 30))
-        .frame(maxWidth: .infinity, alignment: .top)
-        .accessibilityHidden(true)
+        // One capsule, drawn exactly as the geometry resolves
+        // it -- no blur, no alpha threshold. The old composite
+        // (island + body + neck strand + bead, fused under a
+        // blur of 8 and a 0.5 threshold) fattened the 125 x 37
+        // seed past the real cutout and pinched the strand
+        // into a waist with concave notches on both sides
+        // (Andrei, Draft 6, 2026-12-19). A single rounded rect
+        // renders at exactly the resolved size at every morph
+        // value: at rest the seed IS the cutout, mid-morph it
+        // is one growing capsule, and settled it is the pill.
+        Path(roundedRect: body, cornerRadius: body.height / 2)
+            .fill(.black)
+            .frame(width: containerWidth, height: body.maxY + 30)
+            .frame(maxWidth: .infinity, alignment: .top)
+            .accessibilityHidden(true)
     }
 }
 
@@ -1618,7 +1569,7 @@ struct ModulaIslandHost: View {
         if let next {
             if calm {
                 // Reduced motion: no morph. The settled silhouette
-                // (island + neck + body at morph 1) fades in and
+                // (the one capsule at morph 1) fades in and
                 // out in place — the confirmation still comes from
                 // the island, it simply does not travel to get there.
                 displayed = next
@@ -1650,8 +1601,8 @@ struct ModulaIslandHost: View {
             }
             return
         }
-        // The melt back: the same film in reverse — body shrinks,
-        // bead reforms, strand swallows it into the cutout. Nearly
+        // The melt back: the same film in reverse — the capsule
+        // shrinks back into the cutout it grew from. Nearly
         // critically damped so it pours home without bouncing,
         // and the view outlives the whole journey.
         withAnimation(.spring(response: 0.5, dampingFraction: 0.86)) { morph = 0 }
