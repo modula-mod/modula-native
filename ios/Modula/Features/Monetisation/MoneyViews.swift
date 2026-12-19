@@ -148,11 +148,7 @@ struct MoneyPanelDoor: View {
         switch style {
         case .settings:
             SettingsGroup(title: "Money") {
-                SettingsTileRow(
-                    title: "Money",
-                    subtitle: preview ? "Developer preview — not working" : "Tips and receipts",
-                    symbol: "heart.circle.fill"
-                ) { showsPanel = true }
+                ModulaListRow(title: "Money", subtitle: preview ? "Developer preview — not working" : "Tips and receipts", symbol: "heart.circle.fill", action: { showsPanel = true }, style: .settingsTile)
                 .accessibilityIdentifier("settings.money")
             }
         case .identity:
@@ -562,9 +558,7 @@ struct MoneyPanelView: View {
                 }
             }
             Divider().padding(.leading, 54)
-            SettingsTileRow(
-                title: "Full details", subtitle: limitsLine, symbol: "questionmark.circle"
-            ) { showsHelp = true }
+            ModulaListRow(title: "Full details", subtitle: limitsLine, symbol: "questionmark.circle", action: { showsHelp = true }, style: .settingsTile)
             .accessibilityIdentifier("money.help.details")
         }
     }

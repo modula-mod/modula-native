@@ -39,11 +39,11 @@ struct CameraSettingsHost: View {
                     SettingsDivider()
                     accessRow("Microphone", symbol: "mic", status: microphoneStatus)
                     SettingsDivider()
-                    SettingsNavigationRow(title: "Open iOS Settings", subtitle: "Modula’s own page, with Camera and Microphone", symbol: "gear") {
+                    ModulaListRow(title: "Open iOS Settings", subtitle: "Modula’s own page, with Camera and Microphone", symbol: "gear", action: {
                         if let url = URL(string: UIApplication.openSettingsURLString) {
                             UIApplication.shared.open(url)
                         }
-                    }
+                    }, style: .settingsTile)
                 }
             }
         }
@@ -154,9 +154,9 @@ struct WidgetsSettingsHost: View {
                 // the Board is the real widget surface today, so this page
                 // leads there instead of ending at previews.
                 SettingsGroup(title: "Available now") {
-                    SettingsNavigationRow(title: "Your Board", subtitle: "Clock, checklist, drafts, Moliboo and more — arranged by you", symbol: "square.grid.2x2") {
+                    ModulaListRow(title: "Your Board", subtitle: "Clock, checklist, drafts, Moliboo and more — arranged by you", symbol: "square.grid.2x2", action: {
                         app.navigation.push(.board)
-                    }
+                    }, style: .settingsTile)
                 }
                 SettingsAPIFootnote(text: "Home Screen and Lock Screen widgets aren’t available yet, so there is nothing to add from here. The Board inside Modula is real today.")
             }

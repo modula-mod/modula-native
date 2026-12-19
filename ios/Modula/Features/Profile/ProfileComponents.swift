@@ -25,6 +25,12 @@ import UIKit
 /// and no inset change at the threshold to jump -- release is the
 /// scroll view's own bounce back, and the indicator simply stays
 /// until the data lands.
+///
+/// 2026-12-19: the island answers on this page too -- the seed grows
+/// on the cutout while the finger pulls and the refresh runs as an
+/// island session (see ProfileCoverRefreshModifier). The cover still
+/// wins the band: no system control, no revealed band, and the coin
+/// keeps naming the pull stage over the stretched cover.
 enum ProfileScrollMath {
     /// Pull that arms a refresh. Shorter than Home's 108: there is no
     /// chooser to read here, only a cover stretching, and the stretch
@@ -114,41 +120,38 @@ final class ProfileRefreshState {
 }
 
 /// One glass coin over the cover: a ring that fills with the finger, an
-/// arrow that turns as it fills, the accent and a tick when armed, and
-/// a real spinner while the refresh runs. It sits below the toolbar
-/// band, over the stretched cover -- never in a revealed band, because
-/// there is no band any more.
+/// arrow that turns as it fills, the accent and a tick when armed. It
+/// names only the stage the finger is choosing; the refresh itself is
+/// the island's (2026-12-19, the Chats pattern), so the coin never
+/// spins for a running refresh. It sits below the toolbar band, over
+/// the stretched cover -- never in a revealed band, because there is
+/// no band any more.
 private struct ProfileRefreshIndicator: View {
     let state: ProfileRefreshState
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let progress = state.refreshing ? 1 : ProfileScrollMath.pullProgress(pull: state.pull)
-        if state.refreshing || state.pull > 6 {
+        let progress = ProfileScrollMath.pullProgress(pull: state.pull)
+        if !state.refreshing, state.pull > 6 {
             ZStack {
-                if state.refreshing {
-                    ProgressView()
-                        .controlSize(.small)
-                } else {
-                    Circle()
-                        .trim(from: 0, to: progress)
-                        .stroke(app.appearance.liveAccent,
-                                style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                        .padding(3)
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(state.armed ? app.appearance.liveAccent : Color.secondary)
-                        .rotationEffect(.degrees(reduceMotion ? 0 : Double(progress) * 160))
-                }
+                Circle()
+                    .trim(from: 0, to: progress)
+                    .stroke(app.appearance.liveAccent,
+                            style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .padding(3)
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(state.armed ? app.appearance.liveAccent : Color.secondary)
+                    .rotationEffect(.degrees(reduceMotion ? 0 : Double(progress) * 160))
             }
             .frame(width: 38, height: 38)
             .background(.regularMaterial, in: Circle())
             .overlay { Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1) }
             .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
             .scaleEffect(reduceMotion ? 1 : 0.82 + 0.18 * progress)
-            .opacity(state.refreshing ? 1 : Double(min(state.pull / 28, 1)))
+            .opacity(Double(min(state.pull / 28, 1)))
             .padding(.top, ProfileFullBleedMetrics.windowSafeAreaTop + 52)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
@@ -161,9 +164,18 @@ private struct ProfileRefreshIndicator: View {
 /// geometry; this only reads the pull, arms and cancels by the shared
 /// maths, and runs the page's real refresh once on release. VoiceOver
 /// gets the same Refresh action the system control would have offered.
+///
+/// The island answers here too (Andrei, 2026-12-19: the island must
+/// work on Profile and everywhere else there is a pull): while the
+/// finger pulls, the pull is published to the shared centre and
+/// ModulaIslandHost grows the seed on the cutout, and the refresh
+/// itself runs as an island session through the shared toast centre,
+/// exactly as on Home. What stays Profile's own is the cover: it
+/// stretches under the pull, and the coin over it names the stage.
 private struct ProfileCoverRefreshModifier: ViewModifier {
     let action: () async -> Void
     @State private var state = ProfileRefreshState()
+    @State private var ownerID = UUID()
 
     func body(content: Content) -> some View {
         content
@@ -173,6 +185,10 @@ private struct ProfileCoverRefreshModifier: ViewModifier {
                 max(0, -(geometry.contentOffset.y + geometry.contentInsets.top))
             } action: { _, pull in
                 state.pull = pull
+                // The shared centre carries the cycle's life, so shell
+                // chrome can hold its state for the whole pull and
+                // refresh, exactly as the shared pull modifier does.
+                ModulaPullOverlayCenter.shared.setEngaged(state.refreshing || pull > 0.5)
                 guard !state.refreshing else { return }
                 if pull >= ProfileScrollMath.refreshThreshold, !state.armed {
                     state.armed = true
@@ -191,16 +207,54 @@ private struct ProfileCoverRefreshModifier: ViewModifier {
                 if refresh { Task { await run() } }
             }
             .overlay(alignment: .top) { ProfileRefreshIndicator(state: state) }
+            .onChange(of: overlayState) { _, newState in publish(newState) }
+            .onDisappear { ModulaPullOverlayCenter.shared.clear(owner: ownerID) }
             .accessibilityAction(named: "Refresh") {
                 Task { await run() }
             }
     }
 
+    /// The island seed state for the shared centre: the finger's pull
+    /// progress and nothing else. Refresh-only -- the cover page has
+    /// no sideways destinations, so there is never a chooser -- and
+    /// nil while the refresh runs, so the island session takes over
+    /// the same silhouette the seed grew, as on Home.
+    private var overlayState: ModulaPullOverlayState? {
+        guard !state.refreshing else { return nil }
+        let progress = ProfileScrollMath.pullProgress(pull: state.pull)
+        guard progress > 0.05 else { return nil }
+        return ModulaPullOverlayState(
+            progress: progress,
+            chooserVisible: false,
+            chooserProgress: 0,
+            destination: .refresh,
+            refreshing: false,
+            interacting: state.interacting,
+            anchorY: 0,
+            liftsAboveContent: true,
+            includeSearch: false
+        )
+    }
+
+    private func publish(_ newState: ModulaPullOverlayState?) {
+        let center = ModulaPullOverlayCenter.shared
+        if let newState {
+            center.show(newState, owner: ownerID) { state.armed = false }
+        } else {
+            center.clear(owner: ownerID)
+        }
+    }
+
     private func run() async {
         guard !state.refreshing else { return }
         state.refreshing = true
-        await action()
+        // The refresh itself is the island's: the session capsule owns
+        // the presentation while the real work runs and melts back
+        // when it lands -- the same runRefresh every other pull in
+        // the app presents through.
+        await ModulaToastCenter.shared.runRefresh { await action() }
         state.refreshing = false
+        ModulaPullOverlayCenter.shared.setEngaged(false)
     }
 }
 
@@ -222,8 +276,8 @@ extension View {
 /// stays the edge-to-edge crop Andrei approved. A regular-width
 /// thread is a real split view wherever it occurs, and
 /// Reduce Transparency gets no mirrored art under text at all.
-/// Moliboo home scenes already carry their own measured mirrored
-/// extension (MolibooHomeSceneGeometry, tested at iPad size) and are
+/// Moliboo home scenes anchor their own ground-measured art
+/// (MolibooHomeStageGeometry, tested at iPad size) and are
 /// deliberately not reworked here.
 enum ModulaArtworkExtensionPolicy {
     static let largerWindowMinimumWidth: CGFloat = 700

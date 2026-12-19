@@ -27,9 +27,15 @@ final class NativeFoundationTests: XCTestCase {
     func testIslandBannerMetricsPreferIslandSeedOnTallSafeArea() {
         let island = IslandBannerMetrics.resolve(safeAreaTop: 59, containerWidth: 430)
         XCTAssertEqual(island.style, .island)
-        XCTAssertEqual(island.seedWidth, 168)
+        // The true hardware cutout (Andrei's researched
+        // dimensions, 2026-12-19): ~125 × 37, not the 168 pt
+        // Minimal Live Activity footprint the seed used before.
+        XCTAssertEqual(island.seedWidth, 125)
         XCTAssertEqual(island.seedHeight, 37)
         XCTAssertEqual(island.topPadding, 11)
+        // The settled body rests at the researched anchor:
+        // safe-area top + 8 (RESEARCH-POSITION.md, 2026-12-19).
+        XCTAssertEqual(island.settledBodyTop, 67)
         XCTAssertLessThan(island.seedWidth, island.expandedWidth)
 
         let notch = IslandBannerMetrics.resolve(safeAreaTop: 47, containerWidth: 390)
@@ -45,7 +51,7 @@ final class NativeFoundationTests: XCTestCase {
         let seed = IslandGooeyLayout.resolve(metrics: metrics, morph: 0, containerWidth: 430)
         XCTAssertFalse(seed.dripVisible)
         XCTAssertFalse(seed.bodyVisible)
-        XCTAssertEqual(seed.islandRect.width, 168, accuracy: 0.5)
+        XCTAssertEqual(seed.islandRect.width, 125, accuracy: 0.5)
 
         let drip = IslandGooeyLayout.resolve(metrics: metrics, morph: 0.22, containerWidth: 430)
         XCTAssertTrue(drip.dripVisible)
@@ -58,8 +64,19 @@ final class NativeFoundationTests: XCTestCase {
         XCTAssertTrue(expanded.bodyVisible)
         XCTAssertGreaterThan(expanded.bodyWidth, expanded.islandRect.width)
         XCTAssertGreaterThan(expanded.bodyRect.maxY, expanded.islandRect.maxY)
-        // Settled toast still hangs from the island (short neck gap), not a detached bottom bar.
-        XCTAssertLessThan(expanded.bodyRect.minY - expanded.islandRect.maxY, 12)
+        // Settled, the body rests below the navigation header
+        // (the metrics' settledBodyTop, in canvas coordinates) --
+        // never in the header band it used to cover -- and the
+        // neck still spans from inside the island to inside the
+        // body, so the longer drop never detaches it. Every part
+        // stays on the cutout's centre axis.
+        XCTAssertEqual(expanded.bodyRect.minY, metrics.settledBodyTop - metrics.topPadding, accuracy: 0.5)
+        XCTAssertTrue(expanded.neckVisible)
+        XCTAssertLessThan(expanded.neckRect.minY, expanded.islandRect.maxY)
+        XCTAssertGreaterThan(expanded.neckRect.maxY, expanded.bodyRect.minY)
+        XCTAssertEqual(expanded.neckRect.midX, 215, accuracy: 1)
+        XCTAssertEqual(expanded.bodyRect.midX, 215, accuracy: 1)
+        XCTAssertEqual(expanded.islandRect.midX, 215, accuracy: 1)
     }
 
     func testIslandGooeyMidMorphSnapshotRendersConnectedDrip() throws {

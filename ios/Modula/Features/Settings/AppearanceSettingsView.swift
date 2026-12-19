@@ -691,13 +691,13 @@ struct AppearanceSettingsView: View {
             VStack(spacing: 0) {
                 AppearanceMenuRow(title: "Module Branding", symbol: "paintbrush", selection: $store.moduleBranding, options: AppearanceStore.ModuleBranding.allCases, label: display).settingsAnchor("appearance.moduleBranding")
                 SettingsDivider()
-                SettingsNavigationRow(title: "App Icon", subtitle: "Current: \(store.appIcon.title)", symbol: "app.badge") {
+                ModulaListRow(title: "App Icon", subtitle: "Current: \(store.appIcon.title)", symbol: "app.badge", action: {
                     app.navigation.open(.settings(.appearance(.appIcon)))
-                }
+                }, style: .settingsTile)
                 SettingsDivider()
-                SettingsNavigationRow(title: "Full Appearance Preview", subtitle: nil, symbol: "rectangle.inset.filled") {
+                ModulaListRow(title: "Full Appearance Preview", subtitle: nil, symbol: "rectangle.inset.filled", action: {
                     app.navigation.open(.settings(.appearance(.preview)))
-                }
+                }, style: .settingsTile)
                 SettingsDivider()
                 Button(role: .destructive) { confirmsReset = true } label: {
                     Label("Reset Appearance", systemImage: "arrow.counterclockwise")

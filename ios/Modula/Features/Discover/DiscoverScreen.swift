@@ -187,7 +187,6 @@ struct DiscoverScreen: View {
             // strip half-covered by the floating tab bar when the shell
             // number alone came up short (B11).
             .padding(.bottom, max(shellChromeMetrics.contentBottomInset, SettingsInsets.bottom))
-            .modulaPullContentEffects()
             .modulaScrollsToTopOnReselect(.discover)
         }
         .onScrollGeometryChange(for: Bool.self) { [collapsed] geo in

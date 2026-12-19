@@ -163,9 +163,9 @@ struct SettingsSecurityCenter: View {
             SettingsAPIFootnote(text: recoveryError ?? "Recovery codes get you back in if you lose your device. New codes replace the old ones; store them somewhere safe. Codes are shown once.")
             SettingsGroup(title: "Where you're signed in", subtitle: "See each signed-in session and when it was last active.") {
                 VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-                    SettingsNavigationRow(title: "Devices and sessions", subtitle: "Each signed-in session, and when it was last active", symbol: "laptopcomputer.and.iphone") {
+                    ModulaListRow(title: "Devices and sessions", subtitle: "Each signed-in session, and when it was last active", symbol: "laptopcomputer.and.iphone", action: {
                         app.navigation.open(.settings(.account(.sessions)))
-                    }
+                    }, style: .settingsTile)
                     Text("Signing out all other devices at once is unavailable until the server can do it without also signing out this iPhone.")
                         .font(.footnote).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -174,17 +174,17 @@ struct SettingsSecurityCenter: View {
             }
             SettingsGroup(title: "This iPhone", subtitle: "App Lock protects Modula on this device only. Login alerts for new sign-ins aren't available yet.") {
                 VStack(spacing: 0) {
-                    SettingsNavigationRow(title: "App Lock", subtitle: "Hide Modula behind Face ID or a passcode", value: lock.enabled ? "On" : "Off", symbol: "lock.fill") {
+                    ModulaListRow(title: "App Lock", subtitle: "Hide Modula behind Face ID or a passcode", symbol: "lock.fill", action: {
                         app.navigation.open(.settings(.privacy(.appLock)))
-                    }
+                    }, style: .settingsTile, value: lock.enabled ? "On" : "Off")
                     SettingsDivider()
-                    SettingsNavigationRow(title: "Face ID / Touch ID", subtitle: "Unlock Modula with biometrics", value: lock.biometricsEnabled ? "On" : "Off", symbol: "faceid") {
+                    ModulaListRow(title: "Face ID / Touch ID", subtitle: "Unlock Modula with biometrics", symbol: "faceid", action: {
                         app.navigation.open(.settings(.privacy(.biometrics)))
-                    }
+                    }, style: .settingsTile, value: lock.biometricsEnabled ? "On" : "Off")
                     SettingsDivider()
-                    SettingsNavigationRow(title: "Change password", subtitle: "Your Modula account password", symbol: "key.fill") {
+                    ModulaListRow(title: "Change password", subtitle: "Your Modula account password", symbol: "key.fill", action: {
                         app.navigation.open(.settings(.account(.password)))
-                    }
+                    }, style: .settingsTile)
                 }
             }
         }

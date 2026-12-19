@@ -486,7 +486,7 @@ struct ProfileView: View {
                 .filter { [.followers, .following, .connections, .links].contains($0) }
                 .map(\.title), account: accountHandle, handle: profile?.handle)
                 .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
+                .modulaSheetStyle()
         }
         .sheet(isPresented: $showsFrames) {
             Group {

@@ -174,7 +174,7 @@ struct IdentityAboutView: View {
                             .multilineTextAlignment(.center)
                             .foregroundStyle(.secondary)
                         Button("Try again") { Task { await load() } }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.modulaPrimary)
                     }
                     .padding()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
