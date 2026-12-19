@@ -97,6 +97,8 @@ enum ConversationEncryptionTruth {
             kindSentence = "Group chats are not end-to-end encrypted. There is no switch for this yet, and this screen will not pretend otherwise."
         case .request:
             kindSentence = "This is a message request, and requests are not end-to-end encrypted. Accepting it does not encrypt what was already sent."
+        case .tempo:
+            kindSentence = "This is a Tempo Chat: a one-to-one chat with a lifetime. It is standard, not end-to-end encrypted, and when its time runs out the whole conversation is deleted for both of you."
         case .unknown:
             kindSentence = "This conversation is not end-to-end encrypted."
         }
