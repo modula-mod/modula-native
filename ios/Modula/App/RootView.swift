@@ -70,8 +70,9 @@ struct RootView: View {
             }
             .animation(.snappy(duration: 0.32), value: navigation.downloadedPanelID)
         }
-        // Pull menu host: island seed + chooser at the top of the screen only — no full-screen frost (2026-12-19).
-        .overlay { ModulaPullOverlayHost() }
+        // Island host: pull seed + chooser and every toast on one surface in
+        // this window — no full-screen frost (2026-12-19), no separate toast window.
+        .overlay { ModulaIslandHost() }
         // Liquid Glass post menu: above tabs and chrome so it can blur the whole screen.
         .overlay { PostMenuHost() }
         // P16: in-feed Moliboo assistant host (capability load + Ask sheet).
@@ -105,11 +106,6 @@ struct RootView: View {
             // The proof this sheet committed: only a sheet that appeared
             // can be queued against, because only it will call onDismiss.
             .onAppear { navigation.presentationDidAppear() }
-        }
-        .overlay {
-            // Morphs from Dynamic Island (or notch/status fallback). Shared by every `flash`.
-            // Toasts render in ModulaToastWindow (above sheets); nothing to host here.
-            EmptyView()
         }
         .overlay(alignment: .top) {
             if debugOverlays { ModulaDebugOverlay(route: navigation.currentRoute) }

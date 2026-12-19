@@ -1,351 +1,122 @@
 import SwiftUI
 import UIKit
 
-// MARK: - Island-morph shell banner
-//
-// Single presenter for `NavigationCoordinator.banner` / `flash(...)`.
-// Client-only gooey morph: black island material drips downward from a
-// Dynamic Island–sized seed (or notch/status fallback), stays visually
-// connected via a metaball neck, then collapses back. No ActivityKit.
-//
-// Technique: explicit dual-circle metaball Bézier bridges (crisp black
-// silhouette matching banking-app drip refs). Canvas blur+threshold was too
-// soft / detached on device. Reduce Motion: fade the settled toast only.
+// ModulaIslandBanner.swift was rewritten wholesale on 2026-12-19
+// (Andrei's direction: rewrite the component, do not keep patching
+// it). One file now owns the whole island surface: the metrics and
+// geometry contracts, the toast centre (unchanged API, triggers,
+// copy, durations and Undo), and ModulaIslandHost — the single
+// presenter, mounted at the app root in the app's own window. The
+// separate alert-level toast window, the never-mounted shell
+// banner host and the gooey banner presenter are deleted; the
+// pull seed and chooser render on this same surface, so a pull
+// that commits a refresh hands over to the session toast on one
+// silhouette instead of cutting between two hosts.
 
-struct ModulaIslandBannerHost: View {
-    var banner: ModulaBanner?
+struct IslandBannerMetrics: Equatable {
+    enum Style: Equatable { case island, notch, bar }
 
-    @Environment(AppEnvironment.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    var style: Style
+    var seedWidth: CGFloat
+    var seedHeight: CGFloat
+    var expandedWidth: CGFloat
+    var expandedHeight: CGFloat
+    /// Distance from the absolute top of the screen to the seed’s top edge.
+    var topPadding: CGFloat
+    /// Absolute Y the settled toast body's top edge rests at:
+    /// below the navigation header, never over it. The glass pill
+    /// has always used this anchor (safe-area top + 52); the
+    /// island body now settles at the same line and stays
+    /// connected to the cutout by its neck (see IslandToastGeometry).
+    var settledBodyTop: CGFloat
 
-    @State private var displayed: ModulaBanner?
-    /// 0 = island seed only · 1 = fully expanded toast hanging under the island.
-    @State private var morph: CGFloat = 0
-    @State private var calmVisible = false
-    @State private var dismissGeneration = 0
+    /// The hardware Dynamic Island cutout, as a device class:
+    /// ~125 × 37 pt (corner radius ~18.5, half the height) on
+    /// every island phone — the same physical sensor pill at the
+    /// same ~460 ppi density class from the 14 Pro on. NOT the
+    /// 168 × 37 Minimal Live Activity footprint (cutout + side
+    /// slots): the seed used 168 until 2026-12-19 and so overhung
+    /// the real black cutout by ~21 pt on each side in every
+    /// state, a root part of the "not aligned" and oversized-blob
+    /// verdicts (Andrei's researched dimensions, 2026-12-19).
+    static let cutoutWidth: CGFloat = 125
+    static let cutoutHeight: CGFloat = 37
 
-    private var calm: Bool { ModulaEffectGate.reduceMotion(systemReduceMotion) }
+    static func resolve(safeAreaTop: CGFloat, containerWidth: CGFloat) -> Self {
+        let expandedWidth = min(max(containerWidth - 48, 160), 300)
+        // Tall enough for icon + label; still reads as island material, not a card.
+        let expandedHeight: CGFloat = 44
+        // The below-header anchor the glass pill already used:
+        // the navigation header (44 pt bar + a little air) ends
+        // here, so a settled body starting here covers nothing.
+        let settledBodyTop = max(safeAreaTop, 20) + 52
 
-    var body: some View {
-        GeometryReader { geo in
-            let metrics = IslandBannerMetrics.resolve(
-                safeAreaTop: geo.safeAreaInsets.top,
-                containerWidth: geo.size.width
+        // Dynamic Island devices (14 Pro → current Pros / island phones): top inset ≥ 59.
+        // The seed IS the hardware cutout: ~125 × 37 pt with its
+        // top edge ~11 pt from the top of the screen, on every
+        // island phone (see cutoutWidth). The 168 pt width used
+        // until 2026-12-19 was the Minimal Live Activity
+        // footprint, not the cutout: the app's black shape
+        // overhung the hardware pill on both sides in every
+        // state and its growth read as a separate, larger pill
+        // floating around the notch (Andrei, 2026-12-18/19).
+        if safeAreaTop >= 59 {
+            return Self(
+                style: .island,
+                seedWidth: cutoutWidth,
+                seedHeight: cutoutHeight,
+                expandedWidth: expandedWidth,
+                expandedHeight: expandedHeight,
+                // Hardware island sits just under the top bezel (~11pt).
+                topPadding: 11,
+                settledBodyTop: settledBodyTop
             )
-            ZStack(alignment: .top) {
-                if let displayed {
-                    Group {
-                        if calm {
-                            calmToast(displayed, metrics: metrics, containerWidth: geo.size.width)
-                        } else {
-                            IslandGooeyToast(
-                                banner: displayed,
-                                metrics: metrics,
-                                containerWidth: geo.size.width,
-                                morph: morph
-                            )
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.isStaticText)
-                    .accessibilityIdentifier("shell.islandBanner")
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        }
-        // Ephemeral confirmations must never steal Edge Picker / tab / feed hits.
-        .allowsHitTesting(false)
-        .onAppear { sync(to: banner) }
-        .onChange(of: banner?.id) { _, _ in sync(to: banner) }
-    }
-
-    @ViewBuilder
-    private func calmToast(
-        _ banner: ModulaBanner,
-        metrics: IslandBannerMetrics,
-        containerWidth: CGFloat
-    ) -> some View {
-        let settled = IslandGooeyLayout.resolve(metrics: metrics, morph: 1, containerWidth: containerWidth)
-        ZStack(alignment: .top) {
-            Capsule(style: .continuous)
-                .fill(Color.black)
-                .frame(width: settled.bodyWidth, height: settled.bodyHeight)
-                .padding(.top, settled.contentTop)
-            labelRow(banner)
-                .frame(width: settled.bodyWidth, height: settled.bodyHeight)
-                .padding(.top, settled.contentTop)
-        }
-        .frame(maxWidth: .infinity, alignment: .top)
-        .padding(.top, metrics.topPadding)
-        .opacity(calmVisible ? 1 : 0)
-        .ignoresSafeArea(edges: .top)
-    }
-
-    private func labelRow(_ banner: ModulaBanner) -> some View {
-        HStack(spacing: ModulaSpacing.xs) {
-            IslandBannerLeadingMark(symbol: banner.symbol)
-            Text(banner.message)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-        }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 14)
-    }
-
-    private func sync(to next: ModulaBanner?) {
-        dismissGeneration += 1
-        let generation = dismissGeneration
-
-        if let next {
-            let swapping = displayed != nil && displayed?.id != next.id
-            displayed = next
-            if calm {
-                calmVisible = false
-                withAnimation(.easeOut(duration: 0.16)) { calmVisible = true }
-                return
-            }
-            if swapping, morph > 0.85 {
-                // Already morph-expanded: soft content swap, no re-collapse.
-                return
-            }
-            morph = 0
-            withAnimation(expandAnimation) { morph = 1 }
-            return
         }
 
-        // Dismiss: collapse into the seed, then drop the view.
-        guard displayed != nil else { return }
-        if calm {
-            withAnimation(.easeOut(duration: 0.14)) { calmVisible = false }
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(160))
-                guard generation == dismissGeneration, banner == nil else { return }
-                displayed = nil
-            }
-            return
+        // Notch / tall status cutout: morph from a centered top capsule.
+        if safeAreaTop >= 44 {
+            return Self(
+                style: .notch,
+                seedWidth: 168,
+                seedHeight: 30,
+                expandedWidth: expandedWidth,
+                expandedHeight: expandedHeight,
+                topPadding: max(safeAreaTop - 34, 8),
+                settledBodyTop: settledBodyTop
+            )
         }
-        withAnimation(collapseAnimation) { morph = 0 }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(480))
-            guard generation == dismissGeneration, banner == nil else { return }
-            displayed = nil
-        }
-    }
 
-    private var expandAnimation: Animation {
-        // Slightly slower spring so the mid-morph drip reads clearly on device.
-        ModulaMotion.animation(.morph, personality: app.appearance.motion, reduceMotion: false)
-            ?? .spring(response: 0.62, dampingFraction: 0.78)
-    }
-
-    private var collapseAnimation: Animation {
-        ModulaMotion.animation(.dismissal, personality: app.appearance.motion, reduceMotion: false)
-            ?? .spring(response: 0.44, dampingFraction: 0.90)
-    }
-}
-
-// MARK: - Animatable gooey toast (per-frame path + label)
-
-private struct IslandGooeyToast: View, @MainActor Animatable {
-    var banner: ModulaBanner
-    var metrics: IslandBannerMetrics
-    var containerWidth: CGFloat
-    var morph: CGFloat
-
-    var animatableData: CGFloat {
-        get { morph }
-        set { morph = newValue }
-    }
-
-    var body: some View {
-        let layout = IslandGooeyLayout.resolve(
-            metrics: metrics,
-            morph: morph,
-            containerWidth: containerWidth
+        // Home-button / thin status bar: grow from a slim top-center bar.
+        return Self(
+            style: .bar,
+            seedWidth: 72,
+            seedHeight: 6,
+            expandedWidth: expandedWidth,
+            expandedHeight: expandedHeight,
+            topPadding: max(safeAreaTop - 2, 6),
+            settledBodyTop: settledBodyTop
         )
-        let labelOpacity = Double(smoothstep(0.62, 0.90, morph))
-
-        ZStack(alignment: .top) {
-            IslandGooeyCanvas(layout: layout, fill: .black)
-                .frame(width: containerWidth, height: layout.canvasHeight)
-
-            HStack(spacing: ModulaSpacing.xs) {
-                IslandBannerLeadingMark(symbol: banner.symbol)
-                Text(banner.message)
-                    .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 14)
-            .frame(width: layout.bodyWidth, height: layout.bodyHeight)
-            .opacity(layout.bodyVisible ? labelOpacity : 0)
-            .padding(.top, layout.contentTop)
-        }
-        .frame(maxWidth: .infinity, alignment: .top)
-        .padding(.top, metrics.topPadding)
-        .ignoresSafeArea(edges: .top)
     }
 }
 
-/// The leading mark, Telegram-style: the glyph sits in a filled
-/// disc of its own tone — the same chip the toast window's
-/// content row uses — never a bare glyph floating on the black
-/// material. The row's words align to the disc, one clean row.
-private struct IslandBannerLeadingMark: View {
-    var symbol: String
+// MARK: - Math
 
-    var body: some View {
-        let tone = ModulaToastTone.infer(symbol: symbol)
-        Image(systemName: symbol)
-            .font(.system(size: 13, weight: .bold))
-            .foregroundStyle(tone.tint)
-            .symbolRenderingMode(.hierarchical)
-            .frame(width: 30, height: 30)
-            .background(Circle().fill(tone.tint.opacity(0.28)))
+private func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat {
+    a + (b - a) * t
+}
+
+private func smoothstep(_ edge0: CGFloat, _ edge1: CGFloat, _ x: CGFloat) -> CGFloat {
+    let t = ((x - edge0) / (edge1 - edge0)).clamped(to: 0...1)
+    return t * t * (3 - 2 * t)
+}
+
+private extension Comparable {
+    func clamped(to range: ClosedRange<Self>) -> Self {
+        min(max(self, range.lowerBound), range.upperBound)
     }
 }
 
-// MARK: - Crisp metaball silhouette
-
-struct IslandGooeyCanvas: View {
-    var layout: IslandGooeyLayout
-    var fill: Color = .black
-
-    var body: some View {
-        IslandMetaballShape(layout: layout)
-            .fill(fill)
-            .allowsHitTesting(false)
-    }
-}
-
-/// Island capsule + drip circle + toast body, fused with classic 2-circle metaball bridges.
-struct IslandMetaballShape: Shape {
-    var layout: IslandGooeyLayout
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        path.addPath(Capsule(style: .continuous).path(in: layout.islandRect))
-
-        if layout.dripVisible {
-            path.addEllipse(in: layout.dripRect)
-            if let bridge = MetaballBridge.path(
-                c1: CGPoint(x: layout.islandRect.midX, y: layout.islandRect.maxY - layout.islandRect.height * 0.28),
-                r1: layout.islandRect.height * 0.42,
-                c2: CGPoint(x: layout.dripRect.midX, y: layout.dripRect.midY),
-                r2: layout.dripRect.width * 0.5
-            ) {
-                path.addPath(bridge)
-            }
-        }
-
-        if layout.bodyVisible {
-            path.addPath(Capsule(style: .continuous).path(in: layout.bodyRect))
-            // One island→body bridge between two on-axis circles.
-            // The old second bridge (drip→body, landing on a small
-            // circle inside the wide body) plus the separate neck
-            // ellipse stacked three competing outlines at the
-            // waist, and the morph read lumpy and asymmetric on
-            // device (Andrei, 2026-12-19: the "Link copied"
-            // dumbbell). Every primitive here is centred on the
-            // cutout's axis and every bridge joins two on-axis
-            // circles, so the union is mirror-symmetric about the
-            // axis at every morph value. At the settled drop the
-            // bridge's reach runs out and the strand alone joins
-            // the shapes — by design, not detachment.
-            if let bridge = MetaballBridge.path(
-                c1: CGPoint(x: layout.islandRect.midX, y: layout.islandRect.maxY - layout.islandRect.height * 0.2),
-                r1: layout.islandRect.height * 0.45,
-                c2: CGPoint(x: layout.bodyRect.midX, y: layout.bodyRect.minY + layout.bodyRect.height * 0.28),
-                r2: min(layout.bodyRect.height * 0.5, layout.bodyRect.width * 0.2)
-            ) {
-                path.addPath(bridge)
-            }
-            // The strand itself: a centred capsule from inside
-            // the island to inside the body, at every morph value.
-            if layout.neckVisible {
-                path.addPath(Capsule(style: .continuous).path(in: layout.neckRect))
-            }
-        }
-
-        return path
-    }
-}
-
-/// Classic 2-circle metaball bridge (Tobias Ahlin / Paper.js-style handles).
-enum MetaballBridge {
-    static func path(
-        c1: CGPoint,
-        r1: CGFloat,
-        c2: CGPoint,
-        r2: CGFloat,
-        handleSize: CGFloat = 2.35,
-        v: CGFloat = 0.5
-    ) -> Path? {
-        let dx = c2.x - c1.x
-        let dy = c2.y - c1.y
-        let d = hypot(dx, dy)
-        guard r1 > 0.5, r2 > 0.5, d > 0.5 else { return nil }
-
-        let maxDist = r1 + r2 * 2.35
-        guard d < maxDist, d > abs(r1 - r2) else { return nil }
-
-        let u1: CGFloat
-        let u2: CGFloat
-        if d < r1 + r2 {
-            u1 = acos(clampedCos(((r1 * r1) + (d * d) - (r2 * r2)) / (2 * r1 * d)))
-            u2 = acos(clampedCos(((r2 * r2) + (d * d) - (r1 * r1)) / (2 * r2 * d)))
-        } else {
-            u1 = 0
-            u2 = 0
-        }
-
-        let angleBetween = atan2(dy, dx)
-        let maxSpread = acos(clampedCos((r1 - r2) / d))
-        let angle1 = angleBetween + u1 + (maxSpread - u1) * v
-        let angle2 = angleBetween - u1 - (maxSpread - u1) * v
-        let angle3 = angleBetween + .pi - u2 - (.pi - u2) * v
-        let angle4 = angleBetween - .pi + u2 + (.pi - u2) * v
-
-        let p1 = point(on: c1, radius: r1, angle: angle1)
-        let p2 = point(on: c1, radius: r1, angle: angle2)
-        let p3 = point(on: c2, radius: r2, angle: angle3)
-        let p4 = point(on: c2, radius: r2, angle: angle4)
-
-        let totalRadius = r1 + r2
-        let d2Base = min(v * handleSize, hypot(p1.x - p3.x, p1.y - p3.y) / totalRadius)
-        let d2 = d2Base * min(1, (d * 2) / totalRadius)
-
-        let h1 = r1 * d2
-        let h2 = r2 * d2
-        let leftAngle = atan2(p1.y - p4.y, p1.x - p4.x)
-        let rightAngle = atan2(p2.y - p3.y, p2.x - p3.x)
-
-        let hp1 = point(on: p1, radius: h1, angle: leftAngle + .pi / 2)
-        let hp2 = point(on: p2, radius: h1, angle: rightAngle - .pi / 2)
-        let hp3 = point(on: p3, radius: h2, angle: rightAngle - .pi / 2)
-        let hp4 = point(on: p4, radius: h2, angle: leftAngle + .pi / 2)
-
-        var path = Path()
-        path.move(to: p1)
-        path.addCurve(to: p3, control1: hp1, control2: hp3)
-        path.addLine(to: p4)
-        path.addCurve(to: p2, control1: hp4, control2: hp2)
-        path.closeSubpath()
-        return path
-    }
-
-    private static func point(on center: CGPoint, radius: CGFloat, angle: CGFloat) -> CGPoint {
-        CGPoint(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius)
-    }
-
-    private static func clampedCos(_ value: CGFloat) -> CGFloat {
-        min(1, max(-1, value))
-    }
-}
-
-// MARK: - Layout / progress → geometry
+// MARK: - Layout / progress to geometry
 
 struct IslandGooeyLayout: Equatable {
     var canvasHeight: CGFloat
@@ -452,116 +223,143 @@ struct IslandGooeyLayout: Equatable {
     }
 }
 
-// MARK: Metrics
+// MARK: - Crisp metaball silhouette
 
-struct IslandBannerMetrics: Equatable {
-    enum Style: Equatable { case island, notch, bar }
+struct IslandGooeyCanvas: View {
+    var layout: IslandGooeyLayout
+    var fill: Color = .black
 
-    var style: Style
-    var seedWidth: CGFloat
-    var seedHeight: CGFloat
-    var expandedWidth: CGFloat
-    var expandedHeight: CGFloat
-    /// Distance from the absolute top of the screen to the seed’s top edge.
-    var topPadding: CGFloat
-    /// Absolute Y the settled toast body's top edge rests at:
-    /// below the navigation header, never over it. The glass pill
-    /// has always used this anchor (safe-area top + 52); the
-    /// island body now settles at the same line and stays
-    /// connected to the cutout by its neck (see IslandToastGeometry).
-    var settledBodyTop: CGFloat
-
-    /// The hardware Dynamic Island cutout, as a device class:
-    /// ~125 × 37 pt (corner radius ~18.5, half the height) on
-    /// every island phone — the same physical sensor pill at the
-    /// same ~460 ppi density class from the 14 Pro on. NOT the
-    /// 168 × 37 Minimal Live Activity footprint (cutout + side
-    /// slots): the seed used 168 until 2026-12-19 and so overhung
-    /// the real black cutout by ~21 pt on each side in every
-    /// state, a root part of the "not aligned" and oversized-blob
-    /// verdicts (Andrei's researched dimensions, 2026-12-19).
-    static let cutoutWidth: CGFloat = 125
-    static let cutoutHeight: CGFloat = 37
-
-    static func resolve(safeAreaTop: CGFloat, containerWidth: CGFloat) -> Self {
-        let expandedWidth = min(max(containerWidth - 48, 160), 300)
-        // Tall enough for icon + label; still reads as island material, not a card.
-        let expandedHeight: CGFloat = 44
-        // The below-header anchor the glass pill already used:
-        // the navigation header (44 pt bar + a little air) ends
-        // here, so a settled body starting here covers nothing.
-        let settledBodyTop = max(safeAreaTop, 20) + 52
-
-        // Dynamic Island devices (14 Pro → current Pros / island phones): top inset ≥ 59.
-        // The seed IS the hardware cutout: ~125 × 37 pt with its
-        // top edge ~11 pt from the top of the screen, on every
-        // island phone (see cutoutWidth). The 168 pt width used
-        // until 2026-12-19 was the Minimal Live Activity
-        // footprint, not the cutout: the app's black shape
-        // overhung the hardware pill on both sides in every
-        // state and its growth read as a separate, larger pill
-        // floating around the notch (Andrei, 2026-12-18/19).
-        if safeAreaTop >= 59 {
-            return Self(
-                style: .island,
-                seedWidth: cutoutWidth,
-                seedHeight: cutoutHeight,
-                expandedWidth: expandedWidth,
-                expandedHeight: expandedHeight,
-                // Hardware island sits just under the top bezel (~11pt).
-                topPadding: 11,
-                settledBodyTop: settledBodyTop
-            )
-        }
-
-        // Notch / tall status cutout: morph from a centered top capsule.
-        if safeAreaTop >= 44 {
-            return Self(
-                style: .notch,
-                seedWidth: 168,
-                seedHeight: 30,
-                expandedWidth: expandedWidth,
-                expandedHeight: expandedHeight,
-                topPadding: max(safeAreaTop - 34, 8),
-                settledBodyTop: settledBodyTop
-            )
-        }
-
-        // Home-button / thin status bar: grow from a slim top-center bar.
-        return Self(
-            style: .bar,
-            seedWidth: 72,
-            seedHeight: 6,
-            expandedWidth: expandedWidth,
-            expandedHeight: expandedHeight,
-            topPadding: max(safeAreaTop - 2, 6),
-            settledBodyTop: settledBodyTop
-        )
+    var body: some View {
+        IslandMetaballShape(layout: layout)
+            .fill(fill)
+            .allowsHitTesting(false)
     }
 }
 
-// MARK: - Math
+struct IslandMetaballShape: Shape {
+    var layout: IslandGooeyLayout
 
-private func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat {
-    a + (b - a) * t
-}
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.addPath(Capsule(style: .continuous).path(in: layout.islandRect))
 
-private func smoothstep(_ edge0: CGFloat, _ edge1: CGFloat, _ x: CGFloat) -> CGFloat {
-    let t = ((x - edge0) / (edge1 - edge0)).clamped(to: 0...1)
-    return t * t * (3 - 2 * t)
-}
+        if layout.dripVisible {
+            path.addEllipse(in: layout.dripRect)
+            if let bridge = MetaballBridge.path(
+                c1: CGPoint(x: layout.islandRect.midX, y: layout.islandRect.maxY - layout.islandRect.height * 0.28),
+                r1: layout.islandRect.height * 0.42,
+                c2: CGPoint(x: layout.dripRect.midX, y: layout.dripRect.midY),
+                r2: layout.dripRect.width * 0.5
+            ) {
+                path.addPath(bridge)
+            }
+        }
 
-private extension Comparable {
-    func clamped(to range: ClosedRange<Self>) -> Self {
-        min(max(self, range.lowerBound), range.upperBound)
+        if layout.bodyVisible {
+            path.addPath(Capsule(style: .continuous).path(in: layout.bodyRect))
+            // One island→body bridge between two on-axis circles.
+            // The old second bridge (drip→body, landing on a small
+            // circle inside the wide body) plus the separate neck
+            // ellipse stacked three competing outlines at the
+            // waist, and the morph read lumpy and asymmetric on
+            // device (Andrei, 2026-12-19: the "Link copied"
+            // dumbbell). Every primitive here is centred on the
+            // cutout's axis and every bridge joins two on-axis
+            // circles, so the union is mirror-symmetric about the
+            // axis at every morph value. At the settled drop the
+            // bridge's reach runs out and the strand alone joins
+            // the shapes — by design, not detachment.
+            if let bridge = MetaballBridge.path(
+                c1: CGPoint(x: layout.islandRect.midX, y: layout.islandRect.maxY - layout.islandRect.height * 0.2),
+                r1: layout.islandRect.height * 0.45,
+                c2: CGPoint(x: layout.bodyRect.midX, y: layout.bodyRect.minY + layout.bodyRect.height * 0.28),
+                r2: min(layout.bodyRect.height * 0.5, layout.bodyRect.width * 0.2)
+            ) {
+                path.addPath(bridge)
+            }
+            // The strand itself: a centred capsule from inside
+            // the island to inside the body, at every morph value.
+            if layout.neckVisible {
+                path.addPath(Capsule(style: .continuous).path(in: layout.neckRect))
+            }
+        }
+
+        return path
     }
 }
 
-// MARK: - Unified toast system (PR K)
-//
-// One presenter for every confirmation in the app. Glass pill that grows out of
-// (just below) the Dynamic Island, never over the status bar. Duplicates
-// coalesce (×N + bump + timer reset), only one is visible, the rest queue.
+enum MetaballBridge {
+    static func path(
+        c1: CGPoint,
+        r1: CGFloat,
+        c2: CGPoint,
+        r2: CGFloat,
+        handleSize: CGFloat = 2.35,
+        v: CGFloat = 0.5
+    ) -> Path? {
+        let dx = c2.x - c1.x
+        let dy = c2.y - c1.y
+        let d = hypot(dx, dy)
+        guard r1 > 0.5, r2 > 0.5, d > 0.5 else { return nil }
+
+        let maxDist = r1 + r2 * 2.35
+        guard d < maxDist, d > abs(r1 - r2) else { return nil }
+
+        let u1: CGFloat
+        let u2: CGFloat
+        if d < r1 + r2 {
+            u1 = acos(clampedCos(((r1 * r1) + (d * d) - (r2 * r2)) / (2 * r1 * d)))
+            u2 = acos(clampedCos(((r2 * r2) + (d * d) - (r1 * r1)) / (2 * r2 * d)))
+        } else {
+            u1 = 0
+            u2 = 0
+        }
+
+        let angleBetween = atan2(dy, dx)
+        let maxSpread = acos(clampedCos((r1 - r2) / d))
+        let angle1 = angleBetween + u1 + (maxSpread - u1) * v
+        let angle2 = angleBetween - u1 - (maxSpread - u1) * v
+        let angle3 = angleBetween + .pi - u2 - (.pi - u2) * v
+        let angle4 = angleBetween - .pi + u2 + (.pi - u2) * v
+
+        let p1 = point(on: c1, radius: r1, angle: angle1)
+        let p2 = point(on: c1, radius: r1, angle: angle2)
+        let p3 = point(on: c2, radius: r2, angle: angle3)
+        let p4 = point(on: c2, radius: r2, angle: angle4)
+
+        let totalRadius = r1 + r2
+        let d2Base = min(v * handleSize, hypot(p1.x - p3.x, p1.y - p3.y) / totalRadius)
+        let d2 = d2Base * min(1, (d * 2) / totalRadius)
+
+        let h1 = r1 * d2
+        let h2 = r2 * d2
+        let leftAngle = atan2(p1.y - p4.y, p1.x - p4.x)
+        let rightAngle = atan2(p2.y - p3.y, p2.x - p3.x)
+
+        let hp1 = point(on: p1, radius: h1, angle: leftAngle + .pi / 2)
+        let hp2 = point(on: p2, radius: h1, angle: rightAngle - .pi / 2)
+        let hp3 = point(on: p3, radius: h2, angle: rightAngle - .pi / 2)
+        let hp4 = point(on: p4, radius: h2, angle: leftAngle + .pi / 2)
+
+        var path = Path()
+        path.move(to: p1)
+        path.addCurve(to: p3, control1: hp1, control2: hp3)
+        path.addLine(to: p4)
+        path.addCurve(to: p2, control1: hp4, control2: hp2)
+        path.closeSubpath()
+        return path
+    }
+
+    private static func point(on center: CGPoint, radius: CGFloat, angle: CGFloat) -> CGPoint {
+        CGPoint(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius)
+    }
+
+    private static func clampedCos(_ value: CGFloat) -> CGFloat {
+        min(1, max(-1, value))
+    }
+}
+
+// MARK: - Unified toast system
 
 enum ModulaToastTone: Sendable {
     case success, info, warning, error
@@ -584,12 +382,6 @@ enum ModulaToastTone: Sendable {
     }
 }
 
-/// Which lane an island item travels in (Dynamic Island notifications,
-/// 2026-12-16). One presenter, one visible item: a held error or a real
-/// notification preempts a plain confirmation, an ongoing session
-/// (refresh, publishing, installing) shows only when nothing higher is
-/// up and resumes afterwards, and offline is the quiet persistent floor.
-/// Calls are CallKit's, never an island banner.
 enum ModulaIslandLane: Int, Sendable {
     case offline = 0
     case session = 1
@@ -653,24 +445,6 @@ struct ModulaToast: Identifiable, Equatable {
     }
 }
 
-/// Pure hold and queue rules for toasts (council session 2, accessibility).
-///
-/// A toast carrying Undo is the recovery path for hiding, archiving and
-/// removing things, so while VoiceOver or Switch Control is running it is
-/// not timed at all: it leaves when the action is used, when Dismiss is
-/// chosen, on an account change, or when assistive tech is switched off
-/// and the ordinary timer resumes. Toasts without an action keep their
-/// timer either way, because their announcement already carried them.
-///
-/// Holding one toast must not swallow the next ones. With assistive tech
-/// running, action toasts are never coalesced into one another (the old
-/// coalesce replaced the Undo closure, which would have silently lost the
-/// first recovery), are never dropped as duplicates, and are never evicted
-/// to make room: each waits its turn and is announced when it is presented.
-/// Ordinary confirmations keep a bound -- at most three wait behind a held
-/// toast, oldest first out -- so a held Undo cannot be followed by a long
-/// tail of stale confirmations. With assistive tech off, coalescing and
-/// the three-toast queue are exactly what they were.
 enum ModulaToastPolicy {
     static func autoDismissDelay(hasReachableAction: Bool,
                                  voiceOverRunning: Bool,
@@ -847,8 +621,6 @@ enum ModulaToastPolicy {
     }
 }
 
-/// One ongoing piece of real work in the island: a refresh, a publish,
-/// an install. `fraction` is set only from a real progress feed.
 struct ModulaIslandSession: Identifiable, Equatable {
     var id: String
     var title: String
@@ -869,7 +641,6 @@ struct ModulaIslandSession: Identifiable, Equatable {
 }
 
 @MainActor
-@Observable
 final class ModulaToastCenter {
     static let shared = ModulaToastCenter()
 
@@ -974,7 +745,6 @@ final class ModulaToastCenter {
 
     func show(_ message: String, symbol: String, tone: ModulaToastTone? = nil,
               actionTitle: String? = nil, action: (@MainActor () -> Void)? = nil) {
-        ModulaToastWindow.installIfNeeded()
         let resolvedTone = tone ?? ModulaToastTone.infer(symbol: symbol)
         admit(ModulaToast(message: message, symbol: symbol, tone: resolvedTone,
                           actionTitle: actionTitle, action: action, generation: generation))
@@ -1005,7 +775,6 @@ final class ModulaToastCenter {
             seenNotificationEvents.append(eventID)
             if seenNotificationEvents.count > 64 { seenNotificationEvents.removeFirst(seenNotificationEvents.count - 64) }
         }
-        ModulaToastWindow.installIfNeeded()
         let summary = body.map { $0.isEmpty ? title : "\(title). \($0)" } ?? title
         admit(ModulaToast(message: summary, symbol: symbol, tone: .info,
                           title: title, body: body, avatarURL: avatarURL,
@@ -1023,7 +792,6 @@ final class ModulaToastCenter {
                        action: (@MainActor () -> Void)? = nil,
                        owner: UUID? = nil,
                        onDismiss: (@MainActor () -> Void)? = nil) {
-        ModulaToastWindow.installIfNeeded()
         if let owner { heldErrorOwners[key, default: []].insert(owner) }
         if var pending = pendingAdvance, pending.dedupeKey == key, pending.lane == .heldError {
             // Already captured by a sleeping advance: update that item
@@ -1081,7 +849,6 @@ final class ModulaToastCenter {
 
     @discardableResult
     func beginSession(id: String, title: String, symbol: String = "arrow.clockwise") -> UUID {
-        ModulaToastWindow.installIfNeeded()
         let isNew = !sessions.contains { $0.id == id }
         let result = ModulaToastPolicy.beginSession(
             id: id, title: title, symbol: symbol, generation: generation, in: sessions)
@@ -1135,7 +902,7 @@ final class ModulaToastCenter {
         guard offline != value else { return }
         offline = value
         offlineSuppressed = false
-        if value { offlineToastID = UUID(); ModulaToastWindow.installIfNeeded() }
+        if value { offlineToastID = UUID() }
     }
 
     /// One burst item with the real count and the latest words, whether
@@ -1357,6 +1124,20 @@ final class ModulaToastCenter {
     }
 }
 
+private struct IslandBannerLeadingMark: View {
+    var symbol: String
+
+    var body: some View {
+        let tone = ModulaToastTone.infer(symbol: symbol)
+        Image(systemName: symbol)
+            .font(.system(size: 13, weight: .bold))
+            .foregroundStyle(tone.tint)
+            .symbolRenderingMode(.hierarchical)
+            .frame(width: 30, height: 30)
+            .background(Circle().fill(tone.tint.opacity(0.28)))
+    }
+}
+
 /// The one island item both presenters draw: the black Dynamic Island
 /// morph and the glass fallback (no island, Reduce Motion, landscape).
 /// Message and buttons stay separate accessibility elements -- they used
@@ -1364,7 +1145,7 @@ final class ModulaToastCenter {
 /// inside it unreachable by VoiceOver and Switch Control while the
 /// announcement promised it. The symbol is decorative and the repeat
 /// count is folded into the label, so the tree is the words, then the
-/// buttons. No AppEnvironment is read here: the toast window has none,
+/// buttons. No AppEnvironment is read here: it needs none,
 /// and the avatar is cache-only for exactly that reason.
 struct ModulaIslandToastContent: View {
     var toast: ModulaToast
@@ -1514,13 +1295,6 @@ struct ModulaIslandToastContent: View {
     }
 }
 
-/// Cache-only avatar for the toast window. `ModulaAvatar` and
-/// `ModulaRemoteImage` read AppEnvironment, which this window does not
-/// inject -- using either here would crash. A photo already decoded for
-/// a list (the shared small tier, same `avatar:` key) shows at once;
-/// anything else is the person's initials, never a network fetch from
-/// a notification and never a previous account's pixels (the account
-/// reset purges the whole cache).
 private struct IslandCachedAvatar: View {
     var url: URL?
     var initials: String
@@ -1565,291 +1339,8 @@ enum ModulaToastPresenterChoice: Equatable {
     }
 }
 
-struct ModulaToastHost: View {
-    @State private var center = ModulaToastCenter.shared
-    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @ModulaLivePalette private var palette
-    @GestureState private var drag: CGFloat = 0
-    @State private var bumpScale: CGFloat = 1
+// MARK: - Island toast geometry
 
-    private var calm: Bool { ModulaEffectGate.reduceMotion(systemReduceMotion) }
-
-    var body: some View {
-        GeometryReader { geo in
-            let metrics = IslandBannerMetrics.resolve(safeAreaTop: ModulaToastWindow.effectiveSafeAreaTop(geo.safeAreaInsets.top), containerWidth: geo.size.width)
-            ZStack {
-                // An island phone in portrait always presents from
-                // the island. Calm (Reduce Motion, Extra motion
-                // reduction, Passenger Calm, thermal shed) changes
-                // HOW it presents -- settled body, fade only -- never
-                // WHERE: before this, any reduced-motion state
-                // silently swapped every confirmation for a detached
-                // glass pill under the header, so on a calm phone
-                // only the pull seed (motion-exempt by design) ever
-                // touched the island (Andrei, 2026-12-18: "it's only
-                // refresh... it also needs to be the rest").
-                switch ModulaToastPresenterChoice.resolve(
-                    style: metrics.style, calm: calm,
-                    portrait: geo.size.height >= geo.size.width) {
-                case .islandMorph, .islandSettled:
-                    IslandToastPresenter(center: center, metrics: metrics, containerWidth: geo.size.width, calm: calm)
-                case .glass:
-                    glassHost(geo)
-                }
-                IslandSendLayer(size: geo.size, safeTop: geo.safeAreaInsets.top, calm: calm)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func glassHost(_ geo: GeometryProxy) -> some View {
-        Group {
-            // Just below the island / notch, inside the safe area.
-            // Below the navigation header (44 pt bar + a little air), so a toast such as
-            // "Message sent · Undo" never covers the chat title or its buttons.
-            // The toast window's own inset can be small (see
-            // effectiveSafeAreaTop); trusting it here laid the
-            // glass pill over the header and the identity's
-            // joined line (2026-12-17 video). The app windows'
-            // real inset puts it below the bar in every host.
-            let top = geo.size.width > geo.size.height ? 12 : max(ModulaToastWindow.effectiveSafeAreaTop(geo.safeAreaInsets.top), 20) + 52
-            ZStack(alignment: .top) {
-                if let toast = center.visible {
-                    pill(toast)
-                        .id(toast.id)
-                        .scaleEffect(bumpScale)
-                        .offset(y: min(drag, 0))
-                        .padding(.top, top)
-                        .padding(.horizontal, ModulaSpacing.lg)
-                        .transition(calm
-                            ? .opacity
-                            : .asymmetric(
-                                insertion: .scale(scale: 0.35, anchor: .top).combined(with: .offset(y: -top * 0.6)).combined(with: .opacity),
-                                removal: .scale(scale: 0.5, anchor: .top).combined(with: .offset(y: -top * 0.6)).combined(with: .opacity)
-                            ))
-                        .gesture(swipe)
-                        .onLongPressGesture(minimumDuration: 0.05, maximumDistance: 30, pressing: { center.setPaused($0) }, perform: {})
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .ignoresSafeArea(edges: .top)
-            .animation(calm ? .easeOut(duration: 0.18) : .spring(response: 0.42, dampingFraction: 0.78), value: center.visible?.id)
-            .onChange(of: center.visible?.bump) { _, _ in
-                guard !calm else { return }
-                bumpScale = 1.06
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.55)) { bumpScale = 1 }
-            }
-        }
-    }
-
-    private var swipe: some Gesture {
-        DragGesture(minimumDistance: 6)
-            .updating($drag) { value, state, _ in state = value.translation.height }
-            .onEnded { value in
-                if value.translation.height < -16 || value.predictedEndTranslation.height < -40 {
-                    center.dismiss()
-                }
-            }
-    }
-
-    private func pill(_ toast: ModulaToast) -> some View {
-        let shape = RoundedRectangle(cornerRadius: toast.isRich || toast.held ? 28 : 999,
-                                     style: .continuous)
-        return ModulaIslandToastContent(toast: toast, center: center, dark: false,
-                                        calm: calm, maxWidth: 420)
-            .background {
-                if reduceTransparency { shape.fill(palette.surface) }
-            }
-            .modulaGlass(in: shape)
-            .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-
-// MARK: - Island toast: emerges from and melts back into the Dynamic Island
-
-/// Same metaball technique as Settings' Telegram avatar merge (`IslandAvatarMerge`):
-/// black shapes drawn in a Canvas layer with blur + alpha threshold so the island
-/// capsule and the growing toast body fuse with a gooey neck. Only used on Dynamic
-/// Island devices in portrait: with motion allowed it flows, with the motion
-/// policy reduced the same silhouette fades settled in place; everything else
-/// (notch/bar devices, landscape) uses the glass pill.
-private struct IslandToastPresenter: View {
-    var center: ModulaToastCenter
-    var metrics: IslandBannerMetrics
-    var containerWidth: CGFloat
-    /// Reduced motion: the settled island body fades in and out;
-    /// no morph, no blur, no bump. The surface is the same island.
-    var calm: Bool
-
-    @State private var displayed: ModulaToast?
-    @State private var morph: CGFloat = 0
-    @State private var contentSize = CGSize(width: 200, height: 44)
-    @State private var generation = 0
-    @State private var bumpScale: CGFloat = 1
-    @State private var calmOpacity: Double = 0
-    @GestureState private var drag: CGFloat = 0
-
-    var body: some View {
-        // Swiping up pulls the toast back toward the island.
-        let pull = !calm && drag < 0 ? max(0, 1 + drag / 140) : 1
-        let m = morph * pull
-        ZStack(alignment: .top) {
-            if let toast = displayed {
-                IslandToastMorph(metrics: metrics, containerWidth: containerWidth,
-                                 bodySize: contentSize, morph: m, bump: bumpScale)
-                    .allowsHitTesting(false)
-                content(toast)
-                    .onGeometryChange(for: CGSize.self) { $0.size } action: { contentSize = $0 }
-                    .opacity(Double(smoothstepToast(0.5, 0.88, m)))
-                    .blur(radius: (1 - smoothstepToast(0.5, 0.92, m)) * 5)
-                    .scaleEffect(bumpScale * (0.9 + 0.1 * smoothstepToast(0.45, 1, m)), anchor: .top)
-                    .padding(.top, bodyTop(m))
-                    .gesture(swipe)
-                    .onLongPressGesture(minimumDuration: 0.05, maximumDistance: 30, pressing: { center.setPaused($0) }, perform: {})
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .ignoresSafeArea(edges: .top)
-        // Calm: the settled silhouette fades as one shape; there is
-        // no morph for the fade to travel through.
-        .opacity(calm ? calmOpacity : 1)
-        .onAppear { sync(center.visible) }
-        // Find 136: `displayed` outlives `current` by the closing morph, so
-        // an account change cuts it at once rather than fading the previous
-        // account's words out over the next account's screen.
-        .onChange(of: center.generation) { _, _ in
-            generation += 1
-            displayed = nil
-            morph = 0
-            calmOpacity = 0
-        }
-        .onChange(of: center.visible?.id) { _, _ in sync(center.visible) }
-        // Same item, new words or a real progress fraction: update in
-        // place, never re-morph.
-        .onChange(of: center.visible) { _, next in
-            if let next, next.id == displayed?.id { displayed = next }
-        }
-        .onChange(of: center.visible?.bump) { _, _ in
-            guard !calm else { return }
-            bumpScale = 1.05
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.55)) { bumpScale = 1 }
-        }
-    }
-
-    /// Top of the toast body: tucked into the island at 0, hanging
-    /// from it at 1. The silhouette reads the same numbers, so the
-    /// words can never sit in a body the black shape left behind.
-    private func bodyTop(_ m: CGFloat) -> CGFloat {
-        IslandToastGeometry.bodyTop(metrics: metrics, morph: m)
-    }
-
-    private func sync(_ next: ModulaToast?) {
-        generation += 1
-        let gen = generation
-        if let next {
-            if calm {
-                // Reduced motion: no morph. The settled silhouette
-                // (island + neck + body at morph 1) fades in and
-                // out in place -- the confirmation still comes from
-                // the island, it simply does not travel to get there.
-                displayed = next
-                morph = 1
-                withAnimation(.easeOut(duration: 0.16)) { calmOpacity = 1 }
-                return
-            }
-            if displayed != nil, morph > 0.85 {
-                // Already open: swap content in place.
-                withAnimation(.easeInOut(duration: 0.2)) { displayed = next }
-                return
-            }
-            displayed = next
-            morph = 0
-            // The liquid flow: a soft, under-damped spring so the
-            // shape pours out of the cutout, overshoots a breath
-            // past settled (the geometry follows it, capped) and
-            // settles -- Telegram's banner elasticity, not a cut.
-            // The old 0.36/0.78 spring was over before the eye
-            // could follow it and read as instant on device.
-            withAnimation(.spring(response: 0.52, dampingFraction: 0.66)) { morph = 1 }
-            return
-        }
-        guard displayed != nil else { return }
-        if calm {
-            withAnimation(.easeOut(duration: 0.14)) { calmOpacity = 0 }
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(160))
-                guard gen == generation, center.visible == nil else { return }
-                displayed = nil
-            }
-            return
-        }
-        // The melt back: the same film in reverse -- body shrinks,
-        // bead reforms, strand swallows it into the cutout. Nearly
-        // critically damped so it pours home without bouncing,
-        // and the view outlives the whole journey.
-        withAnimation(.spring(response: 0.46, dampingFraction: 0.86)) { morph = 0 }
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(580))
-            guard gen == generation, center.visible == nil else { return }
-            displayed = nil
-        }
-    }
-
-    private var swipe: some Gesture {
-        DragGesture(minimumDistance: 6)
-            .updating($drag) { value, state, _ in state = value.translation.height }
-            .onEnded { value in
-                if value.translation.height < -16 || value.predictedEndTranslation.height < -40 {
-                    // Continue from the pulled position so it keeps melting upward.
-                    if !calm { morph = max(0, 1 + value.translation.height / 140) }
-                    center.dismiss()
-                }
-            }
-    }
-
-    private func content(_ toast: ModulaToast) -> some View {
-        ModulaIslandToastContent(toast: toast, center: center, dark: true, calm: calm,
-                                 maxWidth: containerWidth - 32)
-            .frame(width: toast.isRich ? min(containerWidth - 32, 380) : nil)
-            .fixedSize(horizontal: !toast.isRich && !toast.held, vertical: true)
-            // `displayed` outlives `visible` by the closing morph; a toast
-            // already dismissed must not leave a focusable Undo behind it.
-            .accessibilityHidden(center.visible?.id != toast.id)
-    }
-}
-
-/// The island silhouette's measures, pure so the connection can
-/// be proved without a phone.
-///
-/// The settled body used to hang 8 pt below the island while its
-/// neck was deliberately shrunk to 40% on arrival -- a 10.4 pt
-/// ellipse starting 12 pt above the island's foot, ending before
-/// the island did. Nothing bridged the gap at rest, so a refresh
-/// read as a detached black pill that happened to be near the
-/// Dynamic Island (Andrei, 2026-12-17: pull to refresh is not
-/// coming from the Dynamic Island). The neck now overlaps the
-/// island and the body at every morph value, including settled:
-/// one black shape, anchored on the cutout, for the whole session.
-///
-/// Apple's limit, stated plainly: no app can draw inside the
-/// hardware Dynamic Island, and a Live Activity is for an ongoing
-/// activity the person leaves the app with, not an in-app refresh
-/// spinner. What an app can do -- and this does -- is align a
-/// black seed exactly on the cutout and grow the state out of it,
-/// in the app's own window. A system expansion (screen recording,
-/// a call) owns the island while it is up and will cover the seed's
-/// middle; the body and neck below it stay visible.
-///
-/// 2026-12-19: the settle moved — from the island's foot to
-/// below the navigation header (see bodyTop). Hanging in the
-/// header band was the deeper fault: that band has only ~116 pt
-/// of free middle, so no real message fits it and the body
-/// covered the wordmark or the header capsule on every
-/// presentation. The neck's span grew with the settle; the
-/// connection proof is unchanged in kind.
 enum IslandToastGeometry {
     /// How far the neck reaches into the island and into the body,
     /// so blur and threshold can never pinch it apart.
@@ -1943,7 +1434,6 @@ enum IslandToastGeometry {
     }
 }
 
-/// The black island + toast silhouette, fused with blur + alpha threshold.
 private struct IslandToastMorph: View, @MainActor Animatable {
     var metrics: IslandBannerMetrics
     var containerWidth: CGFloat
@@ -2007,58 +1497,275 @@ private func smoothstepToast(_ e0: CGFloat, _ e1: CGFloat, _ x: CGFloat) -> CGFl
     return t * t * (3 - 2 * t)
 }
 
-/// Passthrough overlay window so toasts sit above sheets and full-screen covers.
-@MainActor
-enum ModulaToastWindow {
-    private static var window: UIWindow?
+// MARK: - Island host: one surface, in the app's own window
 
-    /// The toast lives in its own alert-level window, whose hosting
-    /// controller is not guaranteed the device safe area -- and if it
-    /// reports a small inset the presenter believes there is no
-    /// Dynamic Island and draws the old glass pill below the header
-    /// (2026-12-17: "refresh and notification are the same like
-    /// before"). The app's own windows know the real inset; take the
-    /// largest any of them reports.
-    static func effectiveSafeAreaTop(_ reported: CGFloat) -> CGFloat {
-        let fromWindows = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows)
-            .map(\.safeAreaInsets.top)
-            .max() ?? 0
-        return max(reported, fromWindows)
+/// The one island presentation surface, mounted at the app root in the
+/// app's own window. It replaces three predecessors at once: the
+/// separate alert-level toast window (ModulaToastWindow +
+/// ModulaToastHost + IslandToastPresenter), the shell banner host
+/// (ModulaIslandBannerHost — never actually mounted anywhere; every
+/// `flash` already routed to the toast centre), and the pull overlay
+/// host (ModulaPullOverlayHost).
+///
+/// Why the rewrite (diagnosis, 2026-12-19): the old presenter's
+/// springs were proved working in a clean simulator run — the
+/// silhouette's measured area sweeps through intermediate values
+/// (4,290 → 6,570 → 9,316 → 13,450 pt²) as it pours. But the
+/// presentation lived in a foreign hosting root (a passthrough
+/// UIWindow with its own UIHostingController, no app environment),
+/// and its reduced-motion path set the morph to settled instantly
+/// and faded the finished silhouette over 0.16 s — perceptually no
+/// animation at all, which is exactly what a phone in any
+/// reduced-motion state (system Reduce Motion, Modula's Extra
+/// motion reduction, Passenger Calm) reported on every build.
+/// Here the surface lives in the app's real hierarchy: the
+/// environment it reads is the app's own, the calm decision is the
+/// app's one motion policy evaluated in the window the person is
+/// looking at, and the calm presentation is a visible fade of the
+/// settled silhouette — calm, not a cut.
+///
+/// One morph, one spring: `morph` is the only animated value, its
+/// target is a pure function of what the centre is showing, and
+/// every arrival, swap and dismissal travels through the same two
+/// springs. The pull seed and the toast share this surface, so a
+/// pull that commits a refresh hands over to the session toast on
+/// the same island instead of cutting between two hosts.
+struct ModulaIslandHost: View {
+    @State private var center = ModulaToastCenter.shared
+    private var pullCenter = ModulaPullOverlayCenter.shared
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+
+    @State private var displayed: ModulaToast?
+    @State private var morph: CGFloat = 0
+    @State private var contentSize = CGSize(width: 200, height: 44)
+    @State private var generation = 0
+    @State private var bumpScale: CGFloat = 1
+    @State private var calmOpacity: Double = 0
+    @GestureState private var drag: CGFloat = 0
+
+    private var calm: Bool { ModulaEffectGate.reduceMotion(systemReduceMotion) }
+
+    var body: some View {
+        GeometryReader { geo in
+            let metrics = IslandBannerMetrics.resolve(
+                safeAreaTop: geo.safeAreaInsets.top,
+                containerWidth: geo.size.width)
+            ZStack(alignment: .top) {
+                pullLayer(metrics: metrics, containerWidth: geo.size.width)
+                toastLayer(metrics: metrics, containerWidth: geo.size.width)
+                IslandSendLayer(size: geo.size, safeTop: geo.safeAreaInsets.top, calm: calm)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .ignoresSafeArea()
+        .accessibilityIdentifier("shell.islandHost")
     }
 
-    static func installIfNeeded() {
-        guard window == nil,
-              let scene = UIApplication.shared.connectedScenes
-                .compactMap({ $0 as? UIWindowScene })
-                .first(where: { $0.activationState == .foregroundActive }) ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first
-        else { return }
-        let w = PassthroughToastWindow(windowScene: scene)
-        let host = UIHostingController(rootView: ModulaToastHost().modulaSeparateAppearanceRoot())
-        host.view.backgroundColor = .clear
-        w.rootViewController = host
-        w.windowLevel = .alert + 1
-        w.backgroundColor = .clear
-        w.isHidden = false
-        window = w
+    // MARK: Toast island
+
+    @ViewBuilder
+    private func toastLayer(metrics: IslandBannerMetrics, containerWidth: CGFloat) -> some View {
+        // Swiping up pulls the toast back toward the island.
+        let pull = !calm && drag < 0 ? max(0, 1 + drag / 140) : 1
+        let m = morph * pull
+        ZStack(alignment: .top) {
+            if let toast = displayed {
+                IslandToastMorph(metrics: metrics, containerWidth: containerWidth,
+                                 bodySize: contentSize, morph: m, bump: bumpScale)
+                    .allowsHitTesting(false)
+                content(toast, containerWidth: containerWidth)
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { contentSize = $0 }
+                    .opacity(Double(smoothstepToast(0.5, 0.88, m)))
+                    .blur(radius: (1 - smoothstepToast(0.5, 0.92, m)) * 5)
+                    .scaleEffect(bumpScale * (0.9 + 0.1 * smoothstepToast(0.45, 1, m)), anchor: .top)
+                    .padding(.top, IslandToastGeometry.bodyTop(metrics: metrics, morph: m))
+                    .gesture(swipe)
+                    .onLongPressGesture(minimumDuration: 0.05, maximumDistance: 30, pressing: { center.setPaused($0) }, perform: {})
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // Calm: the settled silhouette fades as one shape; there is
+        // no morph for the fade to travel through. The fade is slow
+        // enough to read as a fade — the old window's 0.16 s read as
+        // a cut, which is why a calm phone looked broken.
+        .opacity(calm ? calmOpacity : 1)
+        .onAppear { sync(center.visible) }
+        // Find 136: `displayed` outlives `current` by the closing morph, so
+        // an account change cuts it at once rather than fading the previous
+        // account's words out over the next account's screen.
+        .onChange(of: center.generation) { _, _ in
+            generation += 1
+            displayed = nil
+            morph = 0
+            calmOpacity = 0
+        }
+        .onChange(of: center.visible?.id) { _, _ in sync(center.visible) }
+        // Same item, new words or a real progress fraction: update in
+        // place, never re-morph.
+        .onChange(of: center.visible) { _, next in
+            if let next, next.id == displayed?.id { displayed = next }
+        }
+        .onChange(of: center.visible?.bump) { _, _ in
+            guard !calm else { return }
+            bumpScale = 1.05
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.55)) { bumpScale = 1 }
+        }
+    }
+
+    private func sync(_ next: ModulaToast?) {
+        generation += 1
+        let gen = generation
+        if let next {
+            if calm {
+                // Reduced motion: no morph. The settled silhouette
+                // (island + neck + body at morph 1) fades in and
+                // out in place — the confirmation still comes from
+                // the island, it simply does not travel to get there.
+                displayed = next
+                morph = 1
+                withAnimation(.easeInOut(duration: 0.35)) { calmOpacity = 1 }
+                return
+            }
+            if displayed != nil, morph > 0.85 {
+                // Already open: swap content in place.
+                withAnimation(.easeInOut(duration: 0.2)) { displayed = next }
+                return
+            }
+            displayed = next
+            morph = 0
+            // The liquid flow: a soft, under-damped spring so the
+            // shape pours out of the cutout, overshoots a breath
+            // past settled (the geometry follows it, capped) and
+            // settles — Telegram's banner elasticity, not a cut.
+            withAnimation(.spring(response: 0.58, dampingFraction: 0.68)) { morph = 1 }
+            return
+        }
+        guard displayed != nil else { return }
+        if calm {
+            withAnimation(.easeInOut(duration: 0.3)) { calmOpacity = 0 }
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(320))
+                guard gen == generation, center.visible == nil else { return }
+                displayed = nil
+            }
+            return
+        }
+        // The melt back: the same film in reverse — body shrinks,
+        // bead reforms, strand swallows it into the cutout. Nearly
+        // critically damped so it pours home without bouncing,
+        // and the view outlives the whole journey.
+        withAnimation(.spring(response: 0.5, dampingFraction: 0.86)) { morph = 0 }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(620))
+            guard gen == generation, center.visible == nil else { return }
+            displayed = nil
+        }
+    }
+
+    private var swipe: some Gesture {
+        DragGesture(minimumDistance: 6)
+            .updating($drag) { value, state, _ in state = value.translation.height }
+            .onEnded { value in
+                if value.translation.height < -16 || value.predictedEndTranslation.height < -40 {
+                    // Continue from the pulled position so it keeps melting upward.
+                    if !calm { morph = max(0, 1 + value.translation.height / 140) }
+                    center.dismiss()
+                }
+            }
+    }
+
+    private func content(_ toast: ModulaToast, containerWidth: CGFloat) -> some View {
+        ModulaIslandToastContent(toast: toast, center: center, dark: true, calm: calm,
+                                 maxWidth: containerWidth)
+            .frame(width: toast.isRich ? min(containerWidth, 380) : nil)
+            .fixedSize(horizontal: !toast.isRich && !toast.held, vertical: true)
+            // `displayed` outlives `visible` by the closing morph; a toast
+            // already dismissed must not leave a focusable Undo behind it.
+            .accessibilityHidden(center.visible?.id != toast.id)
+    }
+
+    // MARK: Pull seed + chooser
+
+    @ViewBuilder
+    private func pullLayer(metrics: IslandBannerMetrics, containerWidth: CGFloat) -> some View {
+        if let state = pullCenter.state, !pullCenter.dismissed {
+            ZStack(alignment: .top) {
+                // No full-screen frost or dim (2026-12-19): Apple's
+                // refresh control, X and Telegram all keep pull
+                // feedback local to the top of the list — here the
+                // island seed and the chooser are the whole
+                // presentation. This clear layer draws nothing; it
+                // only keeps the tap-outside-to-dismiss behaviour
+                // the frost used to carry.
+                Color.clear
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    // While the finger drives the pull, let touches reach the scroll view; once released
+                    // (e.g. refreshing) this is a tap-to-dismiss surface.
+                    .allowsHitTesting(!state.interacting)
+                    .onTapGesture { pullCenter.dismiss() }
+                    .accessibilityLabel("Dismiss")
+                    .accessibilityAddTraits(.isButton)
+
+                // The island itself answers the finger. One black
+                // capsule anchored on the cutout (see
+                // ModulaPullIslandGeometry): the finger grows the
+                // island, the current destination's mark sits in
+                // the grown part below the hardware, and on a
+                // refresh commit the toast session takes over the
+                // same silhouette. It shows for every destination,
+                // not only Refresh — sliding sideways used to
+                // make the island vanish mid-pull — and it is not
+                // gated on decorative-motion policy, because a
+                // shape under the person's own finger is direct
+                // manipulation, not decoration; Reduce Motion only
+                // stills the mark's turn.
+                if metrics.style == .island {
+                    let seed = ModulaPullIslandGeometry.resolve(
+                        metrics: metrics,
+                        containerWidth: containerWidth,
+                        progress: state.progress)
+                    ZStack(alignment: .topLeading) {
+                        Capsule(style: .continuous).fill(.black)
+                            .frame(width: seed.frame.width, height: seed.frame.height)
+                            .position(x: seed.frame.midX, y: seed.frame.midY)
+                        if seed.markOpacity > 0 {
+                            Image(systemName: state.destination.symbol)
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(.white)
+                                .rotationEffect(.degrees(
+                                    state.destination == .refresh && !calm
+                                        ? Double(seed.stretch) * 180 : 0))
+                                .opacity(Double(seed.markOpacity))
+                                .position(seed.markCenter)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+
+                if state.chooserVisible {
+                    ModulaPullActionsChooser(
+                        destination: state.destination,
+                        refreshing: state.refreshing,
+                        progress: state.chooserProgress,
+                        liftsAboveContent: state.liftsAboveContent,
+                        includeSearch: state.includeSearch
+                    )
+                    .padding(.top, max(state.anchorY, 0) + 6)
+                    .frame(maxWidth: .infinity, alignment: .top)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .ignoresSafeArea()
+            .transition(.opacity)
+        }
     }
 }
-
-private final class PassthroughToastWindow: UIWindow {
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard let hit = super.hitTest(point, with: event) else { return nil }
-        // Only the pill itself takes touches; everything else falls through.
-        return hit === rootViewController?.view ? nil : hit
-    }
-}
-
 
 // MARK: - Send into the Dynamic Island (AirDrop-style)
 
-/// Fire-and-forget visual for "sent": a floating card rises with an iridescent edge glow,
-/// genie-squeezes into the Dynamic Island (top-centre pill without one), and a ripple
-/// ring + accent flash mark the absorption. Purely decorative and non-blocking.
 @MainActor @Observable
 final class IslandSendEffect {
     static let shared = IslandSendEffect()
@@ -2068,7 +1775,6 @@ final class IslandSendEffect {
     var accent: Color = .accentColor
 
     func fire(_ title: String = "Sent", symbol: String = "paperplane.fill", accent: Color? = nil) {
-        ModulaToastWindow.installIfNeeded()
         self.title = title
         self.symbol = symbol
         if let accent { self.accent = accent }
