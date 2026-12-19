@@ -1651,12 +1651,23 @@ final class HomeStoriesIslandTests: XCTestCase {
         IslandBannerMetrics.resolve(safeAreaTop: 62, containerWidth: 440)
     }
 
-    /// The settled refresh body is never detached: at every morph
-    /// value it either still overlaps the island or the neck
-    /// reaches inside both shapes. The old neck shrank to 40% on
-    /// arrival and ended before the island did.
-    func testIslandBodyIsConnectedAtEveryMorphValue() {
+    /// The pill is the island grown: one capsule that starts on
+    /// the seed's top line and travels DOWN to the researched
+    /// settle anchor (metrics.settledBodyTop = safe-area top
+    /// + 8; RESEARCH-POSITION.md, 2026-12-19) as the morph
+    /// completes, staying on the cutout's centre axis the whole
+    /// way. Draft 6/7 pinned the settled top to the seed line
+    /// (11 pt) -- the system island's anchor -- and on Andrei's
+    /// phone the capsule sat in the status/cutout band ("sits
+    /// way to high"). The pre-Draft-6 settle (safe-area + 52 on
+    /// a neck strand) hung over the feed tab row. The researched
+    /// anchor is between them because the platform rule puts it
+    /// there: app content clears the safe area, plus 8 pt.
+    func testIslandBodyTravelsToTheResearchedSettleAnchor() {
         XCTAssertEqual(island.style, .island)
+        // 62 pt safe area -> settled top 70.
+        XCTAssertEqual(island.settledBodyTop, 70)
+        var previousTop = island.topPadding
         for step in 0...20 {
             let layout = IslandToastGeometry.resolve(
                 metrics: island, containerWidth: 440,
@@ -1664,21 +1675,27 @@ final class HomeStoriesIslandTests: XCTestCase {
                 morph: CGFloat(step) / 20)
             XCTAssertEqual(layout.island.minY, island.topPadding)
             XCTAssertEqual(layout.island.width, island.seedWidth)
-            let overlaps = layout.body.minY <= layout.island.maxY
-            let bridged = layout.neck.minY < layout.island.maxY
-                && layout.neck.maxY > layout.body.minY
-                && layout.neck.width > 30
-            XCTAssertTrue(overlaps || bridged, "detached at step \(step)")
+            XCTAssertEqual(layout.island.midX, 220, accuracy: 0.001)
+            // One capsule on the axis, never smaller than the
+            // seed, its top travelling monotonically from the
+            // seed line to the settle anchor and no further.
             XCTAssertEqual(layout.body.midX, 220, accuracy: 0.001)
-            XCTAssertEqual(layout.neck.midX, 220, accuracy: 0.001)
+            XCTAssertGreaterThanOrEqual(layout.body.width, layout.island.width - 0.001)
+            XCTAssertGreaterThanOrEqual(layout.body.height, layout.island.height - 0.001)
+            XCTAssertGreaterThanOrEqual(layout.body.minY, previousTop - 0.001,
+                                        "top travelled back up at step \(step)")
+            XCTAssertLessThanOrEqual(layout.body.minY, island.settledBodyTop + 0.001,
+                                     "top passed the settle anchor at step \(step)")
+            previousTop = layout.body.minY
         }
         let settled = IslandToastGeometry.resolve(
             metrics: island, containerWidth: 440,
             bodySize: CGSize(width: 190, height: 44), morph: 1)
-        XCTAssertEqual(settled.body.minY,
-                       settled.island.maxY + IslandToastGeometry.bodyGap)
-        XCTAssertLessThan(settled.neck.minY, settled.island.maxY)
-        XCTAssertGreaterThan(settled.neck.maxY, settled.body.minY)
+        // Settled exactly on the anchor, at the exact size the
+        // content measured -- one capsule.
+        XCTAssertEqual(settled.body.minY, island.settledBodyTop)
+        XCTAssertEqual(settled.body.width, 190, accuracy: 0.001)
+        XCTAssertEqual(settled.body.height, 44, accuracy: 0.001)
         // The words and the silhouette read one body top.
         XCTAssertEqual(IslandToastGeometry.bodyTop(metrics: island, morph: 1),
                        settled.body.minY)
@@ -1686,48 +1703,54 @@ final class HomeStoriesIslandTests: XCTestCase {
                        island.topPadding)
     }
 
-    /// The liquid flow (Andrei, 2026-12-18: the island notification
-    /// "needs some animation... like a liquid flowing from it"):
-    /// at rest and at settled there is no bead and no flow; in
-    /// between, a bead forms at the island's foot, rides down into
-    /// the body and is absorbed -- centred on the strand the whole
-    /// way, never a detached circle.
-    func testIslandFlowBeadFormsTravelsAndIsAbsorbed() {
+    /// One capsule at every morph value (2026-12-19, Draft 6):
+    /// at rest the body IS the seed rect exactly -- the rendered
+    /// 125 x 37 cutout, no fusion fattening -- and settled it is
+    /// the measured body size exactly. In between it only ever
+    /// interpolates between the two (plus the small flow swell),
+    /// so no waist, bead or second shape can appear: the old
+    /// bead-and-strand flow (2026-12-18) is what pinched into
+    /// the dumbbell Andrei rejected.
+    func testIslandMorphIsOneCapsuleAtEveryValue() {
         let size = CGSize(width: 190, height: 44)
         let rest = IslandToastGeometry.resolve(
             metrics: island, containerWidth: 440, bodySize: size, morph: 0)
-        XCTAssertEqual(rest.drip.width, 0, accuracy: 0.001)
+        XCTAssertEqual(rest.body, rest.island)
+        XCTAssertEqual(rest.body.width, 125, accuracy: 0.001)
+        XCTAssertEqual(rest.body.height, 37, accuracy: 0.001)
         XCTAssertEqual(rest.flow, 0, accuracy: 0.001)
         let settled = IslandToastGeometry.resolve(
             metrics: island, containerWidth: 440, bodySize: size, morph: 1)
-        XCTAssertEqual(settled.drip.width, 0, accuracy: 0.001)
+        XCTAssertEqual(settled.body.minY, island.settledBodyTop)
+        XCTAssertEqual(settled.body.width, size.width, accuracy: 0.001)
+        XCTAssertEqual(settled.body.height, size.height, accuracy: 0.001)
         XCTAssertEqual(settled.flow, 0, accuracy: 0.001)
         XCTAssertEqual(settled.overshoot, 0, accuracy: 0.001)
 
-        var widest = rest.drip.width
-        var deepest = -CGFloat.greatestFiniteMagnitude
         for step in 1..<20 {
             let layout = IslandToastGeometry.resolve(
                 metrics: island, containerWidth: 440,
                 bodySize: size, morph: CGFloat(step) / 20)
-            widest = max(widest, layout.drip.width)
-            deepest = max(deepest, layout.drip.midY)
-            XCTAssertEqual(layout.drip.midX, 220, accuracy: 0.001,
-                           "bead left the strand at step \(step)")
-            XCTAssertTrue(layout.drip.maxY > layout.island.maxY - 20
-                          && layout.drip.minY < layout.body.maxY,
-                          "bead detached at step \(step)")
+            XCTAssertGreaterThanOrEqual(layout.body.minY, island.topPadding,
+                                        "top left the seed line upward at step \(step)")
+            XCTAssertLessThanOrEqual(layout.body.minY, island.settledBodyTop,
+                                     "top passed the settle anchor at step \(step)")
+            XCTAssertEqual(layout.body.midX, 220, accuracy: 0.001,
+                           "capsule left the axis at step \(step)")
+            // Never wider than the settled pill plus the flow
+            // swell (3%), never taller than settled plus the
+            // flow's 5 pt lengthening.
+            XCTAssertLessThanOrEqual(layout.body.width, size.width * 1.04)
+            XCTAssertLessThanOrEqual(layout.body.height, size.height + 5.5)
+            XCTAssertGreaterThan(layout.flow, 0)
         }
-        XCTAssertGreaterThan(widest, 24, "the bead must actually form mid-flow")
-        XCTAssertGreaterThan(deepest, island.topPadding + island.seedHeight,
-                             "the bead rides below the cutout before it is absorbed")
     }
 
     /// The expansion spring overshoots past settled; the geometry
-    /// follows it -- the body swells and dips a breath -- without
-    /// ever detaching, and the overshoot is capped so a wild spring
-    /// value cannot blow the shape up.
-    func testIslandOvershootSwellsButStaysAttached() {
+    /// follows it -- the capsule swells -- without its top line
+    /// ever dipping past the settle anchor, and the overshoot is
+    /// capped so a wild spring value cannot blow the shape up.
+    func testIslandOvershootSwellsButNeverDipsPastTheAnchor() {
         let size = CGSize(width: 190, height: 44)
         let settled = IslandToastGeometry.resolve(
             metrics: island, containerWidth: 440, bodySize: size, morph: 1)
@@ -1735,9 +1758,8 @@ final class HomeStoriesIslandTests: XCTestCase {
             metrics: island, containerWidth: 440, bodySize: size, morph: 1.08)
         XCTAssertGreaterThan(over.overshoot, 0)
         XCTAssertGreaterThan(over.body.width, settled.body.width)
-        XCTAssertGreaterThan(over.body.minY, settled.body.minY)
-        XCTAssertLessThan(over.neck.minY, over.island.maxY)
-        XCTAssertGreaterThan(over.neck.maxY, over.body.minY)
+        XCTAssertEqual(over.body.minY, settled.body.minY)
+        XCTAssertEqual(over.body.minY, island.settledBodyTop)
 
         let wild = IslandToastGeometry.resolve(
             metrics: island, containerWidth: 440, bodySize: size, morph: 1.6)

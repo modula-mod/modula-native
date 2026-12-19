@@ -103,7 +103,12 @@ struct ProfileBadgeChipsRow: View {
             }
             .accessibilityElement(children: .contain)
             .sheet(item: $selected) { badge in
-                ProfileBadgeClaimSheet(badge: badge)
+                Group {
+                    ModulaSheet(sizing: .form) {
+                        ProfileBadgeClaimSheet(badge: badge)
+                    }
+                }
+                .modulaSheetStyle()
             }
         }
     }

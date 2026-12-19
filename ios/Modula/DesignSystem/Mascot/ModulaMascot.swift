@@ -366,7 +366,7 @@ final class ModulaMascotMotion {
 
 // MARK: - Pose & brain
 
-enum MascotMood: Equatable { case idle, typing, happy, pleased, surprised, sleepy, thinking, dizzy, sad, laughing, speaking, wave, dance, celebrate, shy, excited, curious, sit }
+enum MascotMood: Equatable { case idle, typing, happy, pleased, surprised, sleepy, thinking, dizzy, sad, laughing, speaking, wave, dance, celebrate, shy, excited, curious, sit, tease, proud }
 
 /// Ambient, context-driven looks (battery, time, power, network, capture, appearance).
 struct MascotConditions: Equatable {
@@ -379,7 +379,7 @@ struct MascotConditions: Equatable {
     var dark = false
 }
 
-enum MascotEyeStyle { case normal, happy, spiral }
+enum MascotEyeStyle { case normal, happy, spiral, wink, proud }
 
 struct MascotPose {
     var t: Double = 0
@@ -501,6 +501,13 @@ final class MascotBrain {
         case .curious:
             reaction = (mood, n, 1.2)
             hops.append((n, 5))
+        case .tease:
+            reaction = (mood, n, 1.2)
+            hops.append((n, 4))
+        case .proud:
+            reaction = (mood, n, 1.6)
+            hops.append((n, 7))
+            burst(.sparkle)
         case .sit:
             reaction = (mood, n, 2.4)
             hops.append((n, 3))
@@ -545,6 +552,8 @@ final class MascotBrain {
         switch p.mood {
         case .happy, .pleased, .laughing, .excited, .celebrate, .dance: p.eyes = .happy
         case .shy: p.eyes = .happy
+        case .tease: p.eyes = .wink
+        case .proud: p.eyes = .proud
         case .dizzy: p.eyes = .spiral
         default: p.eyes = .normal
         }
@@ -1003,7 +1012,9 @@ struct ModulaMascotFigure: View {
         let glowEyes = pose.conditions.dark || darkBody
         return ZStack {
             ForEach([-1.0, 1.0], id: \.self) { side in
-                MascotEye(look: pose.look, blink: pose.blink, style: pose.eyes, spin: t * 6 * side, size: eye * widen, iris: kind == .bolt ? pal.accent : (darkBody ? pal.accent : pal.iris), outline: darkBody ? pal.light : pal.outline, ringed: kind == .tuck ? pal.accent : nil, glow: glowEyes, sad: pose.mood == .sad || pose.conditions.tired, bead: kind != .moss && kind != .bolt)
+                // A wink is one eye (Slice 2, D1): the local-left eye
+                // wears it, the other stays a normal eye.
+                MascotEye(look: pose.look, blink: pose.blink, style: pose.eyes == .wink && side > 0 ? .normal : pose.eyes, spin: t * 6 * side, size: eye * widen, iris: kind == .bolt ? pal.accent : (darkBody ? pal.accent : pal.iris), outline: darkBody ? pal.light : pal.outline, ringed: kind == .tuck ? pal.accent : nil, glow: glowEyes, sad: pose.mood == .sad || pose.conditions.tired, bead: kind != .moss && kind != .bolt)
                     .offset(x: side * s * kind.eyeSpread, y: s * kind.eyeY)
             }
             mouth(s: s, pal: pal, t: t)
@@ -1033,6 +1044,15 @@ struct ModulaMascotFigure: View {
                 MascotOpenSmile().fill(ink)
                     .overlay(MascotOpenSmile().fill(Color(red: 1, green: 0.45, blue: 0.5)).scaleEffect(x: 0.5, y: 0.45, anchor: .bottom))
                     .frame(width: s * 0.17, height: s * 0.1)
+            case .tease:
+                // The smirk (Slice 2, D1): the smile, tipped — one
+                // corner rides higher than the other.
+                MascotSmile().stroke(ink, style: line).frame(width: s * 0.15, height: s * 0.055)
+                    .rotationEffect(.degrees(-7))
+            case .proud:
+                // A settled, satisfied smile (Slice 2, D1): level,
+                // a touch wider than the resting smile.
+                MascotSmile().stroke(ink, style: line).frame(width: s * 0.19, height: s * 0.06)
             default:
                 if kind == .tuck {
                     MascotTriangle().rotation(.degrees(180)).fill(Color(red: 0.98, green: 0.72, blue: 0.28))
@@ -1140,6 +1160,24 @@ struct MascotEye: View {
             case .happy:
                 MascotHappyEye().stroke(outline, style: StrokeStyle(lineWidth: max(size * 0.16, 1.2), lineCap: .round))
                     .frame(width: size * 0.8, height: size * 0.4)
+            case .wink:
+                // A closed lid with the outer end flicked up
+                // (Slice 2, D1) — one eye only; the face loop keeps
+                // the other eye normal.
+                MascotWinkEye().stroke(outline, style: StrokeStyle(lineWidth: max(size * 0.16, 1.2), lineCap: .round))
+                    .frame(width: size * 0.8, height: size * 0.4)
+            case .proud:
+                // The happy arc with a raised brow tick above it
+                // (Slice 2, D1): pride reads in the brows.
+                ZStack {
+                    MascotHappyEye().stroke(outline, style: StrokeStyle(lineWidth: max(size * 0.16, 1.2), lineCap: .round))
+                        .frame(width: size * 0.8, height: size * 0.4)
+                    Capsule().fill(outline.opacity(0.75))
+                        .frame(width: size * 0.62, height: max(size * 0.09, 1))
+                        .rotationEffect(.degrees(-6))
+                        .offset(y: -size * 0.33)
+                }
+                .frame(width: size * 0.8, height: size * 0.55)
             case .spiral:
                 MascotSpiral().stroke(outline, style: StrokeStyle(lineWidth: max(size * 0.1, 1), lineCap: .round))
                     .frame(width: size * 0.9, height: size * 0.9)
@@ -1280,6 +1318,19 @@ struct MascotHappyEye: Shape {
         var p = Path()
         p.move(to: CGPoint(x: r.minX, y: r.maxY))
         p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.maxY), control: CGPoint(x: r.midX, y: r.minY - r.height * 0.8))
+        return p
+    }
+}
+
+/// The wink lid (Slice 2, D1): a closed-eye curve bowing down, with
+/// the outer end flicked up — the drawn pair to the tease face.
+struct MascotWinkEye: Shape {
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.minY + r.height * 0.25))
+        p.addQuadCurve(to: CGPoint(x: r.maxX - r.width * 0.14, y: r.minY + r.height * 0.25),
+                       control: CGPoint(x: r.midX, y: r.maxY * 1.6))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.minY - r.height * 0.15))
         return p
     }
 }

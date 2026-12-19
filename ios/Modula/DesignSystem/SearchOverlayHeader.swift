@@ -46,6 +46,11 @@ struct SearchOverlayHeader: View {
     /// transcripts land in the field as they are heard, so the panel's own
     /// debounced search shows real results for the words so far.
     @StateObject private var dictation = NodusDictation()
+    /// The search field's editor controller: the field is the shared
+    /// editor in plain, single-line mode, so Search gets the modula
+    /// keyboard like chats and the composer — one keyboard
+    /// personality everywhere, not the stock keyboard here alone.
+    @State private var editorController = ModulaRichEditorController()
 
     private var hasQuery: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -107,14 +112,40 @@ struct SearchOverlayHeader: View {
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
-                TextField("Search people, posts, modules, Moliboos", text: $query)
-                    .focused(focused)
-                    .submitLabel(.search)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .onSubmit { onSubmit() }
+                ZStack(alignment: .leading) {
+                    if query.isEmpty {
+                        Text("Search people, posts, modules, Moliboos")
+                            .font(.body)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                    ModulaRichTextEditor(
+                        text: $query,
+                        // The editor takes a plain Binding<Bool>; the
+                        // panel's FocusState binding is bridged across.
+                        isFocused: Binding(
+                            get: { focused.wrappedValue },
+                            set: { focused.wrappedValue = $0 }),
+                        controller: editorController,
+                        spellCheck: false,
+                        autocapitalize: false,
+                        returnSends: true,
+                        richText: false,
+                        maxLines: 1,
+                        onReturn: { onSubmit() },
+                        // Queries teach the keyboard nothing, and this
+                        // field has no emoji panel of its own: a nil
+                        // identity still allows the keyboard, and no
+                        // emoji panel means no emoji key — never a
+                        // lesser grid of its own (the #947 rule).
+                        keyboardIdentity: nil,
+                        keyboardEligible: true)
+                    .frame(maxWidth: .infinity)
                     .accessibilityLabel("Search Modula")
                     .accessibilityIdentifier("spatial.search.field")
+                }
                 ModulaVoiceInputControl(
                     dictation: dictation,
                     idleLabel: "Search by voice",

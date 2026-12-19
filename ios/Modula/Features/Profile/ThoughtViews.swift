@@ -76,8 +76,12 @@ struct ThoughtIdentityBubble: View {
                     .frame(width: 0, height: 0)
                     .accessibilityHidden(true)
                     .sheet(item: $sheet) { mode in
-                        sheetContent(mode, capabilities: capabilities)
-                            .modulaSheetStyle()
+                        Group {
+                            ModulaSheet(sizing: .form) {
+                                sheetContent(mode, capabilities: capabilities)
+                            }
+                        }
+                        .modulaSheetStyle()
                     }
             }
         }
@@ -420,7 +424,7 @@ private struct ThoughtDetailView: View {
                     Text("Send reply").font(.subheadline.weight(.semibold))
                 }
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.modulaPrimary)
             .disabled(busy || replyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             .accessibilityIdentifier("thought.reply.send")
         }
@@ -433,7 +437,7 @@ private struct ThoughtDetailView: View {
             } label: {
                 Label("Edit", systemImage: "pencil")
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(.modulaPrimary)
             .disabled(busy)
             .accessibilityIdentifier("thought.edit")
 
@@ -733,26 +737,30 @@ private struct ThoughtComposerView: View {
                 }
             }
             .sheet(isPresented: $showsGifPicker) {
-                NavigationStack {
-                    ModulaGifPicker(
-                        repository: GreenfieldGifRepository(client: app.client),
-                        onPick: { picked in
-                            gif = ThoughtGifDto(
-                                id: picked.id,
-                                url: picked.url.absoluteString,
-                                previewUrl: picked.previewURL.absoluteString,
-                                width: picked.width,
-                                height: picked.height,
-                                title: picked.title
+                Group {
+                    ModulaSheet(sizing: .full) {
+                        NavigationStack {
+                            ModulaGifPicker(
+                                repository: GreenfieldGifRepository(client: app.client),
+                                onPick: { picked in
+                                    gif = ThoughtGifDto(
+                                        id: picked.id,
+                                        url: picked.url.absoluteString,
+                                        previewUrl: picked.previewURL.absoluteString,
+                                        width: picked.width,
+                                        height: picked.height,
+                                        title: picked.title
+                                    )
+                                    showsGifPicker = false
+                                }
                             )
-                            showsGifPicker = false
-                        }
-                    )
-                    .navigationTitle("Choose a GIF")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Cancel") { showsGifPicker = false }
+                            .navigationTitle("Choose a GIF")
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar {
+                                ToolbarItem(placement: .cancellationAction) {
+                                    Button("Cancel") { showsGifPicker = false }
+                                }
+                            }
                         }
                     }
                 }

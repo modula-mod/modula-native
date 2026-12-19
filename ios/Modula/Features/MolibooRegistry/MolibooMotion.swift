@@ -86,6 +86,7 @@ enum MolibooReactionMoods {
         "idle": .idle, "typing": .typing, "happy": .happy, "pleased": .pleased, "surprised": .surprised, "sleepy": .sleepy,
         "thinking": .thinking, "dizzy": .dizzy, "sad": .sad, "laughing": .laughing, "speaking": .speaking, "wave": .wave,
         "dance": .dance, "celebrate": .celebrate, "shy": .shy, "excited": .excited, "curious": .curious, "sit": .sit,
+        "tease": .tease, "proud": .proud,
     ]
     static func mood(named n: String) -> MascotMood? { all[n] }
 }
@@ -123,6 +124,11 @@ struct MolibooAnimatedFigure: View {
     var outfit: MascotOutfit = .empty
     var greetOnAppear = true
     var onReaction: ((String) -> Void)?
+    /// A life driver's feed (Slice 2): when a `MolibooLifeDriver`
+    /// owns this figure's being, its mood stands over the registry
+    /// reaction mood — one life, two renderers. Nil is every
+    /// existing surface: registry reactions exactly as before.
+    var drive: MolibooFigureDrive?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -148,7 +154,7 @@ struct MolibooAnimatedFigure: View {
         // its opacity against a fixed-radius shadow (cheap compositing).
         TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !animating)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate
-            let f = profile.map { MolibooMotionEngine.frame(profile: $0, t: t, seed: Double(kind.number) * 0.37, reaction: playback, reduceMotion: reduceMotion) } ?? .rest
+            let f = motionFrame(at: t)
             ModulaMascotFigure(kind: kind, pose: Self.pose(t: animating ? t : 0, frame: f, amp: animating && !reduceMotion ? 1 : 0), size: size, outfit: outfit)
                 .scaleEffect(x: f.scale * f.squash, y: f.scale / max(0.5, f.squash), anchor: .bottom)
                 .rotationEffect(.degrees(f.rotation), anchor: .bottom)
@@ -177,6 +183,18 @@ struct MolibooAnimatedFigure: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction(named: "Signature move") { react("signature") }
         .accessibilityIdentifier("moliboo.animated.\(kind.rawValue)")
+    }
+
+    /// The frame for one instant, in a helper so the TimelineView
+    /// closure stays trivially type-checkable: the engine's frame,
+    /// with the life driver's mood standing over it when driven.
+    private func motionFrame(at t: Double) -> MolibooMotionFrame {
+        var f = profile.map {
+            MolibooMotionEngine.frame(profile: $0, t: t, seed: Double(kind.number) * 0.37,
+                                      reaction: playback, reduceMotion: reduceMotion)
+        } ?? .rest
+        if let drive { f.mood = drive.mood }
+        return f
     }
 
     private func react(_ name: String) {

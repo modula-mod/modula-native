@@ -269,9 +269,11 @@ struct HelpContactView: View {
         .modulaRefreshable { await load() }
         .sheet(isPresented: $composing) {
             Group {
-                SupportCaseComposer(contact: contact) { opened in
-                    lastOpened = opened
-                    cases.insert(opened, at: 0)
+                ModulaSheet(sizing: .form) {
+                    SupportCaseComposer(contact: contact) { opened in
+                        lastOpened = opened
+                        cases.insert(opened, at: 0)
+                    }
                 }
             }
             .modulaSheetStyle()
@@ -369,13 +371,13 @@ struct HelpContactView: View {
     private var privacyGroup: some View {
         SettingsGroup(title: "Privacy & data") {
             VStack(spacing: 0) {
-                SettingsNavigationRow(title: "Export your data", subtitle: "Download a copy of your account data", symbol: "square.and.arrow.up") {
+                ModulaListRow(title: "Export your data", subtitle: "Download a copy of your account data", symbol: "square.and.arrow.up", action: {
                     app.navigation.open(.settings(.dataStorage(.export)))
-                }
+                }, style: .settingsTile)
                 SettingsDivider()
-                SettingsNavigationRow(title: "Privacy request", subtitle: "Open a privacy case with the team", symbol: "hand.raised") {
+                ModulaListRow(title: "Privacy request", subtitle: "Open a privacy case with the team", symbol: "hand.raised", action: {
                     if app.auth.isSignedIn { composing = true } else { app.navigation.open(.auth(.login)) }
-                }
+                }, style: .settingsTile)
             }
         }
     }
@@ -951,9 +953,9 @@ struct HelpGuidesView: View {
                 .modulaTapRipple(amplitude: 6)
             }
             SettingsGroup(title: "Still stuck?") {
-                SettingsNavigationRow(title: "Contact support", subtitle: "Open a case or email the team", symbol: "envelope") {
+                ModulaListRow(title: "Contact support", subtitle: "Open a case or email the team", symbol: "envelope", action: {
                     app.navigation.open(.settings(.help(.contact)))
-                }
+                }, style: .settingsTile)
             }
         }
         .navigationTitle("Guides")

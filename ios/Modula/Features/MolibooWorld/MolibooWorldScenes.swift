@@ -333,7 +333,7 @@ struct MolibooSpringPressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.95 : 1)
-            .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.55), value: configuration.isPressed)
+            .animation(reduceMotion ? nil : MolibooMotionLanguage.pop, value: configuration.isPressed)
     }
 }
 

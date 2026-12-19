@@ -989,6 +989,37 @@ final class ProfileStore {
         }
     }
 
+    /// The display name this account already has, resolved from its
+    /// profile. `GET /v1/accounts/me` carries no display name -- the name
+    /// lives on the profile -- so first run cannot pre-fill from the
+    /// account record alone, and an existing account was met with an
+    /// empty field and a dead-end "Display name is required." error (B4).
+    /// Resolution order: this store's cached own profile, the
+    /// repository's profile cache, then a fetch on demand (which also
+    /// populates the own-profile session). Nil when the account
+    /// genuinely has no name yet or the profile cannot be read, so the
+    /// caller falls back to asking.
+    func existingDisplayName(accountHandle: String?) async -> String? {
+        func usableName(of profile: ModulaProfile?) -> String? {
+            guard let raw = profile?.displayName else { return nil }
+            let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty ? nil : name
+        }
+        if let name = usableName(of: ownProfile) { return name }
+        if let name = usableName(of: await repository.cachedProfile(key: cacheLookupKey(.me, handleHint: accountHandle))) {
+            return name
+        }
+        let epoch = accountEpoch
+        do {
+            let profile = try await repository.profile(.me, handleHint: accountHandle)
+            guard epoch == accountEpoch else { return nil }
+            applyOwn(profile)
+            return usableName(of: profile)
+        } catch {
+            return nil
+        }
+    }
+
     func rememberScroll(identity: ProfileIdentity, handleHint: String?, section: ProfileSection, offset: CGFloat) {
         let key = sessionKey(identity, handleHint: handleHint)
         var state = sessions[key] ?? ProfileSessionState()

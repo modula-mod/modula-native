@@ -74,11 +74,29 @@ struct FeedsScreen: View {
             await app.feeds.refreshMyFeeds()
             await app.feeds.refreshDiscover()
         }
-        .sheet(isPresented: $showingPins) { PinRegistrySheet().modulaSheetStyle() }
-        .sheet(isPresented: $showingQuiet) { QuietListSheet().modulaSheetStyle() }
+        .sheet(isPresented: $showingPins) {
+            Group {
+                ModulaSheet(sizing: .form) {
+                    PinRegistrySheet()
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showingQuiet) {
+            Group {
+                ModulaSheet(sizing: .form) {
+                    QuietListSheet()
+                }
+            }
+            .modulaSheetStyle()
+        }
         .sheet(isPresented: $showingBuilder) {
-            FeedBuilderView { created in
-                app.navigation.push(.feeds(.feed(created.id)))
+            Group {
+                ModulaSheet(sizing: .form) {
+                    FeedBuilderView { created in
+                        app.navigation.push(.feeds(.feed(created.id)))
+                    }
+                }
             }
             .modulaSheetStyle()
         }

@@ -2,8 +2,10 @@ import SwiftUI
 import UIKit
 
 /// Find 842: the Moliboo home scroller, quantised. The offset was only
-/// ever read as two questions -- is the need bubble still near the top,
-/// is the scene ambience still near enough to animate -- yet it was
+/// ever read as three questions -- is the need bubble still near the
+/// top, is the scene ambience still near enough to animate, has the
+/// sheet scrolled its identity strip away (R1's bond strip pins) --
+/// yet it was
 /// published as a continuous CGFloat, written to view state every 8pt
 /// of travel, invalidating the home for answers that had not changed.
 /// These steps are the value handed to onScrollGeometryChange, which
@@ -16,11 +18,17 @@ import UIKit
 struct MolibooHomeScrollSteps: Equatable, Sendable {
     var needBubbleNear = true
     var ambienceNear = true
+    var bondStripPinned = false
 
     static let needBubbleOn: CGFloat = 90
     static let needBubbleOff: CGFloat = 104
     static let ambienceOn: CGFloat = 520
     static let ambienceOff: CGFloat = 552
+    /// The identity strip is the first ~184pt of the facts sheet; once
+    /// it has scrolled away, the pinned bond strip takes its place
+    /// under the section bar (proposal S3.3, the Finch rule).
+    static let bondStripOn: CGFloat = 184
+    static let bondStripOff: CGFloat = 164
 
     /// The raw content offset, exactly as this scroller always read it
     /// (no inset added), so the lines stay where they were.
@@ -28,124 +36,36 @@ struct MolibooHomeScrollSteps: Equatable, Sendable {
         guard offset.isFinite else { return previous }
         return MolibooHomeScrollSteps(
             needBubbleNear: offset < (previous.needBubbleNear ? needBubbleOff : needBubbleOn),
-            ambienceNear: offset < (previous.ambienceNear ? ambienceOff : ambienceOn))
-    }
-}
-
-/// Where the painted home art sits in its container, as pure numbers,
-/// anchored to the GROUND the being stands on, not only to the
-/// container rectangle (review 6321202910).
-///
-/// The previous frame proved coverage by moving the whole scene
-/// 170pt down, which put the Studio rug behind the facts sheet and
-/// left the figure floating in front of the shelves. Coverage and
-/// standing are two separate jobs, so they are solved separately:
-///
-/// 1. Standing. Each shipped painting (1120x2240, measured on the
-///    actual art) carries the band its ground occupies and the
-///    fraction inside that band where a figure stands: the Studio
-///    rug runs 0.746-0.923 of the height (standing 0.82), the
-///    Library rug 0.700-0.908 (standing 0.79), the Meadow clearing
-///    0.460-0.905 (standing 0.70, well into the clear grass with
-///    the horizon behind the being). The art is scaled no larger
-///    than full width needs (or than reaching the top needs) and
-///    lifted so that standing fraction lands exactly on the rig's
-///    contact shadow at rest: safe area, the header inset, the
-///    section bar, then the stage with its centred figure canvas.
-/// 2. Coverage. A ground-anchored painting ends above the bottom
-///    of a tall phone -- that part of the screen is under the facts
-///    sheet at rest, but it must still be painted, never a system
-///    strip (review 6321090676). The same art, mirrored vertically
-///    so its own bottom edge meets itself, extends below the seam.
-///    Scene-matched by construction, and it never moves the ground.
-enum MolibooHomeSceneGeometry {
-    /// Every home painting is 1120x2240.
-    static let artHeightOverWidth: CGFloat = 2
-    /// Stage and figure canvas, shared with the view below so the
-    /// anchor can never drift from the layout it anchors to.
-    static let stageHeight: CGFloat = 408
-    static let figureCanvasHeight: CGFloat = 300
-    /// Above the stage at rest: the header safe-area inset (44pt
-    /// buttons, 4pt above, 8pt below, 8pt inset spacing) and the
-    /// section bar (6pt above, 44pt). All fixed heights, so Dynamic
-    /// Type does not move the ground. A transient pre-selection
-    /// banner pushes the scroll content, not the home; the anchor
-    /// is the resting home.
-    static let headerInsetHeight: CGFloat = 64
-    static let sectionBarHeight: CGFloat = 50
-
-    /// The measured ground band of a scene's painting, as fractions
-    /// of the art height, and where in it the being stands.
-    /// Bands are measured on each painting in `MolibooHomeScene`.
-    static func groundBand(_ scene: MolibooHomeScene) -> ClosedRange<CGFloat> {
-        scene.groundBand
-    }
-    static func standingFraction(_ scene: MolibooHomeScene) -> CGFloat {
-        scene.standingFraction
-    }
-
-    struct Placement {
-        /// The stage at rest, in container coordinates. The facts
-        /// sheet begins at its bottom edge.
-        let stage: CGRect
-        /// Where the rig's contact shadow centres at rest.
-        let groundY: CGFloat
-        let art: CGRect
-        /// The mirrored scene below the art's own bottom edge.
-        let extensionBelow: CGRect
-    }
-
-    static func placement(container: CGSize, safeAreaTop: CGFloat,
-                          scene: MolibooHomeScene) -> Placement {
-        let stageTop = safeAreaTop + headerInsetHeight + sectionBarHeight
-        let stage = CGRect(x: 0, y: stageTop, width: container.width,
-                           height: stageHeight)
-        // The figure as the rig actually draws it on the compact
-        // stage: its own sizing and centre, then the middle of the
-        // contact shadow (0.455 of the figure below the centre,
-        // 0.105 tall -- AliveMolibooRigRenderer.draw).
-        let canvas = CGSize(width: container.width, height: figureCanvasHeight)
-        let figure = CGFloat(AliveMolibooRigRenderer.figureSize(in: canvas, largeFigure: true))
-        let centre = AliveMolibooRigRenderer.centre(in: canvas, fraction: 0.5, largeFigure: true)
-        let groundY = stageTop + (stageHeight - figureCanvasHeight) / 2
-            + centre.y + figure * (0.455 + 0.105 / 2)
-        let standing = standingFraction(scene)
-        // No larger than needed: full width at the art's own aspect,
-        // unless reaching the top from the ground needs more.
-        let artHeight = max(container.width * artHeightOverWidth, groundY / standing)
-        let artWidth = artHeight / artHeightOverWidth
-        let art = CGRect(x: (container.width - artWidth) / 2,
-                         // min(0,...): when artHeight is groundY/standing
-                         // the subtraction can land a few 1e-14 above the
-                         // top in floating point, leaving a hairline gap.
-                         y: min(0, groundY - standing * artHeight),
-                         width: artWidth, height: artHeight)
-        let extensionBelow = CGRect(
-            x: art.minX, y: art.maxY, width: artWidth,
-            height: max(artHeight, container.height - art.maxY))
-        return Placement(stage: stage, groundY: groundY, art: art,
-                         extensionBelow: extensionBelow)
+            ambienceNear: offset < (previous.ambienceNear ? ambienceOff : ambienceOn),
+            bondStripPinned: offset > (previous.bondStripPinned ? bondStripOff : bondStripOn))
     }
 }
 
 /// What the home's scroll must clear, as pure numbers. An explicit
 /// bottom content margin replaces the safe-area one, so the old fixed
-/// 36pt both erased the shell's chrome reservation (RootView: "a
-/// screen that sets its own bottom margin still wins") and never
-/// counted the composer -- the last cards rested behind the chat
-/// field with nowhere left to scroll (Andrei's video, 2026-12-13).
-/// The margin is the shell's reserved chrome plus the composer's
-/// measured height plus breathing room, so a chat status line or a
-/// larger text size grows it with the field itself.
+/// 36pt erased the shell's chrome reservation (RootView: "a screen
+/// that sets its own bottom margin still wins"). The composer is NOT
+/// counted here any more: it used to float over the scroll view (its
+/// bottom safe-area inset hung on the ScrollView itself, which only
+/// ever extends the scrollable range -- the last cards could be
+/// scrolled clear, but mid-sheet cards still rested behind the
+/// near-opaque chat field; the At home card's Posture row sat clipped
+/// mid-text in Andrei's screenshot, 2026-12-18). The inset now docks
+/// on the container that holds the scroll view -- the
+/// PostCommentsView pattern -- so the layout reserves the composer's
+/// space and the scroll view's frame ends above it: no card can sit
+/// under the field at any scroll position. What the margin still
+/// clears is the shell's reserved chrome, plus breathing room.
 enum MolibooHomeInsets {
     static let breathingRoom: CGFloat = 16
     /// The resting composer (46pt field, 10 above, 8 below), held
     /// until the first measurement so the first layout is the layout.
+    /// Only the mode reel's placement reads this now; the margin
+    /// above no longer counts the composer at all.
     static let restingComposerHeight: CGFloat = 64
 
-    static func bottomContentMargin(shellReserved: CGFloat, composerHeight: CGFloat,
-                                    composerShown: Bool) -> CGFloat {
-        shellReserved + (composerShown ? max(composerHeight, 0) : 0) + breathingRoom
+    static func bottomContentMargin(shellReserved: CGFloat) -> CGFloat {
+        shellReserved + breathingRoom
     }
 
     /// The breathing gap between the awake notch and the content
@@ -208,7 +128,11 @@ struct MolibooWorldView: View {
             }
         }
     }
-    enum Route: Hashable { case studio, inventory, photo, together, room, preview(String), districts, cards, settings }
+    /// Genuine drill-ins only. Sections (Room / Studio / Inventory)
+    /// are tabs of the shell now, never routes: a section push over
+    /// the live home was the ghosting this overhaul removes
+    /// (Overhaul §1, §3 rule 1).
+    enum Route: Hashable { case photo, together, preview(String), districts, cards, settings }
 
     @Environment(AppEnvironment.self) private var app
     @Environment(\.shellChromeMetrics) private var shellChromeMetrics
@@ -237,6 +161,67 @@ struct MolibooWorldView: View {
     }
     private var residentScene: MolibooHomeScene {
         resident.map { wardrobe.scene(registryID: $0.registryID) } ?? .studio
+    }
+    /// The one home stage placement for this frame: derived from the
+    /// measured container (or its first-frame fallback) and the
+    /// resident's scene, and shared by the stage view and the scroll
+    /// window (MolibooHomeStageGeometry).
+    private var homeStagePlacement: MolibooHomeStageGeometry.Placement {
+        let metrics = homeStageMetrics ?? .fallback
+        return MolibooHomeStageGeometry.placement(
+            container: metrics.size, safeAreaTop: metrics.safeAreaTop, scene: residentScene)
+    }
+
+    /// Stage metrics are SETTLED numbers, never a live feed. The
+    /// reader reports on every layout pass, and arriving at the World
+    /// animates the container's width (the shell's entry transition),
+    /// so a cold open used to write a fresh metrics value -- and
+    /// re-place the stage, the painting and the whole facts sheet --
+    /// on every animation frame: 139 writes on one simulator arrival,
+    /// each a full home layout, the tap blocked ~5s; on Andrei's
+    /// phone the same storm ran past the 10s scene-update watchdog
+    /// (0x8BADF00D, 2026-12-19 18:49). A value is therefore applied
+    /// only once it REPEATS -- during any continuous animation no two
+    /// consecutive reports are ever equal, and at rest they always
+    /// are -- with a short timer as the backstop for a visit whose
+    /// layout goes quiet before a confirming second report arrives.
+    /// The first frame is unaffected: it reads the window fallback,
+    /// which is the settled size already.
+    private func settleHomeStageMetrics(_ metrics: MolibooHomeStageMetrics) {
+        if metrics == homeStageMetrics { homeStageMetricsCandidate = nil; return }
+        if metrics == homeStageMetricsCandidate {
+            homeStageMetrics = metrics
+            homeStageMetricsCandidate = nil
+            return
+        }
+        homeStageMetricsCandidate = metrics
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(200))
+            if homeStageMetricsCandidate == metrics, homeStageMetrics != metrics {
+                homeStageMetrics = metrics
+                homeStageMetricsCandidate = nil
+            }
+        }
+    }
+
+    /// The stage width settles the same way, for the same reason: it
+    /// only ever feeds the ripple's origin and the gaze maths, which
+    /// want the resting width, not 79 intermediate widths on an arrival.
+    private func settleStageWidth(_ width: CGFloat) {
+        if width == stageWidth { stageWidthCandidate = nil; return }
+        if width == stageWidthCandidate {
+            stageWidth = width
+            stageWidthCandidate = nil
+            return
+        }
+        stageWidthCandidate = width
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(200))
+            if stageWidthCandidate == width, stageWidth != width {
+                stageWidth = width
+                stageWidthCandidate = nil
+            }
+        }
     }
     @State private var chat: MolibooChatModel?
     @State private var stage = MolibooStageState()
@@ -302,11 +287,20 @@ struct MolibooWorldView: View {
     @State private var gazeFollow: Double?
     @State private var gazeFollowAt: Date = .distantPast
     @State private var gazeDrift: Double = 0
+    /// One-shot glance requests for the hero's life driver (Slice 2):
+    /// a completed care action glances at the care control just used.
+    @State private var heroGlanceTarget: MolibooLifeGlance = .user
+    @State private var heroGlanceToken = 0
     @State private var stageWidth: CGFloat = 1
+    /// The last unconfirmed stage-width report: a width is only
+    /// applied once it repeats (see settleStageWidth).
+    @State private var stageWidthCandidate: CGFloat?
     @State private var route: Route?
     @State private var showSwitcher = false
     @State private var switcherQuery = ""
-    @State private var showCareSheet = false
+    /// The shell's one open panel (Stickers / Care), if any. Panels
+    /// live inside the shell — never a system sheet over a tab.
+    @State private var activePanel: MolibooWorldPanel?
     @State private var showAlivePlay = false
     /// Goals domain (modula-goals DESIGN §7): the goals surface is
     /// presented from Home, beside the care panel — not a new tab.
@@ -322,8 +316,16 @@ struct MolibooWorldView: View {
     /// beats any goal-card pre-selection returning mid-visit.
     @State private var userChoseModeThisVisit = false
     @State private var game: MolibooMiniGame?
-    @State private var sheet: Section?
     @State private var scrollSteps = MolibooHomeScrollSteps()
+    /// The home stage's measured container (full-screen size and the
+    /// device's top inset), reported by the stage's own reader; the
+    /// placement every stage layer and the scroll window share is
+    /// derived from it, so the painting and the being can never be
+    /// anchored to two different screens.
+    @State private var homeStageMetrics: MolibooHomeStageMetrics?
+    /// The last unconfirmed stage-metrics report: metrics are only
+    /// applied once they repeat (see settleHomeStageMetrics).
+    @State private var homeStageMetricsCandidate: MolibooHomeStageMetrics?
     @State private var scrollPosition = ScrollPosition(edge: .top)
     @State private var toast: String?
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -338,9 +340,14 @@ struct MolibooWorldView: View {
     @Namespace private var glassNS
     @State private var speech: String?
     @State private var speechToken = UUID()
-    /// Segment shown as selected in the Home · Studio · Stickers switcher. Studio / Stickers open their own
-    /// screens, so the capsule glides there first and glides back to Home when they close.
-    @State private var navSelection: Section = .home
+    /// The shell's selected tab. Selection state changes the moment
+    /// a segment is tapped and the morph IS the transition (Overhaul
+    /// §3 rule 3): there is no separate "shown as selected" segment
+    /// state and no settle-back on pop — that pair (a gliding
+    /// capsule plus a pushed route) was the doubling in Andrei's
+    /// video. Stickers is never a value here: it is a panel, not a
+    /// tab.
+    @State private var selectedTab: Section = .home
     @Namespace private var navNS
     #if DEBUG
     @AppStorage("moliboo.world.debugHour") private var debugHour = -1
@@ -494,16 +501,120 @@ struct MolibooWorldView: View {
     private var worldBase: AnyView {
         AnyView(
         ZStack(alignment: .topLeading) {
-            homeSceneBleed
+            tabStage
+            shellChrome
+            modeEdgeReel
+            shellPanels
+            if let toast { toastView(toast) }
+            if showWelcome {
+                // First visit: the welcome lives over the World; "Let's go" morphs its hero onto the pedestal.
+                MolibooWelcomeSheet(done: { onboarded = true; showWelcome = false }, heroNS: heroNS)
+                    .transition(.opacity)
+                    .zIndex(10)
+            }
+            if residentState.isResident, let presentedCelebration = celebrationStore?.presented {
+                // Presence S6 (§5): a celebration, full-screen, over the
+                // home it belongs to — presented only by the arrival-seam
+                // evaluation below, never over another surface.
+                MolibooCelebrationView(milestone: presentedCelebration,
+                                       sky: dnaSky,
+                                       genesis: resident,
+                                       certificate: genesisStore?.originCertificate,
+                                       bonding: bondingStore?.state) {
+                    Task { await celebrationStore?.dismissPresented() }
+                }
+                .transition(.opacity)
+                .zIndex(20)
+            }
+        }
+        // The one animation owner for tab changes (Overhaul §3 rules
+        // 2 and 5): the section thumb and the tab hierarchies morph
+        // on this spring, and a second tap mid-flight retargets it
+        // instead of queueing behind the first.
+        .animation(MolibooMotionLanguage.resolve(.morph, reduceMotion: reduceMotion), value: selectedTab)
+        )
+    }
+
+    /// The four tab hierarchies of the shell (Overhaul §3 rule 1):
+    /// exactly one is alive at a time, crossfaded by the morph the
+    /// shell owns. Nothing pushes over a live sibling; the chrome is
+    /// the shell's alone (shellChrome, above the stage).
+    private var tabStage: AnyView {
+        AnyView(Group {
+            switch selectedTab {
+            case .home:
+                homeTab.transition(.opacity)
+            case .room:
+                roomTab.transition(.opacity)
+            case .studio:
+                studioTab.transition(.opacity)
+            case .inventory:
+                inventoryTab.transition(.opacity)
+            case .stickers:
+                // Never a tab: Stickers is a panel (see shellPanels).
+                homeTab.transition(.opacity)
+            }
+        })
+    }
+
+    /// The shell's one chrome (Overhaul §3 rule 2): the header and
+    /// the section bar exist exactly once, owned by the shell and
+    /// floating over every tab, so a tab change can never show two
+    /// titles or two bars at once. Their heights are the ones the
+    /// home scene geometry is anchored to (64 + 50), unchanged.
+    private var shellChrome: AnyView {
+        AnyView(VStack(spacing: 0) {
+            if shows("header") {
+                header
+                    .padding(.top, 8)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, ModulaSpacing.xs)
+            }
+            if shows("stage") {
+                navBar.padding(.top, 6).padding(.horizontal, ModulaSpacing.lg)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .top)
+        )
+    }
+
+    /// Home: the home stage and the facts-sheet scroller. The shell
+    /// changed how Home is reached, not how it is laid out; R1
+    /// changed the stage itself (MolibooHomeStageView): the being at
+    /// hero scale on the painting's ground, the sheet resting at its
+    /// collapsed detent, and the bond strip pinned under the section
+    /// bar when the facts scroll the identity strip away.
+    private var homeTab: AnyView {
+        AnyView(
+        ZStack(alignment: .topLeading) {
+            MolibooHomeStageMetricsReader { metrics in
+                settleHomeStageMetrics(metrics)
+            }
+            MolibooHomeStageView(scene: residentScene, period: period, dnaSky: dnaSky,
+                                 careDimAmount: careProfile.stageDimAmount,
+                                 focusDimAmount: modeEffects.stageDimAmount,
+                                 ambienceAnimating: motionAllowed && scrollSteps.ambienceNear,
+                                 placement: homeStagePlacement)
+            // The composer docks on this container, not on the scroll
+            // view: a bottom safe-area inset hung on a ScrollView only
+            // extends its scrollable range, so the sheet still ran
+            // full-height underneath the floating field and mid-sheet
+            // cards rested behind it (Andrei's screenshot,
+            // 2026-12-18). On the container -- the PostCommentsView
+            // pattern -- the layout reserves the composer's space and
+            // the scroll view's frame ends above it, so no card can
+            // sit under the field. The stage view and the mode reel
+            // are siblings outside this container and keep the full
+            // frame, so the stage and the reel do not move.
+            Group {
             ScrollView {
                 VStack(spacing: 0) {
                     if shows("stage") {
-                        navBar.padding(.top, 6).padding(.horizontal, ModulaSpacing.lg)
                         // The pre-selection banner floats over the
-                        // stage's own fixed height: arriving or leaving,
-                        // it never pushes the being, the ground or the
-                        // facts sheet (no-jump, 2026-12-13).
-                        stageArea
+                        // stage window: arriving or leaving, it never
+                        // pushes the being, the ground or the facts
+                        // sheet (no-jump, 2026-12-13).
+                        stageWindow
                             .overlay(alignment: .top) {
                                 if let activePreSelection {
                                     preSelectionBanner(activePreSelection)
@@ -524,7 +635,7 @@ struct MolibooWorldView: View {
                         // where nobody scrolling a home would meet it;
                         // the Room section above is the other way in.
                         if shows("stage"), residentState.isResident, let resident {
-                            MolibooRoomDoor(resident: resident, accountID: app.auth.account?.accountId) { route = .room }
+                            MolibooRoomDoor(resident: resident, accountID: app.auth.account?.accountId) { selectTab(.room) }
                         }
                         if residentState.isResident, let greetingLine = greetingStore?.line {
                             // Presence S4 (§3): the ONE proactive line for
@@ -555,7 +666,7 @@ struct MolibooWorldView: View {
                         if shows("activities"), residentState.isResident { careSections }
                         if shows("collection") { collection.padding(.top, ModulaSpacing.sm) }
                     }
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.25),
+                    .animation(reduceMotion ? nil : MolibooMotionLanguage.calm,
                                value: greetingStore?.line)
                     .padding(.horizontal, ModulaSpacing.lg)
                     .frame(maxWidth: 860)
@@ -585,13 +696,13 @@ struct MolibooWorldView: View {
             // dismisses keyboard and bar together, interactively.
             .scrollDismissesKeyboard(.interactively)
             .scrollPosition($scrollPosition)
-            // The whole truth, measured: shell chrome plus this
-            // home's composer, so the last card always rests clear
-            // of both (see MolibooHomeInsets).
+            // The shell's reserved chrome plus breathing room, so
+            // the last card rests clear of the shell's floating bar.
+            // The composer needs no share of this margin: the
+            // container inset below reserves its space in the layout
+            // itself (see MolibooHomeInsets).
             .contentMargins(.bottom, MolibooHomeInsets.bottomContentMargin(
-                shellReserved: shellChromeMetrics.reservedBottomHeight,
-                composerHeight: composerHeight,
-                composerShown: shows("composer") && residentState.isResident),
+                shellReserved: shellChromeMetrics.reservedBottomHeight),
                 for: .scrollContent)
             // Nothing scrolls under the clock: content fades out beneath a scene-coloured status-bar scrim.
             // Find 842: steps, never a continuous offset (see
@@ -610,11 +721,26 @@ struct MolibooWorldView: View {
             // the Hub: simultaneous, so the home keeps every scroll and
             // tap -- this only closes the panel above it.
             .simultaneousGesture(TapGesture().onEnded { modeReelPanelOpen = false })
+            // Header (back · moliboos title · sparkle · more) is pinned
+            // below the safe area (never under the Dynamic Island) and
+            // stays put while content scrolls: floating glass straight
+            // over the scene, no blur strip behind it.
+            .safeAreaInset(edge: .top, spacing: 8) {
+                if shows("header") {
+                    header
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, ModulaSpacing.xs)
+                }
+            }
+            }
             // Sticky chat bar: pinned above the safe area / keyboard
             // (safeAreaInset follows the keyboard), floating as its own
             // glass field. Andrei, 2026-12-13: no progressive blur at
-            // the chat input -- the home stays visible around it, and
-            // the inset still pads the scroll so nothing hides beneath.
+            // the chat input -- the home stays visible around it. The
+            // bar itself is unchanged; only its anchor moved, from the
+            // scroll view to the container around it (see the Group
+            // above), so the space it occupies is reserved by layout
+            // and the sheet ends above it instead of scrolling beneath.
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if shows("composer"), residentState.isResident {
                     composer
@@ -627,42 +753,138 @@ struct MolibooWorldView: View {
                         }
                 }
             }
-            // Header (back · moliboos title · sparkle · more) is pinned
-            // below the safe area (never under the Dynamic Island) and
-            // stays put while content scrolls: floating glass straight
-            // over the scene, no blur strip behind it.
-            .safeAreaInset(edge: .top, spacing: 8) {
-                if shows("header") {
-                    header
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, ModulaSpacing.xs)
-                }
+            // The header and the section bar are the shell's chrome
+            // now (shellChrome, floating over every tab); the scroll
+            // keeps the exact clearance the scene geometry is
+            // anchored to — header inset plus section bar — so the
+            // stage, the ground and the facts sheet rest exactly
+            // where they rested when the chrome lived here.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                Color.clear
+                    .frame(height: MolibooHomeStageGeometry.headerInsetHeight
+                           + MolibooHomeStageGeometry.sectionBarHeight)
+                    .accessibilityHidden(true)
             }
-            modeEdgeReel
-            if let toast { toastView(toast) }
-            if showWelcome {
-                // First visit: the welcome lives over the World; "Let's go" morphs its hero onto the pedestal.
-                MolibooWelcomeSheet(done: { onboarded = true; showWelcome = false }, heroNS: heroNS)
+            // The bond strip (proposal S3.3, the Finch rule): once
+            // the facts have scrolled the identity strip away, the
+            // being's name and its Mood/Energy rings stay pinned
+            // directly under the section bar, over the stage, so the
+            // connection is never scrolled off. Read-only glass; the
+            // facts themselves stay in the sheet below.
+            if scrollSteps.bondStripPinned, residentState.isResident {
+                MolibooBondStrip(name: displayName, mood: careState.mood,
+                                 energy: careState.energy)
+                    .padding(.horizontal, ModulaSpacing.lg)
+                    .padding(.top, MolibooHomeStageGeometry.headerInsetHeight
+                           + MolibooHomeStageGeometry.sectionBarHeight + 6)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .transition(.opacity)
-                    .zIndex(10)
-            }
-            if residentState.isResident, let presentedCelebration = celebrationStore?.presented {
-                // Presence S6 (§5): a celebration, full-screen, over the
-                // home it belongs to — presented only by the arrival-seam
-                // evaluation below, never over another surface.
-                MolibooCelebrationView(milestone: presentedCelebration,
-                                       sky: dnaSky,
-                                       genesis: resident,
-                                       certificate: genesisStore?.originCertificate,
-                                       bonding: bondingStore?.state) {
-                    Task { await celebrationStore?.dismissPresented() }
-                }
-                .transition(.opacity)
-                .zIndex(20)
+                    .allowsHitTesting(false)
             }
         }
+        .animation(reduceMotion ? nil : MolibooMotionLanguage.calm,
+                   value: scrollSteps.bondStripPinned)
         )
     }
+
+    /// Room as a tab of the shell: the same room, embedded. Its own
+    /// floating back/title pair is the shell's chrome now, so the
+    /// room drops it and keeps only its options (MolibooRoomView's
+    /// embedded mode); its door back to Studio is a tab switch, not
+    /// a pop-then-push.
+    private var roomTab: AnyView {
+        AnyView(Group {
+            if let resident {
+                MolibooRoomView(resident: resident, accountID: app.auth.account?.accountId,
+                                outfit: residentOutfit, family: residentFamily,
+                                reduceMotion: reduceMotion,
+                                embeddedInShell: true) { selectTab(.studio) }
+                    .id(resident.registryID)
+                    .modifier(MolibooShellTabClearance())
+            } else {
+                ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "sofa")
+            }
+        })
+    }
+
+    /// Studio as a tab of the shell: the same Studio, embedded. Its
+    /// navigation title is inert here — the shell's title zone is
+    /// the only one.
+    private var studioTab: AnyView {
+        AnyView(Group {
+            if let resident {
+                MolibooResidentStudioView(resident: resident, knownFocusOrDND: aliveFocusOrDND, visitMode: visitModeResolution)
+                    .modifier(MolibooShellTabClearance())
+            } else {
+                ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "pawprint")
+            }
+        })
+    }
+
+    /// Inventory as a tab of the shell: the same bag, embedded.
+    private var inventoryTab: AnyView {
+        AnyView(Group {
+            if let resident {
+                MolibooBagView(resident: resident, client: app.client, outfit: residentOutfit, scene: residentScene, family: residentFamily)
+                    .modifier(MolibooShellTabClearance())
+            } else {
+                ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "backpack")
+            }
+        })
+    }
+
+    /// Stickers and Care as panels of the shell (Overhaul §3 rule
+    /// 1): a scrim over the tab — which stays exactly where it was —
+    /// and one bottom panel on the panel spring. No system sheet, no
+    /// push underneath, nothing to ghost.
+    private var shellPanels: AnyView {
+        AnyView(ZStack {
+            if let activePanel {
+                Color.black.opacity(0.25)
+                    .ignoresSafeArea()
+                    .onTapGesture { closePanel() }
+                    .transition(.opacity)
+                    .accessibilityHidden(true)
+                GeometryReader { geo in
+                    panelContent(activePanel)
+                        .frame(width: geo.size.width, height: geo.size.height * 0.86)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                }
+                .ignoresSafeArea(edges: .bottom)
+                .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .bottom))
+            }
+        }
+        .animation(MolibooMotionLanguage.resolve(.panel, reduceMotion: reduceMotion), value: activePanel)
+        )
+    }
+
+    private func panelContent(_ panel: MolibooWorldPanel) -> AnyView {
+        AnyView(Group {
+            switch panel {
+            case .stickers:
+                if let resident {
+                    MolibooShellPanel(title: "\(displayName) stickers",
+                                      panelIdentifier: "world.panel.stickers",
+                                      reduceMotion: reduceMotion,
+                                      onClose: { closePanel() }) {
+                        MolibooStickerSheet(resident: resident, outfit: residentOutfit, knownFocusOrDND: aliveFocusOrDND, visitMode: visitModeResolution, embeddedInPanel: true) { flash($0) }
+                    }
+                }
+            case .care:
+                MolibooShellPanel(title: "Care",
+                                  panelIdentifier: "world.panel.care",
+                                  reduceMotion: reduceMotion,
+                                  onClose: { closePanel() }) {
+                    MolibooCareSheet(characterID: careID, name: displayName, care: care, embeddedInPanel: true) { a in
+                        if a == .photo { closePanel() }
+                        performAction(a)
+                    }
+                }
+            }
+        })
+    }
+
+    private func closePanel() { activePanel = nil }
 
     // Presentations applied to the erased base (see above).
     private var worldPresented: AnyView {
@@ -680,28 +902,8 @@ struct MolibooWorldView: View {
             }
             .modulaSheetStyle()
         }
-        .sheet(item: $sheet) { s in
-            Group {
-                // Shared-sheet step 5. Twelve real poses fill the
-                // sheet and scroll at accessibility sizes.
-                ModulaSheet(sizing: .form) {
-                    sectionSheet(s)
-                }
-            }
-            .modulaSheetStyle()
-        }
-        .sheet(isPresented: $showCareSheet) {
-            Group {
-                // Shared-sheet step 5.
-                ModulaSheet(sizing: .form) {
-                    MolibooCareSheet(characterID: careID, name: displayName, care: care) { a in
-                        if a == .photo { showCareSheet = false }
-                        performAction(a)
-                    }
-                }
-            }
-            .modulaSheetStyle()
-        }
+        // Stickers and Care are shell panels now (shellPanels in
+        // worldBase), not sheets: nothing here presents them.
         .sheet(isPresented: $showAlivePlay) {
             Group {
                 ModulaSheet(sizing: .full) {
@@ -712,7 +914,8 @@ struct MolibooWorldView: View {
                                                      soundFences: aliveSoundFences,
                                                      forceReduceMotion: forceReduceMotion,
                                                      restingExpression: emotion.aliveExpression,
-                                                     dozing: stage.dozing, outfit: residentOutfit)
+                                                     dozing: stage.dozing, outfit: residentOutfit,
+                                                     mode: currentMode)
                                 .accessibilityIdentifier("world.alive.play")
                         }
                     }
@@ -757,7 +960,7 @@ struct MolibooWorldView: View {
             if let y = MOL03DebugHarness.arg("-MOLWorldScrollY").flatMap(Double.init) {
                 Task { try? await Task.sleep(for: .seconds(1.5)); scrollPosition.scrollTo(y: y) }
             }
-            if MOL03DebugHarness.arg("-MOLWorldPush") == "studio", route == nil { try? await Task.sleep(for: .seconds(2)); route = .studio }
+            if MOL03DebugHarness.arg("-MOLWorldPush") == "studio", route == nil { try? await Task.sleep(for: .seconds(2)); selectTab(.studio) }
             #endif
             // The composer exists before any network read, so its
             // safe-area inset is in the first layout and the home
@@ -827,10 +1030,10 @@ struct MolibooWorldView: View {
                 })
             if !careID.isEmpty { care.refresh(careID) }
             stage.wake(allowed: idleMotionAllowed, for: MolibooStageState.launchWakeSeconds)   // brief hello, then settle
-            stage.startAmbient { motionAllowed && route == nil && sheet == nil && stage.mayInitiateAmbient && modeEffects.allowsAmbientInitiation }
+            stage.startAmbient { motionAllowed && route == nil && selectedTab == .home && activePanel == nil && stage.mayInitiateAmbient && modeEffects.allowsAmbientInitiation }
             // Prefetch static roster thumbs so family grids never ImageRenderer mid-scroll.
             let ids = MolibooFamily.allCases.filter { !$0.isDraft }.flatMap { $0.kinds.map(\.rawValue) }
-            Task(priority: .utility) { MolibooPortrait.warmThumbs(ids: ids) }
+            Task(priority: .utility) { await MolibooPortrait.warmThumbs(ids: ids) }
         }
         .task(id: app.auth.account?.accountId) {
             // The shared goals store follows the account: made for
@@ -983,23 +1186,35 @@ struct MolibooWorldView: View {
     /// Extra drawing room around the stage pet for the tap wave effects.
     private static let waveRoom: CGFloat = 72
 
-    private var stageArea: AnyView {
-        AnyView(Group {
+    private var stageWindow: AnyView {
+        let place = homeStagePlacement
+        return AnyView(Group {
         // Large unclipped pet + soft contact shadow. No platform glow, arches, or clip masks.
         // No card and no backdrop of its own: the being stands in the
         // full-bleed scene behind the whole home.
-        Color.clear.frame(maxWidth: .infinity).frame(height: MolibooHomeSceneGeometry.stageHeight)
-            .overlay {
+        //
+        // The stage window (R1): the clear span of the scroller the
+        // facts sheet rests below. Its height is the stage geometry's
+        // -- sheet rest minus chrome -- not a fixed box: the 408pt
+        // contract is deleted. The figure canvas inside it is placed
+        // by the ground, so the rig's contact shadow lands exactly on
+        // the painting's standing fraction, the same anchor the stage
+        // view paints behind it.
+        Color.clear.frame(maxWidth: .infinity).frame(height: place.windowHeight)
+            .overlay(alignment: .top) {
                 ZStack {
                     // Contact shadow lives in the rig renderer, at the body's real height.
                     // The rig draws its own shadow and it travels with
                     // the figure; a fixed ellipse would be left behind.
+                    // This one answers the no-DNA placeholder only, at
+                    // the point the old centred canvas put its centre:
+                    // 0.36 of the canvas height.
                     if resident?.dna == nil {
                         Ellipse()
                             .fill(Color.primary.opacity(0.10))
                             .frame(width: 140, height: 26)
                             .blur(radius: reduceMotion ? 0 : 8)
-                            .offset(y: 108)
+                            .offset(y: 0.36 * place.figureCanvas.height)
                             .allowsHitTesting(false)
                     }
                     Group {
@@ -1022,7 +1237,12 @@ struct MolibooWorldView: View {
                                                      bounceToken: stage.bounceToken,
                                                      careReaction: stage.careReaction,
                                                      outfit: residentOutfit,
-                                                     onReaction: { stage.noteReaction($0, for: $1) })
+                                                     onReaction: { stage.noteReaction($0, for: $1) },
+                                                     mode: currentMode,
+                                                     topNeed: speech == nil && residentState.isResident
+                                                        ? MolibooNeed.top(careState) : nil,
+                                                     glanceTarget: heroGlanceTarget,
+                                                     glanceToken: heroGlanceToken)
                         } else {
                             VStack(spacing: 8) {
                                 Image(systemName: "pawprint.fill").font(.system(size: 56)).foregroundStyle(.secondary)
@@ -1034,13 +1254,15 @@ struct MolibooWorldView: View {
                         // The whole stage, not a 248pt square: a run needs
                         // somewhere to run to.
                         .frame(maxWidth: .infinity)
-                        .frame(height: MolibooHomeSceneGeometry.figureCanvasHeight)
+                        .frame(height: place.figureCanvas.height)
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.9), value: stageGaze)
                         // Room for the tap ripple / joy wave: the effects only draw inside the view's
                         // bounds, so they ran into the 248pt square's edges. Pad, apply, un-pad.
                         .padding(Self.waveRoom)
-                        // 158, not the old 130: the same point on the figure, scaled from the 248pt square to the 300pt stage.
-                        .molibooRipple(trigger: rippleTick, origin: CGPoint(x: stageWidth / 2 + Self.waveRoom, y: 158 + Self.waveRoom))
+                        // The same point on the figure the ripple has
+                        // always left from -- 158pt down the old 300pt
+                        // canvas -- scaled to this canvas.
+                        .molibooRipple(trigger: rippleTick, origin: CGPoint(x: stageWidth / 2 + Self.waveRoom, y: 158 * place.figureCanvas.height / 300 + Self.waveRoom))
                         .molibooJoyPulse(trigger: joyPulseTick, tint: stageAccent)
                         .padding(-Self.waveRoom)
                         .opacity(showWelcome ? 0 : 1)
@@ -1063,7 +1285,12 @@ struct MolibooWorldView: View {
                             .foregroundStyle(.primary)
                             .padding(.horizontal, 14).padding(.vertical, 9)
                             .modulaGlass(in: Capsule(), interactive: false)
-                            .offset(y: -150)
+                            // Above the head, from the rig's own
+                            // landmarks: the old -150 on the 300pt
+                            // canvas at figure 192 was the centre less
+                            // 0.73 figure units, less the bubble's
+                            // own room.
+                            .offset(y: -(0.73 * place.figureUnit) - 10)
                             .transition(reduceMotion ? .opacity : .scale(scale: 0.8, anchor: .bottom).combined(with: .opacity))
                             .allowsHitTesting(false)
                             .accessibilityIdentifier("world.speech")
@@ -1076,10 +1303,16 @@ struct MolibooWorldView: View {
                         MolibooNeedBubble(need: need, animating: motionAllowed && scrollSteps.needBubbleNear) {
                             performAction(need.careAction)
                         }
-                            .offset(x: 92, y: -118)
+                            // By the head, from the same landmarks:
+                            // the old (92, -118) at figure 192 was
+                            // 0.48 units across, 0.73 up less 22.
+                            .offset(x: 0.48 * place.figureUnit, y: -(0.73 * place.figureUnit) + 22)
                             .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.scale(scale: 0.6, anchor: .bottomLeading).combined(with: .opacity))
                     }
                 }
+                .frame(maxWidth: .infinity)
+                .frame(height: place.figureCanvas.height)
+                .offset(y: place.canvasTopInWindow)
             }
             .overlay(alignment: .bottomLeading) {
                 // Play lives on the stage it plays on, not under the
@@ -1097,7 +1330,7 @@ struct MolibooWorldView: View {
                     .accessibilityHint("Opens the stage where \(displayName) can move, be poked and tickled. Teasing can be turned off there.")
                 }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stageWidth = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { settleStageWidth($0) }
             // Gaze follows a finger or tap near the figure (§1.3); a touch is
             // also stage interaction, so it wakes a dozing companion at once.
             .simultaneousGesture(
@@ -1114,101 +1347,45 @@ struct MolibooWorldView: View {
 
     private var stageAccent: Color { presenceDNA?.paletteAccent.map { Color(genesisHex: $0) } ?? teal }
 
-    /// The home itself, full screen (Andrei, 2026-12-13: "Delete the
-    /// top background... make scene full screen bleed"). The resident's
-    /// chosen scene, in the original painted portrait art made for it,
-    /// edge to edge and under the header; the old pastel strip and the
-    /// rounded stage card are gone. The art is lifted so its clear rug
-    /// or clearing sits where the being stands, and the facts scroll
-    /// over it on their sheet. DNA particles, care dimming and Focus
-    /// dimming compose on top exactly as they did on the card.
-    private var homeSceneBleed: AnyView {
-        AnyView(Group {
-        GeometryReader { geo in
-            // Top-leading, and every layer sized outright, so the
-            // placement is exactly the pure geometry: the painting's
-            // standing fraction on the contact shadow, and the same
-            // scene mirrored below its own bottom edge for coverage
-            // (MolibooHomeSceneGeometry). This reader ignores the
-            // safe area, so its insets are the device's.
-            let place = MolibooHomeSceneGeometry.placement(
-                container: geo.size, safeAreaTop: geo.safeAreaInsets.top,
-                scene: residentScene)
-            ZStack(alignment: .topLeading) {
-                Color(uiColor: .systemBackground)
-                    .frame(width: geo.size.width, height: geo.size.height)
-                Image(residentScene.assetName)
-                    .resizable().interpolation(.high)
-                    .frame(width: place.extensionBelow.width,
-                           height: place.extensionBelow.height)
-                    .scaleEffect(x: 1, y: -1)
-                    .offset(x: place.extensionBelow.minX, y: place.extensionBelow.minY)
-                Image(residentScene.assetName)
-                    .resizable().interpolation(.high)
-                    .frame(width: place.art.width, height: place.art.height)
-                    .offset(x: place.art.minX, y: place.art.minY)
-                // The place's own air and the device's real time of
-                // day, under the DNA sky. One 12 fps Canvas, paused
-                // outright off screen, in Low Power and under Reduce
-                // Motion; the painting never moves, so nothing jumps.
-                MolibooSceneAmbience(scene: residentScene, period: period,
-                                     animating: motionAllowed && scrollSteps.ambienceNear)
-                    .frame(width: geo.size.width, height: geo.size.height)
-                if let dnaSky {
-                    MolibooStageParticleField(sky: dnaSky)
-                        .frame(width: geo.size.width, height: geo.size.height)
-                }
-                // Care reflection (§1.2/§1.3): a companion whose care
-                // has lapsed sits in a little dimmer light — at most
-                // ~8 points of black, never a grey punishment world.
-                if careProfile.stageDimAmount > 0 {
-                    Color.black.opacity(careProfile.stageDimAmount)
-                        .frame(width: geo.size.width, height: geo.size.height)
-                }
-                // Presence S3 (§2.1): Focus dims the home a step, on
-                // top of any care dimming — the two truths compose.
-                if modeEffects.stageDimAmount > 0 {
-                    Color.black.opacity(modeEffects.stageDimAmount)
-                        .frame(width: geo.size.width, height: geo.size.height)
-                }
-            }
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
-            .clipped()
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-        })
-    }
-
     /// Home · Room · Studio · Inventory · Stickers — Wardrobe is inside Studio; Care is Activities on Home.
     /// Native Liquid Glass segmented switcher: icon + short label, one glass capsule track the same 44 pt height as
     /// the header buttons, and a selection capsule that glides between segments (no motion under Reduce Motion).
     private var navBar: AnyView {
         AnyView(Group {
-        ModulaSegmentedControl("World sections", selection: Binding(get: { navSelection }, set: { select($0) }),
+        // The shell owns the selection animation
+        // (withoutSelectionAnimation): the thumb glides on the
+        // shell's morph spring — the same spring that crossfades
+        // the tab hierarchies — so the two can never disagree
+        // mid-flight.
+        ModulaSegmentedControl("World sections", selection: Binding(get: { selectedTab }, set: { selectTab($0) }),
                                options: Section.allCases, symbol: { $0.symbol },
                                identifier: { "world.nav.\($0.rawValue)" }) { $0.title }
+            .withoutSelectionAnimation()
             .frame(height: 44)
         .frame(maxWidth: 400)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Moliboo sections")
-        .onChange(of: route) { _, r in if r == nil { settleNav() } }
-        .onChange(of: sheet) { _, s in if s == nil { settleNav() } }
         })
     }
 
-    private var navAnimation: Animation? { reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82) }
-
-    /// Glide the capsule to the tapped segment, then open it (immediately under Reduce Motion).
-    private func select(_ s: Section) {
-        guard s != .home else { withAnimation(navAnimation) { navSelection = .home }; return }
-        withAnimation(navAnimation) { navSelection = s }
-        let delay: Duration = reduceMotion ? .zero : .milliseconds(180)
-        Task { @MainActor in
-            try? await Task.sleep(for: delay)
-            open(s)
+    /// A segment tap, answered at once (Overhaul §3 rule 3). The old
+    /// choreography — glide the capsule, sleep 180 ms, then push a
+    /// destination over the still-live home, and glide the capsule
+    /// back when it popped — is deleted with the pushes it served.
+    /// Room, Studio and Inventory switch the tab; Stickers opens its
+    /// panel and the selection never moves; a section the resident
+    /// cannot enter yet says so and nothing moves.
+    private func selectTab(_ s: Section) {
+        switch s {
+        case .home:
+            selectedTab = .home
+        case .room, .studio, .inventory:
+            if residentState.isResident { selectedTab = s }
+            else { flash(residentState.unresolvedTitle ?? "Your Moliboo is not here yet") }
+        case .stickers:
+            if residentState.isResident { activePanel = .stickers }
+            else { flash(residentState.unresolvedTitle ?? "Your Moliboo is not here yet") }
         }
     }
 
@@ -1227,11 +1404,6 @@ struct MolibooWorldView: View {
         let created = MolibooGenesisStore(client: app.client, accountID: accountID)
         genesisStore = created
         await created.load()   // adopts into the centre through the guarded store path
-    }
-
-    private func settleNav() {
-        guard navSelection != .home else { return }
-        withAnimation(navAnimation) { navSelection = .home }
     }
 
     /// Open typography on the clean surface — no glass card under the pet.
@@ -1398,7 +1570,7 @@ struct MolibooWorldView: View {
             Button { showGoalsSheet = true } label: { greetingLineLabel(line) }
                 .buttonStyle(.plain)
         case .care:
-            Button { showCareSheet = true } label: { greetingLineLabel(line) }
+            Button { activePanel = .care } label: { greetingLineLabel(line) }
                 .buttonStyle(.plain)
         case .none:
             greetingLineLabel(line)
@@ -1563,8 +1735,8 @@ struct MolibooWorldView: View {
         let side = ProductHubSpineSide(rawValue: modeReelSide) ?? .right
         if side != .off, dynamicTypeSize < .accessibility1,
            shows("stage"), residentState.isResident, !showWelcome,
-           celebrationStore?.presented == nil, route == nil, sheet == nil, game == nil,
-           !showSwitcher, !showCareSheet, !showAlivePlay, !showGoalsSheet {
+           celebrationStore?.presented == nil, route == nil, selectedTab == .home, activePanel == nil, game == nil,
+           !showSwitcher, !showAlivePlay, !showGoalsSheet {
             GeometryReader { geometry in
                 ModulaEdgeNotchReel(
                     items: MolibooMode.edgeReelItems,
@@ -1710,8 +1882,8 @@ struct MolibooWorldView: View {
             HStack {
                 Text("How \(displayName) is doing").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
-                // The single entry point to the Care sheet (details + full moments log).
-                Button { showCareSheet = true } label: {
+                // The single entry point to the Care panel (details + full moments log).
+                Button { activePanel = .care } label: {
                     Label("Care", systemImage: "chevron.right").labelStyle(.titleOnly).font(.footnote.weight(.semibold))
                 }
                 .accessibilityIdentifier("world.care.open").accessibilityHint("Opens Care details")
@@ -1810,6 +1982,10 @@ struct MolibooWorldView: View {
             }
             HapticEngine.shared.play(a == .dance || a == .play ? .mediumImpact : .drop)
             joyPulseTick += 1
+            // The figure glances at the care control just used
+            // (Slice 2): gaze follows life, not only fingers.
+            heroGlanceTarget = .careControl
+            heroGlanceToken += 1
             if a == .play || a == .dance || a == .feed { stage.bounce(allowed: motionAllowed) }
             // Typed, completed care only: the sprite answers the real
             // action. Play keeps its bounce, nap its sleepy face and
@@ -1842,11 +2018,11 @@ struct MolibooWorldView: View {
     private func say(_ line: String) {
         let token = UUID()
         speechToken = token
-        withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) { speech = line }
+        withAnimation(reduceMotion ? nil : MolibooMotionLanguage.pop) { speech = line }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(2.6))
             guard speechToken == token else { return }
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { speech = nil }
+            withAnimation(reduceMotion ? nil : MolibooMotionLanguage.calm) { speech = nil }
         }
     }
 
@@ -1862,27 +2038,9 @@ struct MolibooWorldView: View {
 
     // MARK: Navigation
 
-    private func open(_ s: Section) {
-        switch s {
-        case .home: break
-        case .room:
-            if residentState.isResident { route = .room } else { flash(residentState.unresolvedTitle ?? "Your Moliboo is not here yet") }
-        case .studio:
-            if residentState.isResident { route = .studio } else { flash(residentState.unresolvedTitle ?? "Your Moliboo is not here yet") }
-        case .inventory:
-            if residentState.isResident { route = .inventory } else { flash(residentState.unresolvedTitle ?? "Your Moliboo is not here yet") }
-        case .stickers:
-            if residentState.isResident { sheet = .stickers } else { flash(residentState.unresolvedTitle ?? "Your Moliboo is not here yet") }
-        }
-    }
-
     private func destination(_ r: Route) -> AnyView {
         AnyView(Group {
         switch r {
-        case .studio:
-            if let resident { MolibooResidentStudioView(resident: resident, knownFocusOrDND: aliveFocusOrDND, visitMode: visitModeResolution) } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "pawprint") }
-        case .inventory:
-            if let resident { MolibooBagView(resident: resident, client: app.client, outfit: residentOutfit, scene: residentScene, family: residentFamily) } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "backpack") }
         case .photo:
             if let resident { MolibooResidentPhotoView(resident: resident) } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "pawprint") }
         case .preview(let id):
@@ -1921,26 +2079,9 @@ struct MolibooWorldView: View {
                     // figure, picture or game standing.
                     .id(resident.registryID)
             } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "heart") }
-        case .room:
-            if let resident {
-                MolibooRoomView(resident: resident, accountID: app.auth.account?.accountId,
-                                outfit: residentOutfit, family: residentFamily,
-                                reduceMotion: reduceMotion) { route = .studio }
-                    .id(resident.registryID)
-            } else { ContentUnavailableView(residentState.unresolvedTitle ?? "Your Moliboo", systemImage: "sofa") }
         case .districts: MolibooDistrictsView(resident: resident)
         case .cards: MolibooCardsHomeView()
         case .settings: MolibooSettingsView()
-        }
-        })
-    }
-
-    private func sectionSheet(_ s: Section) -> AnyView {
-        AnyView(Group {
-        switch s {
-        case .stickers:
-            if let resident { MolibooStickerSheet(resident: resident, outfit: residentOutfit, knownFocusOrDND: aliveFocusOrDND, visitMode: visitModeResolution) { flash($0) } }
-        case .home, .room, .studio, .inventory: EmptyView()
         }
         })
     }

@@ -190,3 +190,35 @@ final class CreationStudioStackGuardTests: XCTestCase {
         }
     }
 }
+
+
+/// Audit candidate 5 — the one composer bar's face policy: which
+/// faces may show, and the fall back to Tools when a face's
+/// conditions go away.
+final class ComposerBarPolicyTests: XCTestCase {
+    func testFormattingFaceNeedsFocusWithoutKeyboardOwnership() {
+        XCTAssertTrue(ComposerBarPolicy.formattingAvailable(editorFocused: true, formattingInKeyboard: false, isRecording: false, kindUnavailable: false))
+        XCTAssertFalse(ComposerBarPolicy.formattingAvailable(editorFocused: false, formattingInKeyboard: false, isRecording: false, kindUnavailable: false))
+        XCTAssertFalse(ComposerBarPolicy.formattingAvailable(editorFocused: true, formattingInKeyboard: true, isRecording: false, kindUnavailable: false))
+        XCTAssertFalse(ComposerBarPolicy.formattingAvailable(editorFocused: true, formattingInKeyboard: false, isRecording: true, kindUnavailable: false))
+        XCTAssertFalse(ComposerBarPolicy.formattingAvailable(editorFocused: true, formattingInKeyboard: false, isRecording: false, kindUnavailable: true))
+    }
+
+    func testIdeasFaceNeedsAnEmptyPostDraft() {
+        XCTAssertTrue(ComposerBarPolicy.ideasAvailable(isPost: true, textIsEmpty: true, hasMedia: false, kindUnavailable: false, mediaExpanded: false, startersHidden: false))
+        XCTAssertFalse(ComposerBarPolicy.ideasAvailable(isPost: false, textIsEmpty: true, hasMedia: false, kindUnavailable: false, mediaExpanded: false, startersHidden: false))
+        XCTAssertFalse(ComposerBarPolicy.ideasAvailable(isPost: true, textIsEmpty: false, hasMedia: false, kindUnavailable: false, mediaExpanded: false, startersHidden: false))
+        XCTAssertFalse(ComposerBarPolicy.ideasAvailable(isPost: true, textIsEmpty: true, hasMedia: true, kindUnavailable: false, mediaExpanded: false, startersHidden: false))
+        XCTAssertFalse(ComposerBarPolicy.ideasAvailable(isPost: true, textIsEmpty: true, hasMedia: false, kindUnavailable: true, mediaExpanded: false, startersHidden: false))
+        XCTAssertFalse(ComposerBarPolicy.ideasAvailable(isPost: true, textIsEmpty: true, hasMedia: false, kindUnavailable: false, mediaExpanded: true, startersHidden: false))
+        XCTAssertFalse(ComposerBarPolicy.ideasAvailable(isPost: true, textIsEmpty: true, hasMedia: false, kindUnavailable: false, mediaExpanded: false, startersHidden: true))
+    }
+
+    func testEffectiveFaceFallsBackToToolsWhenItsConditionsGo() {
+        XCTAssertEqual(ComposerBarPolicy.effective(requested: .formatting, formattingAvailable: true, ideasAvailable: false), .formatting)
+        XCTAssertEqual(ComposerBarPolicy.effective(requested: .formatting, formattingAvailable: false, ideasAvailable: true), .tools)
+        XCTAssertEqual(ComposerBarPolicy.effective(requested: .ideas, formattingAvailable: false, ideasAvailable: true), .ideas)
+        XCTAssertEqual(ComposerBarPolicy.effective(requested: .ideas, formattingAvailable: true, ideasAvailable: false), .tools)
+        XCTAssertEqual(ComposerBarPolicy.effective(requested: .tools, formattingAvailable: true, ideasAvailable: true), .tools)
+    }
+}

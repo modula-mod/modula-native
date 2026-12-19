@@ -31,15 +31,18 @@ struct ExploreGridView: View {
         VStack(alignment: .leading, spacing: 12) {
             header
             switch state.loadState {
-            case .loading where state.items.isEmpty:
-                LazyVGrid(columns: columns, spacing: 2) {
-                    ForEach(0..<9, id: \.self) { _ in
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .fill(Color.secondary.opacity(0.12))
-                            .aspectRatio(1, contentMode: .fit)
+            case .loading where state.items.isEmpty, .idle where state.items.isEmpty:
+                // Loading-state law (audit B3): bounded skeleton.
+                ModulaBoundedLoading(onRetry: onRetry) {
+                    LazyVGrid(columns: columns, spacing: 2) {
+                        ForEach(0..<9, id: \.self) { _ in
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(Color.secondary.opacity(0.12))
+                                .aspectRatio(1, contentMode: .fit)
+                        }
                     }
+                    .accessibilityLabel("Loading Explore")
                 }
-                .accessibilityLabel("Loading Explore")
             case .failed(let message) where state.items.isEmpty:
                 ModulaErrorState(message: message, retry: onRetry)
                     .padding(.top, 40)

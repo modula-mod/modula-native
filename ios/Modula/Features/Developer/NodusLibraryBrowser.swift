@@ -69,16 +69,20 @@ struct NodusLibraryBrowser: View {
             }
             .sheet(item: $naming) { draft in
                 Group {
-                    NodusLibraryEditor(draft: draft) { name, symbol, brief in
-                        Task { await save(draft, name: name, symbol: symbol, brief: brief) }
+                    ModulaSheet(sizing: .form) {
+                        NodusLibraryEditor(draft: draft) { name, symbol, brief in
+                            Task { await save(draft, name: name, symbol: symbol, brief: brief) }
+                        }
                     }
                 }
                 .modulaSheetStyle()
             }
             .sheet(item: $moveTarget) { conversation in
                 Group {
-                    NodusMoveChatSheet(library: model.library, conversation: conversation) { projectID, folderID in
-                        Task { await model.place(conversation.id, projectID: projectID, folderID: folderID) }
+                    ModulaSheet(sizing: .form) {
+                        NodusMoveChatSheet(library: model.library, conversation: conversation) { projectID, folderID in
+                            Task { await model.place(conversation.id, projectID: projectID, folderID: folderID) }
+                        }
                     }
                 }
                 .modulaSheetStyle()

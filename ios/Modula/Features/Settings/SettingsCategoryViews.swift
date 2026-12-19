@@ -174,25 +174,25 @@ struct NotificationSettingsHost: View {
                 NotificationStackGraphic()
                 SettingsGroup(title: "Delivery") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Push", subtitle: "Permission, categories and quiet hours", symbol: "iphone.radiowaves.left.and.right") {
+                        ModulaListRow(title: "Push", subtitle: "Permission, categories and quiet hours", symbol: "iphone.radiowaves.left.and.right", action: {
                             app.navigation.open(.settings(.notifications(.push)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Social", subtitle: "Reactions, comments, follows", symbol: "heart") {
+                        ModulaListRow(title: "Social", subtitle: "Reactions, comments, follows", symbol: "heart", action: {
                             app.navigation.open(.settings(.notifications(.social)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Modules", subtitle: "Updates and activity", symbol: "shippingbox") {
+                        ModulaListRow(title: "Modules", subtitle: "Updates and activity", symbol: "shippingbox", action: {
                             app.navigation.open(.settings(.notifications(.modules)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Quiet Hours", subtitle: "Delivery window", symbol: "moon.zzz") {
+                        ModulaListRow(title: "Quiet Hours", subtitle: "Delivery window", symbol: "moon.zzz", action: {
                             app.navigation.open(.settings(.notifications(.quietHours)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Digests", subtitle: "Weekly and morning summaries", symbol: "envelope.open") {
+                        ModulaListRow(title: "Digests", subtitle: "Weekly and morning summaries", symbol: "envelope.open", action: {
                             app.navigation.open(.settings(.digests(.root)))
-                        }
+                        }, style: .settingsTile)
                     }
                 }
                 NotificationPriorityRulesSection()
@@ -331,11 +331,13 @@ struct AppLockSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showsSetup) {
             Group {
-                NavigationStack {
-                    PasscodeSetupView(title: "App Lock") { passcode in
-                        try app.appLock.setPasscode(passcode)
-                        try app.appLock.setEnabled(true)
-                        app.refreshLaunchState()
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        PasscodeSetupView(title: "App Lock") { passcode in
+                            try app.appLock.setPasscode(passcode)
+                            try app.appLock.setEnabled(true)
+                            app.refreshLaunchState()
+                        }
                     }
                 }
             }
@@ -343,9 +345,11 @@ struct AppLockSettingsView: View {
         }
         .sheet(isPresented: $showsChange) {
             Group {
-                NavigationStack {
-                    PasscodeSetupView(title: "Change Passcode") { passcode in
-                        try app.appLock.setPasscode(passcode)
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        PasscodeSetupView(title: "Change Passcode") { passcode in
+                            try app.appLock.setPasscode(passcode)
+                        }
                     }
                 }
             }
@@ -488,28 +492,25 @@ struct ModuleSettingsHost: View {
                     symbol: "shippingbox", showsTitle: false)
                 SettingsGroup(title: "Manage") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Library", subtitle: "Yours, and what is included with Modula", symbol: "square.stack") {
+                        ModulaListRow(title: "Library", subtitle: "Yours, and what is included with modula", symbol: "square.stack", action: {
                             app.navigation.open(.settings(.modules(.installed)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(
-                            title: "Updates offered",
-                            subtitle: updatesSubtitle,
-                            symbol: "arrow.triangle.2.circlepath") {
+                        ModulaListRow(title: "Updates offered", subtitle: updatesSubtitle, symbol: "arrow.triangle.2.circlepath", action: {
                             app.navigation.open(.settings(.modules(.updates)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "What they can access", subtitle: "Verified permissions, in plain language", symbol: "switch.2") {
+                        ModulaListRow(title: "What they can access", subtitle: "Verified permissions, in plain language", symbol: "switch.2", action: {
                             app.navigation.open(.settings(.modules(.permissions)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Extensions", subtitle: "Composer panel tabs from modules", symbol: "puzzlepiece.extension") {
+                        ModulaListRow(title: "Extensions", subtitle: "Composer panel tabs from modules", symbol: "puzzlepiece.extension", action: {
                             app.navigation.open(.settings(.modules(.extensions)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Product Hub", subtitle: "Modules, Gubic games and more", symbol: "square.grid.2x2") {
+                        ModulaListRow(title: "Product Hub", subtitle: "Modules, Gubic games and more", symbol: "square.grid.2x2", action: {
                             app.navigation.open(.productHub(.collection(.featured)))
-                        }
+                        }, style: .settingsTile)
                     }
                 }
                 Text("Your version stays yours. Modula offers updates here; it never upgrades a module behind your back, and you can always go back to a version you liked from the product page.")
@@ -1014,24 +1015,22 @@ private struct InstalledModuleSettings: View {
                 SettingsGroup(title: "") {
                     VStack(spacing: 0) {
                         if installed, app.catalogue.installations[moduleID]?.isRunnable == true {
-                            SettingsNavigationRow(title: "Open", subtitle: nil, symbol: "arrow.up.forward.app") {
+                            ModulaListRow(title: "Open", subtitle: nil, symbol: "arrow.up.forward.app", action: {
                                 app.navigation.open(.module(moduleID, localPath: nil))
-                            }
+                            }, style: .settingsTile)
                             SettingsDivider()
                         }
-                        SettingsNavigationRow(title: "Product page",
-                                              subtitle: "Versions, what changed, and removing it",
-                                              symbol: "square.grid.2x2") {
+                        ModulaListRow(title: "Product page", subtitle: "Versions, what changed, and removing it", symbol: "square.grid.2x2", action: {
                             app.navigation.open(.productHub(.module(moduleID, .overview)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "What it can access", subtitle: nil, symbol: "switch.2") {
+                        ModulaListRow(title: "What it can access", subtitle: nil, symbol: "switch.2", action: {
                             app.navigation.open(.settings(.modules(.module(moduleID, .permissions))))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Data", subtitle: nil, symbol: "tray.full") {
+                        ModulaListRow(title: "Data", subtitle: nil, symbol: "tray.full", action: {
                             app.navigation.open(.settings(.modules(.module(moduleID, .data))))
-                        }
+                        }, style: .settingsTile)
                     }
                 }
                 DisclosureGroup("Technical details", isExpanded: $technicalDetailsExpanded) {
@@ -1054,9 +1053,9 @@ private struct InstalledModuleSettings: View {
                         Text("Removing the product from its page asks whether to keep or delete its data, where the server offers that choice.")
                             .font(.subheadline).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
-                        SettingsNavigationRow(title: "Product page", subtitle: "Removing it, and the data choice", symbol: "square.grid.2x2") {
+                        ModulaListRow(title: "Product page", subtitle: "Removing it, and the data choice", symbol: "square.grid.2x2", action: {
                             app.navigation.open(.productHub(.module(moduleID, .overview)))
-                        }
+                        }, style: .settingsTile)
                     }
                     .padding(.vertical, ModulaSpacing.xs)
                 }
@@ -1068,9 +1067,9 @@ private struct InstalledModuleSettings: View {
                             LabeledContent("Latest offered", value: product?.latestVersion ?? "Not published")
                         }
                         SettingsDivider()
-                        SettingsNavigationRow(title: "See versions", subtitle: "What changed, and going back", symbol: "clock.arrow.circlepath") {
+                        ModulaListRow(title: "See versions", subtitle: "What changed, and going back", symbol: "clock.arrow.circlepath", action: {
                             app.navigation.open(.productHub(.module(moduleID, .versionHistory)))
-                        }
+                        }, style: .settingsTile)
                     }
                 }
             case .diagnostics:
@@ -1120,33 +1119,33 @@ struct DataStorageHost: View {
                     symbol: "internaldrive", showsTitle: false)
                 SettingsGroup(title: "On this device") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Storage", subtitle: "Measured local usage", symbol: "externaldrive") {
+                        ModulaListRow(title: "Storage", subtitle: "Measured local usage", symbol: "externaldrive", action: {
                             app.navigation.open(.settings(.dataStorage(.storage)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Storage & Downloads", subtitle: "Packages and shared runtimes", symbol: "square.stack.3d.up") {
+                        ModulaListRow(title: "Storage & Downloads", subtitle: "Packages and shared runtimes", symbol: "square.stack.3d.up", action: {
                             app.navigation.open(.settings(.dataStorage(.packages)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Cache", subtitle: "Clear rebuildable cache", symbol: "xmark.bin") {
+                        ModulaListRow(title: "Cache", subtitle: "Clear rebuildable cache", symbol: "xmark.bin", action: {
                             app.navigation.open(.settings(.dataStorage(.cache)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Downloads", subtitle: "Downloaded content", symbol: "arrow.down.to.line") {
+                        ModulaListRow(title: "Downloads", subtitle: "Downloaded content", symbol: "arrow.down.to.line", action: {
                             app.navigation.open(.settings(.dataStorage(.downloads)))
-                        }
+                        }, style: .settingsTile)
                     }
                 }
                 DeviceSettingsBackupGroup()
                 SettingsGroup(title: "Account data") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Backup", subtitle: "Account or module backup", symbol: "arrow.clockwise.icloud") {
+                        ModulaListRow(title: "Backup", subtitle: "Account or module backup", symbol: "arrow.clockwise.icloud", action: {
                             app.navigation.open(.settings(.dataStorage(.backup)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Export", subtitle: "Account data export", symbol: "square.and.arrow.up") {
+                        ModulaListRow(title: "Export", subtitle: "Account data export", symbol: "square.and.arrow.up", action: {
                             app.navigation.open(.settings(.dataStorage(.export)))
-                        }
+                        }, style: .settingsTile)
                     }
                 }
             }
@@ -1389,10 +1388,9 @@ private struct PackageStorageDownloadsView: View {
                         Text("No downloaded modules or games for this account.").foregroundStyle(.secondary).padding(16)
                     } else {
                         ForEach(usage.packages) { package in
-                            SettingsTileRow(title: package.id, subtitle: "Version \(package.version) · \(bytes(package.bytes))",
-                                            symbol: package.isGame ? "gamecontroller.fill" : "shippingbox.fill") {
+                            ModulaListRow(title: package.id, subtitle: "Version \(package.version) · \(bytes(package.bytes))", symbol: package.isGame ? "gamecontroller.fill" : "shippingbox.fill", action: {
                                 packageToRemove = package
-                            }
+                            }, style: .settingsTile)
                             if package.id != usage.packages.last?.id { SettingsDivider() }
                         }
                     }
@@ -1410,13 +1408,13 @@ private struct PackageStorageDownloadsView: View {
                 }
                 SettingsGroup(title: "Manage downloads") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Find optional content", subtitle: "Open Product Hub", symbol: "square.grid.2x2") {
+                        ModulaListRow(title: "Find optional content", subtitle: "Open Product Hub", symbol: "square.grid.2x2", action: {
                             app.navigation.open(.productHub(.featured))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Refresh storage", subtitle: "Measure downloads on this device", symbol: "arrow.clockwise") {
+                        ModulaListRow(title: "Refresh storage", subtitle: "Measure downloads on this device", symbol: "arrow.clockwise", action: {
                             Task { await refresh() }
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
                         Button("Remove unused dependencies", role: .destructive) { confirmingReclaim = true }
                             .padding(16)
@@ -1505,7 +1503,7 @@ struct AccessibilitySettingsHost: View {
                 SettingsGroup(title: "Text", subtitle: "Modula follows the text size and Bold Text you set in iOS. Modula Text Size adds a small extra scale on top and never overrides Dynamic Type.") {
     SettingsToggleCard {
         AccessibilityPreviewGraphic(
-            sample: "Modula text follows the system size you choose.",
+            sample: "modula text follows the system size you choose.",
             scale: dynamicTypeSize.isAccessibilitySize ? 1.35 : 1
         )
         LabeledContent("Dynamic Type", value: dynamicTypeSize.settingsLabel)
@@ -1575,9 +1573,9 @@ struct AccessibilitySettingsHost: View {
     }
 }
                 SettingsGroup(title: "In Modula") {
-                    SettingsNavigationRow(title: "Contrast & Transparency", subtitle: "Stronger contrast and calmer glass", symbol: "circle.lefthalf.filled") {
+                    ModulaListRow(title: "Contrast & Transparency", subtitle: "Stronger contrast and calmer glass", symbol: "circle.lefthalf.filled", action: {
                         app.navigation.open(.settings(.appearance(.contrastTransparency)))
-                    }
+                    }, style: .settingsTile)
                 }
             case .motion:
                 SettingsGroup(title: "What iOS is set to", subtitle: "Modula never overrides Reduce Motion. Motion personality only applies when the system allows motion; otherwise animations become simple fades.") {
@@ -1586,9 +1584,9 @@ struct AccessibilitySettingsHost: View {
     }
 }
                 SettingsGroup(title: "In Modula") {
-                    SettingsNavigationRow(title: "Motion", subtitle: "Personality and effects, when iOS allows motion", symbol: "figure.walk.motion") {
+                    ModulaListRow(title: "Motion", subtitle: "Personality and effects, when iOS allows motion", symbol: "figure.walk.motion", action: {
                         app.navigation.open(.settings(.appearance(.motion)))
-                    }
+                    }, style: .settingsTile)
                 }
             }
         }
@@ -1657,7 +1655,7 @@ struct UpdateSettingsHost: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsGroup(title: "The Modula app", subtitle: "App updates are managed by the App Store. Modula cannot switch or downgrade the installed app from here.") {
+            SettingsGroup(title: "The modula app", subtitle: "App updates are managed by the App Store. modula cannot switch or downgrade the installed app from here.") {
                 VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                     SettingsToggleCard {
                         LabeledContent("Distribution", value: channelTitle)
@@ -1683,13 +1681,13 @@ struct UpdateSettingsHost: View {
             // The real choice lives with modules: offered, never imposed.
             SettingsGroup(title: "Your modules", subtitle: "Your version stays yours. Updates are offered, and you can always go back.") {
                 VStack(spacing: 0) {
-                    SettingsNavigationRow(title: "Updates offered", subtitle: "Newer versions, when there are any", symbol: "arrow.triangle.2.circlepath") {
+                    ModulaListRow(title: "Updates offered", subtitle: "Newer versions, when there are any", symbol: "arrow.triangle.2.circlepath", action: {
                         app.navigation.open(.settings(.modules(.updates)))
-                    }
+                    }, style: .settingsTile)
                     SettingsDivider()
-                    SettingsNavigationRow(title: "Library", subtitle: "Yours, and what is included with Modula", symbol: "square.stack") {
+                    ModulaListRow(title: "Library", subtitle: "Yours, and what is included with modula", symbol: "square.stack", action: {
                         app.navigation.open(.settings(.modules(.installed)))
-                    }
+                    }, style: .settingsTile)
                 }
             }
         }
@@ -1737,32 +1735,32 @@ struct DeveloperSettingsHost: View {
                 }
                 SettingsGroup(title: "Previews", subtitle: "Component and screen labs with fixture content.") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Components", subtitle: "Interaction and content catalogues", symbol: "square.grid.3x3") { app.navigation.open(.settings(.developer(.components))) }
+                        ModulaListRow(title: "Components", subtitle: "Interaction and content catalogues", symbol: "square.grid.3x3", action: { app.navigation.open(.settings(.developer(.components))) }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Call Screens", subtitle: "Call screen previews", symbol: "phone") { app.navigation.open(.developer(.callScreens)) }
+                        ModulaListRow(title: "Call Screens", subtitle: "Call screen previews", symbol: "phone", action: { app.navigation.open(.developer(.callScreens)) }, style: .settingsTile)
                             .accessibilityIdentifier("developer.settings.callScreens")
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Module Studio", subtitle: "Developer module tools", symbol: "hammer") { app.navigation.open(.developer(.studio)) }
+                        ModulaListRow(title: "Module Studio", subtitle: "Developer module tools", symbol: "hammer", action: { app.navigation.open(.developer(.studio)) }, style: .settingsTile)
                             .accessibilityIdentifier("developer.settings.studio")
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Board", subtitle: "The real Board", symbol: "square.grid.2x2") { app.navigation.open(.board) }
+                        ModulaListRow(title: "Board", subtitle: "The real Board", symbol: "square.grid.2x2", action: { app.navigation.open(.board) }, style: .settingsTile)
                     }
                 }
                 SettingsGroup(title: "Diagnostics") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Runtime", subtitle: "Runtime diagnostics", symbol: "gauge") { app.navigation.open(.settings(.developer(.runtime))) }
+                        ModulaListRow(title: "Runtime", subtitle: "Runtime diagnostics", symbol: "gauge", action: { app.navigation.open(.settings(.developer(.runtime))) }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Diagnostics", subtitle: "The same runtime diagnostics", symbol: "stethoscope") { app.navigation.open(.settings(.developer(.diagnostics))) }
+                        ModulaListRow(title: "Diagnostics", subtitle: "The same runtime diagnostics", symbol: "stethoscope", action: { app.navigation.open(.settings(.developer(.diagnostics))) }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Local Intelligence", subtitle: "On-device intelligence diagnostics", symbol: "brain") { app.navigation.open(.settings(.developer(.intelligence))) }
+                        ModulaListRow(title: "Local Intelligence", subtitle: "On-device intelligence diagnostics", symbol: "brain", action: { app.navigation.open(.settings(.developer(.intelligence))) }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Modules", subtitle: "Bundled manifests", symbol: "shippingbox") { app.navigation.open(.settings(.developer(.modules))) }
+                        ModulaListRow(title: "Modules", subtitle: "Bundled manifests", symbol: "shippingbox", action: { app.navigation.open(.settings(.developer(.modules))) }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Feature Flags", subtitle: "What this build includes", symbol: "flag") { app.navigation.open(.settings(.developer(.featureFlags))) }
+                        ModulaListRow(title: "Feature Flags", subtitle: "What this build includes", symbol: "flag", action: { app.navigation.open(.settings(.developer(.featureFlags))) }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Network", subtitle: "API host — tokens are never shown", symbol: "network") { app.navigation.open(.settings(.developer(.network))) }
+                        ModulaListRow(title: "Network", subtitle: "API host — tokens are never shown", symbol: "network", action: { app.navigation.open(.settings(.developer(.network))) }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Environment", subtitle: "Bundle, version and build", symbol: "info.circle") { app.navigation.open(.settings(.developer(.environment))) }
+                        ModulaListRow(title: "Environment", subtitle: "Bundle, version and build", symbol: "info.circle", action: { app.navigation.open(.settings(.developer(.environment))) }, style: .settingsTile)
                     }
                 }
             }
@@ -1886,35 +1884,35 @@ struct AboutSettingsHost: View {
                 if route == .root {
                     SettingsGroup(title: "Introduction", subtitle: "The short film from the first launch. It never plays by itself again.") {
                         VStack(spacing: 0) {
-                            SettingsNavigationRow(title: "Replay intro", subtitle: "Under ten seconds, skippable throughout", symbol: "play.rectangle") { replayIntro = true }
+                            ModulaListRow(title: "Replay intro", subtitle: "Under ten seconds, skippable throughout", symbol: "play.rectangle", action: { replayIntro = true }, style: .settingsTile)
                                 .accessibilityIdentifier("settings.about.replayIntro")
                         }
                     }
                     AboutPerformanceSection()
                     SettingsGroup(title: "Legal", subtitle: "The Privacy Policy explains what Modula stores and why; the Terms explain the rules for using it. Both open inside the app.") {
     VStack(spacing: 0) {
-        SettingsNavigationRow(title: "Privacy Policy", subtitle: "What Modula stores, and why", symbol: "hand.raised") { app.navigation.open(.settings(.about(.privacy))) }
+        ModulaListRow(title: "Privacy Policy", subtitle: "What Modula stores, and why", symbol: "hand.raised", action: { app.navigation.open(.settings(.about(.privacy))) }, style: .settingsTile)
         SettingsDivider()
-        SettingsNavigationRow(title: "Terms of Service", subtitle: "The rules for using Modula", symbol: "doc.text") { app.navigation.open(.settings(.about(.terms))) }
+        ModulaListRow(title: "Terms of Service", subtitle: "The rules for using Modula", symbol: "doc.text", action: { app.navigation.open(.settings(.about(.terms))) }, style: .settingsTile)
         SettingsDivider()
-        SettingsNavigationRow(title: "Open-source licences", subtitle: "Components Modula is built with", symbol: "doc.plaintext") { app.navigation.open(.settings(.about(.licenses))) }
+        ModulaListRow(title: "Open-source licences", subtitle: "Components Modula is built with", symbol: "doc.plaintext", action: { app.navigation.open(.settings(.about(.licenses))) }, style: .settingsTile)
     }
 }
                     .foregroundStyle(.primary)
                     SettingsGroup(title: "Service", subtitle: "Status shows live health from Modula’s servers, so you can tell whether a problem is on our side.") {
     VStack(spacing: 0) {
-        SettingsNavigationRow(title: "Service Status", subtitle: "Live health from Modula’s servers", symbol: "waveform.path.ecg") { app.navigation.open(.settings(.help(.status))) }
+        ModulaListRow(title: "Service Status", subtitle: "Live health from Modula’s servers", symbol: "waveform.path.ecg", action: { app.navigation.open(.settings(.help(.status))) }, style: .settingsTile)
         SettingsDivider()
-        SettingsNavigationRow(title: "What’s New", subtitle: "What changed, honestly", symbol: "sparkles") { app.navigation.open(.settings(.whatsNew(.root))) }
+        ModulaListRow(title: "What’s New", subtitle: "What changed, honestly", symbol: "sparkles", action: { app.navigation.open(.settings(.whatsNew(.root))) }, style: .settingsTile)
         SettingsDivider()
-        SettingsNavigationRow(title: "Help & Support", subtitle: "Guides and contact", symbol: "questionmark.circle") { app.navigation.open(.settings(.help(.root))) }
+        ModulaListRow(title: "Help & Support", subtitle: "Guides and contact", symbol: "questionmark.circle", action: { app.navigation.open(.settings(.help(.root))) }, style: .settingsTile)
     }
 }
                     .foregroundStyle(.primary)
                 }
             case .licenses:
                 SettingsGroup(title: "Open-source licences", subtitle: "Full licence texts ship with the components themselves in the iOS workspace.") {
-                    Text("React Native, Hermes and CocoaPods components are used under their upstream licences. The Modula application itself is Modula’s own source.")
+                    Text("React Native, Hermes and CocoaPods components are used under their upstream licences. The modula application itself is modula’s own source.")
                         .font(.subheadline)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.vertical, ModulaSpacing.sm)
@@ -2275,9 +2273,9 @@ struct SettingsRecentsCard: View {
                     TelegramSettingsCard {
                         ForEach(Array(recents.enumerated()), id: \.element.id) { index, item in
                             if index > 0 { TelegramDivider() }
-                            TelegramRow(title: item.title, symbol: item.symbol, tint: app.appearance.liveAccent, value: SettingsRecents.openedLabel(item.route)) {
+                            ModulaListRow(title: item.title, symbol: item.symbol, action: {
                                 app.navigation.open(.settings(item.route))
-                            }
+                            }, style: .telegram, value: SettingsRecents.openedLabel(item.route), tileTint: app.appearance.liveAccent)
                         }
                     }
                 }
@@ -2651,7 +2649,7 @@ struct DeviceSettingsBackupGroup: View {
     var body: some View {
         SettingsGroup(title: "This device", subtitle: "Safe device preferences only — never messages, drafts, history, or account data. Stays on your phone unless you share the file.") {
             VStack(spacing: 0) {
-                SettingsNavigationRow(title: "Export Device Settings", subtitle: keyCount == 0 ? "No stored preferences yet" : "\(keyCount) preferences · .plist file", symbol: "square.and.arrow.up.on.square") {
+                ModulaListRow(title: "Export Device Settings", subtitle: keyCount == 0 ? "No stored preferences yet" : "\(keyCount) preferences · .plist file", symbol: "square.and.arrow.up.on.square", action: {
                     do {
                         let file = try DeviceSettingsBackup.exportFile()
                         HapticEngine.shared.play(.success)
@@ -2666,12 +2664,12 @@ struct DeviceSettingsBackupGroup: View {
                         HapticEngine.shared.play(.failure)
                         withAnimation(motionPolicy.animation(.snappy)) { status = "Couldn’t create the export." }
                     }
-                }
+                }, style: .settingsTile)
                 .accessibilityIdentifier("settings.deviceBackup.export")
                 SettingsDivider()
-                SettingsNavigationRow(title: "Restore Device Settings", subtitle: "See exactly what will change first", symbol: "square.and.arrow.down.on.square") {
+                ModulaListRow(title: "Restore Device Settings", subtitle: "See exactly what will change first", symbol: "square.and.arrow.down.on.square", action: {
                     importing = true
-                }
+                }, style: .settingsTile)
                 .accessibilityIdentifier("settings.deviceBackup.restore")
                 if let status {
                     Text(status).font(.footnote).foregroundStyle(.secondary)
@@ -2694,22 +2692,27 @@ struct DeviceSettingsBackupGroup: View {
             }
         }
         .sheet(item: $pendingPlan) { plan in
-            DeviceSettingsRestorePreview(plan: plan) {
-                do {
-                    let count = try DeviceSettingsBackup.apply(plan)
-                    HapticEngine.shared.play(.success)
-                    withAnimation(motionPolicy.animation(.snappy)) { status = "Restored \(count) preferences." }
-                    keyCount = DeviceSettingsBackup.snapshot().count
-                } catch let error as DeviceSettingsBackup.BackupError {
-                    HapticEngine.shared.play(.failure)
-                    withAnimation(motionPolicy.animation(.snappy)) { status = error.userMessage }
-                } catch {
-                    HapticEngine.shared.play(.failure)
-                    withAnimation(motionPolicy.animation(.snappy)) { status = "The restore didn’t take, so your settings were put back as they were." }
+            Group {
+                ModulaSheet(sizing: .form) {
+                    DeviceSettingsRestorePreview(plan: plan) {
+                        do {
+                            let count = try DeviceSettingsBackup.apply(plan)
+                            HapticEngine.shared.play(.success)
+                            withAnimation(motionPolicy.animation(.snappy)) { status = "Restored \(count) preferences." }
+                            keyCount = DeviceSettingsBackup.snapshot().count
+                        } catch let error as DeviceSettingsBackup.BackupError {
+                            HapticEngine.shared.play(.failure)
+                            withAnimation(motionPolicy.animation(.snappy)) { status = error.userMessage }
+                        } catch {
+                            HapticEngine.shared.play(.failure)
+                            withAnimation(motionPolicy.animation(.snappy)) { status = "The restore didn’t take, so your settings were put back as they were." }
+                        }
+                        pendingPlan = nil
+                    }
                 }
-                pendingPlan = nil
+                }
             }
-        }
+            .modulaSheetStyle()
     }
 }
 

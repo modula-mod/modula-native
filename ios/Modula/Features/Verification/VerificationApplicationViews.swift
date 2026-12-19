@@ -61,7 +61,12 @@ struct VerificationSettingsView: View {
             }
         }
         .sheet(item: $appealingApplication) { application in
-            appealSheet(store: store, application: application)
+            Group {
+                ModulaSheet(sizing: .form) {
+                    appealSheet(store: store, application: application)
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 

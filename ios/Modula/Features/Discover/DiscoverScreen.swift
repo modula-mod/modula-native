@@ -73,7 +73,14 @@ struct DiscoverScreen: View {
             await app.discover.loadIfNeeded(section)
         }
         .onAppear { app.discover.markVisited(section) }
-        .sheet(isPresented: $showingAlgorithm) { YourAlgorithmSheet() }
+        .sheet(isPresented: $showingAlgorithm) {
+            Group {
+                ModulaSheet(sizing: .form) {
+                    YourAlgorithmSheet()
+                }
+            }
+            .modulaSheetStyle()
+        }
         .accessibilityIdentifier("discover.\(section.rawValue)")
         .accessibilityValue(RouteSerializer.serialize(.discover(section)))
     }
@@ -175,9 +182,11 @@ struct DiscoverScreen: View {
             .padding(.top, 8 + expandedHeaderHeight)
             // The shell's own number, not a copy of it: 140 was right for
             // one chrome configuration and wrong whenever the Tools row
-            // or tab bar changed height.
-            .padding(.bottom, shellChromeMetrics.contentBottomInset)
-            .modulaPullContentEffects()
+            // or tab bar changed height. Floored at the Settings clearance
+            // (SettingsInsets.bottom): the audit caught the last module
+            // strip half-covered by the floating tab bar when the shell
+            // number alone came up short (B11).
+            .padding(.bottom, max(shellChromeMetrics.contentBottomInset, SettingsInsets.bottom))
             .modulaScrollsToTopOnReselect(.discover)
         }
         .onScrollGeometryChange(for: Bool.self) { [collapsed] geo in
@@ -212,8 +221,14 @@ struct DiscoverScreen: View {
     @ViewBuilder private var trendingContent: some View {
         let state = app.discover.trending
         switch state.loadState {
-        case .loading where state.dashboard == nil:
-            trendingSkeleton
+        case .loading where state.dashboard == nil, .idle where state.dashboard == nil:
+            // The loading-state law (audit B3): the skeleton is bounded —
+            // past the shared limit it becomes the shared error state, and
+            // Try Again re-runs the load. `.idle` waits here too, so a load
+            // that never started can never read as an empty section.
+            ModulaBoundedLoading(onRetry: { Task { await app.discover.refresh(.trending) } }) {
+                trendingSkeleton
+            }
         case .failed(let message) where state.dashboard == nil:
             ModulaErrorState(message: message) {
                 Task { await app.discover.refresh(.trending) }
@@ -288,8 +303,11 @@ struct DiscoverScreen: View {
         let items = hidden.isEmpty ? all : all.filter { !hidden.contains($0.id) }
         let hiddenHere = all.count - items.count
         switch state.loadState {
-        case .loading where state.items.isEmpty:
-            ForEach(0..<6, id: \.self) { _ in DiscoverSkeleton(kind: .person) }
+        case .loading where state.items.isEmpty, .idle where state.items.isEmpty:
+            // Loading-state law (audit B3): bounded skeleton.
+            ModulaBoundedLoading(onRetry: { Task { await app.discover.refresh(.people) } }) {
+                ForEach(0..<6, id: \.self) { _ in DiscoverSkeleton(kind: .person) }
+            }
         case .failed(let message) where state.items.isEmpty:
             ModulaErrorState(message: message) { Task { await app.discover.refresh(.people) } }
                 .padding(.top, 40)
@@ -341,9 +359,12 @@ struct DiscoverScreen: View {
         // server applies them to Explore ranking only — so every feed shows.
         let items = state.items
         switch state.loadState {
-        case .loading where state.items.isEmpty:
-            LazyVGrid(columns: topicColumns, spacing: ModulaSpacing.gutter) {
-                ForEach(0..<4, id: \.self) { _ in DiscoverSkeleton(kind: .topic, fillsWidth: true) }
+        case .loading where state.items.isEmpty, .idle where state.items.isEmpty:
+            // Loading-state law (audit B3): bounded skeleton.
+            ModulaBoundedLoading(onRetry: { Task { await app.discover.refresh(.topics) } }) {
+                LazyVGrid(columns: topicColumns, spacing: ModulaSpacing.gutter) {
+                    ForEach(0..<4, id: \.self) { _ in DiscoverSkeleton(kind: .topic, fillsWidth: true) }
+                }
             }
         case .failed(let message) where state.items.isEmpty:
             ModulaErrorState(message: message) { Task { await app.discover.refresh(.topics) } }
@@ -403,8 +424,11 @@ struct DiscoverScreen: View {
         // Round 52 speed: ids mapped once per render (each row's onAppear re-mapped the whole list).
         let ids = items.map(\.id)
         switch state.loadState {
-        case .loading where state.items.isEmpty:
-            ForEach(0..<3, id: \.self) { _ in DiscoverSkeleton(kind: .post) }
+        case .loading where state.items.isEmpty, .idle where state.items.isEmpty:
+            // Loading-state law (audit B3): bounded skeleton.
+            ModulaBoundedLoading(onRetry: { Task { await app.discover.refresh(.posts) } }) {
+                ForEach(0..<3, id: \.self) { _ in DiscoverSkeleton(kind: .post) }
+            }
         case .failed(let message) where state.items.isEmpty:
             ModulaErrorState(message: message) { Task { await app.discover.refresh(.posts) } }
                 .padding(.top, 40)
@@ -450,8 +474,11 @@ struct DiscoverScreen: View {
         let state = app.discover.modules
         let items = app.discover.visibleModules(installedIDs: app.catalogue.installedIDs)
         switch state.loadState {
-        case .loading where state.items.isEmpty:
-            ForEach(0..<3, id: \.self) { _ in DiscoverSkeleton(kind: .module) }
+        case .loading where state.items.isEmpty, .idle where state.items.isEmpty:
+            // Loading-state law (audit B3): bounded skeleton.
+            ModulaBoundedLoading(onRetry: { Task { await app.discover.refresh(.modules) } }) {
+                ForEach(0..<3, id: \.self) { _ in DiscoverSkeleton(kind: .module) }
+            }
         case .failed(let message) where state.items.isEmpty:
             ModulaErrorState(message: message) { Task { await app.discover.refresh(.modules) } }
                 .padding(.top, 40)

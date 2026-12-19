@@ -115,6 +115,7 @@ struct PageManagementView: View {
 
                 SettingsGroup(title: "About", subtitle: "The long-form About section on the page's identity. The short bio stays on the identity itself.") {
                     TextField("About (optional)", text: $about, axis: .vertical)
+                        .modulaTextFieldStyle(.plain)
                         .lineLimit(3...8)
                         .padding(.vertical, 8)
                 }
@@ -124,8 +125,10 @@ struct PageManagementView: View {
                         ForEach(links.indices, id: \.self) { index in
                             VStack(alignment: .leading, spacing: 6) {
                                 TextField("Label, e.g. Website", text: $links[index].label)
+                                    .modulaTextFieldStyle(.plain)
                                 HStack(spacing: 8) {
                                     TextField("https://…", text: $links[index].url)
+                                        .modulaTextFieldStyle(.plain)
                                         .textInputAutocapitalization(.never)
                                         .autocorrectionDisabled()
                                         .keyboardType(.URL)
@@ -189,6 +192,7 @@ struct PageManagementView: View {
                                 }
                             }
                             TextField("Away line while closed (optional)", text: $awayMessage, axis: .vertical)
+                                .modulaTextFieldStyle(.plain)
                                 .lineLimit(1...3)
                         }
                     }
@@ -464,9 +468,9 @@ struct PageTeamView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 6)
-                    SettingsTileRow(title: "Try Again", symbol: "arrow.clockwise", showsChevron: false) {
+                    ModulaListRow(title: "Try Again", symbol: "arrow.clockwise", action: {
                         Task { await store.loadTeam(pageActorId: pageActorId) }
-                    }
+                    }, style: .settingsTile, showsChevron: false)
                 } else {
                     HStack(spacing: 10) {
                         ProgressView()
@@ -480,6 +484,7 @@ struct PageTeamView: View {
                 SettingsGroup(title: "Grant a role", subtitle: "By handle — roles attach to a person's own identity, never to another page. Granting an Admin asks you to confirm it's you first.") {
                     VStack(alignment: .leading, spacing: 12) {
                         TextField("Handle, e.g. alex", text: $grantHandle)
+                            .modulaTextFieldStyle(.plain)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         ModulaSegmentedControl("Role", selection: $grantRole, segments: roleOptions)
@@ -595,9 +600,9 @@ struct PagePeopleView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 6)
-                    SettingsTileRow(title: "Try Again", symbol: "arrow.clockwise", showsChevron: false) {
+                    ModulaListRow(title: "Try Again", symbol: "arrow.clockwise", action: {
                         Task { await store.loadTeam(pageActorId: pageActorId) }
-                    }
+                    }, style: .settingsTile, showsChevron: false)
                 } else {
                     HStack(spacing: 10) {
                         ProgressView()
@@ -611,9 +616,11 @@ struct PagePeopleView: View {
                 SettingsGroup(title: "Invite", subtitle: "Propose a person and their title. Nothing is displayed until they accept the title as written.") {
                     VStack(alignment: .leading, spacing: 12) {
                         TextField("Handle, e.g. alex", text: $inviteHandle)
+                            .modulaTextFieldStyle(.plain)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         TextField("Title, e.g. Designer", text: $inviteTitle)
+                            .modulaTextFieldStyle(.plain)
                     }
                     .padding(.vertical, 8)
                 }
@@ -763,13 +770,13 @@ struct PageInvitesSection: View {
                 if invite.affiliationId != store.invites.last?.affiliationId { SettingsDivider() }
             }
             SettingsDivider()
-            SettingsTileRow(title: "My Affiliations", subtitle: "All of yours, every state — hide or revoke", symbol: "person.2.badge.gearshape") {
+            ModulaListRow(title: "My Affiliations", subtitle: "All of yours, every state — hide or revoke", symbol: "person.2.badge.gearshape", action: {
                 showsMyAffiliations = true
-            }
+            }, style: .settingsTile)
             SettingsDivider()
-            SettingsTileRow(title: "Request Affiliation", subtitle: "Ask a page to show you as affiliated, with your title", symbol: "person.badge.plus") {
+            ModulaListRow(title: "Request Affiliation", subtitle: "Ask a page to show you as affiliated, with your title", symbol: "person.badge.plus", action: {
                 showsRequest = true
-            }
+            }, style: .settingsTile)
         }
         .task { await store.loadInvites() }
         .sheet(isPresented: $showsRequest) {
@@ -844,9 +851,11 @@ struct RequestAffiliationView: View {
                 SettingsGroup(title: "Page") {
                     VStack(alignment: .leading, spacing: 12) {
                         TextField("Page handle, e.g. milea-studio", text: $pageHandle)
+                            .modulaTextFieldStyle(.plain)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         TextField("Your title, e.g. Designer", text: $title)
+                            .modulaTextFieldStyle(.plain)
                     }
                     .padding(.vertical, 8)
                 }
@@ -960,9 +969,9 @@ struct MyAffiliationsView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.vertical, 6)
-                    SettingsTileRow(title: "Try Again", symbol: "arrow.clockwise", showsChevron: false) {
+                    ModulaListRow(title: "Try Again", symbol: "arrow.clockwise", action: {
                         Task { await store.loadMyAffiliations() }
-                    }
+                    }, style: .settingsTile, showsChevron: false)
                     .disabled(store.isLoadingMyAffiliations)
                 }
             }
@@ -1139,13 +1148,13 @@ struct PageManageSheet: View {
                 subtitle: "Who can act as this page, and who is shown with it.",
                 symbol: "person.2.badge.gearshape")
             SettingsGroup(title: "Page") {
-                SettingsTileRow(title: "Team", subtitle: "Roles: who can act as this page", symbol: "person.2.badge.gearshape") {
+                ModulaListRow(title: "Team", subtitle: "Roles: who can act as this page", symbol: "person.2.badge.gearshape", action: {
                     showsTeam = true
-                }
+                }, style: .settingsTile)
                 SettingsDivider()
-                SettingsTileRow(title: "People", subtitle: "Affiliations: who is shown with this page", symbol: "person.2") {
+                ModulaListRow(title: "People", subtitle: "Affiliations: who is shown with this page", symbol: "person.2", action: {
                     showsPeople = true
-                }
+                }, style: .settingsTile)
             }
         }
         .navigationTitle("Team and People")

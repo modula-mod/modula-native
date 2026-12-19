@@ -486,7 +486,7 @@ struct ProfileView: View {
                 .filter { [.followers, .following, .connections, .links].contains($0) }
                 .map(\.title), account: accountHandle, handle: profile?.handle)
                 .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
+                .modulaSheetStyle()
         }
         .sheet(isPresented: $showsFrames) {
             Group {
@@ -1562,13 +1562,17 @@ struct ProfileView: View {
         .task(id: profile.handle) { await app.stories.loadHighlights(handle: profile.handle) }
         .sheet(item: $openHighlight) { ref in
             Group {
-                StoryHighlightSheet(highlightID: ref.id, ownerHandle: profile.handle) { editingHighlight = ref }
+                ModulaSheet(sizing: .full) {
+                    StoryHighlightSheet(highlightID: ref.id, ownerHandle: profile.handle) { editingHighlight = ref }
+                }
             }
             .modulaSheetStyle()
         }
         .sheet(item: $editingHighlight) { ref in
             Group {
-                StoryHighlightEditor(highlightID: ref.id.hasPrefix("new:") ? nil : ref.id, ownerHandle: profile.handle)
+                ModulaSheet(sizing: .form) {
+                    StoryHighlightEditor(highlightID: ref.id.hasPrefix("new:") ? nil : ref.id, ownerHandle: profile.handle)
+                }
             }
             .modulaSheetStyle()
         }

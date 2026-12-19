@@ -1657,7 +1657,14 @@ struct ProfileMascotChip: View {
                     dressUp = true
                     onLongPress?()
                 }
-                .sheet(isPresented: $dressUp) { MascotDressUpSheet().modulaSheetStyle() }
+                .sheet(isPresented: $dressUp) {
+                    Group {
+                        ModulaSheet(sizing: .full) {
+                            MascotDressUpSheet()
+                        }
+                    }
+                    .modulaSheetStyle()
+                }
                 .accessibilityLabel("\(resident.displayName). The DNA figure is still for now.")
                 .accessibilityHint("Long-press to open the Studio")
                 .accessibilityIdentifier("profile.mascot")

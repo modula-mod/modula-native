@@ -94,6 +94,10 @@ enum AliveMolibooMovement: String, CaseIterable, Equatable, Sendable {
 
 enum AliveMolibooExpression: String, Equatable, Sendable {
     case neutral, smile, laugh, tease, shy, sleepy
+    /// Slice 2 (D1): the drawn proud face — chest lifted, chin up,
+    /// brows raised. Worn after a real milestone's celebration ends,
+    /// never as a resting state and never invented by a timer.
+    case proud
 }
 
 /// A care action that really completed, typed so the stage can answer
@@ -153,6 +157,7 @@ struct AliveMolibooPlan: Equatable, Sendable {
         case "smile": return 0.4
         case "laugh": return 0.125
         case "tease": return 0.3
+        case "proud": return 0.45
         case "shy": return 0.6
         case "sleepy": return 1.2
         default: return 0
@@ -266,6 +271,7 @@ enum AliveMolibooBehaviour {
         switch expression {
         case .laugh: return "Laughing"
         case .tease: return "Teasing you, gently"
+        case .proud: return "Proud"
         case .shy: return "A little shy"
         case .sleepy: return "Resting"
         case .smile, .neutral: break

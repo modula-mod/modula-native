@@ -1820,6 +1820,9 @@ enum MessageSearchHighlight {
 }
 
 /// Liquid Glass search capsule (local filter over loaded chats).
+/// The Messages search field. Forwarding shim: the rendering now lives in
+/// the one shared `ModulaSearchField` (style `.compact`), which reproduces
+/// it exactly.
 struct MessagesGlassSearchField: View {
     @Binding var text: String
     var prompt = "Search"
@@ -1827,25 +1830,8 @@ struct MessagesGlassSearchField: View {
     var showsClear = true
     /// Round 61: each change focuses the field (pull-to-search, "Search" in a menu).
     var focusTick = 0
-    @FocusState private var focused: Bool
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-            TextField(prompt, text: $text)
-                .textFieldStyle(.plain)
-                .focused($focused)
-                .submitLabel(.search)
-                .autocorrectionDisabled()
-            ModulaClearFieldButton(isVisible: showsClear && !text.isEmpty) { text = "" }
-        }
-        .padding(.horizontal, 14)
-        .frame(height: 40)
-        .modulaGlass(in: Capsule(), interactive: true)
-        .contentShape(Capsule())
-        .onTapGesture { focused = true }
-        .onChange(of: focusTick) { _, _ in focused = true }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("messages.search")
+        ModulaSearchField(text: $text, prompt: prompt, style: .compact, showsClear: showsClear, focusTick: focusTick, identifier: "messages.search")
     }
 }
 
@@ -1918,6 +1904,15 @@ struct ConversationRow: View {
             ConversationAvatar(participants: conversation.participants, unread: unread, size: dynamicTypeSize.isAccessibilitySize ? 40 : 50)
                 .modulaZoomSource(id: "conversation.\(conversation.id)", namespace: routeTransitions)
                 .fixedSize()
+                .overlay {
+                    // Tempo Chat: the countdown ring around the avatar
+                    // (spec v1) — only when the record carries a real
+                    // expires_at; tempoClock is nil otherwise.
+                    if let clock = conversation.tempoClock {
+                        TempoCountdownRing(clock: clock)
+                            .padding(-4)
+                    }
+                }
             VStack(alignment: .leading, spacing: 3) {
                 // Roadmap #18: at accessibility sizes the time moves under the name instead of
                 // squeezing it.
@@ -1939,6 +1934,15 @@ struct ConversationRow: View {
                             Image(systemName: "person.2.fill").font(.caption2).foregroundStyle(.tertiary)
                                 .accessibilityHidden(true)
                         }
+                        if conversation.isTempo {
+                            HStack(spacing: 2) {
+                                Image(systemName: "timer")
+                                Text("Tempo")
+                            }
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+                        }
                         if let affiliation = affiliationModel {
                             // Company Pages §2.4, visual only here: the
                             // row is one swipeable, selectable Button.
@@ -1959,8 +1963,13 @@ struct ConversationRow: View {
                     if !dynamicTypeSize.isAccessibilitySize { Spacer(minLength: 6) }
                     // Fix: "now"/"5m" froze while the inbox sat open (rows only redraw on data changes);
                     // the stamp now ticks once a minute on its own, without redrawing the row.
-                    TimelineView(.everyMinute) { _ in
-                        Text(Self.relative(conversation.updatedAt))
+                    TimelineView(.everyMinute) { context in
+                        if let clock = conversation.tempoClock {
+                            Text(clock.remainingText(at: context.date))
+                                .foregroundStyle(clock.isWarning(at: context.date) ? Color.orange : Color.secondary)
+                        } else {
+                            Text(Self.relative(conversation.updatedAt))
+                        }
                     }
                         .font(.caption.weight(unread ? .semibold : .regular))
                         .foregroundStyle(unread ? accent : Color.secondary)
@@ -2054,6 +2063,9 @@ struct ConversationRow: View {
 
     private var accessibilityLabel: String {
         var parts = [app.messaging.title(for: conversation)]
+        if let clock = conversation.tempoClock {
+            parts.append("Tempo chat, \(clock.remainingText(at: Date())) left")
+        }
         if let affiliation = affiliationModel { parts.append(affiliation.rowLabelFragment) }
         if pinned { parts.append("Pinned") }
         if conversation.isMuted { parts.append("Muted") }
@@ -2194,6 +2206,11 @@ struct ConversationView: View {
     /// Sticker drawer open or a voice note recording: floating thread controls step aside.
     @State private var composerBusy = false
     @State private var confirmStandardSwitch = false
+    /// Tempo Chat: the local "now" the header line, thread bar and
+    /// ended state read; advanced by runTempoClock while this is a
+    /// live tempo chat. Starts at now so the first frame is honest.
+    @State private var tempoNow = Date()
+    @State private var tempoWarningToastShown = false
 
     /// Explicitly typed titles, kept out of the long modifier chain
     /// below: an inline ternary inside Text made the compiler give up
@@ -2311,6 +2328,9 @@ struct ConversationView: View {
             .modifier(E2EEScreenshotDetectionModifier(conversationID: conversationID, remoteActorID: app.messaging.cachedE2EERemote(for: conversationID)?.id ?? ""))
             .modifier(E2EEKeyChangeBannerModifier(conversationID: conversationID, remoteActorID: app.messaging.cachedE2EERemote(for: conversationID)?.id ?? "", remoteName: app.messaging.cachedE2EERemote(for: conversationID)?.displayName ?? "This contact"))
             .environment(\.chatThemeAccent, app.messaging.bubbleAccent(for: conversationID))
+            // Tempo Chat media is view-only (spec decision 4): the
+            // image viewer in this subtree offers no save action.
+            .environment(\.modulaTempoMediaRestricted, conversation?.kind == .tempo)
             .background {
                 if let theme = app.messaging.theme(for: conversationID), !ChatThemePalette.background(theme).isEmpty {
                     ChatThemeBackground(theme: theme)
@@ -2329,6 +2349,23 @@ struct ConversationView: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
+            // Tempo Chat bar: remaining time + Keep while alive, the
+            // keep prompt when asked, the warning near the end. At
+            // expiry the thread itself is replaced (see `thread`).
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let conversation, conversation.kind == .tempo, tempoPhase != .ended {
+                    TempoThreadBar(conversation: conversation,
+                                   peerName: headerPeer?.displayName ?? "They",
+                                   viewerID: app.profile.ownProfile?.id,
+                                   onKeep: { Task { await keepTempoChat() } },
+                                   onConfirmKeep: { Task { await answerTempoKeep(accept: true) } },
+                                   onDeclineKeep: { Task { await answerTempoKeep(accept: false) } })
+                        .padding(.horizontal, ModulaLayout.contentInset)
+                        .padding(.bottom, 6)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .task(id: conversationID) { await runTempoClock() }
             .overlay(alignment: .bottomTrailing) { flyOverlayWithEffects }
             .background { keyboardShortcuts }
             .confirmationDialog(
@@ -2425,6 +2462,10 @@ struct ConversationView: View {
                     } else if searching {
                         // Search owns the keyboard; hiding the composer (and its GIF / "Hi" chips)
                         // stops them overlapping the field and stops bubbles bleeding through.
+                        EmptyView()
+                    } else if tempoPhase == .ended {
+                        // Tempo Chat ended: no composer — there is
+                        // nothing left to write to.
                         EmptyView()
                     } else {
                         ConversationActionErrorBanner(conversationID: conversationID)
@@ -2618,7 +2659,13 @@ struct ConversationView: View {
             let id = conversationID
             async let thread: Void = messaging.loadThreadIfNeeded(id)
             async let probe: Void = messaging.probeCapabilities()
-            _ = await (thread, probe)
+            // B5: a conversation opened by route may not have its
+            // record in the store yet, and the header reads the record
+            // for the peer's name and photo. Load the inbox page that
+            // carries it alongside; until it lands, the header falls
+            // back to the thread's own senders (headerPeer).
+            async let inbox: Void = messaging.loadInboxIfNeeded()
+            _ = await (thread, probe, inbox)
             // The probe may have landed after the thread: switch
             // history, and the thread judged under it, are owed once.
             if messaging.capabilities.e2eeModeSwitch, messaging.encryptionEvents[id] == nil,
@@ -2765,6 +2812,62 @@ struct ConversationView: View {
     /// warning for the non-direct encryption record that fails
     /// closed. Nobody has to open a settings screen to know which
     /// mode their next message will travel in.
+    /// This chat as a Tempo Chat: the phase the thread chrome (bar,
+    /// ended state, composer) renders from tempoNow.
+    private var tempoPhase: TempoPhase {
+        guard let conversation else { return .notTempo }
+        return conversation.tempoPhase(viewerID: app.profile.ownProfile?.id, now: tempoNow)
+    }
+
+    /// Advances tempoNow while this is a live tempo chat, and fires
+    /// the island toast once at the five-minute warning (spec v1 —
+    /// the shared island, never a forked one). The store record is
+    /// re-read every pass: a keep conversion or a server-side end
+    /// stops the clock on its own.
+    private func runTempoClock() async {
+        guard let record = conversation, record.kind == .tempo, record.tempoExpiresAt != nil else { return }
+        tempoNow = Date()
+        while !Task.isCancelled {
+            guard let current = app.messaging.conversation(id: conversationID),
+                  current.kind == .tempo, let expires = current.tempoExpiresAt else { return }
+            let now = Date()
+            tempoNow = now
+            let remaining = expires.timeIntervalSince(now)
+            if remaining <= TempoClock.warningWindow, remaining > 0, !tempoWarningToastShown {
+                tempoWarningToastShown = true
+                ModulaToastCenter.shared.show("This Tempo Chat ends in 5 minutes", symbol: "timer", tone: .warning)
+            }
+            if remaining <= 0 { return }
+            try? await Task.sleep(for: .seconds(5))
+        }
+    }
+
+    private func keepTempoChat() async {
+        guard let viewerID = app.profile.ownProfile?.id else { return }
+        if let error = await app.messaging.requestTempoKeep(conversation: conversationID, viewerID: viewerID) {
+            ModulaToastCenter.shared.show(error, symbol: "exclamationmark.triangle", tone: .error)
+        } else {
+            ModulaToastCenter.shared.show("Keep request sent — the chat stays only if you both agree", symbol: "bookmark", tone: .info)
+        }
+    }
+
+    private func answerTempoKeep(accept: Bool) async {
+        if let error = await app.messaging.respondTempoKeep(conversation: conversationID, accept: accept) {
+            ModulaToastCenter.shared.show(error, symbol: "exclamationmark.triangle", tone: .error)
+        } else if accept {
+            ModulaToastCenter.shared.show("This chat is now a normal chat — the timer is off", symbol: "checkmark.circle", tone: .success)
+        }
+    }
+
+    /// The header's second line: the chat mode, and — for a Tempo
+    /// Chat — the time it has left, on the same line. The toolbar
+    /// has no room for a third line, and the countdown is the fact
+    /// that matters most here.
+    private func headerModeLine(mode: (label: String, symbol: String), clock: TempoClock?) -> String {
+        guard let clock else { return mode.label }
+        return "\(mode.label) · \(clock.remainingText(at: tempoNow)) left"
+    }
+
     private var headerMode: (label: String, symbol: String)? {
         guard let conversation, !conversationID.hasPrefix("pending-direct:") else { return nil }
         if app.messaging.isTreatedAsEncrypted(conversationID) {
@@ -2790,8 +2893,16 @@ struct ConversationView: View {
             showInfo = true
         } label: {
             HStack(spacing: 8) {
-                ModulaAvatar(initials: conversation?.participants.first?.initials ?? "?",
-                             url: conversation?.participants.first?.avatarURL, size: 32)
+                ZStack {
+                    ModulaAvatar(initials: headerPeer?.initials ?? "?",
+                                 url: headerPeer?.avatarURL, size: 32)
+                    // Tempo Chat: the countdown ring in the header too
+                    // (spec v1), on the same real expires_at.
+                    if let clock = conversation?.tempoClock {
+                        TempoCountdownRing(clock: clock, lineWidth: 2)
+                            .frame(width: 38, height: 38)
+                    }
+                }
                 VStack(alignment: .leading, spacing: 0) {
                     Text(headerTitle)
                         .font(.body.weight(.semibold))
@@ -2799,7 +2910,7 @@ struct ConversationView: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                     if let mode = headerMode {
-                        Label(mode.label, systemImage: mode.symbol)
+                        Label(headerModeLine(mode: mode, clock: conversation?.tempoClock), systemImage: mode.symbol)
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -2823,17 +2934,24 @@ struct ConversationView: View {
         .accessibilityIdentifier("messages.conversation.header")
     }
 
+    /// Who the header shows: the record's first participant, or —
+    /// when the conversation was opened by route before its record
+    /// loaded — the newest incoming sender (B5).
+    private var headerPeer: ConversationParticipant? {
+        app.messaging.headerPeer(for: conversationID)
+    }
+
     /// Display name (or nickname), then the username/handle if the name is missing.
     private var headerTitle: String {
         if let conversation {
             let titled = app.messaging.title(for: conversation).trimmingCharacters(in: .whitespacesAndNewlines)
             if !titled.isEmpty, titled != "Conversation" { return titled }
-            if let person = conversation.participants.first {
-                let name = person.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !name.isEmpty { return name }
-                let handle = person.handle.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !handle.isEmpty { return handle.hasPrefix("@") ? handle : "@\(handle)" }
-            }
+        }
+        if let person = headerPeer {
+            let name = person.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty { return name }
+            let handle = person.handle.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !handle.isEmpty { return handle.hasPrefix("@") ? handle : "@\(handle)" }
         }
         return "Conversation"
     }
@@ -2848,6 +2966,12 @@ struct ConversationView: View {
         // account can never write that account anchor back after a
         // reset cleared the thread and the anchor.
         let threadGeneration = app.messaging.accountGeneration
+        // Tempo Chat: at expiry the content is gone. The ended state
+        // replaces the thread outright — no message stays on screen.
+        if tempoPhase == .ended {
+            TempoEndedView()
+                .transition(.opacity)
+        } else {
         // C1: skeleton / error / starter ↔ thread crossfades instead of popping when the thread loads.
         Group {
         switch app.messaging.threadState[conversationID] ?? .idle {
@@ -2884,6 +3008,7 @@ struct ConversationView: View {
         }
         }
         .animation(.easeOut(duration: reduceMotion ? 0.1 : 0.2), value: app.messaging.threadState[conversationID])
+        }
     }
 
     /// Roadmap #21: a one-time, dismissible card that names the hidden chat gestures and their
@@ -4675,7 +4800,7 @@ struct MessageBubble: View {
                     let long = !isPreview && parsed.text.count > 700
                     VStack(alignment: .leading, spacing: 6) {
                         Text(MessageLinkText.attributed(parsed.text))
-                            .font(.body)
+                            .font(MessageBodyFont.font(for: parsed.text))
                             .lineLimit(long && !textExpanded ? 14 : nil)
                             .textSelection(.disabled)
                         if long {
@@ -5730,6 +5855,11 @@ struct NewConversationView: View {
     @State private var presenceConfirmedIDs: Set<String> = []
     @State private var searchRetry = 0
     @State private var showAllRecent = false
+    /// Tempo Chat creation: the lifetime the creation stage has
+    /// armed (nil = not armed). While set, tapping a person starts
+    /// a tempo chat with them instead of a normal one.
+    @State private var tempoDuration: TempoDuration?
+    @State private var tempoStarting = false
     @State private var showAllSuggestions = false
     @FocusState private var searchFocused: Bool
 
@@ -5849,6 +5979,26 @@ struct NewConversationView: View {
         .accessibilityIdentifier("messages.new")
     }
 
+    /// Tempo Chat: start one with this person at the armed
+    /// lifetime. The store is honest when the server has no Tempo
+    /// yet — the refusal is shown, and nobody is routed into a
+    /// pretend chat.
+    private func startTempo(with handle: String) {
+        guard let duration = tempoDuration, !tempoStarting else { return }
+        tempoStarting = true
+        Task {
+            defer { tempoStarting = false }
+            if let created = await app.messaging.startTempoConversation(handle: handle, duration: duration) {
+                tempoDuration = nil
+                go(.messages(.conversation(created.id)))
+            } else {
+                ModulaToastCenter.shared.show(
+                    app.messaging.actionError ?? "Couldn't start this Tempo Chat.",
+                    symbol: "timer.slash", tone: .error)
+            }
+        }
+    }
+
     private func loadPeople() async {
         guard ModulaPreferences.showsSuggestedPeople else { return }
         peopleLoading = true
@@ -5920,6 +6070,7 @@ struct NewConversationView: View {
     @ViewBuilder
     private var browseContent: some View {
         VStack(alignment: .leading, spacing: 24) {
+            TempoCreationStage(armedDuration: $tempoDuration)
             quickActions
             if recentDirect.isEmpty, app.messaging.conversationState == .loading {
                 HStack(spacing: 10) {
@@ -6098,7 +6249,11 @@ struct NewConversationView: View {
                 affiliations: p.affiliations,
                 emphasis: .recent
             ) {
-                go(.messages(.conversation(c.id)))
+                if tempoDuration != nil {
+                    startTempo(with: p.handle)
+                } else {
+                    go(.messages(.conversation(c.id)))
+                }
             }
             .accessibilityIdentifier("messages.new.recent.\(c.id)")
         }
@@ -6123,7 +6278,9 @@ struct NewConversationView: View {
             // the route every chat takes, so a hidden chat lands on
             // the conversation gate that names nobody and asks for
             // Face ID or the passcode — never opened from here.
-            if let existing = app.messaging.directConversation(with: person.handle) {
+            if tempoDuration != nil {
+                startTempo(with: person.handle)
+            } else if let existing = app.messaging.directConversation(with: person.handle) {
                 go(.messages(.conversation(existing.id)))
             } else {
                 go(.messages(.direct(person.handle)))
@@ -7847,6 +8004,14 @@ struct ChatSharedContentView: View {
 
     struct ChatViewerItem: Identifiable { let id = UUID(); let url: URL; let image: UIImage }
 
+    /// Tempo Chat media is view-only (spec decision 4): when these
+    /// messages belong to a tempo conversation, the viewer opened
+    /// from here gets no save action either.
+    private var sharedContentIsTempo: Bool {
+        guard let id = messages.first?.conversationID else { return false }
+        return app.messaging.conversation(id: id)?.kind == .tempo
+    }
+
     var body: some View {
         VStack(spacing: 12) {
             ModulaSegmentedControl("Show", selection: $tab, options: Tab.allCases) { tabTitle($0) }
@@ -7863,7 +8028,10 @@ struct ChatSharedContentView: View {
         .padding(.top, 8)
         .navigationTitle("Media, links and files")
         .navigationBarTitleDisplayMode(.inline)
-        .fullScreenCover(item: $viewing) { item in MessageImageViewer(url: item.url, preview: item.image) }
+        .fullScreenCover(item: $viewing) { item in
+            MessageImageViewer(url: item.url, preview: item.image)
+                .environment(\.modulaTempoMediaRestricted, sharedContentIsTempo)
+        }
     }
 
     /// Linked images only. Real attachments render through their own

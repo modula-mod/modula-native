@@ -1284,13 +1284,23 @@ final class MolibooWorldStackGuardTests: XCTestCase {
             .deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Modula/Features/MolibooWorld/MolibooWorldView.swift"))
         for piece in ["worldBase", "worldPresented", "worldTasks", "header",
-                      "stageArea", "homeSceneBleed", "navBar",
+                      "stageWindow", "navBar",
                       "heroDashboardCard", "atHomeCard", "composer",
-                      "modeEdgeReel", "careSections", "switcher"] {
+                      "modeEdgeReel", "careSections", "switcher",
+                      // The Slice 1 shell pieces (tab shell, one
+                      // chrome, in-shell panels) are erased too.
+                      "tabStage", "shellChrome", "homeTab", "roomTab",
+                      "studioTab", "inventoryTab", "shellPanels"] {
             XCTAssertTrue(source.contains("var \(piece): AnyView"),
                           "\(piece) must stay type-erased")
         }
         XCTAssertTrue(source.contains("func destination(_ r: Route) -> AnyView"))
-        XCTAssertTrue(source.contains("func sectionSheet(_ s: Section) -> AnyView"))
+        // sectionSheet is gone on purpose (Overhaul Slice 1):
+        // Stickers is a panel of the shell, not a sheet, so there
+        // is no erased sheet piece left to guard.
+        // homeSceneBleed is gone on purpose (Home stage rewrite
+        // R1, 2026-12-19): the bleed piece was deleted and the
+        // stage now renders through stageWindow (guarded above),
+        // so there is no erased bleed piece left to guard.
     }
 }

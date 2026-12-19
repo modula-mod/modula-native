@@ -140,6 +140,38 @@ enum ChatGifLink {
 /// this build can draw, how many it cannot, and the inline content.
 /// With inline media off the GIF address stays in the words (shortened
 /// by the link renderer) and the usual link-preview rule applies.
+/// The font a message body renders in. Bodies are other people's
+/// words, and they must always render: when a body carries scripts
+/// the reader's chosen display design has no glyphs for — kana and
+/// the halfwidth forms kaomoji are built from, CJK, Hangul — those
+/// characters came out as missing-glyph "?" boxes (B7). Such bodies
+/// render in the full-coverage system font instead; ordinary bodies
+/// keep the reader's design untouched.
+enum MessageBodyFont {
+    static func needsFullCoverage(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
+            switch scalar.value {
+            case 0x1100...0x11FF,   // Hangul Jamo
+                 0x2E80...0x9FFF,   // CJK radicals, kana, unified ideographs
+                 0xA960...0xA97F,   // Hangul Jamo Extended-A
+                 0xAC00...0xD7AF,   // Hangul syllables
+                 0xF900...0xFAFF,   // CJK compatibility ideographs
+                 0xFE30...0xFE4F,   // CJK compatibility forms
+                 0xFF00...0xFF9F,   // Fullwidth forms and halfwidth katakana
+                 0xFFE0...0xFFE6,   // Fullwidth signs
+                 0x20000...0x2FA1F: // CJK extensions, compatibility supplement
+                return true
+            default:
+                return false
+            }
+        }
+    }
+
+    static func font(for text: String) -> Font {
+        needsFullCoverage(text) ? .system(.body, design: .default) : .body
+    }
+}
+
 struct MessageDisplayContent: Equatable {
     let text: String
     let stickers: [ModulaLocalSticker]
@@ -172,13 +204,14 @@ struct MessageDisplayContent: Equatable {
 struct MessageInlineContentView: View {
     let content: MessageInlineContent
     @State private var viewing: MessageLinkTarget?
+    @State private var imageAttempt = 0
 
     var body: some View {
         switch content {
         case .image(let url) where ChatGifLink.isGIF(url):
             MessageInlineGifView(url: url)
         case .image(let url):
-            ModulaRemoteImage(url: url, cacheKey: "message-inline:\(url.absoluteString)", maximumPixelSize: 900) { phase in
+            ModulaRemoteImage(url: url, cacheKey: "message-inline:\(url.absoluteString)", maximumPixelSize: 900, retryID: imageAttempt) { phase in
                 switch phase {
                 case .success(let image):
                     // Roadmap #05: tap opens the full-screen viewer (pinch / double-tap zoom).
@@ -199,7 +232,32 @@ struct MessageInlineContentView: View {
                     .fullScreenCover(item: $viewing) { target in
                         MessageImageViewer(url: target.url, preview: image)
                     }
-                default:
+                case .failure:
+                    // An honest failure with a way back (B7): loading
+                    // and failure used to share this one placeholder,
+                    // so a failed image sat as a blank box forever.
+                    Button {
+                        imageAttempt += 1
+                    } label: {
+                        VStack(spacing: 6) {
+                            Image(systemName: "photo.badge.exclamationmark")
+                                .font(.title3)
+                            Text("Image couldn't load")
+                                .font(.caption.weight(.semibold))
+                            Text("Tap to try again")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .foregroundStyle(.primary)
+                        .frame(width: 180, height: 120)
+                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.06)))
+                        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Image couldn't load")
+                    .accessibilityHint("Tap to try again")
+                    .accessibilityIdentifier("messages.inlineImage.failed")
+                case .loading:
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .fill(Color.primary.opacity(0.06))
                         .frame(width: 180, height: 120)
@@ -225,9 +283,19 @@ struct MessageInlineContentView: View {
 struct MessageInlineGifView: View {
     let url: URL
     @State private var viewing: MessageLinkTarget?
+    @State private var phase: ModulaAnimatedImagePhase = .loading
+    @State private var attempt = 0
+    @Environment(AppEnvironment.self) private var app
 
     static let maxWidth: CGFloat = 240
     static let maxHeight: CGFloat = 300
+
+    /// How long a chat GIF gets to arrive before the tile stops
+    /// spinning and says it failed, with a retry (B7: the tile could
+    /// sit on its spinner forever when a load stalled). The load
+    /// itself keeps running past the deadline and warms the cache,
+    /// so a retry after a stall usually lands instantly.
+    static let loadDeadline: Duration = .seconds(15)
 
     /// The decoded size fitted inside the chat bounds, aspect kept.
     /// An unknown or empty size gets the old landscape placeholder.
@@ -238,7 +306,7 @@ struct MessageInlineGifView: View {
     }
 
     var body: some View {
-        ModulaAnimatedRemoteImagePhase(url: url) { phase in
+        Group {
             switch phase {
             case .loading:
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -268,27 +336,58 @@ struct MessageInlineGifView: View {
                 .accessibilityHint("Opens full screen")
                 .accessibilityIdentifier("messages.inlineGif")
             case .failure:
-                Link(destination: url) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Label("GIF couldn't load", systemImage: "photo.badge.exclamationmark")
-                            .font(.subheadline.weight(.semibold))
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("GIF couldn't load", systemImage: "photo.badge.exclamationmark")
+                        .font(.subheadline.weight(.semibold))
+                    Link(destination: url) {
                         Text(MessagePreviewText.displayLink(url))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 10)
-                    .frame(maxWidth: 240, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.06)))
-                    .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    Button {
+                        attempt += 1
+                    } label: {
+                        Label("Try again", systemImage: "arrow.clockwise")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("messages.inlineGif.retry")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("GIF couldn't load. Link: \(MessagePreviewText.displayHost(url))")
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                .frame(maxWidth: 240, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.06)))
+                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .accessibilityIdentifier("messages.inlineGif.failed")
             }
         }
+        .task(id: attempt) { await load() }
         .fullScreenCover(item: $viewing) { target in
             MessageGifViewer(url: target.url)
+        }
+    }
+
+    /// Cache first, then the shared load raced against the deadline —
+    /// the same real-deadline pattern the thread loader uses, so a
+    /// stalled connection becomes a visible failure, never a spinner
+    /// without end.
+    private func load() async {
+        if let cached = ModulaAnimatedImageCache.shared.image(for: url) {
+            phase = .success(cached)
+            return
+        }
+        phase = .loading
+        let thisAttempt = attempt
+        var loaded: UIImage?
+        let finished = await ModulaMainActorDeadline.run(after: Self.loadDeadline, onDeadline: {}) {
+            loaded = await ModulaAnimatedImageCache.shared.load(url, client: app.client)
+        }
+        // A retry supersedes this load; its landing is not this one's.
+        guard thisAttempt == attempt else { return }
+        if finished, let loaded {
+            phase = .success(loaded)
+        } else {
+            phase = .failure
         }
     }
 }
@@ -783,6 +882,9 @@ struct MessageImageViewer: View {
     let url: URL
     let preview: UIImage
     @Environment(\.dismiss) private var dismiss
+    /// Tempo Chat (spec decision 4): inside a tempo chat there is
+    /// no save action at all — media is view-only while temporary.
+    @Environment(\.modulaTempoMediaRestricted) private var tempoMediaRestricted
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var scale: CGFloat = 1
     @State private var lastScale: CGFloat = 1
@@ -810,6 +912,7 @@ struct MessageImageViewer: View {
         }
         .overlay(alignment: .top) {
             HStack {
+                if !tempoMediaRestricted {
                 Button(action: saveVisibleImage) {
                     Image(systemName: "square.and.arrow.down")
                         .font(.body.weight(.bold))
@@ -821,6 +924,7 @@ struct MessageImageViewer: View {
                 .padding(.top, 8)
                 .accessibilityLabel("Save to Photos")
                 .accessibilityIdentifier("messages.imageViewer.save")
+                }
                 Spacer()
                 Button {
                     dismiss()

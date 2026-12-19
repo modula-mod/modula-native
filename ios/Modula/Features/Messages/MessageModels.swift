@@ -8,12 +8,17 @@ enum ConversationKind: String, Hashable, Sendable {
     case direct
     case group
     case request
+    /// Tempo Chat (spec v1): a one-to-one chat with a lifetime; the
+    /// record also carries expires_at, and the whole conversation is
+    /// deleted for both parties when it passes.
+    case tempo
     case unknown
 
     init(parsing raw: String?) {
         switch (raw ?? "").lowercased() {
         case "direct", "dm", "one_to_one", "1:1": self = .direct
         case "group": self = .group
+        case "tempo", "temporary": self = .tempo
         case "request", "pending": self = .request
         default: self = .unknown
         }
@@ -110,6 +115,18 @@ struct Conversation: Identifiable, Hashable, Sendable {
     var disappearingTtlSeconds: Int? = nil
     /// Shared chat theme preset id (`chatThemes`); nil = default.
     var theme: String? = nil
+    /// Tempo Chat (spec v1): the moment the whole conversation is
+    /// deleted for both parties, when the server carries kind=tempo.
+    /// Nil on every other kind — and nil on a tempo DTO that omitted
+    /// it, where no timer is drawn rather than a fake one invented.
+    var tempoExpiresAt: Date? = nil
+    /// The lifetime the chat was created with (the spec's 1h / 3h /
+    /// 24h, in seconds) when the server says; drives the countdown
+    /// ring's fraction. Nil = the ring shows the marker only.
+    var tempoLifetimeSeconds: Int? = nil
+    /// Actor id of whoever asked to keep this chat, while a keep
+    /// request is outstanding; nil otherwise.
+    var tempoKeepRequestedBy: String? = nil
     /// Server-surfaced per-conversation encryption state: "e2ee" or
     /// "plaintext". A recognised value from a fresh DTO is
     /// authoritative over the on-device records in both directions
@@ -132,6 +149,22 @@ struct Conversation: Identifiable, Hashable, Sendable {
     }
 
     var isUnread: Bool { unreadCount > 0 || markedUnread }
+}
+
+/// Who a conversation header shows. The conversation record's first
+/// participant when the record is loaded; otherwise the newest
+/// incoming message's sender — a thread's own messages always know
+/// who has been writing, even when the conversation was opened by
+/// route before the inbox page carrying its record arrived, which
+/// left the header on the "?" avatar and the "Conversation" fallback
+/// while the chat list showed the real name and photo (B5).
+/// `messages` are in chronological order, as `MessagingStore`
+/// returns them.
+enum ConversationHeaderPeer {
+    static func resolve(record: Conversation?, messages: [Message]) -> ConversationParticipant? {
+        if let record, let peer = record.participants.first { return peer }
+        return messages.last(where: { !$0.isOwn })?.sender
+    }
 }
 
 struct Message: Identifiable, Hashable, Sendable {
@@ -386,6 +419,13 @@ struct MessagingBackendCapabilities: Sendable, Equatable {
             "/v1/conversations/\(escape(conversation))/messages/\(escape(message))/receipts"
         }
 
+        /// Tempo Chat keep handshake (spec v1): POST an action —
+        /// "request", "confirm" or "decline" — and the server answers
+        /// with the updated conversation.
+        static func tempoKeep(_ conversation: String) -> String {
+            "/v1/conversations/\(escape(conversation))/tempo/keep"
+        }
+
         private static func escape(_ value: String) -> String {
             value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? value
         }
@@ -434,6 +474,9 @@ enum MessagingPayloadDecoder {
             notificationLevel: value["notificationLevel"]?.string,
             disappearingTtlSeconds: value["disappearingTtlSeconds"]?.int,
             theme: value["theme"]?.string,
+            tempoExpiresAt: decodeDate(value["expiresAt"]?.string ?? value["expires_at"]?.string),
+            tempoLifetimeSeconds: value["tempoLifetimeSeconds"]?.int ?? value["tempo_ttl_seconds"]?.int,
+            tempoKeepRequestedBy: emptyToNil(value["tempoKeepRequestedBy"]?.string ?? value["tempo_keep_requested_by"]?.string),
             encryption: value["encryption"]?.string
         )
     }
