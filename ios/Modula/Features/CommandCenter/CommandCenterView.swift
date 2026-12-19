@@ -498,20 +498,27 @@ struct CommandCenterView: View {
     /// Lock is on) instead of a row of separate pills. The selection is
     /// momentary: a segment fires its action and the control springs
     /// back to unselected, because these are actions, not a state.
-    private var quickActions: some View {
-        Picker("Quick actions", selection: $quickSelection) {
-            if canRefreshUnderlying {
-                Label("Refresh", systemImage: "arrow.clockwise").tag("refresh")
-            }
-            Label("Search", systemImage: "magnifyingglass").tag("search")
-            Label("AI Mode", systemImage: "pencil.and.scribble").tag("ai")
-            // Only when App Lock is on: lock Modula straight from the palette.
-            if app.appLock.enabled {
-                Label("Lock", systemImage: "lock.fill").tag("lock")
-            }
+    private var quickActionSegments: [ModulaSegmentedControl<String>.Segment] {
+        var items: [ModulaSegmentedControl<String>.Segment] = []
+        if canRefreshUnderlying {
+            items.append(.init(id: "refresh", title: "Refresh", systemImage: "arrow.clockwise"))
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
+        items.append(.init(id: "search", title: "Search", systemImage: "magnifyingglass"))
+        items.append(.init(id: "ai", title: "AI Mode", systemImage: "pencil.and.scribble"))
+        // Only when App Lock is on: lock modula straight from the palette.
+        if app.appLock.enabled {
+            items.append(.init(id: "lock", title: "Lock", systemImage: "lock.fill"))
+        }
+        return items
+    }
+
+    private var quickActions: some View {
+        ModulaSegmentedControl(
+            segments: quickActionSegments,
+            selection: $quickSelection,
+            accessibilityLabel: "Quick actions"
+        )
+        .withoutSelectionHaptic()
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
         .onChange(of: quickSelection) { _, value in
