@@ -924,6 +924,25 @@ struct ProductHubScrollFrame: Equatable, Sendable {
     let maxY: CGFloat
 }
 
+extension ProductHubScrollFrame {
+    /// A measured card frame, in whole points (audit B1). The probe
+    /// under every card reports through the preference system, and a
+    /// frame that jitters by a fraction of a point between layout
+    /// passes is a new preference value on every pass: the graph
+    /// never settles and the Hub burns the main thread re-reporting
+    /// frames nobody moved (sampled at 100% CPU in the view graph,
+    /// Product Hub frozen for minutes). Whole points are all the
+    /// anchor capture reads -- it already allows a point of slack --
+    /// so the value is rounded where it is measured.
+    init(location: String, sectionID: String, itemID: String, frame: CGRect) {
+        self.location = location
+        self.sectionID = sectionID
+        self.itemID = itemID
+        self.minY = frame.minY.rounded()
+        self.maxY = frame.maxY.rounded()
+    }
+}
+
 struct ProductHubScrollFrameKey: PreferenceKey {
     static let defaultValue: [ProductHubScrollFrame] = []
     static func reduce(value: inout [ProductHubScrollFrame],
@@ -1761,6 +1780,18 @@ enum ProductHubDistricts {
         return ((slot % count) + count) % count
     }
 
+    /// The span the notch publishes to the shell, in whole points
+    /// (audit B1). The window is shared state the shell rebuilds its
+    /// edge strips from, so a span that jitters by a fraction of a
+    /// point between layout passes republishes on every pass and the
+    /// two sides keep re-laying each other out -- the same unsettled
+    /// graph as the card frames. The cut is a hit-test carve-out; a
+    /// whole point is all the accuracy it can use, and a span that
+    /// has not moved a whole point must not be republished.
+    static func notchWindowSpan(minY: CGFloat, maxY: CGFloat) -> (minY: CGFloat, maxY: CGFloat) {
+        (minY.rounded(), maxY.rounded())
+    }
+
     /// The detent a reel position is in, unwrapped.
     static func detent(position: CGFloat) -> Int {
         Int(position.rounded())
@@ -2058,7 +2089,9 @@ struct ProductHubDistrictSpine: View {
     /// search change underneath can dismiss it.
     @Binding var panelOpen: Bool
     /// The one-time hint (P1): shown until dismissed, and answered
-    /// permanently by the first real use of the spine.
+    /// permanently by the first real use of the spine or the shelf's
+    /// first settled scroll (audit B12) -- it never sits over content
+    /// a person is already reading.
     var hintVisible = false
     var onHintAnswered: () -> Void = {}
     var onSelect: (ProductHubDistrict) -> Void
@@ -2391,9 +2424,10 @@ struct ModulaEdgeNotchReel: View {
         .onGeometryChange(for: CGRect.self) { proxy in
             proxy.frame(in: .global)
         } action: { frame in
+            let span = ProductHubDistricts.notchWindowSpan(minY: frame.minY, maxY: frame.maxY)
             app.navigation.spatial.setEdgeNotchWindow(SpatialEdgeNotchWindow(
                 owner: owner, side: side.notchSide,
-                minY: frame.minY, maxY: frame.maxY))
+                minY: span.minY, maxY: span.maxY))
         }
         .onDisappear { app.navigation.spatial.clearEdgeNotchWindow(owner: owner) }
         .accessibilityElement(children: .ignore)

@@ -2424,7 +2424,7 @@ struct ProductHubView: View {
         ScrollViewReader { proxy in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
-                Text("Modules, games and everything else Modula can gain — in one place.")
+                Text("Modules, games and everything else modula can do — in one place.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .id(ProductHubScrollAnchors.topTarget)
@@ -2633,6 +2633,10 @@ struct ProductHubView: View {
             frames: scrollTracker.frames) {
             session.recordScroll(capture, for: location)
         }
+        // A settled scroll is the person using the Hub: the spine's
+        // one-time hint has had its moment and must not sit over the
+        // cards they are reading (audit B12).
+        answerSpineHint()
     }
 
     /// The one manual location change, whoever asked: spine detent or
@@ -2843,8 +2847,7 @@ struct ProductHubView: View {
                                             value: [ProductHubScrollFrame(
                                                 location: session.scrollLocation,
                                                 sectionID: section.id, itemID: item.id,
-                                                minY: geometry.frame(in: .named(ProductHubScrollAnchors.coordinateSpace)).minY,
-                                                maxY: geometry.frame(in: .named(ProductHubScrollAnchors.coordinateSpace)).maxY)])
+                                                frame: geometry.frame(in: .named(ProductHubScrollAnchors.coordinateSpace)))])
                                     }
                                 }
                         }
