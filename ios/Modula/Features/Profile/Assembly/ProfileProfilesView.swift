@@ -39,9 +39,9 @@ struct ProfileProfilesView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 6)
-                    SettingsTileRow(title: "Try Again", symbol: "arrow.clockwise", showsChevron: false) {
+                    ModulaListRow(title: "Try Again", symbol: "arrow.clockwise", action: {
                         Task { await store.load() }
-                    }
+                    }, style: .settingsTile, showsChevron: false)
                 }
             }
 
@@ -65,13 +65,13 @@ struct ProfileProfilesView: View {
             }
 
             SettingsGroup(title: "Create") {
-                SettingsTileRow(title: "New Blank Arrangement", subtitle: "Start from empty", symbol: "plus.square") {
+                ModulaListRow(title: "New Blank Arrangement", subtitle: "Start from empty", symbol: "plus.square", action: {
                     showsCreate = true
-                }
+                }, style: .settingsTile)
                 SettingsDivider()
-                SettingsTileRow(title: "Create from File", subtitle: "Import an arrangement package", symbol: "square.and.arrow.down") {
+                ModulaListRow(title: "Create from File", subtitle: "Import an arrangement package", symbol: "square.and.arrow.down", action: {
                     showsImporter = true
-                }
+                }, style: .settingsTile)
             }
 
             SettingsGroup(title: "Fork a public arrangement", subtitle: "Forking copies the arrangement — tabs, Board and settings — never the person: no handle, followers, posts or Moliboo.") {
@@ -98,7 +98,7 @@ struct ProfileProfilesView: View {
                 }
                 ForEach(forkResults) { candidate in
                     SettingsDivider()
-                    SettingsTileRow(title: candidate.name, subtitle: "Public arrangement", symbol: "arrow.triangle.branch", showsChevron: false) {
+                    ModulaListRow(title: candidate.name, subtitle: "Public arrangement", symbol: "arrow.triangle.branch", action: {
                         Task {
                             if await store.fork(handle: cleanedHandle, sourceProfileId: candidate.id, name: nil) != nil {
                                 forkResults = []
@@ -106,7 +106,7 @@ struct ProfileProfilesView: View {
                                 forkHandle = ""
                             }
                         }
-                    }
+                    }, style: .settingsTile, showsChevron: false)
                 }
             }
 
@@ -232,9 +232,9 @@ struct ProfileProfilesView: View {
         if !uninstalled.isEmpty {
             SettingsGroup(title: "Not installed", subtitle: "This arrangement references things that aren't installed on this account. Nothing was installed silently — open one in Product Hub to review and install it yourself.") {
                 ForEach(uninstalled) { ref in
-                    SettingsTileRow(title: ref.artefactId, subtitle: "\(ref.kind.capitalized)\(ref.version.map { " · v\($0)" } ?? "") — open in Product Hub", symbol: "shippingbox") {
+                    ModulaListRow(title: ref.artefactId, subtitle: "\(ref.kind.capitalized)\(ref.version.map { " · v\($0)" } ?? "") — open in Product Hub", symbol: "shippingbox", action: {
                         app.navigation.push(.productHub(.module(ref.artefactId, .overview)))
-                    }
+                    }, style: .settingsTile)
                     if ref.id != uninstalled.last?.id { SettingsDivider() }
                 }
             }
@@ -253,13 +253,13 @@ struct ProfileProfilesView: View {
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 6)
             } else {
-                SettingsTileRow(title: "Board widgets", value: savedCount(detail.assembly.boardWidgetIds.count), symbol: "square.grid.3x3", showsChevron: false) {}
+                ModulaListRow(title: "Board widgets", symbol: "square.grid.3x3", action: {}, style: .settingsTile, value: savedCount(detail.assembly.boardWidgetIds.count), showsChevron: false)
                 SettingsDivider()
-                SettingsTileRow(title: "Tabs", value: savedCount(detail.assembly.tabs.count), symbol: "rectangle.bottomthird.inset.filled", showsChevron: false) {}
+                ModulaListRow(title: "Tabs", symbol: "rectangle.bottomthird.inset.filled", action: {}, style: .settingsTile, value: savedCount(detail.assembly.tabs.count), showsChevron: false)
                 SettingsDivider()
-                SettingsTileRow(title: "Modules saved", value: savedCount(detail.assembly.installed.count), symbol: "shippingbox", showsChevron: false) {}
+                ModulaListRow(title: "Modules saved", symbol: "shippingbox", action: {}, style: .settingsTile, value: savedCount(detail.assembly.installed.count), showsChevron: false)
                 SettingsDivider()
-                SettingsTileRow(title: "Featured modules", value: savedCount(detail.assembly.featuredModuleIds.count), symbol: "star", showsChevron: false) {}
+                ModulaListRow(title: "Featured modules", symbol: "star", action: {}, style: .settingsTile, value: savedCount(detail.assembly.featuredModuleIds.count), showsChevron: false)
             }
         }
 

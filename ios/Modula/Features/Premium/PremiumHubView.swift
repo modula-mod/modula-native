@@ -109,23 +109,23 @@ struct PremiumHubView: View {
             }
 
             TelegramSettingsCard {
-                TelegramRow(title: "Dashboard", symbol: "square.grid.2x2", tint: app.appearance.liveAccent, value: store.plan.shortTitle) {
+                ModulaListRow(title: "Dashboard", symbol: "square.grid.2x2", action: {
                     app.navigation.open(.settings(.premium(.dashboard)))
-                }
+                }, style: .telegram, value: store.plan.shortTitle, tileTint: app.appearance.liveAccent)
                 .accessibilityIdentifier("premium.dashboard.link")
                 TelegramDivider()
-                TelegramRow(title: "Compare plans", symbol: "checklist", tint: app.appearance.liveAccent) {
+                ModulaListRow(title: "Compare plans", symbol: "checklist", action: {
                     app.navigation.open(.settings(.premium(.compare)))
-                }
+                }, style: .telegram, tileTint: app.appearance.liveAccent)
                 TelegramDivider()
-                TelegramRow(title: "Why Horizon", symbol: "sun.horizon.fill", tint: app.appearance.liveAccent) {
+                ModulaListRow(title: "Why Horizon", symbol: "sun.horizon.fill", action: {
                     app.navigation.open(.settings(.premium(.intro)))
-                }
+                }, style: .telegram, tileTint: app.appearance.liveAccent)
                 .accessibilityIdentifier("premium.intro.link")
                 TelegramDivider()
-                TelegramRow(title: "Premium badge", symbol: "seal.fill", tint: app.appearance.liveAccent, value: store.plan.showsBadge ? store.plan.shortTitle : "Core") {
+                ModulaListRow(title: "Premium badge", symbol: "seal.fill", action: {
                     app.navigation.open(.settings(.premium(.badge)))
-                }
+                }, style: .telegram, value: store.plan.showsBadge ? store.plan.shortTitle : "Core", tileTint: app.appearance.liveAccent)
                 .accessibilityIdentifier("premium.badge.link")
             }
 

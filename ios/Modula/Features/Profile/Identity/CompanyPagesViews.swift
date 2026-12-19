@@ -468,9 +468,9 @@ struct PageTeamView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 6)
-                    SettingsTileRow(title: "Try Again", symbol: "arrow.clockwise", showsChevron: false) {
+                    ModulaListRow(title: "Try Again", symbol: "arrow.clockwise", action: {
                         Task { await store.loadTeam(pageActorId: pageActorId) }
-                    }
+                    }, style: .settingsTile, showsChevron: false)
                 } else {
                     HStack(spacing: 10) {
                         ProgressView()
@@ -600,9 +600,9 @@ struct PagePeopleView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 6)
-                    SettingsTileRow(title: "Try Again", symbol: "arrow.clockwise", showsChevron: false) {
+                    ModulaListRow(title: "Try Again", symbol: "arrow.clockwise", action: {
                         Task { await store.loadTeam(pageActorId: pageActorId) }
-                    }
+                    }, style: .settingsTile, showsChevron: false)
                 } else {
                     HStack(spacing: 10) {
                         ProgressView()
@@ -770,13 +770,13 @@ struct PageInvitesSection: View {
                 if invite.affiliationId != store.invites.last?.affiliationId { SettingsDivider() }
             }
             SettingsDivider()
-            SettingsTileRow(title: "My Affiliations", subtitle: "All of yours, every state — hide or revoke", symbol: "person.2.badge.gearshape") {
+            ModulaListRow(title: "My Affiliations", subtitle: "All of yours, every state — hide or revoke", symbol: "person.2.badge.gearshape", action: {
                 showsMyAffiliations = true
-            }
+            }, style: .settingsTile)
             SettingsDivider()
-            SettingsTileRow(title: "Request Affiliation", subtitle: "Ask a page to show you as affiliated, with your title", symbol: "person.badge.plus") {
+            ModulaListRow(title: "Request Affiliation", subtitle: "Ask a page to show you as affiliated, with your title", symbol: "person.badge.plus", action: {
                 showsRequest = true
-            }
+            }, style: .settingsTile)
         }
         .task { await store.loadInvites() }
         .sheet(isPresented: $showsRequest) {
@@ -969,9 +969,9 @@ struct MyAffiliationsView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.vertical, 6)
-                    SettingsTileRow(title: "Try Again", symbol: "arrow.clockwise", showsChevron: false) {
+                    ModulaListRow(title: "Try Again", symbol: "arrow.clockwise", action: {
                         Task { await store.loadMyAffiliations() }
-                    }
+                    }, style: .settingsTile, showsChevron: false)
                     .disabled(store.isLoadingMyAffiliations)
                 }
             }
@@ -1148,13 +1148,13 @@ struct PageManageSheet: View {
                 subtitle: "Who can act as this page, and who is shown with it.",
                 symbol: "person.2.badge.gearshape")
             SettingsGroup(title: "Page") {
-                SettingsTileRow(title: "Team", subtitle: "Roles: who can act as this page", symbol: "person.2.badge.gearshape") {
+                ModulaListRow(title: "Team", subtitle: "Roles: who can act as this page", symbol: "person.2.badge.gearshape", action: {
                     showsTeam = true
-                }
+                }, style: .settingsTile)
                 SettingsDivider()
-                SettingsTileRow(title: "People", subtitle: "Affiliations: who is shown with this page", symbol: "person.2") {
+                ModulaListRow(title: "People", subtitle: "Affiliations: who is shown with this page", symbol: "person.2", action: {
                     showsPeople = true
-                }
+                }, style: .settingsTile)
             }
         }
         .navigationTitle("Team and People")

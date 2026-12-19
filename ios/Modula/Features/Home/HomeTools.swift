@@ -581,35 +581,37 @@ struct HomeFeedsSheet: View {
                 .accessibilityIdentifier("home.feeds.hide-modules")
             }
             ModulaGlassSheetSection {
-                ModulaListRow(title: "Manage following", subtitle: "Find people to follow or unfollow", symbol: "person.2", insets: true) {
+                ModulaListRow(title: "Manage following", subtitle: "Find people to follow or unfollow", symbol: "person.2", insets: true, action: {
                     dismiss()
                     app.navigation.open(.discover(.people))
                     HapticEngine.shared.play(.navigation)
-                }
+                })
                 .accessibilityIdentifier("home.feeds.following")
                 ModulaGlassRowDivider()
                 ModulaListRow(
                     title: "Muted words",
                     subtitle: app.home.mutedWords.isEmpty ? "Hide posts that mention a word or #tag" : "\(app.home.mutedWords.count) muted",
                     symbol: "text.badge.xmark",
-                    insets: true
-                ) {
-                    dismiss()
-                    app.navigation.open(.settings(.safety(.muted)))
-                    HapticEngine.shared.play(.navigation)
-                }
+                    insets: true,
+                    action: {
+                        dismiss()
+                        app.navigation.open(.settings(.safety(.muted)))
+                        HapticEngine.shared.play(.navigation)
+                    }
+                )
                 .accessibilityIdentifier("home.feeds.muted-words")
                 ModulaGlassRowDivider()
                 ModulaListRow(
                     title: "All feeds",
                     subtitle: "Your saved timelines",
                     symbol: "rectangle.stack",
-                    insets: true
-                ) {
-                    dismiss()
-                    app.navigation.open(.feeds(.list))
-                    HapticEngine.shared.play(.navigation)
-                }
+                    insets: true,
+                    action: {
+                        dismiss()
+                        app.navigation.open(.feeds(.list))
+                        HapticEngine.shared.play(.navigation)
+                    }
+                )
                 .accessibilityIdentifier("home.feeds.all-feeds")
             }
         }
