@@ -101,22 +101,22 @@ struct FamilyCentreView: View {
         Group {
             SettingsGroup(title: "Your account") {
                 VStack(spacing: 0) {
-                    ModulaListRow(title: "Teen account", subtitle: "Age \(settings.ageGroup.title) · Private by default", symbol: "person.crop.circle.badge.checkmark", style: .settingsTile) {
+                    ModulaListRow(title: "Teen account", subtitle: "Age \(settings.ageGroup.title) · Private by default", symbol: "person.crop.circle.badge.checkmark", action: {
                         app.navigation.open(.settings(.family(.teenSettings)))
-                    }
+                    }, style: .settingsTile)
                     if let link = store.links?.asTeen.first(where: { $0.status == .active }) {
                         SettingsDivider()
-                        ModulaListRow(title: "Linked to \(link.parentTitle)", subtitle: "Your parent can set limits and see activity summaries", symbol: "figure.2.and.child.holdinghands", style: .settingsTile) {
+                        ModulaListRow(title: "Linked to \(link.parentTitle)", subtitle: "Your parent can set limits and see activity summaries", symbol: "figure.2.and.child.holdinghands", action: {
                             app.navigation.open(.settings(.family(.teenSettings)))
-                        }
+                        }, style: .settingsTile)
                     }
                 }
             }
             SettingsGroup(title: "Your safety settings") {
                 VStack(spacing: 0) {
-                    ModulaListRow(title: "Privacy, messaging, content", subtitle: "Screen time and quiet hours too", symbol: ModulaSystemSymbol.validated("shield.checkered", fallback: "shield"), style: .settingsTile) {
+                    ModulaListRow(title: "Privacy, messaging, content", subtitle: "Screen time and quiet hours too", symbol: ModulaSystemSymbol.validated("shield.checkered", fallback: "shield"), action: {
                         app.navigation.open(.settings(.family(.teenSettings)))
-                    }
+                    }, style: .settingsTile)
                 }
             }
             if settings.limitsSetByParent {
@@ -175,10 +175,10 @@ struct FamilyCentreView: View {
         SettingsGroup(title: "Linked teens") {
             VStack(spacing: 0) {
                 ForEach(store.linkedTeens) { child in
-                    ModulaListRow(title: child.teenTitle, subtitle: "Age \(child.ageGroup.title) · tap for the dashboard", symbol: "person.crop.circle", style: .settingsTile) {
+                    ModulaListRow(title: child.teenTitle, subtitle: "Age \(child.ageGroup.title) · tap for the dashboard", symbol: "person.crop.circle", action: {
                         store.selectChild(child)
                         app.navigation.open(.settings(.family(.dashboard)))
-                    }
+                    }, style: .settingsTile)
                     if child.id != store.linkedTeens.last?.id {
                         SettingsDivider()
                     }
@@ -190,9 +190,9 @@ struct FamilyCentreView: View {
     private func linkTeenSection(store: FamilyCentreStore) -> some View {
         SettingsGroup(title: "Parent controls") {
             VStack(spacing: 0) {
-                ModulaListRow(title: "Link a teen’s account", subtitle: "Send an invite — they accept it in their Family Centre", symbol: "plus.circle", style: .settingsTile) {
+                ModulaListRow(title: "Link a teen’s account", subtitle: "Send an invite — they accept it in their Family Centre", symbol: "plus.circle", action: {
                     app.navigation.open(.settings(.family(.linkTeen)))
-                }
+                }, style: .settingsTile)
             }
         }
     }
@@ -618,17 +618,17 @@ struct FamilyDashboardView: View {
                 }
                 SettingsGroup(title: "Manage") {
                     VStack(spacing: 0) {
-                        ModulaListRow(title: "Change limits", subtitle: "Screen time, quiet hours, messaging, content", symbol: "slider.horizontal.3", style: .settingsTile) {
+                        ModulaListRow(title: "Change limits", subtitle: "Screen time, quiet hours, messaging, content", symbol: "slider.horizontal.3", action: {
                             app.navigation.open(.settings(.family(.limits)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        ModulaListRow(title: "Report for your teen", subtitle: "File a report on their behalf", symbol: "exclamationmark.bubble", style: .settingsTile) {
+                        ModulaListRow(title: "Report for your teen", subtitle: "File a report on their behalf", symbol: "exclamationmark.bubble", action: {
                             showReportSheet = true
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        ModulaListRow(title: "Unlink", subtitle: "Stop seeing this dashboard and setting limits", symbol: "rectangle.portrait.and.arrow.right", style: .settingsTile) {
+                        ModulaListRow(title: "Unlink", subtitle: "Stop seeing this dashboard and setting limits", symbol: "rectangle.portrait.and.arrow.right", action: {
                             showUnlinkConfirm = true
-                        }
+                        }, style: .settingsTile)
                     }
                 }
                 if let error = store.actionError {

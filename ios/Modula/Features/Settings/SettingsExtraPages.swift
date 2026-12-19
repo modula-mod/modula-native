@@ -16,37 +16,37 @@ struct HelpSettingsHost: View {
                 SettingsSceneGraphic(style: .badges)
                 SettingsGroup(title: "Get help", subtitle: "Start with a guide; if it doesn’t answer your question, open a case and a person replies by email. Check Status first if something looks broken for everyone.") {
                     VStack(spacing: 0) {
-                        ModulaListRow(title: "Guides", subtitle: "How the main settings work", symbol: "book", style: .settingsTile) {
+                        ModulaListRow(title: "Guides", subtitle: "How the main settings work", symbol: "book", action: {
                             app.navigation.open(.settings(.help(.guides)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        ModulaListRow(title: "Contact", subtitle: "Open a case or email support", symbol: "envelope", style: .settingsTile) {
+                        ModulaListRow(title: "Contact", subtitle: "Open a case or email support", symbol: "envelope", action: {
                             app.navigation.open(.settings(.help(.contact)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        ModulaListRow(title: "Status", subtitle: "Live service health", symbol: "waveform.path.ecg", style: .settingsTile) {
+                        ModulaListRow(title: "Status", subtitle: "Live service health", symbol: "waveform.path.ecg", action: {
                             app.navigation.open(.settings(.help(.status)))
-                        }
+                        }, style: .settingsTile)
                     }
                 }
                 SettingsGroup(title: "About this app", subtitle: "Legal documents, version details and what changed in this build.") {
                     VStack(spacing: 0) {
-                        ModulaListRow(title: "About & Legal", subtitle: "Version, privacy policy, terms", symbol: "info.circle", style: .settingsTile) {
+                        ModulaListRow(title: "About & Legal", subtitle: "Version, privacy policy, terms", symbol: "info.circle", action: {
                             app.navigation.open(.settings(.about(.root)))
-                        }
+                        }, style: .settingsTile)
                     }
                 }
                 SettingsGroup(title: "Tips", subtitle: "Occasional hints in context, at most one a day. They stop once you have done the thing they describe.") {
                     VStack(spacing: 0) {
                         ModulaListRow(title: "Replay tips", subtitle: tipsReplayRequested
                                 ? "Tips will start again next time you open Modula"
-                                : "Show Modula’s hints again from the beginning", symbol: "lightbulb", style: .settingsTile) {
+                                : "Show Modula’s hints again from the beginning", symbol: "lightbulb", action: {
                             // TipKit can only wipe its datastore before it
                             // configures, so this takes effect next launch
                             // and says so (ModulaTips).
                             ModulaTips.requestReset()
                             tipsReplayRequested = true
-                        }
+                        }, style: .settingsTile)
                         .accessibilityIdentifier("settings.help.replayTips")
                     }
                 }
@@ -78,11 +78,11 @@ struct WhatsNewSettingsHost: View {
                 SettingsSceneGraphic(style: .ribbon)
                 SettingsGroup(title: "See it now", subtitle: "Each row opens the real place. Nothing here needs fake content to exist.") {
                     VStack(spacing: 0) {
-                        ModulaListRow(title: "Eight canvases", subtitle: "Appearance — tap Midnight, Forest, Plum or Paper and it applies straight away, including from System", symbol: "paintpalette", style: .settingsTile) {
+                        ModulaListRow(title: "Eight canvases", subtitle: "Appearance — tap Midnight, Forest, Plum or Paper and it applies straight away, including from System", symbol: "paintpalette", action: {
                             app.navigation.open(.settings(.appearance(.root)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        ModulaListRow(title: "Handles, near the top", subtitle: "Product Hub, Discover with no filters — find a handle and, where the server provides it, see how rare its shape is. Handles can’t be bought or sold", symbol: "at.circle", style: .settingsTile) {
+                        ModulaListRow(title: "Handles, near the top", subtitle: "Product Hub, Discover with no filters — find a handle and, where the server provides it, see how rare its shape is. Handles can’t be bought or sold", symbol: "at.circle", action: {
                             // The featured route keeps wherever the Hub
                             // was left (Yours, a kind, a search, Coming
                             // soon), so this explicit tap clears the
@@ -90,23 +90,23 @@ struct WhatsNewSettingsHost: View {
                             // first — the row must land where it says.
                             ProductHubSession.shared.landUnfilteredDiscover()
                             app.navigation.open(.productHub(.collection(.featured)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        ModulaListRow(title: "Break Reminder", subtitle: "Gestures, Typing and Sharing — off until you turn it on", symbol: "cup.and.saucer", style: .settingsTile) {
+                        ModulaListRow(title: "Break Reminder", subtitle: "Gestures, Typing and Sharing — off until you turn it on", symbol: "cup.and.saucer", action: {
                             app.navigation.open(.settings(.gestures(.root)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        ModulaListRow(title: "Downloads", subtitle: "What you have actually downloaded — empty until you download something", symbol: "arrow.down.to.line", style: .settingsTile) {
+                        ModulaListRow(title: "Downloads", subtitle: "What you have actually downloaded — empty until you download something", symbol: "arrow.down.to.line", action: {
                             app.navigation.open(.settings(.dataStorage(.downloads)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        ModulaListRow(title: "Board", subtitle: "If the Focus timer widget is on your Board, starting it is the step that should put it on the Lock Screen", symbol: "square.grid.2x2", style: .settingsTile) {
+                        ModulaListRow(title: "Board", subtitle: "If the Focus timer widget is on your Board, starting it is the step that should put it on the Lock Screen", symbol: "square.grid.2x2", action: {
                             app.navigation.open(.board)
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        ModulaListRow(title: "Your notification rules", subtitle: "Notifications, signed in — the corrections you made from Activity, viewable and deletable. Empty until you make one", symbol: "bell.badge", style: .settingsTile) {
+                        ModulaListRow(title: "Your notification rules", subtitle: "Notifications, signed in — the corrections you made from Activity, viewable and deletable. Empty until you make one", symbol: "bell.badge", action: {
                             app.navigation.open(.settings(.notifications(.root)))
-                        }
+                        }, style: .settingsTile)
                     }
                 }
                 SettingsGroup(title: "When the moment comes", subtitle: "Real, but they only appear with the right content in front of you.") {
@@ -182,13 +182,13 @@ struct CreatorSettingsHost: View {
                 }
                 SettingsGroup(title: "Your work") {
                     VStack(spacing: 0) {
-                        ModulaListRow(title: "Insights", subtitle: "Reach overview, when real data is available", symbol: "chart.line.uptrend.xyaxis", style: .settingsTile) {
+                        ModulaListRow(title: "Insights", subtitle: "Reach overview, when real data is available", symbol: "chart.line.uptrend.xyaxis", action: {
                             app.navigation.open(.settings(.creator(.insights)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        ModulaListRow(title: "Open Creator Studio", subtitle: "Create, reply and analytics", symbol: "paintbrush.pointed", style: .settingsTile) {
+                        ModulaListRow(title: "Open Creator Studio", subtitle: "Create, reply and analytics", symbol: "paintbrush.pointed", action: {
                             app.navigation.open(.creatorStudio)
-                        }
+                        }, style: .settingsTile)
                     }
                 }
                 SettingsAPIFootnote(text: "These are defaults for new posts. Insights appear only when real data is available.")
@@ -325,13 +325,13 @@ struct QRCodeSettingsHost: View {
                 preview
                 SettingsGroup(title: "Actions") {
                     VStack(spacing: 0) {
-                        ModulaListRow(title: "Show My Modula Code", subtitle: "Share, save or copy your identity code", symbol: "qrcode", style: .settingsTile) {
+                        ModulaListRow(title: "Show My Modula Code", subtitle: "Share, save or copy your identity code", symbol: "qrcode", action: {
                             presentedMode = .myCode
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        ModulaListRow(title: "Scan a Code", subtitle: "Camera, torch or a photo", symbol: "qrcode.viewfinder", style: .settingsTile) {
+                        ModulaListRow(title: "Scan a Code", subtitle: "Camera, torch or a photo", symbol: "qrcode.viewfinder", action: {
                             presentedMode = .scan
-                        }
+                        }, style: .settingsTile)
                     }
                 }
                 SettingsAPIFootnote(text: "Your code only contains your public identity link.")
@@ -562,25 +562,25 @@ private struct MigrationOverviewPage: View {
             }
             SettingsGroup(title: "About migration") {
                 VStack(spacing: 0) {
-                    ModulaListRow(title: "What is Migration?", subtitle: "Changing your account’s home node", symbol: "info.circle", style: .settingsTile) { showsWhat = true }
+                    ModulaListRow(title: "What is Migration?", subtitle: "Changing your account’s home node", symbol: "info.circle", action: { showsWhat = true }, style: .settingsTile)
                     SettingsDivider()
-                    ModulaListRow(title: "Why isn’t migration available?", subtitle: "Stage MX-00 — Explain", symbol: "questionmark.circle", style: .settingsTile) { showsWhyNot = true }
+                    ModulaListRow(title: "Why isn’t migration available?", subtitle: "Stage MX-00 — Explain", symbol: "questionmark.circle", action: { showsWhyNot = true }, style: .settingsTile)
                     SettingsDivider()
-                    ModulaListRow(title: "My GreenField Node", subtitle: "What this app connects to", symbol: "server.rack", style: .settingsTile) {
+                    ModulaListRow(title: "My GreenField Node", subtitle: "What this app connects to", symbol: "server.rack", action: {
                         app.navigation.open(.settings(.migration(.node)))
-                    }
+                    }, style: .settingsTile)
                     SettingsDivider()
-                    ModulaListRow(title: "Data Portability", subtitle: "What a transfer would and wouldn’t include", symbol: "tray.and.arrow.up", style: .settingsTile) {
+                    ModulaListRow(title: "Data Portability", subtitle: "What a transfer would and wouldn’t include", symbol: "tray.and.arrow.up", action: {
                         app.navigation.open(.settings(.migration(.data)))
-                    }
+                    }, style: .settingsTile)
                     SettingsDivider()
-                    ModulaListRow(title: "Identity & Recovery", subtitle: "Portable identity explained", symbol: "person.badge.shield.checkmark", style: .settingsTile) {
+                    ModulaListRow(title: "Identity & Recovery", subtitle: "Portable identity explained", symbol: "person.badge.shield.checkmark", action: {
                         app.navigation.open(.settings(.migration(.identity)))
-                    }
+                    }, style: .settingsTile)
                     SettingsDivider()
-                    ModulaListRow(title: "Migration Help", subtitle: "Nodes, federation and moving", symbol: "book", style: .settingsTile) {
+                    ModulaListRow(title: "Migration Help", subtitle: "Nodes, federation and moving", symbol: "book", action: {
                         app.navigation.open(.settings(.migration(.help)))
-                    }
+                    }, style: .settingsTile)
                 }
             }
             SettingsGroup(title: "Learn more") {
@@ -728,9 +728,9 @@ private struct MigrationIdentityPage: View {
                 }
             }
             SettingsGroup(title: "Security") {
-                ModulaListRow(title: "Open Security Centre", subtitle: "Passkeys, sessions and sign-in protection", symbol: "lock.shield", style: .settingsTile) {
+                ModulaListRow(title: "Open Security Centre", subtitle: "Passkeys, sessions and sign-in protection", symbol: "lock.shield", action: {
                     app.navigation.open(.settings(.privacy(.security)))
-                }
+                }, style: .settingsTile)
             }
         }
         .navigationTitle("Identity & Recovery")

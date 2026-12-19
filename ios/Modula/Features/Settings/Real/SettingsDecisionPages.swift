@@ -130,9 +130,9 @@ struct PasskeysSettingsView: View {
                 }
             }
             SettingsGroup(title: "Related") {
-                ModulaListRow(title: "Security Centre", subtitle: "Recovery codes, sessions and this iPhone’s lock", symbol: "lock.shield.fill", style: .settingsTile) {
+                ModulaListRow(title: "Security Centre", subtitle: "Recovery codes, sessions and this iPhone’s lock", symbol: "lock.shield.fill", action: {
                     app.navigation.open(.settings(.privacy(.security)))
-                }
+                }, style: .settingsTile)
             }
         }
         .modulaSoftScrollEdge()

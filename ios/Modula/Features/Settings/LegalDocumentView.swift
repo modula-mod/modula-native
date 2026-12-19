@@ -28,14 +28,14 @@ struct LegalDocumentView: View {
                 // Find 548: the place is offered, never jumped to on open.
                 SettingsGroup(title: "Your place") {
                     VStack(spacing: 0) {
-                        ModulaListRow(title: "Continue reading", subtitle: savedSection.title, symbol: "bookmark.fill", style: .settingsTile) {
+                        ModulaListRow(title: "Continue reading", subtitle: savedSection.title, symbol: "bookmark.fill", action: {
                             app.navigation.settingsFocusAnchor = savedSection.id
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        ModulaListRow(title: "Remove saved place", symbol: "bookmark.slash", style: .settingsTile) {
+                        ModulaListRow(title: "Remove saved place", symbol: "bookmark.slash", action: {
                             LegalReadingPlaceStore.clear(document: document)
                             savedSectionID = nil
-                        }
+                        }, style: .settingsTile)
                     }
                 }
                 .accessibilityIdentifier("settings.legal.continueReading")
@@ -46,9 +46,9 @@ struct LegalDocumentView: View {
                 SettingsGroup(title: "On this page") {
                     VStack(spacing: 0) {
                         ForEach(Array(document.sections.enumerated()), id: \.element.id) { index, section in
-                            ModulaListRow(title: section.title, symbol: section.symbol, style: .settingsTile) {
+                            ModulaListRow(title: section.title, symbol: section.symbol, action: {
                                 app.navigation.settingsFocusAnchor = section.id
-                            }
+                            }, style: .settingsTile)
                             if index < document.sections.count - 1 { SettingsDivider() }
                         }
                     }
@@ -66,13 +66,13 @@ struct LegalDocumentView: View {
                 VStack(spacing: 0) {
                     let other: LegalDocument.Kind = document.kind == .privacy ? .terms : .privacy
                     let otherDocument = LegalDocument.document(other)
-                    ModulaListRow(title: otherDocument.title, subtitle: otherDocument.summary, symbol: otherDocument.symbol, style: .settingsTile) {
+                    ModulaListRow(title: otherDocument.title, subtitle: otherDocument.summary, symbol: otherDocument.symbol, action: {
                         app.navigation.open(.settings(.about(other == .privacy ? .privacy : .terms)))
-                    }
+                    }, style: .settingsTile)
                     SettingsDivider()
-                    ModulaListRow(title: "Questions?", subtitle: "Open a case with the Modula team", symbol: "envelope", style: .settingsTile) {
+                    ModulaListRow(title: "Questions?", subtitle: "Open a case with the Modula team", symbol: "envelope", action: {
                         app.navigation.open(.settings(.help(.contact)))
-                    }
+                    }, style: .settingsTile)
                 }
             }
             SettingsAPIFootnote(text: "This document is part of the app, so you can read it offline. A web copy will follow when Modula on the web launches.")

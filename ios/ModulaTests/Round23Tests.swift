@@ -28,7 +28,7 @@ final class Round23Tests: XCTestCase {
     }
 
     func testListRowInsetsAndStaticRows() {
-        let row = ModulaListRow(title: "Muted words", subtitle: nil, symbol: "text.badge.xmark", insets: true) {}
+        let row = ModulaListRow(title: "Muted words", subtitle: nil, symbol: "text.badge.xmark", insets: true, action: {})
         XCTAssertTrue(row.insets)
         XCTAssertNotNil(row.action)
         let still = ModulaListRow(title: "Static", subtitle: "No action", symbol: "info.circle")
@@ -40,7 +40,7 @@ final class Round23Tests: XCTestCase {
         // Phase 2: the Settings tile family (SettingsTileRow, also spelled
         // SettingsNavigationRow) folded into ModulaListRow as the
         // .settingsTile style — same arguments, one shared type.
-        let row = ModulaListRow(title: "Privacy", symbol: "hand.raised", style: .settingsTile) {}
+        let row = ModulaListRow(title: "Privacy", symbol: "hand.raised", action: {}, style: .settingsTile)
         XCTAssertEqual(row.style, .settingsTile)
         XCTAssertNil(row.subtitle)
         XCTAssertNil(row.showsChevron, "nil keeps the style's own chevron rule (shown for tiles)")

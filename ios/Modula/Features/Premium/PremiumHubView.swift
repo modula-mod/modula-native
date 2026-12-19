@@ -106,23 +106,23 @@ struct PremiumHubView: View {
             }
 
             TelegramSettingsCard {
-                ModulaListRow(title: "Dashboard", symbol: "square.grid.2x2", style: .telegram, value: store.plan.shortTitle, tileTint: app.appearance.liveAccent) {
+                ModulaListRow(title: "Dashboard", symbol: "square.grid.2x2", action: {
                     app.navigation.open(.settings(.premium(.dashboard)))
-                }
+                }, style: .telegram, value: store.plan.shortTitle, tileTint: app.appearance.liveAccent)
                 .accessibilityIdentifier("premium.dashboard.link")
                 TelegramDivider()
-                ModulaListRow(title: "Compare plans", symbol: "checklist", style: .telegram, tileTint: app.appearance.liveAccent) {
+                ModulaListRow(title: "Compare plans", symbol: "checklist", action: {
                     app.navigation.open(.settings(.premium(.compare)))
-                }
+                }, style: .telegram, tileTint: app.appearance.liveAccent)
                 TelegramDivider()
-                ModulaListRow(title: "Why Horizon", symbol: "sun.horizon.fill", style: .telegram, tileTint: app.appearance.liveAccent) {
+                ModulaListRow(title: "Why Horizon", symbol: "sun.horizon.fill", action: {
                     app.navigation.open(.settings(.premium(.intro)))
-                }
+                }, style: .telegram, tileTint: app.appearance.liveAccent)
                 .accessibilityIdentifier("premium.intro.link")
                 TelegramDivider()
-                ModulaListRow(title: "Premium badge", symbol: "seal.fill", style: .telegram, value: store.plan.showsBadge ? store.plan.shortTitle : "Core", tileTint: app.appearance.liveAccent) {
+                ModulaListRow(title: "Premium badge", symbol: "seal.fill", action: {
                     app.navigation.open(.settings(.premium(.badge)))
-                }
+                }, style: .telegram, value: store.plan.showsBadge ? store.plan.shortTitle : "Core", tileTint: app.appearance.liveAccent)
                 .accessibilityIdentifier("premium.badge.link")
             }
 

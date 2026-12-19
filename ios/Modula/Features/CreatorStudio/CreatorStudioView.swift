@@ -111,14 +111,14 @@ struct CreatorStudioView: View {
     private var nextUpCard: some View {
         SettingsGroup(title: "Next up", subtitle: nextUpSubtitle) {
             VStack(spacing: 0) {
-                ModulaListRow(title: "Create a post", subtitle: "Text, photos, video and more", symbol: "square.and.pencil", style: .settingsTile) {
+                ModulaListRow(title: "Create a post", subtitle: "Text, photos, video and more", symbol: "square.and.pencil", action: {
                     app.navigation.open(.compose(.post))
-                }
+                }, style: .settingsTile)
                 if draftCount > 0 {
                     SettingsDivider()
-                    ModulaListRow(title: "Drafts", subtitle: "\(draftCount) waiting", symbol: "doc.text", style: .settingsTile) {
+                    ModulaListRow(title: "Drafts", subtitle: "\(draftCount) waiting", symbol: "doc.text", action: {
                         app.navigation.open(.drafts(.root))
-                    }
+                    }, style: .settingsTile)
                 }
             }
             SettingsDivider()
@@ -136,9 +136,9 @@ struct CreatorStudioView: View {
                         }
                     }
                     SettingsDivider()
-                    ModulaListRow(title: "See all activity", subtitle: "Every like, follow and reply", symbol: "bell", style: .settingsTile) {
+                    ModulaListRow(title: "See all activity", subtitle: "Every like, follow and reply", symbol: "bell", action: {
                         app.navigation.open(.activity(.all))
-                    }
+                    }, style: .settingsTile)
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity)
@@ -279,9 +279,9 @@ struct CreatorStudioView: View {
 
     private var molibooCard: some View {
         SettingsGroup(title: "Ask your Moliboo", subtitle: "Your Moliboo chats with you — ask it for a post idea") {
-            ModulaListRow(title: "Open your Moliboo world", subtitle: "Double-tap your Moliboo to chat", symbol: "pawprint", style: .settingsTile) {
+            ModulaListRow(title: "Open your Moliboo world", subtitle: "Double-tap your Moliboo to chat", symbol: "pawprint", action: {
                 app.navigation.open(.settings(.moliboo))
-            }
+            }, style: .settingsTile)
         }
     }
 
@@ -316,9 +316,9 @@ struct CreatorStudioView: View {
                     if let error {
                         Text(error).font(.caption).foregroundStyle(.secondary)
                     }
-                    ModulaListRow(title: "View analytics", subtitle: "Charts, trends and top posts", symbol: "chart.line.uptrend.xyaxis", style: .settingsTile) {
+                    ModulaListRow(title: "View analytics", subtitle: "Charts, trends and top posts", symbol: "chart.line.uptrend.xyaxis", action: {
                         app.navigation.open(.settings(.creator(.insights)))
-                    }
+                    }, style: .settingsTile)
                 } else if let error {
                     ModulaEmptyState(title: "Insights unavailable", message: error, symbol: "chart.xyaxis.line")
                 } else {
@@ -444,12 +444,12 @@ struct CreatorStudioView: View {
                 } else {
                     ProgressView().frame(maxWidth: .infinity)
                 }
-                ModulaListRow(title: "Payouts", subtitle: payoutsSubtitle, symbol: "banknote", style: .settingsTile) {
+                ModulaListRow(title: "Payouts", subtitle: payoutsSubtitle, symbol: "banknote", action: {
                     app.navigation.open(.settings(.monetisation(.payouts)))
-                }
-                ModulaListRow(title: "Invoices", subtitle: "Billing history", symbol: "doc.richtext", style: .settingsTile) {
+                }, style: .settingsTile)
+                ModulaListRow(title: "Invoices", subtitle: "Billing history", symbol: "doc.richtext", action: {
                     app.navigation.open(.settings(.monetisation(.invoices)))
-                }
+                }, style: .settingsTile)
             }
         }
     }
@@ -485,9 +485,9 @@ struct CreatorStudioView: View {
         SettingsGroup(title: "LIVE", subtitle: "Go live with your audience") {
             VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                 if liveGate?.canBroadcast == true {
-                    ModulaListRow(title: "Go Live", subtitle: "Live video to your followers", symbol: "dot.radiowaves.left.and.right", style: .settingsTile) {
+                    ModulaListRow(title: "Go Live", subtitle: "Live video to your followers", symbol: "dot.radiowaves.left.and.right", action: {
                         showsLive = true
-                    }
+                    }, style: .settingsTile)
                 } else if liveGate != nil {
                     // Live exists (broadcaster, viewer, /v1/live/*); this
                     // server simply has it switched off. Say that, not
@@ -497,9 +497,9 @@ struct CreatorStudioView: View {
                 } else {
                     ProgressView().frame(maxWidth: .infinity)
                 }
-                ModulaListRow(title: "Voice calls", subtitle: "Talk live, one to one", symbol: "phone", style: .settingsTile) {
+                ModulaListRow(title: "Voice calls", subtitle: "Talk live, one to one", symbol: "phone", action: {
                     app.navigation.open(.messages(.calls))
-                }
+                }, style: .settingsTile)
             }
         }
     }

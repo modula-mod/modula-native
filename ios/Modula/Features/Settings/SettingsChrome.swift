@@ -196,9 +196,9 @@ struct SettingsDesignedUnavailableCanvas: View {
                     SettingsGroup(title: "What you can do now") {
                         VStack(spacing: 0) {
                             ForEach(Array(alternatives.enumerated()), id: \.offset) { index, row in
-                                ModulaListRow(title: row.title, subtitle: row.subtitle, symbol: row.symbol, style: .settingsTile) {
+                                ModulaListRow(title: row.title, subtitle: row.subtitle, symbol: row.symbol, action: {
                                     app.navigation.open(.settings(row.route))
-                                }
+                                }, style: .settingsTile)
                                 if index < alternatives.count - 1 { SettingsDivider() }
                             }
                         }
@@ -1076,13 +1076,13 @@ struct PrivacySafetySettingsPage: View {
                     : "App Lock is off. Who can reach you, and what this device keeps private.",
                 symbol: "lock.shield.fill", showsTitle: false)
             SettingsGroup(title: "Privacy", subtitle: "Your email and phone number are never shown on your identity.", anchor: "privacy.privacy") {
-                ModulaListRow(title: "Blocked Accounts", symbol: "nosign", style: .settingsTile) { app.navigation.open(.settings(.privacy(.blocked))) }
+                ModulaListRow(title: "Blocked Accounts", symbol: "nosign", action: { app.navigation.open(.settings(.privacy(.blocked))) }, style: .settingsTile)
                 SettingsDivider()
-                ModulaListRow(title: "Safety & Reporting", subtitle: "Muted words, sensitive content", symbol: ModulaSystemSymbol.validated("shield.checkered", fallback: "shield"), style: .settingsTile) { app.navigation.open(.settings(.safety(.root))) }
+                ModulaListRow(title: "Safety & Reporting", subtitle: "Muted words, sensitive content", symbol: ModulaSystemSymbol.validated("shield.checkered", fallback: "shield"), action: { app.navigation.open(.settings(.safety(.root))) }, style: .settingsTile)
                 SettingsDivider()
-                ModulaListRow(title: "Export Your Data", symbol: "square.and.arrow.up", style: .settingsTile) { app.navigation.open(.settings(.dataStorage(.export))) }
+                ModulaListRow(title: "Export Your Data", symbol: "square.and.arrow.up", action: { app.navigation.open(.settings(.dataStorage(.export))) }, style: .settingsTile)
                 SettingsDivider()
-                ModulaListRow(title: "Make a Privacy Request", symbol: "hand.raised.fill", style: .settingsTile) { app.navigation.open(.settings(.help(.contact))) }
+                ModulaListRow(title: "Make a Privacy Request", symbol: "hand.raised.fill", action: { app.navigation.open(.settings(.help(.contact))) }, style: .settingsTile)
             }
             SettingsGroup(title: "Security", subtitle: "App Lock protects the signed-in app on this device. It doesn’t replace account login.") {
                 ModulaToggleRow(title: "App Lock", symbol: "lock.fill", isOn: Binding(
@@ -1142,9 +1142,9 @@ struct PrivacySafetySettingsPage: View {
                     .frame(minHeight: 52)
                     SettingsDivider()
                     if lock.hasPasscode {
-                        ModulaListRow(title: "Change Passcode", symbol: "key.fill", style: .settingsTile) { showsChange = true }
+                        ModulaListRow(title: "Change Passcode", symbol: "key.fill", action: { showsChange = true }, style: .settingsTile)
                     } else {
-                        ModulaListRow(title: "Set Up Passcode", symbol: "key.fill", style: .settingsTile) { showsSetup = true }
+                        ModulaListRow(title: "Set Up Passcode", symbol: "key.fill", action: { showsSetup = true }, style: .settingsTile)
                     }
                 }
                 SettingsDivider()
@@ -1163,9 +1163,9 @@ struct PrivacySafetySettingsPage: View {
                 ))
                 if lock.enabled {
                     SettingsDivider()
-                    ModulaListRow(title: "Lock Now", subtitle: "Lock Modula without leaving the app", symbol: "lock.fill", style: .settingsTile, showsChevron: false) {
+                    ModulaListRow(title: "Lock Now", subtitle: "Lock Modula without leaving the app", symbol: "lock.fill", action: {
                         app.lockNow()
-                    }
+                    }, style: .settingsTile, showsChevron: false)
                     .accessibilityIdentifier("settings.applock.lock-now")
                 }
             }
@@ -1173,18 +1173,18 @@ struct PrivacySafetySettingsPage: View {
                 SettingsGroup(title: "Unlock Method", subtitle: "Your passcode always works as a backup, so you can’t get locked out.") {
                     ForEach(Array(AppLockMethod.allCases.enumerated()), id: \.element) { offset, method in
                         if offset > 0 { SettingsDivider() }
-                        ModulaListRow(title: method.title, subtitle: method.subtitle, symbol: method.symbol, style: .settingsTile, value: lock.settings.method == method ? "On" : (method != .passcode && !lock.hasSecret(for: method) ? "Set Up" : nil)) {
+                        ModulaListRow(title: method.title, subtitle: method.subtitle, symbol: method.symbol, action: {
                             if method == .passcode || lock.hasSecret(for: method) {
                                 lock.setMethod(method)
                             } else {
                                 setupMethod = method
                             }
-                        }
+                        }, style: .settingsTile, value: lock.settings.method == method ? "On" : (method != .passcode && !lock.hasSecret(for: method) ? "Set Up" : nil))
                         .accessibilityIdentifier("settings.applock.method.\(method.rawValue)")
                     }
                     if lock.settings.method != .passcode {
                         SettingsDivider()
-                        ModulaListRow(title: "Change \(lock.settings.method.title)", symbol: "arrow.triangle.2.circlepath", style: .settingsTile) { setupMethod = lock.settings.method }
+                        ModulaListRow(title: "Change \(lock.settings.method.title)", symbol: "arrow.triangle.2.circlepath", action: { setupMethod = lock.settings.method }, style: .settingsTile)
                     }
                 }
                 SettingsGroup(title: "Lock Screen") {
@@ -1215,9 +1215,9 @@ struct PrivacySafetySettingsPage: View {
                 }
             }
             SettingsGroup(title: "Account security") {
-                ModulaListRow(title: "Password", symbol: "key", style: .settingsTile, value: "Reset by email") { app.navigation.open(.settings(.account(.password))) }
+                ModulaListRow(title: "Password", symbol: "key", action: { app.navigation.open(.settings(.account(.password))) }, style: .settingsTile, value: "Reset by email")
                 SettingsDivider()
-                ModulaListRow(title: "Sessions", symbol: "laptopcomputer.and.iphone", style: .settingsTile) { app.navigation.open(.settings(.account(.sessions))) }
+                ModulaListRow(title: "Sessions", symbol: "laptopcomputer.and.iphone", action: { app.navigation.open(.settings(.account(.sessions))) }, style: .settingsTile)
             }
             if lock.enabled, !lock.isSlideOnly {
                 Button("Forgot Passcode? Sign Out and Reset App Lock", role: .destructive) { confirmSignOutReset = true }

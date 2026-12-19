@@ -44,13 +44,13 @@ struct PersonalisationSettingsHost: View {
             }
             SettingsGroup(title: "Related") {
                 VStack(spacing: 0) {
-                    ModulaListRow(title: "Feed", subtitle: "Home defaults and filters", symbol: "rectangle.stack", style: .settingsTile) {
+                    ModulaListRow(title: "Feed", subtitle: "Home defaults and filters", symbol: "rectangle.stack", action: {
                         app.navigation.open(.settings(.feed(.root)))
-                    }
+                    }, style: .settingsTile)
                     SettingsDivider()
-                    ModulaListRow(title: "Appearance", subtitle: "Theme, type and the Edge Picker", symbol: "paintpalette", style: .settingsTile) {
+                    ModulaListRow(title: "Appearance", subtitle: "Theme, type and the Edge Picker", symbol: "paintpalette", action: {
                         app.navigation.open(.settings(.appearance(.root)))
-                    }
+                    }, style: .settingsTile)
                 }
             }
             SettingsAPIFootnote(text: "Saved on this device only.")
@@ -90,9 +90,9 @@ struct LanguageSettingsHost: View {
                 // offers a per-app language picker, so link to it instead.
                 SettingsGroup(title: "App language", subtitle: "iOS keeps a separate language for each app. Tapping opens modula in iOS Settings, where you pick it; modula restarts in that language.") {
                     VStack(spacing: 0) {
-                        ModulaListRow(title: "App Language", subtitle: "\(currentLanguageName) · Change in iOS Settings", symbol: "globe", style: .settingsTile) {
+                        ModulaListRow(title: "App Language", subtitle: "\(currentLanguageName) · Change in iOS Settings", symbol: "globe", action: {
                             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                        }
+                        }, style: .settingsTile)
                     }
                 }
                 SettingsGroup(title: "Posts in other languages", subtitle: "When on, posts written in a language other than yours show a small “Translated from …” hint so you know what you’re reading.") {
@@ -102,13 +102,13 @@ struct LanguageSettingsHost: View {
                 }
                 SettingsGroup(title: "Region", subtitle: "Translation options and how times and measurements are shown on this device.") {
                     VStack(spacing: 0) {
-                        ModulaListRow(title: "Translate", subtitle: "Translation hints", symbol: "character.book.closed", style: .settingsTile) {
+                        ModulaListRow(title: "Translate", subtitle: "Translation hints", symbol: "character.book.closed", action: {
                             app.navigation.open(.settings(.translate(.root)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        ModulaListRow(title: "Time & Units", subtitle: "Clocks and measurement", symbol: "clock", style: .settingsTile) {
+                        ModulaListRow(title: "Time & Units", subtitle: "Clocks and measurement", symbol: "clock", action: {
                             app.navigation.open(.settings(.timeUnits(.root)))
-                        }
+                        }, style: .settingsTile)
                     }
                 }
                 SettingsAPIFootnote(text: "modula uses the language you choose for it in iOS Settings.")
@@ -174,17 +174,17 @@ struct MediaSettingsHost: View {
                 }
                 SettingsGroup(title: "More media") {
                     VStack(spacing: 0) {
-                        ModulaListRow(title: "Downloads", subtitle: "Offline media", symbol: "arrow.down.circle", style: .settingsTile) {
+                        ModulaListRow(title: "Downloads", subtitle: "Offline media", symbol: "arrow.down.circle", action: {
                             app.navigation.open(.settings(.media(.downloads)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        ModulaListRow(title: "Camera", subtitle: "Capture framing and save", symbol: "camera", style: .settingsTile) {
+                        ModulaListRow(title: "Camera", subtitle: "Capture framing and save", symbol: "camera", action: {
                             app.navigation.open(.settings(.camera(.root)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        ModulaListRow(title: "Photos", subtitle: "Library access and saves", symbol: "photo.on.rectangle", style: .settingsTile) {
+                        ModulaListRow(title: "Photos", subtitle: "Library access and saves", symbol: "photo.on.rectangle", action: {
                             app.navigation.open(.settings(.photos(.root)))
-                        }
+                        }, style: .settingsTile)
                     }
                 }
                 SettingsAPIFootnote(text: "Saved on this device.")
@@ -309,17 +309,17 @@ struct SafetySettingsHost: View {
                     symbol: ModulaSystemSymbol.validated("shield.checkered", fallback: "shield"), showsTitle: false)
                 SettingsGroup(title: "Tools") {
                     VStack(spacing: 0) {
-                        ModulaListRow(title: "Reporting", subtitle: "How reports work", symbol: "exclamationmark.bubble", style: .settingsTile) {
+                        ModulaListRow(title: "Reporting", subtitle: "How reports work", symbol: "exclamationmark.bubble", action: {
                             app.navigation.open(.settings(.safety(.reporting)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        ModulaListRow(title: "Muted", subtitle: "Words and accounts", symbol: "speaker.slash", style: .settingsTile) {
+                        ModulaListRow(title: "Muted", subtitle: "Words and accounts", symbol: "speaker.slash", action: {
                             app.navigation.open(.settings(.safety(.muted)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        ModulaListRow(title: "Sensitive content", subtitle: "Media warnings", symbol: "eye.trianglebadge.exclamationmark", style: .settingsTile) {
+                        ModulaListRow(title: "Sensitive content", subtitle: "Media warnings", symbol: "eye.trianglebadge.exclamationmark", action: {
                             app.navigation.open(.settings(.safety(.sensitive)))
-                        }
+                        }, style: .settingsTile)
                     }
                 }
                 SettingsAPIFootnote(text: "You can block or mute people from their posts and identities, and report a safety concern from Help → Contact.")
@@ -336,9 +336,9 @@ struct SafetySettingsHost: View {
                 SettingsHeroBanner(title: "Sensitive content", subtitle: "Warnings before opening media.", symbol: "eye.trianglebadge.exclamationmark", showsTitle: false)
                 SettingsGroup(title: "What you can do now") {
                     VStack(spacing: 0) {
-                        ModulaListRow(title: "Report a safety concern", subtitle: "Open a case with the team", symbol: "shield.lefthalf.filled", style: .settingsTile) {
+                        ModulaListRow(title: "Report a safety concern", subtitle: "Open a case with the team", symbol: "shield.lefthalf.filled", action: {
                             app.navigation.open(.settings(.help(.contact)))
-                        }
+                        }, style: .settingsTile)
                     }
                 }
                 SettingsAPIFootnote(text: "modula doesn’t label sensitive media yet, so there’s no warning to switch on. You can report a post or identity from its menu.")
@@ -481,17 +481,17 @@ struct MonetisationSettingsHost: View {
                 SettingsSceneGraphic(style: .meter)
                 SettingsGroup(title: "Money") {
                     VStack(spacing: 0) {
-                        ModulaListRow(title: "Creator dashboard", subtitle: "Insights and tips", symbol: "heart.circle", style: .settingsTile) {
+                        ModulaListRow(title: "Creator dashboard", subtitle: "Insights and tips", symbol: "heart.circle", action: {
                             app.navigation.open(.settings(.monetisation(.dashboard)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        ModulaListRow(title: "Payouts", subtitle: "Creator payouts", symbol: "banknote", style: .settingsTile) {
+                        ModulaListRow(title: "Payouts", subtitle: "Creator payouts", symbol: "banknote", action: {
                             app.navigation.open(.settings(.monetisation(.payouts)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        ModulaListRow(title: "Invoices", subtitle: "Billing history", symbol: "doc.richtext", style: .settingsTile) {
+                        ModulaListRow(title: "Invoices", subtitle: "Billing history", symbol: "doc.richtext", action: {
                             app.navigation.open(.settings(.monetisation(.invoices)))
-                        }
+                        }, style: .settingsTile)
                     }
                 }
             }
@@ -541,22 +541,22 @@ struct ChatsSettingsHost: View {
                 ChatsPrivacyGraphic(receipts: readReceiptsDisplay)
                 SettingsGroup(title: "Writing and privacy") {
                     VStack(spacing: 0) {
-                        ModulaListRow(title: "Composer", subtitle: "Moliboo, enter to send, spell check", symbol: "keyboard", style: .settingsTile) {
+                        ModulaListRow(title: "Composer", subtitle: "Moliboo, enter to send, spell check", symbol: "keyboard", action: {
                             app.navigation.open(.settings(.chats(.composer)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        ModulaListRow(title: "Previews", subtitle: "Media and links", symbol: "eye", style: .settingsTile) {
+                        ModulaListRow(title: "Previews", subtitle: "Media and links", symbol: "eye", action: {
                             app.navigation.open(.settings(.chats(.previews)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        ModulaListRow(title: "Chat privacy", subtitle: app.messaging.capabilities.privacyControls ? "Receipts, typing, last seen, lock screen" : "Receipts on this device", symbol: "lock.rectangle.on.rectangle", style: .settingsTile) {
+                        ModulaListRow(title: "Chat privacy", subtitle: app.messaging.capabilities.privacyControls ? "Receipts, typing, last seen, lock screen" : "Receipts on this device", symbol: "lock.rectangle.on.rectangle", action: {
                             app.navigation.open(.settings(.chats(.privacy)))
-                        }
+                        }, style: .settingsTile)
                         if app.messaging.capabilities.features4.quickReplies {
                             SettingsDivider()
-                            ModulaListRow(title: "Quick replies", subtitle: "Type / in a chat to use them", symbol: "text.bubble", style: .settingsTile) {
+                            ModulaListRow(title: "Quick replies", subtitle: "Type / in a chat to use them", symbol: "text.bubble", action: {
                                 showsQuickReplies = true
-                            }
+                            }, style: .settingsTile)
                             .accessibilityIdentifier("settings.chats.quickReplies")
                         }
                     }

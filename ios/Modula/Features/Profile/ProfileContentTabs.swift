@@ -820,9 +820,9 @@ struct ProfileTabCreateView: View {
                     }
                 }
                 SettingsGroup(title: "") {
-                    ModulaListRow(title: "Create Tab", symbol: "plus.circle.fill", style: .settingsTile, showsChevron: false) {
+                    ModulaListRow(title: "Create Tab", symbol: "plus.circle.fill", action: {
                         Task { await create() }
-                    }
+                    }, style: .settingsTile, showsChevron: false)
                     .disabled(!canCreate)
                     .opacity(canCreate ? 1 : 0.45)
                 }
@@ -851,10 +851,10 @@ struct ProfileTabCreateView: View {
                         .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 6)
                 }
                 ForEach(app.collections.collections) { collection in
-                    ModulaListRow(title: collection.name, symbol: "folder", style: .settingsTile, showsChevron: false) {
+                    ModulaListRow(title: collection.name, symbol: "folder", action: {
                         collectionId = collection.id
                         if title.isEmpty { title = collection.name }
-                    }
+                    }, style: .settingsTile, showsChevron: false)
                     if collection.id != app.collections.collections.last?.id { SettingsDivider() }
                 }
             }
@@ -866,10 +866,10 @@ struct ProfileTabCreateView: View {
                         .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 6)
                 }
                 ForEach(custom) { feed in
-                    ModulaListRow(title: feed.title, symbol: "newspaper", style: .settingsTile, showsChevron: false) {
+                    ModulaListRow(title: feed.title, symbol: "newspaper", action: {
                         feedId = feed.id
                         if title.isEmpty { title = feed.title }
-                    }
+                    }, style: .settingsTile, showsChevron: false)
                     if feed.id != custom.last?.id { SettingsDivider() }
                 }
             }
@@ -881,10 +881,10 @@ struct ProfileTabCreateView: View {
                         .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 6)
                 }
                 ForEach(installed) { product in
-                    ModulaListRow(title: product.name, symbol: "shippingbox", style: .settingsTile, showsChevron: false) {
+                    ModulaListRow(title: product.name, symbol: "shippingbox", action: {
                         moduleId = product.id
                         if title.isEmpty { title = product.name }
-                    }
+                    }, style: .settingsTile, showsChevron: false)
                     if product.id != installed.last?.id { SettingsDivider() }
                 }
             }

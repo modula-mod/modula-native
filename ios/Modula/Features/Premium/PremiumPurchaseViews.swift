@@ -515,17 +515,17 @@ struct PremiumMemberSettingsView: View {
         SettingsScrollCanvas {
             ModulaPageTitle(title: "Premium settings", subtitle: store.plan.title)
             TelegramSettingsCard {
-                ModulaListRow(title: "Membership mark", symbol: "seal.fill", style: .telegram, value: store.badgeVisible ? "Shown" : "Hidden", tileTint: app.appearance.liveAccent) {
+                ModulaListRow(title: "Membership mark", symbol: "seal.fill", action: {
                     app.navigation.open(.settings(.premium(.badge)))
-                }
+                }, style: .telegram, value: store.badgeVisible ? "Shown" : "Hidden", tileTint: app.appearance.liveAccent)
                 TelegramDivider()
-                ModulaListRow(title: "Manage subscription", symbol: "creditcard", style: .telegram, tileTint: app.appearance.liveAccent) {
+                ModulaListRow(title: "Manage subscription", symbol: "creditcard", action: {
                     app.navigation.open(.settings(.premium(.manage)))
-                }
+                }, style: .telegram, tileTint: app.appearance.liveAccent)
                 TelegramDivider()
-                ModulaListRow(title: "Payment method", symbol: "creditcard", style: .telegram, value: "Managed by Apple", tileTint: app.appearance.liveAccent) {
+                ModulaListRow(title: "Payment method", symbol: "creditcard", action: {
                     app.navigation.open(.settings(.premium(.manage)))
-                }
+                }, style: .telegram, value: "Managed by Apple", tileTint: app.appearance.liveAccent)
             }
             Text("Apple manages any subscription payment method. Hiding the membership mark never removes a confirmed membership.")
                 .font(.footnote)

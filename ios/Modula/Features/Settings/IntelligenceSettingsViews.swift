@@ -42,9 +42,9 @@ struct IntelligenceSettingsRootView: View {
             NodusModelSettingsCard()
             SettingsGroup(title: "Chat") {
                 VStack(spacing: 0) {
-                    ModulaListRow(title: "Open \(IntelligenceChatIdentity.title)", subtitle: "Local chat, projects, and prompts", symbol: "bubble.left.and.bubble.right", style: .settingsTile) {
+                    ModulaListRow(title: "Open \(IntelligenceChatIdentity.title)", subtitle: "Local chat, projects, and prompts", symbol: "bubble.left.and.bubble.right", action: {
                         PresentationCoordinator.present(.intelligenceChat, in: app.navigation)
-                    }
+                    }, style: .settingsTile)
                     SettingsDivider()
                     labeled("Projects", value: "\(library.projects.filter { !$0.archived }.count)")
                     SettingsDivider()
@@ -126,25 +126,25 @@ struct IntelligenceSettingsRootView: View {
             }
             SettingsGroup(title: "Models, knowledge and privacy") {
                 VStack(spacing: 0) {
-                    ModulaListRow(title: "Models", subtitle: "Registered providers on this device", symbol: "cpu", style: .settingsTile) {
+                    ModulaListRow(title: "Models", subtitle: "Registered providers on this device", symbol: "cpu", action: {
                         app.navigation.open(.settings(.intelligence(.models)))
-                    }
+                    }, style: .settingsTile)
                     SettingsDivider()
-                    ModulaListRow(title: "Knowledge", subtitle: "\(knowledge.collections.count) collections on this iPhone", symbol: "books.vertical", style: .settingsTile) {
+                    ModulaListRow(title: "Knowledge", subtitle: "\(knowledge.collections.count) collections on this iPhone", symbol: "books.vertical", action: {
                         app.navigation.open(.settings(.intelligence(.knowledge)))
-                    }
+                    }, style: .settingsTile)
                     SettingsDivider()
-                    ModulaListRow(title: "Privacy", subtitle: "Local-only policy", symbol: "hand.raised.fill", style: .settingsTile) {
+                    ModulaListRow(title: "Privacy", subtitle: "Local-only policy", symbol: "hand.raised.fill", action: {
                         app.navigation.open(.settings(.intelligence(.privacy)))
-                    }
+                    }, style: .settingsTile)
                     SettingsDivider()
-                    ModulaListRow(title: "Tools", subtitle: "Registered tool descriptors", symbol: "wrench.and.screwdriver", style: .settingsTile) {
+                    ModulaListRow(title: "Tools", subtitle: "Registered tool descriptors", symbol: "wrench.and.screwdriver", action: {
                         app.navigation.open(.settings(.intelligence(.tools)))
-                    }
+                    }, style: .settingsTile)
                     SettingsDivider()
-                    ModulaListRow(title: "Missions & approvals", subtitle: "Governed missions and approval queue", symbol: "checkmark.seal", style: .settingsTile) {
+                    ModulaListRow(title: "Missions & approvals", subtitle: "Governed missions and approval queue", symbol: "checkmark.seal", action: {
                         PresentationCoordinator.present(.intelligenceMissions, in: app.navigation)
-                    }
+                    }, style: .settingsTile)
                 }
             }
         }

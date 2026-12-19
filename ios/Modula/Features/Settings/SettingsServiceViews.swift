@@ -369,13 +369,13 @@ struct HelpContactView: View {
     private var privacyGroup: some View {
         SettingsGroup(title: "Privacy & data") {
             VStack(spacing: 0) {
-                ModulaListRow(title: "Export your data", subtitle: "Download a copy of your account data", symbol: "square.and.arrow.up", style: .settingsTile) {
+                ModulaListRow(title: "Export your data", subtitle: "Download a copy of your account data", symbol: "square.and.arrow.up", action: {
                     app.navigation.open(.settings(.dataStorage(.export)))
-                }
+                }, style: .settingsTile)
                 SettingsDivider()
-                ModulaListRow(title: "Privacy request", subtitle: "Open a privacy case with the team", symbol: "hand.raised", style: .settingsTile) {
+                ModulaListRow(title: "Privacy request", subtitle: "Open a privacy case with the team", symbol: "hand.raised", action: {
                     if app.auth.isSignedIn { composing = true } else { app.navigation.open(.auth(.login)) }
-                }
+                }, style: .settingsTile)
             }
         }
     }
@@ -951,9 +951,9 @@ struct HelpGuidesView: View {
                 .modulaTapRipple(amplitude: 6)
             }
             SettingsGroup(title: "Still stuck?") {
-                ModulaListRow(title: "Contact support", subtitle: "Open a case or email the team", symbol: "envelope", style: .settingsTile) {
+                ModulaListRow(title: "Contact support", subtitle: "Open a case or email the team", symbol: "envelope", action: {
                     app.navigation.open(.settings(.help(.contact)))
-                }
+                }, style: .settingsTile)
             }
         }
         .navigationTitle("Guides")
