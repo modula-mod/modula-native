@@ -1651,10 +1651,12 @@ final class HomeStoriesIslandTests: XCTestCase {
         IslandBannerMetrics.resolve(safeAreaTop: 62, containerWidth: 440)
     }
 
-    /// The settled refresh body is never detached: at every morph
+    /// The settled body is never detached: at every morph
     /// value it either still overlaps the island or the neck
-    /// reaches inside both shapes. The old neck shrank to 40% on
-    /// arrival and ended before the island did.
+    /// reaches inside both shapes. Settled, the body rests
+    /// below the navigation header (2026-12-19) and the neck
+    /// spans the whole drop from the cutout to it; every part
+    /// stays on the cutout's centre axis at every value.
     func testIslandBodyIsConnectedAtEveryMorphValue() {
         XCTAssertEqual(island.style, .island)
         for step in 0...20 {
@@ -1664,6 +1666,7 @@ final class HomeStoriesIslandTests: XCTestCase {
                 morph: CGFloat(step) / 20)
             XCTAssertEqual(layout.island.minY, island.topPadding)
             XCTAssertEqual(layout.island.width, island.seedWidth)
+            XCTAssertEqual(layout.island.midX, 220, accuracy: 0.001)
             let overlaps = layout.body.minY <= layout.island.maxY
             let bridged = layout.neck.minY < layout.island.maxY
                 && layout.neck.maxY > layout.body.minY
@@ -1675,8 +1678,11 @@ final class HomeStoriesIslandTests: XCTestCase {
         let settled = IslandToastGeometry.resolve(
             metrics: island, containerWidth: 440,
             bodySize: CGSize(width: 190, height: 44), morph: 1)
-        XCTAssertEqual(settled.body.minY,
-                       settled.island.maxY + IslandToastGeometry.bodyGap)
+        // Settled below the navigation header, at the anchor the
+        // glass pill always used -- never in the header band,
+        // where the body covered the wordmark and the capsule.
+        XCTAssertEqual(settled.body.minY, island.settledBodyTop)
+        XCTAssertEqual(island.settledBodyTop, 114)
         XCTAssertLessThan(settled.neck.minY, settled.island.maxY)
         XCTAssertGreaterThan(settled.neck.maxY, settled.body.minY)
         // The words and the silhouette read one body top.

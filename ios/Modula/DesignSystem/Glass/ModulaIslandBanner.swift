@@ -83,9 +83,7 @@ struct ModulaIslandBannerHost: View {
 
     private func labelRow(_ banner: ModulaBanner) -> some View {
         HStack(spacing: ModulaSpacing.xs) {
-            Image(systemName: banner.symbol)
-                .font(.subheadline.weight(.semibold))
-                .symbolRenderingMode(.hierarchical)
+            IslandBannerLeadingMark(symbol: banner.symbol)
             Text(banner.message)
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
@@ -173,9 +171,7 @@ private struct IslandGooeyToast: View, @MainActor Animatable {
                 .frame(width: containerWidth, height: layout.canvasHeight)
 
             HStack(spacing: ModulaSpacing.xs) {
-                Image(systemName: banner.symbol)
-                    .font(.subheadline.weight(.semibold))
-                    .symbolRenderingMode(.hierarchical)
+                IslandBannerLeadingMark(symbol: banner.symbol)
                 Text(banner.message)
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
@@ -190,6 +186,24 @@ private struct IslandGooeyToast: View, @MainActor Animatable {
         .frame(maxWidth: .infinity, alignment: .top)
         .padding(.top, metrics.topPadding)
         .ignoresSafeArea(edges: .top)
+    }
+}
+
+/// The leading mark, Telegram-style: the glyph sits in a filled
+/// disc of its own tone — the same chip the toast window's
+/// content row uses — never a bare glyph floating on the black
+/// material. The row's words align to the disc, one clean row.
+private struct IslandBannerLeadingMark: View {
+    var symbol: String
+
+    var body: some View {
+        let tone = ModulaToastTone.infer(symbol: symbol)
+        Image(systemName: symbol)
+            .font(.system(size: 13, weight: .bold))
+            .foregroundStyle(tone.tint)
+            .symbolRenderingMode(.hierarchical)
+            .frame(width: 30, height: 30)
+            .background(Circle().fill(tone.tint.opacity(0.28)))
     }
 }
 
@@ -228,17 +242,19 @@ struct IslandMetaballShape: Shape {
 
         if layout.bodyVisible {
             path.addPath(Capsule(style: .continuous).path(in: layout.bodyRect))
-            // Prefer drip→body neck while the drip is mid-flight; otherwise island→body.
-            if layout.dripVisible {
-                if let bridge = MetaballBridge.path(
-                    c1: CGPoint(x: layout.dripRect.midX, y: layout.dripRect.midY),
-                    r1: layout.dripRect.width * 0.5,
-                    c2: CGPoint(x: layout.bodyRect.midX, y: layout.bodyRect.minY + layout.bodyRect.height * 0.35),
-                    r2: min(layout.bodyRect.height * 0.48, layout.bodyRect.width * 0.22)
-                ) {
-                    path.addPath(bridge)
-                }
-            } else if let bridge = MetaballBridge.path(
+            // One island→body bridge between two on-axis circles.
+            // The old second bridge (drip→body, landing on a small
+            // circle inside the wide body) plus the separate neck
+            // ellipse stacked three competing outlines at the
+            // waist, and the morph read lumpy and asymmetric on
+            // device (Andrei, 2026-12-19: the "Link copied"
+            // dumbbell). Every primitive here is centred on the
+            // cutout's axis and every bridge joins two on-axis
+            // circles, so the union is mirror-symmetric about the
+            // axis at every morph value. At the settled drop the
+            // bridge's reach runs out and the strand alone joins
+            // the shapes — by design, not detachment.
+            if let bridge = MetaballBridge.path(
                 c1: CGPoint(x: layout.islandRect.midX, y: layout.islandRect.maxY - layout.islandRect.height * 0.2),
                 r1: layout.islandRect.height * 0.45,
                 c2: CGPoint(x: layout.bodyRect.midX, y: layout.bodyRect.minY + layout.bodyRect.height * 0.28),
@@ -246,9 +262,10 @@ struct IslandMetaballShape: Shape {
             ) {
                 path.addPath(bridge)
             }
-            // Explicit neck blob keeps a concave fillet when the body is wide.
+            // The strand itself: a centred capsule from inside
+            // the island to inside the body, at every morph value.
             if layout.neckVisible {
-                path.addEllipse(in: layout.neckRect)
+                path.addPath(Capsule(style: .continuous).path(in: layout.neckRect))
             }
         }
 
@@ -379,7 +396,14 @@ struct IslandGooeyLayout: Equatable {
         // Short overlap under the island so the metaball neck stays concave, not a T-junction.
         let neckGap = lerp(-2, 4, bodyPhase)
         let bodyY = islandRect.maxY + neckGap + lerp(0, dripTravel * 0.35, 1 - bodyPhase)
-        let bodyYSettled = islandRect.maxY + 5
+        // Settled, the body rests BELOW the navigation header (the
+        // metrics' settledBodyTop, in canvas coordinates), not in
+        // the header band: at the old island + 5 settle the body
+        // covered the wordmark and the header capsule on every
+        // message (Andrei, 2026-12-18). The neck below spans the
+        // whole drop, so the shape stays one piece anchored on
+        // the cutout.
+        let bodyYSettled = metrics.settledBodyTop - metrics.topPadding
         let bodyRect = CGRect(
             x: (containerWidth - bodyW) / 2,
             y: lerp(bodyY, bodyYSettled, bodyPhase),
@@ -387,18 +411,24 @@ struct IslandGooeyLayout: Equatable {
             height: bodyH
         )
 
+        // The neck is a centred strand: it starts inside the
+        // island and ends inside the body at EVERY morph value,
+        // settled included. The old short ellipse stopped at the
+        // island's foot (and neckVisible cut out at 0.98), so it
+        // could never have bridged the longer drop to the
+        // below-header settle.
         let neckW = lerp(dripDiameter * 0.55, min(36, bodyW * 0.22), bodyPhase)
-        let neckH = lerp(dripDiameter * 0.45, 18, bodyPhase)
+        let neckTop = islandRect.maxY - 14
         let neckRect = CGRect(
             x: containerWidth / 2 - neckW / 2,
-            y: islandRect.maxY - neckH * 0.35,
+            y: neckTop,
             width: neckW,
-            height: neckH + 6
+            height: max(0, bodyRect.minY + 14 - neckTop)
         )
 
         let dripVisible = t > 0.02 && t < 0.88
         let bodyVisible = t > 0.22
-        let neckVisible = t > 0.12 && t < 0.98
+        let neckVisible = t > 0.12
 
         let canvasHeight = max(
             islandRect.maxY,
@@ -434,32 +464,53 @@ struct IslandBannerMetrics: Equatable {
     var expandedHeight: CGFloat
     /// Distance from the absolute top of the screen to the seed’s top edge.
     var topPadding: CGFloat
+    /// Absolute Y the settled toast body's top edge rests at:
+    /// below the navigation header, never over it. The glass pill
+    /// has always used this anchor (safe-area top + 52); the
+    /// island body now settles at the same line and stays
+    /// connected to the cutout by its neck (see IslandToastGeometry).
+    var settledBodyTop: CGFloat
+
+    /// The hardware Dynamic Island cutout, as a device class:
+    /// ~125 × 37 pt (corner radius ~18.5, half the height) on
+    /// every island phone — the same physical sensor pill at the
+    /// same ~460 ppi density class from the 14 Pro on. NOT the
+    /// 168 × 37 Minimal Live Activity footprint (cutout + side
+    /// slots): the seed used 168 until 2026-12-19 and so overhung
+    /// the real black cutout by ~21 pt on each side in every
+    /// state, a root part of the "not aligned" and oversized-blob
+    /// verdicts (Andrei's researched dimensions, 2026-12-19).
+    static let cutoutWidth: CGFloat = 125
+    static let cutoutHeight: CGFloat = 37
 
     static func resolve(safeAreaTop: CGFloat, containerWidth: CGFloat) -> Self {
         let expandedWidth = min(max(containerWidth - 48, 160), 300)
         // Tall enough for icon + label; still reads as island material, not a card.
         let expandedHeight: CGFloat = 44
+        // The below-header anchor the glass pill already used:
+        // the navigation header (44 pt bar + a little air) ends
+        // here, so a settled body starting here covers nothing.
+        let settledBodyTop = max(safeAreaTop, 20) + 52
 
         // Dynamic Island devices (14 Pro → current Pros / island phones): top inset ≥ 59.
-        // The seed IS the hardware cutout: 168 × 37 pt with its top
-        // edge ~11 pt from the top of the screen, on every island
-        // phone (the same ~28 mm sensor pill at the same ~6 pt/mm
-        // of every @3x island model; measured on Andrei's iPhone
-        // 17 Pro Max from his 2026-12-18 screen recording, where
-        // the composited island spans 168 of the 440 pt width).
-        // The old 126 pt seed was ~21 pt short on each side, so
-        // the app's black shape never coincided with the cutout
-        // and its growth read as a separate, larger pill floating
-        // around the notch (Andrei, 2026-12-18).
+        // The seed IS the hardware cutout: ~125 × 37 pt with its
+        // top edge ~11 pt from the top of the screen, on every
+        // island phone (see cutoutWidth). The 168 pt width used
+        // until 2026-12-19 was the Minimal Live Activity
+        // footprint, not the cutout: the app's black shape
+        // overhung the hardware pill on both sides in every
+        // state and its growth read as a separate, larger pill
+        // floating around the notch (Andrei, 2026-12-18/19).
         if safeAreaTop >= 59 {
             return Self(
                 style: .island,
-                seedWidth: 168,
-                seedHeight: 37,
+                seedWidth: cutoutWidth,
+                seedHeight: cutoutHeight,
                 expandedWidth: expandedWidth,
                 expandedHeight: expandedHeight,
                 // Hardware island sits just under the top bezel (~11pt).
-                topPadding: 11
+                topPadding: 11,
+                settledBodyTop: settledBodyTop
             )
         }
 
@@ -471,7 +522,8 @@ struct IslandBannerMetrics: Equatable {
                 seedHeight: 30,
                 expandedWidth: expandedWidth,
                 expandedHeight: expandedHeight,
-                topPadding: max(safeAreaTop - 34, 8)
+                topPadding: max(safeAreaTop - 34, 8),
+                settledBodyTop: settledBodyTop
             )
         }
 
@@ -482,7 +534,8 @@ struct IslandBannerMetrics: Equatable {
             seedHeight: 6,
             expandedWidth: expandedWidth,
             expandedHeight: expandedHeight,
-            topPadding: max(safeAreaTop - 2, 6)
+            topPadding: max(safeAreaTop - 2, 6),
+            settledBodyTop: settledBodyTop
         )
     }
 }
@@ -1325,7 +1378,10 @@ struct ModulaIslandToastContent: View {
     private var secondary: Color { dark ? .white.opacity(0.72) : .secondary }
 
     var body: some View {
-        HStack(alignment: toast.isRich ? .top : .center, spacing: 10) {
+        // Telegram's banner discipline: the circular mark (photo,
+        // initials or tone disc) is optically centred against the
+        // words at any height — one clean row, never top-hung.
+        HStack(alignment: .center, spacing: 10) {
             leading
             words
             if toast.count > 1 {
@@ -1786,10 +1842,15 @@ private struct IslandToastPresenter: View {
 /// in the app's own window. A system expansion (screen recording,
 /// a call) owns the island while it is up and will cover the seed's
 /// middle; the body and neck below it stay visible.
+///
+/// 2026-12-19: the settle moved — from the island's foot to
+/// below the navigation header (see bodyTop). Hanging in the
+/// header band was the deeper fault: that band has only ~116 pt
+/// of free middle, so no real message fits it and the body
+/// covered the wordmark or the header capsule on every
+/// presentation. The neck's span grew with the settle; the
+/// connection proof is unchanged in kind.
 enum IslandToastGeometry {
-    /// Air the settled body keeps below the cutout itself. The
-    /// neck crosses all of it; this is spacing, not detachment.
-    static let bodyGap: CGFloat = 6
     /// How far the neck reaches into the island and into the body,
     /// so blur and threshold can never pinch it apart.
     static let neckOverlap: CGFloat = 14
@@ -1819,12 +1880,19 @@ enum IslandToastGeometry {
     static func bodyTop(metrics: IslandBannerMetrics, morph: CGFloat) -> CGFloat {
         let t = min(max(morph, 0), 1)
         let over = min(max(morph - 1, 0), maxOvershoot)
-        let islandBottom = metrics.topPadding + metrics.seedHeight
         // Settled (morph 1) and rest (morph 0) are exact -- the
         // tests pin them. Overshoot dips the body a breath lower
         // before the spring pulls it back up into place.
+        //
+        // The settle used to be the island's foot + 6 pt, which
+        // IS the header band: every message covered the wordmark
+        // or the header capsule (Andrei, 2026-12-18). The body
+        // now travels to the below-header anchor the glass pill
+        // already used (metrics.settledBodyTop) and rests there;
+        // the neck spans the whole drop at every morph value, so
+        // the shape is still one piece grown from the cutout.
         return metrics.topPadding
-            + (islandBottom + bodyGap - metrics.topPadding) * t
+            + (metrics.settledBodyTop - metrics.topPadding) * t
             + over * 20
     }
 
@@ -1897,13 +1965,20 @@ private struct IslandToastMorph: View, @MainActor Animatable {
         let neck = layout.neck
         Canvas { ctx, _ in
             ctx.addFilter(.alphaThreshold(min: 0.5, color: .black))
-            // Softest while the shape is travelling, crisp at rest
-            // and settled: the fusion itself breathes with the flow.
-            ctx.addFilter(.blur(radius: 6 + 5 * layout.flow))
+            // One blur at every morph value. The old radius breathed
+            // with the flow (6 → 11 → 6), so the threshold fusion
+            // fattened the island cluster more than the body
+            // mid-flight and the silhouette read lumpy and
+            // asymmetric on device (Andrei, 2026-12-19). A constant
+            // fusion behaves identically at every value; the
+            // spring alone carries the motion.
+            ctx.addFilter(.blur(radius: 8))
             ctx.drawLayer { layer in
                 layer.fill(Path(roundedRect: island, cornerRadius: island.height / 2), with: .color(.black))
                 if morph > 0.01 {
-                    layer.fill(Path(roundedRect: body, cornerRadius: body.height > 58 ? 28 : min(body.height, body.width) / 2), with: .color(.black))
+                    // Continuous radius: the old 58 pt switch
+                    // popped the body's corners mid-morph.
+                    layer.fill(Path(roundedRect: body, cornerRadius: min(28, body.height / 2, body.width / 2)), with: .color(.black))
                     if neck.height > 0 {
                         // A capsule, not an ellipse: an ellipse is
                         // thinnest exactly where it meets the two
@@ -2013,8 +2088,12 @@ struct IslandSendLayer: View {
     private let duration: Double = 1.2
     private var hasIsland: Bool { safeTop >= 58 }
     private var island: CGRect {
-        // Same cutout the toast seed uses (IslandBannerMetrics): 168 × 37.
-        let w: CGFloat = hasIsland ? 168 : 110, h: CGFloat = hasIsland ? 37 : 30
+        // Same cutout the toast seed uses (IslandBannerMetrics):
+        // the true ~125 × 37 hardware pill, not the 168 pt
+        // Minimal Live Activity footprint the seed used before
+        // 2026-12-19.
+        let w: CGFloat = hasIsland ? IslandBannerMetrics.cutoutWidth : 110
+        let h: CGFloat = hasIsland ? IslandBannerMetrics.cutoutHeight : 30
         let y = hasIsland ? max(safeTop - 48, 9) : max(safeTop, 20) + 4
         return CGRect(x: (size.width - w) / 2, y: y, width: w, height: h)
     }
