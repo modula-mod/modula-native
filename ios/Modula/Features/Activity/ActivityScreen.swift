@@ -196,7 +196,6 @@ struct ActivityScreen: View {
             .padding(.horizontal, ModulaLayout.contentInset)
             .animation(calm ? nil : .snappy(duration: 0.3), value: chip)
             .padding(.bottom, 110)
-            .modulaPullContentEffects()
             .modulaScrollsToTopOnReselect(.activity)
         }
         .scrollPosition($scrollPosition)

@@ -45,27 +45,6 @@ enum ModulaPullDestination: String, CaseIterable, Equatable, Sendable {
     }
 }
 
-/// Live pull chrome so feed content can frost instead of leaving a dead void.
-private struct ModulaPullProgressKey: EnvironmentKey {
-    static let defaultValue: CGFloat = 0
-}
-
-private struct ModulaPullDistanceKey: EnvironmentKey {
-    static let defaultValue: CGFloat = 0
-}
-
-extension EnvironmentValues {
-    var modulaPullProgress: CGFloat {
-        get { self[ModulaPullProgressKey.self] }
-        set { self[ModulaPullProgressKey.self] = newValue }
-    }
-
-    var modulaPullDistance: CGFloat {
-        get { self[ModulaPullDistanceKey.self] }
-        set { self[ModulaPullDistanceKey.self] = newValue }
-    }
-}
-
 struct ModulaPullActionsChooser: View {
     var destination: ModulaPullDestination
     var refreshing: Bool
@@ -108,7 +87,7 @@ struct ModulaPullActionsChooser: View {
         .opacity(0.18 + (0.82 * settle))
         .scaleEffect(reduceMotion ? 1 : 0.90 + (0.10 * settle), anchor: .top)
         .padding(.horizontal, 20)
-        // Sit on the frosted feed, just under the nav — never floating in a black hole.
+        // Sit over the top of the feed, just under the nav — its own capsule is the only surface.
         .offset(y: liftsAboveContent ? 16 : 12)
         .allowsHitTesting(false)
         .accessibilityIdentifier("pull.actions")
@@ -200,8 +179,6 @@ struct ModulaPullActionsModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .environment(\.modulaPullProgress, progress)
-            .environment(\.modulaPullDistance, pull)
             .onScrollGeometryChange(for: PullMetrics.self) { geometry in
                 let overscroll = -(geometry.contentOffset.y + geometry.contentInsets.top)
                 return PullMetrics(
@@ -210,6 +187,10 @@ struct ModulaPullActionsModifier: ViewModifier {
                 )
             } action: { _, metrics in
                 atTop = metrics.atTop
+                // The shared centre carries the cycle's life so
+                // scroll-driven header chrome can hold its state for
+                // the whole pull and refresh (2026-12-19).
+                ModulaPullOverlayCenter.shared.setEngaged(refreshing || metrics.pull > 0.5)
                 if refreshing { return }
                 pull = metrics.pull
                 if pull >= armDistance {
@@ -232,8 +213,9 @@ struct ModulaPullActionsModifier: ViewModifier {
             }
             .gesture(directionGesture)
             .scrollClipDisabled()
-            // The frost + chooser render at the app root (ModulaPullOverlayHost) so the blur
-            // covers the whole screen — header, tab bar, Tools bar and edge rail included.
+            // The chooser renders at the app root (ModulaPullOverlayHost), above the
+            // shell chrome, but draws nothing over the screen at large: no full-screen
+            // frost or dim (2026-12-19 — reference apps keep pull feedback local).
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { if !ShellChromeFreeze.isSidebarDragging { anchorY = $0 } else { frozenAnchorY = $0 } }
             .onReceive(NotificationCenter.default.publisher(for: ShellChromeFreeze.didThaw)) { _ in
                 if let frozenAnchorY { anchorY = frozenAnchorY }
@@ -352,6 +334,7 @@ struct ModulaPullActionsModifier: ViewModifier {
         cancelArm()
         if !refreshing {
             pull = 0
+            ModulaPullOverlayCenter.shared.setEngaged(false)
         }
     }
 }
@@ -407,27 +390,13 @@ extension View {
     ) -> some View {
         modifier(ModulaShellPullActionsModifier(onRefresh: onRefresh, liftsAboveContent: liftsAboveContent))
     }
-
-    func modulaPullContentEffects() -> some View {
-        modifier(ModulaPullContentEffectsModifier())
-    }
 }
 
-/// Blurs and lifts the live feed into the overscroll so Command/Refresh/Search/AI sit on content, not a hole.
-private struct ModulaPullContentEffectsModifier: ViewModifier {
-    @Environment(\.modulaPullProgress) private var progress
-    @Environment(\.modulaPullDistance) private var pull
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    func body(content: Content) -> some View {
-        let t = min(max(progress, 0), 1)
-        content
-            .opacity(1 - t * 0.06)
-            .scaleEffect(reduceMotion ? 1 : 1 - t * 0.02, anchor: .top)
-            .offset(y: reduceMotion ? 0 : -min(pull * 0.68, 88))
-    }
-}
+// No content transform during a pull (2026-12-19): the modifier that
+// lifted the feed column up to 88 pt against the finger — with a scale
+// and an opacity dip — is gone. The scroll view's own rubber band is
+// the only content motion, exactly as with Apple's refresh control:
+// content follows the finger down, the island seed answers at the top.
 
 struct ModulaPullOverlayState: Equatable {
     var progress: CGFloat
@@ -441,11 +410,20 @@ struct ModulaPullOverlayState: Equatable {
     var includeSearch: Bool
 }
 
-/// Shared pull-menu state so the frost can live above the whole shell.
+/// Shared pull-menu state so the pull chrome can live above the whole shell.
 @MainActor @Observable
 final class ModulaPullOverlayCenter {
     static let shared = ModulaPullOverlayCenter()
     private(set) var state: ModulaPullOverlayState?
+    /// True while a pull cycle is live: finger pulling, armed, or the
+    /// refresh it committed still running. Scroll-driven header chrome
+    /// reads this and holds its state for the whole cycle, so the bar
+    /// cannot re-lay itself out mid-pull (2026-12-19).
+    private(set) var engaged = false
+
+    func setEngaged(_ engaged: Bool) {
+        if self.engaged != engaged { self.engaged = engaged }
+    }
     /// Set when the user taps outside during a refresh; hides the chrome until the pull cycle ends.
     private(set) var dismissed = false
     @ObservationIgnored private var owner: UUID?
@@ -461,6 +439,7 @@ final class ModulaPullOverlayCenter {
     func clear(owner: UUID) {
         guard self.owner == owner else { return }
         state = nil
+        engaged = false
         dismissed = false
         self.owner = nil
         onDismiss = nil
@@ -536,41 +515,30 @@ enum ModulaPullIslandGeometry {
     }
 }
 
-/// Full-screen frost + pull chooser, mounted at the app root above all chrome.
+/// Pull chooser + island seed, mounted at the app root above all chrome — local to the top, no full-screen frost.
 struct ModulaPullOverlayHost: View {
-    @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorScheme) private var colorScheme
     private var center = ModulaPullOverlayCenter.shared
 
     var body: some View {
         if let state = center.state, !center.dismissed {
-            let p = min(max(state.progress, 0), 1)
-            let opaque = reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
             ZStack(alignment: .top) {
-                Group {
-                    if opaque {
-                        // No translucency: a solid-ish dim instead of a blur.
-                        Color.black.opacity((colorScheme == .dark ? 0.55 : 0.28) * p)
-                    } else {
-                        ZStack {
-                            Rectangle()
-                                .fill(.ultraThinMaterial)
-                                // Reduce Motion: no progressive ramp, just present.
-                                .opacity(reduceMotion ? 0.9 : Double(min(0.2 + p * 0.75, 0.95)))
-                            Color.black.opacity((colorScheme == .dark ? 0.22 : 0.08) * (reduceMotion ? 1 : p))
-                        }
-                    }
-                }
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                // While the finger drives the pull, let touches reach the scroll view; once released
-                // (e.g. refreshing) the frost is a tap-to-dismiss surface.
-                .allowsHitTesting(!state.interacting)
-                .onTapGesture { center.dismiss() }
-                .accessibilityLabel("Dismiss")
-                .accessibilityAddTraits(.isButton)
+                // No full-screen frost or dim (2026-12-19): Apple's
+                // refresh control, X and Telegram all keep pull
+                // feedback local to the top of the list — here the
+                // island seed and the chooser are the whole
+                // presentation. This clear layer draws nothing; it
+                // only keeps the tap-outside-to-dismiss behaviour
+                // the frost used to carry.
+                Color.clear
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    // While the finger drives the pull, let touches reach the scroll view; once released
+                    // (e.g. refreshing) this is a tap-to-dismiss surface.
+                    .allowsHitTesting(!state.interacting)
+                    .onTapGesture { center.dismiss() }
+                    .accessibilityLabel("Dismiss")
+                    .accessibilityAddTraits(.isButton)
 
                 // The island itself answers the finger. One black
                 // capsule anchored on the cutout (see
