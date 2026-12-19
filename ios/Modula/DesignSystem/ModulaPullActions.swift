@@ -489,15 +489,19 @@ final class ModulaPullOverlayCenter {
 /// drawing inside the hardware island, so this is the app's own
 /// black seed aligned on the cutout (see IslandToastGeometry).
 ///
-/// Growth budget (2026-12-18): the seed is the real 168 pt
-/// cutout and growth is capped at +36 wide / +36 tall. The first
-/// version grew +78/+54 from a 126 pt seed that was itself
-/// ~21 pt short of the cutout on each side, so at the trigger
-/// the black shape peaked around 250 pt wide -- a blob dwarfing
-/// the island, not the island stretching (Andrei's 2026-12-18
-/// video: "the one you've made is bigger"). The destination
-/// mark needs the grown band below the cutout, not a second,
-/// larger pill around the hardware.
+/// Growth budget (2026-12-18, corrected 2026-12-19): the seed
+/// is the real ~125 pt cutout and growth is capped at +36 wide
+/// / +36 tall, so the shape peaks at ~161 pt wide. The
+/// 2026-12-18 budget was computed against a 168 pt seed in the
+/// belief that 168 was the cutout; 168 × 37 is in fact the
+/// Minimal Live Activity footprint (cutout + side slots), and
+/// the first version's 126 pt seed was the true cutout class
+/// all along (Andrei's researched dimensions, 2026-12-19). At
+/// 168 + 36 the black shape peaked around 204 pt wide -- a
+/// blob dwarfing the island, not the island stretching
+/// (Andrei's 2026-12-18 video: "the one you've made is
+/// bigger"). The destination mark needs the grown band below
+/// the cutout, not a second, larger pill around the hardware.
 enum ModulaPullIslandGeometry {
     /// Pull progress at which the seed is visually whole. The
     /// finger may travel on to the arm; the island has already
