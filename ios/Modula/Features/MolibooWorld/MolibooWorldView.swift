@@ -975,7 +975,7 @@ struct MolibooWorldView: View {
             stage.startAmbient { motionAllowed && route == nil && selectedTab == .home && activePanel == nil && stage.mayInitiateAmbient && modeEffects.allowsAmbientInitiation }
             // Prefetch static roster thumbs so family grids never ImageRenderer mid-scroll.
             let ids = MolibooFamily.allCases.filter { !$0.isDraft }.flatMap { $0.kinds.map(\.rawValue) }
-            Task(priority: .utility) { MolibooPortrait.warmThumbs(ids: ids) }
+            Task(priority: .utility) { await MolibooPortrait.warmThumbs(ids: ids) }
         }
         .task(id: app.auth.account?.accountId) {
             // The shared goals store follows the account: made for
