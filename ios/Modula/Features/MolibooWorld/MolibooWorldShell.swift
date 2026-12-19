@@ -25,8 +25,8 @@ struct MolibooShellTabClearance: ViewModifier {
         content
             .safeAreaInset(edge: .top, spacing: 0) {
                 Color.clear
-                    .frame(height: MolibooHomeSceneGeometry.headerInsetHeight
-                           + MolibooHomeSceneGeometry.sectionBarHeight)
+                    .frame(height: MolibooHomeStageGeometry.headerInsetHeight
+                           + MolibooHomeStageGeometry.sectionBarHeight)
                     .accessibilityHidden(true)
             }
     }
