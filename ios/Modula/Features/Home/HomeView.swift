@@ -328,20 +328,29 @@ struct HomeView: View {
         let state = app.home.state(for: mode)
         // Speed: the Edit Home layout string is parsed once per render (it was parsed twice).
         let visibleSections = HomeSectionLayout.visible(homeSectionsRaw)
-        VStack(spacing: 0) {
-          homeFeedSwitcher
-              .padding(.top, ModulaSpacing.xxs)
-              .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { height in
-                  if height > 0, abs(height - homeTabsHeight) > 0.5 { homeTabsHeight = height }
-              }
-          ZStack(alignment: .top) {
+        ZStack(alignment: .top) {
           if showsBoard {
-            BoardView(isEmbedded: true)
-                .transition(boardBranchTransition)
+            // The Board as a tab, in place: the tab row stays on top
+            // and the Board fills the content area under the same
+            // Home chrome, exactly as a feed does.
+            VStack(spacing: 0) {
+                homeFeedSwitcher
+                BoardView(isEmbedded: true)
+            }
+            // Same top padding as the feed content, so the tab row rests
+            // at the identical Y on the Board as on a feed.
+            .padding(.top, ModulaSpacing.xxs)
+            .transition(boardBranchTransition)
           } else {
             ScrollView {
                 homeScrollContent(state, visibleSections: visibleSections)
             }
+            // Full-bleed to the physical bottom edge: the feed used to stop
+            // at the bottom safe area (home indicator), leaving a solid
+            // canvas bar that clipped scrolling posts once the tab bar hid.
+            // Bottom clearance for the last post stays a scroll content
+            // margin (contentMargins below), never a shrunken viewport.
+            .ignoresSafeArea(.container, edges: .bottom)
             .transition(feedBranchTransition)
             .scrollPosition($scrollPosition)
             .scrollDisabled(feedPickerOpen)
@@ -422,7 +431,6 @@ struct HomeView: View {
                 ModulaMascotEvent.post(.refresh)
             }
           }
-          }
         }
         // The one animation for the Board <-> feed page change,
         // whichever door flipped it (tab row, picker, the showBoard
@@ -431,7 +439,13 @@ struct HomeView: View {
         // together as one pager. Clipped, so a page mid-slide can
         // never paint past Home's own frame.
         .animation(ModulaMotion.animation(.navigation, personality: app.appearance.motion, reduceMotion: reduceMotion), value: showsBoard)
-        .clipped()
+        // Home itself runs to the physical bottom edge (behind the home
+        // indicator), so the feed below is not clipped at the bottom safe
+        // area. Applied before .clipped(), which otherwise cuts at the
+        // safe-area boundary.
+        .ignoresSafeArea(.container, edges: .bottom)
+        // No .clipped(): it cut the feed at the bottom safe-area edge,
+        // leaving a solid canvas bar under the home indicator.
         // No floating companion overlay (2026-12-17 video): fixed to
         // the screen it stood on the composer icons and the modules
         // shelf as the page moved under it. It lives in its own
@@ -854,7 +868,13 @@ struct HomeView: View {
             // Vertical rhythm on the spacing scale: sections 12pt apart, a section's own
             // header and content 8pt apart (Gestalt proximity), matching the Home reference.
             LazyVStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-
+                // Tabs + Filters/+ at the top, scrolling away normally with
+                // the feed, so they never float over posts. Once they have
+                // scrolled away the compact feed pill takes over in the top bar.
+                homeFeedSwitcher
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height.rounded() } action: { height in
+                        if height > 0, abs(height - homeTabsHeight) > 0.5 { homeTabsHeight = height }
+                    }
                 if !isServerFeed, state.newerAvailable {
                     newerPill(state.newer)
                         .frame(maxWidth: .infinity)
