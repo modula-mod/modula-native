@@ -166,6 +166,101 @@ final class MolibooDistrictsTests: XCTestCase {
         XCTAssertEqual(MolibooGoalsSummary.countLine(active: 50, hasMore: true), "50+ active goals")
     }
 
+    /// Record progress from Home (council 2026-12-14, record alone):
+    /// the action exists only for the focus goal when the latest
+    /// load succeeded. This drives the same LoadState transitions
+    /// the card makes, including the one review 6341517586 caught:
+    /// a successful load followed by a failed reload keeps the
+    /// stale page for display but must offer no record action.
+    /// Loading, a failed read, an empty list and a list with
+    /// nothing active offer nothing to record on either.
+    func testGoalsRecordTargetIsTheFocusGoalAndOnlyFromALoadedPage() {
+        func goal(_ id: String, _ title: String, percent: Int, deadline: String? = nil,
+                  status: GoalStatus = .active) -> GoalDto {
+            GoalDto(id: id, idempotencyKey: nil, title: title, unit: "times",
+                    targetAmount: 10, currentAmount: Double(percent) / 10,
+                    progressPercent: percent, progressUpdatedAt: nil, deadlineAt: deadline,
+                    status: status, completedAt: nil, streakCurrentDays: 0,
+                    version: 1, createdAt: "", updatedAt: "")
+        }
+        func page(_ items: [GoalDto]) -> GoalPage {
+            GoalPage(items: items, nextCursor: nil, hasMore: false)
+        }
+        let sooner = goal("c", "Sooner", percent: 5, deadline: "2027-01-01T00:00:00.000Z")
+        let loaded = page([goal("a", "Nearly there", percent: 90),
+                           goal("b", "Later", percent: 10, deadline: "2027-02-01T00:00:00.000Z"),
+                           sooner])
+        var load = MolibooGoalsSummary.LoadState()
+        // Before any load finishes, and after a failed first read:
+        // no page, no action, and only the failure says so.
+        XCTAssertNil(load.recordTarget)
+        XCTAssertFalse(load.showsFailure)
+        load.started()
+        load.failed()
+        XCTAssertNil(load.page)
+        XCTAssertNil(load.recordTarget)
+        XCTAssertTrue(load.showsFailure)
+        // A load that really succeeded. The goal recorded on is the
+        // focus goal shown, whole -- not a neighbour, and not a
+        // rebuilt copy with guessed fields.
+        load.started()
+        load.succeeded(with: loaded)
+        XCTAssertEqual(load.recordTarget, sooner)
+        XCTAssertEqual(load.recordTarget, MolibooGoalsSummary.focus(loaded.items))
+        XCTAssertFalse(load.showsFailure)
+        // The review blocker, reached the way the card reaches it:
+        // recording enough from Home to complete the focus goal,
+        // then the reload on dismiss. While that reload is in
+        // flight the page on screen is no longer known current, and
+        // when it fails the stale page still shows the now-completed
+        // goal as active with its old percent -- display keeps it,
+        // as it always has, but no record action may ride on it.
+        load.started()
+        XCTAssertEqual(load.page, loaded)
+        XCTAssertNil(load.recordTarget)
+        load.failed()
+        XCTAssertEqual(load.page, loaded)
+        XCTAssertFalse(load.showsFailure)
+        XCTAssertNil(load.recordTarget)
+        // A later successful reload is what reopens the gate, and
+        // only onto what that reload actually returned: empty, and
+        // nothing active, still offer nothing, so a completed goal
+        // is never a record target and Home cannot re-record or
+        // re-celebrate what the S6 detector owns.
+        load.started()
+        load.succeeded(with: page([goal("d", "Next", percent: 20)]))
+        XCTAssertEqual(load.recordTarget?.id, "d")
+        load.started()
+        load.succeeded(with: page([]))
+        XCTAssertNil(load.recordTarget)
+        load.started()
+        load.succeeded(with: page([goal("a", "Done", percent: 100, status: .completed),
+                                   goal("b", "Put away", percent: 40, status: .archived)]))
+        XCTAssertNil(load.recordTarget)
+    }
+
+    /// The idempotency seam Home reuses, at the level a unit test can
+    /// honestly reach without a server: beginning an intent twice
+    /// keeps the one pending key (so reopening the record sheet, or
+    /// retrying from the Goals sheet through the shared store,
+    /// replays the same entry), and abandoning it clears the way
+    /// for a fresh intent. That a failed network record keeps the
+    /// key is the store's existing recordProgress behaviour and is
+    /// not re-proved here.
+    @MainActor
+    func testGoalsRecordIntentKeepsOneKeyUntilAbandoned() throws {
+        let store = GoalsStore(client: GreenfieldClient(baseURL: URL(string: "https://example.invalid")))
+        XCTAssertNil(store.pendingProgressKey)
+        store.beginProgressIntent()
+        let key = try XCTUnwrap(store.pendingProgressKey)
+        store.beginProgressIntent()
+        XCTAssertEqual(store.pendingProgressKey, key)
+        store.abandonProgressIntent()
+        XCTAssertNil(store.pendingProgressKey)
+        store.beginProgressIntent()
+        XCTAssertNotEqual(store.pendingProgressKey, key)
+    }
+
 }
 
 /// 2026-12-13 video polish: the server wardrobe's browse rules, the
@@ -265,21 +360,20 @@ final class MolibooInventoryStickersPolishTests: XCTestCase {
         XCTAssertFalse(wisp.contains { $0.title == "Walking" || $0.title == "Running" })
     }
 
-    func testHomeInsetsClearChromeComposerAndNotch() {
-        // The old fixed 36 cleared neither; the margin is the sum.
-        XCTAssertEqual(MolibooHomeInsets.bottomContentMargin(
-            shellReserved: 90, composerHeight: 64, composerShown: true), 170)
-        XCTAssertEqual(MolibooHomeInsets.bottomContentMargin(
-            shellReserved: 0, composerHeight: 64, composerShown: true), 80)
-        XCTAssertEqual(MolibooHomeInsets.bottomContentMargin(
-            shellReserved: 90, composerHeight: 64, composerShown: false), 106)
-        // A chat status line grows the composer and the margin with it.
-        XCTAssertGreaterThan(MolibooHomeInsets.bottomContentMargin(
-            shellReserved: 0, composerHeight: 120, composerShown: true),
-            MolibooHomeInsets.bottomContentMargin(
-                shellReserved: 0, composerHeight: 64, composerShown: true))
-        XCTAssertEqual(MolibooHomeInsets.notchClearance(notchBuilt: false, sheetPadding: 24), 0)
-        let clearance = MolibooHomeInsets.notchClearance(notchBuilt: true, sheetPadding: 24)
-        XCTAssertGreaterThanOrEqual(24 + clearance, ProductHubDistricts.notchAwakeDepth + 8)
+    func testHomeInsetsClearChromeAndNotch() {
+        // The composer is docked by the container inset, so the
+        // margin is the shell's chrome plus breathing room only --
+        // the old sum also counted the composer, which would leave a
+        // dead band of scroll space now the inset reserves the real
+        // thing.
+        XCTAssertEqual(MolibooHomeInsets.bottomContentMargin(shellReserved: 90), 106)
+        XCTAssertEqual(MolibooHomeInsets.bottomContentMargin(shellReserved: 0), 16)
+        XCTAssertGreaterThan(MolibooHomeInsets.bottomContentMargin(shellReserved: 90),
+                             MolibooHomeInsets.bottomContentMargin(shellReserved: 0))
+        XCTAssertEqual(MolibooHomeInsets.contentReservation(notchBuilt: false), 0)
+        // The reservation is the picker's own awake depth plus the
+        // gap, read from the picker's metrics so the two never drift.
+        XCTAssertEqual(MolibooHomeInsets.contentReservation(notchBuilt: true),
+                       ProductHubDistricts.notchAwakeDepth + MolibooHomeInsets.notchGap)
     }
 }

@@ -15,10 +15,30 @@ struct CreationStudioView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @State private var editorFocused = false
+    /// The restore prompt is decided in `store.start()`, before the
+    /// studio mounts; showing it in the mounting frame raced the sheet
+    /// presentation and the keyboard. Armed one yield after mount.
+    @State private var restorePromptArmed = false
     /// Shared with the comment composer: WYSIWYG markdown editor + formatting bar.
     @State private var rich = ModulaRichEditorController()
     @State private var linkSheet: ModulaLinkInsertSheet.Mode?
+    /// Which keyboard is really showing, reported by the keyboard host;
+    /// nil until it first reports, and it always starts on modula's.
+    @State private var modulaKeyboardShowing: Bool?
+    /// The face of the composer's one bar (audit candidate 5):
+    /// tools, formatting or idea starters — never three stacked bars.
+    @State private var barFace: ComposerBarFace = .tools
+    @AppStorage(ComposerIdeaBank.hiddenKey) private var ideaStartersHidden = false
     @State private var mediaPanelActive = false
+
+    /// Andrei, 2026-12-17: with the modula keyboard up, formatting is
+    /// inside the keyboard, so the studio draws no bar of its own.
+    /// Apple's keyboard hands the bar straight back.
+    private var formattingInKeyboard: Bool {
+        ModulaKeyboardFormattingPolicy.ownsFormatting(
+            surface: true, enabled: ModulaPreferences.modulaKeyboard,
+            showing: modulaKeyboardShowing)
+    }
     @StateObject private var recorder = ModulaVoiceRecorder()
     @Namespace private var glassMorph
     @State private var store: CreationStudioStore?
@@ -110,9 +130,26 @@ struct CreationStudioView: View {
         return "text"
     }
 
-    @ViewBuilder
-    private func studio(_ store: CreationStudioStore) -> some View {
-        VStack(spacing: 0) {
+    // Type-erased boundaries, here and in every large piece below
+    // (header, composer, thread row, identity, dock, media stage,
+    // writing canvas). This is load-bearing, not style. As opaque
+    // `some View` helpers the whole studio was one nested generic
+    // type -- its mangled name ran to 8,327 characters in the
+    // 2026-12-15 device binary -- and an unoptimised build reserves
+    // a stack slot for every intermediate value of that type, so
+    // each of the twenty-odd sheet and dialog modifiers here held
+    // another copy of the entire composer. Evaluating `body` on
+    // the phone overflowed the 1 MB main-thread stack inside
+    // Swift runtime metadata decoding (EXC_BAD_ACCESS, stack
+    // guard, 18:54 and twice at 18:58 on 2026-12-15, in
+    // `threadRow` and in the composer's scroll content) before a
+    // single composer pixel could appear. Erasing each piece keeps
+    // every parent type small and flat; the views, state and
+    // identity inside each piece are unchanged. Do not "tidy"
+    // these back to `some View`, and erase any new large piece the
+    // same way.
+    private func studioBase(_ store: CreationStudioStore) -> AnyView {
+        AnyView(VStack(spacing: 0) {
             header(store)
             if store.kindUnavailable {
                 unavailable(store)
@@ -139,10 +176,14 @@ struct CreationStudioView: View {
             exitTapped(store)
             return .handled
         }
+        .task {
+            await Task.yield()
+            restorePromptArmed = true
+        }
         .confirmationDialog("Continue your draft?", isPresented: restoreBinding(store), titleVisibility: .visible) {
-            Button("Continue Draft") { store.continueDraft() }
+            Button("Continue Draft") { store.continueDraft(); focusEditorAfterRestore(store) }
             // Not destructive: starting new keeps the draft (I05).
-            Button("Start New") { store.startNew() }
+            Button("Start New") { store.startNew(); focusEditorAfterRestore(store) }
         } message: {
             Text((store.restoreCandidate?.preview ?? "You have an unfinished post.") + "\n\nStarting new keeps this draft in Drafts.")
         }
@@ -174,23 +215,32 @@ struct CreationStudioView: View {
                  : "\(missing) photos or videos have no description. Descriptions help people who use VoiceOver.")
         }
         .sheet(isPresented: $showsLens) {
-            ComposerLensSheet(
-                audience: store.draft.audience,
-                identityName: lensIdentityName,
-                identityKind: lensIdentityKind,
-                hasMedia: !store.draft.media.isEmpty,
-                scheduled: store.draft.scheduledAt != nil,
-                findings: privacyFindings(store),
-                onCustomise: { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showsDockCustomise = true } }
-            )
+            Group {
+                ModulaSheet(sizing: .form) {
+                    ComposerLensSheet(
+                        audience: store.draft.audience,
+                        replyPermission: store.draft.effectiveReplyPermission,
+                        identityName: lensIdentityName,
+                        identityKind: lensIdentityKind,
+                        hasMedia: !store.draft.media.isEmpty,
+                        scheduled: store.draft.scheduledAt != nil,
+                        findings: privacyFindings(store),
+                        onCustomise: { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showsDockCustomise = true } }
+                    )
+                }
+            }
             .modulaSheetStyle()
         }
         .sheet(isPresented: $showsDockCustomise) {
-            ComposerDockCustomiseSheet(
-                scope: dockScope,
-                tools: builtInToolDescriptors(store),
-                forgeTools: forgeToolDescriptors
-            )
+            Group {
+                ModulaSheet(sizing: .form) {
+                    ComposerDockCustomiseSheet(
+                        scope: dockScope,
+                        tools: builtInToolDescriptors(store),
+                        forgeTools: forgeToolDescriptors
+                    )
+                }
+            }
             .modulaSheetStyle()
         }
         .alert("Not posted", isPresented: Binding(
@@ -246,10 +296,22 @@ struct CreationStudioView: View {
         } message: {
             Text(redactionRefusal ?? "")
         }
+        )
+    }
+
+    // Second half of the sheet chain, applied to the erased base so
+    // no single generic type carries every presentation (see above).
+    private func studio(_ store: CreationStudioStore) -> AnyView {
+        AnyView(studioBase(store)
         .sheet(isPresented: $showMoreOptions, onDismiss: {
             // Present the importer only after the sheet has gone:
             // dismiss-then-present in one tap is a SwiftUI race.
-            if pendingFileImporter { pendingFileImporter = false; showFileImporter = true }
+            if pendingFileImporter {
+                pendingFileImporter = false
+                // Files from More gets the dock's preflight: a full
+                // draft is refused here, not after a selection.
+                if !store.refuseAttachStartIfFull() { showFileImporter = true }
+            }
         }) {
             Group {
                 // Shared-sheet step 5.
@@ -402,11 +464,12 @@ struct CreationStudioView: View {
             if case .success(let urls) = result { Task { await store.attachFiles(urls) } }
             if case .failure = result { store.publishError = "Couldn't open those files. Your draft is safe." }
         }
+        )
     }
 
-    private func header(_ store: CreationStudioStore) -> some View {
+    private func header(_ store: CreationStudioStore) -> AnyView {
         let accent = app.appearance.liveAccent
-        return HStack(spacing: ModulaSpacing.sm) {
+        return AnyView(HStack(spacing: ModulaSpacing.sm) {
             Button {
                 if store.draft.isPublishing {
                     publishTask?.cancel()
@@ -419,7 +482,7 @@ struct CreationStudioView: View {
                     .foregroundStyle(store.draft.isPublishing ? Color.red : Color.primary)
                     .padding(.horizontal, 14)
                     .padding(.vertical, ModulaSpacing.xs)
-                    .modulaGlass(in: Capsule(), interactive: true, specular: true)
+                    .modulaGlass(in: Capsule(), interactive: true, neverClear: true, borderless: true)
             }
             .buttonStyle(.plain)
             .fontDesign(.default)
@@ -452,16 +515,14 @@ struct CreationStudioView: View {
                         // Disabled: a solid neutral fill keeps the label readable on any backdrop.
                         if !store.canPublish { Capsule().fill(Color(uiColor: .tertiarySystemFill)) }
                     }
-                    .overlay {
-                        Capsule().strokeBorder(Color.primary.opacity(store.canPublish ? 0 : 0.30), lineWidth: 1)
-                    }
                     .scaleEffect(publishMorph ? 0.92 : 1)
                     .modulaGlass(
                         in: Capsule(),
                         interactive: store.canPublish,
                         tint: store.canPublish ? accent : nil,
                         prominent: store.canPublish,
-                        specular: true
+                        neverClear: true,
+                        borderless: true
                     )
                     .shadow(color: accent.opacity(store.canPublish ? 0.35 : 0), radius: 10, y: 3)
                     .modulaGlassID("compose.publish", in: glassMorph)
@@ -480,21 +541,20 @@ struct CreationStudioView: View {
         .padding(.horizontal, ModulaSpacing.md)
         .padding(.top, 6)
         .padding(.bottom, 10)
+        )
     }
 
-    private func composer(_ store: CreationStudioStore) -> some View {
-        let accent = app.appearance.liveAccent
-        return VStack(spacing: 0) {
+    // The writing scroll, erased separately: this closure is where
+    // the 18:58:14 crash overflowed (see `studio`).
+    private func composerScroll(_ store: CreationStudioStore, accent: Color) -> AnyView {
+        AnyView(
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     threadRow(store)
 
-                    if store.draft.kind == .post, store.draft.text.isEmpty, store.draft.media.isEmpty, !store.kindUnavailable, !mediaStage.isExpanded {
-                        ComposerIdeaStarters { starter in
-                            store.handlePaste(starter)
-                            editorFocused = true
-                        }
-                    }
+                    // Idea starters live in the composer bar's ideas
+                    // face now (one bar, audit candidate 5), not as a
+                    // separate block stacked in the scroll.
 
                     if !store.mentionSuggestions.isEmpty || !store.hashtagSuggestions.isEmpty {
                         CreationSuggestionRail(
@@ -507,8 +567,21 @@ struct CreationStudioView: View {
                         .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                     }
 
-                    if store.draft.link == nil, let url = ComposerLinkDetector.firstURL(in: store.draft.text) {
-                        ComposerLinkPreviewCard(url: url)
+                    // Council session 2, step 1 only: while the
+                    // linkPreview capability is off (production today)
+                    // there is no card and no fetch of any kind -- an
+                    // unpublished draft link never leaves the phone,
+                    // to the target or to Greenfield. The visible cost
+                    // is real: the preview card people could see is
+                    // gone until a server unfurl is verified live and
+                    // Andrei chooses that disclosure. No direct-fetch
+                    // fallback is kept for the off state.
+                    if let url = ComposerLinkDetector.previewURL(
+                        in: store.draft.text,
+                        capabilities: store.capabilities,
+                        hasStructuredLink: store.draft.link != nil
+                    ) {
+                        ComposerLinkPreviewCard(url: url, isEnabled: store.capabilities.linkPreview)
                             .transition(.opacity)
                     }
 
@@ -640,6 +713,13 @@ struct CreationStudioView: View {
                     }
                 }
             })
+        )
+    }
+
+    private func composer(_ store: CreationStudioStore) -> AnyView {
+        let accent = app.appearance.liveAccent
+        return AnyView(VStack(spacing: 0) {
+            composerScroll(store, accent: accent)
 
             if false, ModulaPreferences.explainLimitedLibrary, mediaStage == .library {
                 HStack(alignment: .top, spacing: 6) {
@@ -673,20 +753,9 @@ struct CreationStudioView: View {
                 }
             }
 
-            if editorFocused && !recorder.isRecording && !store.kindUnavailable {
-                ModulaRichFormattingBar(
-                    controller: rich,
-                    onLink: { linkSheet = .link },
-                    onAbbr: { linkSheet = .abbr },
-                    onTranslate: nil
-                )
-                .padding(.leading, mascotShown ? 62 : 10)
-                .padding(.trailing, 10)
-                // Opacity only: a move transition here ran against the
-                // keyboard's own animation and the bar was seen twice.
-                .transition(.opacity)
-                .accessibilityIdentifier("compose.formatting")
-            }
+            // Formatting lives in the composer bar's formatting face
+            // now (one bar, audit candidate 5), not as a second bar
+            // stacked above the bar.
             if recorder.isRecording {
                 HStack(spacing: ModulaSpacing.xs) {
                     ModulaGlassIconButton(title: "Discard voice note", systemImage: "trash", size: ModulaLayout.minimumTouch, tint: .red) {
@@ -707,8 +776,7 @@ struct CreationStudioView: View {
             // recording that stopped by itself is added or discarded by hand,
             // and a refused microphone says so instead of doing nothing.
             ModulaVoiceRecorderStrip(recorder: recorder, useTitle: "Add voice note") { note in
-                HapticEngine.shared.play(.success)
-                Task { await store.attachFiles([note.fileURL]) }
+                attachVoiceNote(note.fileURL, store)
             }
             .padding(.horizontal, 10)
             // P13: while a schedule is set, the chip shows when it goes out. Tapping
@@ -776,7 +844,9 @@ struct CreationStudioView: View {
                     // the library and its album menu.
             }
             if mediaPanelActive {
-                composerMediaPanel(store)
+                // The shared floating dock panel, at the keyboard's own
+                // inset and height, not a full-bleed drawer of its own.
+                composerMediaPanel(store).modulaFloatingMediaPanel()
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight = $0 }
@@ -831,50 +901,93 @@ struct CreationStudioView: View {
             showsFullCamera = false
             Task { await store.attachImages(items) }
         }
+        )
     }
 
-    private func mediaAttachStage(_ store: CreationStudioStore, accent: Color) -> some View {
-        let maxCount = store.capabilities.carouselPost ? (store.capabilities.maxMediaCount ?? 10) : 1
+    // Erased like the rest of the studio: see `studio`.
+    private func mediaAttachStage(_ store: CreationStudioStore, accent: Color) -> AnyView {
         let modes: [ModulaInlineCamera.Mode] = store.capabilities.videoPost ? [.photo, .video] : [.photo]
-        return ComposeMediaAttachStage(
-            stage: $mediaStage,
-            accent: accent,
-            idPrefix: "compose.media",
-            height: ModulaPhotoGridLayout.dockedHeight(available: composerHeight),
-            maxSelectionCount: store.capabilities.carouselPost
-                ? (store.capabilities.maxMediaCount ?? 10) : 1,
-            matching: .images,
-            cameraModes: modes,
-            initialCameraMode: initialCameraMode,
-            onPhotosPicked: { items in
-                Task { await store.attachImages(items) }
-            },
-            onCameraPhoto: { image in
-                Task { await store.attachCameraImage(image) }
-            },
-            onCameraVideo: { url in
-                Task { await store.attachCameraVideo(url) }
-            },
-            photoLibrary: photoLibrary,
-            onAssetsPicked: { assets in
-                Task {
-                    for asset in assets {
-                        if asset.mediaType == .video {
-                            if let url = await photoLibrary.videoFile(asset) {
-                                await store.attachCameraVideo(url)
+        return AnyView(Group {
+        if let notice = store.mediaCapacityNotice {
+            // A full draft says so where the picker would be, instead
+            // of offering a pick (or a camera) whose every item the
+            // store would have to refuse. The shared notice, so an
+            // over-limit restored draft is told how many removals a
+            // free slot really takes, not "remove one".
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                Text(notice.title)
+                    .font(.body.weight(.semibold))
+                Text(notice.detail)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
+            .padding(.horizontal, ModulaSpacing.md)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("compose.media.full")
+        } else {
+            ComposeMediaAttachStage(
+                stage: $mediaStage,
+                accent: accent,
+                idPrefix: "compose.media",
+                height: ModulaPhotoGridLayout.dockedHeight(available: composerHeight),
+                // Remaining slots, not the total cap: eight photos in
+                // the draft means a pick of two, not a pick of ten the
+                // validator then blocks. Uncapped (`nil`) keeps the
+                // stage's old ten as a per-pick batch size only -- the
+                // store imposes no draft limit and repeated picks stay
+                // open, so no server limit is invented.
+                maxSelectionCount: store.remainingMediaSlots ?? 10,
+                matching: .images,
+                cameraModes: modes,
+                initialCameraMode: initialCameraMode,
+                onPhotosPicked: { items in
+                    Task { await store.attachImages(items) }
+                },
+                onCameraPhoto: { image in
+                    Task { await store.attachCameraImage(image) }
+                },
+                onCameraVideo: { url in
+                    Task { await store.attachCameraVideo(url) }
+                },
+                photoLibrary: photoLibrary,
+                onAssetsPicked: { assets in
+                    Task {
+                        // One pick, one outcome: capacity is checked
+                        // before an asset is loaded at full size, a
+                        // load that gives nothing is counted, and the
+                        // per-item calls publish no message of their
+                        // own for the aggregate to replace.
+                        var outcome = CreationAttachOutcome(limit: await store.capabilities.mediaLimit)
+                        for (index, asset) in assets.enumerated() {
+                            guard await store.remainingMediaSlots != 0 else {
+                                outcome.skippedForCapacity += assets.count - index
+                                break
                             }
-                        } else if let image = await photoLibrary.fullImage(asset) {
-                            await store.attachCameraImage(image)
+                            if asset.mediaType == .video {
+                                if let url = await photoLibrary.videoFile(asset) {
+                                    outcome.merge(await store.attachCameraVideo(url, reportsOutcome: false))
+                                } else {
+                                    outcome.failed += 1
+                                }
+                            } else if let image = await photoLibrary.fullImage(asset) {
+                                outcome.merge(await store.attachCameraImage(image, reportsOutcome: false))
+                            } else {
+                                outcome.failed += 1
+                            }
                         }
+                        await store.reportAttachOutcome(outcome)
                     }
-                }
-            },
-            allowsVideo: store.capabilities.videoPost,
-            onVideoBlocked: {
-                app.navigation.flash("Video posts aren’t available yet — pick photos", symbol: "video.slash")
-            },
-            onOpenCamera: { presentCameraUnanimated() }
-        )
+                },
+                allowsVideo: store.capabilities.videoPost,
+                onVideoBlocked: {
+                    app.navigation.flash("Video posts aren’t available yet — pick photos", symbol: "video.slash")
+                },
+                onOpenCamera: { presentCameraUnanimated(store) }
+            )
+        }
+        })
     }
 
     /// Every studio insert goes through the caret command (I12): panel
@@ -896,8 +1009,8 @@ struct CreationStudioView: View {
     /// past the type-checker's time limit. Kept as a helper so `body` stays
     /// checkable; `surface` is last, matching the panel's memberwise-init
     /// declaration order.
-    private func composerMediaPanel(_ store: CreationStudioStore) -> some View {
-        ModulaComposerMediaPanel(
+    private func composerMediaPanel(_ store: CreationStudioStore) -> AnyView {
+        AnyView(ModulaComposerMediaPanel(
             client: app.client,
             onEmoji: { insertText($0, store) },
             onGif: { gif in
@@ -921,6 +1034,7 @@ struct CreationStudioView: View {
             }
         )
         .accessibilityIdentifier("compose.media-panel")
+        )
     }
 
     private func insertText(_ value: String, _ store: CreationStudioStore) {
@@ -931,12 +1045,16 @@ struct CreationStudioView: View {
 
     /// GIFs come from the same GIPHY-backed panel as comments; posts attach them as image media.
     private func attachGif(_ gif: ModulaGif, _ store: CreationStudioStore) async {
+        // Capacity before the download: a full or zero-limit draft
+        // gets the store's own outcome and pays no network work. The
+        // attach below rechecks, in case the slot goes while waiting.
+        guard !store.refuseSingleAttachIfFull() else { return }
         do {
             let (data, _) = try await URLSession.shared.data(from: gif.url)
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("gif-\(gif.id).gif")
             try data.write(to: url, options: .atomic)
-            await store.attachFiles([url])
-            HapticEngine.shared.play(.success)
+            let outcome = await store.attachFiles([url])
+            if outcome.added > 0 { HapticEngine.shared.play(.success) }
         } catch {
             store.publishError = "Couldn't add that GIF. Your draft is safe."
         }
@@ -957,6 +1075,10 @@ struct CreationStudioView: View {
     private func attachPanelMedia(_ url: URL, _ store: CreationStudioStore) async {
         guard let pickingAccount = await app.client.currentAccountBinding(),
               pickingAccount.accountID == store.draft.accountID else { return }
+        // Account bound first, then capacity, then the download: a
+        // full draft never fetches a module-declared URL the store
+        // would only refuse. The attach below still rechecks.
+        guard !store.refuseSingleAttachIfFull() else { return }
         do {
             let file = try await PanelExtensionMediaDownload.download(url)
             guard await app.client.isCurrent(pickingAccount) else {
@@ -989,9 +1111,15 @@ struct CreationStudioView: View {
         if recorder.isRecording {
             finishVoiceNote(store)
         } else {
+            // No recording a full draft can only refuse: the shared
+            // notice is said before the microphone opens.
+            guard !store.refuseAttachStartIfFull() else { return }
             editorFocused = false
             mediaPanelActive = false
             Task { @MainActor in
+                // Rechecked where recording really starts: an attach
+                // can land between the tap and this task.
+                guard !store.refuseAttachStartIfFull() else { return }
                 if await recorder.start() { HapticEngine.shared.play(.actionConfirmed) }
             }
         }
@@ -999,21 +1127,50 @@ struct CreationStudioView: View {
 
     private func finishVoiceNote(_ store: CreationStudioStore) {
         guard let note = recorder.finish() else { return }
-        HapticEngine.shared.play(.success)
-        Task { await store.attachFiles([note.fileURL]) }
+        attachVoiceNote(note.fileURL, store)
     }
 
-    /// The writing studio card: who this will be posted as, then the
-    /// words, on one Liquid Glass surface over the theme canvas —
-    /// never bare text floating in a black void (2026-12-14).
-    /// Company Pages §3.2: while acting as a saved identity the card
+    /// Success is felt only when the note really landed. Recording is
+    /// gated on capacity, but the draft can still fill while a note
+    /// records or waits in review, so the haptic waits for the
+    /// outcome and the store's capacity message stands when it refuses.
+    private func attachVoiceNote(_ url: URL, _ store: CreationStudioStore) {
+        Task {
+            let outcome = await store.attachFiles([url])
+            if outcome.added > 0 { HapticEngine.shared.play(.success) }
+        }
+    }
+
+    /// The writing area: who this will be posted as, then the words,
+    /// directly on the theme canvas (Andrei, 2026-12-16 phone QA:
+    /// still a border inside the composer -- no card, no background).
+    /// Company Pages §3.2: while acting as a saved identity this
     /// carries THAT identity's image and name, with the persistent
     /// "Acting as ..." label — nothing is ever posted under an identity
     /// the composer isn't showing. Pressing the identity picture (or
     /// the name) opens the identity dropdown.
-    private func threadRow(_ store: CreationStudioStore) -> some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+    private func threadRow(_ store: CreationStudioStore) -> AnyView {
+        AnyView(VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             identityButton(store)
+            // Find 402: who can see it and who can reply, as two
+            // visible pills before the words. The audience used to sit
+            // at the far end of the tool bar, where it read as a tool;
+            // together here they are the post's terms. One scrolling
+            // row, so large Dynamic Type never squeezes either pill.
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: ModulaSpacing.xs) {
+                    AudiencePicker(selection: Binding(
+                        get: { store.draft.audience },
+                        set: { store.setAudience($0) }
+                    ), borderless: true)
+                    ReplyPermissionPicker(selection: Binding(
+                        get: { store.draft.effectiveReplyPermission },
+                        set: { store.setReplyPermission($0) }
+                    ), borderless: true)
+                }
+                .frame(minHeight: 44)
+            }
+            .accessibilityIdentifier("compose.audienceAndReplies")
             writingCanvas(store)
             if let actingName = app.actingActor.actingIdentityName {
                 ActingAsPill(name: actingName)
@@ -1036,19 +1193,21 @@ struct CreationStudioView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(ModulaSpacing.md)
+        // No card padding either: the scroll's own margin is the
+        // margin, so the identity and the words line up with the rest
+        // of the composer instead of floating a card's inset inside it.
+        .padding(.vertical, ModulaSpacing.xs)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous),
-                     interactive: false, specular: true)
-        // One dark canvas is pure black by design; a quiet edge keeps
-        // the glass card distinct and readable there without
-        // inventing a theme change.
-        .overlay {
-            RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 1)
-                .allowsHitTesting(false)
-        }
-        .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous))
+        // No glass, fill, background, border, rim or shadow around
+        // the writing area, in any theme. What stood here was the
+        // shared glass kit with borderless set, and borderless only
+        // ever suppressed the edge -- the regular glass fill itself
+        // was the big grey card Andrei photographed on 2026-12-16,
+        // which is why "borderless" never removed it. The audience
+        // and replies pills keep their own surfaces; they are
+        // controls, and he did not object to them. The tap target is
+        // the whole area still, so tapping anywhere in it writes.
+        .contentShape(Rectangle())
         .onTapGesture { editorFocused = true }
         .confirmationDialog(
             "Post this draft as a different identity?",
@@ -1065,10 +1224,11 @@ struct CreationStudioView: View {
         } message: { choice in
             Text("Your words, media and everything else in this draft stay exactly as they are. Only who it is posted as changes, to \(choice.name).")
         }
+        )
     }
 
-    private func identityButton(_ store: CreationStudioStore) -> some View {
-        Button {
+    private func identityButton(_ store: CreationStudioStore) -> AnyView {
+        AnyView(Button {
             showsIdentityDropdown = true
             Task {
                 await app.identities.loadIfNeeded()
@@ -1120,6 +1280,7 @@ struct CreationStudioView: View {
             identityDropdown(store)
                 .presentationCompactAdaptation(.popover)
         }
+        )
     }
 
     /// Real identities only, from the same two sources as the shell
@@ -1164,8 +1325,8 @@ struct CreationStudioView: View {
         }
     }
 
-    private func identityDropdown(_ store: CreationStudioStore) -> some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
+    private func identityDropdown(_ store: CreationStudioStore) -> AnyView {
+        AnyView(VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
             Text("Post as")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
@@ -1231,6 +1392,7 @@ struct CreationStudioView: View {
         .frame(minWidth: 280, maxWidth: 380)
         .frame(maxHeight: 540)
         .accessibilityIdentifier("compose.identity.dropdown")
+        )
     }
 
     private func chooseIdentity(_ choice: ComposerIdentityChoice, _ store: CreationStudioStore) {
@@ -1357,25 +1519,44 @@ struct CreationStudioView: View {
         return ids
     }
 
-    @ViewBuilder
-    private func dockTool(_ toolID: String, _ store: CreationStudioStore, accent: Color) -> some View {
+    // Erased like the rest of the studio: see `studio`.
+    private func dockTool(_ toolID: String, _ store: CreationStudioStore, accent: Color) -> AnyView {
         let caps = store.capabilities
+        // A draft that can take nothing more dims the tools that only
+        // attach and carries the reason as their hint; a tap still
+        // says it in the banner, before any capture or picking. Photo
+        // stays lit because its stage is the notice itself, and the
+        // media panel still has emoji and stickers. Stopping a
+        // recording is never dimmed, whatever the draft did meanwhile.
+        let notice = store.mediaCapacityNotice
+        let voiceNotice = recorder.isRecording ? nil : notice
+        return AnyView(Group {
         switch toolID {
         case "photo":
             barIcon("photo.on.rectangle.angled", "Photo", id: "compose.tool.photo", active: mediaStage == .library, accent: accent) { toggleStage(.library) }
         case "camera":
-            barIcon("camera", "Camera", id: "compose.tool.camera", active: showsFullCamera, accent: accent) {
-                presentCameraUnanimated()
+            barIcon("camera", "Camera", id: "compose.tool.camera", active: showsFullCamera, accent: accent, dimmed: notice != nil, hint: notice?.message) {
+                presentCameraUnanimated(store)
             }
         case "video":
-            PhotosPicker(selection: $videoPickerItems, maxSelectionCount: 1, matching: .videos) {
-                ComposerBarIconLabel(symbol: "video", accent: accent, active: false)
+            if let notice {
+                // No picker at all on a full draft: the same icon,
+                // dimmed, whose tap is the refusal.
+                barIcon("video", "Video", id: "compose.tool.video", accent: accent, dimmed: true, hint: notice.message) {
+                    _ = store.refuseAttachStartIfFull()
+                }
+            } else {
+                PhotosPicker(selection: $videoPickerItems, maxSelectionCount: 1, matching: .videos) {
+                    ComposerBarIconLabel(symbol: "video", accent: accent, active: false)
+                }
+                .simultaneousGesture(TapGesture().onEnded { HapticEngine.shared.play(.selection) })
+                .accessibilityLabel("Video")
+                .accessibilityIdentifier("compose.tool.video")
             }
-            .simultaneousGesture(TapGesture().onEnded { HapticEngine.shared.play(.selection) })
-            .accessibilityLabel("Video")
-            .accessibilityIdentifier("compose.tool.video")
         case "file":
-            barIcon("doc.richtext", "Attach file", id: "compose.tool.file", accent: accent) { showFileImporter = true }
+            barIcon("doc.richtext", "Attach file", id: "compose.tool.file", accent: accent, dimmed: notice != nil, hint: notice?.message) {
+                if !store.refuseAttachStartIfFull() { showFileImporter = true }
+            }
         case "poll":
             barIcon("chart.bar.xaxis", "Poll", id: "compose.tool.poll", active: store.draft.poll != nil, accent: accent) {
                 if store.draft.poll == nil {
@@ -1397,7 +1578,7 @@ struct CreationStudioView: View {
                 if !opening { editorFocused = true }
             }
         case "voice":
-            barIcon(recorder.isRecording ? "stop.fill" : "mic", recorder.isRecording ? "Stop recording" : "Voice note", id: "compose.tool.voice", active: recorder.isRecording, accent: accent) { toggleVoice(store) }
+            barIcon(recorder.isRecording ? "stop.fill" : "mic", recorder.isRecording ? "Stop recording" : "Voice note", id: "compose.tool.voice", active: recorder.isRecording, accent: accent, dimmed: voiceNotice != nil, hint: voiceNotice?.message) { toggleVoice(store) }
         case "mention":
             barIcon("at", "Mention", id: "compose.tool.mention", accent: accent) {
                 if insertAtCaret("@", store, separated: true) { editorFocused = true }
@@ -1424,6 +1605,7 @@ struct CreationStudioView: View {
                 }
             }
         }
+        })
     }
 
     private func privacyFindings(_ store: CreationStudioStore) -> [ComposerPrivacyPreflight.Finding] {
@@ -1496,10 +1678,19 @@ struct CreationStudioView: View {
     }
 
     /// Compact Liquid Glass bar pinned above the keyboard.
-    private func accessoryBar(_ store: CreationStudioStore) -> some View {
+    private func accessoryBar(_ store: CreationStudioStore) -> AnyView {
         let accent = app.appearance.liveAccent
         let caps = store.capabilities
-        return ModulaGlassGroup(spacing: 6) {
+        let formattingOK = ComposerBarPolicy.formattingAvailable(
+            editorFocused: editorFocused, formattingInKeyboard: formattingInKeyboard,
+            isRecording: recorder.isRecording, kindUnavailable: store.kindUnavailable)
+        let ideasOK = ComposerBarPolicy.ideasAvailable(
+            isPost: store.draft.kind == .post, textIsEmpty: store.draft.text.isEmpty,
+            hasMedia: !store.draft.media.isEmpty, kindUnavailable: store.kindUnavailable,
+            mediaExpanded: mediaStage.isExpanded, startersHidden: ideaStartersHidden)
+        let face = ComposerBarPolicy.effective(
+            requested: barFace, formattingAvailable: formattingOK, ideasAvailable: ideasOK)
+        return AnyView(ModulaGlassGroup(spacing: 6) {
             HStack(spacing: ModulaSpacing.xxs) {
                 if mascotShown {
                     // Moliboo's own reserved slot — it lives here and never covers a control.
@@ -1510,26 +1701,51 @@ struct CreationStudioView: View {
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: barSpacing(caps)) {
-                        // Slice A dock: v1 fixed order, or v2 favourites
-                        // first with hidden tools out. Lens and More are
-                        // pinned, so customising can never lock a person
-                        // out of who-sees-this or the way back.
-                        ForEach(dockStore.prefs(for: dockScope).ordered(availableToolIDs(store)), id: \.self) { toolID in
-                            dockTool(toolID, store, accent: accent)
-                        }
-                        barIcon("eye", "Who sees this", id: "compose.tool.lens", accent: accent) {
-                            editorFocused = false
-                            showsLens = true
-                        }
-                        barIcon("pencil.line", "Moliboo desk", id: "compose.tool.desk", accent: accent) {
-                            editorFocused = false
-                            showsWritingDesk = true
-                        }
-                        barIcon("ellipsis", "More options", id: "compose.tool.more", accent: accent) {
-                            editorFocused = false
-                            mediaPanelActive = false
-                            withAnimation(stageMotion) { mediaStage = .collapsed }
-                            showMoreOptions = true
+                        // One bar, three faces (audit candidate 5): the
+                        // dock tools, the formatting tools, or the idea
+                        // starters, swapping in place inside the same
+                        // capsule. Every action the three stacked bars
+                        // carried stays reachable, and a face whose
+                        // conditions have gone falls back to the tools.
+                        switch face {
+                        case .tools:
+                            // Slice A dock: v1 fixed order, or v2 favourites
+                            // first with hidden tools out. Lens and More are
+                            // pinned, so customising can never lock a person
+                            // out of who-sees-this or the way back.
+                            ForEach(dockStore.prefs(for: dockScope).ordered(availableToolIDs(store)), id: \.self) { toolID in
+                                dockTool(toolID, store, accent: accent)
+                            }
+                            barIcon("eye", "Who sees this", id: "compose.tool.lens", accent: accent) {
+                                editorFocused = false
+                                showsLens = true
+                            }
+                            barIcon("pencil.line", "Moliboo desk", id: "compose.tool.desk", accent: accent) {
+                                editorFocused = false
+                                showsWritingDesk = true
+                            }
+                            barIcon("ellipsis", "More options", id: "compose.tool.more", accent: accent) {
+                                editorFocused = false
+                                mediaPanelActive = false
+                                withAnimation(stageMotion) { mediaStage = .collapsed }
+                                showMoreOptions = true
+                            }
+                        case .formatting:
+                            ModulaRichFormattingBar(
+                                controller: rich,
+                                onLink: { linkSheet = .link },
+                                onAbbr: { linkSheet = .abbr },
+                                onTranslate: nil,
+                                borderless: true
+                            )
+                            .accessibilityIdentifier("compose.formatting")
+                        case .ideas:
+                            ComposerIdeaStarters(railStyle: true) { starter in
+                                store.handlePaste(starter)
+                                editorFocused = true
+                                barFace = .tools
+                            }
+                            .accessibilityIdentifier("compose.ideaStarters")
                         }
                     }
                     .padding(.horizontal, 6)
@@ -1539,29 +1755,28 @@ struct CreationStudioView: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barScrollWidth = $0 }
                 // Keep icons inside the pill: clip to the capsule and feather both edges.
                 .clipShape(Capsule())
-                .mask {
-                    LinearGradient(stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: .black, location: 0.06),
-                        .init(color: .black, location: 0.94),
-                        .init(color: .clear, location: 1)
-                    ], startPoint: .leading, endPoint: .trailing)
-                }
+                // No edge feather: the fade mask was clipping the
+                // mention tool at the trailing edge (2026-12-15 QA).
+                // The capsule clip alone keeps icons inside the pill.
 
+                if formattingOK {
+                    barIcon("textformat", face == .formatting ? "Hide formatting" : "Formatting tools", id: "compose.tool.formatting", active: face == .formatting, accent: accent) {
+                        barFace = face == .formatting ? .tools : .formatting
+                    }
+                }
+                if ideasOK {
+                    barIcon("lightbulb", face == .ideas ? "Hide ideas" : "Idea starters", id: "compose.tool.ideas", active: face == .ideas, accent: accent) {
+                        barFace = face == .ideas ? .tools : .ideas
+                    }
+                }
                 ComposerReadingChip(text: store.draft.text)
                 if let limit = caps.characterLimit, limit > 0 {
                     CharacterRing(count: store.draft.text.count, limit: limit, accent: accent)
                 }
-                AudiencePicker(selection: Binding(
-                    get: { store.draft.audience },
-                    set: { store.setAudience($0) }
-                ))
-                .controlSize(.small)
-                .accessibilitySortPriority(90)
             }
             .padding(.horizontal, ModulaSpacing.xs)
             .padding(.vertical, 6)
-            .modulaGlass(in: Capsule(), interactive: false, specular: true)
+            .modulaGlass(in: Capsule(), interactive: false, neverClear: true, borderless: true)
             // Emoji suggestions for the word you just typed float above the bar (layout-neutral overlay).
             .overlay(alignment: .topLeading) {
                 ComposerEmojiSuggestions(word: store.emojiSuggestionWord) { emoji in
@@ -1575,6 +1790,7 @@ struct CreationStudioView: View {
         .padding(.bottom, 6)
         .padding(.top, ModulaSpacing.xxs)
         .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: mediaStage)
+        )
     }
 
     private var stageMotion: Animation {
@@ -1613,7 +1829,7 @@ struct CreationStudioView: View {
         return n > 1 ? max(2, min(14, free / CGFloat(n - 1))) : 2
     }
 
-    private func barIcon(_ symbol: String, _ label: String, id: String, active: Bool = false, accent: Color, action: @escaping () -> Void) -> some View {
+    private func barIcon(_ symbol: String, _ label: String, id: String, active: Bool = false, accent: Color, dimmed: Bool = false, hint: String? = nil, action: @escaping () -> Void) -> some View {
         Button {
             HapticEngine.shared.play(.selection)
             action()
@@ -1621,14 +1837,17 @@ struct CreationStudioView: View {
             ComposerBarIconLabel(symbol: symbol, accent: accent, active: active)
         }
         .buttonStyle(ComposerBarButtonStyle())
+        // Dimmed, never disabled: the tap is how the reason is said.
+        .opacity(dimmed ? 0.35 : 1)
         .accessibilityLabel(label)
+        .accessibilityHint(hint ?? "")
         .accessibilityIdentifier(id)
     }
 
-    private func writingCanvas(_ store: CreationStudioStore) -> some View {
+    private func writingCanvas(_ store: CreationStudioStore) -> AnyView {
         let accent = app.appearance.liveAccent
         _ = accent
-        return ModulaRichTextEditor(
+        return AnyView(ModulaRichTextEditor(
             text: Binding(
                 get: { store.draft.text },
                 set: { store.handlePaste($0) }
@@ -1638,7 +1857,21 @@ struct CreationStudioView: View {
             spellCheck: ModulaPreferences.composerAutocorrect,
             autocapitalize: ModulaPreferences.composerAutoCapitalise,
             maxLines: 40,
-            onSelectionChange: { store.refreshSuggestions(for: store.draft.text) }
+            onSelectionChange: { store.refreshSuggestions(for: store.draft.text) },
+            keyboardIdentity: ModulaRecordingIdentity.key(accountId: app.auth.account?.accountId, actingActorId: app.actingActor.actingActorId),
+            keyboardEligible: true,
+            keyboardFormatting: ModulaKeyboardFormatting(
+                controller: rich, onLink: { linkSheet = .link }, onTranslate: nil),
+            onModulaKeyboardChange: { modulaKeyboardShowing = $0 },
+            // The keyboard's emoji key opens the same media panel the
+            // format bar's emoji button opens, stepping aside the same
+            // way: focus off, media stage collapsed, panel up.
+            onKeyboardEmojiPanel: {
+                requestedExtensionID = nil
+                editorFocused = false
+                withAnimation(stageMotion) { mediaStage = .collapsed }
+                mediaPanelActive = true
+            }
         )
         .frame(minHeight: 110, alignment: .topLeading)
         .overlay(alignment: .topLeading) {
@@ -1646,6 +1879,9 @@ struct CreationStudioView: View {
                 Text(placeholder(store))
                     .foregroundStyle(.tertiary)
                     .padding(.top, 11)
+                    // The editor has no leading inset, so the caret
+                    // struck through the placeholder's first letter.
+                    .padding(.leading, 3)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -1673,16 +1909,18 @@ struct CreationStudioView: View {
                 }
             }
         }
+        )
     }
 
-    private func unavailable(_ store: CreationStudioStore) -> some View {
-        ModulaEmptyState(
+    private func unavailable(_ store: CreationStudioStore) -> AnyView {
+        AnyView(ModulaEmptyState(
             title: store.draft.kind.title,
             message: store.unavailableCopy,
             symbol: "slash.circle"
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityIdentifier("compose.unavailable")
+        )
     }
 
     private func placeholder(_ store: CreationStudioStore) -> String {
@@ -1743,7 +1981,10 @@ struct CreationStudioView: View {
         // Photo / video entries open straight into their media stage. The editor stays
         // unfocused there: focusing it collapses the stage (see onChange of editorFocused),
         // which would undo the entry the user just tapped.
-        editorFocused = !created.kindUnavailable && initialMediaStage == .collapsed
+        // Never into a pending restore prompt: the keyboard and the
+        // dialog would fight over the presenting sheet. Answering the
+        // prompt focuses the editor instead.
+        editorFocused = !created.kindUnavailable && !created.showRestorePrompt && initialMediaStage == .collapsed
         if !created.kindUnavailable {
             mediaStage = initialMediaStage
         }
@@ -1791,7 +2032,10 @@ struct CreationStudioView: View {
     /// Genuinely unanimated camera handoff: implicit
     /// .animation(value: mediaStage) modifiers would otherwise animate
     /// the collapse under the presenting cover, ghosting both chromes.
-    private func presentCameraUnanimated() {
+    private func presentCameraUnanimated(_ store: CreationStudioStore) {
+        // The one camera funnel, dock and media stage both: a full
+        // draft is refused before capture, never after it.
+        guard !store.refuseAttachStartIfFull() else { return }
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
@@ -1876,7 +2120,14 @@ struct CreationStudioView: View {
     }
 
     private func restoreBinding(_ store: CreationStudioStore) -> Binding<Bool> {
-        Binding(get: { store.showRestorePrompt }, set: { store.showRestorePrompt = $0 })
+        Binding(
+            get: { restorePromptArmed && store.showRestorePrompt },
+            set: { if !$0 { store.showRestorePrompt = false } }
+        )
+    }
+
+    private func focusEditorAfterRestore(_ store: CreationStudioStore) {
+        editorFocused = !store.kindUnavailable && initialMediaStage == .collapsed
     }
 
     private func exitBinding(_ store: CreationStudioStore) -> Binding<Bool> {
@@ -2036,6 +2287,25 @@ private struct ComposerLinkSheetItem: Identifiable {
 // MARK: - Link preview card (LinkPresentation, on device)
 
 enum ComposerLinkDetector {
+    /// The gate, in one place: no capability or a structured link
+    /// already on the draft means no preview URL at all, so the card
+    /// is never built and nothing is fetched. Hidden/spoiler content
+    /// is redacted inside `firstURL` before detection, as before.
+    static func previewURL(in text: String, capabilities: CreationCapabilities, hasStructuredLink: Bool) -> URL? {
+        guard capabilities.linkPreview, !hasStructuredLink else { return nil }
+        return firstURL(in: text)
+    }
+
+    /// Defence in depth for the fetch itself, and the test seam: a
+    /// disabled preview, or a non-external link (a modula route, an
+    /// unavailable modula address, a reserved flow that may carry a
+    /// token), does not call the fetcher even if a card was somehow
+    /// built. The card's only fetch goes through here.
+    @MainActor static func loadPreview<Value>(enabled: Bool, url: URL, fetch: @MainActor () async throws -> Value) async throws -> Value? {
+        guard enabled, ModulaIncomingLink.isExternalWeb(url) else { return nil }
+        return try await fetch()
+    }
+
     static func firstURL(in text: String) -> URL? {
         let text = ModulaRichText.redactingHiddenContent(in: text)
         guard text.contains("."), let detector = ModulaLinkDetector.shared else { return nil }
@@ -2048,12 +2318,35 @@ enum ComposerLinkDetector {
 
 struct ComposerLinkPreviewCard: View {
     let url: URL
+    /// The capability, carried in: off renders nothing and fetches
+    /// nothing, whatever the call site did.
+    let isEnabled: Bool
+
+    /// The fetch task is keyed by the gate as well as the URL, never
+    /// the URL alone: if the capability changes under a mounted card
+    /// with the same URL, SwiftUI cancels the old task and starts a
+    /// fresh one, so enabling can fetch and disabling clears the
+    /// metadata and fetches nothing. A URL-only identity would leave
+    /// whichever state the card first mounted with.
+    struct TaskID: Equatable {
+        let url: URL
+        let isEnabled: Bool
+    }
+
+    var taskID: TaskID { TaskID(url: url, isEnabled: isEnabled) }
+
     @State private var metadata: LPLinkMetadata?
     @State private var failed = false
 
+    /// Only an external web link gets a preview; a modula or reserved
+    /// link renders nothing rather than a spinner that never resolves.
+    private var canPreview: Bool { isEnabled && ModulaIncomingLink.isExternalWeb(url) }
+
     var body: some View {
         Group {
-            if let metadata {
+            if !canPreview {
+                EmptyView()
+            } else if let metadata {
                 ComposerLinkView(metadata: metadata)
                     .frame(maxWidth: .infinity)
                     .frame(height: 96)
@@ -2067,19 +2360,26 @@ struct ComposerLinkPreviewCard: View {
                 .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
             }
         }
-        .accessibilityLabel("Link preview for \(url.host() ?? url.absoluteString)")
-        .task(id: url) {
+        .accessibilityLabel(canPreview ? "Link preview for \(url.host() ?? url.absoluteString)" : "")
+        .accessibilityHidden(!canPreview)
+        .task(id: taskID) {
             metadata = nil
             failed = false
+            guard canPreview else { return }
             try? await Task.sleep(for: .milliseconds(450))   // debounce while typing
             guard !Task.isCancelled else { return }
-            let provider = LPMetadataProvider()
-            provider.timeout = 8
             do {
-                let result = try await provider.startFetchingMetadata(for: url)
+                let result = try await ComposerLinkDetector.loadPreview(enabled: isEnabled, url: url) {
+                    let provider = LPMetadataProvider()
+                    provider.timeout = 8
+                    return try await provider.startFetchingMetadata(for: url)
+                }
                 guard !Task.isCancelled else { return }
                 metadata = result
             } catch {
+                // A cancelled task (URL or gate changed) must not
+                // write its failure over the fresh task's state.
+                guard !Task.isCancelled else { return }
                 failed = true
             }
         }
@@ -2350,6 +2650,42 @@ enum PanelExtensionMediaDownload {
                 return
             }
             continuation?.resume(returning: (data, mimeType))
+        }
+    }
+}
+
+
+/// The faces of the composer's one bar (audit candidate 5: the studio
+/// used to stack three toolbars — idea starters in the scroll, a
+/// formatting row above the bar, and the bar itself).
+enum ComposerBarFace: Equatable {
+    case tools, formatting, ideas
+}
+
+enum ComposerBarPolicy {
+    /// Formatting may take the bar's face only under the conditions
+    /// the standalone bar used: editor focused, the modula keyboard
+    /// not already owning formatting, not recording, kind available.
+    static func formattingAvailable(editorFocused: Bool, formattingInKeyboard: Bool, isRecording: Bool, kindUnavailable: Bool) -> Bool {
+        editorFocused && !formattingInKeyboard && !isRecording && !kindUnavailable
+    }
+
+    /// Idea starters may take the bar's face only under the
+    /// conditions the in-scroll block used: an empty post draft with
+    /// no media, the media stage closed, and the starters not hidden
+    /// for good.
+    static func ideasAvailable(isPost: Bool, textIsEmpty: Bool, hasMedia: Bool, kindUnavailable: Bool, mediaExpanded: Bool, startersHidden: Bool) -> Bool {
+        isPost && textIsEmpty && !hasMedia && !kindUnavailable && !mediaExpanded && !startersHidden
+    }
+
+    /// The requested face, or Tools when its conditions have gone
+    /// (text typed, keyboard switched, recording started): the bar
+    /// never shows a face whose actions no longer apply.
+    static func effective(requested: ComposerBarFace, formattingAvailable: Bool, ideasAvailable: Bool) -> ComposerBarFace {
+        switch requested {
+        case .formatting: return formattingAvailable ? .formatting : .tools
+        case .ideas: return ideasAvailable ? .ideas : .tools
+        case .tools: return .tools
         }
     }
 }

@@ -711,10 +711,10 @@ struct CommunityLocalPollView: View {
                     CommunityLocalPanel {
                         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
                             if !row.comment.text.isEmpty {
-                                Text(row.comment.text)
+                                Text(ModulaRichText.plainText(row.comment.text))
                                     .font(.subheadline)
                             }
-                            CommentPollView(poll: row.poll) { option in
+                            CommentPollView(poll: row.poll, votePaused: app.actingActor.isActingAsNonPrimary) { option in
                                 Task { await vote(row, option: option) }
                             }
                         }
@@ -750,6 +750,10 @@ struct CommunityLocalPollView: View {
             message = "Sign in to Modula to vote."
             return
         }
+        // The same seam the comments sheet checks: this listing used
+        // to call the repository directly, so a comment-poll vote
+        // here would still have gone out as the primary.
+        guard !(await app.client.primaryOnlyEngagementIsPaused(.commentPollVote)) else { return }
         let id = postID.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             let repository = GreenfieldPostRepository(client: app.client)

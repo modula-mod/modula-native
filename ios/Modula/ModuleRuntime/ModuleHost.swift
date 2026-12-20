@@ -158,27 +158,32 @@ struct ModuleHost: View {
             }
         }
         .sheet(isPresented: $showsModuleInfo) {
-            NavigationStack {
-                Form {
-                    LabeledContent("Module", value: session?.manifest.name ?? "Module")
-                    if let version = displayedVersion {
-                        LabeledContent("Version", value: version)
-                    }
-                    // When the running frontend is older than the installed release
-                    // (stale slot), say so plainly instead of hiding the gap.
-                    if let installed = app.catalogue.installations[moduleID]?.version,
-                       let running = session?.manifest.version, running != installed {
-                        LabeledContent("Running version", value: running)
-                    }
-                }
-                .navigationTitle("Module info")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { showsModuleInfo = false }
+            Group {
+                ModulaSheet(sizing: .form) {
+                    NavigationStack {
+                        Form {
+                            LabeledContent("Module", value: session?.manifest.name ?? "Module")
+                            if let version = displayedVersion {
+                                LabeledContent("Version", value: version)
+                            }
+                            // When the running frontend is older than the installed release
+                            // (stale slot), say so plainly instead of hiding the gap.
+                            if let installed = app.catalogue.installations[moduleID]?.version,
+                               let running = session?.manifest.version, running != installed {
+                                LabeledContent("Running version", value: running)
+                            }
+                        }
+                        .navigationTitle("Module info")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { showsModuleInfo = false }
+                            }
+                        }
                     }
                 }
             }
+            .modulaSheetStyle()
         }
         #if DEBUG
         .sheet(isPresented: $showLifecycleLab) {
@@ -204,6 +209,12 @@ struct ModuleHost: View {
             }
         }
         .onChange(of: appearance) { _, value in if let session { app.runtime.update(value, session: session) } }
+        .task(id: session?.id) {
+            // `surface.close` asks; the module placement dismisses.
+            if let session {
+                app.runtime.registerSurfaceHandlers(session, close: { app.navigation.close() })
+            }
+        }
         // Hidden ≠ closed: suspend so tab switches and pushed routes keep the module alive.
         // Real teardown happens when the surface is dismantled (ReactNativeViewController.stop).
         .onDisappear {

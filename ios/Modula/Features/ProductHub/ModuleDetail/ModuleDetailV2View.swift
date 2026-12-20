@@ -261,9 +261,11 @@ struct ModuleDetailV2View: View {
         }
         .sheet(item: $zoomedShot) { shot in
             Group {
-                ModuleArtImage(source: shot.source, contentMode: .fit) { Color.clear }
-                    .padding()
-                    .accessibilityLabel(shot.alt)
+                ModulaSheet(sizing: .full) {
+                    ModuleArtImage(source: shot.source, contentMode: .fit) { Color.clear }
+                        .padding()
+                        .accessibilityLabel(shot.alt)
+                }
             }
             .modulaSheetStyle()
         }
@@ -342,7 +344,7 @@ struct ModuleDetailV2View: View {
                 .padding(.bottom, 48)
             }
             .modulaSoftScrollEdge()
-            .refreshable {
+            .modulaRefreshable {
                 await app.catalogue.load()
                 await app.catalogue.loadListing(moduleID, force: true)
                 // Audit 11: a refresh re-verifies the sections that can fail,
@@ -712,7 +714,7 @@ struct ModuleDetailV2View: View {
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 12) {
-                        ForEach(art.screenshots) { shot in
+                        ForEach(Array(art.screenshots.enumerated()), id: \.element.id) { index, shot in
                             Button { zoomedShot = shot } label: {
                                 VStack(alignment: .leading, spacing: 8) {
                                     ModuleArtImage(source: shot.source) {
@@ -736,13 +738,24 @@ struct ModuleDetailV2View: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(shot.alt)
+                            // Find 434: the fade is visual only, so the
+                            // cards stay discrete and each says where it is.
+                            .accessibilityValue("\(index + 1) of \(art.screenshots.count)")
                             .accessibilityHint("Shows the screenshot larger")
                         }
                     }
                     .scrollTargetLayout()
                 }
-                .modulaHorizontalRail()
+                // Find 621: edge to edge, first and last screenshot
+                // resting on the content inset; view alignment honours
+                // the same scroll content margins.
+                .modulaEdgeToEdgeRail()
                 .scrollTargetBehavior(.viewAligned)
+                // Find 434: a media rail, so the capped edge cue belongs
+                // here; plain under Reduce Motion, Effects Off or Low
+                // Power, a solid fade under Reduce Transparency. An
+                // overlay fade, never a shader around the ScrollView.
+                .modulaScrollEdgeFade()
                 .accessibilityIdentifier("module.screenshots")
             }
         }

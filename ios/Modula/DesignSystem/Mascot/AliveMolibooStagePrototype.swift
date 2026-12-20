@@ -14,9 +14,11 @@ import SwiftUI
 // Art said plainly: the A1 audit found eyes only in normal/happy/spiral,
 // no brows, static ellipse feet and nub arms. The narrow eye, brows,
 // open grin, paws and toed feet below are new original vector parts, not
-// final character art; wink, proud, curious, surprised, thinking and
-// focused faces still do not exist, so work is a still figure and a
-// label rather than mimed typing. A human judges charm before any scale.
+// final character art. Slice 2 (D1) added the proud eye/mouth pair here
+// and the wink/smirking pair in the sprite painter; curious, surprised,
+// thinking and focused faces still do not exist, so work is a still
+// figure and a label rather than mimed typing. A human judges charm
+// before any scale.
 //
 // Sleep, work and celebration have no buttons here on purpose: they
 // exist only when a caller hands in a real `AliveMolibooSignal`.
@@ -185,6 +187,17 @@ struct AliveMolibooStagePrototypeView: View {
     /// This being's own derived voice, or nil for the prototype, which
     /// is nobody's Moliboo and stays silent.
     var voice: MolibooVoice?
+    /// The World's current mode (Slice 2): posture for the life
+    /// driver — tempo, amplitude, gaze and mischief leans.
+    var mode: MolibooMode = .companion
+    /// The World's most pressing need, when the need bubble is
+    /// showing: the driver glances at it (and, for hunger, at the
+    /// Full ring first). Nil when no bubble stands.
+    var topNeed: MolibooNeed?
+    /// A one-shot glance request from the owner (the care control
+    /// just tapped): `glanceToken` changing fires `glanceTarget`.
+    var glanceTarget: MolibooLifeGlance = .user
+    var glanceToken = 0
 
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     private var reduceMotion: Bool { systemReduceMotion || forceReduceMotion }
@@ -194,38 +207,12 @@ struct AliveMolibooStagePrototypeView: View {
     /// account (AccountScopedDefaultsPurge). Never a DNA verdict.
     @AppStorage("moliboo.alive.teasing") private var teasingRaw = AliveMolibooTeasing.gentle.rawValue
     private var teasing: AliveMolibooTeasing { AliveMolibooTeasing(rawValue: teasingRaw) ?? .gentle }
-    @State private var movement: AliveMolibooMovement = .rest
-    /// Only ever drawn while `expressionUntil` is still ahead; nil (as
-    /// on appear) means the resting face, or sleepy when dozing.
-    @State private var expression: AliveMolibooExpression = .neutral
-    @State private var movementStartedAt = Date()
-    @State private var expressionStartedAt = Date()
-    @State private var expressionUntil: Date?
-    @State private var journey = AliveMolibooTravel()
-    @State private var facing: Double = 1
-    @State private var gazeFrom = MolibooRigPoint(x: 0, y: 0)
-    @State private var gazeTo = MolibooRigPoint(x: 0, y: 0)
-    @State private var gazeChangedAt = Date()
-    @State private var impulseAt: Date?
-    @State private var impulses: [String: Double] = [:]
-    @State private var tickleBurst = 0
-    @State private var lastTickleAt: Date?
+    /// The one owner of this figure's life (Slice 2): movement,
+    /// expression, journey, gaze, springs, touch and the ambient
+    /// cycle all live in the driver; this view is its stage, its
+    /// gesture surface and its sound desk.
+    @State private var driver: MolibooLifeDriver
     @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-    /// Unanswered ambient teases this visit. Any real interaction
-    /// resets it; the policy only ever stops, never escalates.
-    @State private var ignoredTeases = 0
-    /// Ambient life yields to the person: no beat starts within a few
-    /// seconds of a tap, a care reaction or a bounce.
-    @State private var lastInteractionAt: Date?
-    /// Where the ambient cycle has got to this visit. State, not a
-    /// loop local, so a fence change restarting the task continues
-    /// the cycle instead of replaying the greeting jump every time.
-    @State private var ambientIndex = 0
-    /// Sprite touch reaction (2026-12-13): rig springs never reached the
-    /// sprite, so a poke was invisible. Real signals and dozing outrank it.
-    @State private var spriteReaction: MolibooSpriteState?
-    @State private var spriteReactionStartedAt = Date()
-    @State private var spriteReactionUntil: Date?
 
     init(rig: MolibooRig, providedName: String? = nil, signal: AliveMolibooSignal = .none,
          focusOrDND: Bool = false, soundFences: MolibooSoundFences = MolibooSoundFences(),
@@ -238,7 +225,9 @@ struct AliveMolibooStagePrototypeView: View {
          externalGaze: Double? = nil, dozing: Bool = false,
          transientExpression: AliveMolibooExpression? = nil, bounceToken: Int = 0,
          careReaction: AliveMolibooCareReaction? = nil, outfit: ResidentOutfit = .bare, ambientLife: Bool = true,
-         onReaction: ((String, Double) -> Void)? = nil, voice: MolibooVoice? = nil) {
+         onReaction: ((String, Double) -> Void)? = nil, voice: MolibooVoice? = nil,
+         mode: MolibooMode = .companion, topNeed: MolibooNeed? = nil,
+         glanceTarget: MolibooLifeGlance = .user, glanceToken: Int = 0) {
         self.rig = rig
         self.providedName = providedName
         self.signal = signal
@@ -261,6 +250,21 @@ struct AliveMolibooStagePrototypeView: View {
         self.ambientLife = ambientLife
         self.onReaction = onReaction
         self.voice = voice
+        self.mode = mode
+        self.topNeed = topNeed
+        self.glanceTarget = glanceTarget
+        self.glanceToken = glanceToken
+        let driver = MolibooLifeDriver(rig: rig, style: style, personality: personality,
+                                       clipNames: clipNames, words: words, compact: compact)
+        driver.signal = signal
+        driver.focusOrDND = focusOrDND
+        driver.dozing = dozing
+        driver.restingExpression = restingExpression
+        driver.externalGaze = externalGaze
+        driver.ambientLife = ambientLife
+        driver.outfit = outfit
+        driver.mode = mode
+        self._driver = State(initialValue: driver)
     }
 
     private var name: String { AliveMolibooNaming.displayName(provided: providedName) }
@@ -275,30 +279,37 @@ struct AliveMolibooStagePrototypeView: View {
                                  dozing: dozing, reduceMotion: reduceMotion,
                                  lowPower: lowPower, sceneActive: scenePhase == .active)
     }
-    private func sound(_ cue: MolibooVoiceCue, _ origin: MolibooSoundOrigin,
-                       travelSeconds: Double = 0) {
-        MolibooSounds.play(cue, voice: voice, origin: origin,
-                           fences: stageSoundFences, travelSeconds: travelSeconds)
-    }
+    /// Whether the behaviour plan would let this figure roam right
+    /// now, from the driver's one context.
+    private var roamingPermitted: Bool { driver.roamingPermitted }
 
-    /// Whether the behaviour plan would let this figure roam right now.
-    /// Asked of the plan itself (as a walk, a travelling
-    /// movement), so a real signal, Reduce Motion, Low Power, or any
-    /// fence the plan gains later all answer here in one place.
-    private var roamingPermitted: Bool {
-        !dozing && AliveMolibooBehaviour.plan(
-            behaviourContext(movement: .walk, expression: restingExpression)).allowsRoaming
-    }
-
-    /// The one context every plan and scheduler decision here reads,
-    /// so a fence can never be honoured in one place and missed in
-    /// another. Teasing and the ignored count included.
-    private func behaviourContext(movement: AliveMolibooMovement,
-                                  expression: AliveMolibooExpression) -> AliveMolibooContext {
-        AliveMolibooContext(
-            movement: movement, expression: expression, signal: signal,
-            teasing: teasing, ignoredTeases: ignoredTeases, focusOrDND: focusOrDND,
-            reduceMotion: reduceMotion, lowPower: lowPower, words: words)
+    /// Push every current input into the driver and re-install its
+    /// side-effect handlers against this body's fences. Called on
+    /// appear and from every input's change handler, before the
+    /// driver's own event method runs, so the driver never decides
+    /// from a value this view has already moved past.
+    private func syncDriver() {
+        driver.signal = signal
+        driver.focusOrDND = focusOrDND
+        driver.dozing = dozing
+        driver.restingExpression = restingExpression
+        driver.externalGaze = externalGaze
+        driver.teasing = teasing
+        driver.reduceMotion = reduceMotion
+        driver.lowPower = lowPower
+        driver.sceneActive = scenePhase == .active
+        driver.ambientLife = ambientLife
+        driver.outfit = outfit
+        driver.mode = mode
+        driver.style = style
+        driver.reactionHandler = onReaction
+        let fences = stageSoundFences
+        let voice = voice
+        driver.soundHandler = { cue, origin, travelSeconds in
+            MolibooSounds.play(cue, voice: voice, origin: origin,
+                               fences: fences, travelSeconds: travelSeconds)
+        }
+        driver.hapticHandler = { HapticEngine.shared.play(.selection) }
     }
 
     /// The ambient task's identity: every plain input it decides from,
@@ -335,151 +346,53 @@ struct AliveMolibooStagePrototypeView: View {
             for: Notification.Name.NSProcessInfoPowerStateDidChange)) { _ in
             lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
-        .onChange(of: signal) { _, _ in
-            movementStartedAt = Date()
-            expressionStartedAt = Date()
-            spriteReaction = nil; spriteReactionUntil = nil
+        .onAppear { syncDriver() }
+        .onChange(of: lowPower) { _, _ in syncDriver() }
+        .onChange(of: teasing) { _, _ in syncDriver() }
+        .onChange(of: externalGaze) { _, _ in syncDriver() }
+        .onChange(of: restingExpression) { _, _ in syncDriver() }
+        .onChange(of: mode) { _, _ in syncDriver() }
+        .onChange(of: outfit) { _, _ in syncDriver() }
+        .onChange(of: scenePhase) { _, _ in syncDriver() }
+        .onChange(of: signal) { old, new in
+            syncDriver()
+            driver.signalChanged(from: old, to: new)
         }
         .onChange(of: roamingPermitted) { _, permitted in
-            // Disabling the controls never stopped a journey already
-            // started. The moment the plan forbids roaming — quiet
-            // hours, work, blocked, a milestone, Reduce Motion or Low
-            // Power — settle at the fraction reached, so the figure
-            // cannot keep sliding to a target it is no longer allowed
-            // to travel to.
-            if !permitted { settle() }
+            driver.roamingPermissionChanged(to: permitted)
         }
-                .onChange(of: dozing) { was, isDozing in
-            if isDozing { settle(); spriteReaction = nil; spriteReactionUntil = nil; sound(.sleep, .ambient) }
-            else if was, compact, !signal.isReal, !focusOrDND { react(.wakeStretch) }
+        .onChange(of: dozing) { was, _ in
+            syncDriver()
+            driver.dozingChanged(was: was)
         }
         .onChange(of: focusOrDND) { _, fenced in
-            // The plan fences only teasing for Focus/DND, so roaming
-            // still reads permitted and the handler above never fires:
-            // switching to Focus on the mode rail must stop a journey
-            // already started here, not only in the ambient task.
-            if fenced { settle(); expressionUntil = nil }
+            syncDriver()
+            driver.focusChanged(to: fenced)
         }
         .onChange(of: transientExpression) { _, reaction in
-            // The World's real reaction, worn by the rig instead of
-            // discarded. The plan still fences it (quiet, work and a
-            // milestone outrank it; Reduce Motion holds it as a pose).
-            guard compact, let reaction else { return }
-            lastInteractionAt = Date()
-            show(reaction, for: 2.5)
+            syncDriver()
+            driver.transientChanged(to: reaction)
         }
         .onChange(of: careReaction) { _, care in
-            guard compact, !dozing, !signal.isReal, let care else { return }
-            lastInteractionAt = Date(); ignoredTeases = 0; settle()
-            switch care.kind {
-            case .dance: react(.dance, cycles: 2, origin: .care)
-            case .feed: react(.munch, origin: .care)
-            case .cuddle: react(.nuzzle, origin: .care)
-            case .bath: react(.bathBubbles, origin: .care)
-            }
+            syncDriver()
+            driver.careChanged(to: care)
         }
         .onChange(of: bounceToken) { _, _ in
-            guard compact, !dozing, !signal.isReal else { return }
-            lastInteractionAt = Date()
-            ignoredTeases = 0
-            startJump(origin: .direct)
+            syncDriver()
+            driver.bounceChanged()
         }
-        .task(id: ambientFences) { await runAmbient(fences: ambientFences) }
-    }
-
-    // MARK: - Ambient life (compact World stage)
-
-    /// Plays the pure scheduler's cycle while the World stage is on
-    /// screen, under exactly the fences this task was keyed on. Any
-    /// fence change — a saved Focus arriving after load, the mode
-    /// rail, DND, dozing, a real signal, Reduce Motion, Low Power,
-    /// teasing, the resting emotion, the scene — cancels this loop
-    /// and starts one holding the current value, so no beat is ever
-    /// decided from a captured earlier body. Fenced, the task settles
-    /// the figure where it stands, drops any beat face still showing,
-    /// and ends: clearing the fence changes the identity, and that is
-    /// what starts life again. A beat never interrupts the person:
-    /// taps and care reactions hold the cycle for a few seconds.
-    private func runAmbient(fences: AliveMolibooAmbientFences) async {
-        guard fences.compact else { return }
-        #if DEBUG
-        // The same hook that silences the World's launch wake, so UI
-        // snapshots never race the greeting jump.
-        if ProcessInfo.processInfo.arguments.contains("-MOLWorldNoLaunchWake") { return }
-        #endif
-        guard fences.allowsAmbient else {
-            settle()
-            expressionUntil = nil
-            return
+        .onChange(of: topNeed) { _, need in
+            syncDriver()
+            driver.noteNeed(need)
         }
-        while !Task.isCancelled {
-            if let lastInteractionAt, Date().timeIntervalSince(lastInteractionAt) < 4 {
-                try? await Task.sleep(for: .seconds(0.5))
-                continue
-            }
-            // A reaction face still showing is not ours to paint over,
-            // even when its arrival is what restarted this task.
-            if let expressionUntil, expressionUntil > Date() {
-                try? await Task.sleep(for: .seconds(0.25))
-                continue
-            }
-            guard !Task.isCancelled, let beat = AliveMolibooAmbientScheduler.beat(
-                index: ambientIndex,
-                context: fences.context(ignoredTeases: ignoredTeases),
-                dozing: fences.dozing) else { return }
-            let beatStartedAt = Date()
-            // Q13: one wave, on the first beat of the visit only.
-            // ambientIndex is visit state, so a fence restart or a
-            // later cycle can never replay it, and allowsAmbient has
-            // already fenced Focus/DND, dozing, real signals, Reduce
-            // Motion and Low Power. A sleepy or shy resting face keeps
-            // its subdued greeting rather than performing cheer.
-            if ambientIndex == 0, spriteCapable {
-                settle()
-                if ![.sleepy, .shy].contains(fences.restingExpression) {
-                    show(.smile, for: beat.expressionSeconds)
-                }
-                react(.wave, sound: false)   // never a sound on load
-            } else if let flourish = MolibooLife.flourish(index: ambientIndex, beat: beat,
-                                                          spriteCapable: spriteCapable) {
-                settle()
-                show(beat.expression, for: beat.expressionSeconds)
-                react(flourish, origin: .ambient)
-            } else {
-                applyAmbient(beat)
-            }
-            ambientIndex += 1
-            do { try await Task.sleep(for: .seconds(beat.holdSeconds)) }
-            catch { return } // Cancelled: the next fences own the stage.
-            // A tease nobody answered counts once, after it has been
-            // seen. Gentle then stops teasing this visit; any tap or
-            // care reaction resets the count.
-            if beat.expression == .tease,
-               lastInteractionAt.map({ $0 <= beatStartedAt }) ?? true {
-                ignoredTeases += 1
-            }
+        .onChange(of: glanceToken) { _, _ in
+            syncDriver()
+            driver.glance(glanceTarget)
         }
-    }
-
-    private var spriteCapable: Bool {
-        guard let identity = style.identity else { return false }
-        return MolibooSpriteOutfit.resolve(outfit, family: identity.family) != nil
-    }
-
-    private func applyAmbient(_ beat: AliveMolibooAmbientBeat) {
-        switch beat.movement {
-        case .walk, .run:
-            if let target = beat.targetFraction {
-                travel(toFraction: target, fast: beat.movement == .run,
-                       duration: beat.travelSeconds, origin: .ambient)
-            }
-        case .jump:
-            startJump(origin: .ambient, laughing: beat.expression == .laugh)
-        case .rest:
-            settle()
-            if beat.expression == .tease { sound(.tease, .ambient) }
+        .task(id: ambientFences) {
+            syncDriver()
+            await driver.runAmbient(fences: ambientFences)
         }
-        show(beat.expression, for: beat.expressionSeconds)
     }
 
     // MARK: - Stage
@@ -490,7 +403,7 @@ struct AliveMolibooStagePrototypeView: View {
         TimelineView(.animation(minimumInterval: reduceMotion ? 1 : (lowPower ? 1.0 / 15 : (compact ? 1.0 / 30 : 1.0 / 60)),
                                 paused: scenePhase != .active)) { timeline in
             GeometryReader { geometry in
-                let scene = makeScene(at: timeline.date)
+                let scene = driver.scene(at: timeline.date)
                 ZStack(alignment: .bottomLeading) {
                     if !compact {
                         RoundedRectangle(cornerRadius: 24, style: .continuous)
@@ -507,7 +420,7 @@ struct AliveMolibooStagePrototypeView: View {
                         AliveMolibooRigRenderer.draw(rig: rig, frame: scene.frame,
                                                      in: context, size: size,
                                                      centreFraction: scene.centreFraction,
-                                                     facing: facing, style: style,
+                                                     facing: driver.facing, style: style,
                                                      drawsGround: !compact, largeFigure: compact,
                                                      outfit: outfit,
                                                      motion: WearableMotion(
@@ -516,10 +429,8 @@ struct AliveMolibooStagePrototypeView: View {
                         }
                         var effects = context
                         MolibooStageEffects.draw(
-                            state: signal.isReal || dozing ? nil
-                                : MolibooLife.drawnReaction(spriteReaction,
-                                                            spriteCapable: scene.sprite != nil),
-                            startedAt: spriteReactionStartedAt, until: spriteReactionUntil,
+                            state: scene.effectState,
+                            startedAt: scene.effectStartedAt, until: scene.effectUntil,
                             at: timeline.date, centreFraction: scene.centreFraction,
                             size: size, largeFigure: compact,
                             still: reduceMotion || lowPower, in: &effects)
@@ -539,67 +450,6 @@ struct AliveMolibooStagePrototypeView: View {
             }
         }
         .frame(height: compact ? nil : 330)
-    }
-
-    private struct Scene {
-        var plan: AliveMolibooPlan
-        var frame: MolibooRigFrame
-        var centreFraction: Double
-        var gaze: MolibooRigPoint
-        var sprite: (look: MolibooSpriteLook, pose: MolibooSpritePose, items: [String])?
-        /// What is actually drawn, in words. A standing sprite reaction
-        /// names itself, so VoiceOver hears Dancing or Waking up rather
-        /// than the resting plan underneath it.
-        var statusLabel: String
-    }
-
-    /// Clean sprite for a DNA v2 being, dressed or bare (2026-12-13).
-    /// MolibooSpriteOutfit is the no-drop gate: if any equipped piece is
-    /// unknown, wrong-slot, art-pruned or family-impossible on the sprite
-    /// body (an orb's lantern — fins, no paw), the whole being keeps the
-    /// old rig rather than showing a partial outfit. v1 keeps the rig:
-    /// changing a born being's look is Andrei's call.
-    private func spriteScene(plan: AliveMolibooPlan, gaze: MolibooRigPoint,
-                             at date: Date)
-        -> (look: MolibooSpriteLook, pose: MolibooSpritePose, items: [String])? {
-        guard let identity = style.identity,
-              let items = MolibooSpriteOutfit.resolve(outfit, family: identity.family)
-        else { return nil }
-        let look = MolibooSpriteAdapter.look(identity)
-        if let spriteReaction, let spriteReactionUntil, spriteReactionUntil > date,
-           !signal.isReal, !dozing {
-            let still = plan.isStill || reduceMotion
-                || (lowPower && [.dance, .celebrate, .shakeDry, .wakeStretch].contains(spriteReaction))
-            return (look, MolibooSpriteClips.pose(
-                state: spriteReaction, family: look.family,
-                at: max(0, date.timeIntervalSince(spriteReactionStartedAt)),
-                facing: facing, tempo: personality.tempo,
-                reduceMotion: still, lowPower: lowPower), items)
-        }
-        // Milestone timing lives in the adapter, behind the same
-        // real-signal and dozing fences as every other state.
-        let state = MolibooSpriteAdapter.stageState(
-            plan: plan, signal: signal, dozing: dozing,
-            milestoneElapsed: date.timeIntervalSince(expressionStartedAt))
-        if state == .idle, !reduceMotion, hypot(gaze.x, gaze.y) > 0.45,
-           let degrees = MolibooSpriteClips.lookDegrees(dx: gaze.x, dy: gaze.y) {
-            var pose = MolibooSpriteClips.look(degrees: degrees, family: look.family)
-            pose.facing = facing; pose.tiltDeg *= facing
-            return (look, pose, items)
-        }
-        let started = [.run, .jump].contains(state) ? movementStartedAt : expressionStartedAt
-        var pose = MolibooSpriteClips.pose(
-            state: state, family: look.family,
-            at: max(0, date.timeIntervalSince(state == .idle ? movementStartedAt : started)),
-            facing: facing,
-            tempo: personality.tempo * (plan.clipIDs.first == "walk" ? 0.72 : 1),
-            blink: AliveMolibooBehaviour.blink(
-                at: date.timeIntervalSinceReferenceDate,
-                interval: personality.blinkInterval,
-                enabled: !reduceMotion && signal != .quietHours) > 0.5,
-            reduceMotion: plan.isStill, lowPower: lowPower)
-        if plan.clipIDs.contains("shy") { pose.gazeY = 0.7; pose.tiltDeg += 3 * facing }
-        return (look, pose, items)
     }
 
     private func drawSprite(_ sprite: (look: MolibooSpriteLook, pose: MolibooSpritePose, items: [String]),
@@ -624,110 +474,21 @@ struct AliveMolibooStagePrototypeView: View {
                                                  itemIDs: sprite.items, u: u, in: c)
     }
 
-    private func makeScene(at date: Date) -> Scene {
-        let centre = journey.fraction(at: date)
-        var effectiveMovement = movement
-        if (movement == .walk || movement == .run), !journey.isTravelling(at: date) {
-            effectiveMovement = .rest
-        }
-        if movement == .jump, date.timeIntervalSince(movementStartedAt) > 0.85 {
-            effectiveMovement = .rest
-        }
-        let effectiveExpression = AliveMolibooBehaviour.effectiveExpression(
-            shown: expression, until: expressionUntil, at: date,
-            dozing: dozing, resting: restingExpression)
-        let plan = AliveMolibooBehaviour.plan(
-            behaviourContext(movement: dozing ? .rest : effectiveMovement,
-                             expression: effectiveExpression))
-
-        // The plan speaks one vocabulary; this family answers in its own
-        // clips. A clip the rig does not carry is dropped by the
-        // evaluator, never faked with another body's motion.
-        func mapped(_ item: MolibooRigPlaying) -> MolibooRigPlaying {
-            MolibooRigPlaying(clip: clipNames[item.clip] ?? item.clip,
-                              time: item.time, weight: item.weight)
-        }
-        let playing: [MolibooRigPlaying]
-        if plan.isStill {
-            playing = plan.playing(at: 0).map(mapped)
-        } else {
-            playing = plan.clipIDs.enumerated().map { index, clip in
-                mapped(MolibooRigPlaying(clip: clip, time: date.timeIntervalSince(
-                    index == 0 ? movementStartedAt : expressionStartedAt)))
-            }
-        }
-        // The World's gaze wins where it exists (a finger near the
-        // figure, the composer, the idle drift); undo the facing flip
-        // so it looks the way the person is, not its mirror. A gaze of
-        // 1 is the composer, so the eyes also look down at the work.
-        let gaze = externalGaze.map {
-            MolibooRigPoint(x: min(1, max(-1, $0)) * facing, y: $0 >= 1 ? 0.45 : 0)
-        } ?? smoothedGaze(at: date)
-        let frame = MolibooRigEvaluator.evaluate(rig, input: MolibooRigInput(
-            playing: playing,
-            personality: personality.patch,
-            gaze: reduceMotion ? nil : gaze,
-            blink: AliveMolibooBehaviour.blink(
-                at: date.timeIntervalSinceReferenceDate,
-                interval: personality.blinkInterval,
-                enabled: !reduceMotion && signal != .quietHours),
-            springOffsets: reduceMotion ? [:] : springOffsets(at: date)))
-        let sprite = spriteScene(plan: plan, gaze: gaze, at: date)
-        let reactionLabel = (sprite != nil && !signal.isReal && !dozing
-            && (spriteReactionUntil.map { $0 > date } ?? false))
-            ? spriteReaction?.label : nil
-        return Scene(plan: plan, frame: frame, centreFraction: centre, gaze: gaze,
-                     sprite: sprite, statusLabel: reactionLabel ?? plan.statusLabel)
-    }
-
-    private func smoothedGaze(at date: Date) -> MolibooRigPoint {
-        let lag = personality.gazeLag
-        let progress = min(1, max(0, date.timeIntervalSince(gazeChangedAt) / max(lag, 0.01)))
-        let eased = 1 - pow(1 - progress, 2)
-        return MolibooRigPoint(x: gazeFrom.x + (gazeTo.x - gazeFrom.x) * eased,
-                               y: gazeFrom.y + (gazeTo.y - gazeFrom.y) * eased)
-    }
-
-    /// Springs from the latest poke, stepped deterministically from the
-    /// impulse so rendering never mutates state. Bounded to 2.5 seconds.
-    private func springOffsets(at date: Date) -> [String: Double] {
-        guard let impulseAt, !impulses.isEmpty else { return [:] }
-        let elapsed = date.timeIntervalSince(impulseAt)
-        guard elapsed >= 0, elapsed < 2.5 else { return [:] }
-        var state: [String: MolibooRigEvaluator.SpringState] = [:]
-        var offsets: [String: Double] = [:]
-        var remaining = elapsed
-        var first = true
-        while remaining > 0 || first {
-            let step = min(1.0 / 60, max(remaining, 0))
-            let result = MolibooRigEvaluator.stepSprings(
-                rig, state: state, dt: step, impulses: first ? impulses : [:])
-            state = result.state
-            offsets = result.offsets
-            remaining -= step
-            first = false
-            if step == 0 { break }
-        }
-        return offsets
-    }
-
     // MARK: - Touch
+    //
+    // Geometry lives here (hit regions, the finger's stage point);
+    // every answer lives in the driver (poke, tickle, travel).
 
-    private func touchGesture(scene: Scene, size: CGSize) -> some Gesture {
+    private func touchGesture(scene: MolibooLifeScene, size: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
                 look(toward: value.location, in: size, from: scene)
                 let travelled = hypot(value.translation.width, value.translation.height)
                 guard travelled > 18,
                       region(at: value.location, scene: scene, size: size) == "belly" else { return }
-                let now = Date()
-                if let lastTickleAt, now.timeIntervalSince(lastTickleAt) < 0.35 { return }
-                if let lastTickleAt, now.timeIntervalSince(lastTickleAt) > 2.5 { tickleBurst = 0 }
-                tickleBurst += 1
-                lastTickleAt = now
-                noteInteraction()
-                apply(AliveMolibooBehaviour.tickle(burstCount: tickleBurst), for: 1.2)
-                if tickleBurst < 4 { react(.tickle) } else { spriteReaction = nil }
+                if let lastTickleAt = driver.lastTickleAt,
+                   Date().timeIntervalSince(lastTickleAt) < 0.35 { return }
+                driver.tickle()
             }
             .onEnded { value in
                 guard hypot(value.translation.width, value.translation.height) < 10 else { return }
@@ -738,42 +499,31 @@ struct AliveMolibooStagePrototypeView: View {
     /// A tap on the compact World stage. Simultaneous, so the World's
     /// ripple, speech, double-tap-to-chat and long-press all keep
     /// working and the page still scrolls.
-    private func compactTap(scene: Scene, size: CGSize) -> some Gesture {
+    private func compactTap(scene: MolibooLifeScene, size: CGSize) -> some Gesture {
         SpatialTapGesture().onEnded { value in
             handleTap(at: value.location, scene: scene, size: size, bellyTickles: true)
         }
-    }
-
-    private func noteInteraction() {
-        lastInteractionAt = Date()
-        ignoredTeases = 0
     }
 
     /// Tap the figure and it answers from the part touched — on the
     /// World stage a belly tap tickles (and, kindly, enough is enough
     /// by the fourth); tap empty stage and it goes there, when the
     /// plan allows roaming at all.
-    private func handleTap(at point: CGPoint, scene: Scene, size: CGSize, bellyTickles: Bool) {
-        noteInteraction()
+    private func handleTap(at point: CGPoint, scene: MolibooLifeScene, size: CGSize, bellyTickles: Bool) {
+        driver.noteInteraction()
         look(toward: point, in: size, from: scene)
         if let region = region(at: point, scene: scene, size: size) {
             if bellyTickles, region == "belly" {
-                let now = Date()
-                if let lastTickleAt, now.timeIntervalSince(lastTickleAt) > 2.5 { tickleBurst = 0 }
-                tickleBurst += 1
-                lastTickleAt = now
-                apply(AliveMolibooBehaviour.tickle(burstCount: tickleBurst), for: 1.2)
-                if tickleBurst < 4 { react(.tickle) } else { spriteReaction = nil }
-            } else if let response = AliveMolibooBehaviour.poke(region: region) {
-                apply(response, for: 1.0)
-                react(region == "head" ? .pokeHead : region == "belly" ? .pokeBelly : .pokeFeet)
+                driver.tickle()
+            } else {
+                driver.poke(region: region)
             }
-        } else if roamingPermitted {
-            travel(toFraction: Double(point.x / max(size.width, 1)), fast: nil)
+        } else if driver.roamingPermitted {
+            driver.travel(toFraction: Double(point.x / max(size.width, 1)), fast: nil)
         }
     }
 
-    private func region(at point: CGPoint, scene: Scene, size: CGSize) -> String? {
+    private func region(at point: CGPoint, scene: MolibooLifeScene, size: CGSize) -> String? {
         // The figure as drawn: compact draws it larger, and hit
         // testing the smaller size missed the body the person tapped.
         let figure = AliveMolibooRigRenderer.effectiveFigureSize(in: size, largeFigure: compact, outfit: outfit, family: rig.family)
@@ -781,70 +531,18 @@ struct AliveMolibooStagePrototypeView: View {
                                                     largeFigure: compact)
         // Undo the facing flip so the rig is hit in its own coordinates.
         let rigPoint = MolibooRigPoint(
-            x: Double(point.x - centre.x) / figure * facing,
+            x: Double(point.x - centre.x) / figure * driver.facing,
             y: Double(point.y - centre.y) / figure)
         return MolibooRigEvaluator.hitTest(rig, world: scene.frame.world, point: rigPoint)
     }
 
-    private func look(toward point: CGPoint, in size: CGSize, from scene: Scene) {
+    private func look(toward point: CGPoint, in size: CGSize, from scene: MolibooLifeScene) {
         let centre = AliveMolibooRigRenderer.centre(in: size, fraction: scene.centreFraction,
                                                     largeFigure: compact)
         let figure = AliveMolibooRigRenderer.effectiveFigureSize(in: size, largeFigure: compact, outfit: outfit, family: rig.family)
-        gazeFrom = scene.gaze
-        gazeTo = MolibooRigPoint(
-            x: min(1, max(-1, Double(point.x - centre.x) / (figure * 1.4) * facing)),
-            y: min(1, max(-1, Double(point.y - centre.y) / (figure * 1.4))))
-        gazeChangedAt = Date()
-    }
-
-    private func react(_ state: MolibooSpriteState, cycles: Double = 1,
-                       origin: MolibooSoundOrigin = .direct, sound audible: Bool = true) {
-        // No sprite figure, no sprite-only reaction: never a spin
-        // sound or sparkles around a rig that is standing still.
-        guard MolibooLife.mayReact(state, spriteCapable: spriteCapable) else { return }
-        spriteReaction = state
-        spriteReactionStartedAt = Date()
-        // The window is the clip's real wall-clock length at this
-        // Moliboo's tempo (and Low Power stretch), plus a breath of
-        // the final drawing — never a fixed guess that cuts a slow
-        // being off mid-gesture. Reduce Motion holds the still pose
-        // for the same readable span.
-        let span = MolibooSpriteClips.wallDuration(state, tempo: personality.tempo,
-                                                   lowPower: lowPower, cycles: cycles) + 0.15
-        spriteReactionUntil = Date().addingTimeInterval(span)
-        if spriteCapable { onReaction?(state.label, span) }
-        if audible, let cue = MolibooLife.cue(for: state) { sound(cue, origin) }
-    }
-
-    private func apply(_ response: AliveMolibooBehaviour.TouchResponse, for seconds: Double) {
-        expression = response.expression
-        expressionStartedAt = Date()
-        expressionUntil = Date().addingTimeInterval(seconds)
-        impulses = response.impulses
-        impulseAt = Date()
-    }
-
-    private func travel(toFraction destination: Double, fast: Bool?, duration: Double? = nil,
-                        origin: MolibooSoundOrigin = .direct) {
-        // The plan decides, not the caller: no control, gesture or
-        // ambient beat can start a journey the plan forbids.
-        guard roamingPermitted else { return }
-        let now = Date()
-        let start = journey.fraction(at: now)
-        // Compact travel stays inside the scheduler's bounds, clear of
-        // the canvas edges and the World's mode rail; the full stage
-        // is the figure's own room.
-        let bounds = compact ? AliveMolibooAmbientScheduler.stageBounds : 0.18...0.82
-        let target = min(bounds.upperBound, max(bounds.lowerBound, destination))
-        let distance = abs(target - start)
-        guard distance > 0.02 else { return }
-        let running = fast ?? (distance > 0.38)
-        facing = target >= start ? 1 : -1
-        let span = duration ?? distance / (running ? 0.42 : 0.18)
-        journey.begin(toFraction: target, at: now, duration: span)
-        movementStartedAt = now
-        movement = running ? .run : .walk
-        sound(running ? .run : .walk, origin, travelSeconds: span)
+        driver.look(to: MolibooRigPoint(
+            x: min(1, max(-1, Double(point.x - centre.x) / (figure * 1.4) * driver.facing)),
+            y: min(1, max(-1, Double(point.y - centre.y) / (figure * 1.4)))))
     }
 
     // MARK: - Prototype controls
@@ -852,26 +550,26 @@ struct AliveMolibooStagePrototypeView: View {
     private var controls: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Button("Rest") { settle() }
-                Button(words.slowVerb) { travel(toFraction: journey.targetFraction < 0.5 ? 0.78 : 0.22, fast: false) }
-                Button(words.fastVerb) { travel(toFraction: journey.targetFraction < 0.5 ? 0.82 : 0.18, fast: true) }
-                Button(words.hopVerb) { startJump(origin: .direct) }
+                Button("Rest") { driver.settle() }
+                Button(words.slowVerb) { driver.travel(toFraction: driver.journeyTarget < 0.5 ? 0.78 : 0.22, fast: false) }
+                Button(words.fastVerb) { driver.travel(toFraction: driver.journeyTarget < 0.5 ? 0.82 : 0.18, fast: true) }
+                Button(words.hopVerb) { driver.startJump(origin: .direct) }
             }
             .disabled(!roamingPermitted)
             HStack(spacing: 8) {
-                Button("Smile") { show(.smile, for: 1.6) }
-                Button("Laugh") { show(.laugh, for: 1.6) }
-                Button("Tease") { show(.tease, for: 1.0) }
+                Button("Smile") { driver.show(.smile, for: 1.6) }
+                Button("Laugh") { driver.show(.laugh, for: 1.6) }
+                Button("Tease") { driver.show(.tease, for: 1.0) }
                     .disabled(teasing == .off || focusOrDND || signal.isReal)
             }
             // Only a sprite figure can do these; a v1 or rig-held
             // being is never offered buttons its body cannot answer.
-            if spriteCapable {
+            if driver.spriteCapable {
                 HStack(spacing: 8) {
-                    Button("Wave") { react(.wave) }
-                    Button("Spin") { react(.spin) }
-                    Button("Sniff") { react(.sniff) }
-                    Button("Yawn") { react(.yawn) }
+                    Button("Wave") { driver.react(.wave) }
+                    Button("Spin") { driver.react(.spin) }
+                    Button("Sniff") { driver.react(.sniff) }
+                    Button("Yawn") { driver.react(.yawn) }
                 }
                 .disabled(signal.isReal || dozing || focusOrDND)
             }
@@ -886,24 +584,6 @@ struct AliveMolibooStagePrototypeView: View {
         .buttonStyle(.bordered)
     }
 
-    private func startJump(origin: MolibooSoundOrigin, laughing: Bool = false) {
-        settle()
-        movement = .jump
-        movementStartedAt = Date()
-        sound(laughing ? .laugh : .jump, origin)
-    }
-
-    private func settle() {
-        journey.settle(at: Date())
-        movement = .rest
-        movementStartedAt = Date()
-    }
-
-    private func show(_ newExpression: AliveMolibooExpression, for seconds: Double) {
-        expression = newExpression
-        expressionStartedAt = Date()
-        expressionUntil = Date().addingTimeInterval(seconds)
-    }
 }
 
 // MARK: - Original vector parts
@@ -974,11 +654,14 @@ enum AliveMolibooRigRenderer {
     }
 
     /// Brows are an expression, never furniture: they draw only for the
-    /// tease (one narrow eye, one bead). Rest, smile, laugh and sleepy
-    /// have no brows and no lashes, whatever an older rig defaults to.
+    /// tease (one narrow eye, one bead) and for proud (Slice 2, D1 —
+    /// the raised brows are half the read, and the proud clip moves
+    /// the brow bones). Rest, smile, laugh and sleepy have no brows
+    /// and no lashes, whatever an older rig defaults to.
     static func showsBrows(slots: [String: String?]) -> Bool {
         let eyes = [slots["eyeL"] ?? nil, slots["eyeR"] ?? nil]
-        return eyes.contains("eyeNarrow") && eyes.contains("eyeBead")
+        return (eyes.contains("eyeNarrow") && eyes.contains("eyeBead"))
+            || eyes.contains("eyeProud")
     }
 
     private static let ink = Color(red: 0.07, green: 0.11, blue: 0.15)
@@ -1286,6 +969,15 @@ enum AliveMolibooRigRenderer {
             p.addQuadCurve(to: CGPoint(x: w * 0.44, y: -h * 0.10), control: CGPoint(x: 0, y: h * 1.15))
             ctx.stroke(p, with: .color(ink),
                        style: StrokeStyle(lineWidth: max(2.5, w * 0.12), lineCap: .round))
+        case (_, "native:eye/proud"):
+            // The proud eye (Slice 2, D1): a happy arc raised higher,
+            // worn with the brow slots the proud clip lifts — pride
+            // reads in the brows, the eyes just shine.
+            var p = Path()
+            p.move(to: CGPoint(x: -w * 0.46, y: h * 0.30))
+            p.addQuadCurve(to: CGPoint(x: w * 0.46, y: h * 0.30), control: CGPoint(x: 0, y: -h * 1.05))
+            ctx.stroke(p, with: .color(ink),
+                       style: StrokeStyle(lineWidth: max(2.5, w * 0.13), lineCap: .round))
         case (_, "native:brow"):
             // Tease only (see showsBrows): one small, soft, raised brow.
             var p = Path()
@@ -1308,6 +1000,14 @@ enum AliveMolibooRigRenderer {
         case (_, "native:mouth/small"):
             ctx.fill(Path(ellipseIn: rect(w * 0.55, h * 1.5, dy: h * 0.2)),
                      with: .color(Color(red: 0.29, green: 0.13, blue: 0.16)))
+        case (_, "native:mouth/proud"):
+            // The proud mouth (Slice 2, D1): a settled, satisfied
+            // smile — one level stroked arc, corners even, no grin.
+            var p = Path()
+            p.move(to: CGPoint(x: -w * 0.48, y: -h * 0.05))
+            p.addQuadCurve(to: CGPoint(x: w * 0.48, y: -h * 0.05), control: CGPoint(x: 0, y: h * 0.95))
+            ctx.stroke(p, with: .color(ink),
+                       style: StrokeStyle(lineWidth: max(2.5, w * 0.14), lineCap: .round))
         case (_, "native:wing"):
             for (dy, scale, alpha) in [(-0.10, 1.0, 0.82), (0.42, 0.78, 0.62)] {
                 let wing = Path(ellipseIn: rect(w * scale, h * scale, dy: h * dy))
@@ -1490,6 +1190,10 @@ struct AliveMolibooResidentView: View {
     var outfit: ResidentOutfit = .bare
     var ambientLife = true
     var onReaction: ((String, Double) -> Void)?
+    var mode: MolibooMode = .companion
+    var topNeed: MolibooNeed?
+    var glanceTarget: MolibooLifeGlance = .user
+    var glanceToken = 0
 
     var body: some View {
         if let figure = AliveMolibooResidentFigure.resolve(dna: companion.dna) {
@@ -1502,7 +1206,8 @@ struct AliveMolibooResidentView: View {
                 compact: compact, forceReduceMotion: forceReduceMotion,
                 restingExpression: restingExpression, externalGaze: externalGaze,
                 dozing: dozing, transientExpression: transientExpression,
-                bounceToken: bounceToken, careReaction: careReaction, outfit: outfit, ambientLife: ambientLife, onReaction: onReaction, voice: figure.voice)
+                bounceToken: bounceToken, careReaction: careReaction, outfit: outfit, ambientLife: ambientLife, onReaction: onReaction, voice: figure.voice,
+                mode: mode, topNeed: topNeed, glanceTarget: glanceTarget, glanceToken: glanceToken)
         } else if let dna = companion.dna {
             VStack(spacing: 8) {
                 MolibooGenesisDNAFigure(dna: dna, size: compact ? 190 : 180)

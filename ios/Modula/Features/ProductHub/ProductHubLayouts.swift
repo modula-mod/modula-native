@@ -1232,7 +1232,12 @@ struct ProductHubKindRail: View {
             }
             .padding(.vertical, 2)
         }
-        .modulaHorizontalRail()
+        // Find 621: the rail scrolls edge to edge instead of clipping
+        // chips at the page margins; the first and last chip still rest
+        // on the content inset, in either layout direction. The spine
+        // and this rail never show together, so nothing slides under
+        // the notch.
+        .modulaEdgeToEdgeRail()
         .accessibilityIdentifier("product-hub.kinds")
     }
 
@@ -1248,7 +1253,11 @@ struct ProductHubKindRail: View {
                 Image(systemName: symbol).font(.caption.weight(.semibold))
                 Text(title).font(.subheadline.weight(.semibold))
                 if count > 0 {
+                    // Find 532: only the changed digits move when a
+                    // shelf count really changes; still under Reduce Motion.
                     Text("\(count)").font(.caption.weight(.bold).monospacedDigit()).opacity(0.7)
+                        .contentTransition(.numericText(value: Double(count)))
+                        .animation(reduceMotion ? nil : .snappy, value: count)
                 }
             }
             .foregroundStyle(isSelected ? Color.modulaOnPrimary : .primary)
@@ -1282,6 +1291,9 @@ struct ProductHubItemCard: View {
     /// long-press, with the cell itself as the preview. Cards borrowed by
     /// Search, Discover and publisher keep their plain tap.
     var showsActions = false
+    /// Find 519 coverage: Search's term, marked in name, publisher and
+    /// summary where it really occurs. Nil on every other surface.
+    var highlightQuery: String? = nil
     var onOpen: (CatalogueProduct) -> Void
     @Environment(AppEnvironment.self) private var app
     @Environment(\.colorScheme) private var scheme
@@ -1363,12 +1375,18 @@ struct ProductHubItemCard: View {
                     .accessibilityLabel(accessibilityText)
             }
         }
+        .modifier(ModulaAccessibleCardDetails(
+            publisher: item.publisher.isEmpty ? nil
+                : item.publisher + (item.publisherVerified ? ", verified publisher" : ""),
+            summary: item.summary.isEmpty ? nil : item.summary))
         .accessibilityIdentifier("product.\(item.id)")
     }
 
+    /// Find 563: name, kind and the decisive state first; publisher
+    /// and summary are on-demand custom content above, so sweeping a
+    /// Hub or Gubic list stays short without losing anything visible.
     private var accessibilityText: String {
-        [item.name, ProductHubKinds.singular(item.kind), item.publisher.isEmpty ? nil : item.publisher,
-         item.publisherVerified ? "verified publisher" : nil, item.stateLine]
+        [item.name, ProductHubKinds.singular(item.kind), item.stateLine]
             .compactMap { $0 }.joined(separator: ", ")
     }
 
@@ -1376,13 +1394,15 @@ struct ProductHubItemCard: View {
         HStack(spacing: 14) {
             artwork
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.name).font(.headline).foregroundStyle(.primary)
+                Text(SearchHighlight.attributed(item.name, query: highlightQuery ?? ""))
+                    .font(.headline).foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 4) {
                     Text(ProductHubKinds.singular(item.kind))
                     if !item.publisher.isEmpty {
                         Text("·")
-                        Text(item.publisher).lineLimit(1)
+                        Text(SearchHighlight.attributed(item.publisher, query: highlightQuery ?? ""))
+                            .lineLimit(1)
                         if item.publisherVerified {
                             Image(systemName: "checkmark.seal.fill").accessibilityHidden(true)
                         }
@@ -1391,7 +1411,8 @@ struct ProductHubItemCard: View {
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
                 if !item.summary.isEmpty {
-                    Text(item.summary).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    Text(SearchHighlight.attributed(item.summary, query: highlightQuery ?? ""))
+                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                 }
                 if let line = item.stateLine {
                     Text(line)

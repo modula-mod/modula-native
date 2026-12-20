@@ -411,14 +411,23 @@ extension MolibooGenesisCertificate {
 /// ISO-8601 parsing with a fractional-seconds fallback. Kept local to this
 /// feature so it does not depend on another file's date helper.
 enum MolibooGenesisDate {
+    // The local pair this type deliberately keeps, built once instead of
+    // per certificate field. Read-only after configuration. display(_:)
+    // below is current-locale and stays uncached.
+    nonisolated(unsafe) private static let withFraction: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    nonisolated(unsafe) private static let plain: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+
     static func parse(_ string: String?) -> Date? {
         guard let string, !string.isEmpty else { return nil }
-        let withFraction = ISO8601DateFormatter()
-        withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = withFraction.date(from: string) { return date }
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        return plain.date(from: string)
+        return withFraction.date(from: string) ?? plain.date(from: string)
     }
 
     static func display(_ date: Date?) -> String {

@@ -191,4 +191,75 @@ static inline float lockFbm(float2 p) {
     return half4(hue * half(k) + half3(sparkle), half(k));
 }
 
+// MARK: - Post swipe liquid metal
+
+/// Liquid metal under the finger, for the one post being swiped (Andrei,
+/// 2026-12-15). One layer pass does the warp and the sheen together, so the
+/// card is captured once: the middle of the card leads in the direction of
+/// travel while both edges lag, the bulge is centred on the finger's height
+/// and pinches gently towards it, a small wave rides the bulge, and a sheen
+/// in the action's colour gathers on the leading edge with a softer diagonal
+/// specular across the bend. `progress` is signed (right/save positive,
+/// left/share negative, 1 at the commit threshold, capped by the caller at
+/// 1.2); `touchY` is the finger's height relative to the card's centre, in
+/// points. Displacement is bounded by construction -- at most about 14 pt
+/// sideways and 10 pt vertically, inside the caller's maxSampleOffset -- so
+/// text bends like metal and never turns to soup. Zero progress is identity,
+/// and the caller mounts the effect only for a finger and its spring.
+[[ stitchable ]] half4 modulaPostLiquidMetal(
+    float2 position,
+    SwiftUI::Layer layer,
+    float2 size,
+    float progress,
+    float touchY,
+    half4 saveTint,
+    half4 shareTint
+) {
+    float amount = min(abs(progress), 1.2);
+    if (amount < 0.001) {
+        return layer.sample(position);
+    }
+    float direction = progress < 0.0 ? -1.0 : 1.0;
+    float2 safeSize = max(size, float2(1.0));
+    float across = clamp(position.x / safeSize.x, 0.0, 1.0);
+    // Edges stay put, the middle leads: the stretch that reads as elastic.
+    // Clamped at zero: across reaches 1.0 and sin(float pi) is
+    // slightly negative, and pow of a negative base is NaN.
+    float belly = pow(max(sin(across * 3.14159265), 0.0), 0.8);
+    float fingerY = clamp(safeSize.y * 0.5 + touchY, 0.0, safeSize.y);
+    float fromFinger = position.y - fingerY;
+    float sigma = max(safeSize.y * 0.38, 90.0);
+    float nearFinger = exp(-(fromFinger * fromFinger) / (sigma * sigma));
+
+    float lead = 11.0 * amount * belly * (0.35 + 0.65 * nearFinger);
+    float wave = 1.8 * amount * belly * nearFinger
+        * sin(fromFinger * 0.045 - amount * 3.0);
+    // Sampling behind the direction of travel moves the content along it.
+    float sampleX = position.x - direction * (lead + wave);
+    float pinch = clamp(fromFinger * 0.022 * amount * belly, -10.0, 10.0);
+    half4 sampled = layer.sample(float2(sampleX, position.y + pinch));
+    if (sampled.a < 0.002) {
+        return sampled;
+    }
+
+    half3 tint = progress > 0.0 ? saveTint.rgb : shareTint.rgb;
+    // Sheen on the leading edge, where the metal is being pulled thinnest.
+    float toLeading = direction > 0.0 ? safeSize.x - position.x : position.x;
+    float edge = exp(-(toLeading * toLeading) / (26.0 * 26.0));
+    // A softer diagonal specular across the bend, travelling with the swipe.
+    float bendX = safeSize.x * (0.5 + 0.35 * clamp(progress, -1.0, 1.0));
+    float toBend = (position.x - bendX) + fromFinger * 0.25;
+    float bendSigma = max(safeSize.x * 0.18, 24.0);
+    float specular = exp(-(toBend * toBend) / (bendSigma * bendSigma)) * nearFinger;
+    float sheen = amount * (edge * 0.32 + specular * 0.13);
+    // The trailing side falls very slightly into shade, so the bend has a
+    // light side and a dark side instead of only a highlight.
+    float toTrailing = direction > 0.0 ? position.x : safeSize.x - position.x;
+    float shade = 1.0 - 0.06 * amount * exp(-(toTrailing * toTrailing) / (40.0 * 40.0));
+
+    half3 metal = mix(tint, half3(1.0), 0.35h);
+    half3 rgb = sampled.rgb * half(shade) + metal * half(sheen) * sampled.a;
+    return half4(clamp(rgb, half3(0.0), half3(sampled.a)), sampled.a);
+}
+
 // MARK: - Perspective grid (synthwave floor)

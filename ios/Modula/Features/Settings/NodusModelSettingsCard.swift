@@ -51,6 +51,17 @@ final class NodusModelManager {
 
     var isShipped: Bool { NodusChatFeature.isShipped() }
 
+    /// The chat toggle may only be live when a model can actually run:
+    /// downloaded and installed, or bundled in a developer build. In every
+    /// other phase the card itself says the model cannot run, so an enabled
+    /// ON toggle would promise a chat backend that is not there (B13).
+    var canRunForChat: Bool {
+        switch phase {
+        case .installed, .bundled: return true
+        default: return false
+        }
+    }
+
     func refresh() async {
         if case .downloading = phase { return }
         let capability = capability()
@@ -137,7 +148,7 @@ struct NodusModelSettingsCard: View {
         @Bindable var models = app.nodusModels
         SettingsGroup(
             title: "Nodus",
-            subtitle: "Modula’s on-device model. Runs entirely on this iPhone. AI Chat uses Apple Intelligence when Nodus isn’t installed."
+            subtitle: "modula’s on-device model. Runs entirely on this iPhone. AI Chat uses Apple Intelligence when Nodus isn’t installed."
         ) {
             VStack(alignment: .leading, spacing: 0) {
                 status(models.phase)
@@ -150,6 +161,7 @@ struct NodusModelSettingsCard: View {
                     Toggle("Use Nodus for AI Chat", isOn: $models.usesNodusForChat)
                         .padding(.horizontal, ModulaSpacing.sm)
                         .frame(minHeight: 52)
+                        .disabled(!models.canRunForChat)
                         .accessibilityIdentifier("settings.intelligence.nodus.useForChat")
                 }
                 actions(models)
@@ -190,35 +202,35 @@ struct NodusModelSettingsCard: View {
         switch models.phase {
         case .notInstalled, .failed:
             SettingsDivider()
-            SettingsNavigationRow(title: "Download Nodus", subtitle: "Verified with SHA-256 before install", symbol: "arrow.down.circle") {
+            ModulaListRow(title: "Download Nodus", subtitle: "Verified with SHA-256 before install", symbol: "arrow.down.circle", action: {
                 models.download()
-            }
+            }, style: .settingsTile)
             .accessibilityIdentifier("settings.intelligence.nodus.download")
         case .downloading:
             SettingsDivider()
-            SettingsNavigationRow(title: "Cancel download", subtitle: nil, symbol: "xmark.circle") {
+            ModulaListRow(title: "Cancel download", subtitle: nil, symbol: "xmark.circle", action: {
                 models.cancelDownload()
-            }
+            }, style: .settingsTile)
         case .installed:
             SettingsDivider()
-            SettingsNavigationRow(title: "Open Nodus", subtitle: "Chat on this iPhone", symbol: "bubble.left.and.bubble.right") {
+            ModulaListRow(title: "Open Nodus", subtitle: "Chat on this iPhone", symbol: "bubble.left.and.bubble.right", action: {
                 PresentationCoordinator.present(.intelligenceChat, in: app.navigation)
-            }
+            }, style: .settingsTile)
             SettingsDivider()
-            SettingsNavigationRow(title: "Remove Nodus", subtitle: "Frees space. AI Chat switches to Apple Intelligence.", symbol: "trash") {
+            ModulaListRow(title: "Remove Nodus", subtitle: "Frees space. AI Chat switches to Apple Intelligence.", symbol: "trash", action: {
                 Task { await models.deleteModel() }
-            }
+            }, style: .settingsTile)
             .accessibilityIdentifier("settings.intelligence.nodus.remove")
         case .unavailable:
             SettingsDivider()
-            SettingsNavigationRow(title: "Check again", subtitle: nil, symbol: "arrow.clockwise") {
+            ModulaListRow(title: "Check again", subtitle: nil, symbol: "arrow.clockwise", action: {
                 Task { await models.refresh() }
-            }
+            }, style: .settingsTile)
         case .bundled:
             SettingsDivider()
-            SettingsNavigationRow(title: "Open Nodus", subtitle: "Chat on this iPhone", symbol: "bubble.left.and.bubble.right") {
+            ModulaListRow(title: "Open Nodus", subtitle: "Chat on this iPhone", symbol: "bubble.left.and.bubble.right", action: {
                 PresentationCoordinator.present(.intelligenceChat, in: app.navigation)
-            }
+            }, style: .settingsTile)
         case .checking, .unsupported:
             EmptyView()
         }

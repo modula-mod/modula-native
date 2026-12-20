@@ -862,8 +862,445 @@ final class ExpandableTabBarTests: XCTestCase {
                        "No Modules pill piled under Spaces")
         XCTAssertFalse(ExpandableBarState.accessories.showsAccessoryCapsule,
                        "The blurred region already replaces the capsule")
+        XCTAssertFalse(ExpandableBarState.tray.showsAccessoryCapsule,
+                       "The tray is the capsule, summoned; the permanent one never joins it")
         for state in [ExpandableBarState.resting, .panel, .menu, .suppressed] {
             XCTAssertTrue(state.showsAccessoryCapsule, "\(state) keeps the capsule")
         }
+    }
+
+    // MARK: The on-demand tray (2026-12-16)
+
+    func testTrayOpensOnlyFromRestAndExcludesEveryPanel() {
+        let store = ExpandableTabBarStore()
+        store.toggleTray()
+        XCTAssertEqual(store.state, .tray)
+        store.toggleTray()
+        XCTAssertEqual(store.state, .resting, "The handle toggles")
+        store.openTray()
+        store.openPanel()
+        XCTAssertEqual(store.state, .panel,
+                       "The identity circle stays live; the tray yields, never both")
+        store.toggleTray()
+        XCTAssertEqual(store.state, .panel, "No tray under a panel")
+        store.collapse()
+        store.openTray()
+        store.toggleSpaces()
+        XCTAssertEqual(store.state, .spaces, "The glyph stays live too")
+        store.openTray()
+        XCTAssertEqual(store.state, .spaces)
+        store.collapse()
+        store.openTray()
+        store.openAccessories()
+        XCTAssertEqual(store.state, .accessories, "The chevron still expands the whole region")
+        store.openTray()
+        XCTAssertEqual(store.state, .accessories)
+        store.dismiss()
+        store.openTray()
+        store.dismiss()
+        XCTAssertEqual(store.state, .resting)
+        store.openTray()
+        store.collapse()
+        XCTAssertEqual(store.state, .resting, "Navigation and the keyboard put it away")
+        store.applyPolicy(bottomBarVisible: false)
+        store.openTray()
+        store.toggleTray()
+        XCTAssertEqual(store.state, .suppressed, "Nothing expands while suppressed")
+        store.applyPolicy(bottomBarVisible: true)
+        XCTAssertEqual(store.state, .resting, "Policy restore never resurrects the tray")
+    }
+
+    func testTrayPresentationMigratesAndKeepsTheOldBar() throws {
+        XCTAssertEqual(AccessoryBarCustomization.default.presentation, .onDemand,
+                       "One bar by default")
+        // A v2 snapshot: permanent bar, all tabs, the user's order.
+        let old = try JSONDecoder().decode(
+            AccessoryBarCustomization.self,
+            from: Data(#"{"version":2,"visibility":"allTabs","contexts":["quick","tools"],"identityLongPress":"panel"}"#.utf8))
+        XCTAssertEqual(old.presentation, .onDemand, "The new default, offered")
+        XCTAssertEqual(old.visibility, .allTabs, "Scope untouched")
+        XCTAssertEqual(old.contexts, [.quick, .tools], "Order untouched")
+        XCTAssertEqual(old.identityLongPress, .panel)
+        let wasOff = try JSONDecoder().decode(
+            AccessoryBarCustomization.self,
+            from: Data(#"{"version":2,"visibility":"off","contexts":["tools"]}"#.utf8))
+        XCTAssertEqual(wasOff.presentation, .off, "A stored off stays off")
+        XCTAssertFalse(wasOff.showsBar(bottomBarVisible: true, isHome: true))
+        // Always show and Off round-trip, and Off keeps its scope for
+        // when it comes back.
+        for presentation in AccessoryBarPresentation.allCases {
+            let roundTrip = try JSONDecoder().decode(
+                AccessoryBarCustomization.self,
+                from: JSONEncoder().encode(AccessoryBarCustomization(
+                    visibility: .allTabs, contexts: [.modules, .quick],
+                    presentation: presentation)))
+            XCTAssertEqual(roundTrip.presentation, presentation)
+            XCTAssertEqual(roundTrip.visibility, .allTabs, "\(presentation) keeps the scope")
+            XCTAssertEqual(roundTrip.contexts, [.modules, .quick])
+        }
+        // A downgrade reading a new Off snapshot still sees plain off.
+        let encoded = try JSONEncoder().encode(AccessoryBarCustomization(
+            visibility: .allTabs, contexts: [.tools], presentation: .off))
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertEqual(object["visibility"] as? String, "off")
+        XCTAssertTrue(AccessoryBarCustomization(visibility: .homeOnly, contexts: [.tools],
+                                                presentation: .always)
+            .showsBar(bottomBarVisible: true, isHome: true),
+            "Always show is the old bar, kept whole")
+    }
+
+    func testTrayHandleAndTrayGestures() {
+        func handle(_ dx: CGFloat, _ dy: CGFloat, vx: CGFloat = 0, vy: CGFloat = 0,
+                    open: Bool = false) -> AccessoryBarGesture.HandleOutcome? {
+            AccessoryBarGesture.handleOutcome(translation: CGSize(width: dx, height: dy),
+                                              velocity: CGSize(width: vx, height: vy),
+                                              isOpen: open)
+        }
+        XCTAssertEqual(handle(2, -3), .toggle, "A still touch is the tap")
+        XCTAssertEqual(handle(0, -60), .open, "Pull the handle up")
+        XCTAssertEqual(handle(0, -18, vy: -800), .open, "A clear flick commits")
+        XCTAssertNil(handle(0, -20), "Under commit, no guessing")
+        XCTAssertNil(handle(-60, -4), "Sideways on the handle is nobody's")
+        XCTAssertNil(handle(0, 60), "Pushing down a closed tray does nothing")
+        XCTAssertEqual(handle(0, 60, open: true), .close)
+        XCTAssertNil(handle(0, -60, open: true), "Already open; the chevron expands")
+        XCTAssertEqual(handle(0, 0, open: true), .toggle)
+        // The tray itself: down dismisses only where dismissal exists.
+        XCTAssertEqual(AccessoryBarGesture.outcome(translation: CGSize(width: 0, height: 60),
+                                                   velocity: .zero, allowsDismiss: true),
+                       .dismiss)
+        XCTAssertNil(AccessoryBarGesture.outcome(translation: CGSize(width: 0, height: 60),
+                                                 velocity: .zero),
+                     "The permanent bar keeps downward as nobody's")
+        XCTAssertEqual(AccessoryBarGesture.outcome(translation: CGSize(width: -60, height: 4),
+                                                   velocity: .zero, allowsDismiss: true),
+                       .switchContext(step: 1), "Sideways contexts survive the tray")
+    }
+
+    func testTrayIsSmallerAndOnlyTheHandleIsReserved() {
+        for size in [DynamicTypeSize.large, .xLarge, .xxLarge, .xxxLarge, .accessibility1] {
+            XCTAssertLessThan(ShellTabBarMetrics.accessoryTrayHeight(for: size),
+                              ShellTabBarMetrics.accessoryBarHeight(for: size),
+                              "Smaller at \(size)")
+            XCTAssertGreaterThanOrEqual(ShellTabBarMetrics.accessoryTrayHeight(for: size),
+                                        ModulaLayout.minimumTouch,
+                                        "Never harder to hit at \(size)")
+        }
+        XCTAssertLessThan(ShellTabBarMetrics.accessoryTrayMaximumWidth,
+                          ShellTabBarMetrics.accessoryMaximumWidth)
+        // Hardest real tray, 375 pt phone and Quick's four actions:
+        // margins, the tray inset, context and chevron still leave a
+        // full target per action.
+        let trayWidth = 375 - 24 - ShellTabBarMetrics.accessoryTrayInset * 2
+        XCTAssertGreaterThanOrEqual(
+            ShellTabBarMetrics.accessoryCellWidth(barWidth: trayWidth, actionCount: 4),
+            ModulaLayout.minimumTouch)
+        XCTAssertGreaterThanOrEqual(ShellTabBarMetrics.accessoryHandleTouchWidth,
+                                    ModulaLayout.minimumTouch)
+        let policy = ShellChromePolicy.policy(for: .home("following"), isTabRoot: true)
+        let always = ShellChromeMetrics.resolve(policy: policy, accessoryVisible: true)
+        let onDemand = ShellChromeMetrics.resolve(policy: policy, accessoryHandleVisible: true)
+        XCTAssertEqual(onDemand.accessoryHeight,
+                       ModulaLayout.minimumTouch + ShellTabBarMetrics.accessoryGap,
+                       "The handle alone; the tray reserves nothing")
+        XCTAssertLessThan(onDemand.accessoryHeight, always.accessoryHeight)
+        XCTAssertEqual(ShellChromeMetrics.resolve(policy: policy).accessoryHeight, 0)
+    }
+
+    // MARK: Find 411 -- the scrub, without the shrink
+
+    func testScrubArbitrationKeepsHomesDoorAndOpenPanels() {
+        XCTAssertFalse(TabBarScrub.canBeginScrub(start: .home, showsAccessory: true,
+                                                       state: .resting),
+                       "Home's long-press is the learned tools door")
+        XCTAssertTrue(TabBarScrub.canBeginScrub(start: .home, showsAccessory: false,
+                                                      state: .resting),
+                      "No door, no reservation")
+        XCTAssertTrue(TabBarScrub.canBeginScrub(start: .discover, showsAccessory: true,
+                                                      state: .resting))
+        for state in [ExpandableBarState.tray, .accessories, .spaces, .panel, .menu, .suppressed] {
+            XCTAssertFalse(TabBarScrub.canBeginScrub(start: .discover,
+                                                           showsAccessory: true, state: state),
+                           "Open panels keep plain taps")
+        }
+        XCTAssertTrue(TabBarScrub.yieldsToModulesLift(
+            translation: CGSize(width: 4, height: -40)), "Up belongs to the Modules lift")
+        XCTAssertFalse(TabBarScrub.yieldsToModulesLift(
+            translation: CGSize(width: 90, height: -40)), "A sideways scrub stays a scrub")
+        XCTAssertTrue(TabBarScrub.yieldsToModulesLift(
+            translation: CGSize(width: 0, height: -20)),
+            "The 16-to-28 window belongs to the lift, Reduce Motion included")
+        XCTAssertTrue(TabBarScrub.yieldsToModulesLift(
+            translation: CGSize(width: 4, height: -20)))
+        XCTAssertFalse(TabBarScrub.yieldsToModulesLift(
+            translation: CGSize(width: 90, height: -20)),
+            "A sideways scrub with upward drift stays a scrub")
+        XCTAssertFalse(TabBarScrub.yieldsToModulesLift(
+            translation: CGSize(width: 0, height: -5)))
+    }
+
+    func testScrubMapsTheFingerInBothDirectionsAndClamps() {
+        XCTAssertEqual(TabBarScrub.index(atX: 0, cellWidth: 60, count: 5,
+                                               rightToLeft: false), 0)
+        XCTAssertEqual(TabBarScrub.index(atX: 130, cellWidth: 60, count: 5,
+                                               rightToLeft: false), 2)
+        XCTAssertEqual(TabBarScrub.index(atX: 9_999, cellWidth: 60, count: 5,
+                                               rightToLeft: false), 4,
+                       "Past the end keeps the end tab")
+        XCTAssertEqual(TabBarScrub.index(atX: -9_999, cellWidth: 60, count: 5,
+                                               rightToLeft: false), 0)
+        XCTAssertEqual(TabBarScrub.index(atX: 0, cellWidth: 60, count: 5,
+                                               rightToLeft: true), 4,
+                       "Right-to-left mirrors the drawn order")
+        XCTAssertEqual(TabBarScrub.index(atX: 299, cellWidth: 60, count: 5,
+                                               rightToLeft: true), 0)
+        XCTAssertNil(TabBarScrub.index(atX: 10, cellWidth: 0, count: 5,
+                                             rightToLeft: false))
+        XCTAssertNil(TabBarScrub.index(atX: 10, cellWidth: 60, count: 0,
+                                             rightToLeft: false))
+        XCTAssertEqual(TabBarScrub.visualIndex(logical: 0, count: 5, rightToLeft: true), 4)
+        XCTAssertEqual(TabBarScrub.visualIndex(logical: 2, count: 5, rightToLeft: false), 2)
+    }
+
+    func testScrubMagnifiesTheFingerOnlyAndNeverReselects() {
+        XCTAssertEqual(TabBarScrub.magnification(distance: 0, reduceMotion: false), 1.16)
+        XCTAssertEqual(TabBarScrub.magnification(distance: -1, reduceMotion: false), 1.06)
+        XCTAssertEqual(TabBarScrub.magnification(distance: 3, reduceMotion: false), 1)
+        XCTAssertEqual(TabBarScrub.magnification(distance: nil, reduceMotion: false), 1)
+        XCTAssertEqual(TabBarScrub.magnification(distance: 0, reduceMotion: true), 1,
+                       "Reduce Motion keeps the pill and the name, not the growth")
+        XCTAssertFalse(TabBarScrub.activates(scrubbed: .home, selected: .home),
+                       "Releasing where you already are pops nothing")
+        XCTAssertTrue(TabBarScrub.activates(scrubbed: .home, selected: .discover),
+                      "A scrub may land on Home")
+        XCTAssertTrue(TabBarScrub.activates(scrubbed: .accessories, selected: .home),
+                      "Accessories keeps its tap meaning, the Dock")
+        XCTAssertTrue(TabBarScrub.isInScrubBand(y: 30, height: 60))
+        XCTAssertFalse(TabBarScrub.isInScrubBand(y: 200, height: 60),
+                       "Sliding well off the bar is the escape")
+        let end = TabBarScrub.bubbleOffsetX(visualIndex: 4, cellWidth: 60, count: 5)
+        XCTAssertLessThanOrEqual(end, 150 - 40, "An end tab's name stays over the capsule")
+        XCTAssertEqual(TabBarScrub.bubbleOffsetX(visualIndex: 2, cellWidth: 60, count: 5), 0)
+    }
+}
+
+/// Hide-on-scroll for the Home feed (Andrei, 2026-12-15): sustained
+/// direction only, hysteresis both ways, never stranded.
+final class FeedChromeHidePolicyTests: XCTestCase {
+    private func run(_ offsets: [CGFloat], keepVisible: Bool = false) -> FeedChromeHidePolicy.State {
+        offsets.reduce(FeedChromeHidePolicy.State()) {
+            FeedChromeHidePolicy.next($0, offset: $1, keepVisible: keepVisible)
+        }
+    }
+
+    func testRestoredDeepFeedStartsVisible() {
+        XCTAssertFalse(run([1_200]).hidden, "The first sample only seeds")
+    }
+
+    func testHidesOnlyAfterSustainedDownwardTravel() {
+        XCTAssertFalse(run([0, 60, 120]).hidden, "Not yet past the minimum offset")
+        XCTAssertTrue(run([0, 60, 120, 180]).hidden)
+        XCTAssertFalse(run([500, 540]).hidden, "40 pt is not 64 pt of travel")
+        XCTAssertFalse(run([500, 550, 520, 560]).hidden,
+                       "Reversing resets the travel, so jitter never hides the bar")
+    }
+
+    func testReturnsOnScrollUpOrAtTheTop() {
+        let hidden = run([0, 100, 200])
+        XCTAssertTrue(hidden.hidden)
+        var state = hidden
+        state = FeedChromeHidePolicy.next(state, offset: 180, keepVisible: false)
+        XCTAssertTrue(state.hidden, "20 pt back up is inside the hysteresis")
+        state = FeedChromeHidePolicy.next(state, offset: 160, keepVisible: false)
+        XCTAssertFalse(state.hidden, "36 pt back up returns the bar")
+        XCTAssertFalse(FeedChromeHidePolicy.next(hidden, offset: 10, keepVisible: false).hidden,
+                       "The top always shows the bar")
+    }
+
+    func testVoiceOverKeepsItVisible() {
+        XCTAssertFalse(run([0, 200, 600, 1_200], keepVisible: true).hidden)
+    }
+
+    // The 2026-12-16 bounce: bounds are part of every sample.
+
+    private func run(_ samples: [(CGFloat, CGFloat)]) -> FeedChromeHidePolicy.State {
+        samples.reduce(FeedChromeHidePolicy.State()) {
+            FeedChromeHidePolicy.next($0, offset: $1.0, maximumOffset: $1.1,
+                                      keepVisible: false)
+        }
+    }
+
+    func testBounceAtTheFeedEndIsNotTravel() {
+        // Visible at the end, then repeated rubber-band overscroll and
+        // spring back: the old unbounded policy hid on the overscroll
+        // and returned on the spring, once per bounce.
+        var state = run([(1_000, 1_000)])
+        XCTAssertFalse(state.hidden)
+        for _ in 0..<5 {
+            state = FeedChromeHidePolicy.next(state, offset: 1_120, maximumOffset: 1_000,
+                                              keepVisible: false)
+            XCTAssertFalse(state.hidden, "Overscroll clamps to the end")
+            state = FeedChromeHidePolicy.next(state, offset: 1_000, maximumOffset: 1_000,
+                                              keepVisible: false)
+            XCTAssertFalse(state.hidden, "The spring back is not a scroll up either")
+        }
+        // Hidden at the end stays hidden through the same bounce.
+        var hidden = run([(0, 1_000), (200, 1_000), (1_000, 1_000)])
+        XCTAssertTrue(hidden.hidden)
+        for _ in 0..<5 {
+            hidden = FeedChromeHidePolicy.next(hidden, offset: 1_140, maximumOffset: 1_000,
+                                               keepVisible: false)
+            hidden = FeedChromeHidePolicy.next(hidden, offset: 1_000, maximumOffset: 1_000,
+                                               keepVisible: false)
+            XCTAssertTrue(hidden.hidden, "No flicker at the end, either way")
+        }
+        // A real scroll up from the end still returns it.
+        XCTAssertFalse(FeedChromeHidePolicy.next(hidden, offset: 950, maximumOffset: 1_000,
+                                                 keepVisible: false).hidden)
+        // Bounce past the top is the top.
+        XCTAssertFalse(run([(0, 1_000), (300, 1_000), (-80, 1_000)]).hidden)
+    }
+
+    func testSlowScrollAndDirectionChangesKeepTheirHysteresis() {
+        // 4 pt samples, the quantisation Home sends: sustained slow
+        // travel hides exactly once, at the same distance as a flick.
+        var state = run([(400, 4_000)])
+        for offset in stride(from: 404, through: 460, by: 4) {
+            state = FeedChromeHidePolicy.next(state, offset: CGFloat(offset),
+                                              maximumOffset: 4_000, keepVisible: false)
+            XCTAssertFalse(state.hidden, "Under 64 pt at \(offset)")
+        }
+        state = FeedChromeHidePolicy.next(state, offset: 464, maximumOffset: 4_000,
+                                          keepVisible: false)
+        XCTAssertTrue(state.hidden, "64 pt of sustained travel, however slow")
+        // Small direction changes around a point never accumulate.
+        var jitter = run([(500, 4_000)])
+        for _ in 0..<20 {
+            jitter = FeedChromeHidePolicy.next(jitter, offset: 540, maximumOffset: 4_000,
+                                               keepVisible: false)
+            jitter = FeedChromeHidePolicy.next(jitter, offset: 500, maximumOffset: 4_000,
+                                               keepVisible: false)
+            XCTAssertFalse(jitter.hidden)
+        }
+    }
+
+    func testContentHeightChangesReSeedAndShortFeedsNeverHide() {
+        // Growth below a person mid-feed is not their movement, but
+        // it is not a reason to forget it either: a lazy feed
+        // measures rows as it goes.
+        var state = run([(400, 1_000), (450, 1_000)])
+        state = FeedChromeHidePolicy.next(state, offset: 470, maximumOffset: 2_000,
+                                          keepVisible: false)
+        XCTAssertTrue(state.hidden, "70 pt of real travel, page or no page")
+        // A page landing at the end the person is standing on only
+        // re-seeds: the bounce before it and the new room after it
+        // cannot combine into a flip.
+        var atEnd = run([(1_000, 1_000)])
+        atEnd = FeedChromeHidePolicy.next(atEnd, offset: 1_080, maximumOffset: 2_000,
+                                          keepVisible: false)
+        XCTAssertFalse(atEnd.hidden)
+        XCTAssertEqual(atEnd.travel, 0, "The feed moved, not the person")
+        atEnd = FeedChromeHidePolicy.next(atEnd, offset: 1_120, maximumOffset: 2_000,
+                                          keepVisible: false)
+        XCTAssertFalse(atEnd.hidden, "40 pt since the change is not a hide")
+        // Shrinking under a hidden bar keeps the verdict, unless the
+        // feed is now short or the person is back at its top.
+        let hidden = run([(0, 2_000), (300, 2_000)])
+        XCTAssertTrue(FeedChromeHidePolicy.next(hidden, offset: 300, maximumOffset: 1_500,
+                                                keepVisible: false).hidden)
+        XCTAssertFalse(FeedChromeHidePolicy.next(hidden, offset: 180, maximumOffset: 180,
+                                                 keepVisible: false).hidden,
+                       "A feed too short to hide over shows the bar")
+        XCTAssertFalse(run([(0, 200), (200, 200), (320, 200)]).hidden,
+                       "Short content and its bounce never hide anything")
+        XCTAssertEqual(FeedChromeHidePolicy.maximumOffset(
+            contentHeight: 2_000, containerHeight: 800, topInset: 100, bottomInset: 120),
+            1_420)
+        XCTAssertEqual(FeedChromeHidePolicy.maximumOffset(
+            contentHeight: 300, containerHeight: 800, topInset: 100, bottomInset: 120),
+            0, "Content that fits has nowhere to scroll")
+    }
+}
+
+/// Home feed picker sizing and tabs-away threshold (2026-12-15 liquid
+/// QA): the panel fits its real rows, and the pill never shares a band
+/// with visible tabs.
+final class HomeFeedPickerSizingTests: XCTestCase {
+    func testPanelFitsShortListWithoutDeadSpace() {
+        // 4 feeds, no filters: header 48 + 6 rows x 50 + 1 section 36 + 16.
+        XCTAssertEqual(
+            HomeFeedPickerSizing.panelHeight(feedRows: 4, filterRows: 0, rowHeight: 50,
+                                             availableHeight: 800, accessibilitySize: false),
+            400)
+    }
+
+    func testPanelCountsFilterSectionOnlyWithFilters() {
+        // Both sides stay under the 560 pt hard cap (300 and 486), so the
+        // difference is exactly the filter rows plus their section heading.
+        let without = HomeFeedPickerSizing.panelHeight(feedRows: 2, filterRows: 0, rowHeight: 50,
+                                                       availableHeight: 2_000, accessibilitySize: false)
+        let with = HomeFeedPickerSizing.panelHeight(feedRows: 2, filterRows: 3, rowHeight: 50,
+                                                    availableHeight: 2_000, accessibilitySize: false)
+        XCTAssertEqual(with - without, 3 * 50 + HomeFeedPickerSizing.sectionHeight)
+        // A fuller panel estimates 736 and must stop at the hard cap instead.
+        XCTAssertEqual(
+            HomeFeedPickerSizing.panelHeight(feedRows: 4, filterRows: 6, rowHeight: 50,
+                                             availableHeight: 2_000, accessibilitySize: false),
+            560)
+    }
+
+    func testPanelCapsAndGrowsAtAccessibilitySizes() {
+        XCTAssertEqual(
+            HomeFeedPickerSizing.panelHeight(feedRows: 40, filterRows: 6, rowHeight: 50,
+                                             availableHeight: 800, accessibilitySize: false),
+            528, "66 per cent of the available height")
+        XCTAssertEqual(
+            HomeFeedPickerSizing.panelHeight(feedRows: 40, filterRows: 6, rowHeight: 50,
+                                             availableHeight: 800, accessibilitySize: true),
+            560, "Accessibility sizes get more, still under the hard cap")
+    }
+
+    func testTabsAwayHasNoDuplicateBand() {
+        XCTAssertFalse(HomeFeedPickerSizing.tabsAway(offset: 48, tabsHeight: 48, wasAway: false))
+        XCTAssertFalse(HomeFeedPickerSizing.tabsAway(offset: 56, tabsHeight: 48, wasAway: false))
+        XCTAssertTrue(HomeFeedPickerSizing.tabsAway(offset: 57, tabsHeight: 48, wasAway: false))
+        XCTAssertFalse(HomeFeedPickerSizing.tabsAway(offset: 48, tabsHeight: 48, wasAway: true),
+                       "Any of the row returning removes the pill")
+        XCTAssertTrue(HomeFeedPickerSizing.tabsAway(offset: 52, tabsHeight: 48, wasAway: true),
+                      "Hysteresis stays below the row, so it cannot flicker")
+    }
+}
+
+/// Guard for the 2026-12-15 Moliboo World candidate fix: on the
+/// #822 phone build the World never rendered a frame before the
+/// app exited, and no crash log was available, so this does not
+/// claim a proven cause. It only keeps the erased boundaries --
+/// the same shape that fixed the proven Creation stack overflow
+/// that day -- from being tidied away. The real proof is the
+/// World opening on a phone.
+final class MolibooWorldStackGuardTests: XCTestCase {
+    func testWorldPiecesStayTypeErased() throws {
+        let source = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Modula/Features/MolibooWorld/MolibooWorldView.swift"))
+        for piece in ["worldBase", "worldPresented", "worldTasks", "header",
+                      "stageWindow", "navBar",
+                      "heroDashboardCard", "atHomeCard", "composer",
+                      "modeEdgeReel", "careSections", "switcher",
+                      // The Slice 1 shell pieces (tab shell, one
+                      // chrome, in-shell panels) are erased too.
+                      "tabStage", "shellChrome", "homeTab", "roomTab",
+                      "studioTab", "inventoryTab", "shellPanels"] {
+            XCTAssertTrue(source.contains("var \(piece): AnyView"),
+                          "\(piece) must stay type-erased")
+        }
+        XCTAssertTrue(source.contains("func destination(_ r: Route) -> AnyView"))
+        // sectionSheet is gone on purpose (Overhaul Slice 1):
+        // Stickers is a panel of the shell, not a sheet, so there
+        // is no erased sheet piece left to guard.
+        // homeSceneBleed is gone on purpose (Home stage rewrite
+        // R1, 2026-12-19): the bleed piece was deleted and the
+        // stage now renders through stageWindow (guarded above),
+        // so there is no erased bleed piece left to guard.
     }
 }

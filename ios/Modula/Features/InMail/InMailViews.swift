@@ -136,9 +136,7 @@ struct InMailInboxView: View {
 
     private var search: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ModulaSearchField(text: Bindable(app.inMail).query, prompt: "Search In-Mail", focus: $searchFocused, showsClearButton: true) {
-                searchFocused = false
-            }
+            ModulaSearchField(text: Bindable(app.inMail).query, prompt: "Search In-Mail", focus: $searchFocused, showsClearButton: true, onSubmit: { searchFocused = false })
             if !app.inMail.query.isEmpty, !app.inMail.capabilities.serverSearch {
                 // A11: local search now covers loaded message bodies too —
                 // but only for threads already opened, so the copy names
@@ -353,13 +351,13 @@ struct InMailInboxView: View {
                     HapticEngine.shared.play(.selection)
                     Task { await app.inMail.moveThread(thread.id, to: .system(.inbox), category: .primary) }
                 } label: { Label("Unarchive", systemImage: "tray") }
-                .tint(.accentColor)
+                .tint(ModulaSwipeTint.blue.color)
             } else {
                 Button {
                     HapticEngine.shared.play(.selection)
                     Task { await app.inMail.moveThread(thread.id, to: .system(.archive)) }
                 } label: { Label("Archive", systemImage: "archivebox") }
-                .tint(.accentColor)
+                .tint(ModulaSwipeTint.blue.color)
             }
             Button {
                 HapticEngine.shared.play(.selection)
@@ -371,17 +369,18 @@ struct InMailInboxView: View {
                     }
                 }
             } label: { Label(thread.unread ? "Mark read" : "Mark unread", systemImage: thread.unread ? "envelope.open" : "envelope.badge") }
-            .tint(Color(uiColor: .darkGray))
+            .tint(ModulaSwipeTint.neutralDark.color)
             Button {
                 HapticEngine.shared.play(.selection)
                 moveRequest = InMailMoveRequest(threadID: thread.id)
             } label: { Label("Move", systemImage: "folder") }
-            .tint(Color(uiColor: .systemGray))
+            .tint(ModulaSwipeTint.neutral.color)
             if thread.folder != "trash" {
                 Button(role: .destructive) {
                     HapticEngine.shared.play(.selection)
                     Task { await app.inMail.moveThread(thread.id, to: .system(.trash)) }
                 } label: { Label("Trash", systemImage: "trash") }
+                .tint(ModulaSwipeTint.red.color)
                 .accessibilityIdentifier("inmail.row.trash")
             }
         }
@@ -390,11 +389,11 @@ struct InMailInboxView: View {
                 HapticEngine.shared.play(.selection)
                 Task { await app.inMail.setImportant(thread.id, important: !thread.important) }
             } label: { Label(thread.important ? "Unmark" : "Important", systemImage: thread.important ? "star.slash" : "star") }
-            .tint(Color(uiColor: .darkGray))
+            .tint(ModulaSwipeTint.neutralDark.color)
             Button {
                 app.inMail.togglePin(thread.id)
             } label: { Label(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") }
-            .tint(.accentColor)
+            .tint(ModulaSwipeTint.blue.color)
         }
     }
 
@@ -402,8 +401,19 @@ struct InMailInboxView: View {
     private var content: some View {
         let items = app.inMail.visibleThreads
         switch app.inMail.loadState {
-        case .loading where items.isEmpty:
-            MessagesSkeletonList(label: "Loading In-Mail")
+        case .loading where items.isEmpty, .idle where items.isEmpty:
+            // The loading-state law (audit B3): the skeleton is bounded.
+            // `.idle` waits here too — the inbox loads folders before the
+            // list, and a stall in either must never read as an empty
+            // mailbox. Try Again re-runs the pull-to-refresh load.
+            ModulaBoundedLoading(onRetry: {
+                Task {
+                    await app.inMail.loadFoldersIfNeeded()
+                    await app.inMail.refresh()
+                }
+            }) {
+                MessagesSkeletonList(label: "Loading In-Mail")
+            }
         case .failed(let message) where items.isEmpty:
             MessagesFriendlyEmpty(scope: .inMail, retryMessage: message, title: emptyCopy?.title, message: emptyCopy?.message) { await app.inMail.refresh() }
         case _ where items.isEmpty:
@@ -706,7 +716,7 @@ struct InMailThreadView: View {
         .scrollDismissesKeyboard(.interactively)
         // Plain refreshable, not the shared effect: that one announces
         // "Updated" to VoiceOver whatever happened, and this load can fail.
-        .refreshable { await app.inMail.loadThread(threadID) }
+        .modulaRefreshable { await app.inMail.loadThread(threadID) }
         // A10: messages fade under the nav bar on the shared progressive
         // edge blur, the same treatment as the inbox list top.
         .modulaEdgeBlur(.top, height: ModulaEdgeBlur.restingFade)
@@ -940,6 +950,7 @@ struct InMailThreadView: View {
                 enabled: app.inMail.capabilities.reply,
                 sending: app.inMail.isReplying(to: threadID),
                 showsAttachmentButton: false,
+                modulaKeyboardSurface: true,
                 onSend: {
                     Task {
                         let before = threadMessages.count
@@ -978,25 +989,9 @@ private struct InMailActionErrorBanner: View {
     let onDismiss: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: ModulaSpacing.xs) {
-            Label(message, systemImage: "exclamationmark.circle")
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(.red)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: ModulaSpacing.xs)
-            Button {
-                onDismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.footnote.weight(.semibold))
-                    .frame(minWidth: 44, minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Dismiss")
-            .accessibilityIdentifier("\(identifier).dismiss")
-        }
-        .accessibilityIdentifier(identifier)
+        // Held in the island like every other store failure (2026-12-16);
+        // the failed reply's own card in the thread is unchanged.
+        ModulaErrorBanner(message: message, identifier: identifier, onDismiss: onDismiss)
     }
 }
 
@@ -1444,6 +1439,7 @@ struct InMailFoldersView: View {
                     Image(systemName: "folder.badge.plus")
                 }
                 .disabled(app.inMail.foldersDisabled)
+                .accessibilityLabel("New folder")
                 .accessibilityIdentifier("inmail.folders.create")
             }
         }
@@ -1535,10 +1531,11 @@ struct InMailFoldersView: View {
             Button {
                 editor = InMailFolderEditorRequest(folder: folder)
             } label: { Label("Edit", systemImage: "pencil") }
-            .tint(.accentColor)
+            .tint(ModulaSwipeTint.blue.color)
             Button(role: .destructive) {
                 deleteTarget = folder
             } label: { Label("Delete", systemImage: "trash") }
+            .tint(ModulaSwipeTint.red.color)
         }
         .accessibilityIdentifier("inmail.folder.row.\(folder.id)")
     }
@@ -1687,7 +1684,7 @@ struct InMailPreferencesView: View {
 
     var body: some View {
         // Canonical Settings pattern: SettingsScrollCanvas + SettingsGroup +
-        // SettingsTileRow. Every destination and identifier is unchanged.
+        // ModulaListRow (.settingsTile). Every destination and identifier is unchanged.
         SettingsScrollCanvas {
             SettingsGroup(title: "Mail") {
                 SettingsToggleCard {
@@ -1739,13 +1736,14 @@ struct InMailPreferencesView: View {
     /// A navigation row in the Settings language: label on the left, chevron
     /// on the right. Destinations and identifiers are unchanged.
     private func prefsRow(_ title: String, systemImage: String, id: String, action: @escaping () -> Void) -> some View {
-        SettingsTileRow(title: title, symbol: systemImage, action: action)
+        ModulaListRow(title: title, symbol: systemImage, action: action, style: .settingsTile)
             .accessibilityIdentifier(id)
     }
 }
 
 struct InMailComposer: View {
     @Environment(AppEnvironment.self) private var app
+    @AppStorage(ModulaPreferences.Key.modulaKeyboard) private var modulaKeyboard = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
@@ -1822,10 +1820,18 @@ struct InMailComposer: View {
                         .accessibilityIdentifier("inmail.compose.subject")
                 }
                 field(title: "Message") {
-                    TextField("Message", text: $mail.draft.body, axis: .vertical)
-                        .lineLimit(6...16)
-                        .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 160 : 140, alignment: .topLeading)
-                        .accessibilityIdentifier("inmail.compose.body")
+                    if modulaKeyboard {
+                        ModulaKeyboardEditor(
+                            prompt: "Message", text: $mail.draft.body,
+                            identity: ModulaRecordingIdentity.key(accountId: app.auth.account?.accountId, actingActorId: app.actingActor.actingActorId))
+                            .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 160 : 140, alignment: .topLeading)
+                            .accessibilityIdentifier("inmail.compose.body")
+                    } else {
+                        TextField("Message", text: $mail.draft.body, axis: .vertical)
+                            .lineLimit(6...16)
+                            .frame(minHeight: dynamicTypeSize.isAccessibilitySize ? 160 : 140, alignment: .topLeading)
+                            .accessibilityIdentifier("inmail.compose.body")
+                    }
                 }
                 if let error = mail.sendError {
                     Text(error)
@@ -1905,13 +1911,6 @@ struct InMailComposer: View {
     }
 
     private func field<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
-            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-            content()
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .frame(minHeight: 44, alignment: .leading)
-                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
-        }
+        ModulaLabeledField(title: title, style: .filled) { content() }
     }
 }

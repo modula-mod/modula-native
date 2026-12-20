@@ -52,7 +52,10 @@ enum CameraDeviceCapabilities {
     }
 
     static func canRun(_ effect: CameraEffect) -> Bool {
-        effect.requiredCapabilities.allSatisfy { supports($0) }
+        // Hardware is not enough: an effect this client cannot
+        // actually render is hidden too, never a tile that
+        // selects to nothing.
+        effect.rendersInCamera && effect.requiredCapabilities.allSatisfy { supports($0) }
     }
 }
 

@@ -564,10 +564,12 @@ final class AppLockTests: XCTestCase {
 
 final class ReactionV2Tests: XCTestCase {
     func testPreferredVocabulary() {
-        XCTAssertEqual(ReactionKind.allCases.map(\.rawValue), [
-            "like", "love", "laugh", "wow", "support", "sad", "angry"
+        // One vocabulary, the server's eight. No sad or angry kind
+        // exists on the server, so none is invented here.
+        XCTAssertEqual(SocialReaction.allCases.map(\.rawValue), [
+            "like", "love", "laugh", "fire", "celebrate", "insightful", "support", "curious"
         ])
-        XCTAssertEqual(ReactionKind(parsing: "fire"), .wow)
+        XCTAssertEqual(SocialReaction.fire.emoji, "🔥")
         XCTAssertTrue(ReactionBackendCapabilities.multiReactionHTTP)
     }
 
@@ -604,16 +606,63 @@ final class ReactionV2Tests: XCTestCase {
         XCTAssertEqual(populated?.count(for: .love), 2)
     }
 
-    func testSummaryAccumulatesKindsThatCollapseOntoOneCase() {
-        // fire, insightful and curious all parse as .wow; their counts must add
-        // up in that bucket instead of overwriting each other.
+    func testSummaryKeepsEveryServerKindItself() {
+        // 2026-12-15 video: fire on the post, "Wow" in the panel,
+        // because fire, insightful and curious collapsed onto one
+        // client kind. Each server kind now stays itself.
         let summary = ReactionSummary.decode(from: .object([
-            "viewerReaction": .null,
-            "total": .number(6),
-            "byType": .object(["fire": .number(2), "insightful": .number(3), "curious": .number(1)])
+            "viewerReaction": .string("fire"),
+            "total": .number(7),
+            "byType": .object(["fire": .number(2), "insightful": .number(3),
+                               "curious": .number(1), "celebrate": .number(1)])
         ]))
-        XCTAssertEqual(summary?.count(for: .wow), 6)
+        XCTAssertEqual(summary?.viewerReaction, .fire)
+        XCTAssertEqual(summary?.count(for: .fire), 2)
+        XCTAssertEqual(summary?.count(for: .insightful), 3)
+        XCTAssertEqual(summary?.count(for: .curious), 1)
+        XCTAssertEqual(summary?.count(for: .celebrate), 1)
         XCTAssertEqual(summary?.breakdown.values.reduce(0, +), summary?.total)
+        XCTAssertEqual(summary?.rankedKinds.first, .insightful)
+    }
+
+    func testSummaryDropsUnknownKindsInsteadOfRelabelling() {
+        let summary = ReactionSummary.decode(from: .object([
+            "viewerReaction": .string("sad"),
+            "total": .number(2),
+            "byType": .object(["like": .number(1), "sad": .number(1)])
+        ]))
+        XCTAssertNil(summary?.viewerReaction)
+        XCTAssertEqual(summary?.presentKinds, [.like])
+    }
+
+    func testOneReactionIsOneEmoji() {
+        // The count-1 chip showed two emoji when the local glyph was
+        // inserted beside the breakdown.
+        let fire = ReactionSummary(total: 1, viewerReaction: .fire, breakdown: [.fire: 1])
+        XCTAssertEqual(fire.rankedKinds.prefix(3).map(\.emoji), ["🔥"])
+        let like = ReactionSummary(total: 1, viewerReaction: .like, breakdown: [.like: 1])
+        XCTAssertEqual(like.rankedKinds.prefix(3).map(\.emoji), ["❤️"])
+    }
+
+    func testPredictedSummaryMovesOnlyTheViewerCount() {
+        let existing = ReactionSummary(total: 3, viewerReaction: .like,
+                                       breakdown: [.like: 2, .laugh: 1])
+        let changed = ReactionSummary.predicted(existing: existing, previous: .like,
+                                                next: .fire, newTotal: 3)
+        XCTAssertEqual(changed?.breakdown, [.like: 1, .laugh: 1, .fire: 1])
+        XCTAssertEqual(changed?.viewerReaction, .fire)
+        let removed = ReactionSummary.predicted(existing: existing, previous: .like,
+                                                next: nil, newTotal: 2)
+        XCTAssertEqual(removed?.total, 2)
+        XCTAssertNil(removed?.viewerReaction)
+        let added = ReactionSummary.predicted(existing: nil, previous: nil,
+                                              next: .fire, newTotal: 1)
+        XCTAssertEqual(added?.breakdown, [.fire: 1])
+        // An unknown mixed breakdown is never guessed.
+        XCTAssertNil(ReactionSummary.predicted(existing: nil, previous: nil,
+                                               next: .fire, newTotal: 6))
+        XCTAssertNil(ReactionSummary.predicted(existing: nil, previous: .like,
+                                               next: .fire, newTotal: 5))
     }
 }
 
@@ -773,16 +822,18 @@ final class PasskeyTruthTests: XCTestCase {
     }
 
     func testCreationGateFailsClosedWithoutABundleID() {
-        XCTAssertFalse(PasskeySupport.nativeCreationReady(bundleID: nil, hasEntitlement: true))
-        XCTAssertFalse(PasskeySupport.nativeCreationReady(bundleID: nil, hasEntitlement: false))
-        XCTAssertFalse(PasskeySupport.nativeCreationReady(bundleID: "", hasEntitlement: true))
+        XCTAssertFalse(PasskeySupport.nativeCreationReady(bundleID: nil, hasEntitlement: true, associationPublished: true))
+        XCTAssertFalse(PasskeySupport.nativeCreationReady(bundleID: nil, hasEntitlement: false, associationPublished: false))
+        XCTAssertFalse(PasskeySupport.nativeCreationReady(bundleID: "", hasEntitlement: true, associationPublished: true))
         // The one door gate is exactly that check on this build's real
-        // bundle ID and stated entitlement fact, nothing guessed.
+        // bundle ID and its stated entitlement and publication facts,
+        // nothing guessed.
         XCTAssertEqual(PasskeySupport.currentBuildCreationReady,
                        PasskeySupport.nativeCreationReady(
                            bundleID: Bundle.main.bundleIdentifier,
-                           hasEntitlement: PasskeySupport.declaresModulaWebCredentials))
-        if !PasskeySupport.declaresModulaWebCredentials {
+                           hasEntitlement: PasskeySupport.declaresModulaWebCredentials,
+                           associationPublished: PasskeySupport.associationFilePublished))
+        if !PasskeySupport.declaresModulaWebCredentials || !PasskeySupport.associationFilePublished {
             XCTAssertFalse(PasskeySupport.currentBuildCreationReady)
         }
     }
@@ -802,6 +853,26 @@ final class PasskeyTruthTests: XCTestCase {
             XCTAssertTrue(entitlements.contains("com.apple.developer.associated-domains"),
                           "webcredentials belongs under the Associated Domains entitlement")
         }
+    }
+
+    /// The prepared association file names exactly this app, nothing
+    /// else, and claims no universal links the app does not declare.
+    /// It is not deployed; this pins what a future publishing change
+    /// would serve, so the file and the gate cannot drift apart.
+    func testPreparedAssociationFileNamesExactlyThisApp() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("docs/passkeys/apple-app-site-association")
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        XCTAssertEqual(Array(object.keys), ["webcredentials"])
+        let web = try XCTUnwrap(object["webcredentials"] as? [String: Any])
+        XCTAssertEqual(web["apps"] as? [String], [PasskeySupport.expectedAppID])
+        // And the identifiers are the project's own, not remembered ones.
+        let base = try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Configuration/Base.xcconfig"))
+        XCTAssertTrue(base.contains("PRODUCT_BUNDLE_IDENTIFIER = \(PasskeySupport.expectedBundleID)"))
     }
 
     func testRegistrySaysSecurityCentreAndStillFindsIt() throws {
@@ -827,5 +898,55 @@ final class PasskeyTruthTests: XCTestCase {
                 .contains { $0.route == .account(.personalInformation) },
                 "searching \(query) must not promise it on Personal Information")
         }
+    }
+}
+
+// MARK: - Command Centre enhancement (2026-12-17): grouped results, earned Suggested
+
+final class CommandGroupedSearchTests: XCTestCase {
+    private let caps = CommandCapabilitySnapshot(
+        signedIn: true,
+        storyCreate: true,
+        messagingSend: true,
+        inMailCompose: true,
+        installedModuleIDs: ["digital.modula.vault-notes"]
+    )
+
+    func testSearchSectionsGroupByKindBestGroupFirst() {
+        let visible = CommandRegistry.visible(capabilities: caps)
+        let create = try! XCTUnwrap(visible.first { $0.category == .create })
+        let manage = try! XCTUnwrap(visible.first { $0.category == .manage })
+        let nav = try! XCTUnwrap(visible.first { $0.category == .navigate })
+        let module = try! XCTUnwrap(visible.first { $0.id.rawValue == "module.vault-notes.open" })
+        let sections = CommandRegistry.searchSections(matches: [
+            CommandMatch(command: manage, score: 30),
+            CommandMatch(command: create, score: 90),
+            CommandMatch(command: module, score: 50),
+            CommandMatch(command: nav, score: 10),
+        ])
+        XCTAssertEqual(sections.map(\.id),
+                       ["results.create", "results.modules", "results.settings", "results.go"])
+        XCTAssertEqual(sections.first?.commands.first?.id, create.id)
+        XCTAssertEqual(sections.map(\.title), ["Create", "Modules", "Settings", "Go to"])
+    }
+
+    func testSuggestedLeadsWithMostUsedCommand() {
+        let sections = CommandRegistry.emptyQuerySections(
+            context: .global, capabilities: caps, recentIDs: [],
+            useCounts: ["open.saved": 5])
+        let suggested = sections.first { $0.id == "suggested" }
+        XCTAssertEqual(suggested?.commands.first?.id.rawValue, "open.saved",
+                       "Suggested is ordered by real on-device use before the contextual list")
+    }
+
+    func testPinnedCommandsDoNotRepeatInSections() {
+        let sections = CommandRegistry.emptyQuerySections(
+            context: .global, capabilities: caps, recentIDs: ["create.post"],
+            pinnedIDs: ["create.post"])
+        let ids = sections.flatMap(\.commands).map(\.id.rawValue)
+        XCTAssertFalse(ids.contains("create.post"),
+                       "Pinned commands live in the Favourites strip, not again in the list")
+        XCTAssertFalse(sections.contains { $0.id == "recent" },
+                       "A Recent section whose only entry is pinned is not shown empty")
     }
 }

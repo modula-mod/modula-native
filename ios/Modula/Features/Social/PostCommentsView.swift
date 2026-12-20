@@ -945,6 +945,7 @@ final class PostCommentsStore {
     // MARK: Reactions, polls, pins, reports
 
     func react(_ comment: SocialComment, type: String) async {
+        guard !(await client.primaryOnlyEngagementIsPaused(.commentReaction)) else { return }
         guard let index = items.firstIndex(where: { $0.id == comment.id }) else { return }
         let previous = items[index]
         let removing = previous.viewerReaction == type
@@ -968,6 +969,7 @@ final class PostCommentsStore {
     }
 
     func vote(_ comment: SocialComment, option: Int?) async {
+        guard !(await client.primaryOnlyEngagementIsPaused(.commentPollVote)) else { return }
         do {
             if let fresh = try await repository.voteCommentPoll(commentID: comment.id, postID: postID, option: option),
                let index = items.firstIndex(where: { $0.id == comment.id }) {
@@ -992,7 +994,7 @@ final class PostCommentsStore {
         }
     }
 
-    func report(_ comment: SocialComment, category: String) async {
+    func report(_ comment: SocialComment, category: ModulaReportCategory) async {
         do {
             try await repository.reportComment(commentID: comment.id, category: category)
             HapticEngine.shared.play(.success)
@@ -1127,15 +1129,87 @@ enum CommentFilter: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Find 403: explicit reply order, named for what it really does.
+/// There is deliberately no "Relevant": Modula has no viewer-relevance
+/// signals for comments (no follow-graph weighting, topic match or
+/// quality score), and relabelling a reaction count as relevance
+/// would be a fake. Relevant stays gated until such signals exist
+/// with reasons a person can read. The old "Top" is gone too: it added
+/// likeCount to every reaction, so a like counted twice and nobody
+/// could say what Top meant. Liked counts likes only, once. No ads
+/// are inserted in any order, and threads keep chronological replies.
 enum CommentSort: String, CaseIterable, Identifiable, Sendable {
-    case best, newest, oldest
+    case recent, liked, oldest
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .best: "Top"
-        case .newest: "Newest"
+        case .recent: "Recent"
+        case .liked: "Liked"
         case .oldest: "Oldest"
         }
+    }
+    var explanation: String {
+        switch self {
+        case .recent: "Newest comments first. A pinned comment stays first."
+        case .liked: "Most likes first, newest breaking a tie. A pinned comment stays first."
+        case .oldest: "Oldest comments first. A pinned comment stays first."
+        }
+    }
+
+    /// Stored choices from before find 403 keep their meaning as
+    /// closely as honesty allows: Top was a reaction order, so it
+    /// becomes Liked; Newest is Recent.
+    static func stored(_ raw: String?) -> CommentSort? {
+        switch raw {
+        case "best": .liked
+        case "newest": .recent
+        default: raw.flatMap { CommentSort(rawValue: $0) }
+        }
+    }
+
+    /// Pure, stable order for top-level comments. Pinned first in
+    /// every sort (the author's pin is explicit, not ranking), then
+    /// the chosen key, then time, then id, so equal comments never
+    /// swap places between renders.
+    func ordered(_ items: [SocialComment]) -> [SocialComment] {
+        items.sorted { lhs, rhs in
+            if lhs.pinned != rhs.pinned { return lhs.pinned }
+            switch self {
+            case .liked:
+                if lhs.likeCount != rhs.likeCount { return lhs.likeCount > rhs.likeCount }
+                if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+            case .recent:
+                if lhs.createdAt != rhs.createdAt { return lhs.createdAt > rhs.createdAt }
+            case .oldest:
+                if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+            }
+            return lhs.id < rhs.id
+        }
+    }
+}
+
+/// Find 403: the order is remembered per identity, like comment
+/// drafts. A page you moderate by Recent does not reorder your own
+/// reading. Keys carry the acting actor id, so the whole family is in
+/// the central account purge.
+enum CommentSortPreference {
+    static let prefix = "comments.sort.v1."
+    static func key(actingActorId: String?) -> String {
+        prefix + (actingActorId ?? "primary")
+    }
+    static func load(actingActorId: String?, defaults: UserDefaults = .standard) -> CommentSort {
+        if let saved = CommentSort.stored(defaults.string(forKey: key(actingActorId: actingActorId))) {
+            return saved
+        }
+        // The pre-403 global choice was the primary identity's in
+        // practice; only the primary inherits it.
+        if actingActorId == nil, let legacy = CommentSort.stored(defaults.string(forKey: "comments.sort")) {
+            return legacy
+        }
+        return .recent
+    }
+    static func save(_ sort: CommentSort, actingActorId: String?, defaults: UserDefaults = .standard) {
+        defaults.set(sort.rawValue, forKey: key(actingActorId: actingActorId))
     }
 }
 
@@ -1250,17 +1324,19 @@ struct PostCommentsView: View {
     @State private var translating: String?
     @State private var dropTargeted = false
     @State private var menuComment: SocialComment?
+    /// Comment author whose Money tip sheet is open. Owned here, not by
+    /// the menu, so dismissing the menu cannot take the sheet with it.
+    @State private var moneyTipRecipient: MoneyTipRecipient?
     @State private var shareItem: ShareSheetItem?
     @State private var assistantDraft: MascotAssistantDraft?
     @State private var assistantHandled: Set<String> = []
     @State private var assistantBrain = MascotBrain()
     @AppStorage(ModulaMascotSettings.key(for: .comments)) private var commentsMascotShown = ModulaMascotSettings.defaultShown(.comments)
-    /// Remembered: the comments sheet reopens with the order you last picked.
-    @AppStorage("comments.sort") private var sortRaw = CommentSort.best.rawValue
-    private var sort: CommentSort {
-        get { CommentSort(rawValue: sortRaw) ?? .best }
-        nonmutating set { sortRaw = newValue.rawValue }
-    }
+    /// Find 403: remembered per identity, loaded with the store under
+    /// the identity this sheet opened as. Recent until then, never an
+    /// unexplained order.
+    @State private var sort: CommentSort = .recent
+    @State private var sortActingActorId: String?
     @State private var searchText = ""
     @State private var showsSearch = false
     @State private var commentFilter: CommentFilter = .everyone
@@ -1295,7 +1371,7 @@ struct PostCommentsView: View {
                 .modulaFreezesScrollDuringReactions()
                 .scrollBounceBehavior(.always)
                 .modulaSoftScrollEdge()
-                .refreshable {
+                .modulaRefreshable {
                     await store?.load()
                     HapticEngine.shared.play(.selection)
                 }
@@ -1348,7 +1424,8 @@ struct PostCommentsView: View {
                     comment: comment,
                     viewerReaction: comment.viewerReaction,
                     onReact: { type in Task { await store.react(comment, type: type) } },
-                    onDismiss: { withAnimation(.easeOut(duration: 0.18)) { menuComment = nil } }
+                    onDismiss: { withAnimation(.easeOut(duration: 0.18)) { menuComment = nil } },
+                    reactionPaused: app.actingActor.isActingAsNonPrimary
                 ) {
                     commentMenu(comment, store: store)
                 }
@@ -1382,6 +1459,12 @@ struct PostCommentsView: View {
         .fullScreenCover(isPresented: $showsScanner) {
             CommentDocumentScanner { pages in Task { for page in pages { await store?.addCameraImage(page) } } }
                 .ignoresSafeArea()
+        }
+        .sheet(item: $moneyTipRecipient) { recipient in
+            ModulaSheet(sizing: .form) {
+                MoneyTipSheetHost(recipient: recipient)
+            }
+            .modulaSheetStyle()
         }
         .sheet(isPresented: $showsSketch) {
             Group {
@@ -1461,6 +1544,8 @@ struct PostCommentsView: View {
                 actingActorId: app.actingActor.actingActorId
             )
             store = created
+            sortActingActorId = app.actingActor.actingActorId
+            sort = CommentSortPreference.load(actingActorId: sortActingActorId)
             restoredDraft = created.draft.isEmpty ? nil : created.draft
             await created.load()
             await scanAssistantDrafts(in: created)
@@ -1599,72 +1684,88 @@ struct PostCommentsView: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 4)
-            // Sort is a compact glass menu picker; "Collapse all replies" lives in it too
-            // (no stray floating button in the header).
-            Menu {
-                Picker("Sort comments", selection: Binding(get: { sort }, set: { sort = $0; HapticEngine.shared.play(.selection) })) {
-                    ForEach(CommentSort.allCases) { option in
-                        Text(option.title).tag(option)
-                    }
-                }
-                Picker("Show comments from", selection: Binding(get: { commentFilter }, set: { value in
-                    withAnimation(reduceMotion ? nil : .snappy) { commentFilter = value }
-                    HapticEngine.shared.play(.selection)
-                })) {
-                    ForEach(CommentFilter.allCases) { option in
-                        Label(option.title, systemImage: option.symbol).tag(option)
-                    }
-                }
-                if let store, store.expandedReplies.count > 1 {
-                    Divider()
-                    Button("Collapse all replies", systemImage: "arrow.up.and.line.horizontal.and.arrow.down") {
-                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { store.collapseAllReplies() }
+            // Sort and search share one glass control (Andrei,
+            // 2026-12-16: "can you make them an shared control") --
+            // the same ModulaHeaderActionGroup capsule, divider and
+            // glass as the top-right search, bell and chat pill,
+            // standalone here because no toolbar draws it. One
+            // height for both halves, each a full 44-point target;
+            // the close X stays its own separate circle beside it.
+            // "Collapse all replies" still lives in the sort menu
+            // (no stray floating button in the header), and search
+            // still opens the same field under the header.
+            ModulaHeaderActionGroup(standalone: true) {
+                Menu {
+                    Picker("Sort comments", selection: Binding(get: { sort }, set: {
+                        sort = $0
+                        CommentSortPreference.save($0, actingActorId: sortActingActorId)
                         HapticEngine.shared.play(.selection)
+                    })) {
+                        ForEach(CommentSort.allCases) { option in
+                            VStack(alignment: .leading) {
+                                Text(option.title)
+                                Text(option.explanation)
+                            }
+                            .tag(option)
+                        }
                     }
+                    Picker("Show comments from", selection: Binding(get: { commentFilter }, set: { value in
+                        withAnimation(reduceMotion ? nil : .snappy) { commentFilter = value }
+                        HapticEngine.shared.play(.selection)
+                    })) {
+                        ForEach(CommentFilter.allCases) { option in
+                            Label(option.title, systemImage: option.symbol).tag(option)
+                        }
+                    }
+                    if let store, store.expandedReplies.count > 1 {
+                        Divider()
+                        Button("Collapse all replies", systemImage: "arrow.up.and.line.horizontal.and.arrow.down") {
+                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { store.collapseAllReplies() }
+                            HapticEngine.shared.play(.selection)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: ModulaSpacing.xxs) {
+                        Text(sort.title)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, ModulaSpacing.sm)
+                    .frame(minHeight: ModulaLayout.minimumTouch)
+                    .contentShape(Rectangle())
                 }
-            } label: {
-                HStack(spacing: ModulaSpacing.xxs) {
-                    Text(sort.title)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.secondary)
+                .accessibilityLabel("Sort comments")
+                .accessibilityValue(sort.title)
+                .accessibilityHint(sort.explanation)
+                .accessibilityIdentifier("comments.sort.menu")
+                Button {
+                    withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.22)) {
+                        showsSearch.toggle()
+                        if !showsSearch { searchText = "" }
+                    }
+                    HapticEngine.shared.play(.selection)
+                } label: {
+                    Image(systemName: showsSearch ? "xmark.circle.fill" : "magnifyingglass")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.primary.opacity(0.75))
+                        .frame(width: ModulaLayout.minimumTouch,
+                               height: ModulaLayout.minimumTouch)
+                        .contentShape(Rectangle())
                 }
-                .foregroundStyle(.primary)
-                .padding(.horizontal, ModulaSpacing.sm)
-                .frame(height: 36)
-                .contentShape(Capsule())
-                .modulaGlass(in: Capsule(), interactive: true)
-                .frame(minHeight: 44)
+                .buttonStyle(.plain)
+                .accessibilityLabel(showsSearch ? "Close search" : "Search comments")
             }
             .fixedSize()
-            .accessibilityLabel("Sort comments")
-            .accessibilityValue(sort.title)
-            .accessibilityIdentifier("comments.sort.menu")
-            Button {
-                withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.22)) {
-                    showsSearch.toggle()
-                    if !showsSearch { searchText = "" }
-                }
-                HapticEngine.shared.play(.selection)
-            } label: {
-                Image(systemName: showsSearch ? "xmark.circle.fill" : "magnifyingglass")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.primary.opacity(0.75))
-                    .frame(width: 40, height: 40)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .modulaGlass(in: Circle(), interactive: true)
-            .frame(width: 44, height: 44)
-            .accessibilityLabel(showsSearch ? "Close search" : "Search comments")
             if let onClose {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
                         .font(.system(size: 15, weight: .bold))
                         .foregroundStyle(.primary.opacity(0.75))
-                        .frame(width: 40, height: 40)
+                        .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -1723,7 +1824,6 @@ struct PostCommentsView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 36)
                 .padding(.horizontal, ModulaSpacing.md)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
                 .padding(.top, ModulaSpacing.xs)
                 .accessibilityLabel("Loading comments")
             } else if let loadError = store.loadError, store.items.isEmpty {
@@ -1755,7 +1855,6 @@ struct PostCommentsView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
                 .padding(.horizontal, ModulaSpacing.md)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
                 .padding(.top, ModulaSpacing.xs)
             } else if (!searchText.isEmpty || commentFilter != .everyone) && filteredRoots(store).isEmpty {
                 VStack(spacing: 10) {
@@ -1772,7 +1871,6 @@ struct PostCommentsView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 28)
-                .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false)
             } else {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     // Keyed on scene activity too: polling stops in the background / app switcher
@@ -1893,27 +1991,7 @@ struct PostCommentsView: View {
     }
 
     private func sortedItems(_ items: [SocialComment]) -> [SocialComment] {
-        let pinned = { (c: SocialComment) in c.pinned ? 0 : 1 }
-        switch sort {
-        case .best:
-            return items.sorted {
-                if pinned($0) != pinned($1) { return pinned($0) < pinned($1) }
-                let lhs = $0.likeCount + $0.reactions.reduce(0) { $0 + $1.count }
-                let rhs = $1.likeCount + $1.reactions.reduce(0) { $0 + $1.count }
-                if lhs != rhs { return lhs > rhs }
-                return $0.createdAt > $1.createdAt
-            }
-        case .newest:
-            return items.sorted {
-                if pinned($0) != pinned($1) { return pinned($0) < pinned($1) }
-                return $0.createdAt > $1.createdAt
-            }
-        case .oldest:
-            return items.sorted {
-                if pinned($0) != pinned($1) { return pinned($0) < pinned($1) }
-                return $0.createdAt < $1.createdAt
-            }
-        }
+        sort.ordered(items)
     }
 
     private func sortedReplies(_ items: [SocialComment]) -> [SocialComment] {
@@ -1997,13 +2075,13 @@ struct PostCommentsView: View {
         let liked = comment.viewerReaction == "like"
         return Button {
             Task { await store.react(comment, type: "like") }
-            HapticEngine.shared.play(.confirmation)
+            if !app.actingActor.isActingAsNonPrimary { HapticEngine.shared.play(.confirmation) }
         } label: {
             VStack(spacing: 1) {
                 Image(systemName: liked ? "heart.fill" : "heart")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(liked ? Color.red : Color.secondary)
-                    .symbolEffect(.bounce, value: liked)
+                    .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? false : liked)
                 Text(comment.likeCount > 0 ? "\(comment.likeCount)" : " ")
                     .font(.caption2.weight(.semibold).monospacedDigit())
                     .foregroundStyle(.secondary)
@@ -2103,9 +2181,15 @@ struct PostCommentsView: View {
                     .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .accessibilityLabel("Quoting \(quoted.authorName ?? "a comment"): \(quotedText)")
                 }
-                let local = ModulaLocalSticker.extract(comment.text)
+                let local = ModulaLocalSticker.parse(comment.text)
                 if !local.stickers.isEmpty {
                     ModulaLocalStickerRow(stickers: local.stickers)
+                }
+                // A sticker this build has no artwork for is said
+                // plainly, as in chat -- extract() used to strip the
+                // token and leave nothing in its place.
+                if !local.unavailableTokens.isEmpty {
+                    ModulaUnavailableStickerRow(count: local.unavailableTokens.count)
                 }
                 if !local.text.isEmpty, !Self.isBareLink(local.text) {
                     // Round 38: very long comments fold to eight lines until "Read more".
@@ -2145,7 +2229,8 @@ struct PostCommentsView: View {
                     }
                 }
                 if !comment.media.isEmpty {
-                    CommentMediaContent(media: comment.media, postID: postID) { option in
+                    CommentMediaContent(media: comment.media, postID: postID,
+                                        votePaused: app.actingActor.isActingAsNonPrimary) { option in
                         Task { await store.vote(comment, option: option) }
                     }
                 }
@@ -2153,7 +2238,8 @@ struct PostCommentsView: View {
                     ModulaRichLinkCard(url: url, compact: true, shareGate: .post(postID))
                 }
                 if !comment.reactions.isEmpty {
-                    CommentReactionChips(reactions: comment.reactions, viewerReaction: comment.viewerReaction) { type in
+                    CommentReactionChips(reactions: comment.reactions, viewerReaction: comment.viewerReaction,
+                                         reactionPaused: app.actingActor.isActingAsNonPrimary) { type in
                         Task { await store.react(comment, type: type) }
                     }
                 }
@@ -2198,6 +2284,7 @@ struct PostCommentsView: View {
         .modifier(CommentRowSwipeModifier(
             accent: app.appearance.liveAccent,
             reduceMotion: reduceMotion,
+            reactionPaused: app.actingActor.isActingAsNonPrimary,
             onReply: {
                 store.quoting = nil
                 store.replyingTo = comment
@@ -2251,14 +2338,14 @@ struct PostCommentsView: View {
             Button {
                 menuComment = nil
                 Task { await store.react(comment, type: "like") }
-                HapticEngine.shared.play(.confirmation)
+                if !app.actingActor.isActingAsNonPrimary { HapticEngine.shared.play(.confirmation) }
             } label: { Label(comment.viewerReaction == "like" ? "Unlike" : "Like", systemImage: comment.viewerReaction == "like" ? "heart.slash" : "heart") }
             Button {
                 menuComment = nil
                 // A comment inherits its post's audience: no copy out of
                 // a followers-only or private thread.
                 PostSharing.ifPublic(postID: postID, app: app, otherwise: { _ in explainShare() }) { _ in
-                    UIPasteboard.general.string = comment.text
+                    UIPasteboard.general.string = ModulaLocalSticker.replacingVisibleTokens(in: comment.text)
                     HapticEngine.shared.play(.lightImpact)
                 }
             } label: { Label("Copy", systemImage: "doc.on.doc") }
@@ -2270,6 +2357,18 @@ struct PostCommentsView: View {
             } label: { Label("Share post", systemImage: "square.and.arrow.up") }
             if !comment.text.isEmpty {
                 Button { menuComment = nil; translating = comment.text } label: { Label("Translate", systemImage: "translate") }
+            }
+            // modula Money: gates itself, absent for a normal user until
+            // payments are real and this author is positively eligible.
+            if !isOwn(comment), app.auth.isSignedIn, let author = comment.author {
+                MoneyTipMenuButton(recipient: MoneyTipRecipient(
+                    handle: author.handle, displayName: author.displayName,
+                    avatarURL: author.avatarURL, identityKind: nil, context: .comment)) {
+                    menuComment = nil
+                    moneyTipRecipient = MoneyTipRecipient(
+                        handle: author.handle, displayName: author.displayName,
+                        avatarURL: author.avatarURL, identityKind: nil, context: .comment)
+                }
             }
         }
         Section {
@@ -2285,13 +2384,13 @@ struct PostCommentsView: View {
                 Button(role: .destructive) { menuComment = nil; Task { await store.delete(comment) } } label: { Label("Delete", systemImage: "trash") }
                     .foregroundStyle(.red)
             } else {
-                Menu {
-                    Button("Spam") { menuComment = nil; Task { await store.report(comment, category: "spam") } }
-                    Button("Harassment") { menuComment = nil; Task { await store.report(comment, category: "harassment") } }
-                    Button("Impersonation") { menuComment = nil; Task { await store.report(comment, category: "impersonation") } }
-                    Button("Illegal content") { menuComment = nil; Task { await store.report(comment, category: "illegal-content") } }
-                    Button("Something else") { menuComment = nil; Task { await store.report(comment, category: "other") } }
-                } label: { Label("Report", systemImage: "exclamationmark.bubble") }
+                if app.postActions.capabilities.reportComment {
+                    Menu {
+                        ForEach(ModulaReportCategory.allCases) { category in
+                            Button(category.title) { menuComment = nil; Task { await store.report(comment, category: category) } }
+                        }
+                    } label: { Label("Report", systemImage: "exclamationmark.bubble") }
+                }
                 Button { menuComment = nil; muteAuthor(comment, store: store) } label: {
                     Label("Mute author", systemImage: "speaker.slash")
                 }
@@ -2524,6 +2623,9 @@ struct PostCommentsView: View {
                     hashtagSuggestions: store?.hashtagSuggestions ?? [],
                     onHashtagQuery: { store?.updateHashtagQuery($0) },
                     showsFormatting: true,
+                    // Public comments opt in (find 560); the rich editor
+                    // protects code, quotes, links and typed references.
+                    writingTools: .complete,
                     onVoiceNote: { note in Task { await store?.addVoiceNote(note) } },
                     mascot: .comments,
                     // One stable bar docked to the keyboard (the collapsed pill + docked bar read as two inputs).
@@ -2545,6 +2647,7 @@ struct PostCommentsView: View {
                         onComposingChange?(composerActive)
                     },
                     editorController: editor,
+                    modulaKeyboardSurface: true,
                     onSend: {
                         // I01: no success island, haptic or wording until the
                         // server acknowledged this exact send. The composer
@@ -2562,7 +2665,10 @@ struct PostCommentsView: View {
                         }
                     }
                 )
-                .padding(.horizontal, ModulaSpacing.sm)
+                // The shared dock inset, so the field, its tray, the
+                // emoji panel and the modula keyboard are one footprint
+                // (Andrei, 2026-12-17) -- comments alone sat 6pt wider.
+                .padding(.horizontal, ComposerDockPanelLayout.horizontalInset)
                 .accessibilityIdentifier("post.comment.composer")
             }
             // Reserve headroom for Moliboo only while he perches on the bar
@@ -2711,7 +2817,7 @@ struct PostCommentsView: View {
         switch action.id {
         case "copy":
             PostSharing.ifPublic(postID: postID, app: app, otherwise: { _ in explainShare() }) { _ in
-                UIPasteboard.general.string = comment.text
+                UIPasteboard.general.string = ModulaLocalSticker.replacingVisibleTokens(in: comment.text)
                 HapticEngine.shared.play(.lightImpact)
             }
         case "delete":
@@ -2725,14 +2831,14 @@ struct PostCommentsView: View {
 
     private func muteAuthor(_ comment: SocialComment, store: PostCommentsStore) {
         guard let author = comment.author else { return }
-        do {
-            Task {
-                do {
-                    try await GreenfieldProfileRepository(client: app.client).mute(profileID: author.id)
-                    HapticEngine.shared.play(.confirmation)
-                } catch {
-                    store.composerError = (error as? APIError)?.userFacingMessage ?? "Couldn’t mute this author."
-                }
+        Task {
+            // Through ProfileStore, never the repository directly: the
+            // store owns the shared mute cache, and a write around it
+            // left the identity screen saying Mute after a comment
+            // mute had landed (review 6382779046). The store plays
+            // the haptic and rolls its cache back on refusal.
+            if !(await app.profile.setMuted(true, profileID: author.id)) {
+                store.composerError = app.profile.actionError ?? "Couldn’t mute this author."
             }
         }
     }
@@ -2742,6 +2848,13 @@ struct PostCommentsSheet: View {
     let postID: SocialPostID
     var commentCount: Int? = nil
     var postAuthorID: String? = nil
+    /// Presented over Reels, which is dark-only. The sheet used to come
+    /// up in the app's light scheme anyway: pale glass over a bright
+    /// video, washed-out secondary text and a translucent sort menu
+    /// (Andrei's 2026-12-17 video). Dark glass keeps Andrei's
+    /// 2026-12-14 no-opaque-background rule and stays readable; the
+    /// shared sort/search control (#894) is untouched.
+    var overVideo = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var selectedDetent: ModulaSheetDetent = .medium
@@ -2785,6 +2898,8 @@ struct PostCommentsSheet: View {
                 }
             )
         }
+        .engagementPauseAlert()
+        .preferredColorScheme(overVideo ? .dark : nil)
     }
 }
 
@@ -3007,6 +3122,9 @@ struct CommentQuickEmojiRow: View {
 private struct CommentRowSwipeModifier: ViewModifier {
     let accent: Color
     let reduceMotion: Bool
+    /// The double-tap reaction will pause while acting: it is still
+    /// delivered so the store can explain it, with no burst or haptic.
+    let reactionPaused: Bool
     let onReply: () -> Void
     let onDoubleTap: () -> Void
     /// Resets automatically when the drag ends *or is cancelled* (e.g. the scroll view takes
@@ -3055,6 +3173,7 @@ private struct CommentRowSwipeModifier: ViewModifier {
             )
             .simultaneousGesture(TapGesture(count: 2).onEnded {
                 onDoubleTap()
+                guard !reactionPaused else { return }
                 burst += 1
                 HapticEngine.shared.play(.lightImpact)
             })

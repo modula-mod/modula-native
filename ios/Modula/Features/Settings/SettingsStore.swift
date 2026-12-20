@@ -41,7 +41,263 @@ final class AppearanceStore {
     }
     enum FontFamily: String, CaseIterable, Codable, Identifiable { case system, rounded, humanist, geometric, editorial, mono; var id: Self { self } }
     enum TextSize: String, CaseIterable, Codable, Identifiable { case compact, standard, large; var id: Self { self }; var scale: Double { switch self { case .compact: 0.94; case .standard: 1; case .large: 1.12 } } }
-    enum AppIcon: String, CaseIterable, Codable, Identifiable { case `default`; var id: Self { self } }
+    /// The Home Screen icon. Cases map one-to-one onto the alternate
+    /// icons declared in Info.plist (CFBundleAlternateIcons) and the app
+    /// icon sets in the asset catalogue, every one drawn from the real
+    /// modula flower. `AppIconService` is the only door to the system
+    /// alternate-icon API, and the system value is the truth the picker
+    /// reconciles against — this stored value is a cache, never proof.
+    enum AppIcon: String, CaseIterable, Codable, Identifiable {
+        case `default`, ember, porcelain, neon, mono
+        case amber, coral, crimson, violet, indigo, ocean, forest, graphite
+        case newYear2027, halloween, christmas, christmasCosy
+        case spectrum, spectrumGlass, spectrumPearl, spectrumPop
+        var id: Self { self }
+
+        /// The name iOS knows this icon by; nil is the primary icon.
+        var alternateIconName: String? {
+            switch self {
+            case .default: nil
+            case .ember: "AppIconEmber"
+            case .porcelain: "AppIconPorcelain"
+            case .neon: "AppIconNeon"
+            case .mono: "AppIconMono"
+            case .amber: "AppIconAmber"
+            case .coral: "AppIconCoral"
+            case .crimson: "AppIconCrimson"
+            case .violet: "AppIconViolet"
+            case .indigo: "AppIconIndigo"
+            case .ocean: "AppIconOcean"
+            case .forest: "AppIconForest"
+            case .graphite: "AppIconGraphite"
+            case .newYear2027: "AppIconNewYear"
+            case .halloween: "AppIconHalloween"
+            case .christmas: "AppIconChristmas"
+            case .christmasCosy: "AppIconChristmasCosy"
+            case .spectrum: "AppIconSpectrum"
+            case .spectrumGlass: "AppIconSpectrumGlass"
+            case .spectrumPearl: "AppIconSpectrumPearl"
+            case .spectrumPop: "AppIconSpectrumPop"
+            }
+        }
+
+        static func fromAlternateIconName(_ name: String?) -> AppIcon {
+            allCases.first { $0.alternateIconName == name } ?? .default
+        }
+
+        var title: String {
+            switch self {
+            case .default: "Original"
+            case .ember: "Ember"
+            case .porcelain: "Porcelain"
+            case .neon: "Neon"
+            case .mono: "Mono"
+            case .amber: "Amber"
+            case .coral: "Coral"
+            case .crimson: "Crimson"
+            case .violet: "Violet"
+            case .indigo: "Indigo"
+            case .ocean: "Ocean"
+            case .forest: "Forest"
+            case .graphite: "Graphite"
+            case .newYear2027: "New Year 2027"
+            case .halloween: "Halloween"
+            case .christmas: "Christmas"
+            case .christmasCosy: "Christmas Cosy"
+            case .spectrum: "Spectrum"
+            case .spectrumGlass: "Spectrum Glass"
+            case .spectrumPearl: "Spectrum Pearl"
+            case .spectrumPop: "Spectrum Pop"
+            }
+        }
+
+        var iconDescription: String {
+            switch self {
+            case .default: "The classic modula flower on its teal gradient."
+            case .ember: "The white flower over deep charcoal and a warm ember glow."
+            case .porcelain: "The teal flower on a clean, bright porcelain white."
+            case .neon: "A bright flower with a neon teal glow on near-black."
+            case .mono: "The flower in chalk white on a soft charcoal ground."
+            case .amber: "The classic modula flower on a warm amber gradient."
+            case .coral: "The classic modula flower on a soft coral gradient."
+            case .crimson: "The classic modula flower on a deep crimson gradient."
+            case .violet: "The classic modula flower on a rich violet gradient."
+            case .indigo: "The classic modula flower on a deep indigo gradient."
+            case .ocean: "The classic modula flower on a deep ocean-blue gradient."
+            case .forest: "The classic modula flower on a calm forest-green gradient."
+            case .graphite: "The classic modula flower on a quiet graphite gradient."
+            case .newYear2027: "The black flower edged in gold over midnight fireworks, welcoming 2027."
+            case .halloween: "The black flower glowing orange for Halloween, witch's hat and all."
+            case .christmas: "The glossy red flower dressed for Christmas with a Santa hat and bow."
+            case .christmasCosy: "The black flower with a warm glow and a Santa hat, over soft festive colour."
+            case .spectrum: "The navy flower flat on bold colour — teal, amber, coral, violet and blue."
+            case .spectrumGlass: "The glowing flower behind glass, over the Spectrum colour field."
+            case .spectrumPearl: "The pearl-white flower floating over sweeping colour waves."
+            case .spectrumPop: "The glossy flower split four ways over a pop-art colour grid."
+            }
+        }
+
+        /// Asset-catalogue preview image; the same artwork as the icon set.
+        var previewImageName: String {
+            switch self {
+            case .default: "ModulaAppIcon"
+            case .ember: "AppIconEmberPreview"
+            case .porcelain: "AppIconPorcelainPreview"
+            case .neon: "AppIconNeonPreview"
+            case .mono: "AppIconMonoPreview"
+            case .amber: "AppIconAmberPreview"
+            case .coral: "AppIconCoralPreview"
+            case .crimson: "AppIconCrimsonPreview"
+            case .violet: "AppIconVioletPreview"
+            case .indigo: "AppIconIndigoPreview"
+            case .ocean: "AppIconOceanPreview"
+            case .forest: "AppIconForestPreview"
+            case .graphite: "AppIconGraphitePreview"
+            case .newYear2027: "AppIconNewYearPreview"
+            case .halloween: "AppIconHalloweenPreview"
+            case .christmas: "AppIconChristmasPreview"
+            case .christmasCosy: "AppIconChristmasCosyPreview"
+            case .spectrum: "AppIconSpectrumPreview"
+            case .spectrumGlass: "AppIconSpectrumGlassPreview"
+            case .spectrumPearl: "AppIconSpectrumPearlPreview"
+            case .spectrumPop: "AppIconSpectrumPopPreview"
+            }
+        }
+
+        var accessibilityDescription: String {
+            switch self {
+            case .default: "White modula flower on a teal gradient"
+            case .ember: "Warm white modula flower on deep charcoal with an orange glow"
+            case .porcelain: "Teal modula flower on bright white"
+            case .neon: "Bright white modula flower with a teal glow on near-black"
+            case .mono: "Chalk white modula flower on charcoal grey"
+            case .amber: "White modula flower on an amber gradient"
+            case .coral: "White modula flower on a coral gradient"
+            case .crimson: "White modula flower on a crimson gradient"
+            case .violet: "White modula flower on a violet gradient"
+            case .indigo: "White modula flower on an indigo gradient"
+            case .ocean: "White modula flower on a deep blue gradient"
+            case .forest: "White modula flower on a forest green gradient"
+            case .graphite: "White modula flower on a graphite grey gradient"
+            case .newYear2027: "Black modula flower with a gold glow over a midnight-blue fireworks sky"
+            case .halloween: "Black modula flower with an orange glow, wearing a witch's hat, with bats and a ghost"
+            case .christmas: "Glossy red modula flower wearing a Santa hat with a red bow and holly"
+            case .christmasCosy: "Black modula flower with a warm orange glow wearing a Santa hat, over soft pastel colour with snowflakes"
+            case .spectrum: "Navy modula flower on bold flat colour blobs in teal, amber, coral, violet and blue"
+            case .spectrumGlass: "Glowing modula flower inside a glass tile over soft colour blobs"
+            case .spectrumPearl: "Pearl-white glossy modula flower over sweeping teal, orange, pink and purple waves"
+            case .spectrumPop: "Glossy modula flower in red, blue, yellow and purple over a four-panel colour grid"
+            }
+        }
+
+        /// The icon's signature light, as a hex pair carried as pure
+        /// data with the variant: glowHex is the artwork's own dominant
+        /// colour, glowDeepHex the dark ground it settles into. A future
+        /// icon only needs a case, its artwork and a pair here.
+        var glowHex: String {
+            switch self {
+            case .default: "#369CAA"
+            case .ember: "#F2701D"
+            case .porcelain: "#BFE0E5"
+            case .neon: "#26F2D9"
+            case .mono: "#B8BCC4"
+            case .amber: "#AA7E36"
+            case .coral: "#AA4C36"
+            case .crimson: "#AA3653"
+            case .violet: "#6F36AA"
+            case .indigo: "#3636AA"
+            case .ocean: "#3670AA"
+            case .forest: "#36AA63"
+            case .graphite: "#9EA4AA"
+            case .newYear2027: "#E9A93C"
+            case .halloween: "#F2760A"
+            case .christmas: "#D92323"
+            case .christmasCosy: "#F2B183"
+            case .spectrum: "#F2A007"
+            case .spectrumGlass: "#35B6D9"
+            case .spectrumPearl: "#F2637E"
+            case .spectrumPop: "#7A4FD0"
+            }
+        }
+
+        var glowDeepHex: String {
+            switch self {
+            case .default: "#07202B"
+            case .ember: "#1A0D06"
+            case .porcelain: "#12161D"
+            case .neon: "#041210"
+            case .mono: "#101012"
+            case .amber: "#2B2407"
+            case .coral: "#2B1407"
+            case .crimson: "#2B0709"
+            case .violet: "#1F072B"
+            case .indigo: "#0E072B"
+            case .ocean: "#07122B"
+            case .forest: "#072B1C"
+            case .graphite: "#27292B"
+            case .newYear2027: "#0C1132"
+            case .halloween: "#200B03"
+            case .christmas: "#23060B"
+            case .christmasCosy: "#26140E"
+            case .spectrum: "#0D1B3E"
+            case .spectrumGlass: "#0A2036"
+            case .spectrumPearl: "#1E1032"
+            case .spectrumPop: "#150A2C"
+            }
+        }
+
+        var glowColor: Color { Color(hex: glowHex) }
+        var glowDeepColor: Color { Color(hex: glowDeepHex) }
+
+        /// The picker section this icon sits in. A future icon names
+        /// its section here and nowhere else — the picker layout is
+        /// driven by `groupedBySection`, never by the case list alone.
+        var section: AppIconSection {
+            switch self {
+            case .default, .ember, .porcelain, .neon, .mono: .classics
+            case .amber, .coral, .crimson, .violet, .indigo, .ocean, .forest, .graphite: .accents
+            case .newYear2027, .halloween, .christmas, .christmasCosy: .seasonal
+            case .spectrum, .spectrumGlass, .spectrumPearl, .spectrumPop: .spectrum
+            }
+        }
+
+        /// Every section in display order with its icons in case
+        /// order. Sections with no icons are omitted, so an empty
+        /// section can never draw a header over nothing.
+        static var groupedBySection: [(section: AppIconSection, icons: [AppIcon])] {
+            AppIconSection.allCases.compactMap { section in
+                let icons = allCases.filter { $0.section == section }
+                return icons.isEmpty ? nil : (section: section, icons: icons)
+            }
+        }
+    }
+    /// A shelf of the App Icon picker: the everyday Classics, the
+    /// Accents palette, the Seasonal set, and the Spectrum colour
+    /// family. Accents is how icon customisation works on iOS: the
+    /// classic flower pre-rendered in a palette of colours that ship
+    /// in the app, because iOS only applies bundled icons — there is
+    /// no live recolouring, and the shelf says so by being a palette.
+    enum AppIconSection: String, CaseIterable, Codable, Identifiable {
+        case classics, accents, seasonal, spectrum
+        var id: Self { self }
+        var title: String {
+            switch self {
+            case .classics: "Classics"
+            case .accents: "Accents"
+            case .seasonal: "Seasonal"
+            case .spectrum: "Spectrum"
+            }
+        }
+
+        /// One honest line under a shelf title, where a shelf needs
+        /// explaining; nil keeps the other shelves title-only.
+        var subtitle: String? {
+            switch self {
+            case .accents: "The classic flower, in your colour."
+            case .classics, .seasonal, .spectrum: nil
+            }
+        }
+    }
     enum Density: String, CaseIterable, Codable, Identifiable { case compact, standard, comfortable; var id: Self { self }; var spacingScale: Double { switch self { case .compact: 0.84; case .standard: 1; case .comfortable: 1.18 } } }
     enum MotionPersonality: String, CaseIterable, Codable, Identifiable { case calm, standard, expressive; var id: Self { self } }
     enum HapticIntensity: String, CaseIterable, Codable, Identifiable { case off, light, standard, strong; var id: Self { self } }
@@ -72,6 +328,39 @@ final class AppearanceStore {
         var id: Self { self }
         var title: String { switch self { case .modula: "Modula"; case .moliboos: "Moliboos" } }
     }
+
+    /// Find 352, local half only: a named bundle of the built-in
+    /// Appearance dials this snapshot owns. Navigation, the Edge Picker,
+    /// the accessory bar, glass and effects intensity, media grid,
+    /// readable width and downloaded themes are deliberately not in a
+    /// look, and the page says so. No sync and no share-by-code: looks
+    /// stay on this iPhone, like the dials themselves.
+    struct NamedLook: Equatable, Identifiable {
+        var name: String
+        var theme: Theme
+        var darkStyle: DarkStyle
+        var lightStyle: LightStyle
+        var accent: Accent
+        var customAccentHex: String?
+        var fontFamily: FontFamily
+        var textSize: TextSize
+        var density: Density
+        var motion: MotionPersonality
+        var haptics: HapticIntensity
+        var contrastTransparency: ContrastTransparency
+        var iconStyle: IconStyle
+        var interfaceShape: InterfaceShape
+        var moduleBranding: ModuleBranding
+        var brandWordmark: BrandWordmark
+        var progressStyle: ProgressStyle
+        var writingSurface: WritingSurface
+        /// Names are unique case-insensitively, so the folded name is the id.
+        var id: String { name.lowercased() }
+    }
+
+    static let namedLooksKey = "modula.native.appearance.namedLooks.v1"
+    static let namedLookLimit = 24
+    static let namedLookNameLimit = 40
 
     private let defaults: UserDefaults
     private let key = "modula.native.appearance.v2"
@@ -113,6 +402,8 @@ final class AppearanceStore {
     /// problem (damaged index, a purge that did not finish). Shown in
     /// Appearance with a way to discard the data — never swallowed.
     var downloadedThemeError: String?
+    /// Find 352: saved looks, in the order they were first saved.
+    private(set) var namedLooks: [NamedLook] = []
 
     var colorScheme: ColorScheme? { switch theme { case .system: nil; case .light: .light; case .dark: .dark } }
     /// Named swatch, or the wheel colour when one is stored. This is the one
@@ -151,27 +442,27 @@ final class AppearanceStore {
     /// 3:1 is the WCAG floor for user-interface components and large shapes.
     /// It is not small-text compliance, and accent must never be the only
     /// signal — every accent use keeps its label, icon or shape.
-    static let accentContrastFloor = 3.0
+    nonisolated static let accentContrastFloor = 3.0
     /// The canvases an accent has to survive: the light surface, Paper
     /// (the warm light canvas — Modula Teal clears it at exactly 3.00:1)
     /// and Dim, the lightest dark canvas. A colour that clears Dim clears
     /// every darker canvas by more, and one that clears white and Paper
     /// clears the cool light canvas between them. Raised surfaces are
     /// closer to mid-tone, so accent there is never the only signal.
-    static let accentCanvases = ["#FFFFFF", "#FAF6EE", "#1D242E"]
+    nonisolated static let accentCanvases = ["#FFFFFF", "#FAF6EE", "#1D242E"]
 
-    static func isReadableAccent(hex: String) -> Bool {
+    nonisolated static func isReadableAccent(hex: String) -> Bool {
         guard let normalized = normalizedHex(hex) else { return false }
         return accentCanvases.allSatisfy { (contrastRatio(normalized, $0) ?? 0) >= accentContrastFloor }
     }
 
-    static func contrastRatio(_ first: String, _ second: String) -> Double? {
+    nonisolated static func contrastRatio(_ first: String, _ second: String) -> Double? {
         guard let a = relativeLuminance(hex: first), let b = relativeLuminance(hex: second) else { return nil }
         return (max(a, b) + 0.05) / (min(a, b) + 0.05)
     }
 
     /// WCAG relative luminance of a `#RRGGBB` colour.
-    static func relativeLuminance(hex: String) -> Double? {
+    nonisolated static func relativeLuminance(hex: String) -> Double? {
         guard let normalized = normalizedHex(hex),
               let value = UInt64(normalized.dropFirst(), radix: 16) else { return nil }
         func linear(_ channel: UInt64) -> Double {
@@ -183,7 +474,7 @@ final class AppearanceStore {
             + 0.0722 * linear(value & 255)
     }
 
-    static func normalizedHex(_ raw: String) -> String? {
+    nonisolated static func normalizedHex(_ raw: String) -> String? {
         var hex = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         if hex.hasPrefix("#") { hex.removeFirst() }
         guard hex.count == 6, hex.allSatisfy(\.isHexDigit) else { return nil }
@@ -245,6 +536,9 @@ final class AppearanceStore {
         edgePicker = saved?.edgePicker ?? .default
         tabBar = AppTab.sanitizedBar((saved?.tabBar ?? []).compactMap(AppTab.init(rawValue:)))
         accessoryBar = (saved?.accessoryBar ?? .default).sanitized
+        namedLooks = Self.sanitizedLooks(
+            defaults.data(forKey: Self.namedLooksKey)
+                .flatMap { try? JSONDecoder().decode([NamedLook].self, from: $0) } ?? [])
         self.downloadedThemeStore = downloadedThemeStore
         appliedDownloadedTheme = nil
         if saved == nil, let legacy = LegacyAppearance(rawValue: defaults.string(forKey: "modula.native.appearance.v1") ?? "") { appearance = legacy }
@@ -291,6 +585,158 @@ final class AppearanceStore {
     func resetEdgePicker() {
         edgePicker = .default
         flushPendingSave()
+    }
+
+    // MARK: Named looks (find 352)
+
+    /// Trimmed, non-empty, bounded. Nil is a refusal, never a silent edit
+    /// of the person's name beyond surrounding whitespace.
+    static func validatedLookName(_ raw: String) -> String? {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= namedLookNameLimit else { return nil }
+        return name
+    }
+
+    /// A stored list this build can trust: valid names, first of each
+    /// case-insensitive name, normalised custom accent, capped. A dial
+    /// value this build does not know already fell back to its default in
+    /// `NamedLook` decoding, so one future dial never costs every look.
+    static func sanitizedLooks(_ looks: [NamedLook]) -> [NamedLook] {
+        var seen: Set<String> = []
+        var out: [NamedLook] = []
+        for var look in looks {
+            guard let name = validatedLookName(look.name),
+                  seen.insert(name.lowercased()).inserted else { continue }
+            look.name = name
+            look.customAccentHex = look.customAccentHex.flatMap(normalizedHex)
+            out.append(look)
+            if out.count == namedLookLimit { break }
+        }
+        return out
+    }
+
+    private func currentLook(named name: String) -> NamedLook {
+        NamedLook(name: name, theme: theme, darkStyle: darkStyle, lightStyle: lightStyle,
+                  accent: accent, customAccentHex: customAccentHex, fontFamily: fontFamily,
+                  textSize: textSize, density: density, motion: motion, haptics: haptics,
+                  contrastTransparency: contrastTransparency, iconStyle: iconStyle,
+                  interfaceShape: interfaceShape, moduleBranding: moduleBranding,
+                  brandWordmark: brandWordmark, progressStyle: progressStyle,
+                  writingSurface: writingSurface)
+    }
+
+    private func persistNamedLooks() {
+        defaults.set(try? JSONEncoder().encode(namedLooks), forKey: Self.namedLooksKey)
+    }
+
+    private func lookIndex(_ name: String) -> Int? {
+        namedLooks.firstIndex { $0.name.lowercased() == name.lowercased() }
+    }
+
+    /// Saves the dials on screen now. Returns the refusal in words, or nil.
+    /// While a downloaded theme is applied it owns the canvas and accent,
+    /// so the stored built-in dials are not what the phone is showing and
+    /// saving them under a name would be a lie. A same-name save replaces
+    /// that look in place; the cap only refuses a genuinely new look.
+    @discardableResult
+    func saveCurrentLook(named raw: String) -> String? {
+        guard appliedDownloadedTheme == nil else {
+            return "A downloaded theme is in use, so the built-in dials are not what you are seeing. Use a built-in canvas first, then save the look."
+        }
+        guard let name = Self.validatedLookName(raw) else {
+            return "Give the look a name of up to \(Self.namedLookNameLimit) characters."
+        }
+        let look = currentLook(named: name)
+        if let index = lookIndex(name) {
+            namedLooks[index] = look
+        } else {
+            guard namedLooks.count < Self.namedLookLimit else {
+                return "You already have \(Self.namedLookLimit) looks. Delete one before saving another."
+            }
+            namedLooks.append(look)
+        }
+        persistNamedLooks()
+        return nil
+    }
+
+    /// True only when every bundled dial matches and no downloaded theme
+    /// is drawing over them, so "Current" in the page is never colour alone
+    /// and never claimed for a canvas the phone is not showing.
+    func matchesCurrent(_ look: NamedLook) -> Bool {
+        appliedDownloadedTheme == nil && currentLook(named: look.name) == look
+    }
+
+    /// Applying a look is the same explicit choice a built-in canvas tap
+    /// makes: leave a downloaded theme first. All-or-nothing — if leaving
+    /// the theme fails, no dial changes and the reason comes back in words.
+    /// A custom accent stored before the contrast floor keeps the store's
+    /// rule: normalised only, never silently rewritten or re-refused.
+    @discardableResult
+    func applyLook(named name: String) -> String? {
+        guard let index = lookIndex(name) else { return "That look is no longer saved." }
+        let look = namedLooks[index]
+        if appliedDownloadedTheme != nil {
+            do { try applyDownloadedTheme(id: nil) }
+            catch { return Self.themeErrorText(error) }
+        }
+        theme = look.theme; darkStyle = look.darkStyle; lightStyle = look.lightStyle
+        accent = look.accent; customAccentHex = look.customAccentHex.flatMap(Self.normalizedHex)
+        fontFamily = look.fontFamily; textSize = look.textSize; density = look.density
+        motion = look.motion; haptics = look.haptics
+        contrastTransparency = look.contrastTransparency; iconStyle = look.iconStyle
+        interfaceShape = look.interfaceShape; moduleBranding = look.moduleBranding
+        brandWordmark = look.brandWordmark; progressStyle = look.progressStyle
+        writingSurface = look.writingSurface
+        flushPendingSave()
+        return nil
+    }
+
+    /// "Name copy", then "Name copy 2" and so on, with the base shortened
+    /// only as far as the name limit forces.
+    static func uniqueCopyName(for name: String, existing: [String]) -> String {
+        let taken = Set(existing.map { $0.lowercased() })
+        var attempt = 1
+        while true {
+            let suffix = attempt == 1 ? " copy" : " copy \(attempt)"
+            let base = String(name.prefix(max(1, namedLookNameLimit - suffix.count)))
+                .trimmingCharacters(in: .whitespaces)
+            let candidate = base + suffix
+            if !taken.contains(candidate.lowercased()) { return candidate }
+            attempt += 1
+        }
+    }
+
+    @discardableResult
+    func duplicateLook(named name: String) -> String? {
+        guard let index = lookIndex(name) else { return "That look is no longer saved." }
+        guard namedLooks.count < Self.namedLookLimit else {
+            return "You already have \(Self.namedLookLimit) looks. Delete one before duplicating another."
+        }
+        var copy = namedLooks[index]
+        copy.name = Self.uniqueCopyName(for: copy.name, existing: namedLooks.map(\.name))
+        namedLooks.insert(copy, at: index + 1)
+        persistNamedLooks()
+        return nil
+    }
+
+    @discardableResult
+    func renameLook(named name: String, to raw: String) -> String? {
+        guard let index = lookIndex(name) else { return "That look is no longer saved." }
+        guard let newName = Self.validatedLookName(raw) else {
+            return "Give the look a name of up to \(Self.namedLookNameLimit) characters."
+        }
+        if let other = lookIndex(newName), other != index {
+            return "Another look is already called \(namedLooks[other].name)."
+        }
+        namedLooks[index].name = newName
+        persistNamedLooks()
+        return nil
+    }
+
+    func deleteLook(named name: String) {
+        guard let index = lookIndex(name) else { return }
+        namedLooks.remove(at: index)
+        persistNamedLooks()
     }
 
     // MARK: Downloadable themes
@@ -363,6 +809,11 @@ final class AppearanceStore {
     /// still cannot resurrect them; the failure is kept and shown, and
     /// discarding the data from Appearance retries the purge.
     func clearDownloadedThemesForAccountChange() {
+        // Find 352: look names are the person's own words, so they go
+        // with the account in memory and on disk (the key is also in
+        // AccountScopedDefaultsPurge, so the central purge agrees).
+        namedLooks = []
+        defaults.removeObject(forKey: Self.namedLooksKey)
         var failure: String?
         do { try downloadedThemeStore.purge() }
         catch { failure = Self.themeErrorText(error) }
@@ -467,6 +918,66 @@ final class AppearanceStore {
             self.progressStyle = progressStyle
             self.writingSurface = writingSurface
         }
+    }
+}
+
+/// Hand-decoded from raw strings, exactly as the appearance snapshot's
+/// newer dials are: an older look with a missing key or a future look with
+/// a dial value this build does not know falls back on that one dial,
+/// never a failed decode that loses every saved look.
+extension AppearanceStore.NamedLook: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case name, theme, darkStyle, lightStyle, accent, customAccentHex, fontFamily,
+             textSize, density, motion, haptics, contrastTransparency, iconStyle,
+             interfaceShape, moduleBranding, brandWordmark, progressStyle, writingSurface
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func raw(_ key: CodingKeys) -> String? {
+            (try? c.decodeIfPresent(String.self, forKey: key)).flatMap { $0 }
+        }
+        name = raw(.name) ?? ""
+        theme = raw(.theme).flatMap(AppearanceStore.Theme.init(rawValue:)) ?? .system
+        darkStyle = raw(.darkStyle).flatMap(AppearanceStore.DarkStyle.init(rawValue:)) ?? .standard
+        lightStyle = raw(.lightStyle).flatMap(AppearanceStore.LightStyle.init(rawValue:)) ?? .standard
+        accent = raw(.accent).flatMap(AppearanceStore.Accent.init(rawValue:)) ?? .modulaTeal
+        customAccentHex = raw(.customAccentHex).flatMap(AppearanceStore.normalizedHex)
+        fontFamily = raw(.fontFamily).flatMap(AppearanceStore.FontFamily.init(rawValue:)) ?? .system
+        textSize = raw(.textSize).flatMap(AppearanceStore.TextSize.init(rawValue:)) ?? .standard
+        density = raw(.density).flatMap(AppearanceStore.Density.init(rawValue:)) ?? .standard
+        motion = raw(.motion).flatMap(AppearanceStore.MotionPersonality.init(rawValue:)) ?? .standard
+        haptics = raw(.haptics).flatMap(AppearanceStore.HapticIntensity.init(rawValue:)) ?? .standard
+        contrastTransparency = raw(.contrastTransparency)
+            .flatMap(AppearanceStore.ContrastTransparency.init(rawValue:)) ?? .standard
+        iconStyle = raw(.iconStyle).flatMap(AppearanceStore.IconStyle.init(rawValue:)) ?? .balanced
+        interfaceShape = raw(.interfaceShape).flatMap(AppearanceStore.InterfaceShape.init(rawValue:)) ?? .balanced
+        moduleBranding = raw(.moduleBranding).flatMap(AppearanceStore.ModuleBranding.init(rawValue:)) ?? .blend
+        brandWordmark = raw(.brandWordmark).flatMap(AppearanceStore.BrandWordmark.init(rawValue:)) ?? .modula
+        progressStyle = raw(.progressStyle).flatMap(AppearanceStore.ProgressStyle.init(rawValue:)) ?? .plain
+        writingSurface = raw(.writingSurface).flatMap(AppearanceStore.WritingSurface.init(rawValue:)) ?? .standard
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encode(theme.rawValue, forKey: .theme)
+        try c.encode(darkStyle.rawValue, forKey: .darkStyle)
+        try c.encode(lightStyle.rawValue, forKey: .lightStyle)
+        try c.encode(accent.rawValue, forKey: .accent)
+        try c.encodeIfPresent(customAccentHex, forKey: .customAccentHex)
+        try c.encode(fontFamily.rawValue, forKey: .fontFamily)
+        try c.encode(textSize.rawValue, forKey: .textSize)
+        try c.encode(density.rawValue, forKey: .density)
+        try c.encode(motion.rawValue, forKey: .motion)
+        try c.encode(haptics.rawValue, forKey: .haptics)
+        try c.encode(contrastTransparency.rawValue, forKey: .contrastTransparency)
+        try c.encode(iconStyle.rawValue, forKey: .iconStyle)
+        try c.encode(interfaceShape.rawValue, forKey: .interfaceShape)
+        try c.encode(moduleBranding.rawValue, forKey: .moduleBranding)
+        try c.encode(brandWordmark.rawValue, forKey: .brandWordmark)
+        try c.encode(progressStyle.rawValue, forKey: .progressStyle)
+        try c.encode(writingSurface.rawValue, forKey: .writingSurface)
     }
 }
 
@@ -625,6 +1136,16 @@ enum TabBadgeStyle: String, CaseIterable, Codable, Identifiable {
     var title: String { switch self { case .count: "Count"; case .dot: "Dot"; case .off: "Off" } }
 }
 
+extension AppTab {
+    /// Find 1000: the tabs ModulaTabBarCounts supplies a count for —
+    /// unread Activity, unread Chats (the server unread summary), and
+    /// unsent Drafts on this device. A surface whose count is not wired
+    /// into that snapshot gets no badge choice here; a dot invented
+    /// for symmetry would be a fake.
+    static let badgedTabs: [AppTab] = [.activity, .messages, .drafts]
+    var hasTabBadge: Bool { Self.badgedTabs.contains(self) }
+}
+
 enum TabReselectAction: String, CaseIterable, Codable, Identifiable {
     case scrollToTop, refresh, backToStart, nothing
     var id: Self { self }
@@ -675,9 +1196,14 @@ extension AppTab {
 
 // MARK: - Accessory bar customisation (tab bar v2)
 
-/// Where the slim accessory bar above the tab capsule shows. `ShellChromePolicy`
-/// still decides whether the chrome exists at all; this only chooses, inside
-/// bar-visible routes, whether the accessory layer is there.
+/// Where the accessory layer above the tab capsule can appear.
+/// `ShellChromePolicy` still decides whether the chrome exists at all;
+/// this only chooses, inside bar-visible routes, which of them carry
+/// it. `off` is the pre-2026-12-16 stored spelling, kept so an old
+/// snapshot (or a downgrade reading a new one) still decodes; a live
+/// value never holds it -- turning the layer off is
+/// `AccessoryBarPresentation.off`, and the scope it had is kept for
+/// when it comes back.
 enum AccessoryBarVisibility: String, CaseIterable, Codable, Identifiable, Sendable {
     case homeOnly, allTabs, off
     var id: Self { self }
@@ -685,6 +1211,26 @@ enum AccessoryBarVisibility: String, CaseIterable, Codable, Identifiable, Sendab
         switch self {
         case .homeOnly: "Home only"
         case .allTabs: "All tabs"
+        case .off: "Off"
+        }
+    }
+    /// The scopes Settings offers; off lives in the presentation now.
+    static let scopes: [AccessoryBarVisibility] = [.homeOnly, .allTabs]
+}
+
+/// How the accessory layer stands (Andrei, 2026-12-16: the permanent
+/// second bar was "getting too much", and the ask was smaller, or a
+/// gesture to open it). On demand is the default: one bar, a small
+/// liquid handle above it, and the same contexts and actions in a
+/// compact tray when summoned. Always show is the old bar, kept whole
+/// -- a redesign is an offer, never a removal -- and Off is off.
+enum AccessoryBarPresentation: String, CaseIterable, Codable, Identifiable, Sendable {
+    case always, onDemand, off
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .always: "Always show"
+        case .onDemand: "On demand"
         case .off: "Off"
         }
     }
@@ -746,6 +1292,10 @@ enum IdentityLongPressAction: String, CaseIterable, Codable, Identifiable, Senda
 ///
 /// v2 of this value adds the identity long-press choice, now that the
 /// gesture exists; a v1 snapshot simply has no key and defaults to Focus.
+/// v3 adds the presentation: a snapshot without the key was saved when
+/// the bar was permanent, so it migrates to on demand (the new
+/// default) with its scope, contexts and order untouched, and a
+/// stored off stays off.
 /// Deliberately still absent: a tab-scrub toggle. Scrub was not built —
 /// the Modules summon's recogniser re-decides engagement on every change
 /// and judges Reduce Motion / spatial-off only on release, so locking a
@@ -753,9 +1303,11 @@ enum IdentityLongPressAction: String, CaseIterable, Codable, Identifiable, Senda
 /// design gate says Modules wins. A stored setting for a gesture that
 /// does not exist would be a fake knob.
 struct AccessoryBarCustomization: Equatable, Sendable {
-    static let currentVersion = 2
+    static let currentVersion = 3
     var version: Int
     var visibility: AccessoryBarVisibility
+    /// Always show, on demand (the tray), or off. See the enum.
+    var presentation: AccessoryBarPresentation
     /// Enabled contexts, in the user's order. Never empty after sanitising:
     /// a bar with no contexts is `.off`, said plainly in Settings, not an
     /// empty capsule.
@@ -769,9 +1321,13 @@ struct AccessoryBarCustomization: Equatable, Sendable {
     init(version: Int = AccessoryBarCustomization.currentVersion,
          visibility: AccessoryBarVisibility,
          contexts: [AccessoryBarContext],
-         identityLongPress: IdentityLongPressAction = .focus) {
+         identityLongPress: IdentityLongPressAction = .focus,
+         presentation: AccessoryBarPresentation = .onDemand) {
         self.version = version
-        self.visibility = visibility
+        // The old spelling of off normalises here, once, so no caller
+        // can build a value whose scope and presentation disagree.
+        self.visibility = visibility == .off ? .homeOnly : visibility
+        self.presentation = visibility == .off ? .off : presentation
         self.contexts = contexts
         self.identityLongPress = identityLongPress
     }
@@ -791,7 +1347,8 @@ struct AccessoryBarCustomization: Equatable, Sendable {
             version: Self.currentVersion,
             visibility: visibility,
             contexts: Self.sanitizedContexts(contexts.map(\.rawValue)),
-            identityLongPress: identityLongPress)
+            identityLongPress: identityLongPress,
+            presentation: presentation)
     }
 
     /// The contexts this route can actually perform, in the user's order.
@@ -801,10 +1358,13 @@ struct AccessoryBarCustomization: Equatable, Sendable {
         sanitized.contexts.filter { isHome || $0 != .tools }
     }
 
-    /// Whether the accessory bar is on screen. Policy rules first: where
-    /// `ShellChromePolicy` hides the tab bar, this is gone with it.
+    /// Whether the accessory layer exists on this route at all -- the
+    /// permanent bar, or the handle and its tray. Policy rules first:
+    /// where `ShellChromePolicy` hides the tab bar, this is gone with
+    /// it. (The name predates the tray; the shell's one decider call
+    /// keeps it.)
     func showsBar(bottomBarVisible: Bool, isHome: Bool) -> Bool {
-        guard bottomBarVisible else { return false }
+        guard bottomBarVisible, presentation != .off else { return false }
         switch visibility {
         case .off: return false
         case .homeOnly: guard isHome else { return false }
@@ -831,16 +1391,27 @@ struct AccessoryBarCustomization: Equatable, Sendable {
 }
 
 extension AccessoryBarCustomization: Codable {
-    private enum CodingKeys: String, CodingKey { case version, visibility, contexts, identityLongPress }
+    private enum CodingKeys: String, CodingKey { case version, visibility, contexts, identityLongPress, presentation, scope }
 
     /// Hand-decoded from raw strings so a context or visibility this build
     /// does not know is dropped/defaulted, never a failed decode that would
     /// take the whole appearance snapshot down with it.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        let visibility = (try? container.decodeIfPresent(String.self, forKey: .visibility))
+        let storedVisibility = (try? container.decodeIfPresent(String.self, forKey: .visibility))
             .flatMap { $0 }
             .flatMap(AccessoryBarVisibility.init(rawValue:)) ?? .homeOnly
+        // A new snapshot writes the scope beside the legacy visibility
+        // (which reads off while the layer is off, so a downgrade
+        // honours it); an old one has only the visibility.
+        let scope = (try? container.decodeIfPresent(String.self, forKey: .scope))
+            .flatMap { $0 }
+            .flatMap(AccessoryBarVisibility.init(rawValue:))
+        let presentation = (try? container.decodeIfPresent(String.self, forKey: .presentation))
+            .flatMap { $0 }
+            .flatMap(AccessoryBarPresentation.init(rawValue:))
+            ?? (storedVisibility == .off ? .off : .onDemand)
+        let visibility = scope ?? (storedVisibility == .off ? .homeOnly : storedVisibility)
         let ids = (try? container.decodeIfPresent([String].self, forKey: .contexts)) ?? nil
         // Absent in a v1 snapshot, unknown in a future one: either way
         // Focus, the default, never a failed decode.
@@ -850,13 +1421,20 @@ extension AccessoryBarCustomization: Codable {
         self.init(version: Self.currentVersion,
                   visibility: visibility,
                   contexts: Self.sanitizedContexts(ids ?? []),
-                  identityLongPress: identityLongPress)
+                  identityLongPress: identityLongPress,
+                  presentation: presentation)
     }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(Self.currentVersion, forKey: .version)
-        try container.encode(visibility.rawValue, forKey: .visibility)
+        // The legacy key still says off plainly, so an older build
+        // reading this snapshot never resurrects a bar that was
+        // turned off; the scope rides beside it for this build.
+        try container.encode((presentation == .off ? AccessoryBarVisibility.off : visibility).rawValue,
+                             forKey: .visibility)
+        try container.encode(visibility.rawValue, forKey: .scope)
+        try container.encode(presentation.rawValue, forKey: .presentation)
         try container.encode(contexts.map(\.rawValue), forKey: .contexts)
         try container.encode(identityLongPress.rawValue, forKey: .identityLongPress)
     }
@@ -903,7 +1481,14 @@ final class TabBarCustomization {
         var showLabels = true
         var iconStyle: TabIconStyle = .automatic
         var size: TabBarSize = .automatic
+        /// The pre-find-1000 one-style-for-every-tab choice. Kept as the
+        /// fallback each tab starts from, so an existing Dot or Off is
+        /// honoured until that tab is chosen for itself.
         var badgeStyle: TabBadgeStyle = .count
+        /// Find 1000 per-tab choices, keyed by the tab's stable raw
+        /// value. Optional so a snapshot saved before this field
+        /// existed still decodes whole instead of resetting the bar.
+        var badgeStyles: [String: String]? = nil
         var reselect: TabReselectAction = .scrollToTop
         var longPressMenu = true
         var haptics = true
@@ -927,7 +1512,27 @@ final class TabBarCustomization {
     var showLabels: Bool { get { state.showLabels } set { state.showLabels = newValue } }
     var iconStyle: TabIconStyle { get { state.iconStyle } set { state.iconStyle = newValue } }
     var size: TabBarSize { get { state.size } set { state.size = newValue } }
-    var badgeStyle: TabBadgeStyle { get { state.badgeStyle } set { state.badgeStyle = newValue } }
+    /// Find 1000: one tab's own Count / Dot / Off. This changes the
+    /// tab bar only — push and the app-icon badge keep their own
+    /// routes, so turning a dot off here never silences a notice.
+    func badgeStyle(for tab: AppTab) -> TabBadgeStyle {
+        Self.effectiveBadgeStyle(tab: tab, overrides: state.badgeStyles ?? [:],
+                                 fallback: state.badgeStyle)
+    }
+    func setBadgeStyle(_ style: TabBadgeStyle, for tab: AppTab) {
+        guard tab.hasTabBadge else { return }
+        var overrides = state.badgeStyles ?? [:]
+        overrides[tab.rawValue] = style.rawValue
+        state.badgeStyles = overrides
+    }
+    /// A tab outside that snapshot is always Off, whatever a stale or
+    /// hand-edited snapshot says; an unrecognised stored style falls
+    /// back to the old whole-bar choice rather than guessing.
+    nonisolated static func effectiveBadgeStyle(tab: AppTab, overrides: [String: String],
+                                                fallback: TabBadgeStyle) -> TabBadgeStyle {
+        guard tab.hasTabBadge else { return .off }
+        return overrides[tab.rawValue].flatMap(TabBadgeStyle.init(rawValue:)) ?? fallback
+    }
     var reselect: TabReselectAction { get { state.reselect } set { state.reselect = newValue } }
     var longPressMenu: Bool { get { state.longPressMenu } set { state.longPressMenu = newValue } }
     var haptics: Bool { get { state.haptics } set { state.haptics = newValue } }
@@ -957,7 +1562,8 @@ final class TabBarCustomization {
     var isCustomised: Bool {
         let d = Snapshot()
         return !state.tints.isEmpty || !state.icons.isEmpty || state.showLabels != d.showLabels
-            || state.iconStyle != d.iconStyle || state.size != d.size || state.badgeStyle != d.badgeStyle
+            || state.iconStyle != d.iconStyle || state.size != d.size
+            || AppTab.badgedTabs.contains { badgeStyle(for: $0) != d.badgeStyle }
             || state.reselect != d.reselect || state.longPressMenu != d.longPressMenu || state.haptics != d.haptics
     }
     func reset() { state = Snapshot() }

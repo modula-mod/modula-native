@@ -1,11 +1,6 @@
 import SwiftUI
 
-/// Developer Studio, honestly scoped (overhaul B): local declarative module
-/// drafts on this iPhone, previewed by the real renderer and installable
-/// here. There is no publisher, submission, review or publishing route
-/// behind this screen, so nothing here says "publish" — a new local version
-/// is a local build, and games, panels and plugins are not made here yet.
-
+/// Local drafts run on this device. The separate release flow uses server-owned products only.
 /// Plain words for Studio templates and states, pure and tested.
 enum DeveloperStudioLanguage {
     static func templateTitle(_ raw: String) -> String {
@@ -25,6 +20,9 @@ enum DeveloperStudioLanguage {
 }
 struct DeveloperStudioView: View {
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.scenePhase) private var phase
+    @State private var access: BuilderAccess?
+    private var builderAccount: String? { app.auth.accountChangeInFlight ? nil : app.auth.account?.accountId }
     @State private var projects: [DeveloperModuleDraft] = []
     @State private var draft = DeveloperModuleDraft.new(name: "", template: "records")
     @Environment(\.colorScheme) private var colorScheme
@@ -43,6 +41,9 @@ struct DeveloperStudioView: View {
             if editing {
                 editor
             } else {
+                if let access, access.session.binding.accountID == builderAccount {
+                    BuilderSigningSection(access: access)
+                }
                 gallery
                 creator
             }
@@ -57,7 +58,22 @@ struct DeveloperStudioView: View {
             }
         }
         .onAppear { reload() }
+        .task(id: builderAccount) { await checkMembership() }
+        .onChange(of: phase) { _, value in
+            if value == .active { Task { await checkMembership() } }
+        }
         .accessibilityIdentifier("developer.studio")
+    }
+
+    private func checkMembership() async {
+        guard let id = builderAccount, let binding = await app.client.currentAccountBinding(), binding.accountID == id else {
+            access = nil
+            return
+        }
+        let session = BuilderSession(client: app.client, binding: binding)
+        let products = try? await session.products()
+        guard !Task.isCancelled, builderAccount == id, await app.client.isCurrent(binding) else { return }
+        access = products.map { BuilderAccess(session: session, products: $0) }
     }
 
     private var gallery: some View {

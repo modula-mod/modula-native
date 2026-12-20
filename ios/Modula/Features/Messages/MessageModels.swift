@@ -110,11 +110,13 @@ struct Conversation: Identifiable, Hashable, Sendable {
     var disappearingTtlSeconds: Int? = nil
     /// Shared chat theme preset id (`chatThemes`); nil = default.
     var theme: String? = nil
-    /// Server-surfaced per-conversation encryption state (audit R1):
-    /// "e2ee" when the server has the conversation marked encrypted,
-    /// anything else (including nil on older servers) is not. The
-    /// client treats a conversation as encrypted when EITHER this
-    /// server state or the local E2EEEnabledStore record says so.
+    /// Server-surfaced per-conversation encryption state: "e2ee" or
+    /// "plaintext". A recognised value from a fresh DTO is
+    /// authoritative over the on-device records in both directions
+    /// (either participant can switch a direct chat); nil on older
+    /// servers leaves the records to answer, fail closed. Cached
+    /// payloads are adjusted from the records by MessagingStore
+    /// before they reach this list.
     var encryption: String? = nil
 
     var title: String {
@@ -130,6 +132,22 @@ struct Conversation: Identifiable, Hashable, Sendable {
     }
 
     var isUnread: Bool { unreadCount > 0 || markedUnread }
+}
+
+/// Who a conversation header shows. The conversation record's first
+/// participant when the record is loaded; otherwise the newest
+/// incoming message's sender — a thread's own messages always know
+/// who has been writing, even when the conversation was opened by
+/// route before the inbox page carrying its record arrived, which
+/// left the header on the "?" avatar and the "Conversation" fallback
+/// while the chat list showed the real name and photo (B5).
+/// `messages` are in chronological order, as `MessagingStore`
+/// returns them.
+enum ConversationHeaderPeer {
+    static func resolve(record: Conversation?, messages: [Message]) -> ConversationParticipant? {
+        if let record, let peer = record.participants.first { return peer }
+        return messages.last(where: { !$0.isOwn })?.sender
+    }
 }
 
 struct Message: Identifiable, Hashable, Sendable {
@@ -257,6 +275,15 @@ struct MessagingBackendCapabilities: Sendable, Equatable {
     /// Off unless the e2ee capability block says media, so an encrypted
     /// chat never falls back to the plain pipeline.
     var e2eeMedia = false
+    /// The e2ee block's own enabled flag. Switching back to standard
+    /// and reading switch history answer even when this is false, so
+    /// it is kept apart from modeSwitch below.
+    var e2eeEnabled = false
+    /// `e2ee.modeSwitch` (server #536): key-guarded enable, explicit
+    /// disable and the durable switch history. Absent on an older
+    /// server, where no switch control is offered at all — a one-way
+    /// enable there could trap the chat.
+    var e2eeModeSwitch = false
     var e2eeMaxBlobBytes = 0
     var e2eeMaxAttachmentsPerMessage = 0
     var reactionDetails = false
@@ -602,6 +629,8 @@ enum MessagingPayloadDecoder {
         }
         if let e2ee = value["e2ee"] {
             caps.e2eeMedia = (e2ee["enabled"]?.bool ?? true) && (e2ee["media"]?.bool ?? false)
+            caps.e2eeEnabled = e2ee["enabled"]?.bool ?? false
+            caps.e2eeModeSwitch = e2ee["modeSwitch"]?.bool ?? false
             caps.e2eeMaxBlobBytes = e2ee["maxBlobBytes"]?.int ?? 0
             caps.e2eeMaxAttachmentsPerMessage = e2ee["maxAttachmentsPerMessage"]?.int ?? 0
         }
@@ -1399,5 +1428,103 @@ struct MessageThreadLayout: Sendable {
         if memo.count > 12 { memo.removeAll(keepingCapacity: true) }
         memo[conversation] = (items, day, layout)
         return layout
+    }
+}
+
+
+// MARK: - Incoming message island notification (2026-12-16)
+
+/// A vetted, ready-to-draw incoming-message notification. The store
+/// composes it only from a message or inbox preview it actually loaded
+/// after the realtime poll; the environment opens the chat on tap.
+struct IncomingMessageNotification: Equatable, Sendable {
+    var conversationID: ConversationID
+    var messageID: MessageID = ""
+    var title: String
+    var body: String?
+    var avatarURL: URL?
+    var avatarInitials: String?
+}
+
+/// Every suppression rule in one pure place, so the matrix is tested
+/// rather than hoped at. Typing, presence, read receipts, reactions
+/// and engagement counts are live state and never reach this at all.
+enum IncomingMessageNotificationPolicy {
+    /// What only the app shell knows: the gate, the open chat, quiet.
+    struct HostContext: Equatable, Sendable {
+        var gateReady: Bool
+        var isOpenConversation: Bool
+        /// Quiet hours / manual Do Not Disturb, or an iOS Focus filter
+        /// that dims Activity.
+        var quiet: Bool
+    }
+
+    struct Context: Equatable, Sendable {
+        var host: HostContext
+        var isOwn: Bool
+        /// False only for an inbox preview whose sender cannot yet be
+        /// checked against the person's own actors. Suppressed outright,
+        /// not made generic: a generic island would still notify the
+        /// person about a message they sent from another device.
+        var ownIdentityKnown: Bool = true
+        var isMuted: Bool
+        var isHidden: Bool
+        var isBlockedDirect: Bool
+        var isPendingRequest: Bool
+        var mentionsMe: Bool
+        var encrypted: Bool
+        var preview: NotificationPreviewSetting
+    }
+
+    /// An inbox preview carries no isOwn, so it is checkable only once
+    /// the own-actor set is known. That set starts empty, fills
+    /// asynchronously, and stays empty when enrolment fails with no
+    /// cache (review 6382509642) -- empty therefore means unknown,
+    /// never "nobody is me". A loaded thread message carries the
+    /// server's own isOwn and does not go through this.
+    static func previewOwnIdentityKnown(ownActorIDs: Set<String>) -> Bool {
+        !ownActorIDs.isEmpty
+    }
+
+    static func compose(conversation: Conversation,
+                        sender: ConversationParticipant?,
+                        text: String,
+                        isDeleted: Bool = false,
+                        context: Context) -> IncomingMessageNotification? {
+        guard context.host.gateReady, !context.host.quiet,
+              !context.host.isOpenConversation, context.ownIdentityKnown,
+              !context.isOwn, !context.isMuted, !context.isHidden,
+              !context.isBlockedDirect, !context.isPendingRequest,
+              !isDeleted else { return nil }
+        let level = conversation.notificationLevel ?? "all"
+        // An unknown future level fails closed rather than falling
+        // through as all: its promise is not ours to guess.
+        guard ["all", "mentions", "generic", "none"].contains(level) else { return nil }
+        if level == "none" { return nil }
+        if level == "mentions", !context.mentionsMe { return nil }
+
+        // Encrypted, no-names, or preview off: generic only. Never a
+        // decrypted body, never a name the person switched off.
+        if context.encrypted || level == "generic" || context.preview == .none {
+            return IncomingMessageNotification(
+                conversationID: conversation.id, title: "New message",
+                body: nil, avatarURL: nil, avatarInitials: nil)
+        }
+        let isGroup = conversation.kind == .group
+        let title = isGroup ? conversation.title
+            : (sender?.displayName.isEmpty == false ? sender!.displayName : conversation.title)
+        if context.preview == .nameOnly {
+            return IncomingMessageNotification(
+                conversationID: conversation.id, title: title, body: "New message",
+                avatarURL: isGroup ? nil : sender?.avatarURL,
+                avatarInitials: isGroup ? nil : sender?.initials)
+        }
+        let words = MessagePreviewText.plain(text)
+        let body = words.isEmpty ? "New message"
+            : (isGroup && sender != nil ? "\(sender!.displayName): \(words)" : words)
+        return IncomingMessageNotification(
+            conversationID: conversation.id, title: title, body: body,
+            avatarURL: isGroup ? nil : sender?.avatarURL,
+            avatarInitials: isGroup ? nil : sender?.initials)
     }
 }

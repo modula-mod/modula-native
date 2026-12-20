@@ -530,105 +530,372 @@ struct NewGroupView: View {
     @State private var selected: [DiscoverPerson] = []
     @State private var busy = false
     @State private var error: String?
+    @State private var peopleLoading = true
+    @State private var searchingPeople = false
+    @State private var peopleError: String?
+    /// Someone chosen cannot be added and the server does not say
+    /// who; a partial group happens only on an explicit yes.
+    @State private var confirmPartial = false
+    @State private var busyLabel = "Creating group…"
+
+    /// Same language as the "A little hello." picker it is reached
+    /// from (2026-12-16 overhaul): the same faces, the same rows, a
+    /// chosen person unmistakably chosen. Same people and search;
+    /// creation was rebuilt the next day, when one unmessageable
+    /// suggested person was failing every group (chat group P0).
+    /// A cap the server has not named yet (0) is not a cap of zero
+    /// people: the server still enforces its own limit.
+    private var capacity: Int { max(0, app.messaging.capabilities.maxGroupMembers - 1) }
+    private var isFull: Bool { capacity > 0 && selected.count >= capacity }
+
+    /// The handle is the identity here, never the row id: suggested
+    /// people and search hits carry different id spaces for the
+    /// same person, and the groups route accepts handles only.
+    private func handle(of person: DiscoverPerson) -> String {
+        GroupCreationRules.canonicalHandle(person.handle)
+    }
+
+    private func isOwn(_ person: DiscoverPerson) -> Bool {
+        guard let own = app.profile.ownProfile else { return false }
+        return handle(of: person) == GroupCreationRules.canonicalHandle(own.handle)
+            || person.id == own.id
+            || (own.actorID != nil && person.id == own.actorID)
+    }
+
+    private var candidates: [GroupCreationCandidate] {
+        GroupCreationRules.candidates(
+            selected.map { GroupCreationCandidate(handle: $0.handle, displayName: $0.displayName) },
+            ownHandle: app.profile.ownProfile?.handle)
+    }
+
+    /// Why Create is off, in words on screen — a greyed button with
+    /// no reason was half of the original fault.
+    private var disabledReason: String? {
+        if busy { return nil }
+        let named = !GroupCreationRules.cleanTitle(title).isEmpty
+        switch (named, candidates.isEmpty) {
+        case (false, true): return "Add a group name and choose at least one person."
+        case (false, false): return "Add a group name."
+        case (true, true): return "Choose at least one person."
+        case (true, false): return nil
+        }
+    }
 
     var body: some View {
-        Form {
-            Section("Name") {
-                TextField("Group name", text: $title)
-                TextField("Description (optional)", text: $description, axis: .vertical)
-            }
-            Section("People") {
-                MessagesGlassSearchField(text: $query, prompt: "Search people to add")
-                if !selected.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack {
-                            ForEach(selected) { person in
-                                Button {
-                                    selected.removeAll { $0.id == person.id }
-                                } label: {
-                                    Label(person.displayName, systemImage: "xmark.circle.fill")
-                                        .font(.caption.weight(.semibold))
-                                        .padding(.horizontal, 10)
-                                        .frame(minHeight: 32)
-                                }
-                                .buttonStyle(.plain)
-                                .modulaGlass(in: Capsule(), interactive: true)
-                            }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("New group")
+                        .font(.system(.title2, design: .rounded).weight(.bold))
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Name it, then bring your people in. Group chats are Standard chats.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    TextField("Group name", text: $title)
+                        .font(.body.weight(.medium))
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 50)
+                        .background(Color.primary.opacity(0.05),
+                                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .submitLabel(.next)
+                        .accessibilityIdentifier("messages.newGroup.name")
+                    TextField("Description (optional)", text: $description, axis: .vertical)
+                        .lineLimit(1...4)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 13)
+                        .background(Color.primary.opacity(0.05),
+                                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .accessibilityIdentifier("messages.newGroup.description")
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("People")
+                            .font(.system(.headline, design: .rounded))
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        if !selected.isEmpty {
+                            Text(capacity > 0 ? "\(selected.count) of \(capacity) chosen"
+                                              : "\(selected.count) chosen")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
                         }
                     }
-                    .modulaHorizontalRail()
-                }
-                ForEach(filtered) { person in
-                    Button {
-                        if selected.contains(where: { $0.id == person.id }) {
-                            selected.removeAll { $0.id == person.id }
-                        } else if selected.count < max(0, app.messaging.capabilities.maxGroupMembers - 1) {
-                            selected.append(person)
-                        }
-                    } label: {
-                        HStack {
-                            Text(person.displayName)
-                            Spacer()
-                            if selected.contains(where: { $0.id == person.id }) {
-                                Image(systemName: "checkmark.circle.fill").foregroundStyle(.primary)
-                            }
-                        }
+                    MessagesGlassSearchField(text: $query, prompt: "Name or @handle")
+                    if !selected.isEmpty { chosenRail }
+                    if isFull {
+                        Text("This group is full. Remove someone to add another person.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
+                    peopleList
                 }
+
             }
-            if let error {
-                Section { Text(error).foregroundStyle(.red) }
-            }
+            .padding(.horizontal, ModulaLayout.contentInset)
+            .padding(.top, 4)
+            .padding(.bottom, 28)
+            .frame(maxWidth: 640, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
-        .navigationTitle("New group")
+        .scrollDismissesKeyboard(.interactively)
+        .modulaSoftScrollEdge()
+        // Progress, the error, or why Create is off: pinned in the
+        // safe area, so the keyboard can never cover the answer.
+        .safeAreaInset(edge: .bottom) { creationStatus }
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .cancellationAction) { if presentedAsSheet { Button("Close") { dismiss() } } }
+            if presentedAsSheet {
+                ToolbarItem(placement: .cancellationAction) {
+                    ModulaGlassIconButton(title: "Close", systemImage: "xmark", size: 36) { dismiss() }
+                }
+            }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Create") { Task { await create() } }
-                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy)
+                Button(busy ? "Creating…" : "Create") { Task { await create() } }
+                    .font(.subheadline.weight(.semibold))
+                    .disabled(disabledReason != nil || busy)
+                    .accessibilityHint(disabledReason ?? "")
+                    .accessibilityIdentifier("messages.newGroup.create")
             }
         }
-        .task {
-            people = ((try? await GreenfieldDiscoverRepository(client: app.client).people(cursor: nil).items) ?? [])
-                .filter { !ActivitySuggestedPeople.isFixture($0) }
-        }
+        .task { await loadPeople() }
         .task(id: query) {
             let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !q.isEmpty else { return }
+            guard !q.isEmpty else { searchingPeople = false; return }
+            searchingPeople = true
+            peopleError = nil
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
-            let page = try? await GreenfieldDiscoverRepository(client: app.client).search(query: q, entityType: "profile", cursor: nil)
+            await searchPeople(q)
             guard !Task.isCancelled else { return }
-            let own = app.profile.ownProfile?.handle.lowercased()
-            let found = (page?.results.compactMap(\.person) ?? []).filter { $0.handle.lowercased() != own }
-            // Merge search hits into the list so they can be selected.
-            for person in found where !people.contains(where: { $0.id == person.id }) {
-                people.append(person)
-            }
+            searchingPeople = false
         }
+        .alert("Someone can't be added", isPresented: $confirmPartial) {
+            Button("Create with everyone who can") { Task { await create(sequential: true) } }
+            Button("Keep choosing", role: .cancel) {}
+        } message: {
+            Text("One or more people you chose can't be added to a group right now, and modula doesn't say who. Create the group with everyone who can be added? Anyone left out will be named in the group.")
+        }
+        .onChange(of: title) { _, _ in error = nil }
         .accessibilityIdentifier("messages.newGroup")
     }
 
-    private var filtered: [DiscoverPerson] {
-        let own = app.profile.ownProfile?.handle.lowercased()
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return people.filter { person in
-            person.handle.lowercased() != own
-            && (needle.isEmpty || person.handle.lowercased().contains(needle) || person.displayName.lowercased().contains(needle))
+    @ViewBuilder
+    private var creationStatus: some View {
+        if busy {
+            statusBar {
+                ProgressView().controlSize(.small)
+                Text(busyLabel).font(.subheadline).foregroundStyle(.secondary)
+            }
+            .accessibilityIdentifier("messages.newGroup.progress")
+        } else if let error {
+            statusBar {
+                Image(systemName: "exclamationmark.circle.fill")
+                    .foregroundStyle(.red)
+                    .accessibilityHidden(true)
+                Text(error).font(.subheadline)
+            }
+            .accessibilityIdentifier("messages.newGroup.error")
+        } else if let disabledReason {
+            statusBar {
+                Text(disabledReason).font(.subheadline).foregroundStyle(.secondary)
+            }
+            .accessibilityIdentifier("messages.newGroup.disabledReason")
         }
     }
 
-    private func create() async {
+    private func statusBar<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 10) {
+            content()
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, ModulaLayout.contentInset)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.bar)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Who is in, as faces you can tap to take back out.
+    private var chosenRail: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 14) {
+                ForEach(selected) { person in
+                    Button {
+                        HapticEngine.shared.play(.selection)
+                        error = nil
+                        selected.removeAll { handle(of: $0) == handle(of: person) }
+                    } label: {
+                        VStack(spacing: 5) {
+                            HelloAvatar(name: person.displayName, handle: person.handle,
+                                        url: person.avatarURL, size: 52,
+                                        isOrganisation: HelloPickerRules.isOrganisation(
+                                            kind: person.kind, isPage: person.page != nil))
+                                .overlay(alignment: .topTrailing) {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 17))
+                                        .symbolRenderingMode(.palette)
+                                        .foregroundStyle(.white, Color.secondary)
+                                        .offset(x: 3, y: -3)
+                                }
+                            Text(person.displayName.split(separator: " ").first.map(String.init)
+                                 ?? person.displayName)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .frame(maxWidth: 64)
+                        }
+                    }
+                    .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+                    .accessibilityLabel("Remove \(person.displayName)")
+                }
+            }
+            .padding(.vertical, 4)
+            .padding(.horizontal, 2)
+        }
+        .modulaHorizontalRail()
+    }
+
+    @ViewBuilder
+    private var peopleList: some View {
+        if peopleLoading || (searchingPeople && filtered.isEmpty) {
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small)
+                Text(peopleLoading ? "Loading people…" : "Searching people…")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            .padding(.vertical, 8)
+        } else if let peopleError {
+            HStack(spacing: 12) {
+                Image(systemName: "wifi.slash").foregroundStyle(.secondary).accessibilityHidden(true)
+                Text(peopleError).font(.subheadline).foregroundStyle(.secondary)
+                Spacer()
+                Button("Try again") {
+                    let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                    Task { if q.isEmpty { await loadPeople() } else { await searchPeople(q) } }
+                }
+                .font(.subheadline.weight(.semibold))
+            }
+            .padding(.vertical, 8)
+        } else if filtered.isEmpty {
+            Text(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                 ? "No people to add yet."
+                 : "No people match that search.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 8)
+        }
+        ForEach(filtered) { person in
+            let chosen = selected.contains(where: { handle(of: $0) == handle(of: person) })
+            MessagePersonRow(
+                name: person.displayName,
+                handle: person.handle,
+                avatarURL: person.avatarURL,
+                context: HelloPickerRules.personContext(followsViewer: person.followsViewer,
+                                                        isFollowing: person.isFollowing,
+                                                        bio: person.bio),
+                kindLabel: HelloPickerRules.kindLabel(kind: person.kind, isPage: person.page != nil,
+                                                      pageCategory: person.page?.category),
+                isOrganisation: HelloPickerRules.isOrganisation(kind: person.kind,
+                                                                 isPage: person.page != nil),
+                badge: person.effectiveBadge,
+                affiliations: person.affiliations,
+                emphasis: .standard,
+                selected: chosen,
+                disabledHint: !chosen && isFull
+                    ? "This group is full. Remove someone to add another person." : nil
+            ) {
+                error = nil
+                if chosen {
+                    selected.removeAll { handle(of: $0) == handle(of: person) }
+                } else if !isFull {
+                    selected.append(person)
+                }
+            }
+            .opacity(!chosen && isFull ? 0.45 : 1)
+            .accessibilityIdentifier("messages.newGroup.person.\(person.handle)")
+        }
+    }
+
+    /// A failed load is not an empty address book: it says so and offers a
+    /// retry, instead of the old `try? … ?? []` blank People section.
+    private func loadPeople() async {
+        peopleLoading = true
+        do {
+            people = try await GreenfieldDiscoverRepository(client: app.client).people(cursor: nil).items
+                .filter { !ActivitySuggestedPeople.isFixture($0) }
+            peopleError = nil
+        } catch {
+            if !Task.isCancelled { peopleError = "Couldn't load people. Check your connection and try again." }
+        }
+        peopleLoading = false
+    }
+
+    private func searchPeople(_ q: String) async {
+        do {
+            let page = try await GreenfieldDiscoverRepository(client: app.client).search(query: q, entityType: "profile", cursor: nil)
+            guard !Task.isCancelled else { return }
+            let found = page.results.compactMap(\.person).filter { !handle(of: $0).isEmpty && !isOwn($0) }
+            // Merge search hits into the list so they can be
+            // selected, once per handle: a search hit and a
+            // suggested row can be one person under two ids.
+            for person in found where !people.contains(where: { handle(of: $0) == handle(of: person) }) {
+                people.append(person)
+            }
+            peopleError = nil
+        } catch {
+            if !Task.isCancelled { peopleError = "Couldn't search people. Check your connection and try again." }
+        }
+    }
+
+    private var filtered: [DiscoverPerson] {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        var seen: Set<String> = []
+        return people.filter { person in
+            let handle = handle(of: person)
+            // No handle, no group: the route accepts nothing else,
+            // so a handle-less row is never offered as addable.
+            guard !handle.isEmpty, !isOwn(person), seen.insert(handle).inserted else { return false }
+            return needle.isEmpty
+                || HelloPickerRules.matches(query: needle, name: person.displayName, handle: person.handle)
+        }
+    }
+
+    /// Bulk first; `sequential` is only ever the confirmation's
+    /// yes. Name, description and choices stay exactly as typed
+    /// through every failure, so nothing has to be picked again.
+    private func create(sequential: Bool = false) async {
+        guard !busy else { return }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                        to: nil, from: nil, for: nil)
+        error = nil
+        busyLabel = sequential ? "Creating the group and adding people one by one…" : "Creating group…"
         busy = true
         defer { busy = false }
-        let handles = selected.map { $0.handle.isEmpty ? $0.id : $0.handle }
-        if let conversation = await app.messaging.createGroup(title: title, description: description, handles: handles) {
+        let own = app.profile.ownProfile?.handle
+        let outcome = sequential
+            ? await app.messaging.createGroupWithAvailable(title: title, description: description,
+                                                           candidates: candidates, ownHandle: own)
+            : await app.messaging.createGroup(title: title, description: description,
+                                              candidates: candidates, ownHandle: own)
+        switch outcome {
+        case .created(let conversation, _, _):
+            // Anyone left out is already named in the thread's own
+            // scoped banner by the store; open the group itself.
             if presentedAsSheet { dismiss() }
             app.navigation.push(.messages(.conversation(conversation.id)))
-        } else {
-            error = app.messaging.actionError ?? "Couldn't create the group."
+        case .needsConfirmation:
+            confirmPartial = true
+        case .nobodyAvailable(let people):
+            error = GroupCreationRules.nobodyAvailableMessage(people)
+        case .failed(let message):
+            error = message
         }
     }
 }
@@ -643,18 +910,42 @@ struct GroupInfoView: View {
     @State private var description: String = ""
     @State private var addQuery = ""
     @State private var confirmLeave = false
+    @State private var loading = true
+    @State private var error: String?
+    /// A cached group is on screen but its refresh did not land, so
+    /// what is shown is never presented as current.
+    @State private var refreshError: String?
+    /// What the name and description fields were last filled with
+    /// from a group, so a refresh can update untouched fields without
+    /// ever taking back anything typed since.
+    @State private var seededTitle: String?
+    @State private var seededDescription: String?
 
     private var group: GroupDetail? { app.messaging.groups[conversationID] }
 
     var body: some View {
         List {
             if let group {
+                if let error {
+                    Section { Text(error).foregroundStyle(.red) }
+                }
+                if let refreshError {
+                    Section {
+                        Text(refreshError).foregroundStyle(.secondary)
+                        Button("Try again") { Task { await load() } }
+                            .disabled(loading)
+                    }
+                }
                 if group.canAdmin {
                     Section("Group") {
                         TextField("Name", text: $title)
                         TextField("Description", text: $description, axis: .vertical)
                         Button("Save") {
-                            Task { _ = await app.messaging.renameGroup(conversationID, title: title, description: description.isEmpty ? nil : description) }
+                            let name = title
+                            let details = description.isEmpty ? nil : description
+                            perform("Couldn't update this group.") {
+                                await app.messaging.renameGroup(conversationID, title: name, description: details)
+                            }
                         }
                         .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
@@ -675,14 +966,16 @@ struct GroupInfoView: View {
                             Spacer()
                             if group.isOwner, !member.isMe {
                                 Menu("Role") {
-                                    Button("Member") { Task { _ = await app.messaging.setGroupRole(conversationID, actor: member.participant.id, role: .member) } }
-                                    Button("Admin") { Task { _ = await app.messaging.setGroupRole(conversationID, actor: member.participant.id, role: .admin) } }
-                                    Button("Make owner") { Task { _ = await app.messaging.setGroupRole(conversationID, actor: member.participant.id, role: .owner) } }
+                                    Button("Member") { perform("Couldn't change this role.") { await app.messaging.setGroupRole(conversationID, actor: member.participant.id, role: .member) } }
+                                    Button("Admin") { perform("Couldn't change this role.") { await app.messaging.setGroupRole(conversationID, actor: member.participant.id, role: .admin) } }
+                                    Button("Make owner") { perform("Couldn't change this role.") { await app.messaging.setGroupRole(conversationID, actor: member.participant.id, role: .owner) } }
                                 }
                             }
                             if group.canAdmin, !member.isMe, !(member.role == .owner), !(member.role == .admin && !group.isOwner) {
                                 Button("Remove", role: .destructive) {
-                                    Task { _ = await app.messaging.removeGroupMember(conversationID, actor: member.participant.id) }
+                                    perform("Couldn't remove this person.") {
+                                        await app.messaging.removeGroupMember(conversationID, actor: member.participant.id)
+                                    }
                                 }
                                 .font(.caption)
                             }
@@ -698,8 +991,10 @@ struct GroupInfoView: View {
                             Button("Add") {
                                 let handle = addQuery.trimmingCharacters(in: CharacterSet(charactersIn: "@"))
                                 guard !handle.isEmpty else { return }
-                                addQuery = ""
-                                Task { _ = await app.messaging.addGroupMembers(conversationID, handles: [handle]) }
+                                // The typed handle stays until the server accepts it.
+                                perform("Couldn't add people to this group.", onSuccess: { addQuery = "" }) {
+                                    await app.messaging.addGroupMembers(conversationID, handles: [handle])
+                                }
                             }
                         }
                     }
@@ -707,30 +1002,91 @@ struct GroupInfoView: View {
                 Section {
                     Button("Leave group", role: .destructive) { confirmLeave = true }
                 }
+            } else if loading {
+                ProgressView("Loading group info…")
             } else {
-                ProgressView()
+                Section {
+                    Text(error ?? "This group isn't available right now.").foregroundStyle(.secondary)
+                    Button("Try again") { Task { await load() } }
+                }
             }
         }
         .navigationTitle("Group info")
         .navigationBarTitleDisplayMode(.inline)
-        .task {
-            await app.messaging.loadGroup(conversationID)
-            if let group = app.messaging.groups[conversationID] {
-                title = group.title
-                description = group.description ?? ""
-            }
-        }
+        .task { await load() }
         .confirmationDialog("Leave this group?", isPresented: $confirmLeave, titleVisibility: .visible) {
             Button("Leave", role: .destructive) {
                 Task {
+                    let before = app.messaging.actionError
                     if await app.messaging.leaveGroup(conversationID) {
                         dismiss()
                         app.navigation.open(.messages(.inbox))
+                    } else {
+                        error = message(after: before, fallback: "Couldn't leave this group.")
                     }
                 }
             }
         }
         .accessibilityIdentifier("messages.groupInfo")
+    }
+
+    private func load() async {
+        loading = true
+        let before = app.messaging.actionError
+        let outcome = await app.messaging.loadGroup(conversationID)
+        loading = false
+        guard let group = app.messaging.groups[conversationID] else {
+            // loadGroup also returns without an error when groups are not on
+            // this server, so a failure must never spin forever.
+            // Cancellation writes no error.
+            if outcome != .cancelled {
+                error = message(after: before, fallback: "Couldn't load group info.")
+            }
+            return
+        }
+        switch outcome {
+        case .loaded:
+            if fieldsUntouched { seedFields(from: group) }
+            error = nil
+            refreshError = nil
+        case .failed:
+            // The cached group stays usable, but it is not passed off
+            // as current, and anything typed since it loaded stays.
+            if seededTitle == nil { seedFields(from: group) }
+            refreshError = "Couldn't refresh this group. What's shown may not be up to date."
+        case .cancelled:
+            if seededTitle == nil { seedFields(from: group) }
+        }
+    }
+
+    private var fieldsUntouched: Bool {
+        seededTitle == nil || (title == seededTitle && description == seededDescription)
+    }
+
+    private func seedFields(from group: GroupDetail) {
+        title = group.title
+        description = group.description ?? ""
+        seededTitle = title
+        seededDescription = description
+    }
+
+    /// The store's error from THIS call, never a stale one left by an
+    /// earlier chat: guard refusals return false without setting it.
+    private func message(after before: String?, fallback: String) -> String {
+        guard let current = app.messaging.actionError, current != before else { return fallback }
+        return current
+    }
+
+    private func perform(_ fallback: String, onSuccess: (@MainActor () -> Void)? = nil, _ operation: @escaping @MainActor () async -> Bool) {
+        Task {
+            let before = app.messaging.actionError
+            if await operation() {
+                error = nil
+                onSuccess?()
+            } else {
+                error = message(after: before, fallback: fallback)
+            }
+        }
     }
 }
 

@@ -13,6 +13,12 @@ struct FirstRunView: View {
     @State private var notificationMessage: String?
     @State private var busy = false
     @State private var errorMessage: String?
+    /// Inline, field-level validation for the display name: an empty name
+    /// is corrected at the field, with focus -- never as a notice whose
+    /// "Try Again" re-runs the same failing save (B4). The notice remains
+    /// for genuine save failures only.
+    @State private var displayNameError: String?
+    @FocusState private var displayNameFocused: Bool
     /// True once the notification prompt has resolved so the result stays on
     /// screen and the user finishes with an explicit tap.
     @State private var notificationsResolved = false
@@ -52,7 +58,7 @@ struct FirstRunView: View {
             }
             .modulaSoftScrollEdge()
             .modulaCanvas()
-            .navigationTitle("Set up Modula")
+            .navigationTitle("Set up modula")
             .navigationBarTitleDisplayMode(.inline)
         }
         .fullScreenCover(isPresented: $showGenesis, onDismiss: {
@@ -72,15 +78,37 @@ struct FirstRunView: View {
             handle = app.auth.account?.primaryHandle ?? ""
             refreshNotificationStatus()
         }
+        .task(id: app.auth.account?.primaryHandle) {
+            // B4: an existing account already has a display name, but it
+            // lives on the profile -- the account record does not carry
+            // it -- so the onAppear pre-fill leaves the field empty and
+            // Continue dead-ends. Resolve it from the profile store and
+            // pre-fill, only while the field is still empty and only if
+            // the account is still the one this task started with.
+            let accountHandle = app.auth.account?.primaryHandle
+            guard displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            guard let existing = await app.profile.existingDisplayName(accountHandle: accountHandle) else { return }
+            guard app.auth.account?.primaryHandle == accountHandle,
+                  displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            displayName = existing
+        }
     }
 
     private var profileStep: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.md) {
             TextField("Display name", text: $displayName)
                 .textContentType(.name)
+                .focused($displayNameFocused)
                 .padding(14)
                 .background(.thinMaterial, in: RoundedRectangle(cornerRadius: ModulaRadius.tile, style: .continuous))
                 .accessibilityIdentifier("firstrun.display-name")
+                .onChange(of: displayName) { _, _ in displayNameError = nil }
+            if let displayNameError {
+                Text(displayNameError)
+                    .modulaType(.footnote, color: .red)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("firstrun.display-name-error")
+            }
             TextField("Username", text: $handle)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -91,7 +119,7 @@ struct FirstRunView: View {
             Text("Your username was set when you signed up and can’t be changed yet.")
                 .modulaType(.footnote, color: .secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("You can add a profile photo from your profile after setup.")
+            Text("You can add an identity photo from your identity after setup.")
                 .modulaType(.footnote, color: .secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -124,7 +152,7 @@ struct FirstRunView: View {
         VStack(alignment: .leading, spacing: 14) {
             Image(systemName: statusSymbol)
                 .font(.system(size: 36, weight: .semibold))
-                .symbolEffect(.bounce, value: reduceMotion ? 0 : notificationStatus.rawValue)
+                .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? 0 : notificationStatus.rawValue)
                 .accessibilityHidden(true)
             Text(statusTitle)
                 .modulaType(.headline)
@@ -177,8 +205,8 @@ struct FirstRunView: View {
 
         if step == .notifications, offersNotificationPrompt {
             Button("Another time") {
-                // Counts toward the pre-prompt back-off (cool-down, max three
-                // asks), exactly like onboarding, and setup finishes without
+                // Recorded as the refusal it is (find 468: no
+                // automatic ask again), exactly like onboarding, and setup finishes without
                 // spending the one-time iOS prompt.
                 app.push.dismissPrePrompt()
                 finish()
@@ -213,7 +241,7 @@ struct FirstRunView: View {
 
     /// The one-time iOS prompt is offered here only on the push controller's
     /// terms: flag on, still undecided, and the shared back-off allows a
-    /// primer. Flag off, already decided, or a recent "Another time" (in
+    /// primer. Flag off, already decided, or any earlier "Another time" (in
     /// onboarding or anywhere else) means this step offers no prompt at all.
     private var offersNotificationPrompt: Bool {
         !notificationsResolved
@@ -248,7 +276,26 @@ struct FirstRunView: View {
         switch step {
         case .profile:
             busy = true
-            let failure = await app.profile.saveDisplayName(displayName, accountHandle: app.auth.account?.primaryHandle)
+            var nameToSave = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+            if nameToSave.isEmpty,
+               let existing = await app.profile.existingDisplayName(accountHandle: app.auth.account?.primaryHandle) {
+                // B4: adopt the name this account already has on its
+                // profile instead of erroring on the empty field.
+                displayName = existing
+                nameToSave = existing
+            }
+            guard !nameToSave.isEmpty else {
+                // A genuinely new account with no name anywhere: an
+                // inline field error with focus, not the dead-end notice.
+                busy = false
+                displayNameError = "Display name is required."
+                displayNameFocused = true
+                HapticEngine.shared.play(.failure)
+                AccessibilityNotification.Announcement("Display name is required.").post()
+                return
+            }
+            displayNameError = nil
+            let failure = await app.profile.saveDisplayName(nameToSave, accountHandle: app.auth.account?.primaryHandle)
             busy = false
             if let failure {
                 errorMessage = failure

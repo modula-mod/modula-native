@@ -131,11 +131,13 @@ struct NodusMemoryView: View {
         .task { await refresh() }
         .sheet(isPresented: $showingAdd) {
             Group {
-                NodusMemoryEditor(item: nil) { text, kind, scope in
-                    Task {
-                        await perform {
-                            _ = try await app.nodusMemoryStore.add(text: text, kind: kind, scope: scope)
-                            return "Memory added with confirmation"
+                ModulaSheet(sizing: .form) {
+                    NodusMemoryEditor(item: nil) { text, kind, scope in
+                        Task {
+                            await perform {
+                                _ = try await app.nodusMemoryStore.add(text: text, kind: kind, scope: scope)
+                                return "Memory added with confirmation"
+                            }
                         }
                     }
                 }
@@ -144,19 +146,21 @@ struct NodusMemoryView: View {
         }
         .sheet(item: $editing) { target in
             Group {
-                NodusMemoryEditor(item: target.item) { text, kind, _ in
-                    Task {
-                        await perform {
-                            if target.isSuggestion {
-                                let added = try await app.nodusMemoryStore.approveSuggestion(
-                                    id: target.item.id, partition: target.partition, editedText: text)
-                                return added == nil
-                                    ? "That suggestion is no longer waiting, so nothing was added."
-                                    : "Memory added with confirmation"
+                ModulaSheet(sizing: .form) {
+                    NodusMemoryEditor(item: target.item) { text, kind, _ in
+                        Task {
+                            await perform {
+                                if target.isSuggestion {
+                                    let added = try await app.nodusMemoryStore.approveSuggestion(
+                                        id: target.item.id, partition: target.partition, editedText: text)
+                                    return added == nil
+                                        ? "That suggestion is no longer waiting, so nothing was added."
+                                        : "Memory added with confirmation"
+                                }
+                                try await app.nodusMemoryStore.edit(
+                                    id: target.item.id, partition: target.partition, text: text, kind: kind)
+                                return nil
                             }
-                            try await app.nodusMemoryStore.edit(
-                                id: target.item.id, partition: target.partition, text: text, kind: kind)
-                            return nil
                         }
                     }
                 }
@@ -352,11 +356,12 @@ struct NodusMemoryView: View {
         .padding(.vertical, ModulaSpacing.hairline)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button("Delete", systemImage: "trash", role: .destructive) { confirmingDelete = NodusMemoryDeleteTarget(item: item, partition: partition) }
+            .tint(ModulaSwipeTint.red.color)
             if item.active {
                 Button("Disable", systemImage: "pause.circle") {
                     Task { await perform { try await app.nodusMemoryStore.setActive(id: item.id, partition: partition, active: false); return nil } }
                 }
-                .tint(.indigo)
+                .tint(ModulaSwipeTint.indigo.color)
             }
         }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
@@ -364,7 +369,7 @@ struct NodusMemoryView: View {
                 Button("Enable", systemImage: "play.circle") {
                     Task { await perform { try await app.nodusMemoryStore.setActive(id: item.id, partition: partition, active: true); return nil } }
                 }
-                .tint(.green)
+                .tint(ModulaSwipeTint.green.color)
             }
         }
         .contextMenu {

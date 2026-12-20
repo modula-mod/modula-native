@@ -102,20 +102,62 @@ struct PostEmojiReaction: Identifiable, Hashable, Sendable {
 final class PostEmojiReactionStore {
     static let shared = PostEmojiReactionStore()
     private(set) var emojis: [String: String] = [:]
-    @ObservationIgnored private let key = "post.emojiReactions.v1"
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let key: String
 
-    private init() {
-        emojis = (UserDefaults.standard.dictionary(forKey: key) as? [String: String]) ?? [:]
+    init(defaults: UserDefaults = .standard, key: String = "post.emojiReactions.v1") {
+        self.defaults = defaults
+        self.key = key
+        emojis = (defaults.dictionary(forKey: key) as? [String: String]) ?? [:]
     }
 
     func emoji(for postID: SocialPostID) -> String? { emojis[postID] }
 
-    func set(_ emoji: String?, for postID: SocialPostID) {
+    /// The one write path into this persistent store. A reaction that
+    /// will pause while a non-primary identity is acting commits
+    /// nothing -- no changed or cleared emoji on an already-reacted
+    /// post, no latent emoji waiting to surface when the primary later
+    /// reacts -- and the caller must not burst or confirm it either.
+    /// Returns whether the write proceeded.
+    @discardableResult
+    func commit(_ emoji: String?, for postID: SocialPostID, isPaused: Bool) -> Bool {
+        guard !isPaused else { return false }
+        set(emoji, for: postID)
+        return true
+    }
+
+    private func set(_ emoji: String?, for postID: SocialPostID) {
         emojis[postID] = emoji
         if emojis.count > 600 {
             emojis = Dictionary(uniqueKeysWithValues: emojis.prefix(400).map { ($0.key, $0.value) })
         }
-        UserDefaults.standard.set(emojis, forKey: key)
+        defaults.set(emojis, forKey: key)
+    }
+}
+
+/// The one card-and-panel reaction write: local glyph first (never
+/// while a non-primary identity is acting), then the optimistic
+/// controller write, and the old glyph back if the write does not
+/// stand. A nil option removes the reaction. Returns whether the
+/// write was allowed to start, so callers burst only then.
+@MainActor
+enum PostReactionWriter {
+    @discardableResult
+    static func write(app: AppEnvironment, post: SocialPost, option: PostEmojiReaction?) -> Bool {
+        let previousGlyph = PostEmojiReactionStore.shared.emoji(for: post.id)
+        let glyph = option.flatMap { $0.emoji == PostEmojiReaction.heart.emoji ? nil : $0.emoji }
+        guard PostEmojiReactionStore.shared.commit(
+            glyph, for: post.id, isPaused: app.actingActor.isActingAsNonPrimary
+        ) else {
+            app.actingActor.noteEngagementPaused(.reaction)
+            return false
+        }
+        Task { @MainActor in
+            if !(await app.postActions.setReaction(post, reaction: option?.reaction)) {
+                PostEmojiReactionStore.shared.commit(previousGlyph, for: post.id, isPaused: false)
+            }
+        }
+        return true
     }
 }
 
@@ -352,7 +394,18 @@ struct ImmersivePostCard: View {
     @State private var pinchScale: CGFloat = 1
     @State private var pinchBase: CGFloat = 1
     @State private var saveBounce = 0
-    @State private var showsTranslation = false
+    @State private var localShowsTranslation = false
+    /// Hoisted above the swipe's conditional where a swipe modifier
+    /// stands there, so a finger cannot collapse the translation
+    /// block by remounting the card (see `PostCardSwipeState`).
+    @Environment(\.modulaPostCardSwipeState) private var swipeState
+    private var showsTranslation: Bool {
+        get { swipeState?.showsTranslation(for: post.id) ?? localShowsTranslation }
+        nonmutating set {
+            if let swipeState { swipeState.showsTranslationByPost[post.id] = newValue }
+            else { localShowsTranslation = newValue }
+        }
+    }
     /// Finger position (card space) while the reaction picker is open — drives dock magnification.
     /// Round 62: a reference box, not @State: the finger moving no longer re-renders the card.
     @State private var fingerBox = ModulaFrameBox()
@@ -368,6 +421,7 @@ struct ImmersivePostCard: View {
     /// P12: the article reader for this card's post, when it carries one.
     @State private var articleReader: SocialPost? = nil
     @State private var showsDetailAltText = false
+    @State private var showsFullDate = false
 
     private var radius: CGFloat { isDetail ? 0 : 24 }
     private var space: String { "immersive.\(post.id)" }
@@ -379,7 +433,7 @@ struct ImmersivePostCard: View {
             Group {
                 // Shared-sheet step 5.
                 ModulaSheet(sizing: .form) {
-                    ReactionGridSheet { emoji in
+                    ReactionGridSheet(paused: app.actingActor.isActingAsNonPrimary) { emoji in
                         showsReactionGrid = false
                         apply(.custom(emoji))
                     }
@@ -475,7 +529,7 @@ struct ImmersivePostCard: View {
             .accessibilityAction(named: "Copy Link") {
                 PostMenuExecutor.run("copy-link", request: menuRequest(anchor: .zero), app: app)
             }
-            .accessibilityAction(named: "Who reacted") { openReactors() }
+            .accessibilityAction(named: "Reaction counts") { openReactors() }
     }
 
     private var linkSource: ModulaBrowserSource {
@@ -617,6 +671,16 @@ struct ImmersivePostCard: View {
             .contentMargins(.trailing, PostMediaAspectPolicy.horizontalInset + plan.trailingClearance, for: .scrollContent)
             .modulaHorizontalRail()
             .scrollTargetBehavior(.viewAligned)
+            // The reaction picker locks the page's vertical scroll by
+            // flipping `.scrollDisabled` on the whole scroll view, and
+            // that environment value reached this nested carousel too:
+            // opening the picker snapped it back to the first card and
+            // closing snapped it back, three times in the 2026-12-15
+            // video. There is no axes form of `scrollDisabled` at this
+            // deployment target, so the carousel states its own value,
+            // nearest wins. Phone check owed: a picker scrub must still
+            // not scroll the page, and the carousel must not move.
+            .scrollDisabled(false)
             .scrollIndicators(.hidden)
             .scrollPosition(id: $page)
             .onChange(of: page) { _, _ in HapticEngine.shared.play(.selection) }
@@ -655,12 +719,13 @@ struct ImmersivePostCard: View {
                     height: nil,
                     cornerRadius: isDetail && fillsFrame ? 0 : 16,
                     immersive: true,
-                    preservesAspect: true
+                    preservesAspect: true,
+                    disclosures: post.disclosures
                 )
                 .frame(width: size.width, height: size.height)
             } else {
                 PostMediaAspectImage(attachment: attachment, displaySize: size,
-                                     fillsFrame: fillsFrame, cornerRadius: isDetail && fillsFrame ? 0 : 16)
+                                     fillsFrame: fillsFrame, cornerRadius: isDetail && fillsFrame ? 0 : ModulaRadius.postMedia)
                     .scaleEffect(pinchScale)
                     .animation(calm ? nil : .interactiveSpring(response: 0.28, dampingFraction: 0.82), value: pinchScale)
                     .contentShape(Rectangle())
@@ -684,6 +749,8 @@ struct ImmersivePostCard: View {
         .simultaneousGesture(TapGesture(count: 2).onEnded {
             guard ModulaPreferences.doubleTapToLike else { return }
             if !post.liked && post.viewerReaction == nil { onLike() }
+            // A paused like gets the explanation, never the burst.
+            guard !app.actingActor.isActingAsNonPrimary else { return }
             HapticEngine.shared.play(.reactionSelect) // same haptic as picking a reaction
             heartBurst += 1
         })
@@ -740,7 +807,8 @@ struct ImmersivePostCard: View {
             .accessibilityValue(reactionCount > 0 ? "\(reactionCount)" : "")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { onLike() }
-            .accessibilityHint("Tap to like. Touch and hold for more reactions.")
+            .accessibilityHint(app.actingActor.engagementPauseHint(.like)
+                               ?? "Tap to like. Touch and hold for more reactions.")
             .accessibilityIdentifier("home.action.like.\(post.id)")
     }
 
@@ -760,8 +828,12 @@ struct ImmersivePostCard: View {
         guard !suppressHeartTap else { return }
         if showsReactions { closePicker(); return }
         onLike()
+        guard !app.actingActor.isActingAsNonPrimary else { return }
         if !reacted {
-            heartBurst += 1
+            // At the heart itself: the media heart could be scrolled
+            // off-screen, so the main event happened where nobody was
+            // looking. Media double-tap keeps the big heart.
+            emitReactionBurst(PostEmojiReaction.heart.emoji)
             HapticEngine.shared.play(.confirmation)
         } else {
             HapticEngine.shared.play(.selection)
@@ -815,12 +887,14 @@ struct ImmersivePostCard: View {
     private func heartGlyph(emoji: String?, symbol: String, size: CGFloat, onMedia: Bool) -> some View {
         if let emoji {
             Text(emoji).font(.system(size: size))
+                .id(emoji)
+                .transition(calm ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
         } else {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: .semibold))
                 .foregroundStyle(reacted ? Color(red: 1, green: 0.27, blue: 0.4) : (onMedia ? Color.white : Color.secondary))
-                .contentTransition(.symbolEffect(.replace))
-                .symbolEffect(.bounce, value: reacted)
+                .contentTransition(calm ? .identity : .symbolEffect(.replace))
+                .symbolEffect(.bounce, value: calm ? false : reacted)
         }
     }
 
@@ -833,6 +907,7 @@ struct ImmersivePostCard: View {
             Text(text)
                 .font(.system(size: onMedia ? 10 : 12, weight: .semibold, design: font).monospacedDigit())
                 .foregroundStyle(onMedia ? .white.opacity(0.9) : .secondary)
+                .contentTransition(.numericText())
         }
     }
 
@@ -870,46 +945,53 @@ struct ImmersivePostCard: View {
     }
 
     private func apply(_ option: PostEmojiReaction, fling: Bool = false) {
-        HapticEngine.shared.play(fling ? .success : .confirmation)
-        let origin = reactionFrames[option.emoji].map { CGPoint(x: $0.midX, y: $0.midY) }
-            ?? CGPoint(x: heartFrame.midX, y: heartFrame.midY)
-        PostEmojiReactionStore.shared.set(option.emoji == PostEmojiReaction.heart.emoji ? nil : option.emoji, for: post.id)
-        closePicker()
-        heartBurst += option.emoji == PostEmojiReaction.heart.emoji && !fling ? 1 : 0
-        if !calm {
-            let burst = ReactionBurst(emoji: option.emoji, origin: origin, fling: fling)
-            bursts.append(burst)
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(900))
-                bursts.removeAll { $0.id == burst.id }
-            }
+        // Paused while acting: the explanation, never a persistent
+        // emoji, a burst or a confirmation haptic. The shared writer
+        // owns the glyph, the optimistic write and the rollback.
+        guard PostReactionWriter.write(app: app, post: post, option: option) else {
+            closePicker()
+            return
         }
-        Task { await app.postActions.setReaction(post, reaction: option.reaction) }
+        HapticEngine.shared.play(fling ? .success : .confirmation)
+        closePicker()
+        emitReactionBurst(option.emoji, fling: fling)
+    }
+
+    /// Particles from the heart, in card space, wherever the pick was
+    /// made: picker frames after close put them in the black strip at
+    /// the bottom of the media, disconnected from the button.
+    private func emitReactionBurst(_ emoji: String, fling: Bool = false) {
+        let burst = ReactionBurst(
+            emoji: emoji,
+            origin: CGPoint(x: heartFrame.midX, y: heartFrame.midY),
+            fling: fling)
+        bursts.append(burst)
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(900))
+            bursts.removeAll { $0.id == burst.id }
+        }
     }
 
     // MARK: Reaction summary
 
     private var topReactionEmojis: [String] { Self.topReactionEmojis(for: post) }
 
-    /// Top three emoji on a post: server breakdown first, then the viewer's own pick.
-    /// Static so media clearance (and Home prefetch) sees the same chip the card renders.
+    /// Top three emoji on a post, from the server breakdown alone
+    /// when one exists. Inserting the viewer's local glyph beside it
+    /// showed two emoji for a count of one (a sad glyph on a Like, a
+    /// fire reaction decoded as Wow); the button already shows your
+    /// glyph. Without a breakdown, the viewer's server kind or the
+    /// plain heart keeps the counts door. Static so media clearance
+    /// (and Home prefetch) sees the same chip the card renders. The
+    /// feed cluster shares this, so the feed is fixed with detail.
     @MainActor
     private static func topReactionEmojis(for post: SocialPost) -> [String] {
-        let reacted = post.liked || post.viewerReaction != nil
         let reactionCount = max(post.reactionCount, post.likeCount)
-        var list: [String] = []
         if let summary = post.engagement.reactionSummary {
-            for (kind, count) in summary.breakdown.sorted(by: { $0.value > $1.value }) where count > 0 {
-                list.append(kind.emoji)
-            }
+            return summary.rankedKinds.prefix(3).map(\.emoji)
         }
-        if reacted {
-            let mine = PostEmojiReactionStore.shared.emoji(for: post.id) ?? post.viewerReaction?.emoji ?? "❤️"
-            if !list.contains(mine) { list.insert(mine, at: 0) }
-        }
-        if list.isEmpty && reactionCount > 0 { list = ["❤️"] }
-        var seen = Set<String>()
-        return list.filter { seen.insert($0).inserted }.prefix(3).map { $0 }
+        guard reactionCount > 0 else { return [] }
+        return [post.viewerReaction?.emoji ?? PostEmojiReaction.heart.emoji]
     }
 
     @ViewBuilder
@@ -917,20 +999,21 @@ struct ImmersivePostCard: View {
         let emojis = topReactionEmojis
         if reactionCount > 0, !emojis.isEmpty {
             Button(action: openReactors) {
-                // Stacked top emoji + total, one glass element (the heart drops its own count).
+                // Top emoji + total, plain on the page (the heart drops its own count).
                 ModulaReactionSummaryLabel(emojis: emojis, count: reactionCount, onMedia: onMedia)
                     .animation(calm ? nil : .spring(response: 0.3, dampingFraction: 0.7), value: emojis)
             }
             .buttonStyle(.modulaPress)
             .accessibilityLabel("\(reactionCount) reactions: \(emojis.joined(separator: " "))")
-            .accessibilityHint("Shows who reacted")
+            .accessibilityHint("Shows reaction counts")
             .accessibilityIdentifier("post.reaction.summary.\(post.id)")
+            .transition(calm ? .opacity : .scale(scale: 0.6, anchor: .leading).combined(with: .opacity))
         }
     }
 
     private func openReactors() {
         if app.postActions.capabilities.reactionsList || app.postActions.capabilities.reactionsSummary {
-            app.navigation.push(.post(post.id, .reactions))
+            app.navigation.present(.postReactions(postID: post.id))
             HapticEngine.shared.play(.navigation)
         }
         // No likes people-list exists (F-D3): the old capability-gated push to
@@ -1005,7 +1088,8 @@ struct ImmersivePostCard: View {
             coordinateSpace: space,
             onFrame: { id, frame in reactionFrames[id] = frame },
             onPick: { apply(.custom($0.emoji)) },
-            onMore: { openGrid() }
+            onMore: { openGrid() },
+            paused: app.actingActor.isActingAsNonPrimary
         )
         .accessibilityIdentifier("post.reaction.picker")
     }
@@ -1017,6 +1101,11 @@ struct ImmersivePostCard: View {
         case "copy-link": PostSharing.copyLink(post, app: app)
         case "save": onSave()
         case "save-collection": app.navigation.presented = .collectionPicker(postID: post.id)
+        case "report", "spam":
+            // No host handler is not a dead row: the same route every
+            // other surface uses, with the standing this card resolved.
+            PostMenuExecutor.reportAction(action.id, post: post,
+                                          ownership: ownership ?? app.postOwnership(for: post), app: app)
         default: break
         }
     }
@@ -1096,6 +1185,9 @@ struct ImmersivePostCard: View {
     private func detailMediaHero(_ canonical: ModulaPost, pages: [ModulaAttachment], current: Int, variant: PostDetailVariant, missing: Bool) -> some View {
         let overlap = detailSheetOverlap(pages: pages, variant: variant, missing: missing)
         return mediaStageBase(canonical, pages: pages)
+            // Pulling stretches the stage background, never a white
+            // void; missing media carries its own stage colour.
+            .modulaOverscrollBacking(missing ? Color(uiColor: .secondarySystemBackground) : .black)
             .environment(\.colorScheme, .dark)
             .overlay(alignment: .topTrailing) {
                 if pages.count > 1 {
@@ -1238,6 +1330,9 @@ struct ImmersivePostCard: View {
         .padding(.bottom, 4)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background { detailAmbience.allowsHitTesting(false) }
+        // The ambience's top colour into the pull gap, so a text post
+        // shows no hard edge above it either.
+        .modulaOverscrollBacking(glow.opacity(reduceTransparency ? 0 : 0.14))
         .accessibilityIdentifier("post.detail.writing")
     }
 
@@ -1282,16 +1377,80 @@ struct ImmersivePostCard: View {
                         }
                         AffiliationBylineBadge(affiliations: author.affiliations, size: 16)
                     }
-                    Text("@\(author.handle) · \(ActivityRelativeTime.string(from: post.createdAt))")
-                        .font(.system(.subheadline, design: font))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .help(ModulaPostDateText.complete(post.createdAt))
-                        .accessibilityLabel(ModulaPostDateText.posted(post.createdAt))
+                    detailHandleLine(author)
                 }
-                Spacer(minLength: 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+        }
+    }
+
+    /// Handle, time and audience on one line (Andrei, 2026-12-15:
+    /// Public or Private sits next to "9 min ago", on the right, and
+    /// the full date leaves its own row). The handle truncates in its
+    /// own slot, as in the feed, so time and audience keep their
+    /// width; accessibility sizes stack instead of clipping.
+    @ViewBuilder
+    private func detailHandleLine(_ author: SocialAuthor) -> some View {
+        if postTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("@\(author.handle)")
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                HStack(spacing: 10) {
+                    detailTimeButton
+                    detailVisibilityLabel
+                }
+            }
+            .font(.system(.subheadline, design: font))
+            .foregroundStyle(.secondary)
+        } else {
+            HStack(spacing: 4) {
+                Text("@\(author.handle) ·")
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                detailTimeButton
+                    .fixedSize()
+                Spacer(minLength: 8)
+                detailVisibilityLabel
+                    .fixedSize()
+            }
+            .font(.system(.subheadline, design: font))
+            .foregroundStyle(.secondary)
+        }
+    }
+
+    /// The time itself is the door to the full date: one tap toggles
+    /// "9 min ago" and "15 Dec 2026 at 23:01" in place, so the date
+    /// is never lost and never takes a row of its own. VoiceOver
+    /// always gets the full posted date; the tooltip keeps it too.
+    private var detailTimeButton: some View {
+        Button {
+            withAnimation(calm ? nil : .snappy(duration: 0.2)) { showsFullDate.toggle() }
+            HapticEngine.shared.play(.selection)
+        } label: {
+            Text(showsFullDate
+                ? post.createdAt.formatted(date: .abbreviated, time: .shortened)
+                : ActivityRelativeTime.string(from: post.createdAt))
+                .lineLimit(1)
+                .contentTransition(.opacity)
+                // A real target without a taller row.
+                .padding(.vertical, 12)
+                .contentShape(Rectangle())
+                .padding(.vertical, -12)
+        }
+        .buttonStyle(.plain)
+        .help(ModulaPostDateText.complete(post.createdAt))
+        .accessibilityLabel(ModulaPostDateText.posted(post.createdAt))
+        .accessibilityHint(showsFullDate ? "Shows the relative time" : "Shows the full date")
+        .accessibilityIdentifier("post.detail.time")
+    }
+
+    /// Quiet grey with its symbol; an unknown audience stays unlabelled.
+    @ViewBuilder
+    private var detailVisibilityLabel: some View {
+        if let visibility = PostDetailLayoutPolicy.visibilityLabel(post.visibility) {
+            Label(visibility.title, systemImage: visibility.symbol)
+                .accessibilityIdentifier("post.detail.visibility")
         }
     }
 
@@ -1389,50 +1548,52 @@ struct ImmersivePostCard: View {
         }
     }
 
-    /// When, for whom, and where, in one quiet line. An unknown audience
-    /// is not named, and the place is the real search it always was.
+    /// Only what still needs a row of its own: Edited and the real
+    /// place search. Audience sits beside the time and the full date
+    /// is one tap on the time, so an ordinary post has no row here.
     @ViewBuilder
     private func detailContext(location: String?) -> some View {
-        let layout = postTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-            : AnyLayout(HStackLayout(spacing: 14))
-        layout {
-            Text(post.createdAt.formatted(date: .abbreviated, time: .shortened))
-                .accessibilityLabel(ModulaPostDateText.posted(post.createdAt))
-            if let visibility = PostDetailLayoutPolicy.visibilityLabel(post.visibility) {
-                Label(visibility.title, systemImage: visibility.symbol)
-            }
-            if post.isEdited {
-                Label("Edited", systemImage: "pencil")
-            }
-            if let location {
-                Button {
-                    app.navigation.push(.search(.section(.posts, location)))
-                    HapticEngine.shared.play(.navigation)
-                } label: {
-                    Label(location, systemImage: "mappin.and.ellipse")
-                        .lineLimit(1)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+        if PostDetailLayoutPolicy.showsContextRow(isEdited: post.isEdited, location: location) {
+            let layout = postTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                : AnyLayout(HStackLayout(spacing: 14))
+            layout {
+                if post.isEdited {
+                    Label("Edited", systemImage: "pencil")
                 }
-                .buttonStyle(.plain)
-                .accessibilityHint("Searches posts from this place")
+                if let location {
+                    Button {
+                        app.navigation.push(.search(.section(.posts, location)))
+                        HapticEngine.shared.play(.navigation)
+                    } label: {
+                        Label(location, systemImage: "mappin.and.ellipse")
+                            .lineLimit(1)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Searches posts from this place")
+                }
+                if !postTypeSize.isAccessibilitySize {
+                    Spacer(minLength: 0)
+                }
             }
-            if !postTypeSize.isAccessibilitySize {
-                Spacer(minLength: 0)
-            }
+            .font(.system(.footnote, design: font, weight: .medium))
+            .foregroundStyle(.secondary)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("post.detail.context")
         }
-        .font(.system(.footnote, design: font, weight: .medium))
-        .foregroundStyle(.secondary)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("post.detail.context")
     }
 
-    /// One glass dock for every variant, in the sheet instead of a rail
-    /// floating over the picture: react with the real summary, comment,
-    /// repost, save and share. The comment button focuses the inline
-    /// composer below; counts are the server's, and an active action is
-    /// filled and backed, never colour alone.
+    /// One plain action row for every variant, in the sheet instead of a
+    /// rail floating over the picture: react with the real summary,
+    /// comment, repost, save and share. Andrei, 2026-12-16: no
+    /// background, no border in post -- so no glass, capsule, rim or
+    /// shadow behind the row, and no backing behind an active action
+    /// either. The comment button focuses the inline composer below;
+    /// counts are the server's, and an active action is filled where
+    /// the symbol has a fill, heavier, and carries the selected trait,
+    /// never colour alone.
     private var detailActionDock: some View {
         Group {
             if postTypeSize.isAccessibilitySize {
@@ -1455,10 +1616,8 @@ struct ImmersivePostCard: View {
                 }
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false, specular: true)
+        .animation(calm ? nil : .spring(response: 0.3, dampingFraction: 0.75), value: reactionCount)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Post actions")
         .accessibilityIdentifier("post.detail.actions")
@@ -1475,6 +1634,7 @@ struct ImmersivePostCard: View {
             onRepost()
         }
         .accessibilityIdentifier("home.action.repost.\(post.id)")
+                .accessibilityHint(app.actingActor.engagementPauseHint(.repost) ?? "")
         detailActionButton(post.saved ? "Unsave" : "Save", symbol: post.saved ? "bookmark.fill" : "bookmark", count: 0, active: post.saved) {
             saveBounce += 1
             onSave()
@@ -1493,9 +1653,9 @@ struct ImmersivePostCard: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
-                    .font(.system(size: 17, weight: .semibold))
-                    .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.bounce, value: symbol.contains("bookmark") ? saveBounce : active ? 1 : 0)
+                    .font(.system(size: 17, weight: active ? .bold : .semibold))
+                    .contentTransition(calm ? .identity : .symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: calm ? 0 : (symbol.contains("bookmark") ? saveBounce : active ? 1 : 0))
                 if let text = ModulaCountFormat.compact(count) {
                     Text(text)
                         .font(.system(.footnote, design: font, weight: .semibold).monospacedDigit())
@@ -1505,8 +1665,7 @@ struct ImmersivePostCard: View {
             .foregroundStyle(active ? Color.primary : Color.secondary)
             .padding(.horizontal, 10)
             .frame(minWidth: 44, minHeight: 44)
-            .background(active ? Color.primary.opacity(0.09) : .clear, in: Capsule())
-            .contentShape(Capsule())
+            .contentShape(Rectangle())
         }
         .buttonStyle(ModulaPressStyle(scale: 0.9, haptic: nil))
         .accessibilityLabel(title)
@@ -1586,7 +1745,7 @@ struct ImmersivePostCard: View {
     private var feedNameRow: some View {
         HStack(spacing: 4) {
             Button(action: onOpenAuthor) {
-                Text(post.author?.displayName ?? "Modula")
+                Text(post.author?.displayName ?? "modula")
                     .font(.system(.subheadline, design: font, weight: .semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(postTypeSize.isAccessibilitySize ? 3 : 1)
@@ -1614,7 +1773,7 @@ struct ImmersivePostCard: View {
     }
 
     private var feedAuthorAccessibilityLabel: String {
-        guard let author = post.author else { return "Modula, \(ModulaPostDateText.posted(post.createdAt))" }
+        guard let author = post.author else { return "modula, \(ModulaPostDateText.posted(post.createdAt))" }
         var parts = [author.displayName, "@\(author.handle)"]
         if author.page != nil { parts.append("Page") }
         parts.append(ModulaPostDateText.posted(post.createdAt))
@@ -1622,16 +1781,30 @@ struct ImmersivePostCard: View {
         return parts.joined(separator: ", ")
     }
 
-    @ViewBuilder
+    /// The handle is the one thing here that may give way. As a single
+    /// tail-truncated text, a long handle ate the time first -- the
+    /// part a reader scans for -- and crowded the menu. Now the
+    /// handle truncates in its own slot and the time keeps its whole
+    /// width, at every Dynamic Type size; the author stop still
+    /// speaks the full handle and date.
     private var feedHandleAndTime: some View {
         let time = ActivityRelativeTime.string(from: post.createdAt)
-        Text(post.author.map { "@\($0.handle) · \(time)" } ?? time)
-            .font(.system(.caption, design: font))
-            .foregroundStyle(.secondary)
-            .lineLimit(postTypeSize.isAccessibilitySize ? 2 : 1)
-            .truncationMode(.tail)
-            .help(ModulaPostDateText.complete(post.createdAt))
-            .accessibilityHidden(true)
+        return HStack(spacing: 4) {
+            if let author = post.author {
+                Text("@\(author.handle)")
+                    .lineLimit(postTypeSize.isAccessibilitySize ? 2 : 1)
+                    .truncationMode(.tail)
+                Text("· \(time)")
+                    .fixedSize()
+            } else {
+                Text(time)
+                    .fixedSize()
+            }
+        }
+        .font(.system(.caption, design: font))
+        .foregroundStyle(.secondary)
+        .help(ModulaPostDateText.complete(post.createdAt))
+        .accessibilityHidden(true)
     }
 
     /// Plain ellipsis, full-size target. The old glass disc was chrome the
@@ -1644,6 +1817,9 @@ struct ImmersivePostCard: View {
                 .frame(width: PostGestureThresholds.minimumHitTarget, height: PostGestureThresholds.minimumHitTarget)
                 .contentShape(Rectangle())
         }
+        // The full 44 pt target is never the byline's to compress: a
+        // long name and handle truncate before this slot narrows.
+        .fixedSize()
         .accessibilityIdentifier("post.more.\(post.id)")
     }
 
@@ -1690,9 +1866,14 @@ struct ImmersivePostCard: View {
                     .accessibilityAction(named: "Open Article") { articleReader = post }
             } else if hasText {
                 // Text first, on the canvas, at reading size -- never a caption
-                // over the media. Spoilers, links, collapse and translation
-                // are PostBody's own, unchanged.
-                PostBody(post: post)
+                // over the media. Spoilers, links and collapse are
+                // PostBody's own. Translation is one control per card,
+                // exactly as in detail: the inline row until the menu's
+                // block below is asked for, then the block alone. Under
+                // a swipe both read the one hoisted record, so mounting
+                // both would draw a finished translation -- or its
+                // failure -- twice.
+                PostBody(post: post, includesInlineTranslation: !showsTranslation)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture(perform: onOpenPost)
@@ -1783,7 +1964,11 @@ struct ImmersivePostCard: View {
                 .accessibilityLabel("Open full-screen player")
             }
         }
-        .padding(8)
+        // The stage can bleed to the screen edge on an identity;
+        // the counter keeps clear of it, whole (2026-12-17 video:
+        // 1/9 tight against the edge, over the last card).
+        .padding(.top, 8)
+        .padding(.trailing, 16)
     }
 
     /// Audio, PDF, document, file, unknown, processing, link and module --
@@ -1849,6 +2034,7 @@ struct ImmersivePostCard: View {
             }
             feedActionButton("Repost", symbol: "arrow.2.squarepath", count: post.repostCount, active: post.reposted, action: onRepost)
                 .accessibilityIdentifier("home.action.repost.\(post.id)")
+                .accessibilityHint(app.actingActor.engagementPauseHint(.repost) ?? "")
             Spacer(minLength: 0)
             feedActionButton(post.saved ? "Unsave" : "Save", symbol: post.saved ? "bookmark.fill" : "bookmark", count: 0, active: post.saved, action: onSave)
                 .accessibilityIdentifier("home.action.save.\(post.id)")
@@ -1875,7 +2061,7 @@ struct ImmersivePostCard: View {
                 Button(action: openReactors) { label }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(reactionCount) reactions: \(emojis.joined(separator: " "))")
-                    .accessibilityHint("Shows who reacted")
+                    .accessibilityHint("Shows reaction counts")
                     .accessibilityIdentifier("post.reaction.summary.\(post.id)")
             } else {
                 label
@@ -2033,6 +2219,9 @@ struct ImmersivePostContextPanel: View {
 
 /// "+" grid: every emoji maps onto one of the server's 8 reaction types. Searchable by name.
 struct ReactionGridSheet: View {
+    /// While a non-primary identity is acting the pick will pause in
+    /// the card, so the grid must not confirm it by haptic first.
+    var paused = false
     var onPick: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -2059,7 +2248,7 @@ struct ReactionGridSheet: View {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 10) {
                             ForEach(results, id: \.0) { item in
                                 Button {
-                                    HapticEngine.shared.play(.reactionSelect)
+                                    if !paused { HapticEngine.shared.play(.reactionSelect) }
                                     onPick(item.0)
                                 } label: {
                                     Text(item.0)
@@ -2147,35 +2336,6 @@ private struct ReactionBurstView: View {
         .position(burst.origin)
         .allowsHitTesting(false)
         .onAppear { withAnimation(.easeOut(duration: burst.fling ? 0.75 : 0.62)) { go = true } }
-    }
-}
-
-extension ReactionKind {
-    var emoji: String {
-        switch self {
-        case .like: "❤️"
-        case .love: "😍"
-        case .laugh: "😂"
-        case .wow: "😮"
-        case .support: "🙏"
-        case .sad: "😢"
-        case .angry: "😡"
-        }
-    }
-}
-
-extension SocialReaction {
-    var emoji: String {
-        switch self {
-        case .like: "❤️"
-        case .love: "😍"
-        case .laugh: "😂"
-        case .fire: "🔥"
-        case .celebrate: "🎉"
-        case .insightful: "💡"
-        case .support: "🙏"
-        case .curious: "😮"
-        }
     }
 }
 

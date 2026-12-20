@@ -70,16 +70,20 @@ enum AliveMolibooSignal: Equatable, Sendable {
     case quietHours
     /// A real milestone that actually happened, celebrated once.
     case milestone(id: String)
-    /// Something is blocked or failed: calm and present, never teasing.
-    /// A chat failure must not freeze the companion solid.
+    /// Something is unavailable or blocked: calm and present, never
+    /// teasing. A chat problem must not freeze the companion solid.
     case blocked
+    /// A real attempt actually failed (the chat phase said so), as
+    /// opposed to unavailable. The failed clip droops briefly and
+    /// recovers inside itself; it never loops and never punishes.
+    case failed
 
     var isReal: Bool {
         switch self {
         case .none: return false
         case .working(let id), .milestone(let id):
             return !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        case .quietHours, .blocked: return true
+        case .quietHours, .blocked, .failed: return true
         }
     }
 }
@@ -90,6 +94,10 @@ enum AliveMolibooMovement: String, CaseIterable, Equatable, Sendable {
 
 enum AliveMolibooExpression: String, Equatable, Sendable {
     case neutral, smile, laugh, tease, shy, sleepy
+    /// Slice 2 (D1): the drawn proud face — chest lifted, chin up,
+    /// brows raised. Worn after a real milestone's celebration ends,
+    /// never as a resting state and never invented by a timer.
+    case proud
 }
 
 /// A care action that really completed, typed so the stage can answer
@@ -149,6 +157,7 @@ struct AliveMolibooPlan: Equatable, Sendable {
         case "smile": return 0.4
         case "laugh": return 0.125
         case "tease": return 0.3
+        case "proud": return 0.45
         case "shy": return 0.6
         case "sleepy": return 1.2
         default: return 0
@@ -179,6 +188,13 @@ enum AliveMolibooBehaviour {
                 // no teasing, and Reduce Motion still holds the pose.
                 return AliveMolibooPlan(clipIDs: ["idle", "smile"], allowsRoaming: false,
                                         isStill: context.reduceMotion, statusLabel: "Waiting with you")
+            case .failed:
+                // Present, not frozen, and no roaming or teasing while
+                // the failure stands. The rig has no sad face in its
+                // art, so it stays a calm idle with honest words; the
+                // sprite adapter plays the recovering failed clip.
+                return AliveMolibooPlan(clipIDs: ["idle"], allowsRoaming: false,
+                                        isStill: context.reduceMotion, statusLabel: "That didn't work")
             case .milestone:
                 return calm
                     ? AliveMolibooPlan(clipIDs: ["idle", "smile"], allowsRoaming: false,
@@ -255,6 +271,7 @@ enum AliveMolibooBehaviour {
         switch expression {
         case .laugh: return "Laughing"
         case .tease: return "Teasing you, gently"
+        case .proud: return "Proud"
         case .shy: return "A little shy"
         case .sleepy: return "Resting"
         case .smile, .neutral: break

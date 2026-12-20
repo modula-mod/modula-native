@@ -473,8 +473,13 @@ enum ModulaFormatTool: String, CaseIterable, Identifiable {
         ("", [.clear]),
     ]
 
-    /// What the composer's "Aa" bar shows (no HTML group).
+    /// What the composer's "Aa" bar shows (no HTML group). The modula
+    /// keyboard's own formatting strip reads the same groups, so the
+    /// keyboard can never offer a tool the bar does not, or lose one.
     static var barGroups: [(String, [ModulaFormatTool])] { groups.filter { $0.0 != "HTML" } }
+
+    /// The text colours both formatting surfaces offer, in one place.
+    static let colourNames = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray"]
 
     var inlineMarkers: (String, String)? {
         switch self {
@@ -1008,6 +1013,31 @@ struct ModulaRichTextEditor: UIViewRepresentable {
     /// The caret moved while editing: suggestion queries are read at the
     /// caret, so moving it into or out of a token matters as much as typing.
     var onSelectionChange: (() -> Void)? = nil
+    /// Identity whose local learned words the optional modula keyboard
+    /// may use. Nil still allows the keyboard; nothing is learned.
+    var keyboardIdentity: String? = nil
+    /// Eligible editors only. Secure, password, payment, email and
+    /// handle fields are never this editor, and a host can still refuse.
+    var keyboardEligible = false
+    /// The surface's own colour for the keyboard material (a chat theme
+    /// accent); nil leaves the keyboard on the app accent.
+    var keyboardTint: Color? = nil
+    /// The real formatting tools for the modula keyboard's own "Aa"
+    /// (Andrei, 2026-12-17), supplied only by a rich surface. Nil keeps
+    /// the keyboard a keyboard: no dead "Aa" on a plain field.
+    var keyboardFormatting: ModulaKeyboardFormatting? = nil
+    /// Which keyboard is really showing, so a host can hand its field
+    /// tools back the moment the person switches to Apple's.
+    var onModulaKeyboardChange: ((Bool) -> Void)? = nil
+    /// The surface's real emoji panel, for the modula keyboard's emoji
+    /// key (Andrei, 2026-12-18): the same panel, state and presentation
+    /// the surface's own emoji button uses. Nil leaves the keyboard
+    /// without an emoji key, never with a lesser grid of its own.
+    var onKeyboardEmojiPanel: (() -> Void)? = nil
+    /// Find 560: fail closed. A surface opts in by name; chat, In-Mail
+    /// and other sensitive composers never do until Writing Tools data
+    /// handling is verified on a real device.
+    var writingTools: ModulaWritingToolsPolicy = .disabled
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -1022,6 +1052,7 @@ struct ModulaRichTextEditor: UIViewRepresentable {
         tv.isScrollEnabled = false
         tv.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         tv.text = text
+        tv.writingToolsBehavior = writingTools.uiKit
         tv.accessibilityIdentifier = richText ? "composer.richfield" : "composer.plainfield"
         controller.textView = tv
         controller.commit = { [weak coordinator = context.coordinator] value in coordinator?.push(value) }
@@ -1036,7 +1067,20 @@ struct ModulaRichTextEditor: UIViewRepresentable {
         tv.spellCheckingType = spellCheck ? .default : .no
         tv.autocapitalizationType = autocapitalize ? .sentences : .none
         tv.returnKeyType = returnSends ? .send : .default
+        context.coordinator.keyboardHost.update(
+            tv,
+            enabled: keyboardEligible && ModulaPreferences.modulaKeyboard,
+            configuration: ModulaKeyboardConfiguration(
+                identity: keyboardIdentity,
+                returnSends: returnSends,
+                autoCapitalise: autocapitalize,
+                tint: keyboardTint,
+                formatting: keyboardFormatting,
+                onKeyboardChange: onModulaKeyboardChange,
+                onReturn: onReturn,
+                onEmojiPanel: onKeyboardEmojiPanel))
         tv.returnSends = returnSends
+        tv.writingToolsBehavior = writingTools.uiKit
         // Smart quotes/dashes would break HTML attributes like title="…".
         tv.smartQuotesType = richText ? .no : .default
         tv.smartDashesType = richText ? .no : .default
@@ -1044,7 +1088,10 @@ struct ModulaRichTextEditor: UIViewRepresentable {
         // landing mid-composition would destroy the marked text. The
         // composition owns the field until it commits, and textViewDidChange
         // then pushes what the person actually typed.
-        if tv.text != text, tv.markedTextRange == nil {
+        // Writing Tools owns the field while it is active (find 560):
+        // the binding is deliberately stale then, so an external write
+        // must not overwrite a proofread in progress.
+        if tv.text != text, tv.markedTextRange == nil, !tv.isWritingToolsActive {
             // I12: an external write preserves the selection where the text
             // around it is unchanged. This used to force the caret to the
             // end, so a restore, a dictation update or a translation threw
@@ -1080,6 +1127,7 @@ struct ModulaRichTextEditor: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: ModulaRichTextEditor
+        let keyboardHost = ModulaKeyboardHost()
         init(_ parent: ModulaRichTextEditor) { self.parent = parent }
 
         func push(_ value: String) {
@@ -1114,6 +1162,10 @@ struct ModulaRichTextEditor: UIViewRepresentable {
         }
 
         func textViewDidChange(_ tv: UITextView) {
+            // Paused sync (find 560): no rehighlight, no binding push and
+            // therefore no draft save downstream while Writing Tools is
+            // manipulating the field. DidEnd pushes the settled text once.
+            guard !tv.isWritingToolsActive else { return }
             rehighlight(tv)
             if parent.text != tv.text { parent.text = tv.text }
             // refreshActive runs from textViewDidChangeSelection, which follows every edit.
@@ -1128,12 +1180,31 @@ struct ModulaRichTextEditor: UIViewRepresentable {
                 parent.onSelectionChange?()
             }
             parent.controller.refreshActive()
+            // The caret may have landed in styled text by a tap, not a
+            // keystroke: the keyboard's strip (suggestions, or the lit
+            // formatting tools) follows it either way.
+            keyboardHost.selectionChanged()
         }
         func textViewDidBeginEditing(_ tv: UITextView) {
             parent.controller.noteSelection(tv.selectedRange)
             if !parent.isFocused { parent.isFocused = true }
         }
         func textViewDidEndEditing(_ tv: UITextView) { if parent.isFocused { parent.isFocused = false } }
+
+        func textViewWritingToolsDidEnd(_ textView: UITextView) {
+            rehighlight(textView)
+            if parent.text != textView.text { parent.text = textView.text }
+        }
+
+        /// Protected ranges (find 560), relative to the enclosing
+        /// substring as the delegate contract asks: code, quoted lines,
+        /// links and typed references are never proposed for rewriting.
+        func textView(_ textView: UITextView, writingToolsIgnoredRangesIn enclosingRange: NSRange) -> [NSRange] {
+            let ns = textView.text as NSString
+            guard enclosingRange.location != NSNotFound,
+                  NSMaxRange(enclosingRange) <= ns.length else { return [] }
+            return ModulaWritingToolsPolicy.protectedRanges(in: ns.substring(with: enclosingRange))
+        }
 
         func textView(_ tv: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
             let field = tv as? ModulaComposerTextView
@@ -1188,6 +1259,9 @@ struct ModulaRichFormattingBar: View {
     var onTranslate: (() -> Void)?
     /// Drawn inside another glass surface (the composer card): no own capsule, edge fades on overflow.
     var embedded = false
+    /// Composer context: borderless regular glass at normal
+    /// contrast; accessibility borders still come from the kit.
+    var borderless = false
     /// Called after a tool is used, so the host can keep the editor focused.
     var onToolUsed: (() -> Void)? = nil
 
@@ -1198,7 +1272,8 @@ struct ModulaRichFormattingBar: View {
             bar
                 .frame(height: 42)
                 .clipShape(Capsule())
-                .modulaGlass(in: Capsule(), interactive: false, specular: true)
+                .modulaGlass(in: Capsule(), interactive: false, specular: !borderless,
+                             neverClear: borderless, borderless: borderless)
         }
     }
 
@@ -1253,7 +1328,7 @@ struct ModulaRichFormattingBar: View {
         Group {
             if tool == .color {
                 Menu {
-                    ForEach(["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "gray"], id: \.self) { name in
+                    ForEach(ModulaFormatTool.colourNames, id: \.self) { name in
                         Button { controller.apply(.color, value: name); onToolUsed?() } label: {
                             Label(name.capitalized, systemImage: "circle.fill")
                         }
@@ -1356,5 +1431,81 @@ struct ModulaLinkInsertSheet: View {
             label = initialText
             focus = mode == .link ? 1 : (initialText.isEmpty ? 0 : 1)
         }
+    }
+}
+
+// MARK: - Writing Tools policy (find 560)
+
+/// Per-surface Writing Tools policy, verified against the installed
+/// iPhoneOS SDK: SwiftUI `writingToolsBehavior` and UIKit
+/// `UIWritingToolsBehavior` / ignored-range delegate are iOS 18.0,
+/// which is the deployment target. Disabled is the default everywhere;
+/// only a named public or long-form surface opts in. No E2EE, chat,
+/// In-Mail or otherwise sensitive composer opts in, and nothing here
+/// claims where Apple processes the text — that is unverified on device.
+enum ModulaWritingToolsPolicy: Sendable, Equatable {
+    case disabled, limited, complete
+
+    var swiftUI: WritingToolsBehavior {
+        switch self {
+        case .disabled: .disabled
+        case .limited: .limited
+        case .complete: .complete
+        }
+    }
+
+    var uiKit: UIWritingToolsBehavior {
+        switch self {
+        case .disabled: .none
+        case .limited: .limited
+        case .complete: .complete
+        }
+    }
+
+    /// SwiftUI text fields cannot declare ignored ranges, so long-form
+    /// SwiftUI surfaces get the full tool only while they hold nothing
+    /// protected; code or a quoted line turns it off for that field
+    /// rather than risking a rewrite of either.
+    static func longForm(text: String) -> Self {
+        protectedRanges(in: text).isEmpty ? .complete : .disabled
+    }
+
+    /// Compiled once: `longForm(text:)` is evaluated in the article
+    /// editor body, so recompiling six expressions per call meant six
+    /// compilations per render of a draft. Same patterns, same order;
+    /// a pattern that failed to compile was skipped before and is
+    /// simply absent here. Read-only after creation.
+    nonisolated(unsafe) private static let protectedExpressions: [NSRegularExpression] = [
+        "```[\\s\\S]*?```",
+        "`[^`\\n]+`",
+        "(?m)^>.*$",
+        "https?://\\S+",
+        "\\$[^$\\n]+\\$",
+        "(?<![\\w.])[@#][\\w.]+",
+    ].compactMap { try? NSRegularExpression(pattern: $0) }
+
+    /// Code blocks and spans, quoted lines, links, maths and typed
+    /// references (@identity, #topic), merged where they overlap.
+    static func protectedRanges(in text: String) -> [NSRange] {
+        let full = NSRange(location: 0, length: (text as NSString).length)
+        var ranges: [NSRange] = []
+        for regex in protectedExpressions {
+            ranges += regex.matches(in: text, range: full).map(\.range)
+        }
+        var merged: [NSRange] = []
+        for range in ranges.sorted(by: { $0.location < $1.location }) where range.length > 0 {
+            if let last = merged.last, range.location <= NSMaxRange(last) {
+                merged[merged.count - 1] = NSUnionRange(last, range)
+            } else {
+                merged.append(range)
+            }
+        }
+        return merged
+    }
+}
+
+extension View {
+    func modulaWritingTools(_ policy: ModulaWritingToolsPolicy) -> some View {
+        writingToolsBehavior(policy.swiftUI)
     }
 }

@@ -29,6 +29,7 @@ struct ActivityScreen: View {
     /// Unread IDs captured at load, so read rows stay in "New" until the next refresh.
     @State private var newIDs: Set<ActivityEventID> = []
     @State private var scrollPosition = ScrollPosition(edge: .top)
+    @State private var showsTray = false
 
     var body: some View {
         Group {
@@ -41,7 +42,11 @@ struct ActivityScreen: View {
         .modulaCanvas()
         .modulaSoftScrollEdge()
         .navigationTitle("Activity")
-        .navigationBarTitleDisplayMode(.large)
+        // Compact header, consistent with the other tabs (Messages and the
+        // rest use the inline title): the large title block ate roughly a
+        // seventh of the screen before the first notification (Andrei,
+        // 2026-12-17: "too much wasted vertical space").
+        .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("activity.\(mode.rawValue)")
         .task(id: mode) {
             await app.activity.loadIfNeeded(mode, signedIn: app.auth.isSignedIn)
@@ -121,8 +126,17 @@ struct ActivityScreen: View {
                 }
                 Group {
                     switch state.loadState {
-                    case .loading where state.events.isEmpty:
-                        ActivityCardSkeleton()
+                    case .loading where state.events.isEmpty, .idle where state.events.isEmpty:
+                        // The loading-state law (audit B3): the skeleton is
+                        // bounded — past the shared limit it becomes the
+                        // shared error state, and Try Again re-runs the load.
+                        // `.idle` waits here too, so a load that never
+                        // started can never read as an empty feed.
+                        ModulaBoundedLoading(onRetry: {
+                            Task { await app.activity.refresh(mode, signedIn: true) }
+                        }) {
+                            ActivityCardSkeleton()
+                        }
                     case .failed(let message) where state.events.isEmpty:
                         ModulaEmptyState(
                             title: "Couldn't load activity",
@@ -182,7 +196,6 @@ struct ActivityScreen: View {
             .padding(.horizontal, ModulaLayout.contentInset)
             .animation(calm ? nil : .snappy(duration: 0.3), value: chip)
             .padding(.bottom, 110)
-            .modulaPullContentEffects()
             .modulaScrollsToTopOnReselect(.activity)
         }
         .scrollPosition($scrollPosition)
@@ -213,6 +226,8 @@ struct ActivityScreen: View {
                     .disabled(unread == 0)
                     if mode != .requests {
                         Button("Follow Requests", systemImage: "person.badge.plus") { app.navigation.open(.activity(.requests)) }
+                        Button("Cleared and Snoozed", systemImage: "tray") { showsTray = true }
+                            .accessibilityIdentifier("activity.tray.open")
                     }
                     Divider()
                     Button("Notification Settings", systemImage: "bell.badge") {
@@ -223,6 +238,14 @@ struct ActivityScreen: View {
                 }
                 .accessibilityIdentifier("activity.options")
             }
+        }
+        .sheet(isPresented: $showsTray) {
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack { NotificationTrayView() }
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 
@@ -360,6 +383,9 @@ struct ActivitySummarySheet: View {
             }
         }
         .modulaSoftScrollEdge()
+        // Find 946: a short sheet that fits does not bounce; overflow at
+        // large Dynamic Type still gets end feedback. No pull-to-refresh here.
+        .scrollBounceBehavior(.basedOnSize)
         .navigationTitle("Activity Summary")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -410,6 +436,7 @@ struct ActivityFilterSheet: View {
             }
         }
         .modulaSoftScrollEdge()
+        .scrollBounceBehavior(.basedOnSize)
         .navigationTitle("Options")
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {

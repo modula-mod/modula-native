@@ -218,7 +218,7 @@ struct DigestsSettingsView: View {
         .navigationTitle("Digests")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: app.auth.account?.accountId) { await load() }
-        .refreshable { await load() }
+        .modulaRefreshable { await load() }
         .onDisappear { Task { await model.flushNow() } }
     }
 
@@ -273,6 +273,39 @@ enum RelationshipListKind: String, Sendable {
     }
 }
 
+/// Finds 637 (search-primary half only) and 534, this list only.
+/// The server response carries no cursor, but that alone does not prove
+/// an unpaginated complete set, so no system section index or
+/// alphabetical completeness is claimed: search filters exactly the
+/// authorised rows this page loaded, in the server's own order. The
+/// result count is announced once the typing settles; focus never moves.
+enum RelationshipListSearch {
+    static func terms(_ query: String) -> [String] {
+        query.split(whereSeparator: { $0.isWhitespace })
+            .map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: "@")) }
+            .filter { !$0.isEmpty }
+    }
+
+    static func filtered(_ items: [RelationshipListResponse.Item], query: String) -> [RelationshipListResponse.Item] {
+        let terms = terms(query)
+        guard !terms.isEmpty else { return items }
+        return items.filter { item in
+            terms.allSatisfy { term in
+                [item.displayName, item.handle].contains {
+                    $0.range(of: term, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+                }
+            }
+        }
+    }
+
+    /// Nil when not searching, so clearing never announces a stale count.
+    static func announcement(matches: Int, total: Int, query: String) -> String? {
+        guard !terms(query).isEmpty else { return nil }
+        if matches == 0 { return "No matches in this list" }
+        return "\(matches) of \(total) \(total == 1 ? "account" : "accounts")"
+    }
+}
+
 struct RelationshipListView: View {
     let kind: RelationshipListKind
     @Environment(AppEnvironment.self) private var app
@@ -282,9 +315,21 @@ struct RelationshipListView: View {
     @State private var error: String?
     @State private var working: Set<String> = []
     @State private var pendingUndo: RelationshipListResponse.Item?
+    @State private var query = ""
+
+    private var visibleItems: [RelationshipListResponse.Item] {
+        RelationshipListSearch.filtered(items, query: query)
+    }
 
     var body: some View {
-        SettingsScrollCanvas {
+        // Batch I: while searching, visibleItems runs a case- and
+        // diacritic-insensitive range search over every loaded row.
+        // The count, empty check, list, every row divider check and
+        // the announcement task each ran it again.
+        let visibleItems = self.visibleItems
+        // Empty, signed out or failed centres; the skeleton and any
+        // real rows stay at the top (find 634).
+        SettingsScrollCanvas(centresShortContent: loaded && items.isEmpty) {
             if !loaded {
                 ModulaSkeletonCards(cards: 3, height: 60)
                     .frame(maxWidth: .infinity, minHeight: 220, alignment: .top)
@@ -297,11 +342,27 @@ struct RelationshipListView: View {
                 ModulaEmptyState(title: kind == .muted ? "No muted accounts" : "No blocked accounts", message: kind.emptyMessage, symbol: kind.symbol, fillsHeight: false)
                     .frame(maxWidth: .infinity, minHeight: 240)
             } else if !items.isEmpty {
-                SettingsGroup(title: kind.title, subtitle: kind == .muted ? "Unmuting brings their posts back to your feeds." : "Unblocking lets them see your identity again. They aren’t notified.") {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                            row(item)
-                            if index < items.count - 1 { SettingsDivider() }
+                // Search stays primary and visible (find 637); it reads
+                // only the rows already loaded for this account.
+                ModulaSearchField(text: $query, prompt: "Search name or @handle", style: .filled, identifier: "settings.relationships.search", clearIdentifier: "settings.relationships.search.clear")
+
+                if let count = RelationshipListSearch.announcement(matches: visibleItems.count, total: items.count, query: query) {
+                    Text(count)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("settings.relationships.search.count")
+                }
+
+                if visibleItems.isEmpty {
+                    ModulaEmptyState(title: "No matches in this list", message: "Try another name or handle, or clear the search.", symbol: "magnifyingglass", fillsHeight: false)
+                        .frame(maxWidth: .infinity, minHeight: 180)
+                } else {
+                    SettingsGroup(title: kind.title, subtitle: kind == .muted ? "Unmuting brings their posts back to your feeds." : "Unblocking lets them see your identity again. They aren’t notified.") {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(visibleItems.enumerated()), id: \.element.id) { index, item in
+                                row(item)
+                                if index < visibleItems.count - 1 { SettingsDivider() }
+                            }
                         }
                     }
                 }
@@ -314,7 +375,15 @@ struct RelationshipListView: View {
         .navigationTitle(kind.title)
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
-        .refreshable { await load() }
+        // Find 534: announce the settled count, never move focus, and
+        // never speak on every keystroke (a new query cancels this task).
+        .task(id: "\(query)|\(visibleItems.count)|\(items.count)") {
+            guard let message = RelationshipListSearch.announcement(matches: visibleItems.count, total: items.count, query: query) else { return }
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            AccessibilityNotification.Announcement(message).post()
+        }
+        .modulaRefreshable { await load() }
         .confirmationDialog("\(kind.actionTitle) @\(pendingUndo?.handle ?? "")?", isPresented: Binding(get: { pendingUndo != nil }, set: { if !$0 { pendingUndo = nil } }), titleVisibility: .visible) {
             if let item = pendingUndo {
                 Button(kind.actionTitle) { Task { await undo(item) } }
@@ -358,6 +427,19 @@ struct RelationshipListView: View {
     private func undo(_ item: RelationshipListResponse.Item) async {
         working.insert(item.id)
         defer { working.remove(item.id) }
+        if kind == .muted {
+            // Through ProfileStore, never a direct DELETE: the store
+            // owns the once-per-account mute cache every identity
+            // screen reads, and a write around it left the identity
+            // saying Muted until relaunch (review 6382779046).
+            guard await app.profile.setMuted(false, profileID: item.profileId) else {
+                error = "Couldn’t unmute @\(item.handle). Try again."
+                return
+            }
+            items.removeAll { $0.id == item.id }
+            error = nil
+            return
+        }
         do {
             _ = try await app.client.authenticatedJSON("DELETE", path: kind.undoPath(profileID: item.profileId))
             items.removeAll { $0.id == item.id }
@@ -386,6 +468,7 @@ struct PasswordStepUpSheet: View {
             SettingsScrollCanvas {
                 SettingsGroup(title: "Confirm it’s you", subtitle: reason) {
                     SecureField("Password", text: $password)
+                        .modulaTextFieldStyle(.plain)
                         .textContentType(.password)
                         .focused($focused)
                         .submitLabel(.go)
@@ -452,7 +535,9 @@ struct DeleteAccountView: View {
     @State private var idempotencyKey = "delete-\(UUID().uuidString.lowercased())"
 
     var body: some View {
-        SettingsScrollCanvas {
+        // Signed out or a failed status check centres; the deletion
+        // form, its keyboard and the scheduled state never do.
+        SettingsScrollCanvas(centresShortContent: !app.auth.isSignedIn || loadFailed) {
             if !app.auth.isSignedIn {
                 ModulaEmptyState(title: "Sign in required", message: "Sign in to manage your account.", symbol: "person.crop.circle.badge.questionmark", fillsHeight: false)
                     .frame(maxWidth: .infinity, minHeight: 240)
@@ -506,6 +591,7 @@ struct DeleteAccountView: View {
             SettingsToggleCard {
                 Toggle("I understand this can’t be undone after 7 days", isOn: $acknowledged)
                 TextField("Type DELETE to confirm", text: $confirmText)
+                    .modulaTextFieldStyle(.plain)
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
                     .accessibilityHint("Type the word DELETE in capitals")
@@ -630,6 +716,7 @@ struct UsernameChangeView: View {
                 SettingsToggleCard {
                     LabeledContent("Current", value: "@\(app.auth.account?.primaryHandle ?? "—")")
                     TextField("new-username", text: $handle)
+                        .modulaTextFieldStyle(.plain)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         // The field is locked while a change is in flight; the snapshot

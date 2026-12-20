@@ -424,6 +424,22 @@ enum MolibooSpritePainter {
         // MARK: face — tiny dark eyes, small mouth, nothing else
         func face(_ c: GraphicsContext) {
             let gy = pose.gazeY * 0.025, gx = pose.gazeX * 0.035
+            // One bead eye, shared by the resting face and the wink's
+            // open side (Slice 2, D1).
+            func beadEye(_ cx: Double, _ cy: Double) {
+                let eye: (Double, Double) = switch look.eyeClass {
+                case "small": (0.037, 0.050)
+                case "lidded": (0.054, 0.040)
+                case "large": (0.060, 0.080)
+                default: (0.049, 0.067)
+                }
+                let es = u < 44 ? 1.18 : 1.0
+                c.fill(ellipse(cx, cy, eye.0 * es, eye.1 * es), with: .color(ink))
+                if u >= 44 {
+                    c.fill(ellipse(cx - 0.016, cy - 0.024, 0.018, 0.022), with: .color(.white))
+                    c.fill(ellipse(cx + 0.014, cy + 0.022, 0.008, 0.010), with: .color(.white.opacity(0.85)))
+                }
+            }
             for s in u < 44 ? [Double]() : [-1.0, 1.0] {   // blush, dropped at 32pt
                 c.fill(ellipse(s * 0.21, -0.44 + look.faceOffset, 0.058, 0.032, rot: s * -0.2),
                        with: .color(Color(red: 0.96, green: 0.55, blue: 0.52).opacity(0.75)))
@@ -439,19 +455,31 @@ enum MolibooSpritePainter {
                     var p = Path(); p.move(to: pt(cx - 0.05, cy + 0.02))
                     p.addQuadCurve(to: pt(cx + 0.05, cy + 0.02), control: pt(cx, cy - 0.085))
                     c.stroke(p, with: .color(ink), style: StrokeStyle(lineWidth: line * 0.95, lineCap: .round))
+                case "wink":
+                    // The tease wink (Slice 2, D1): the local-left eye
+                    // closes into the narrow lid, finished with an
+                    // upward flick at its outer end; the other eye
+                    // stays a bead. One eye pair, drawn asymmetric —
+                    // the face the tease clip always meant.
+                    if s < 0 {
+                        var p = Path(); p.move(to: pt(cx - 0.048, cy + 0.004))
+                        p.addQuadCurve(to: pt(cx + 0.046, cy + 0.004), control: pt(cx, cy + 0.060))
+                        p.addLine(to: pt(cx + 0.062, cy - 0.020))
+                        c.stroke(p, with: .color(ink), style: StrokeStyle(lineWidth: line * 0.95, lineCap: .round, lineJoin: .round))
+                    } else {
+                        beadEye(cx, cy)
+                    }
+                case "proud":
+                    // Raised happy arcs with a brow tick above each
+                    // (Slice 2, D1): pride reads in the brows.
+                    var p = Path(); p.move(to: pt(cx - 0.05, cy + 0.02))
+                    p.addQuadCurve(to: pt(cx + 0.05, cy + 0.02), control: pt(cx, cy - 0.090))
+                    c.stroke(p, with: .color(ink), style: StrokeStyle(lineWidth: line * 0.95, lineCap: .round))
+                    var b = Path(); b.move(to: pt(cx - 0.046, cy - 0.082))
+                    b.addQuadCurve(to: pt(cx + 0.046, cy - 0.088), control: pt(cx, cy - 0.112))
+                    c.stroke(b, with: .color(ink.opacity(0.75)), style: StrokeStyle(lineWidth: line * 0.7, lineCap: .round))
                 default:
-                    let eye: (Double, Double) = switch look.eyeClass {
-                    case "small": (0.037, 0.050)
-                    case "lidded": (0.054, 0.040)
-                    case "large": (0.060, 0.080)
-                    default: (0.049, 0.067)
-                    }
-                    let es = u < 44 ? 1.18 : 1.0
-                    c.fill(ellipse(cx, cy, eye.0 * es, eye.1 * es), with: .color(ink))
-                    if u >= 44 {
-                        c.fill(ellipse(cx - 0.016, cy - 0.024, 0.018, 0.022), with: .color(.white))
-                        c.fill(ellipse(cx + 0.014, cy + 0.022, 0.008, 0.010), with: .color(.white.opacity(0.85)))
-                    }
+                    beadEye(cx, cy)
                     if pose.eyes == "sad" {   // one worried brow, expression only
                         var p = Path(); p.move(to: pt(cx - s * 0.05, cy - 0.10))
                         p.addLine(to: pt(cx + s * 0.04, cy - 0.075))
@@ -480,6 +508,19 @@ enum MolibooSpritePainter {
                     p.addQuadCurve(to: pt(gx + s * 0.055, my - 0.005), control: pt(gx + s * 0.028, my + 0.045))
                     c.stroke(p, with: .color(ink), style: StrokeStyle(lineWidth: line * 0.85, lineCap: .round))
                 }
+            case "smirk":
+                // One corner up, the other nearly flat (Slice 2, D1):
+                // the tease's mouth, asymmetric like its wink.
+                var p = Path(); p.move(to: pt(-0.042 + gx, my + 0.004))
+                p.addQuadCurve(to: pt(0.010 + gx, my + 0.006), control: pt(-0.016 + gx, my + 0.038))
+                p.addQuadCurve(to: pt(0.048 + gx, my - 0.020), control: pt(0.034 + gx, my + 0.002))
+                c.stroke(p, with: .color(ink), style: StrokeStyle(lineWidth: line * 0.85, lineCap: .round))
+            case "proud":
+                // A settled, satisfied smile (Slice 2, D1): wider and
+                // shallower than the resting smile, corners level.
+                var p = Path(); p.move(to: pt(-0.052 + gx, my - 0.004))
+                p.addQuadCurve(to: pt(0.052 + gx, my - 0.004), control: pt(gx, my + 0.052))
+                c.stroke(p, with: .color(ink), style: StrokeStyle(lineWidth: line * 0.85, lineCap: .round))
             case "small":
                 c.fill(ellipse(gx, my + 0.01, 0.016, 0.020), with: .color(ink))
             default:

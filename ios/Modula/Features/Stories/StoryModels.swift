@@ -58,6 +58,35 @@ struct StoryItem: Identifiable, Hashable, Sendable {
     }
 }
 
+/// Additive rail preview from server PR #624 (PR-only when this was
+/// written, so every field stays optional at the wire): the one real
+/// live item the server chose for an expanded card. Absent or null on
+/// older servers, the add-story entry, muted owners and groups with
+/// nothing ready -- never a stand-in.
+struct StoryRailPreview: Hashable, Sendable {
+    let itemID: String
+    let mediaKind: StoryKind
+    let mediaURL: URL?
+    let thumbnailURL: URL?
+    let previewURL: URL?
+    let viewed: Bool
+    let createdAt: Date?
+    let expiresAt: Date?
+
+    /// The still a card may draw. An image prefers its generated
+    /// preview, then thumbnail, then the original; a video may only
+    /// ever show a generated poster, so an inline video with no
+    /// poster keeps the neutral card instead of handing a film file
+    /// to the image pipeline.
+    var cardImageURL: URL? {
+        switch mediaKind {
+        case .image: previewURL ?? thumbnailURL ?? mediaURL
+        case .video: previewURL ?? thumbnailURL
+        case .text, .unknown: nil
+        }
+    }
+}
+
 struct StoryGroup: Identifiable, Hashable, Sendable {
     let id: String
     let author: ConversationParticipant
@@ -68,6 +97,8 @@ struct StoryGroup: Identifiable, Hashable, Sendable {
     /// (`items` stay empty until the group is hydrated), so this is how a rail entry
     /// says "this author has live stories".
     var itemCount: Int? = nil
+    /// Server-chosen rail preview (#624), when the rail carried one.
+    var railPreview: StoryRailPreview? = nil
 
     var ring: StoryRingState {
         if let reportedRing { return reportedRing }
@@ -304,7 +335,27 @@ enum StoryPayloadDecoder {
             items: [],
             isOwn: isOwn,
             reportedRing: ringState(value["ringState"]?.string, isOwn: isOwn),
-            itemCount: value["itemCount"]?.int
+            itemCount: value["itemCount"]?.int,
+            railPreview: railPreview(from: value["preview"])
+        )
+    }
+
+    /// Optional and fail-soft: a missing, null or malformed preview
+    /// (an older server, an unknown kind, no item id) simply means no
+    /// preview -- the rail entry itself always survives.
+    private static func railPreview(from value: JSONValue?) -> StoryRailPreview? {
+        guard let value, let itemID = value["itemId"]?.string, !itemID.isEmpty else { return nil }
+        let kind = StoryKind(parsing: value["mediaKind"]?.string)
+        guard kind == .image || kind == .video else { return nil }
+        return StoryRailPreview(
+            itemID: itemID,
+            mediaKind: kind,
+            mediaURL: url(value["mediaUrl"]?.string),
+            thumbnailURL: url(value["thumbnailUrl"]?.string),
+            previewURL: url(value["previewUrl"]?.string),
+            viewed: value["viewed"]?.bool ?? false,
+            createdAt: MessagingPayloadDecoder.decodeDate(value["createdAt"]?.string),
+            expiresAt: MessagingPayloadDecoder.decodeDate(value["expiresAt"]?.string)
         )
     }
 
@@ -844,6 +895,11 @@ final class StoryStore {
     /// calls `markSeen` on every appearance while paging through stories; the
     /// server needs the POST once per item, not once per appearance.
     private var viewedItemIDs: Set<StoryID> = []
+    /// Items deleted this session. A rail refresh already in
+    /// flight when the delete landed, or a stale hydration, must
+    /// never draw a deleted story again — its still could still
+    /// sit in the image cache, so the id is refused at the store.
+    private var deletedItemIDs: Set<StoryID> = []
 
     func setActionError(_ message: String?) { actionError = message }
 
@@ -880,6 +936,7 @@ final class StoryStore {
         highlightsByHandle = [:]
         groups = []
         viewedItemIDs = []
+        deletedItemIDs = []
         loadState = .idle
         pendingAddYoursPrompt = nil
         pendingCreateMode = nil
@@ -1068,9 +1125,12 @@ final class StoryStore {
         }
     }
 
-    func closeFriends() async -> [ConversationParticipant] {
-        guard capabilities.closeFriends else { return [] }
-        return (try? await repository.closeFriends()) ?? []
+    /// Nil means the list could not be read (or Close Friends is not on
+    /// this server) — never an empty list, which the sheet would present
+    /// as "No Close Friends yet" and let someone save over.
+    func closeFriends() async -> [ConversationParticipant]? {
+        guard capabilities.closeFriends else { return nil }
+        return try? await repository.closeFriends()
     }
 
     /// Diff-based save: one POST per added member, one DELETE per removed member.
@@ -1244,7 +1304,11 @@ final class StoryStore {
         }
         loadState = groups.isEmpty ? .loading : .refreshing
         do {
-            groups = Self.merge(rail: try await repository.rail(), previous: groups)
+            let merged = Self.merge(rail: try await repository.rail(), previous: groups)
+            // Read after the fetch, so a delete that landed while
+            // this refresh was in flight still wins over the rail
+            // it was fetched from.
+            groups = Self.removing(itemIDs: deletedItemIDs, from: merged)
             // Keep the coalescing set bounded to the current rail: the server
             // reports `seen` on the refreshed items, so the seen-flag check in
             // `markSeen` still skips a repeat POST for them.
@@ -1282,13 +1346,42 @@ final class StoryStore {
         }
     }
 
-    /// Deletes one of your own story items and drops it from the rail locally.
+    /// One authoritative local removal: the item itself, a rail
+    /// preview that pointed at it (the card prefers the preview
+    /// over hydrated items, so leaving it drew the deleted still
+    /// from cache), and the reported count. A group the removal
+    /// empties reads as having nothing, never as a live summary.
+    nonisolated static func removing(itemIDs: Set<StoryID>, from groups: [StoryGroup]) -> [StoryGroup] {
+        guard !itemIDs.isEmpty else { return groups }
+        return groups.map { group in
+            let removed = itemIDs.filter { id in
+                group.items.contains { $0.id == id } || group.railPreview?.itemID == id
+            }
+            guard !removed.isEmpty else { return group }
+            var updated = group
+            updated.items.removeAll { itemIDs.contains($0.id) }
+            if let preview = updated.railPreview, itemIDs.contains(preview.itemID) {
+                updated.railPreview = nil
+            }
+            if let count = updated.itemCount {
+                updated.itemCount = max(updated.items.count, count - removed.count)
+            }
+            return updated
+        }
+    }
+
+    /// Deletes one of your own story items, drops it locally at
+    /// once (item, rail preview and count), then refreshes the
+    /// rail so the server's own next preview takes its place. A
+    /// failed refresh keeps the local removal; it never restores
+    /// the deleted story.
     func delete(itemID: StoryID) async -> Bool {
         do {
             try await repository.delete(itemID: itemID)
-            for index in groups.indices {
-                groups[index].items.removeAll { $0.id == itemID }
-            }
+            deletedItemIDs.insert(itemID)
+            viewedItemIDs.remove(itemID)
+            groups = Self.removing(itemIDs: [itemID], from: groups)
+            await refresh()
             return true
         } catch {
             actionError = "Couldn’t delete this story."
@@ -1411,7 +1504,10 @@ final class StoryStore {
         }
     }
 
-    private func upsert(_ group: StoryGroup) {
+    private func upsert(_ incoming: StoryGroup) {
+        // A hydration fetched before a delete landed must not
+        // bring the deleted item back with it.
+        let group = Self.removing(itemIDs: deletedItemIDs, from: [incoming]).first ?? incoming
         if let index = groups.firstIndex(where: { $0.id == group.id || ($0.isOwn && group.isOwn) }) {
             groups[index] = group
         } else if group.isOwn {

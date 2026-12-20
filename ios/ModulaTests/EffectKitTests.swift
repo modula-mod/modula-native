@@ -291,4 +291,202 @@ final class Finds377And381Tests: XCTestCase {
             }
         }
     }
+
+    // MARK: - Finds 434 / 438 / 443 / 445
+
+    func testExitsAreFasterThanEntrancesForEveryPersonality() {
+        for personality in AppearanceStore.MotionPersonality.allCases {
+            for exit in [ModulaMotion.Role.dismissal, .dismiss, .railCollapse] {
+                XCTAssertTrue(ModulaMotion.isExit(exit))
+                for entrance in [ModulaMotion.Role.presentation, .reveal, .railExpand, .sheetPresent] {
+                    XCTAssertTrue(ModulaMotion.isEntrance(entrance))
+                    XCTAssertLessThan(ModulaMotion.duration(exit, personality: personality),
+                                      ModulaMotion.duration(entrance, personality: personality),
+                                      "\(personality): an exit must not linger as long as an entrance")
+                }
+            }
+            // Instant feedback stays the fastest thing in the table.
+            XCTAssertLessThanOrEqual(ModulaMotion.duration(.instantFeedback, personality: personality),
+                                     ModulaMotion.duration(.dismiss, personality: personality))
+        }
+        XCTAssertFalse(ModulaMotion.isExit(.selection))
+        XCTAssertFalse(ModulaMotion.isEntrance(.navigation),
+                       "navigation goes both ways, so it is neither")
+    }
+
+    func testScrollEdgeFadeIsCappedAndGated() {
+        XCTAssertLessThanOrEqual(ModulaScrollEdgeFadeMetrics.band, 32)
+        XCTAssertEqual(ModulaScrollEdgeFadeMetrics.band, ModulaRailFade.width,
+                       "rails agree on the fade band")
+        let full = ModulaEffectsBudget.resolve(intensity: .full, reduceMotion: false, lowPower: false)
+        XCTAssertEqual(ModulaScrollEdgeFadeMetrics.treatment(reduceMotion: false, reduceTransparency: false, budget: full), .softFade)
+        XCTAssertEqual(ModulaScrollEdgeFadeMetrics.treatment(reduceMotion: true, reduceTransparency: false, budget: full), .plain,
+                       "Reduce Motion is plain scroll")
+        XCTAssertEqual(ModulaScrollEdgeFadeMetrics.treatment(reduceMotion: true, reduceTransparency: true, budget: full), .plain)
+        XCTAssertEqual(ModulaScrollEdgeFadeMetrics.treatment(reduceMotion: false, reduceTransparency: true, budget: full), .solidFade)
+        for budget in [ModulaEffectsBudget.resolve(intensity: .off, reduceMotion: false, lowPower: false),
+                       ModulaEffectsBudget.resolve(intensity: .full, reduceMotion: false, lowPower: true)] {
+            XCTAssertEqual(ModulaScrollEdgeFadeMetrics.treatment(reduceMotion: false, reduceTransparency: false, budget: budget), .plain,
+                           "Effects Off and Low Power remove the cue")
+        }
+        // Plain draws no overlay at all; the fades are overlays of a
+        // known width, never a filter around the scroll view.
+        XCTAssertNil(ModulaScrollEdgeFadeMetrics.Treatment.plain.width)
+        XCTAssertEqual(ModulaScrollEdgeFadeMetrics.Treatment.softFade.width, ModulaScrollEdgeFadeMetrics.band)
+        XCTAssertEqual(ModulaScrollEdgeFadeMetrics.Treatment.solidFade.width, ModulaScrollEdgeFadeMetrics.solidFadeWidth)
+    }
+
+    func testScrollEdgeFadeOnlyTouchesEdgesThatHideContent() {
+        func hidden(_ x: CGFloat, content: CGFloat = 900) -> ModulaRailFade {
+            ModulaScrollEdgeFadeMetrics.hidden(contentOffsetX: x, containerWidth: 300,
+                                               contentWidth: content, insetLeading: 16, insetTrailing: 16)
+        }
+        XCTAssertEqual(hidden(-16), ModulaRailFade(leading: false, trailing: true), "at rest, the first card is still")
+        XCTAssertEqual(hidden(300), ModulaRailFade(leading: true, trailing: true))
+        XCTAssertEqual(hidden(616), ModulaRailFade(leading: true, trailing: false))
+        XCTAssertEqual(hidden(0, content: 200), ModulaRailFade(), "a rail that fits is never faded")
+    }
+
+    /// Review 6354604566: the overlay alignment flips in
+    /// right-to-left, a LinearGradient's unit points do not. Opaque
+    /// must start at the physical edge the band sits on, in both
+    /// directions, or the band is a hard inner stripe.
+    func testScrollEdgeFadeGradientStartsAtThePhysicalEdge() {
+        func points(_ edge: ModulaScrollEdgeFadeMetrics.Edge,
+                    _ direction: LayoutDirection) -> (start: UnitPoint, end: UnitPoint) {
+            ModulaScrollEdgeFadeMetrics.gradientPoints(edge: edge, layoutDirection: direction)
+        }
+        // Left to right: leading is the physical left (x 0).
+        XCTAssertEqual(points(.leading, .leftToRight).start, .leading)
+        XCTAssertEqual(points(.leading, .leftToRight).end, .trailing)
+        XCTAssertEqual(points(.trailing, .leftToRight).start, .trailing)
+        XCTAssertEqual(points(.trailing, .leftToRight).end, .leading)
+        // Right to left: leading is the physical right (x 1), so the
+        // opaque end moves with it, and trailing mirrors.
+        XCTAssertEqual(points(.leading, .rightToLeft).start, .trailing)
+        XCTAssertEqual(points(.leading, .rightToLeft).end, .leading)
+        XCTAssertEqual(points(.trailing, .rightToLeft).start, .leading)
+        XCTAssertEqual(points(.trailing, .rightToLeft).end, .trailing)
+        // The two bands are never the same gradient.
+        for direction in [LayoutDirection.leftToRight, .rightToLeft] {
+            XCTAssertNotEqual(points(.leading, direction).start,
+                              points(.trailing, direction).start)
+        }
+    }
+
+    func testSystemSymbolValidationNeverLeavesABlankSlot() {
+        XCTAssertEqual(ModulaSystemSymbol.existing("photo"), "photo")
+        XCTAssertEqual(ModulaSystemSymbol.existing("  photo  "), "photo", "server whitespace is not a different symbol")
+        XCTAssertNil(ModulaSystemSymbol.existing(nil))
+        XCTAssertNil(ModulaSystemSymbol.existing(""))
+        XCTAssertNil(ModulaSystemSymbol.existing("modula.no.such.symbol.814"))
+        // A candidate past the cap is refused before it can become a
+        // cache key, however it is padded, and the fallback stands.
+        let essay = String(repeating: "a", count: ModulaSystemSymbol.maximumNameLength + 1)
+        XCTAssertNil(ModulaSystemSymbol.existing(essay))
+        XCTAssertNil(ModulaSystemSymbol.existing("  " + essay + "  "))
+        XCTAssertEqual(ModulaSystemSymbol.validated(essay, fallback: "rectangle.stack"),
+                       "rectangle.stack")
+        XCTAssertGreaterThanOrEqual(ModulaSystemSymbol.maximumNameLength, 64,
+                                    "the cap stays clear of real symbol names")
+        XCTAssertEqual(ModulaSystemSymbol.validated("photo", fallback: "rectangle.stack"), "photo",
+                       "a drawable declared symbol is kept")
+        XCTAssertEqual(ModulaSystemSymbol.validated("modula.no.such.symbol.814", fallback: "rectangle.stack"),
+                       "rectangle.stack")
+        XCTAssertEqual(ModulaSystemSymbol.validated(nil, fallback: "puzzlepiece.extension"),
+                       "puzzlepiece.extension")
+        XCTAssertNotNil(UIImage(systemName: ModulaSystemSymbol.validated("modula.no.such.symbol.814",
+                                                                          fallback: "modula.also.absent.814")),
+                        "even a bad fallback draws something")
+        // The catalog-absent literals from the audit: whichever name
+        // this iOS answers with, it must be drawable here.
+        for (name, fallback) in [("doc.badge.clock", "clock"), ("shield.checkered", "shield"),
+                                 ("dot.radiowaves.left.and.right.slash", "dot.radiowaves.left.and.right"),
+                                 ("doc.questionmark", "doc"), ("chart.bar.doc.horizontal", "chart.bar"),
+                                 ("rectangle.roundedtop", "rectangle")] {
+            let resolved = ModulaSystemSymbol.validated(name, fallback: fallback)
+            XCTAssertTrue([name, fallback].contains(resolved), name)
+            XCTAssertNotNil(UIImage(systemName: resolved), name)
+        }
+    }
+
+    func testThemeTravelModeAndGeometry() {
+        XCTAssertEqual(ModulaThemeTravelMetrics.mode(reduceMotion: false, personality: .standard, from: .light, to: .dark), .travel)
+        XCTAssertEqual(ModulaThemeTravelMetrics.mode(reduceMotion: true, personality: .standard, from: .light, to: .dark), .fade)
+        XCTAssertEqual(ModulaThemeTravelMetrics.mode(reduceMotion: false, personality: .calm, from: .dark, to: .light), .fade)
+        XCTAssertEqual(ModulaThemeTravelMetrics.mode(reduceMotion: false, personality: .expressive, from: .light, to: nil), .fade,
+                       "System has no scheme of its own to travel to")
+        XCTAssertEqual(ModulaThemeTravelMetrics.mode(reduceMotion: false, personality: .standard, from: .dark, to: .dark), .instant)
+        XCTAssertEqual(ModulaThemeTravelMetrics.originFraction(index: 0, count: 3), 1.0 / 6.0, accuracy: 0.001)
+        XCTAssertEqual(ModulaThemeTravelMetrics.originFraction(index: 2, count: 3), 5.0 / 6.0, accuracy: 0.001)
+        XCTAssertEqual(ModulaThemeTravelMetrics.originFraction(index: 9, count: 3), 5.0 / 6.0, accuracy: 0.001)
+        let size = CGSize(width: 300, height: 60)
+        let origin = CGPoint(x: 50, y: 60)
+        XCTAssertEqual(ModulaThemeTravelMetrics.radius(progress: 0, size: size, origin: origin), 0)
+        XCTAssertGreaterThanOrEqual(ModulaThemeTravelMetrics.radius(progress: 1, size: size, origin: origin),
+                                    hypot(250, 60), "the furthest corner is covered before the layers collapse")
+        XCTAssertEqual(ModulaThemeTravelMetrics.radius(progress: 2, size: size, origin: origin),
+                       ModulaThemeTravelMetrics.radius(progress: 1, size: size, origin: origin))
+    }
+
+    func testPeelDragRevealsHidesAndIgnoresStrayTouches() {
+        XCTAssertNil(ModulaPeelRevealMath.revealed(afterDrag: CGSize(width: -10, height: -10), currently: false))
+        XCTAssertEqual(ModulaPeelRevealMath.revealed(afterDrag: CGSize(width: -30, height: -20), currently: false), true)
+        XCTAssertEqual(ModulaPeelRevealMath.revealed(afterDrag: CGSize(width: 30, height: 20), currently: true), false)
+        XCTAssertNil(ModulaPeelRevealMath.revealed(afterDrag: CGSize(width: -60, height: 0), currently: true),
+                     "peeling an open card further changes nothing")
+        XCTAssertEqual(ModulaPeelRevealMath.fold(translation: .zero), ModulaPeelRevealMath.restingFold)
+        XCTAssertEqual(ModulaPeelRevealMath.fold(translation: CGSize(width: -400, height: -400)),
+                       ModulaPeelRevealMath.maximumFold, "the fold is capped")
+        XCTAssertEqual(ModulaPeelRevealMath.fold(translation: CGSize(width: 80, height: 80)),
+                       ModulaPeelRevealMath.restingFold, "dragging away does not grow the fold")
+    }
+
+    func testPostSpoilerSegmentsComeFromTheRedactingParser() {
+        XCTAssertTrue(PostSpoilerSegments.segments(in: "An ordinary post").isEmpty)
+        XCTAssertEqual(PostSpoilerSegments.segments(in: "The ending is ||she leaves|| tonight"), ["she leaves"])
+        XCTAssertEqual(PostSpoilerSegments.segments(in: "||one|| and ||two||"), ["one", "two"])
+        // Whatever the card can show, the redacted text above it cannot.
+        let text = "The ending is ||she leaves|| tonight"
+        XCTAssertFalse(ModulaRichText.plainText(text).contains("she leaves"))
+        XCTAssertTrue(PostSpoilerSegments.segments(in: "||unclosed").isEmpty,
+                      "an unclosed marker was never a spoiler")
+    }
+}
+
+final class XFindsA2Tests: XCTestCase {
+    func testPassengerCalmLayoutIsExactAndOffByDefaultShape() {
+        XCTAssertEqual(ModulaPassengerCalm.contentInset(base: 18, enabled: false), 18)
+        XCTAssertEqual(ModulaPassengerCalm.contentInset(base: 18, enabled: true), 28)
+        XCTAssertEqual(ModulaPassengerCalm.settingsRowMinHeight(enabled: false), 52)
+        XCTAssertEqual(ModulaPassengerCalm.settingsRowMinHeight(enabled: true), 62)
+    }
+
+    func testPassengerCalmReducesMotionWithoutPretendingExtraIsOn() {
+        let policy = ModulaMotionPolicy(systemReduceMotion: false,
+                                        extraMotionReduction: false,
+                                        passengerCalm: true)
+        XCTAssertTrue(policy.isReduced)
+        XCTAssertFalse(policy.extraMotionReduction,
+                       "Passenger Calm is never reported as the Extra motion reduction switch")
+        XCTAssertFalse(policy.allowsDecorativeMotion)
+        XCTAssertFalse(policy.isActive(true))
+        let feel = MolibooMotionFeelPolicy(systemReduceMotion: false,
+                                           extraMotionReduction: false,
+                                           playfulAnimations: true,
+                                           hapticsEnabled: true,
+                                           passengerCalm: true)
+        XCTAssertEqual(feel.motion, .stillReduceMotion)
+        XCTAssertEqual(feel.calmFooter, "Passenger Calm is on, so Moliboos stay calm.")
+    }
+
+    func testSettingsCardDropsStrayDividersOnly() {
+        XCTAssertEqual(SettingsCardComposition.keptIndices(isDivider: []), [])
+        XCTAssertEqual(SettingsCardComposition.keptIndices(isDivider: [true, true]), [])
+        XCTAssertEqual(SettingsCardComposition.keptIndices(isDivider: [false, false]), [0, 1])
+        XCTAssertEqual(SettingsCardComposition.keptIndices(
+            isDivider: [true, false, true, true, false, true]), [1, 2, 4])
+        XCTAssertEqual(SettingsCardComposition.keptIndices(
+            isDivider: [false, true, false, true, false]), [0, 1, 2, 3, 4])
+    }
 }

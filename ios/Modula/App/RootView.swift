@@ -15,6 +15,7 @@ struct RootView: View {
     @Environment(\.colorSchemeContrast) private var systemContrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var routeTransitions
     // Device preferences that change the shell itself (re-render on change).
     @AppStorage(ModulaPreferences.Key.labsDebugOverlays) private var debugOverlays = false
@@ -35,11 +36,20 @@ struct RootView: View {
         // One metrics value for the tab reservation and for every surface
         // that has to clear the resting chrome -- see where it is injected
         // below. The acting-as pill is in it, not added on by one caller.
+        let accessoryExists = accessoryVisible(policy: policy)
         let chromeMetrics = ShellChromeMetrics.resolve(
             policy: policy, dynamicTypeSize: dynamicTypeSize,
-            accessoryVisible: accessoryVisible(policy: policy),
+            // Only what stands at rest is reserved: the permanent bar
+            // in Always show, the small handle in On demand. The tray
+            // is temporary and reserves nothing, so summoning it can
+            // never move the scroll or its end.
+            accessoryVisible: accessoryExists
+                && app.appearance.accessoryBar.presentation == .always,
+            accessoryHandleVisible: accessoryExists
+                && app.appearance.accessoryBar.presentation == .onDemand,
             actingAsPillVisible: app.actingActor.actingIdentityName != nil)
         shell(navigation: navigation, policy: policy, chromeMetrics: chromeMetrics)
+        .engagementPauseAlert()
         .fontDesign(appearance.fontDesign)
         .environment(\.trailingInteractionInset, clearance.trailing)
         .environment(\.leadingInteractionInset, clearance.leading)
@@ -60,8 +70,9 @@ struct RootView: View {
             }
             .animation(.snappy(duration: 0.32), value: navigation.downloadedPanelID)
         }
-        // Pull menu frost covers the entire screen (header, tab bar, Tools bar, edge rail).
-        .overlay { ModulaPullOverlayHost() }
+        // Island host: pull seed + chooser and every toast on one surface in
+        // this window — no full-screen frost (2026-12-19), no separate toast window.
+        .overlay { ModulaIslandHost() }
         // Liquid Glass post menu: above tabs and chrome so it can blur the whole screen.
         .overlay { PostMenuHost() }
         // P16: in-feed Moliboo assistant host (capability load + Ask sheet).
@@ -72,6 +83,10 @@ struct RootView: View {
         // Find 382: a voice note the person chose to keep recording while
         // browsing, above every screen with its destination named.
         .overlay(alignment: .bottom) { ModulaRecordingLayerHost() }
+        // Find 446: a channel voice note kept playing while browsing,
+        // compact above the chrome and expanding in place. In-app only;
+        // the system island cannot morph into a player.
+        .overlay(alignment: .bottom) { ModulaAudioDockHost() }
         // Chrome metrics go HERE, around the sidebar, the spatial surfaces
         // and every overlay above -- not on the shell alone. On the shell
         // alone (until 2026-12-12) the containers and overlays added around
@@ -83,16 +98,14 @@ struct RootView: View {
         // chrome, so it must not inherit a bar to clear. The spatial
         // profile sheet still overrides this with its own route's metrics.
         .environment(\.shellChromeMetrics, chromeMetrics)
-        .sheet(item: $navigation.presented) { presentation in
+        .sheet(item: $navigation.presented, onDismiss: { navigation.presentationDidDismiss() }) { presentation in
             Group {
                 ModulaSheet(sizing: presentation.sheetSizing) { PresentationView(presentation: presentation) }
             }
             .modulaSheetStyle()
-        }
-        .overlay {
-            // Morphs from Dynamic Island (or notch/status fallback). Shared by every `flash`.
-            // Toasts render in ModulaToastWindow (above sheets); nothing to host here.
-            EmptyView()
+            // The proof this sheet committed: only a sheet that appeared
+            // can be queued against, because only it will call onDismiss.
+            .onAppear { navigation.presentationDidAppear() }
         }
         .overlay(alignment: .top) {
             if debugOverlays { ModulaDebugOverlay(route: navigation.currentRoute) }
@@ -107,7 +120,6 @@ struct RootView: View {
         // refuses while locked, signed out or inactive; its toast is
         // hosted here so a send elsewhere is still confirmed.
         .messagingScheduleDispatcher()
-        .messagingExtrasToast()
         // Find 241: opt-in, on-device continuous-use break reminder.
         // The host receives this view's scene phase and suppresses
         // itself while locked, signed out, in a call, or under a sheet.
@@ -117,7 +129,13 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
             ModulaRuntimePreferences.apply()
         }
+        .onChange(of: app.actingActor.actingActorId) { _, id in
+            // A notification composed under one identity never survives
+            // into another (2026-12-16).
+            ModulaToastCenter.shared.setIdentityKey(id)
+        }
         .onAppear {
+            ModulaToastCenter.shared.setIdentityKey(app.actingActor.actingActorId)
             ModulaRuntimePreferences.apply()
             app.runtime.markNativeUsable()
             if let delegate = UIApplication.shared.delegate as? ModulaAppDelegate {
@@ -161,7 +179,7 @@ struct RootView: View {
                 PresentationCoordinator.present(.commandCenter, in: app.navigation)
             },
             onCommandN: {
-                app.navigation.presented = .createPicker
+                app.navigation.present(.createPicker)
             },
             onCommandF: {
                 app.navigation.open(.search(.root(nil)))
@@ -196,6 +214,10 @@ struct RootView: View {
                 // Appearance writes debounce 200 ms; backgrounding must
                 // not lose the last choice inside that window.
                 app.appearance.flushPendingSave()
+                // Find 455: hidden chats relock when Modula leaves the
+                // screen, so an unlocked folder never waits open
+                // behind the app switcher.
+                app.messaging.lockHiddenFolder()
                 ModulaPlayerPool.shared.releasePrepared()
             } else {
                 app.runtime.lifecycle("inactive")
@@ -254,6 +276,24 @@ struct RootView: View {
         // is hidden, so focused screens and the keyboard get the full
         // height and no empty scroll space.
         let chromeClearance = chromeMetrics.scrollBottomContentMargin(chromeVisible: chromeVisible)
+        // Hide-on-scroll, Home feed only (Andrei, 2026-12-15): the tab
+        // capsule and the accessory chrome above it melt away together
+        // while the feed scrolls down and return on scroll up or at
+        // the top (`FeedChromeHidePolicy` holds the hysteresis). It
+        // is a visual slide over a full-height scroll view, and the
+        // reserved bottom content margin above deliberately does NOT
+        // shrink with it: a margin that moved mid-scroll would jump
+        // the content and could trap the last post, while the constant
+        // reservation keeps every post reachable and resting clear.
+        // Never hidden while a panel or accessories are open, and
+        // never with the acting-as pill or its fallback notice up --
+        // the anti-wrong-identity invariant outranks the melt.
+        // VoiceOver and Switch Control never hide it at all.
+        let isHomeFeed: Bool = { if case .home = navigation.currentRoute { return true }; return false }()
+        let feedChromeHidden = chromeVisible && isHomeFeed && FeedChromeScrollState.shared.hidden
+            && expandableBar.state == .resting
+            && app.actingActor.actingIdentityName == nil
+            && app.actingActor.fallbackNotice == nil
         ZStack(alignment: .bottom) {
             // The tabs run FULL HEIGHT under the floating chrome
             // (Andrei, 2026-12-13, UI fix no.1: the tab bar "has a
@@ -304,6 +344,22 @@ struct RootView: View {
                                      showsAccessory: accessoryVisible(policy: policy),
                                      store: expandableBar)
                 ExpandableBottomChrome(route: navigation.currentRoute, showsAccessory: accessoryVisible(policy: policy), store: expandableBar)
+                    // Translation and opacity only (Andrei, 2026-12-16:
+                    // "the tab bar keeps shrinking and expanding
+                    // slightly, and it's not nice"). This used to scale
+                    // the whole stack to 0.96 on top of the bar's own
+                    // scroll shrink, so every hide, return and bounce
+                    // breathed. The geometry is now fixed whatever the
+                    // feed does: the capsule, the accessory chrome and
+                    // the identity circle slide away together, at the
+                    // size they always are, or they are simply there.
+                    // Reduce Motion keeps the fade alone, in place.
+                    .offset(y: feedChromeHidden && !reduceMotion ? chromeMetrics.reservedBottomHeight + 48 : 0)
+                    .opacity(feedChromeHidden ? 0 : 1)
+                    .allowsHitTesting(!feedChromeHidden)
+                    .accessibilityHidden(feedChromeHidden)
+                    .animation(reduceMotion ? .easeInOut(duration: 0.15) : .snappy(duration: 0.34),
+                               value: feedChromeHidden)
             }
         }
     }
@@ -445,13 +501,14 @@ struct RootView: View {
         !ShellChromePolicy.policy(for: route, isTabRoot: false).bottomBarVisible
     }
 
-    /// Badge per Custom navigation › Badges (count / dot / off).
+    /// Badge per Custom navigation, each badged tab's own choice
+    /// (find 1000: count / dot / off, tab only — never push).
     /// Counts are computed once per body pass by the caller (speed audit #11),
     /// not re-scanned for every tab.
     private func badgeText(for tab: AppTab, activity: Int, drafts: Int, chats: Int) -> Text? {
         let count = Self.badgeCount(for: tab, activity: activity, drafts: drafts, chats: chats)
         guard count > 0 else { return nil }
-        switch TabBarCustomization.shared.badgeStyle {
+        switch TabBarCustomization.shared.badgeStyle(for: tab) {
         case .count: return Text(count > 99 ? "99+" : "\(count)")
         case .dot: return Text(" ")
         case .off: return nil
@@ -591,7 +648,7 @@ struct RouteView: View {
         case .developer(.callScreens): CallScreensGallery()
         case .developer(let route): DevelopmentRouteView(title: route.rawValue.capitalized, symbol: "hammer")
         case .command:
-            CommandCenterView(context: .global)
+            CommandCenterView(context: .global, isPushedRoute: true)
         case .saved(let section):
             SavedView(section: {
                 switch section {
@@ -669,13 +726,15 @@ struct PresentationView: View {
         case .universalShare(let payload): ModulaShareSheet(payload: payload)
         case .collectionPicker(let postID): CollectionPicker(postID: postID)
         case .communityNoteComposer(let postID): CommunityNoteComposerView(postID: postID)
+        case .postTextSelection(let postID): PostTextSelectionSheet(postID: postID)
+        case .postReactions(let postID): ReactionPeopleView(postID: postID, summary: app.postActions.cachedPost(id: postID)?.engagement.reactionSummary, isPanel: true)
         case .draftRestore: DraftRestorePrompt(
             onContinue: {
                 // Resume the restorable draft for real: CreationStudioStore.start()
                 // picks up pendingResumeID and loads that draft into the composer.
                 if let latest = app.drafts.latestPostDraft(), latest.hasContent {
                     app.drafts.pendingResumeID = latest.id
-                    app.navigation.presented = .composer(.post)
+                    app.navigation.present(.composer(.post))
                 } else {
                     app.navigation.presented = nil
                 }
@@ -686,7 +745,7 @@ struct PresentationView: View {
                 if let latest = app.drafts.latestPostDraft() {
                     app.drafts.discardPost(id: latest.id)
                 }
-                app.navigation.presented = .composer(.post)
+                app.navigation.present(.composer(.post))
             }
         )
         }
@@ -747,6 +806,9 @@ extension AppPresentation {
         // The sharing sheet hugs its measured content: one detent, no
         // clipped half and no void to pull up into (2026-12-13).
         case .share, .universalShare: .content()
+        // Counts for at most the server's eight kinds: measured, so
+        // one reaction is a small finished panel, never a void page.
+        case .postReactions: .content()
         // Scrollable lists and option sheets: open at half, pull to full.
         // Named v1 panel exemptions (Andrei, 2026-12-12): Command Centre
         // (.commandCenter) and Feeds (.homeFeeds) stay .form task sheets
@@ -756,14 +818,19 @@ extension AppPresentation {
         // (`.installedModules` is the step-2 panel: a greedy ScrollView, so
         // `.content()` would fall back to half with no large option — `.form`
         // is the honest sizing for a launcher whose content runs 200–2000 pt.)
-        case .homeFeeds, .homeFeedTools, .homeSummary, .discoverFilter,
+        case .homeSummary, .discoverFilter,
              .activitySummary, .activityFilter,
              .installedModules, .commandCenter, .collectionPicker, .createPicker,
-             .communityNoteComposer: .form
+             .communityNoteComposer, .postTextSelection: .form
         // Destinations: full editors, chat, and long settings pages.
         // Exhaustive on purpose (no `default:`): a future case must get an
         // explicit sizing instead of silently falling back to `.full`.
         case .composer, .appearancePicker, .intelligenceChat, .intelligenceMissions: .full
+        // Feeds outgrew the half detent: the grid plus display options
+        // plus following rows left "Hide module posts" cut in half at
+        // the bottom edge on open (2026-12-15 video). Full, still a
+        // task sheet, content scrolling inside it.
+        case .homeFeeds, .homeFeedTools: .full
         }
     }
 }

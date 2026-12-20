@@ -1,3 +1,4 @@
+import SwiftUI
 import WebKit
 import XCTest
 @testable import Modula
@@ -302,7 +303,7 @@ final class GubicBridgeTests: XCTestCase {
 final class WebGameHostBridgeTests: XCTestCase {
     func testKnownCapabilitiesAreTheBridgeV1SetOnly() {
         XCTAssertEqual(WebGameHostBridge.knownCapabilities,
-                       ["lifecycle", "score", "achievements", "player.profile"])
+                       ["lifecycle", "score", "achievements", "player.profile", "storage.namespaced"])
     }
 
     func testServerCapabilitiesAreStrippedToTheKnownSetAndAbsentMeansLifecycle() {
@@ -616,5 +617,150 @@ final class ProductHubOverhaulBTests: XCTestCase {
             "items": .array([.object(["key": .string("first"), "title": .string("First")])]),
         ]))
         XCTAssertEqual(rows.map(\.key), ["first"])
+    }
+}
+
+/// storage.namespaced: a verified game's save survives closing it, updating
+/// it and rolling it back, and never leaks to another game or account.
+final class GubicGameStorageTests: XCTestCase {
+    private var root: URL!
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    }
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: root) }
+    private func module(_ account: String = "a", _ game: String = "digital.modula.games.snake") -> URL {
+        root.appendingPathComponent(account).appendingPathComponent(game)
+    }
+
+    func testSaveSurvivesCloseAndReopen() {
+        let store = GubicGameStorage(moduleDirectory: module())
+        XCTAssertTrue(store.apply(.storageSet(key: "snake.best", value: "150")))
+        XCTAssertTrue(store.apply(.storageSet(key: "snake.settings", value: "{\"theme\":\"ember\"}")))
+        store.flush()
+        // A fresh instance is the next launch: same directory, no shared memory.
+        XCTAssertEqual(GubicGameStorage(moduleDirectory: module()).snapshot,
+                       ["snake.best": "150", "snake.settings": "{\"theme\":\"ember\"}"])
+    }
+
+    func testSaveIsKeyedByInstallNotSlotOrDigest() throws {
+        // The file sits beside the slots, so replacing ACTIVE with a new
+        // digest (update) or restoring PREVIOUS_GOOD cannot orphan it.
+        let store = GubicGameStorage(moduleDirectory: module())
+        store.apply(.storageSet(key: "best", value: "9")); store.flush()
+        XCTAssertEqual(store.fileURL.deletingLastPathComponent().path, module().path)
+        for slot in ["ACTIVE", "PREVIOUS_GOOD", "STAGED"] {
+            let dir = module().appendingPathComponent(slot)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try FileManager.default.removeItem(at: dir)
+        }
+        XCTAssertEqual(GubicGameStorage(moduleDirectory: module()).snapshot["best"], "9")
+    }
+
+    func testNamespacesDoNotLeakAcrossGamesOrAccounts() {
+        let mine = GubicGameStorage(moduleDirectory: module())
+        mine.apply(.storageSet(key: "best", value: "9")); mine.flush()
+        XCTAssertTrue(GubicGameStorage(moduleDirectory: module("a", "digital.modula.games.chess")).snapshot.isEmpty)
+        XCTAssertTrue(GubicGameStorage(moduleDirectory: module("b")).snapshot.isEmpty)
+    }
+
+    func testUninstallAndAccountPurgeRemoveTheSave() throws {
+        let store = ModuleArtifactStore(root: root)
+        let save = GubicGameStorage(moduleDirectory: store.moduleRoot(accountID: "a", moduleId: "g"))
+        save.apply(.storageSet(key: "best", value: "9")); save.flush()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: save.fileURL.path))
+        try store.removeModule(accountID: "a", moduleId: "g")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: save.fileURL.path))
+        let again = GubicGameStorage(moduleDirectory: store.moduleRoot(accountID: "a", moduleId: "g"))
+        again.apply(.storageSet(key: "best", value: "1")); again.flush()
+        try store.purgeAllAccounts()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: again.fileURL.path))
+    }
+
+    func testQuotaIsEnforcedNativelyAndRejectionKeepsTheOldSave() {
+        let store = GubicGameStorage(moduleDirectory: module())
+        XCTAssertTrue(store.apply(.storageSet(key: "world", value: String(repeating: "a", count: 90_000))))
+        XCTAssertFalse(store.apply(.storageSet(key: "world",
+                                               value: String(repeating: "a", count: GubicGameStorage.maximumValueBytes + 1))))
+        XCTAssertFalse(store.apply(.storageSet(key: String(repeating: "k", count: 257), value: "1")))
+        XCTAssertFalse(store.apply(.storageSet(key: "", value: "1")))
+        XCTAssertEqual(store.snapshot["world"]?.count, 90_000, "a rejected write never truncates the save")
+        let many = GubicGameStorage(moduleDirectory: module("a", "many"))
+        for index in 0..<GubicGameStorage.maximumEntries {
+            XCTAssertTrue(many.apply(.storageSet(key: "k\(index)", value: "1")))
+        }
+        XCTAssertFalse(many.apply(.storageSet(key: "one-too-many", value: "1")))
+        XCTAssertTrue(many.apply(.storageSet(key: "k0", value: "2")), "updating an existing key still works at the cap")
+    }
+
+    func testLegacyMigrationOnlyIntoANamespaceThatNeverHadAFile() {
+        let store = GubicGameStorage(moduleDirectory: module())
+        XCTAssertTrue(store.canMigrateLegacy)
+        XCTAssertTrue(store.apply(.storageMigrate(["word.streak": "7"])))
+        XCTAssertFalse(store.canMigrateLegacy)
+        XCTAssertFalse(store.apply(.storageMigrate(["word.streak": "999"])), "migration is one-time")
+        store.flush()
+        XCTAssertEqual(GubicGameStorage(moduleDirectory: module()).snapshot, ["word.streak": "7"])
+        // A cleared save stays cleared: the empty envelope blocks resurrection.
+        let cleared = GubicGameStorage(moduleDirectory: module())
+        cleared.apply(.storageClear); cleared.flush()
+        let reopened = GubicGameStorage(moduleDirectory: module())
+        XCTAssertTrue(reopened.snapshot.isEmpty)
+        XCTAssertFalse(reopened.canMigrateLegacy)
+        XCTAssertFalse(reopened.apply(.storageMigrate(["word.streak": "7"])))
+    }
+
+    func testCorruptOrNewerFileFailsClosedAndIsNeverOverwritten() throws {
+        for bytes in ["not json", "{\"schemaVersion\":99,\"entries\":{\"best\":\"9\"}}"] {
+            let dir = module("a", "g\(bytes.count)")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let file = dir.appendingPathComponent(GubicGameStorage.fileName)
+            try Data(bytes.utf8).write(to: file)
+            let store = GubicGameStorage(moduleDirectory: dir)
+            XCTAssertFalse(store.isUsable)
+            XCTAssertFalse(store.apply(.storageSet(key: "best", value: "1")))
+            store.flush()
+            XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), bytes)
+        }
+    }
+
+    func testStorageMessagesNeedTheCapabilityAndEscapeTheControlCap() {
+        let caps: Set<String> = ["lifecycle", "storage.namespaced"]
+        let world = String(repeating: "a", count: 90_000)
+        XCTAssertEqual(GubicBridgeMessage.parse(["type": "storage.set", "key": "world", "value": world], capabilities: caps),
+                       .storageSet(key: "world", value: world), "a real save is far over the 4 KB control cap")
+        XCTAssertNil(GubicBridgeMessage.parse(["type": "storage.set", "key": "k", "value": "1"], capabilities: ["lifecycle"]))
+        XCTAssertNil(GubicBridgeMessage.parse(["type": "storage.set", "key": "k", "value": 1], capabilities: caps))
+        XCTAssertNil(GubicBridgeMessage.parse(["type": "storage.migrate", "entries": ["k": 1]], capabilities: caps))
+        XCTAssertNil(GubicBridgeMessage.parse(["type": "storage.wipeEverything"], capabilities: caps))
+        XCTAssertEqual(GubicBridgeMessage.parse(["type": "storage.clear"], capabilities: caps), .storageClear)
+        // Control messages keep their small cap.
+        XCTAssertNil(GubicBridgeMessage.parse(["type": "score", "value": 1, "pad": world], capabilities: caps.union(["score"])))
+    }
+
+    func testLocalStorageIsAHostBaselineNotAServerGrant() {
+        XCTAssertEqual(WebGameHostBridge.withLocalStorage(["lifecycle"]), ["lifecycle", "storage.namespaced"])
+        XCTAssertEqual(WebGameHostBridge.withLocalStorage([]), ["storage.namespaced"])
+    }
+
+    func testBootstrapSeedsTheSaveSynchronouslyOnlyWhenGivenOne() {
+        let seeded = GubicBridgeMessage.bootstrapScript(hello: ["bridgeVersion": 1],
+                                                        storage: ["snake.best": "150"], migrateLegacyStorage: true)
+        XCTAssertTrue(seeded.contains("\"snake.best\":\"150\""))
+        XCTAssertTrue(seeded.contains("Object.defineProperty(window, 'localStorage'"))
+        XCTAssertTrue(seeded.contains("storage.migrate"))
+        let bare = GubicBridgeMessage.bootstrapScript(hello: ["bridgeVersion": 1])
+        XCTAssertTrue(bare.contains("const seed = null;"), "no namespace, no shim: the sample stays save-less")
+    }
+}
+
+/// X find 815: the join code keeps its exact characters and carries the
+/// spell-out speech attribute over the whole code.
+final class GubicLobbyCodeSpeechTests: XCTestCase {
+    func testCodeIsUnchangedAndSpelledOut() {
+        let text = GubicLobbyRoomView.spelledOutCode("K7Q2XA")
+        XCTAssertEqual(String(text.characters), "K7Q2XA")
+        XCTAssertEqual(text.runs.count, 1)
+        XCTAssertEqual(text.runs.first?.accessibilitySpeechSpellsOutCharacters, true)
     }
 }

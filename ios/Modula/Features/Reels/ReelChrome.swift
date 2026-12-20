@@ -47,7 +47,7 @@ struct ReelTikTokRail: View {
                 // The release after a long-press (strip opened) must not also toggle the like.
                 if suppressLikeTap { suppressLikeTap = false; return }
                 Task { await app.postActions.toggleLike(post) }
-                HapticEngine.shared.play(.lightImpact)
+                if !app.actingActor.isActingAsNonPrimary { HapticEngine.shared.play(.lightImpact) }
             }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { heartFrame = $0 }
             // Quick taps finish long before 0.4 s, so this never delays a normal like.
@@ -62,6 +62,7 @@ struct ReelTikTokRail: View {
                 }
             })
             .accessibilityAction(named: "React") { onReactionsRequested?(heartFrame) }
+            .accessibilityHint(app.actingActor.engagementPauseHint(.like) ?? "")
             railButton("bubble.right.fill", count: post.replyCount, active: false, label: "Comments", id: "ellipsis.bubble.fill") { onComment() }
             railButton(post.saved ? "bookmark.fill" : "bookmark", count: 0, active: post.saved, label: post.saved ? "Unsave" : "Save", id: "bookmark.fill") {
                 Task { await app.postActions.toggleSave(post) }
@@ -119,6 +120,7 @@ struct ReelTikTokRail: View {
                 .disabled(justFollowed)
                 .accessibilityLabel(justFollowed ? "Following \(reel.creator.displayName)" : "Follow \(reel.creator.displayName)")
                 .accessibilityIdentifier("reels.follow")
+                .accessibilityHint(app.actingActor.engagementPauseHint(.follow) ?? "")
             }
         }
         .padding(.bottom, ModulaSpacing.xs)
@@ -147,7 +149,7 @@ struct ReelTikTokRail: View {
                 Image(systemName: symbol)
                     .font(.system(size: 22, weight: .semibold))
                     .foregroundStyle(active ? tint : .white)
-                    .symbolEffect(.bounce, value: active)
+                    .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? false : active)
                     .frame(width: 48, height: 48)
                     .modulaGlass(in: Circle(), tint: .black.opacity(0.22), specular: true)
                     .environment(\.colorScheme, .dark)
@@ -193,10 +195,13 @@ struct ReelCaptionBlock: View {
                 Text("@\(reel.creator.handle)")
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            provenancePill
             if showsCaption, let caption = reel.caption, !caption.isEmpty {
                 Button {
                     withAnimation(ModulaEffectGate.reduceMotion(reduceMotion) ? nil : .spring(response: 0.32, dampingFraction: 0.86)) { expanded.toggle() }
@@ -280,6 +285,35 @@ struct ReelCaptionBlock: View {
         HapticEngine.shared.play(.navigation)
     }
 
+    /// Finds 427/428: permanent credit for a server-linked reel. Not
+    /// gated on the captions toggle — turning captions off must not
+    /// strip provenance — and absent entirely when the server sends
+    /// none, so a withdrawn source is never pointed at from here.
+    /// The route opens the original reel itself, where its identity
+    /// and context are; no creator name is guessed from an id, and
+    /// the clip window is stated, not promised as a seek.
+    @ViewBuilder private var provenancePill: some View {
+        if let provenance = reel.provenance {
+            Button {
+                app.navigation.push(.reels(.reel(provenance.sourceReelID)))
+                HapticEngine.shared.play(.navigation)
+            } label: {
+                Label(provenance.label, systemImage: provenance.kind.symbol)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
+                    .background(.black.opacity(0.38), in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(provenance.accessibilityLabel)
+            .accessibilityIdentifier("reels.provenance")
+        }
+    }
+
     /// Glass sound pill, only for audio the server actually attributed.
     @ViewBuilder private var musicMarquee: some View {
         if let title = ReelSoundPillText.title(audio: reel.audio) {
@@ -320,6 +354,10 @@ struct ReelQuickMenu: View {
     var onInsights: (() -> Void)? = nil
     var onSleepTimer: ((Int) -> Void)? = nil
     var sleepMinutesLeft: Int? = nil
+    /// Nil unless this reel is a stranger's post the server can be
+    /// told about: Reels drew no report row at all, and a row for a
+    /// reel with no post would be a fake one.
+    var onReport: ((ModulaReportCategory) -> Void)? = nil
     var onDismiss: () -> Void
 
     private static let rates: [Double] = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0]
@@ -403,8 +441,20 @@ struct ReelQuickMenu: View {
 
             Divider().padding(.horizontal, ModulaSpacing.sm)
 
-            row("Hide reel", symbol: "eye.slash", id: "reels.menu.hide", action: onHide)
-                .padding(.vertical, ModulaSpacing.xxs)
+            VStack(spacing: 0) {
+                row("Hide reel", symbol: "eye.slash", id: "reels.menu.hide", action: onHide)
+                if let onReport {
+                    Menu {
+                        ForEach(ModulaReportCategory.allCases) { category in
+                            Button(category.title, role: .destructive) { onReport(category); onDismiss() }
+                        }
+                    } label: {
+                        rowLabel("Report reel", symbol: "flag", checked: false)
+                    }
+                    .accessibilityIdentifier("reels.menu.report")
+                }
+            }
+            .padding(.vertical, ModulaSpacing.xxs)
         }
         .frame(width: 270)
         .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.panel, style: .continuous), interactive: false, specular: true)

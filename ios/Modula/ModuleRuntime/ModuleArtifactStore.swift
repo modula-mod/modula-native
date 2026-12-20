@@ -74,6 +74,19 @@ final class ModuleArtifactStore: @unchecked Sendable {
             .appendingPathComponent(slot.rawValue, isDirectory: true)
     }
 
+    /// Module directory names in one account's cache, and only that
+    /// account's. Callers read each release back through `release(in:)`
+    /// and judge it there; a directory name alone proves nothing.
+    func cachedModuleIDs(accountID: String) -> [String] {
+        let directory = root.appendingPathComponent(safe(accountID), isDirectory: true)
+        let items = (try? fileManager.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+        return items
+            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+            .map(\.lastPathComponent)
+            .sorted()
+    }
+
     func index(accountID: String, moduleId: String) -> ModuleCacheIndex {
         let url = moduleRoot(accountID: accountID, moduleId: moduleId).appendingPathComponent("index.json")
         guard let data = try? Data(contentsOf: url),
@@ -146,7 +159,15 @@ final class ModuleArtifactStore: @unchecked Sendable {
                panelPackage: PanelContentPackage? = nil) throws {
         let expected = SHA256.hash(data: frontend).map { String(format: "%02x", $0) }.joined()
         guard expected == frontendSha256 else { throw ModuleActivationError.digestMismatch("frontend") }
-        if let traversal = Self.unsafePath(in: frontend) { throw ModuleActivationError.pathTraversal(traversal) }
+        // A full Metro bundle is code, not paths: its module map carries
+        // thousands of "../" strings (2,144 lines in the app's own
+        // bundle), and the host writes it to one host-owned filename.
+        // The traversal scan stays for declarative frontends, whose
+        // strings really can name resources.
+        if mediaType != RNContributionPackage.mediaType,
+           let traversal = Self.unsafePath(in: frontend) {
+            throw ModuleActivationError.pathTraversal(traversal)
+        }
         guard [game != nil, modulePackage != nil, panelPackage != nil].filter({ $0 }).count <= 1 else {
             throw ModuleActivationError.incompatible
         }
@@ -337,17 +358,28 @@ final class ModuleArtifactStore: @unchecked Sendable {
         guard fileManager.fileExists(atPath: directory.path) else {
             // The server installation may still have just been removed even
             // when no bytes were cached; server-fed panels must refetch.
+            // Settings and a prepared bundle can outlive the directory, so
+            // they go too.
+            RNContributionSettingsStore.remove(accountID: accountID, moduleID: moduleId)
+            RNContributionPreparer.removePrepared(moduleID: moduleId)
             ModuleInstallationChanges.shared.record()
             return
         }
         if WebGameSessionPins.shared.contains(directory) { throw ModuleActivationError.activeSession }
         try fileManager.removeItem(at: directory)
+        RNContributionSettingsStore.remove(accountID: accountID, moduleID: moduleId)
+        RNContributionPreparer.removePrepared(moduleID: moduleId)
         ModuleInstallationChanges.shared.record()
     }
 
     func purgeAccount(_ accountID: String) throws {
         let url = root.appendingPathComponent(safe(accountID), isDirectory: true)
         if fileManager.fileExists(atPath: url.path) { try fileManager.removeItem(at: url) }
+        RNContributionSettingsStore.purgeAccount(accountID)
+        // Prepared bundles are digest-pathed, not account-scoped, so the
+        // whole cache goes: one identity's code never sits ready for the
+        // next, and re-preparing is cheap.
+        RNContributionPreparer.clearPrepared()
         ModuleInstallationChanges.shared.record()
     }
 
@@ -359,11 +391,17 @@ final class ModuleArtifactStore: @unchecked Sendable {
     /// `SharedWebRuntimes` is shared device-level runtime bytes, not an
     /// account directory, and is left in place.
     func purgeAllAccounts() throws {
-        guard fileManager.fileExists(atPath: root.path) else { return }
-        for item in try fileManager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
-            if item.lastPathComponent == "SharedWebRuntimes" { continue }
-            try fileManager.removeItem(at: item)
+        // No early return on a missing cache root: settings and prepared
+        // bundles live elsewhere and must go on an identity switch even
+        // when no release was ever cached.
+        if fileManager.fileExists(atPath: root.path) {
+            for item in try fileManager.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+                if item.lastPathComponent == "SharedWebRuntimes" { continue }
+                try fileManager.removeItem(at: item)
+            }
         }
+        RNContributionSettingsStore.purgeAll()
+        RNContributionPreparer.clearPrepared()
     }
 
     private func atomicWrite(_ data: Data, to url: URL) throws {
@@ -584,7 +622,7 @@ enum ModuleActivationError: Error, Equatable, LocalizedError {
         case .pathTraversal: "The module package contained an unsafe path."
         case .untrusted: "This release is not trusted."
         case .revoked: "This release has been revoked."
-        case .incompatible: "This module is not compatible with this version of Modula."
+        case .incompatible: "This module is not compatible with this version of modula."
         case .permissionReviewRequired: "This release needs a permission review before it can open."
         case .wrongAccount: "This cached module belongs to another account."
         case .activeSession: "Close the running game before removing its download."

@@ -58,13 +58,20 @@ struct LegalDocument: Identifiable, Hashable, Sendable {
     var id: String { kind.rawValue }
     var isDraft: Bool { status == .draft }
 
-    var lastUpdatedDate: Date? {
+    // Batch P: ISO calendar, POSIX, UTC and yyyy-MM-dd are all fixed,
+    // so the computed date below needs no fresh formatter per read.
+    // Read-only after creation.
+    private static let lastUpdatedFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .iso8601)
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "UTC")
         formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.date(from: lastUpdated)
+        return formatter
+    }()
+
+    var lastUpdatedDate: Date? {
+        Self.lastUpdatedFormatter.date(from: lastUpdated)
     }
 
     /// Portable Markdown copy for reuse outside the iOS app (e.g. the future web version).
@@ -93,6 +100,36 @@ struct LegalDocument: Identifiable, Hashable, Sendable {
     }
 }
 
+/// Find 548, narrow and manual: a reading place in a bundled legal
+/// document is a stable section identity plus the document version it
+/// was saved in, never a pixel offset. The person saves it deliberately
+/// with the bookmark beside a section; nothing tracks scrolling, and
+/// opening the page at the top can never overwrite a deeper place.
+/// A place from another version, or naming a section this version no
+/// longer has, is simply not offered. Local only, and the key family
+/// is in the central account purge, so it leaves on an identity switch.
+enum LegalReadingPlaceStore {
+    static let keyPrefix = "settings.legal.readingPlace.v1."
+
+    static func key(for kind: LegalDocument.Kind) -> String { keyPrefix + kind.rawValue }
+
+    static func load(document: LegalDocument, defaults: UserDefaults = .standard) -> LegalDocument.Section? {
+        guard let stored = defaults.stringArray(forKey: key(for: document.kind)),
+              stored.count == 2,
+              stored[0] == document.version else { return nil }
+        return document.sections.first { $0.id == stored[1] }
+    }
+
+    static func save(sectionID: String, document: LegalDocument, defaults: UserDefaults = .standard) {
+        guard document.sections.contains(where: { $0.id == sectionID }) else { return }
+        defaults.set([document.version, sectionID], forKey: key(for: document.kind))
+    }
+
+    static func clear(document: LegalDocument, defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: key(for: document.kind))
+    }
+}
+
 extension LegalDocument {
     // DRAFT — pending owner/legal review. Facts only; see file header.
     static let privacyPolicy = LegalDocument(
@@ -100,8 +137,8 @@ extension LegalDocument {
         title: "Privacy Policy",
         summary: "What Modula keeps, where it lives, and how you stay in control of it.",
         symbol: "hand.raised",
-        version: "0.1.0-draft",
-        lastUpdated: "2026-10-03",
+        version: "0.1.1-draft",
+        lastUpdated: "2026-12-15",
         status: .draft,
         sections: [
             Section(
@@ -164,7 +201,7 @@ extension LegalDocument {
                 symbol: "slider.horizontal.3",
                 paragraphs: [
                     "You can export a machine-readable copy of your account, profile, content and supported module data at any time. Exports are prepared for your account only and expire on our servers after 7 days; the file stays on your device until you share it.",
-                    "For any other privacy question, including correcting or deleting your data, open a Privacy & data case from Contact. Deleting your account directly from the app isn’t available yet.",
+                    "You can delete your account in the app from Settings, Account, Delete Account. Deletion is scheduled for 7 days later and can be cancelled there any time before then. For any other privacy question, open a Privacy & data case from Contact.",
                 ],
                 related: RelatedLink(title: "Export your data", subtitle: "Download a copy of your account data", symbol: "square.and.arrow.up", route: .dataStorage(.export))
             ),

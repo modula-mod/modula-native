@@ -356,7 +356,7 @@ enum CallCopy {
         case APIError.rejected(_, "CAPABILITY_UNAVAILABLE"): "Calls aren’t available right now."
         case APIError.rejected(_, "RATE_LIMITED"): "Too many calls. Try again in a few minutes."
         case APIError.rejected(_, "NOT_FOUND"): "This call is no longer available."
-        case APIError.unauthenticated: "Sign in to Modula to call."
+        case APIError.unauthenticated: "Sign in to modula to call."
         default: "Couldn’t connect the call."
         }
     }

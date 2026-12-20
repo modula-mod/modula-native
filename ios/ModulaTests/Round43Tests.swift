@@ -35,6 +35,15 @@ final class Round43Tests: XCTestCase {
         XCTAssertEqual(ProfileActivity.level(3, max: 0), 0)
     }
 
+    func testWeekTotalsMatchDrawnCounts() {
+        let now = calendar.date(from: DateComponents(year: 2026, month: 11, day: 30, hour: 12))!
+        let grid = ProfileActivity.build(dates: [now, now.addingTimeInterval(-86_400 * 3), now.addingTimeInterval(-86_400 * 10)],
+                                         now: now, calendar: calendar)
+        XCTAssertEqual(grid.weekTotals.count, ProfileActivity.weeks)
+        XCTAssertEqual(grid.weekTotals.reduce(0, +), grid.total)
+        XCTAssertEqual(grid.weekTotals.last, 1)
+    }
+
     func testMemoReturnsSameGrid() {
         let posts: [(id: String, createdAt: Date)] = [("a", .now), ("b", .now), ("c", .now.addingTimeInterval(-86_400))]
         let first = ProfileActivity.grid(for: "p1", posts: posts)

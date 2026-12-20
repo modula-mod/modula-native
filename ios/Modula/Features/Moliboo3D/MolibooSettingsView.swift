@@ -120,7 +120,9 @@ struct MolibooSettingsView: View {
         }
         .task { await MolibooResidentCenter.shared.load(client: app.client, accountID: app.auth.account?.accountId); if let id = residentState.careID { care.refresh(id) } }
         .onAppear {
-            if !onboarded { showOnboarding = true }
+            // The welcome is not auto-presented from Settings (B15): the
+            // World presents it once on first entry, and this page only
+            // replays it from its "Replay the welcome" button.
             MascotProgressStore.shared.touchDay()
             _ = MascotWardrobeStore.shared.applyOutfitOfTheDayIfNeeded()
             _ = MascotWardrobeStore.shared.applyBirthdayOutfitIfNeeded(birthday: MascotAssistantStore.shared.context.birthday)
@@ -563,6 +565,15 @@ struct MolibooWelcomeSheet: View {
                 }
                 .tabViewStyle(.page(indexDisplayMode: .always))
                 .frame(height: 190)
+                .background {
+                    // The animated starfield behind the sheet shone through
+                    // the page text (B15): a soft dark scrim keeps the words
+                    // readable while the sky stays visible around the block.
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .fill(.black.opacity(0.30))
+                        .blur(radius: 12)
+                        .padding(.horizontal, 4)
+                }
                 .opacity(launching ? 0 : 1)
                 Spacer(minLength: 0)
                 Button(action: go) {

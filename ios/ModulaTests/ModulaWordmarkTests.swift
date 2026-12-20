@@ -38,11 +38,18 @@ final class ModulaWordmarkTests: XCTestCase {
         }
     }
 
-    func testHomeChromeWordmarkIsLargerThanInlineDefault() {
-        XCTAssertEqual(ModulaLayout.homeWordmarkHeight, 28)
-        XCTAssertGreaterThan(ModulaLayout.homeWordmarkHeight, 20)
-        XCTAssertLessThanOrEqual(ModulaLayout.homeWordmarkHeight, 32)
-        XCTAssertLessThan(ModulaLayout.homeWordmarkHeight * ModulaWordmark.aspect, 130)
+    /// Andrei, 2026-12-15: Home's wordmark the same size as the
+    /// sidebar's. Both headers draw `ModulaShellWordmark`, so this
+    /// one token is the size in both places -- the sidebar's 26,
+    /// not Home's old fixed 28 -- scaled with Dynamic Type and
+    /// capped where the sidebar always capped it.
+    func testShellWordmarkIsOneSizeForHomeAndSidebar() {
+        XCTAssertEqual(ModulaLayout.shellWordmarkHeight, 26)
+        XCTAssertEqual(ModulaLayout.shellWordmarkMaximumHeight, 34)
+        XCTAssertGreaterThan(ModulaLayout.shellWordmarkMaximumHeight,
+                             ModulaLayout.shellWordmarkHeight)
+        XCTAssertLessThan(ModulaLayout.shellWordmarkHeight * ModulaWordmark.aspect, 100)
+        XCTAssertLessThan(ModulaLayout.shellWordmarkMaximumHeight * ModulaWordmark.aspect, 130)
     }
 
     func testNoTypesetBrandNameLeftInBrandSpots() throws {

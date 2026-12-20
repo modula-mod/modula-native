@@ -178,8 +178,9 @@ enum MolibooSpriteAdapter {
 
     /// No second policy and no invented signal: review needs the real
     /// working signal, waiting is blocked, sleep is quiet/dozing/sleepy.
-    /// `failed` and `wave` clips exist but stay unrouted until the app has
-    /// a real identified failure/greeting signal to hand in.
+    /// `failed` is routed only from the real failed signal (the chat
+    /// phase actually failed); unavailable stays waiting. Wave is the
+    /// stage's one greeting reaction, not a plan state.
     static func state(plan: AliveMolibooPlan, signal: AliveMolibooSignal,
                       dozing: Bool) -> MolibooSpriteState {
         if dozing { return .sleep }
@@ -188,6 +189,7 @@ enum MolibooSpriteAdapter {
             case .quietHours: return .sleep
             case .working: return .review
             case .blocked: return .waiting
+            case .failed: return .failed
             case .milestone: return .happy
             case .none: break
             }
@@ -196,6 +198,7 @@ enum MolibooSpriteAdapter {
         if clips.contains("sleepy") { return .sleep }
         if clips.first == "walk" || clips.first == "run" { return .run }
         if clips.first == "jump" { return clips.contains("laugh") ? .happy : .jump }
+        if clips.contains("proud") { return .proud }
         if clips.contains("tease") { return .tease }
         if clips.contains("laugh") { return .happy }
         return .idle

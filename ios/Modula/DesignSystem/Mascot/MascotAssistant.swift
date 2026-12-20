@@ -220,7 +220,6 @@ struct MascotAssistantDraftSheet: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            ModulaSheetHandle(bottomPadding: 0)
             HStack(spacing: 10) {
                 mascotFace
                     .frame(width: 64, height: 56)
@@ -245,6 +244,7 @@ struct MascotAssistantDraftSheet: View {
                 .padding(10)
                 .scrollContentBackground(.hidden)
                 .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous), interactive: false, specular: true)
+                .accessibilityLabel("Draft reply text")
 
             Text("Nothing posts until you tap Send. Auto-send stays off unless you turn it on in Settings.")
                 .font(.caption2)
@@ -278,6 +278,8 @@ struct MascotAssistantDraftSheet: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, ModulaLayout.contentInset)
+        // Clear of the system drag indicator, the sheet's only grabber.
+        .padding(.top, ModulaSheetMetrics.dragIndicatorAllowance + ModulaSpacing.xs)
         .onAppear {
             text = draft.draftText
             brain.react(.curious)

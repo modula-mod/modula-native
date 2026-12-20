@@ -350,8 +350,9 @@ enum ModulaScannedCode: Equatable {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if let url = URL(string: text), let scheme = url.scheme?.lowercased() {
             let host = url.host?.lowercased()
-            if (scheme == "modula" || (scheme == "https" && host == "modula.digital")), RouteParser.parse(text) != nil {
-                return .modula(url)
+            switch ModulaIncomingLink.classify(url) {
+            case .route, .unavailable: return .modula(url)
+            case .reserved, .external: break
             }
             if scheme == "http" || scheme == "https", host != nil { return .web(url) }
         }
@@ -410,6 +411,7 @@ struct ModulaCodeView: View {
     @State private var appeared = false
     @State private var exportImage: UIImage?
     @State private var avatarImage: UIImage?
+    @State private var shareItem: ShareSheetItem?
     @AppStorage("modulaCode.brightnessBoost") private var brightnessBoost = true
     @Environment(\.scenePhase) private var scenePhase
 
@@ -450,7 +452,7 @@ struct ModulaCodeView: View {
                             HapticEngine.shared.play(.selection)
                         } label: {
                             Image(systemName: brightnessBoost ? "sun.max.fill" : "sun.max")
-                                .contentTransition(.symbolEffect(.replace))
+                                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                         }
                         .accessibilityLabel(brightnessBoost ? "Turn off brightness boost" : "Boost brightness for scanning")
                         .accessibilityIdentifier("modulaCode.brightness")
@@ -458,6 +460,7 @@ struct ModulaCodeView: View {
                 }
             }
         }
+        .modulaShareSheet(item: $shareItem)
         .onAppear {
             mode = subject == nil ? .scan : initialMode
             withAnimation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.8)) { appeared = true }
@@ -505,6 +508,7 @@ struct ModulaCodeView: View {
             ScrollView {
                 VStack(spacing: 20) {
                     card(shown, matrix)
+                        .modifier(IdentityCodeTilt(reduceMotion: reduceMotion))
                         .scaleEffect(appeared || reduceMotion ? 1 : 0.94)
                         .opacity(appeared ? 1 : 0)
                     if subject.isIdentityCard { shareFieldControls(subject) }
@@ -687,7 +691,7 @@ struct ModulaCodeView: View {
                     }
                     Button { copyLink(subject) } label: {
                         actionLabel(copied ? "Copied" : "Copy Link", symbol: copied ? "checkmark" : "link", prominent: false)
-                            .contentTransition(.symbolEffect(.replace))
+                            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                     }
                     .buttonStyle(.plain)
                     .modulaGlass(in: Capsule(), interactive: true, specular: true)
@@ -701,7 +705,9 @@ struct ModulaCodeView: View {
                     .modulaGlass(in: Capsule(), interactive: true)
                     .disabled(exportImage == nil)
                     .accessibilityIdentifier("modulaCode.save")
-                    ShareLink(item: subject.url) {
+                    Button {
+                        shareItem = ShareSheetItem(.link(url: subject.url, title: subject.title))
+                    } label: {
                         actionLabel("Share Link", symbol: "paperplane", prominent: false)
                     }
                     .buttonStyle(.plain)

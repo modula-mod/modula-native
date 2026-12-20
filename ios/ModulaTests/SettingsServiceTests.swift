@@ -463,3 +463,41 @@ final class SettingsServiceTests: XCTestCase {
         XCTAssertEqual(CameraSettingsHost.statusLabel(.notDetermined), "Not asked yet")
     }
 }
+
+/// Finds 368/260: chart inspection only ever lands on a day the server
+/// sent. Written, not run in this task (no Mac compile).
+final class XFindsEarlyInsightsTests: XCTestCase {
+    func testNearestIndexMatchesRealDaysOnly() {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let days = [start, start.addingTimeInterval(3 * 86_400), start.addingTimeInterval(10 * 86_400)]
+        XCTAssertNil(CreatorInsightsView.nearestIndex(days: [], to: start))
+        // A scrub into the gap snaps to a sent day, never invents one.
+        XCTAssertEqual(CreatorInsightsView.nearestIndex(days: days, to: start.addingTimeInterval(86_400)), 0)
+        XCTAssertEqual(CreatorInsightsView.nearestIndex(days: days, to: start.addingTimeInterval(2 * 86_400)), 1)
+        XCTAssertEqual(CreatorInsightsView.nearestIndex(days: days, to: start.addingTimeInterval(99 * 86_400)), 2)
+        // An exact tie keeps the earlier day, so the match is stable.
+        XCTAssertEqual(CreatorInsightsView.nearestIndex(days: days, to: start.addingTimeInterval(1.5 * 86_400)), 0)
+    }
+
+    func testSteppedIndexNeverWrapsOrLeavesTheRecords() {
+        XCTAssertNil(CreatorInsightsView.steppedIndex(count: 3, current: 0, step: -1))
+        XCTAssertEqual(CreatorInsightsView.steppedIndex(count: 3, current: 0, step: 1), 1)
+        XCTAssertEqual(CreatorInsightsView.steppedIndex(count: 3, current: 2, step: -1), 1)
+        XCTAssertNil(CreatorInsightsView.steppedIndex(count: 3, current: 2, step: 1))
+        XCTAssertNil(CreatorInsightsView.steppedIndex(count: 0, current: 0, step: 1))
+    }
+}
+
+/// Batch I: the cached chart-day formatter keeps the exact fixed
+/// UTC, en_GB, d MMM yyyy answer the per-call formatter gave.
+/// Written, not run in this batch (no Mac compile).
+final class BatchIChartDayLabelTests: XCTestCase {
+    func testChartDayLabelIsStableAndUTC() {
+        XCTAssertEqual(CreatorInsightsView.chartDayLabel(Date(timeIntervalSince1970: 0)), "1 Jan 1970")
+        // 22:13 UTC: a local-zone formatter east of UTC could speak
+        // the next day; the series day must stay the UTC day.
+        let late = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertEqual(CreatorInsightsView.chartDayLabel(late), "14 Nov 2023")
+        XCTAssertEqual(CreatorInsightsView.chartDayLabel(late), CreatorInsightsView.chartDayLabel(late))
+    }
+}

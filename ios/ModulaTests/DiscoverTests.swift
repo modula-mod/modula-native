@@ -712,15 +712,24 @@ actor ScriptedDiscoverRepository: DiscoverRepository {
         var page: PostsPage?
     }
 
+    struct HashtagResponse: Sendable {
+        var hold: String?
+        var page: HashtagTimelinePage?
+        var fails = false
+    }
+
     private let gate: AuditRequestGate
     private var responses: [Response]
     private var postsResponses: [PostsResponse]
+    private var hashtagResponses: [HashtagResponse]
     private var calls: [String] = []
 
-    init(gate: AuditRequestGate, responses: [Response], postsResponses: [PostsResponse] = []) {
+    init(gate: AuditRequestGate, responses: [Response], postsResponses: [PostsResponse] = [],
+         hashtagResponses: [HashtagResponse] = []) {
         self.gate = gate
         self.responses = responses
         self.postsResponses = postsResponses
+        self.hashtagResponses = hashtagResponses
     }
 
     func recordedCalls() -> [String] { calls }
@@ -747,7 +756,13 @@ actor ScriptedDiscoverRepository: DiscoverRepository {
     func modules(cursor: String?) async throws -> ModulesPage { throw APIError.invalidResponse }
     func follow(person: DiscoverPerson) async throws { throw APIError.invalidResponse }
     func unfollow(person: DiscoverPerson) async throws { throw APIError.invalidResponse }
-    func hashtagPosts(tag: String, cursor: String?) async throws -> HashtagTimelinePage { throw APIError.invalidResponse }
+    func hashtagPosts(tag: String, cursor: String?) async throws -> HashtagTimelinePage {
+        guard !hashtagResponses.isEmpty else { throw APIError.invalidResponse }
+        let response = hashtagResponses.removeFirst()
+        if let hold = response.hold { await gate.hold(hold) }
+        if response.fails { throw APIError.rejected(400, "VALIDATION_FAILED") }
+        return response.page ?? HashtagTimelinePage(posts: PostsPage(items: [], nextCursor: nil), hashtag: nil)
+    }
     func explore(cursor: String?) async throws -> ExplorePage { throw APIError.invalidResponse }
     func topicFeeds() async throws -> [DiscoverTopic] { throw APIError.invalidResponse }
     func topicFeed(slug: String) async throws -> DiscoverTopic { throw APIError.invalidResponse }
@@ -908,5 +923,225 @@ final class SearchRequestOwnershipTests: XCTestCase {
         XCTAssertNil(store.posts.nextCursor)
         XCTAssertEqual(store.posts.loadState, .idle)
         XCTAssertNil(store.actionError)
+    }
+}
+
+// MARK: - Find 891 / 842: hashtag ownership and home scroll steps
+
+/// WRITTEN, NOT EXECUTED on the VPS (no Xcode toolchain); the Mac session
+/// owns the first run.
+@MainActor
+final class HashtagRequestOwnershipTests: XCTestCase {
+    private func post(_ id: String) -> DiscoverPost {
+        DiscoverPost(id: id, author: nil, createdAt: Date(), text: nil, kind: .text,
+                     media: nil, likeCount: 0, replyCount: 0, audience: nil)
+    }
+
+    private func page(_ ids: [String], cursor: String? = nil) -> HashtagTimelinePage {
+        HashtagTimelinePage(posts: PostsPage(items: ids.map(post), nextCursor: cursor), hashtag: nil)
+    }
+
+    /// An identity change while a hashtag refresh is in flight: the
+    /// previous identity's posts, cursor and loaded state never write
+    /// themselves back into the emptied store.
+    func testIdentityChangeDropsAnInFlightHashtagRefresh() async {
+        let gate = AuditRequestGate()
+        let fake = ScriptedDiscoverRepository(gate: gate, responses: [], hashtagResponses: [
+            .init(hold: "tag", page: page(["old-1"], cursor: "c1")),
+        ])
+        let store = DiscoverStore(repository: fake)
+        let loading = Task { await store.refreshHashtag("#modula") }
+        await gate.waitForArrival("tag")
+        store.resetForAccountChange()
+        await gate.release("tag")
+        await loading.value
+        XCTAssertTrue(store.hashtagTimeline(for: "modula").items.isEmpty)
+        XCTAssertNil(store.hashtagTimeline(for: "modula").nextCursor)
+        XCTAssertEqual(store.hashtagTimeline(for: "modula").loadState, .idle)
+        XCTAssertNil(store.actionError)
+    }
+
+    /// A stale failure is dropped the same way: no error state and no
+    /// action error land on the next identity.
+    func testIdentityChangeDropsAnInFlightHashtagFailure() async {
+        let gate = AuditRequestGate()
+        let fake = ScriptedDiscoverRepository(gate: gate, responses: [], hashtagResponses: [
+            .init(hold: "tag-fail", fails: true),
+        ])
+        let store = DiscoverStore(repository: fake)
+        let loading = Task { await store.refreshHashtag("modula") }
+        await gate.waitForArrival("tag-fail")
+        store.resetForAccountChange()
+        await gate.release("tag-fail")
+        await loading.value
+        XCTAssertEqual(store.hashtagTimeline(for: "modula").loadState, .idle)
+        XCTAssertNil(store.actionError)
+    }
+
+    /// A page requested before a fresher refresh appends nothing and
+    /// moves no cursor once that refresh owns the timeline.
+    func testStaleHashtagPageIsDroppedWhole() async {
+        let gate = AuditRequestGate()
+        let fake = ScriptedDiscoverRepository(gate: gate, responses: [], hashtagResponses: [
+            .init(page: page(["a"], cursor: "c1")),
+            .init(hold: "tag-more", page: page(["b"], cursor: "c2")),
+            .init(page: page(["x"])),
+        ])
+        let store = DiscoverStore(repository: fake)
+        await store.refreshHashtag("modula")
+        let paging = Task { await store.loadMoreHashtag("modula") }
+        await gate.waitForArrival("tag-more")
+        await store.refreshHashtag("modula")
+        await gate.release("tag-more")
+        await paging.value
+        XCTAssertEqual(store.hashtagTimeline(for: "modula").items.map(\.id), ["x"])
+        XCTAssertNil(store.hashtagTimeline(for: "modula").nextCursor)
+        XCTAssertEqual(store.hashtagTimeline(for: "modula").loadState, .loaded)
+    }
+
+    /// The ordinary path still loads, pages and settles.
+    func testHashtagLoadAndPageStillWork() async {
+        let gate = AuditRequestGate()
+        let fake = ScriptedDiscoverRepository(gate: gate, responses: [], hashtagResponses: [
+            .init(page: page(["a"], cursor: "c1")),
+            .init(page: page(["a", "b"])),
+        ])
+        let store = DiscoverStore(repository: fake)
+        await store.refreshHashtag("#Modula")
+        await store.loadMoreHashtag("modula")
+        XCTAssertEqual(store.hashtagTimeline(for: "modula").items.map(\.id), ["a", "b"])
+        XCTAssertEqual(store.hashtagTimeline(for: "modula").loadState, .loaded)
+    }
+}
+
+final class MolibooHomeScrollStepsTests: XCTestCase {
+    func testOrdinaryTravelChangesNothing() {
+        let start = MolibooHomeScrollSteps()
+        XCTAssertEqual(MolibooHomeScrollSteps.next(previous: start, offset: 0), start)
+        XCTAssertEqual(MolibooHomeScrollSteps.next(previous: start, offset: 60), start)
+        XCTAssertEqual(MolibooHomeScrollSteps.next(previous: start, offset: -40), start)
+    }
+
+    func testLinesKeepTheirDeadBands() {
+        let start = MolibooHomeScrollSteps()
+        // Inside the band the previous answer stands, both ways.
+        XCTAssertTrue(MolibooHomeScrollSteps.next(previous: start, offset: 100).needBubbleNear)
+        let away = MolibooHomeScrollSteps.next(previous: start, offset: 200)
+        XCTAssertFalse(away.needBubbleNear)
+        XCTAssertTrue(away.ambienceNear)
+        XCTAssertFalse(MolibooHomeScrollSteps.next(previous: away, offset: 100).needBubbleNear)
+        XCTAssertTrue(MolibooHomeScrollSteps.next(previous: away, offset: 80).needBubbleNear)
+        XCTAssertTrue(MolibooHomeScrollSteps.next(previous: start, offset: 540).ambienceNear)
+        let deep = MolibooHomeScrollSteps.next(previous: start, offset: 900)
+        XCTAssertEqual(deep, MolibooHomeScrollSteps(needBubbleNear: false, ambienceNear: false))
+        XCTAssertFalse(MolibooHomeScrollSteps.next(previous: deep, offset: 540).ambienceNear)
+        XCTAssertTrue(MolibooHomeScrollSteps.next(previous: deep, offset: 500).ambienceNear)
+    }
+
+    func testNonFiniteOffsetKeepsThePreviousAnswer() {
+        let deep = MolibooHomeScrollSteps(needBubbleNear: false, ambienceNear: false)
+        XCTAssertEqual(MolibooHomeScrollSteps.next(previous: deep, offset: .nan), deep)
+        XCTAssertEqual(MolibooHomeScrollSteps.next(previous: deep, offset: .infinity), deep)
+    }
+}
+
+/// X finds A (2026-12-16): 519, 546, 577/623 pure rules.
+final class XFindsANativeTests: XCTestCase {
+    func testHighlightMarksEachTermNotOnlyThePhrase() {
+        let text = "Design notes about café design"
+        // Whole phrase never occurs; both terms still mark, every time.
+        XCTAssertEqual(SearchHighlight.ranges(of: "design cafe", in: text).count, 3)
+        XCTAssertEqual(SearchHighlight.ranges(of: "design design", in: text).count, 2, "a repeated term marks once")
+        XCTAssertTrue(SearchHighlight.ranges(of: "  ", in: text).isEmpty)
+        XCTAssertEqual(String(SearchHighlight.attributed(text, query: "design cafe").characters), text, "still the real text")
+    }
+
+    func testThermalLadderShedsPrefetchOnly() {
+        XCTAssertEqual(ModulaImagePrefetcher.budget(dataSaver: false, expensive: false, lowPower: false, thermal: .nominal), 6)
+        XCTAssertEqual(ModulaImagePrefetcher.budget(dataSaver: false, expensive: false, lowPower: false, thermal: .fair), 2)
+        XCTAssertEqual(ModulaImagePrefetcher.budget(dataSaver: false, expensive: false, lowPower: false, thermal: .serious), 0)
+        XCTAssertEqual(ModulaImagePrefetcher.budget(dataSaver: false, expensive: false, lowPower: false, thermal: .critical), 0)
+        XCTAssertEqual(ModulaImagePrefetcher.budget(dataSaver: false, expensive: false, lowPower: false, preload: false, thermal: .nominal), 0)
+    }
+
+    func testRailCardsAreContainerFractionsWithBounds() {
+        XCTAssertEqual(DiscoverRailSizing.featuredWidth(container: 390, accessibility: false), 304.2, accuracy: 0.01)
+        XCTAssertGreaterThan(DiscoverRailSizing.featuredWidth(container: 390, accessibility: true),
+                             DiscoverRailSizing.featuredWidth(container: 390, accessibility: false))
+        XCTAssertEqual(DiscoverRailSizing.featuredWidth(container: 2_000, accessibility: false), 360)
+        XCTAssertEqual(DiscoverRailSizing.featuredWidth(container: 200, accessibility: false), 240)
+        XCTAssertEqual(DiscoverRailSizing.topicWidth(container: 390, accessibility: false), 163.8, accuracy: 0.01)
+        XCTAssertEqual(DiscoverRailSizing.topicWidth(container: 2_000, accessibility: true), 220)
+        XCTAssertEqual(DiscoverRailSizing.topicWidth(container: 200, accessibility: false), 140)
+    }
+}
+
+/// Batch G (2026-12-16): cached regexes and formatters must answer
+/// exactly what the per-call allocations answered. These pin the
+/// equivalence, not any speed: nothing here measures time.
+final class BatchGCachedFormatterTests: XCTestCase {
+    private let fractional = "2026-12-09T23:28:45.188Z"
+    private let plain = "2026-12-09T23:28:45Z"
+
+    func testSharedISOHelpersAgreeOnBothShapesAndRejectTheRest() {
+        for raw in [fractional, plain] {
+            let expected = ModulaISODate.parse(raw)
+            XCTAssertNotNil(expected, raw)
+            XCTAssertEqual(QuietRegistryDecoder.date(raw), expected, raw)
+            XCTAssertEqual(FamilyCentreFormatting.date(from: raw), expected, raw)
+            XCTAssertEqual(AccountExportModel.parseServerDate(raw), expected, raw)
+            XCTAssertEqual(QuietHoursWindow.isoDate(raw), expected, raw)
+            XCTAssertEqual(MolibooGenesisDate.parse(raw), expected, raw)
+        }
+        for raw in ["", "not a date", "2026-12-09"] {
+            XCTAssertNil(QuietRegistryDecoder.date(raw), raw)
+            XCTAssertNil(FamilyCentreFormatting.date(from: raw), raw)
+            XCTAssertNil(AccountExportModel.parseServerDate(raw), raw)
+            XCTAssertNil(QuietHoursWindow.isoDate(raw), raw)
+            XCTAssertNil(MolibooGenesisDate.parse(raw), raw)
+        }
+        XCTAssertNil(QuietHoursWindow.isoDate(nil))
+        XCTAssertNil(MolibooGenesisDate.parse(nil))
+        // Fractional seconds are really kept, not truncated to the plain form.
+        XCTAssertNotEqual(ModulaISODate.parse(fractional), ModulaISODate.parse(plain))
+    }
+
+    func testFractionalOutputRoundTrips() throws {
+        let date = try XCTUnwrap(ModulaISODate.parse(fractional))
+        for text in [QuietHoursWindow.isoString(date),
+                     AdvancedSearchFilters.iso.string(from: date)] {
+            let back = try XCTUnwrap(ModulaISODate.parse(text), text)
+            XCTAssertEqual(back.timeIntervalSince1970, date.timeIntervalSince1970, accuracy: 0.001, text)
+        }
+        XCTAssertNotNil(AdvancedSearchFilters.iso.date(from: fractional))
+    }
+
+    func testCachedExpressionsAreStableAcrossCalls() {
+        let text = "Words `code` and @andrei and https://example.com\n> quoted"
+        let first = ModulaWritingToolsPolicy.protectedRanges(in: text)
+        XCTAssertFalse(first.isEmpty)
+        XCTAssertEqual(ModulaWritingToolsPolicy.protectedRanges(in: text), first)
+        XCTAssertEqual(ModulaWritingToolsPolicy.longForm(text: text), .disabled)
+        XCTAssertEqual(ModulaWritingToolsPolicy.longForm(text: "Just words."), .complete)
+
+        XCTAssertEqual(HashtagTag.hashtags(in: "#Modula and #modula #București"),
+                       HashtagTag.hashtags(in: "#Modula and #modula #București"))
+        XCTAssertEqual(HashtagTag.hashtags(in: "#Modula and #modula"), ["modula"])
+
+        XCTAssertEqual(NodusPromptContract.normalize("<THINK>trace</THINK>\nanswer<|im_end|>"), "answer")
+        XCTAssertEqual(NodusPromptContract.normalize("<think>a\nb</think>answer"), "answer")
+        XCTAssertEqual(NodusPromptContract.normalize("plain answer"), "plain answer")
+    }
+
+    func testCachedDisplayFormattersStillAnswer() throws {
+        let now = try XCTUnwrap(ModulaISODate.parse(plain))
+        let relative = try XCTUnwrap(GubicPresentation.relative("2026-12-09T21:28:45Z", now: now))
+        XCTAssertFalse(relative.isEmpty)
+        XCTAssertEqual(GubicPresentation.relative("2026-12-09T21:28:45Z", now: now), relative)
+        XCTAssertNil(GubicPresentation.relative(nil, now: now))
+        XCTAssertNil(GubicPresentation.relative("not a date", now: now))
+
+        XCTAssertEqual(FamilyCentreFormatting.day(nil), "—")
+        XCTAssertNotEqual(FamilyCentreFormatting.day(now), "—")
     }
 }

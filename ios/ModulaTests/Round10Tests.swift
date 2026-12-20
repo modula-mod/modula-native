@@ -83,9 +83,13 @@ final class Round10Tests: XCTestCase {
         XCTAssertEqual(ModulaContextMenuOrder.rank(for: actions[4]), .destructive)
     }
 
-    func testOwnProfileMenuPutsEditFirst() {
+    func testOwnProfileMenuIsTheSlimmedSet() {
+        // 2026-12-18: Edit, Share, the modula Code and the Creator
+        // dashboard left the dropdown -- each already stands on the
+        // identity page itself (toolbar pencil, hero pill, toolbar
+        // QR, dashboard row). Copy link now leads; Settings ends.
         let items = ProfileContextActions.moreMenu(isOwn: true)
-        XCTAssertEqual(items.first?.id, "edit")
+        XCTAssertEqual(items.first?.id, "copy-link")
         XCTAssertEqual(items.last?.id, "settings")
         XCTAssertEqual(Set(items.map(\.id)).count, items.count)
     }
@@ -113,6 +117,33 @@ final class Round10Tests: XCTestCase {
         XCTAssertNil(ModulaCountBadge.label(for: 0))
     }
 
+    func testFind1000BadgeStyleIsChosenPerTabFromRealCountsOnly() {
+        // Only the three snapshot surfaces can be badged.
+        XCTAssertEqual(AppTab.badgedTabs, [.activity, .messages, .drafts])
+        for tab in AppTab.allCases where !AppTab.badgedTabs.contains(tab) {
+            XCTAssertFalse(tab.hasTabBadge, "\(tab) is outside the tab-bar count snapshot")
+            XCTAssertEqual(
+                TabBarCustomization.effectiveBadgeStyle(
+                    tab: tab, overrides: [tab.rawValue: "count"], fallback: .count),
+                .off, "a stale snapshot must not invent a badge for \(tab)")
+        }
+        // One tab's choice never moves another's.
+        let overrides = [AppTab.messages.rawValue: "off", AppTab.drafts.rawValue: "dot"]
+        XCTAssertEqual(TabBarCustomization.effectiveBadgeStyle(tab: .messages, overrides: overrides, fallback: .count), .off)
+        XCTAssertEqual(TabBarCustomization.effectiveBadgeStyle(tab: .drafts, overrides: overrides, fallback: .count), .dot)
+        XCTAssertEqual(TabBarCustomization.effectiveBadgeStyle(tab: .activity, overrides: overrides, fallback: .count), .count)
+        // The old whole-bar choice is the starting point, not discarded.
+        XCTAssertEqual(TabBarCustomization.effectiveBadgeStyle(tab: .activity, overrides: [:], fallback: .dot), .dot)
+        // An unrecognised stored style falls back instead of guessing,
+        // and a stale tab id beside a real one changes nothing.
+        XCTAssertEqual(
+            TabBarCustomization.effectiveBadgeStyle(
+                tab: .activity,
+                overrides: [AppTab.activity.rawValue: "sparkle", "gone-tab": "count"],
+                fallback: .off),
+            .off)
+    }
+
     func testTabBarBadgePulsesOnlyWhenTheCountGoesUp() {
         XCTAssertTrue(ModulaTabBarBadgeKind.shouldPulse(from: .none, to: .count(1)))
         XCTAssertTrue(ModulaTabBarBadgeKind.shouldPulse(from: .count(1), to: .count(2)))
@@ -120,5 +151,66 @@ final class Round10Tests: XCTestCase {
         XCTAssertFalse(ModulaTabBarBadgeKind.shouldPulse(from: .count(3), to: .count(2)))
         XCTAssertFalse(ModulaTabBarBadgeKind.shouldPulse(from: .count(1), to: .none))
         XCTAssertFalse(ModulaTabBarBadgeKind.shouldPulse(from: .count(4), to: .count(4)))
+    }
+}
+
+
+// MARK: - Loading-state law (audit B3)
+
+final class ModulaLoadLawTests: XCTestCase {
+
+    func testLoadTimeoutBoundary() {
+        XCTAssertFalse(ModulaLoadTimeout.hasTimedOut(after: .zero))
+        XCTAssertFalse(ModulaLoadTimeout.hasTimedOut(after: ModulaLoadTimeout.limit - .milliseconds(1)))
+        XCTAssertTrue(ModulaLoadTimeout.hasTimedOut(after: ModulaLoadTimeout.limit))
+        XCTAssertTrue(ModulaLoadTimeout.hasTimedOut(after: ModulaLoadTimeout.limit + .seconds(30)))
+    }
+
+    func testLoadTimeoutRemainingClamps() {
+        XCTAssertEqual(ModulaLoadTimeout.remaining(after: .zero), ModulaLoadTimeout.limit)
+        XCTAssertEqual(ModulaLoadTimeout.remaining(after: ModulaLoadTimeout.limit), .zero)
+        XCTAssertEqual(ModulaLoadTimeout.remaining(after: .seconds(60)), .zero)
+        // A clock read before the start mark counts as no time passed.
+        XCTAssertEqual(ModulaLoadTimeout.remaining(after: .seconds(-5)), ModulaLoadTimeout.limit)
+        XCTAssertFalse(ModulaLoadTimeout.hasTimedOut(after: .seconds(-5)))
+    }
+
+    /// The timeout transition: under the limit the surface keeps loading;
+    /// at it, the error shows — and a stale small tick never un-shows it.
+    func testWatchTimesOutAndStaysTimedOut() {
+        var watch = ModulaLoadWatch()
+        XCTAssertFalse(watch.showsError)
+        watch.elapse(ModulaLoadTimeout.limit - .seconds(1))
+        XCTAssertFalse(watch.showsError)
+        watch.elapse(ModulaLoadTimeout.limit)
+        XCTAssertTrue(watch.showsError)
+        watch.elapse(.zero)
+        XCTAssertTrue(watch.showsError)
+    }
+
+    /// Retry re-invokes the load exactly once and restarts the clock, so
+    /// the retried load gets the full limit again before it can time out.
+    func testWatchRetryReinvokesTheLoadAndResetsTheClock() {
+        var watch = ModulaLoadWatch()
+        watch.elapse(.seconds(120))
+        XCTAssertTrue(watch.showsError)
+        var invocations = 0
+        watch.retry { invocations += 1 }
+        XCTAssertEqual(invocations, 1)
+        XCTAssertFalse(watch.showsError)
+        watch.elapse(ModulaLoadTimeout.limit - .seconds(1))
+        XCTAssertFalse(watch.showsError)
+    }
+
+    /// A load that lands (or a fresh visit) starts from a clean watch:
+    /// success never leaves the surface stuck on the timeout error.
+    func testWatchFreshLoadAfterSuccessIsNotStuckOnTheError() {
+        var watch = ModulaLoadWatch()
+        watch.elapse(.seconds(120))
+        XCTAssertTrue(watch.showsError)
+        watch.start()
+        XCTAssertFalse(watch.showsError)
+        watch.elapse(.seconds(1))
+        XCTAssertFalse(watch.showsError)
     }
 }

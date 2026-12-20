@@ -149,10 +149,7 @@ struct StarterPack: Identifiable, Hashable, Sendable {
 
     /// The link a pack is shared with: opens in-app on Modula, in a browser
     /// elsewhere. The id is path-escaped; ids are server-issued slugs.
-    var shareURL: URL? {
-        guard let escaped = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return nil }
-        return URL(string: "https://modula.digital/starter-packs/\(escaped)")
-    }
+    var shareURL: URL? { id.isEmpty ? nil : ModulaShareLink.starterPack(id) }
 }
 
 /// The result of one-tap follow-all, parsed from the server's per-member

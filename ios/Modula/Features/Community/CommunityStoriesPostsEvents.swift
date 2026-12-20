@@ -45,10 +45,6 @@ struct CommunityStoriesFeedView: View {
 
     private var accent: Color { app.appearance.liveAccent }
     private var groups: [StoryGroup] { app.stories.trayGroups }
-    private var others: [StoryGroup] { groups.filter { !$0.isOwn && $0.hasStories } }
-    private var unseen: [StoryGroup] { others.filter { $0.ring == .unseen } }
-    /// The big card: the first unseen story, else the most recent one.
-    private var featured: StoryGroup? { unseen.first ?? others.first }
 
     var body: some View {
         ScrollView {
@@ -75,7 +71,7 @@ struct CommunityStoriesFeedView: View {
         }
         .modulaCanvas()
         .modulaSoftScrollEdge()
-        .refreshable { await app.stories.refresh() }
+        .modulaRefreshable { await app.stories.refresh() }
         .navigationTitle("Stories")
         .navigationBarTitleDisplayMode(.inline)
         .task { await app.stories.loadIfNeeded() }
@@ -84,6 +80,15 @@ struct CommunityStoriesFeedView: View {
 
     @ViewBuilder
     private var storiesTab: some View {
+        // Batch P: featured, the New section and the Following section
+        // each re-filtered the groups through computed copies (others
+        // up to seven times when both sections show). Same filters in
+        // the same order, bound once; the big card is still the first
+        // unseen story, else the most recent one.
+        let groups = self.groups
+        let others = groups.filter { !$0.isOwn && $0.hasStories }
+        let unseen = others.filter { $0.ring == .unseen }
+        let featured = unseen.first ?? others.first
         if let message = app.stories.actionError {
             CommunityStateBanner(message: message, symbol: "exclamationmark.triangle")
         }
@@ -541,7 +546,7 @@ struct CommunityEventDetailView: View {
                 Divider()
                 ModulaInfoRow(symbol: event.location.type == "online" ? "video" : "mappin.and.ellipse", tint: accent,
                                  title: event.location.name ?? locationLabel(event.location.type),
-                                 subtitle: event.location.type == "online" ? "Live on Modula" : "Event location")
+                                 subtitle: event.location.type == "online" ? "Live on modula" : "Event location")
                 Divider()
                 ModulaInfoRow(symbol: "person.2", tint: accent,
                                  title: event.attendanceSummary,

@@ -90,7 +90,7 @@ struct AuthGlassField<Focus: Hashable>: View {
                     .font(.body.weight(.medium))
                     .foregroundStyle(hasError ? Color.red : (isFocused ? accent : restingInk))
                     .frame(width: iconWidth)
-                    .contentTransition(.symbolEffect(.replace))
+                    .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
                     .accessibilityHidden(true)
                 ZStack(alignment: .leading) {
                     Text(title)
@@ -114,7 +114,7 @@ struct AuthGlassField<Focus: Hashable>: View {
                         Image(systemName: revealed ? "eye.slash" : "eye")
                             .font(.body.weight(.medium))
                             .foregroundStyle(restingInk)
-                            .contentTransition(.symbolEffect(.replace))
+                            .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
                             .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
                     }
                     .buttonStyle(.plain)
@@ -1056,6 +1056,7 @@ struct AuthPasswordRequirement: View {
     static let minimumLength = 10
     let password: String
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let minimum = Self.minimumLength
@@ -1063,7 +1064,7 @@ struct AuthPasswordRequirement: View {
         Label("At least \(minimum) characters", systemImage: met ? "checkmark.circle.fill" : "circle")
             .font(.footnote)
             .foregroundStyle(met ? app.appearance.liveAccent : Color.secondary)
-            .contentTransition(.symbolEffect(.replace))
+            .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
             .accessibilityLabel(met ? "Password meets the \(minimum) character minimum" : "Password needs at least \(minimum) characters")
     }
 }

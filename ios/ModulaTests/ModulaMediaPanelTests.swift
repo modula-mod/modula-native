@@ -882,3 +882,139 @@ final class ComposerLibraryOverhaulTests: XCTestCase {
         XCTAssertFalse(state.mediaPanelOpen)
     }
 }
+
+// MARK: - Full-screen video player logic (2026-12-15)
+
+/// Pure arithmetic only: no AVFoundation, no network asset, and no result
+/// here is device proof.
+final class ModulaVideoPlayerLogicTests: XCTestCase {
+    func testClockHoursZeroAndIndefinite() {
+        XCTAssertEqual(ModulaVideoPlayerLogic.clock(0), "0:00")
+        XCTAssertEqual(ModulaVideoPlayerLogic.clock(7), "0:07")
+        XCTAssertEqual(ModulaVideoPlayerLogic.clock(83), "1:23")
+        XCTAssertEqual(ModulaVideoPlayerLogic.clock(3661), "1:01:01")
+        XCTAssertEqual(ModulaVideoPlayerLogic.clock(-5), "0:00")
+        XCTAssertEqual(ModulaVideoPlayerLogic.clock(.infinity), "0:00")
+        XCTAssertEqual(ModulaVideoPlayerLogic.clock(.nan), "0:00")
+        XCTAssertEqual(ModulaPlaybackPositions.clock(3661), "1:01:01")
+    }
+
+    /// The 2026-12-16 phone screenshot: a finished three-second clip
+    /// reading "0:03" beside "0:00". The right-hand label is the total
+    /// now, elapsed floors, and the end snaps to that total.
+    func testElapsedBesideATotalNeverReadsAsBroken() {
+        XCTAssertEqual(ModulaVideoPlayerLogic.elapsedClock(elapsed: 0, duration: 3), "0:00")
+        XCTAssertEqual(ModulaVideoPlayerLogic.elapsedClock(elapsed: 3, duration: 3), "0:03")
+        XCTAssertEqual(ModulaVideoPlayerLogic.clock(3), "0:03")
+        XCTAssertEqual(ModulaVideoPlayerLogic.elapsedClock(elapsed: 2.9, duration: 10), "0:02",
+                       "elapsed never rounds up into a second that has not played")
+        XCTAssertEqual(ModulaVideoPlayerLogic.elapsedClock(elapsed: 3.6, duration: 3.6), "0:04",
+                       "a finished clip matches its own total")
+        XCTAssertEqual(ModulaVideoPlayerLogic.elapsedClock(elapsed: 9, duration: 3), "0:03")
+        XCTAssertEqual(ModulaVideoPlayerLogic.elapsedClock(elapsed: -2, duration: 3), "0:00")
+        XCTAssertEqual(ModulaVideoPlayerLogic.elapsedClock(elapsed: .nan, duration: 3), "0:00")
+        XCTAssertEqual(ModulaVideoPlayerLogic.elapsedClock(elapsed: 3661, duration: 7200), "1:01:01")
+    }
+
+    func testPrimaryActionAndEndedTolerance() {
+        // The engine ticks every 0.25 s, so a finished clip can publish
+        // progress a tick short of 1 and still be over.
+        XCTAssertTrue(ModulaVideoPlayerLogic.isEnded(progress: 0.92, duration: 3, wantsPlayback: false))
+        XCTAssertFalse(ModulaVideoPlayerLogic.isEnded(progress: 0.97, duration: 600, wantsPlayback: false),
+                       "eighteen seconds left is not the end")
+        XCTAssertFalse(ModulaVideoPlayerLogic.isEnded(progress: .nan, duration: 3, wantsPlayback: false))
+        XCTAssertFalse(ModulaVideoPlayerLogic.isEnded(progress: 1, duration: 0, wantsPlayback: false))
+        XCTAssertEqual(ModulaVideoPlayerLogic.primaryAction(progress: 1, duration: 3, wantsPlayback: false), .replay)
+        XCTAssertEqual(ModulaVideoPlayerLogic.primaryAction(progress: 0.5, duration: 3, wantsPlayback: false), .play)
+        XCTAssertEqual(ModulaVideoPlayerLogic.primaryAction(progress: 0.5, duration: 3, wantsPlayback: true), .pause)
+        XCTAssertEqual(ModulaVideoPlayerLogic.primaryAction(progress: 0, duration: 0, wantsPlayback: false), .play,
+                       "an unknown length still gets a clear play")
+    }
+
+    func testSlimTrackAndControlRowWrapping() {
+        XCTAssertEqual(ModulaVideoPlayerLogic.timelineTrackHeight(scrubbing: false), 4)
+        XCTAssertEqual(ModulaVideoPlayerLogic.timelineTrackHeight(scrubbing: true), 7)
+        // Six 44 pt controls: one row on a 390 pt phone, wrapped on a
+        // 320 pt one and at accessibility sizes, never squeezed.
+        XCTAssertFalse(ModulaVideoPlayerLogic.controlRowWraps(
+            panelWidth: ModulaVideoPlayerLogic.panelWidth(available: 390),
+            controlCount: 6, accessibilitySize: false))
+        XCTAssertTrue(ModulaVideoPlayerLogic.controlRowWraps(
+            panelWidth: ModulaVideoPlayerLogic.panelWidth(available: 320),
+            controlCount: 6, accessibilitySize: false))
+        XCTAssertFalse(ModulaVideoPlayerLogic.controlRowWraps(
+            panelWidth: ModulaVideoPlayerLogic.panelWidth(available: 320),
+            controlCount: 5, accessibilitySize: false))
+        XCTAssertTrue(ModulaVideoPlayerLogic.controlRowWraps(
+            panelWidth: 640, controlCount: 4, accessibilitySize: true))
+        XCTAssertFalse(ModulaVideoPlayerLogic.controlRowWraps(
+            panelWidth: 640, controlCount: 0, accessibilitySize: true))
+    }
+
+    func testShortClipAndTimelineThresholds() {
+        XCTAssertFalse(ModulaVideoPlayerLogic.showsSkip(duration: 3))
+        XCTAssertFalse(ModulaVideoPlayerLogic.showsSkip(duration: 15))
+        XCTAssertTrue(ModulaVideoPlayerLogic.showsSkip(duration: 16))
+        XCTAssertFalse(ModulaVideoPlayerLogic.hasTimeline(duration: 0))
+        XCTAssertFalse(ModulaVideoPlayerLogic.hasTimeline(duration: .infinity))
+        XCTAssertTrue(ModulaVideoPlayerLogic.hasTimeline(duration: 3))
+        XCTAssertTrue(ModulaVideoPlayerLogic.isEnded(progress: 1, duration: 3, wantsPlayback: false))
+        XCTAssertFalse(ModulaVideoPlayerLogic.isEnded(progress: 1, duration: 3, wantsPlayback: true))
+    }
+
+    func testAutoHideOnlyWhilePlayingAndUnneeded() {
+        func can(_ state: MediaPlaybackState, scrubbing: Bool = false, panel: Bool = false,
+                 voiceOver: Bool = false, switchControl: Bool = false) -> Bool {
+            ModulaVideoPlayerLogic.canAutoHide(state: state, scrubbing: scrubbing, panelOpen: panel,
+                                               voiceOver: voiceOver, switchControl: switchControl)
+        }
+        XCTAssertTrue(can(.playing))
+        for state in [MediaPlaybackState.idle, .preparing, .ready, .paused, .stalled, .failed] {
+            XCTAssertFalse(can(state), "\(state)")
+        }
+        XCTAssertFalse(can(.playing, scrubbing: true))
+        XCTAssertFalse(can(.playing, panel: true))
+        XCTAssertFalse(can(.playing, voiceOver: true))
+        XCTAssertFalse(can(.playing, switchControl: true))
+    }
+
+    func testAspectFitAndFitFillAvailability() {
+        let bounds = CGSize(width: 400, height: 800)
+        XCTAssertEqual(ModulaVideoPlayerLogic.fitSize(video: CGSize(width: 1920, height: 1080), in: bounds),
+                       CGSize(width: 400, height: 225))
+        XCTAssertEqual(ModulaVideoPlayerLogic.fitSize(video: nil, in: bounds), bounds)
+        XCTAssertEqual(ModulaVideoPlayerLogic.fitSize(video: .zero, in: bounds), bounds)
+        XCTAssertTrue(ModulaVideoPlayerLogic.showsFitFill(video: CGSize(width: 1920, height: 1080), in: bounds))
+        XCTAssertFalse(ModulaVideoPlayerLogic.showsFitFill(video: CGSize(width: 400, height: 800), in: bounds))
+        XCTAssertFalse(ModulaVideoPlayerLogic.showsFitFill(video: nil, in: bounds))
+    }
+
+    func testBufferedRangesKeepGapsAndClamp() {
+        let ranges = ModulaVideoPlayerLogic.normalizedRanges(
+            [(start: 50, duration: 10), (start: -5, duration: 15), (start: 90, duration: 40),
+             (start: 20, duration: 0)], duration: 100)
+        XCTAssertEqual(ranges, [0...0.1, 0.5...0.6, 0.9...1])
+        XCTAssertEqual(ModulaVideoPlayerLogic.normalizedRanges([(start: 0, duration: 1)], duration: 0), [])
+    }
+
+    func testPanelWidthAndRatesAndSteps() {
+        XCTAssertEqual(ModulaVideoPlayerLogic.panelWidth(available: 320), 288)
+        XCTAssertEqual(ModulaVideoPlayerLogic.panelWidth(available: 430), 398)
+        XCTAssertEqual(ModulaVideoPlayerLogic.panelWidth(available: 1180), 640)
+        XCTAssertEqual(ModulaVideoPlayerLogic.rates, [0.5, 0.75, 1, 1.25, 1.5, 2])
+        XCTAssertEqual(ModulaVideoPlayerLogic.validatedRate(0.75), 0.75)
+        XCTAssertEqual(ModulaVideoPlayerLogic.validatedRate(3), 1)
+        XCTAssertEqual(ModulaVideoPlayerLogic.validatedRate(.nan), 1)
+        XCTAssertEqual(ModulaVideoPlayerLogic.adjustableStep(duration: 600), 10)
+        XCTAssertEqual(ModulaVideoPlayerLogic.adjustableStep(duration: 30), 3)
+        XCTAssertEqual(ModulaVideoPlayerLogic.adjustableStep(duration: 0), 0)
+    }
+
+    func testCaptionsAndQualityGatesStayHonest() {
+        XCTAssertFalse(ModulaVideoStreamLogic.showsCaptionsControl(hasCaptions: nil))
+        XCTAssertFalse(ModulaVideoStreamLogic.showsCaptionsControl(hasCaptions: false))
+        XCTAssertTrue(ModulaVideoStreamLogic.showsCaptionsControl(hasCaptions: true))
+        XCTAssertFalse(ModulaVideoStreamLogic.isAdaptiveStream(URL(string: "https://example.com/a.mov")))
+        XCTAssertTrue(ModulaVideoStreamLogic.isAdaptiveStream(URL(string: "https://example.com/a.m3u8")))
+    }
+}

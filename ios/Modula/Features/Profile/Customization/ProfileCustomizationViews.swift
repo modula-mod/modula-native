@@ -244,6 +244,16 @@ struct FeaturedModulesEditor: View {
             HapticEngine.shared.play(.success)
             return true
         }
+        // Find 549: the drag this chip already offers a finger, named for
+        // assistive technology with the real module name. A drop point is
+        // offered only where the touch drop is actually accepted (a
+        // featured chip, while writable); tapping stays the non-drag way.
+        .accessibilityDragPoint(.center,
+                                description: Text(verbatim: "Drag \(product.name)"),
+                                isEnabled: writable)
+        .accessibilityDropPoint(.center,
+                                description: Text(verbatim: "Drop before \(product.name) in Featured"),
+                                isEnabled: writable && isFeatured)
         .accessibilityLabel(product.name)
         .accessibilityHint(isFeatured ? "Remove from featured" : "Feature on your profile")
         .accessibilityAddTraits(isFeatured ? .isSelected : [])

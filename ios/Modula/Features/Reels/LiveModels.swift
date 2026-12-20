@@ -58,6 +58,18 @@ struct LiveHost: Equatable, Sendable {
     }
 }
 
+/// The viewer context the server returns ONLY on GET one stream
+/// (domains/live service getStream/viewerContext; list, PATCH and
+/// go-live DTOs omit it). Optional on the stream so "not reported"
+/// never overwrites a known role with false. Note the server sets
+/// isModerator for the host too.
+struct LiveViewerContext: Equatable, Sendable {
+    var isHost: Bool
+    var isModerator: Bool
+    var isMuted: Bool
+    var isBanned: Bool
+}
+
 struct LiveStream: Identifiable, Equatable, Sendable {
     var id: String
     var host: LiveHost
@@ -74,6 +86,12 @@ struct LiveStream: Identifiable, Equatable, Sendable {
     var replayReelId: String?
     var createdAt: Date?
     var updatedAt: Date?
+    var viewerContext: LiveViewerContext? = nil
+
+    var isHost: Bool { viewerContext?.isHost ?? false }
+    var isModerator: Bool { viewerContext?.isModerator ?? false }
+    var isMuted: Bool { viewerContext?.isMuted ?? false }
+    var isBanned: Bool { viewerContext?.isBanned ?? false }
 
     var displayTitle: String { title.isEmpty ? "Untitled live" : title }
     var isLive: Bool { status == .live }
@@ -190,6 +208,102 @@ struct LiveChatSendState: Equatable {
 
     mutating func discard(failedId: UUID) {
         failed.removeAll { $0.id == failedId }
+    }
+}
+
+struct LiveModerator: Identifiable, Equatable, Sendable {
+    var id: String { actorId }
+    var actorId: String
+    var handle: String
+    var displayName: String?
+}
+
+/// Find 431: the host's mid-stream safety state. It only ever holds what
+/// the server confirmed -- a title or chat-mode change is adopted from
+/// the PATCH response (server updateStream allows both while scheduled
+/// OR live, and sendChat enforces open/slow/followers/off, with the host
+/// and moderators exempt from "off"), never optimistically at the tap.
+/// Pausing remembers the mode it interrupted so resuming restores slow or
+/// followers-only instead of silently reopening the room to everyone.
+struct LiveControlState: Equatable, Sendable {
+    private(set) var stream: LiveStream
+    private(set) var modeBeforePause: LiveChatMode?
+
+    init(stream: LiveStream) { self.stream = stream }
+
+    var resumeMode: LiveChatMode { modeBeforePause ?? .open }
+
+    /// Adopts a server-confirmed stream -- a PATCH response, an
+    /// immediate refetch after an unknown-outcome failure, or the
+    /// host's 15-second poll, so the host can never diverge from the
+    /// server indefinitely. A different stream's response, or one
+    /// the server stamped before the state already held (a GET that
+    /// raced a PATCH), changes nothing; the next poll self-heals.
+    /// A response without viewer context (PATCH) keeps the known role.
+    @discardableResult
+    mutating func confirm(_ fresh: LiveStream) -> Bool {
+        guard fresh.id == stream.id, !LiveSafetyPolicy.isStale(fresh: fresh, current: stream) else { return false }
+        if fresh.chatMode == .off, stream.chatMode != .off {
+            modeBeforePause = stream.chatMode
+        } else if fresh.chatMode != .off {
+            modeBeforePause = nil
+        }
+        stream = LiveSafetyPolicy.preservingContext(fresh: fresh, current: stream)
+        return true
+    }
+}
+
+enum LiveSafetyPolicy {
+    /// Every mode the server enforces (live_streams.chat_mode CHECK).
+    static let modes: [LiveChatMode] = [.open, .slow, .followers, .off]
+    /// Server title bounds (LIVE_TITLE_MIN/MAX_LENGTH); the server
+    /// re-checks, this only stops a doomed round-trip.
+    static let titleMaxLength = 140
+
+    static func validatedTitle(_ raw: String) -> String? {
+        let title = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, title.count <= titleMaxLength else { return nil }
+        return title
+    }
+
+    /// The server stamps updated_at on every stream change (PATCH,
+    /// lifecycle, heartbeat count), so a strictly older stamp is a
+    /// response that raced a newer one. Equal or missing stamps are
+    /// adopted, so reconciliation can never wedge.
+    static func isStale(fresh: LiveStream, current: LiveStream) -> Bool {
+        guard let freshAt = fresh.updatedAt, let currentAt = current.updatedAt else { return false }
+        return freshAt < currentAt
+    }
+
+    static func preservingContext(fresh: LiveStream, current: LiveStream) -> LiveStream {
+        var fresh = fresh
+        if fresh.viewerContext == nil { fresh.viewerContext = current.viewerContext }
+        return fresh
+    }
+
+    /// A viewer's poll adopts the whole fresh stream -- title correction,
+    /// chat pause and the viewer context (moderator/muted/banned)
+    /// included -- not only the ended state. A response for another
+    /// stream, or a stale one, is ignored.
+    static func adopted(fresh: LiveStream, current: LiveStream) -> LiveStream {
+        guard fresh.id == current.id, !isStale(fresh: fresh, current: current) else { return current }
+        return preservingContext(fresh: fresh, current: current)
+    }
+
+    /// Exactly the server's sendChat gate the client can know: a ban
+    /// or mute stops everyone (mute is checked before the exemption),
+    /// and "off" exempts the host and moderators. Followers-only and
+    /// slow mode stay server-enforced on send, with its own error.
+    static func canComment(_ stream: LiveStream) -> Bool {
+        guard !stream.isBanned, !stream.isMuted else { return false }
+        return stream.chatMode != .off || stream.isHost || stream.isModerator
+    }
+
+    /// Delete/mute/ban are host-or-moderator on the server
+    /// (chatGuard/requireHostOrMod); a ban removes the power, a mute
+    /// does not. The server re-checks every call.
+    static func canModerate(_ stream: LiveStream) -> Bool {
+        (stream.isHost || stream.isModerator) && !stream.isBanned
     }
 }
 
@@ -351,6 +465,25 @@ enum LiveError: Error, LocalizedError, Equatable {
             return status >= 500
         default:
             return false
+        }
+    }
+
+    /// The same unknown-outcome rule for a safety or moderation change:
+    /// a lost answer may mean the change landed, so it is reconciled
+    /// by refetch, never reported as a known old state.
+    var outcomeUnknown: Bool { chatOutcomeUnknown }
+
+    /// Copy for a call that is not a chat send. The server reuses
+    /// LIVE_CHAT_FORBIDDEN for permission refusals on moderation and
+    /// moderator routes, and RATE_LIMITED is not about going live here.
+    func nonChatUserFacingMessage(change: Bool = true) -> String {
+        if change, outcomeUnknown {
+            return "Couldn't confirm that change. It may have taken effect."
+        }
+        switch self {
+        case .chatForbidden: return "You don't have permission to do that in this live."
+        case .rateLimited: return "Too many requests — wait a moment and try again."
+        default: return userFacingMessage
         }
     }
 
@@ -546,6 +679,14 @@ enum LivePayloadDecoder {
         guard let object,
               let id = object["id"]?.string ?? object["streamId"]?.string,
               let host = host(from: object) else { return nil }
+        // Present only on GET one stream; absent stays nil (see
+        // LiveViewerContext), never a fabricated all-false role.
+        let flags = [object["isHost"]?.bool, object["isModerator"]?.bool,
+                     object["isMuted"]?.bool, object["isBanned"]?.bool]
+        let context = flags.contains(where: { $0 != nil })
+            ? LiveViewerContext(isHost: flags[0] ?? false, isModerator: flags[1] ?? false,
+                                isMuted: flags[2] ?? false, isBanned: flags[3] ?? false)
+            : nil
         return LiveStream(
             id: id,
             host: host,
@@ -562,7 +703,8 @@ enum LivePayloadDecoder {
                 ?? object["recordingURL"]?.string.flatMap(URL.init(string:)),
             replayReelId: object["replayReelId"]?.string ?? object["replayReelID"]?.string,
             createdAt: date(from: object["createdAt"]),
-            updatedAt: date(from: object["updatedAt"])
+            updatedAt: date(from: object["updatedAt"]),
+            viewerContext: context
         )
     }
 
@@ -679,6 +821,21 @@ enum LivePayloadDecoder {
             )
         }
         return (count, viewers)
+    }
+
+    /// Server shape: {moderators: [{actorId, handle, displayName,
+    /// avatarUrl, grantedBy, grantedAt}]}. Entries without an actor id
+    /// are dropped, never invented.
+    static func moderators(from value: JSONValue?) -> [LiveModerator] {
+        let items = value?["moderators"]?.array ?? value?["items"]?.array ?? []
+        return items.compactMap { item in
+            guard let actorId = item["actorId"]?.string, !actorId.isEmpty else { return nil }
+            return LiveModerator(
+                actorId: actorId,
+                handle: item["handle"]?.string ?? "",
+                displayName: item["displayName"]?.string
+            )
+        }
     }
 
     static func isFollowing(from value: JSONValue?) -> Bool? {

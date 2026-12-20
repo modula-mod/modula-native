@@ -133,8 +133,84 @@ enum ModulaPlural {
 
 // MARK: - Summary
 
+/// Everything the "at a glance" sheet shows beyond the four headline
+/// counts, computed from the posts actually loaded — nothing here is
+/// estimated, fetched, or carried over from another feed.
+struct HomeGlanceStats: Equatable {
+    struct AuthorActivity: Identifiable, Equatable {
+        let author: SocialAuthor
+        let postCount: Int
+        var id: String { author.id }
+    }
+
+    /// Most active authors, most posts first (display name breaks
+    /// ties), top 3.
+    let authors: [AuthorActivity]
+    /// The loaded post with the most likes; nil when none has any.
+    let mostLiked: SocialPost?
+    /// Per-post media mix: every loaded post counted exactly once —
+    /// a video post if it carries any video, else a photo post if it
+    /// carries any other media, else text only. Sums to the loaded
+    /// post count.
+    let photoPosts: Int
+    let videoPosts: Int
+    let textOnlyPosts: Int
+    /// Mean likes per loaded post.
+    let likesPerPost: Double
+    /// `likesPerPost` as a fraction of the most-liked post's count —
+    /// the likes bar's scale, so a bar is always a real proportion.
+    let likesPerPostFraction: Double
+    /// Posts with media as a fraction of all loaded posts.
+    let mediaShare: Double
+
+    static func compute(from posts: [SocialPost]) -> HomeGlanceStats {
+        var byAuthor: [String: (author: SocialAuthor, count: Int)] = [:]
+        var photo = 0
+        var video = 0
+        var textOnly = 0
+        var mostLiked: SocialPost?
+        for post in posts {
+            if let author = post.author {
+                let entry = byAuthor[author.id] ?? (author: author, count: 0)
+                byAuthor[author.id] = (author: entry.author, count: entry.count + 1)
+            }
+            if post.media.contains(where: \.isVideo) {
+                video += 1
+            } else if post.hasMedia {
+                photo += 1
+            } else {
+                textOnly += 1
+            }
+            if post.likeCount > 0, post.likeCount > (mostLiked?.likeCount ?? 0) {
+                mostLiked = post
+            }
+        }
+        let authors = byAuthor.values
+            .map { AuthorActivity(author: $0.author, postCount: $0.count) }
+            .sorted { lhs, rhs in
+                if lhs.postCount != rhs.postCount { return lhs.postCount > rhs.postCount }
+                return lhs.author.displayName.localizedCaseInsensitiveCompare(rhs.author.displayName) == .orderedAscending
+            }
+            .prefix(3)
+        let likes = posts.reduce(0) { $0 + $1.likeCount }
+        let perPost = posts.isEmpty ? 0 : Double(likes) / Double(posts.count)
+        let best = Double(mostLiked?.likeCount ?? 0)
+        return HomeGlanceStats(
+            authors: Array(authors),
+            mostLiked: mostLiked,
+            photoPosts: photo,
+            videoPosts: video,
+            textOnlyPosts: textOnly,
+            likesPerPost: perPost,
+            likesPerPostFraction: best > 0 ? perPost / best : 0,
+            mediaShare: posts.isEmpty ? 0 : Double(posts.filter(\.hasMedia).count) / Double(posts.count)
+        )
+    }
+}
+
 struct HomeSummarySheet: View {
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
 
     private var feedID: String {
         if case .home(let feedID) = app.navigation.currentRoute { return feedID }
@@ -153,19 +229,28 @@ struct HomeSummarySheet: View {
         return HomeFeedSegment.unloaded(id: feedID).title
     }
 
-    private var summary: FeedSummary {
+    /// The posts this sheet may describe: the ones loaded for this feed
+    /// right now, from the same source the headline summary reads.
+    private var loadedPosts: [SocialPost] {
         if isServerFeed {
-            let posts = app.feeds.detailState(for: feedID).items.compactMap { item -> SocialPost? in
+            return app.feeds.detailState(for: feedID).items.compactMap { item -> SocialPost? in
                 if case .post(let post) = item.payload { return post }
                 return nil
             }
-            return FeedSummary.aggregate(from: posts, rankingVersion: nil)
+        }
+        return app.home.visiblePosts(for: mode)
+    }
+
+    private var summary: FeedSummary {
+        if isServerFeed {
+            return FeedSummary.aggregate(from: loadedPosts, rankingVersion: nil)
         }
         return app.home.summary(for: mode)
     }
 
     var body: some View {
         let summary = self.summary
+        let glance = HomeGlanceStats.compute(from: loadedPosts)
         ModulaGlassSheetScaffold(
             title: "\(feedTitle) at a glance",
             subtitle: summary.postCount == 0 ? nil : "Across the \(ModulaPlural.count(summary.postCount, "post")) loaded right now.",
@@ -181,44 +266,226 @@ struct HomeSummarySheet: View {
                 .frame(maxWidth: .infinity).padding(.vertical, 28)
                 .modulaGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false)
             } else {
-                ModulaGlassGroup(spacing: 10) {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                        stat("Posts", summary.postCount, "text.alignleft")
-                        stat("Likes", summary.likeCount, "heart.fill")
-                        stat("Replies", summary.replyCount, "bubble.left.and.bubble.right.fill")
-                        stat("With media", summary.mediaCount, "photo.fill")
-                        if summary.moduleCount > 0 { stat("Module posts", summary.moduleCount, "shippingbox.fill") }
+                statStrip(summary: summary, glance: glance)
+                if let mostLiked = glance.mostLiked {
+                    ModulaGlassSheetSection(title: "Most liked post") {
+                        mostLikedRow(mostLiked)
                     }
                 }
-                if !summary.authorNames.isEmpty {
+                if !glance.authors.isEmpty {
                     ModulaGlassSheetSection(title: "Most active") {
-                        ForEach(Array(summary.authorNames.enumerated()), id: \.offset) { i, name in
+                        ForEach(Array(glance.authors.enumerated()), id: \.element.id) { i, activity in
                             if i > 0 { ModulaGlassRowDivider() }
-                            HStack(spacing: 12) {
-                                ModulaAvatar(initials: String(name.prefix(2)).uppercased(), size: 32, name: name)
-                                Text(name).font(.body.weight(.medium)).lineLimit(2)
-                                Spacer()
-                                if i == 0 { Image(systemName: "crown.fill").foregroundStyle(.yellow).accessibilityLabel("Most posts") }
-                            }
-                            .padding(.horizontal, 16).padding(.vertical, 10)
+                            authorRow(activity, topCount: glance.authors.first?.postCount ?? 1)
                         }
                     }
+                }
+                ModulaGlassSheetSection(title: "Media mix") {
+                    mediaMix(summary: summary, glance: glance)
                 }
             }
         }
     }
 
-    private func stat(_ title: String, _ value: Int, _ symbol: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            ModulaGlassSheetIcon(symbol: symbol)
-            Text(value.formatted()).font(.title2.weight(.bold)).monospacedDigit().contentTransition(.numericText())
-            Text(title).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+    // MARK: Compact stat strip
+
+    /// The four headline counts in one compact card — a quarter of the
+    /// old 2x2 grid's height — with two proportional bars underneath.
+    private func statStrip(summary: FeedSummary, glance: HomeGlanceStats) -> some View {
+        ModulaGlassSheetSection {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 8) {
+                    miniStat("Posts", summary.postCount, "text.alignleft")
+                    miniStat("Likes", summary.likeCount, "heart.fill")
+                    miniStat("Replies", summary.replyCount, "bubble.left.and.bubble.right.fill")
+                    miniStat("With media", summary.mediaCount, "photo.fill")
+                }
+                Divider()
+                microBar(
+                    label: "Likes per post",
+                    detail: "\(glance.likesPerPost.formatted(.number.precision(.fractionLength(1)))) on average",
+                    fraction: glance.likesPerPostFraction
+                )
+                microBar(
+                    label: "Media share",
+                    detail: "\(summary.mediaCount) of \(summary.postCount)",
+                    fraction: glance.mediaShare
+                )
+                if summary.moduleCount > 0 {
+                    Text("Including \(ModulaPlural.count(summary.moduleCount, "module post")).")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: false)
+    }
+
+    private func miniStat(_ title: String, _ value: Int, _ symbol: String) -> some View {
+        VStack(spacing: 3) {
+            Image(systemName: symbol)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(value.formatted())
+                .font(.title3.weight(.bold))
+                .monospacedDigit()
+                .contentTransition(.numericText())
+            Text(title)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(title), \(value)")
+    }
+
+    private func microBar(label: String, detail: String, fraction: Double) -> some View {
+        HStack(spacing: 10) {
+            Text(label)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 76, alignment: .leading)
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.secondary.opacity(0.18))
+                    Capsule().fill(Color.primary.opacity(0.55))
+                        .frame(width: max(0, min(1, fraction)) * geo.size.width)
+                }
+            }
+            .frame(height: 4)
+            Text(detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(label), \(detail)")
+    }
+
+    // MARK: Most liked post
+
+    /// Opens the post itself: the feed has no scroll-to-post mechanism,
+    /// so the row goes to the post's own page rather than pretending
+    /// to jump within the feed.
+    private func mostLikedRow(_ post: SocialPost) -> some View {
+        Button {
+            dismiss()
+            app.navigation.open(.post(post.id, .root))
+        } label: {
+            HStack(spacing: 12) {
+                if let author = post.author {
+                    ModulaAvatar(
+                        initials: String(author.displayName.prefix(2)).uppercased(),
+                        url: author.avatarURL, size: 32, name: author.displayName
+                    )
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    if let author = post.author {
+                        Text(author.displayName).font(.body.weight(.medium)).lineLimit(1)
+                    }
+                    if let text = post.text, !text.isEmpty {
+                        Text(text).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    } else if post.hasMedia {
+                        Text("Media post").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                Label(post.likeCount.formatted(), systemImage: "heart.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.98, haptic: .navigation))
+        .accessibilityLabel("Most liked post by \(post.author?.displayName ?? "an unknown author"), \(ModulaPlural.count(post.likeCount, "like"))")
+        .accessibilityHint("Opens the post")
+        .accessibilityIdentifier("home.summary.most-liked")
+    }
+
+    // MARK: Most active
+
+    private func authorRow(_ activity: HomeGlanceStats.AuthorActivity, topCount: Int) -> some View {
+        Button {
+            dismiss()
+            app.navigation.open(.profile(activity.author.routeID, .overview))
+        } label: {
+            HStack(spacing: 12) {
+                ModulaAvatar(
+                    initials: String(activity.author.displayName.prefix(2)).uppercased(),
+                    url: activity.author.avatarURL, size: 32, name: activity.author.displayName
+                )
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(activity.author.displayName)
+                        .font(.body.weight(.medium))
+                        .lineLimit(1)
+                        .foregroundStyle(.primary)
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.secondary.opacity(0.18)).frame(width: 72, height: 4)
+                        Capsule().fill(Color.primary.opacity(0.55))
+                            .frame(width: 72 * (topCount > 0 ? Double(activity.postCount) / Double(topCount) : 0), height: 4)
+                    }
+                }
+                Spacer(minLength: 0)
+                Text(ModulaPlural.count(activity.postCount, "post"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.98, haptic: .navigation))
+        .accessibilityLabel("\(activity.author.displayName), \(ModulaPlural.count(activity.postCount, "post"))")
+        .accessibilityHint("Opens their identity")
+        .accessibilityIdentifier("home.summary.author.\(activity.author.id)")
+    }
+
+    // MARK: Media mix
+
+    /// One segmented bar, segments exactly proportional to the loaded
+    /// posts in each bucket, with the counts beside it.
+    private func mediaMix(summary: FeedSummary, glance: HomeGlanceStats) -> some View {
+        let total = Double(max(1, summary.postCount))
+        return VStack(alignment: .leading, spacing: 10) {
+            GeometryReader { geo in
+                HStack(spacing: 2) {
+                    if glance.videoPosts > 0 {
+                        Capsule().fill(Color.primary.opacity(0.85))
+                            .frame(width: geo.size.width * Double(glance.videoPosts) / total)
+                    }
+                    if glance.photoPosts > 0 {
+                        Capsule().fill(Color.primary.opacity(0.5))
+                            .frame(width: geo.size.width * Double(glance.photoPosts) / total)
+                    }
+                    if glance.textOnlyPosts > 0 {
+                        Capsule().fill(Color.secondary.opacity(0.3))
+                            .frame(width: geo.size.width * Double(glance.textOnlyPosts) / total)
+                    }
+                }
+            }
+            .frame(height: 8)
+            HStack(spacing: 14) {
+                mixLegend(symbol: "video.fill", label: "Videos", count: glance.videoPosts)
+                mixLegend(symbol: "photo.fill", label: "Photos", count: glance.photoPosts)
+                mixLegend(symbol: "text.alignleft", label: "Text only", count: glance.textOnlyPosts)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Media mix: \(glance.videoPosts) videos, \(glance.photoPosts) with photos, \(glance.textOnlyPosts) text only")
+    }
+
+    private func mixLegend(symbol: String, label: String, count: Int) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbol).font(.caption2).foregroundStyle(.secondary)
+            Text(label).font(.caption.weight(.medium))
+            Text(count.formatted()).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+        }
     }
 }
 
@@ -226,6 +493,14 @@ struct HomeSummarySheet: View {
 
 /// Former "Tools" sheet: refresh and Manage following now live in the Feeds sheet / accessory once each.
 typealias HomeFeedToolsSheet = HomeFeedsSheet
+
+extension Notification.Name {
+    /// The Feeds sheet (and the Home Board section) asking Home to
+    /// show its Board. The Board is Home-local state, not a route or
+    /// a feed, so this is the one hand-off; Home owns the state and
+    /// answers it by presenting the Board as a full-body panel.
+    static let modulaHomeShowBoard = Notification.Name("modula.home.showBoard")
+}
 
 struct HomeFeedsSheet: View {
     @Environment(AppEnvironment.self) private var app
@@ -259,12 +534,16 @@ struct HomeFeedsSheet: View {
     /// All My Feeds in pin order; before the list loads, the three Home
     /// modes, as today.
     private var sheetCards: [SheetFeedCard] {
+        // Board first, exactly as in the tabs: it was missing from this
+        // grid altogether. Never pinned or unpinned -- pins are feed
+        // state and the Board is not a feed.
+        let board = SheetFeedCard(id: "board", title: "Board", blurb: "Your widgets and console", symbol: "square.grid.2x2", pinned: nil)
         if app.feeds.myFeeds.isEmpty {
-            return HomeMode.allCases.map {
+            return [board] + HomeMode.allCases.map {
                 SheetFeedCard(id: $0.rawValue, title: $0.heroSubtitle, blurb: $0.feedBlurb, symbol: $0.feedSymbol, pinned: nil)
             }
         }
-        return app.feeds.myFeeds.map { feed in
+        return [board] + app.feeds.myFeeds.map { feed in
             let blurb = HomeMode(rawValue: feed.id)?.feedBlurb ?? feed.description
             return SheetFeedCard(id: feed.id, title: feed.title, blurb: blurb, symbol: feed.symbol, pinned: app.feeds.isSegmentMember(feed))
         }
@@ -302,35 +581,37 @@ struct HomeFeedsSheet: View {
                 .accessibilityIdentifier("home.feeds.hide-modules")
             }
             ModulaGlassSheetSection {
-                ModulaListRow(title: "Manage following", subtitle: "Find people to follow or unfollow", symbol: "person.2", insets: true) {
+                ModulaListRow(title: "Manage following", subtitle: "Find people to follow or unfollow", symbol: "person.2", insets: true, action: {
                     dismiss()
                     app.navigation.open(.discover(.people))
                     HapticEngine.shared.play(.navigation)
-                }
+                })
                 .accessibilityIdentifier("home.feeds.following")
                 ModulaGlassRowDivider()
                 ModulaListRow(
                     title: "Muted words",
                     subtitle: app.home.mutedWords.isEmpty ? "Hide posts that mention a word or #tag" : "\(app.home.mutedWords.count) muted",
                     symbol: "text.badge.xmark",
-                    insets: true
-                ) {
-                    dismiss()
-                    app.navigation.open(.settings(.safety(.muted)))
-                    HapticEngine.shared.play(.navigation)
-                }
+                    insets: true,
+                    action: {
+                        dismiss()
+                        app.navigation.open(.settings(.safety(.muted)))
+                        HapticEngine.shared.play(.navigation)
+                    }
+                )
                 .accessibilityIdentifier("home.feeds.muted-words")
                 ModulaGlassRowDivider()
                 ModulaListRow(
                     title: "All feeds",
                     subtitle: "Your saved timelines",
                     symbol: "rectangle.stack",
-                    insets: true
-                ) {
-                    dismiss()
-                    app.navigation.open(.feeds(.list))
-                    HapticEngine.shared.play(.navigation)
-                }
+                    insets: true,
+                    action: {
+                        dismiss()
+                        app.navigation.open(.feeds(.list))
+                        HapticEngine.shared.play(.navigation)
+                    }
+                )
                 .accessibilityIdentifier("home.feeds.all-feeds")
             }
         }
@@ -347,7 +628,11 @@ struct HomeFeedsSheet: View {
         let accent = app.appearance.liveAccent
         return ZStack(alignment: .bottomTrailing) {
             Button {
-                app.navigation.replaceContext(with: .home(card.id))
+                if card.id == "board" {
+                    NotificationCenter.default.post(name: .modulaHomeShowBoard, object: nil)
+                } else {
+                    app.navigation.replaceContext(with: .home(card.id))
+                }
                 HapticEngine.shared.play(.navigation)
                 dismiss()
             } label: {
@@ -468,6 +753,11 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     /// 2026-12-14 Board overhaul: the real Modula surfaces the Board was
     /// missing. Raw values are the stored ids — never rename a case.
     case notifications, inMail, scheduled, recents, stories
+    /// Find 447: the private long-range day grid, opt-in from the gallery.
+    case dayHeatmap
+    /// 2026-12-17 widget overhaul: Home's own sections as widgets — one
+    /// widget system, not two. Raw values are the stored ids — never rename a case.
+    case greeting, composer, connect, reels
     var id: Self { self }
 
     var title: String {
@@ -520,6 +810,11 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .scheduled: "Scheduled"
         case .recents: "Recents"
         case .stories: "Stories"
+        case .dayHeatmap: "Your Days"
+        case .greeting: "Greeting"
+        case .composer: "What's on your mind?"
+        case .connect: "modula Connect"
+        case .reels: "Reels"
         }
     }
 
@@ -573,6 +868,11 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .scheduled: "clock.badge.checkmark"
         case .recents: "clock.arrow.circlepath"
         case .stories: "circle.dashed"
+        case .dayHeatmap: "square.grid.3x3.fill"
+        case .greeting: "sun.max.fill"
+        case .composer: "square.and.pencil"
+        case .connect: "antenna.radiowaves.left.and.right"
+        case .reels: "play.rectangle.fill"
         }
     }
 
@@ -626,6 +926,11 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .scheduled: "Your next scheduled post, and any that failed"
         case .recents: "Places you opened recently on this iPhone"
         case .stories: "Stories from you and people you follow"
+        case .dayHeatmap: "Your days in Modula, private on this iPhone"
+        case .greeting: "The time of day, your name and the date"
+        case .composer: "Start a post, photo, video or article"
+        case .connect: "A look at phone numbers inside modula"
+        case .reels: "Short videos in modula"
         }
     }
 
@@ -668,6 +973,11 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         case .scheduled: [.medium, .small, .large]
         case .recents: [.medium, .large, .small]
         case .stories: [.medium, .small, .large, .pill]
+        case .dayHeatmap: [.medium, .large]
+        case .greeting: [.medium, .small, .large, .pill]
+        case .composer: [.medium, .pill]
+        case .connect: [.medium, .small, .pill]
+        case .reels: [.medium, .small, .pill]
         default: [.small, .medium, .circle, .pill, .large]
         }
     }
@@ -692,7 +1002,7 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .notifications, .messages, .inMail, .scheduled, .drafts,
              .modules, .moliboo, .molibooCare, .stories, .recents,
-             .trending, .callsFavourites:
+             .trending, .callsFavourites, .dayHeatmap:
             true
         default:
             false
@@ -704,9 +1014,10 @@ enum BoardWidgetKind: String, Codable, CaseIterable, Identifiable, Sendable {
     /// than ahead of everything the app actually knows. Gated kinds are
     /// absent. A test pins that this is every non-gated kind, once.
     static let galleryOrder: [BoardWidgetKind] = [
-        .notifications, .messages, .inMail, .molibooCare, .moliboo,
-        .drafts, .scheduled, .modules, .stories, .recents, .trending,
-        .callsFavourites, .quickActions, .activity, .streak,
+        .notifications, .greeting, .messages, .inMail, .composer, .molibooCare,
+        .moliboo, .drafts, .scheduled, .modules, .stories, .recents, .connect,
+        .reels, .trending,
+        .callsFavourites, .quickActions, .activity, .dayHeatmap, .streak,
         .nextEvent, .notes, .sticky, .checklist, .focus, .clock,
         .worldClock, .battery, .stopwatch, .countdown, .calculator,
         .converter, .tally, .habit, .mood, .water, .breathe,
@@ -885,6 +1196,104 @@ enum BoardScreenTime {
     }
 }
 
+/// Find 447: a private, shame-free long-range day grid over the real
+/// per-day seconds BoardStore already banks (board.activity.<day>, split
+/// at local midnight) and the days it recorded. Nothing new is collected,
+/// nothing leaves this iPhone, and the account-change purge already
+/// removes both key families. A blank day is only ever blank: it may be
+/// rest, a day before Modula was installed, or a day before tracking
+/// existed, so no copy here calls it a miss, a break or a loss, and no
+/// streak is computed at all.
+enum BoardDayHeatmap {
+    struct Day: Equatable, Sendable {
+        let date: Date
+        let seconds: TimeInterval
+        let recorded: Bool
+        let isFuture: Bool
+        var level: Int { BoardDayHeatmap.level(seconds: seconds, recorded: recorded) }
+    }
+
+    struct Month: Equatable, Sendable, Identifiable {
+        let start: Date
+        let activeDays: Int
+        let minutes: Int
+        var id: Date { start }
+    }
+
+    /// Fixed thresholds, never relative to the busiest day: a quiet week
+    /// must not be redrawn darker or paler by what another week did, and
+    /// a recorded day under a minute still counts as a day you were here.
+    static func level(seconds: TimeInterval, recorded: Bool) -> Int {
+        guard recorded || seconds > 0 else { return 0 }
+        switch seconds {
+        case ..<(5 * 60): return 1
+        case ..<(15 * 60): return 2
+        case ..<(30 * 60): return 3
+        default: return 4
+        }
+    }
+
+    /// Column-major weeks ending with the current week, aligned to the
+    /// calendar's first weekday. Days after today are marked future and
+    /// carry no seconds, whatever a clock change left in the store.
+    static func weeks(count: Int, now: Date, calendar: Calendar,
+                      recorded: Set<String>, seconds: (String) -> TimeInterval) -> [[Day]] {
+        let count = max(1, count)
+        let today = calendar.startOfDay(for: now)
+        let offset = (calendar.component(.weekday, from: today) - calendar.firstWeekday + 7) % 7
+        let thisWeek = calendar.date(byAdding: .day, value: -offset, to: today) ?? today
+        let start = calendar.date(byAdding: .day, value: -7 * (count - 1), to: thisWeek) ?? thisWeek
+        return (0..<count).map { week in
+            (0..<7).map { weekday in
+                let date = calendar.date(byAdding: .day, value: week * 7 + weekday, to: start) ?? start
+                let future = date > today
+                let key = BoardScreenTime.dayKey(date, calendar: calendar)
+                return Day(date: date,
+                           seconds: future ? 0 : max(0, seconds(key)),
+                           recorded: !future && recorded.contains(key),
+                           isFuture: future)
+            }
+        }
+    }
+
+    static func activeDays(_ days: [Day]) -> Int { days.filter { $0.level > 0 }.count }
+    static func minutes(_ days: [Day]) -> Int { Int(days.reduce(0) { $0 + $1.seconds } / 60) }
+
+    /// The settings sheet's fence, matching the tile's pause: the store
+    /// is not acting-aware, so the months in words are the main
+    /// account's days and are never shown while acting as another
+    /// identity (a paused tile deliberately opens its settings, so
+    /// this is the surface that would leak). Hide and Remove stay.
+    static func monthsInWordsVisible(hidden: Bool, isActingAsNonPrimary: Bool) -> Bool {
+        !hidden && !isActingAsNonPrimary
+    }
+
+    /// The grid in words, month by month: the text and VoiceOver
+    /// equivalent, so colour is never the only way the days can be read.
+    static func months(days: [Day], calendar: Calendar) -> [Month] {
+        var order: [Date] = []
+        var grouped: [Date: [Day]] = [:]
+        for day in days where !day.isFuture {
+            let parts = calendar.dateComponents([.year, .month], from: day.date)
+            guard let start = calendar.date(from: parts) else { continue }
+            if grouped[start] == nil { order.append(start) }
+            grouped[start, default: []].append(day)
+        }
+        return order.sorted().map { start in
+            let days = grouped[start] ?? []
+            return Month(start: start, activeDays: activeDays(days), minutes: minutes(days))
+        }
+    }
+
+    /// One neutral sentence for the tile and its VoiceOver label. No
+    /// streak, no comparison, no goal.
+    static func summary(days: [Day], weeks: Int) -> String {
+        let active = activeDays(days)
+        if active == 0 { return "No days recorded yet on this iPhone." }
+        return "\(active) \(active == 1 ? "day" : "days") in Modula in the last \(weeks) weeks, \(minutes(days)) minutes in all. Blank days are just blank."
+    }
+}
+
 /// What a data-backed tile may honestly show. Unloaded is not empty and
 /// failed is not zero: a tile that has not heard from the server yet
 /// says so, instead of the old confident "0 unread chats".
@@ -906,6 +1315,11 @@ final class BoardStore {
     private let defaults: UserDefaults
     private let calendar: Calendar
     private(set) var layout: BoardLayout
+    /// The tile theme (wallpapers deleted, 2026-12-17): ambience now
+    /// lives inside the tiles, from this one global set. Persisted
+    /// under its own key so a saved layout is never rewritten by the
+    /// migration; seeded once from the layout's wallpaper name.
+    private(set) var tileTheme: BoardTileTheme
 
     init(defaults: UserDefaults = .standard, calendar: Calendar = .current) {
         self.defaults = defaults
@@ -918,6 +1332,18 @@ final class BoardStore {
             layout = saved
         } else {
             layout = .default
+        }
+        if let rawTheme = defaults.string(forKey: Self.tileThemeKey),
+           let stored = BoardTileTheme(rawValue: rawTheme) {
+            tileTheme = stored
+        } else if let data = defaults.data(forKey: Self.key),
+                  let saved = try? JSONDecoder().decode(BoardLayout.self, from: data) {
+            // First run after wallpapers were deleted: the saved
+            // wallpaper name chooses the starting theme. The layout
+            // above was loaded exactly as saved; nothing is rewritten.
+            tileTheme = BoardTileTheme.migrated(fromWallpaper: saved.wallpaper)
+        } else {
+            tileTheme = .graphite
         }
         if let data = defaults.data(forKey: Self.stopwatchKey),
            let saved = try? JSONDecoder().decode([String: BoardStopwatchState].self, from: data) {
@@ -955,6 +1381,15 @@ final class BoardStore {
         change(&layout)
         if layout.pages.isEmpty { layout.pages = [BoardPage(name: "Board", widgets: [])] }
         scheduleSave()
+    }
+
+    private static let tileThemeKey = "board.tileTheme.v1"
+
+    /// Choose the tile theme. Immediate and persisted on its own: the
+    /// layout is not touched, so no widget, page or setting moves.
+    func setTileTheme(_ theme: BoardTileTheme) {
+        tileTheme = theme
+        defaults.set(theme.rawValue, forKey: Self.tileThemeKey)
     }
 
     func add(_ widget: BoardWidget, page: Int) {
@@ -1178,6 +1613,20 @@ final class BoardStore {
             BoardScreenTime.allocations(start: $0, end: now, calendar: calendar)[key] ?? 0
         } ?? 0
         return Int((stored + live) / 60)
+    }
+
+    /// Find 447: the day grid's real aggregates -- the banked per-day
+    /// seconds plus the still-open interval, so today is true now, not
+    /// at the next checkpoint. Local days in the store's own calendar,
+    /// the same rules the banking used.
+    func dayHeatmap(weeks: Int, now: Date = Date()) -> [[BoardDayHeatmap.Day]] {
+        let live = activeSince.map {
+            BoardScreenTime.allocations(start: $0, end: now, calendar: calendar)
+        } ?? [:]
+        return BoardDayHeatmap.weeks(count: weeks, now: now, calendar: calendar,
+                                     recorded: recordedDays) { key in
+            defaults.double(forKey: "board.activity.\(key)") + (live[key] ?? 0)
+        }
     }
 
     /// Days in a row, from the recorded days when there are any beyond
@@ -1435,6 +1884,12 @@ struct BoardTileShape: Shape {
 struct BoardWidgetChrome<Content: View>: View {
     let size: BoardWidgetSize
     var tint: String = "glass"
+    /// The kind's quiet tone (overhaul design foundation). Neutral —
+    /// Stories, deliberately — draws nothing.
+    var tone: BoardTone = .neutral
+    /// The tile's own seed for the tile-theme ambience (its widget
+    /// kind, or a section name on Home): neighbours angle differently.
+    var ambienceSeed: String? = nil
     /// Off while editing: a travelling shimmer on a rocking tile is blur.
     var showsShimmer = true
     @ViewBuilder var content: Content
@@ -1454,7 +1909,23 @@ struct BoardWidgetChrome<Content: View>: View {
                 // The tint is the only thing a style change animates:
                 // animating the whole widget ghosted the face through
                 // its own geometry.
+                // 2026-12-17 overhaul: the kind's quiet tone sits over
+                // the glass, under the face — ambience in the tile
+                // itself, not a wallpaper behind the Board. Only the
+                // default glass tint takes it; a colour someone picked
+                // for this widget stays exactly that colour.
                 .background {
+                    if tint == "glass", tone != .neutral {
+                        tone.gradient(colorScheme: scheme)
+                    }
+                }
+                .background {
+                    // The tile carries its own ambience now (wallpapers
+                    // deleted): a whisper of the global tile theme,
+                    // angled by this tile's seed, under the tint.
+                    if let ambienceSeed {
+                        BoardTileAmbienceView(theme: BoardStore.shared.tileTheme, seed: ambienceSeed)
+                    }
                     BoardTint.selected(tint).fill
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: tint)
                 }
@@ -1519,7 +1990,7 @@ struct BoardWidgetPreview: View {
         let fitted = BoardPreviewGeometry.fitted(widget.size, availableWidth: availableWidth,
                                                   maximumHeight: maximumHeight)
         ZStack {
-            BoardWidgetChrome(size: widget.size, tint: widget.setting("tint", "glass")) {
+            BoardWidgetChrome(size: widget.size, tint: widget.setting("tint", "glass"), tone: BoardTone(kind: widget.kind), ambienceSeed: widget.kind.rawValue) {
                 BoardWidgetView(widget: widget)
             }
             .frame(width: fitted.width, height: fitted.height)
@@ -1530,6 +2001,9 @@ struct BoardWidgetPreview: View {
         .frame(maxWidth: .infinity)
         .frame(height: fitted.height)
         .clipped()
+        // A preview is a still: faces are told, so their live timelines
+        // idle instead of ticking under the gallery.
+        .environment(\.boardInPreview, true)
         .allowsHitTesting(false)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             if width > 1, abs(width - availableWidth) > 0.5 { availableWidth = width }
@@ -1546,12 +2020,12 @@ struct BoardFaceHeader: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: symbol).font(.system(size: 12, weight: .bold))
+            Image(systemName: symbol).font(BoardText.headerSymbol)
             // Round 40: wraps onto a second line instead of shrinking or cutting off.
-            Text(title).font(.system(size: 13, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+            Text(title).font(BoardText.header).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
             if let trailing {
-                Text(trailing).font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).monospacedDigit()
+                Text(trailing).font(BoardText.header).foregroundStyle(.secondary).monospacedDigit()
             }
         }
         .foregroundStyle(.secondary)
@@ -1646,7 +2120,7 @@ struct BoardWidgetView: View {
             case .stopwatch: BoardStopwatchFace(size: size, widgetID: widget.id)
             case .callsFavourites: BoardFavouritesFace(size: size)
             case .connectNumber: BoardGatedFace(kind: shownKind, size: size)
-            case .focus: BoardFocusFace(size: size, widgetID: widget.id, minutes: Int(widget.setting("minutes", "25")) ?? 25)
+            case .focus: BoardFocusFace(size: size, widgetID: widget.id, minutes: BoardFocusLength.minutes(stored: widget.setting("minutes", "25")))
             case .decide: BoardDecideFace(size: size, mode: widget.setting("mode", "coin"))
             case .quote: BoardQuoteFace(size: size)
             case .breathe: BoardBreatheFace(size: size)
@@ -1682,6 +2156,11 @@ struct BoardWidgetView: View {
             case .scheduled: BoardScheduledFace(size: size)
             case .recents: BoardRecentsFace(size: size)
             case .stories: BoardStoriesFace(size: size)
+            case .dayHeatmap: BoardDayHeatmapFace(size: size, hidden: widget.setting("hidden", "0") == "1")
+            case .greeting: BoardGreetingFace(size: size)
+            case .composer: BoardComposerFace(size: size)
+            case .connect: BoardConnectFace(size: size)
+            case .reels: BoardReelsFace(size: size)
             }
             }
         }
@@ -1737,12 +2216,14 @@ struct BoardClockFace: View {
     var showsSeconds = true
     /// Round 29 speed: no per-second ticks while the app isn't active.
     @Environment(\.scenePhase) private var scenePhase
+    /// A gallery/settings preview is a still: no per-second redraw there.
+    @Environment(\.boardInPreview) private var inPreview
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         // Reduce Motion gets no ticking second hand and no per-second
         // Canvas redraw of sixty tick marks on the Home scroll path.
-        TimelineView(.periodic(from: .now, by: showsSeconds && !reduceMotion && scenePhase == .active ? 1 : 30)) { ctx in
+        TimelineView(.periodic(from: .now, by: showsSeconds && !reduceMotion && scenePhase == .active && !inPreview ? 1 : 30)) { ctx in
             let now = ctx.date
             Group {
             switch BoardFamily(size) {
@@ -1796,20 +2277,47 @@ struct BoardAnalogClock: View {
     let date: Date
     var showsSeconds = true
 
+    /// Speed: the sixty tick marks used to be rebuilt as sixty separate
+    /// stroked paths on every redraw — once a second, per dial, with up
+    /// to six dials on a World Clock. The ticks depend only on the
+    /// dial's radius, so they are built once per radius (bucketed to
+    /// half points) as two paths around the origin — hours and minutes
+    /// stroke at different weights — and reused, translated into place.
+    nonisolated(unsafe) private static var tickCache: [Int: (major: Path, minor: Path)] = [:]
+
+    private static func ticks(radius r: CGFloat) -> (major: Path, minor: Path) {
+        let key = Int(r * 2)
+        if let cached = tickCache[key] { return cached }
+        var major = Path()
+        var minor = Path()
+        for i in 0..<60 {
+            let a = Double(i) / 60 * 2 * .pi
+            let isHour = i % 5 == 0
+            let inner = r * (isHour ? 0.80 : 0.88)
+            let outer = r * 0.93
+            let from = CGPoint(x: sin(a) * inner, y: -cos(a) * inner)
+            let to = CGPoint(x: sin(a) * outer, y: -cos(a) * outer)
+            if isHour { major.move(to: from); major.addLine(to: to) } else { minor.move(to: from); minor.addLine(to: to) }
+        }
+        let result = (major: major, minor: minor)
+        tickCache[key] = result
+        return result
+    }
+
     var body: some View {
         Canvas { ctx, canvasSize in
             let r = min(canvasSize.width, canvasSize.height) / 2
             let c = CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2)
-            ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)), with: .color(.white.opacity(0.92)))
-            for i in 0..<60 {
-                let a = Double(i) / 60 * 2 * .pi
-                let major = i % 5 == 0
-                let inner = r * (major ? 0.82 : 0.88)
-                var p = Path()
-                p.move(to: CGPoint(x: c.x + sin(a) * inner, y: c.y - cos(a) * inner))
-                p.addLine(to: CGPoint(x: c.x + sin(a) * r * 0.93, y: c.y - cos(a) * r * 0.93))
-                ctx.stroke(p, with: .color(.black.opacity(major ? 0.85 : 0.3)), style: StrokeStyle(lineWidth: major ? r * 0.035 : r * 0.012, lineCap: .round))
-            }
+            // A cleaner face: the disc is a whisper, not a plate — a soft
+            // fill and a hairline ring, so the dial sits in the tile's
+            // tone instead of shouting over it.
+            let disc = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2))
+            ctx.fill(disc, with: .color(.white.opacity(0.92)))
+            ctx.stroke(disc, with: .color(.black.opacity(0.08)), style: StrokeStyle(lineWidth: 1))
+            let ticks = Self.ticks(radius: r)
+            let shift = CGAffineTransform(translationX: c.x, y: c.y)
+            ctx.stroke(ticks.major.applying(shift), with: .color(.black.opacity(0.85)), style: StrokeStyle(lineWidth: r * 0.032, lineCap: .round))
+            ctx.stroke(ticks.minor.applying(shift), with: .color(.black.opacity(0.28)), style: StrokeStyle(lineWidth: r * 0.011, lineCap: .round))
             let cal = Calendar.current
             let comps = cal.dateComponents([.hour, .minute, .second, .nanosecond], from: date)
             let s = Double(comps.second ?? 0)
@@ -1822,22 +2330,32 @@ struct BoardAnalogClock: View {
                 p.addLine(to: CGPoint(x: c.x + sin(a) * length, y: c.y - cos(a) * length))
                 ctx.stroke(p, with: .color(color), style: StrokeStyle(lineWidth: width, lineCap: .round))
             }
-            hand(h / 12, r * 0.5, r * 0.07, .black)
-            hand(m / 60, r * 0.74, r * 0.05, .black)
-            if showsSeconds { hand(s / 60, r * 0.82, r * 0.018, .orange) }
-            ctx.fill(Path(ellipseIn: CGRect(x: c.x - r * 0.05, y: c.y - r * 0.05, width: r * 0.1, height: r * 0.1)), with: .color(showsSeconds ? .orange : .black))
+            hand(h / 12, r * 0.5, r * 0.065, .black)
+            hand(m / 60, r * 0.74, r * 0.045, .black)
+            if showsSeconds { hand(s / 60, r * 0.82, r * 0.016, .orange) }
+            ctx.fill(Path(ellipseIn: CGRect(x: c.x - r * 0.045, y: c.y - r * 0.045, width: r * 0.09, height: r * 0.09)), with: .color(.black))
+            if showsSeconds {
+                ctx.fill(Path(ellipseIn: CGRect(x: c.x - r * 0.02, y: c.y - r * 0.02, width: r * 0.04, height: r * 0.04)), with: .color(.orange))
+            }
         }
         .aspectRatio(1, contentMode: .fit)
     }
 }
 
+
 struct BoardWorldClock: View {
     let size: BoardWidgetSize
     let zones: String
 
-    private var cities: [TimeZone] {
+    /// Parsed once, when the face is made: the zones string used to be
+    /// split and every identifier resolved again on every render pass.
+    private let cities: [TimeZone]
+
+    init(size: BoardWidgetSize, zones: String) {
+        self.size = size
+        self.zones = zones
         let ids = zones.split(separator: ",").map(String.init).compactMap(TimeZone.init(identifier:))
-        return ids.isEmpty ? [TimeZone.current] : ids
+        cities = ids.isEmpty ? [TimeZone.current] : ids
     }
 
     static func city(_ tz: TimeZone) -> String {
@@ -2102,6 +2620,111 @@ struct BoardStreakFace: View {
     }
 }
 
+/// Find 447: Your Days. Opt-in from the gallery, private to this iPhone,
+/// hideable from its own settings without removing it, and paused while
+/// acting as another identity (the store behind it is the main account's
+/// Board, not an acting-aware one). No streak, no goal, no comparison,
+/// and no public surface anywhere: the profile posting grid is a
+/// different, public thing and stays separate.
+struct BoardDayHeatmapFace: View {
+    let size: BoardWidgetSize
+    var hidden = false
+
+    /// Medium and large are the offered sizes; a Smart Stack can still
+    /// show this face at another size, so every size gets a true grid or
+    /// a true sentence, never a squeezed pretend one.
+    private var weekCount: Int {
+        switch size {
+        case .small, .circle, .tall: 13
+        case .medium, .large, .extraLarge, .pill: 26
+        }
+    }
+
+    var body: some View {
+        if hidden {
+            BoardStatusFace(size: size, title: "Your Days", symbol: "eye.slash",
+                            message: "Hidden. Tap to show your days again in its settings.")
+        } else {
+            TimelineView(.everyMinute) { context in content(now: context.date) }
+        }
+    }
+
+    private func content(now: Date) -> some View {
+        let weeks = BoardStore.shared.dayHeatmap(weeks: weekCount, now: now)
+        let days = weeks.flatMap { $0 }
+        let summary = BoardDayHeatmap.summary(days: days, weeks: weekCount)
+        return Group {
+            if size == .pill {
+                HStack(spacing: 10) {
+                    Image(systemName: "square.grid.3x3.fill")
+                        .font(.system(size: 18, weight: .semibold)).foregroundStyle(.secondary)
+                    Text(summary).font(.system(size: 14, weight: .medium))
+                        .lineLimit(2).minimumScaleFactor(0.7)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 24)
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    BoardFaceHeader(title: "Your Days", symbol: "square.grid.3x3.fill",
+                                    trailing: "\(BoardDayHeatmap.activeDays(days)) days")
+                    if BoardDayHeatmap.activeDays(days) == 0 {
+                        Spacer(minLength: 0)
+                        Text("Days you open Modula will show here, on this iPhone only.")
+                            .font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+                        Spacer(minLength: 0)
+                    } else {
+                        grid(weeks)
+                        if size == .large || size == .extraLarge {
+                            Text("Blank days are just blank. Private to this iPhone; tap for the months in words.")
+                                .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                                .lineLimit(2).minimumScaleFactor(0.8)
+                        }
+                    }
+                }
+                .padding(BoardMetrics.padding)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Your Days. \(summary) Tap for the months in words, or to hide this.")
+        .accessibilityIdentifier("board.dayHeatmap")
+    }
+
+    private func grid(_ weeks: [[BoardDayHeatmap.Day]]) -> some View {
+        GeometryReader { proxy in
+            let gap: CGFloat = 3
+            let columns = CGFloat(max(1, weeks.count))
+            let side = max(3, min((proxy.size.width - gap * (columns - 1)) / columns,
+                                  (proxy.size.height - gap * 6) / 7))
+            HStack(alignment: .top, spacing: gap) {
+                ForEach(Array(weeks.enumerated()), id: \.offset) { _, week in
+                    VStack(spacing: gap) {
+                        ForEach(Array(week.enumerated()), id: \.offset) { _, day in
+                            RoundedRectangle(cornerRadius: min(3, side * 0.3), style: .continuous)
+                                .fill(day.isFuture ? Color.clear : fill(day.level))
+                                .frame(width: side, height: side)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityHidden(true)
+    }
+
+    /// One hue, four strengths, and a neutral blank. The summary and the
+    /// months in words carry the same facts, so colour is never alone.
+    private func fill(_ level: Int) -> Color {
+        switch level {
+        case 1: Color.green.opacity(0.28)
+        case 2: Color.green.opacity(0.5)
+        case 3: Color.green.opacity(0.75)
+        case 4: Color.green
+        default: Color.primary.opacity(0.08)
+        }
+    }
+}
+
 // MARK: Today
 
 struct BoardTodayFace: View {
@@ -2111,7 +2734,7 @@ struct BoardTodayFace: View {
         TimelineView(.periodic(from: .now, by: 60)) { ctx in
             let now = ctx.date
             let cal = Calendar.current
-            let progress = now.timeIntervalSince(cal.startOfDay(for: now)) / 86_400
+            let progress = BoardWeekMath.dayProgress(now, calendar: cal)
             switch BoardFamily(size) {
             case .inline:
                 HStack(spacing: 10) {
@@ -2125,6 +2748,7 @@ struct BoardTodayFace: View {
                 VStack(spacing: 0) {
                     Text(now, format: .dateTime.weekday(.abbreviated)).font(.system(size: 15, weight: .bold)).foregroundStyle(.red).textCase(.uppercase)
                     Text(now, format: .dateTime.day()).font(.system(size: 64, weight: .light, design: .rounded))
+                    Text("\(Int(progress * 100))% of today").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).monospacedDigit()
                 }
             case .square:
                 VStack(alignment: .leading, spacing: 0) {
@@ -2135,7 +2759,7 @@ struct BoardTodayFace: View {
                     Text(now, format: .dateTime.month(.wide)).font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                     ProgressView(value: progress).tint(.primary)
-                    Text("\(Int(progress * 100))% of today").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).padding(.top, 4)
+                    Text("\(Int(progress * 100))% of today · week \(cal.component(.weekOfYear, from: now))").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).padding(.top, 4)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(BoardMetrics.padding)
@@ -2175,20 +2799,22 @@ struct BoardTodayFace: View {
 
     private func weekStrip(_ now: Date) -> some View {
         let cal = Calendar.current
+        let days = BoardWeekMath.week(containing: now, calendar: cal)
         return HStack(spacing: 2) {
-            ForEach(-3...3, id: \.self) { offset in
-                let d = cal.date(byAdding: .day, value: offset, to: now) ?? now
+            ForEach(days, id: \.self) { d in
+                let isToday = cal.isDate(d, inSameDayAs: now)
                 VStack(spacing: 3) {
                     Text(d, format: .dateTime.weekday(.narrow)).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                    Text(d, format: .dateTime.day()).font(.system(size: 14, weight: offset == 0 ? .bold : .regular, design: .rounded))
-                        .foregroundStyle(offset == 0 ? Color.white : Color.primary)
+                    Text(d, format: .dateTime.day()).font(.system(size: 14, weight: isToday ? .bold : .regular, design: .rounded))
+                        .foregroundStyle(isToday ? Color.white : Color.primary)
                         .frame(width: 26, height: 26)
-                        .background(Circle().fill(offset == 0 ? Color.red : .clear))
+                        .background(Circle().fill(isToday ? Color.red : .clear))
                 }
                 .frame(maxWidth: .infinity)
             }
         }
     }
+
 
     private func monthGrid(_ now: Date, compact: Bool) -> some View {
         let cal = Calendar.current
@@ -2531,27 +3157,14 @@ struct BoardMessagesFace: View {
                             label: "unread",
                             symbol: "bubble.left.and.bubble.right.fill")
         case .wide, .big, .tall:
-            let recent = Array(all.prefix(size == .medium ? 2 : 6))
-            VStack(alignment: .leading, spacing: 10) {
+            let recent = Array(all.prefix(size == .medium ? 2 : size == .extraLarge ? 6 : 5))
+            VStack(alignment: .leading, spacing: 8) {
                 BoardFaceHeader(title: "Messages", symbol: "bubble.left.and.bubble.right.fill",
                                 trailing: (unread ?? 0) > 0 ? "\(unread ?? 0) unread" : nil)
+                // The shared chat row: snippet, time and unread count,
+                // the way Home's Recent chats section reads.
                 ForEach(recent) { c in
-                    Button {
-                        app?.navigation.push(.messages(.conversation(c.id)))
-                        HapticEngine.shared.play(.navigation)
-                    } label: {
-                        HStack(spacing: 10) {
-                            let p = c.participants.first
-                            ModulaAvatar(initials: p?.initials ?? "?", url: p?.avatarURL, size: 36, name: c.title)
-                            Text(c.title).font(.system(size: 15, weight: c.isUnread ? .bold : .medium))
-                                .foregroundStyle(.primary).lineLimit(2).minimumScaleFactor(0.8)
-                            Spacer(minLength: 4)
-                            if c.isUnread { Circle().fill(Color.primary).frame(width: 8, height: 8) }
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(ModulaPressStyle(scale: 0.98, haptic: nil))
-                    .accessibilityLabel(c.isUnread ? "\(c.title), unread" : c.title)
+                    BoardChatRow(conversation: c, app: app)
                 }
                 Spacer(minLength: 0)
             }
@@ -2578,7 +3191,15 @@ struct BoardModulesFace: View {
     private var content: some View {
         let catalogue = app?.catalogue
         let ids = catalogue?.installedIDs ?? []
-        let products = (catalogue?.products ?? []).filter { ids.contains($0.moduleId) }
+        let installedProducts = (catalogue?.products ?? []).filter { ids.contains($0.moduleId) }
+        // Home's modules section order — recently opened first, the
+        // rest by name — so the widget and the section never disagree
+        // about what "your modules" looks like.
+        let recentIDs = ProductHubRecents.load()
+        let recentSet = Set(recentIDs)
+        let byID = Dictionary(installedProducts.map { ($0.moduleId, $0) }, uniquingKeysWith: { first, _ in first })
+        let products = recentIDs.compactMap { byID[$0] }
+            + installedProducts.filter { !recentSet.contains($0.moduleId) }.sorted { $0.name < $1.name }
         let presentation = BoardLoadPresentation.resolve(
             loaded: catalogue?.installationsLoaded == true,
             failed: catalogue?.error != nil && catalogue?.loading != true,
@@ -2615,7 +3236,7 @@ struct BoardModulesFace: View {
                     Spacer(minLength: 0)
                 } else {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 12) {
-                        ForEach(products.prefix(size == .medium ? 4 : 12)) { product in
+                        ForEach(products.prefix(size == .medium ? 3 : 11)) { product in
                             Button {
                                 app?.navigation.open(.module(product.moduleId, localPath: nil))
                                 HapticEngine.shared.play(.navigation)
@@ -2627,6 +3248,23 @@ struct BoardModulesFace: View {
                             }
                             .buttonStyle(ModulaPressStyle(scale: 0.9, haptic: nil))
                         }
+                        // The section's other half: a way in to add the
+                        // next one, drawn as a dashed empty slot.
+                        Button {
+                            app?.navigation.open(.productHub(.featured))
+                            HapticEngine.shared.play(.navigation)
+                        } label: {
+                            VStack(spacing: 4) {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 20, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 52, height: 52)
+                                    .background(Circle().strokeBorder(Color.primary.opacity(0.25), style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])))
+                                Text("Add").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                            }
+                        }
+                        .buttonStyle(ModulaPressStyle(scale: 0.9, haptic: nil))
+                        .accessibilityLabel("Add a module")
                     }
                     Spacer(minLength: 0)
                 }
@@ -2639,58 +3277,76 @@ struct BoardModulesFace: View {
 struct BoardQuickActions: View {
     let size: BoardWidgetSize
     @Environment(AppEnvironment.self) private var app: AppEnvironment?
+    /// The same actions Home's quick-actions row shows, in the same
+    /// order, from the same stored set: one customisable list for both
+    /// surfaces (long-press the Home row to change it). The widget used
+    /// to keep a second fixed list — Write, Search, Chats, Calls… —
+    /// that drifted from the section it mirrors.
+    @AppStorage(HomeQuickAction.storageKey) private var quickActionsRaw = HomeQuickAction.defaultRaw
 
-    private static let all: [(String, String, AppRoute)] = [
-        ("Write", "square.and.pencil", .compose(.post)), ("Search", "magnifyingglass", .search(.root(nil))),
-        ("Chats", "bubble.left.and.bubble.right", .messages(.inbox)), ("Calls", "phone", .messages(.calls)),
-        ("Saved", "bookmark", .saved(.root)), ("Drafts", "doc.text", .drafts(.root)),
-        ("Reels", "play.rectangle", .reels(.feed)), ("Settings", "gearshape", .settings(.root))
-    ]
+    private var items: [HomeQuickAction] { HomeQuickAction.decode(quickActionsRaw) }
 
     var body: some View {
         switch BoardFamily(size) {
         case .inline:
             HStack(spacing: 0) {
-                ForEach(Self.all.prefix(4), id: \.0) { item in button(item, diameter: 50, labelled: false).frame(maxWidth: .infinity) }
+                ForEach(items.prefix(4)) { item in button(item, diameter: 50).frame(maxWidth: .infinity) }
             }
             .padding(.horizontal, 14)
         case .round, .square:
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 14) {
-                ForEach(Self.all.prefix(4), id: \.0) { item in button(item, diameter: 60, labelled: false) }
+                ForEach(items.prefix(4)) { item in button(item, diameter: 60) }
             }
             .padding(size == .circle ? 26 : BoardMetrics.padding)
-        // Round 19: medium / large / tall fill the tile with glass action tiles (no dead space under a row of circles).
         case .wide:
             HStack(spacing: 10) {
-                ForEach(Self.all.prefix(4), id: \.0) { item in tile(item) }
+                ForEach(items) { item in tile(item) }
             }
             .padding(12)
         case .big, .tall:
-            let columns = size == .tall ? 2 : 4
-            VStack(spacing: 10) {
-                ForEach(0..<(Self.all.count / columns), id: \.self) { row in
-                    HStack(spacing: 10) {
-                        ForEach(Self.all[(row * columns)..<((row + 1) * columns)], id: \.0) { item in tile(item) }
-                    }
-                }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: size == .tall ? 2 : 3), spacing: 10) {
+                ForEach(items) { item in tile(item) }
             }
             .padding(12)
         }
     }
 
-    /// A glass tile with the action's black/white disc and its name; fills its share of the face.
-    private func tile(_ item: (String, String, AppRoute)) -> some View {
+    /// Where each action goes — the same destinations as the Home row's
+    /// own run(), including Vault's catalogue lookup.
+    private func run(_ item: HomeQuickAction) {
+        guard let app else { return }
+        switch item {
+        case .write: app.navigation.open(.compose(.post))
+        case .create:
+            if app.stories.capabilities.create { app.navigation.push(.stories(.create)) } else { app.navigation.open(.compose(.post)) }
+        case .vault:
+            if let product = app.catalogue.product("digital.modula.vault-notes") {
+                app.navigation.open(.productHub(.module(product.id, .overview)))
+            } else {
+                app.navigation.open(.productHub(.featured))
+            }
+        case .moliboos: app.navigation.open(.settings(.moliboo))
+        case .browse: app.navigation.open(.discover(.trending))
+        case .reels: app.navigation.push(.reels(.feed))
+        case .messages: app.navigation.push(.messages(.inbox))
+        case .modules: app.navigation.open(.productHub(.featured))
+        case .saved: app.navigation.open(.saved(.root))
+        }
+        HapticEngine.shared.play(.navigation)
+    }
+
+    /// A glass tile with the action's disc and its name; fills its share of the face.
+    private func tile(_ item: HomeQuickAction) -> some View {
         Button {
-            HapticEngine.shared.play(.navigation)
-            app?.navigation.push(item.2)
+            run(item)
         } label: {
             VStack(spacing: 6) {
                 Spacer(minLength: 0)
-                Image(systemName: item.1).font(.system(size: 18, weight: .semibold))
+                Image(systemName: item.symbol).font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(Color.modulaOnPrimary)
                     .frame(width: 40, height: 40)
                     .background(Circle().fill(Color.modulaPrimaryFill))
-                Text(item.0).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
+                Text(item.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
                     .lineLimit(1).minimumScaleFactor(0.7)
                 Spacer(minLength: 0)
             }
@@ -2700,28 +3356,23 @@ struct BoardQuickActions: View {
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
-        .accessibilityLabel(item.0)
+        .accessibilityLabel(item.title)
     }
 
-    private func button(_ item: (String, String, AppRoute), diameter: CGFloat, labelled: Bool) -> some View {
+    private func button(_ item: HomeQuickAction, diameter: CGFloat) -> some View {
         Button {
-            HapticEngine.shared.play(.navigation)
-            app?.navigation.push(item.2)
+            run(item)
         } label: {
-            VStack(spacing: 6) {
-                Image(systemName: item.1).font(.system(size: diameter * 0.36, weight: .semibold))
-                    .foregroundStyle(Color.modulaOnPrimary)
-                    .frame(width: diameter, height: diameter)
-                    .background(Circle().fill(Color.modulaPrimaryFill))
-                if labelled {
-                    Text(item.0).font(.system(size: 12, weight: .semibold)).foregroundStyle(.primary).lineLimit(2).minimumScaleFactor(0.8)
-                }
-            }
+            Image(systemName: item.symbol).font(.system(size: diameter * 0.36, weight: .semibold))
+                .foregroundStyle(Color.modulaOnPrimary)
+                .frame(width: diameter, height: diameter)
+                .background(Circle().fill(Color.modulaPrimaryFill))
         }
         .buttonStyle(ModulaPressStyle(scale: 0.9, haptic: nil))
-        .accessibilityLabel(item.0)
+        .accessibilityLabel(item.title)
     }
 }
+
 
 struct BoardFavouritesFace: View {
     let size: BoardWidgetSize
@@ -2734,14 +3385,31 @@ struct BoardFavouritesFace: View {
         let shown = Array(favs.prefix(limit))
         Group {
             if shown.isEmpty {
-                VStack(spacing: 6) {
-                    Image(systemName: "star.circle.fill").font(.system(size: 30, weight: .semibold)).foregroundStyle(.yellow)
-                    Text("No favourites").font(.system(size: 15, weight: .semibold))
-                    if family != .inline {
-                        Text("Star people in Calls").font(.system(size: 13)).foregroundStyle(.secondary)
+                // Compact at every size, in the Home section's own
+                // words: one short line, not a centred billboard for
+                // an empty list.
+                Group {
+                    if family == .inline {
+                        HStack(spacing: 8) {
+                            Image(systemName: "star.circle.fill").font(.system(size: 20, weight: .semibold)).foregroundStyle(.yellow)
+                            Text("Star people in Calls to call them from Home.")
+                                .font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary)
+                                .lineLimit(1).minimumScaleFactor(0.8)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 24)
+                    } else {
+                        VStack(alignment: .leading, spacing: 8) {
+                            BoardFaceHeader(title: "Favourites", symbol: "star.fill")
+                            Text("Star people in Calls to call them from Home.")
+                                .font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 0)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        .padding(size == .circle ? 28 : BoardMetrics.padding)
                     }
                 }
-                .padding(BoardMetrics.padding)
             } else {
                 switch family {
                 case .inline:
@@ -2949,21 +3617,74 @@ struct BoardStopwatchFace: View {
 
 // MARK: Board screen
 
+/// The Board top blur's scroll policy (2026-12-16 freeze). The blur
+/// saturates at 24 pt, but the raw offset was published unquantised
+/// up to 130 pt on every scroll frame, and the state lives on
+/// BoardView — so scrolling invalidated the whole non-lazy widget
+/// page per frame long after the blur stopped changing. The geometry
+/// change now reports only quantised steps inside the visual range:
+/// at most seven values, none of them past saturation, and the
+/// existing 0.2 s animation smooths the steps.
+enum BoardTopBlurPolicy {
+    static let saturation: CGFloat = 24
+    static let step: CGFloat = 4
+
+    static func quantisedOffset(_ offset: CGFloat) -> CGFloat {
+        let clamped = min(max(offset, 0), saturation)
+        return (clamped / step).rounded() * step
+    }
+
+    static func opacity(forQuantisedOffset offset: CGFloat) -> CGFloat {
+        min(1, max(0, offset / saturation))
+    }
+}
+
+/// The feed's bottom clearance, for a Board page scroll view
+/// embedded in Home's Board tab: the feed reserves the floating
+/// chrome's height as a scroll CONTENT MARGIN on its own scroll
+/// view (`HomeVideoLayout.bottomScrollMargin`), so its last post
+/// can always rest whole above the tab capsule. The Board's page
+/// scroll views carried no margin of their own -- the shell's
+/// stack-level margin lands on the Board's horizontal pager, not
+/// on the vertical page scroll views inside it, and the trailing
+/// spacer's allowance is measured from the embedded frame, whose
+/// bottom safe-area inset is 0 under the tab row. The last widget
+/// was left resting under the floating chrome (Andrei,
+/// 2026-12-18 recording: the Messages card cut under the tab
+/// bar). Same margin, same formula, on the scroll view itself.
+/// Not embedded, nothing is applied: the pushed Board keeps the
+/// clearance it already had, never an explicit zero over it.
+private struct BoardEmbeddedBottomMargin: ViewModifier {
+    let isEmbedded: Bool
+    let metrics: ShellChromeMetrics
+
+    func body(content: Content) -> some View {
+        if isEmbedded {
+            content.contentMargins(.bottom, HomeVideoLayout.bottomScrollMargin(metrics), for: .scrollContent)
+        } else {
+            content
+        }
+    }
+}
+
 struct BoardView: View {
+    /// Inside Home's Board tab, under the text tabs: the Board keeps
+    /// its pages, gallery, edit mode and toolbar, but stays in the
+    /// frame it was given -- no claiming the safe areas, and no top
+    /// edge blur under a row of plain text tabs.
+    var isEmbedded = false
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.shellChromeMetrics) private var shellChromeMetrics
     @Environment(\.colorScheme) private var systemScheme
-    @Environment(\.modulaPaletteSelection) private var paletteSelection
     private var store: BoardStore { BoardStore.shared }
     @State private var editing = false
-    // Scroll offset of the visible page (0 at rest) — drives the top blur.
+    // Quantised scroll offset of the visible page (BoardTopBlurPolicy) — drives the top blur.
     @State private var topScroll: CGFloat = 0
     // Reopens on the page you last looked at.
     @AppStorage("board.lastPage") private var page = 0
     @State private var showsGallery = false
-    /// Round 32: wallpaper picker with live preview.
-    @State private var showsWallpaperPicker = false
     @State private var configuringID: BoardConfigTarget?
     @State private var renaming = false
     @State private var pageName = ""
@@ -2972,24 +3693,37 @@ struct BoardView: View {
     @State private var dragOrigin: CGPoint = .zero
     @State private var dragTranslation: CGSize = .zero
     @State private var lastSwap = Date.distantPast
+    /// Find 479: guides for the drag in flight, empty at rest.
+    @State private var snapGuides: [ModulaAlignment] = []
 
     /// How far a label chip hangs below its tile, so the last row keeps
     /// room for it. Labels take no grid room of their own.
     static let labelOverhang: CGFloat = 10
 
     /// 0 at rest, 1 once the visible page has scrolled ~24pt.
-    private var topBlurOpacity: CGFloat { min(1, max(0, topScroll / 24)) }
+    private var topBlurOpacity: CGFloat { BoardTopBlurPolicy.opacity(forQuantisedOffset: topScroll) }
 
     var body: some View {
         let layout = store.layout
         GeometryReader { outer in
             let topClearance = outer.safeAreaInsets.top
+            // The shell floats its accessory strip and tab capsule
+            // over the Board in both of its homes — embedded in Home's
+            // Board tab and pushed as its own page — so the last
+            // widget must be able to rest clear of the chrome either
+            // way. The standalone allowance (safe bottom + dots room)
+            // never included the capsule, and the last tile sat half
+            // under it (2026-12-15 QA for embedded; audit B11 for the
+            // pushed page). Where no shell provides metrics the
+            // environment default reserves nothing, so a shell-less
+            // Board keeps the old allowance.
             let bottomClearance = BoardEdges.bottomClearance(safeBottom: outer.safeAreaInsets.bottom, pages: layout.pages.count)
-            let edgeTint = BoardWallpaper.edgeTint(
-                layout.wallpaper,
-                context: BoardWallpaperContext(selection: paletteSelection, scheme: systemScheme))
+                + shellChromeMetrics.reservedBottomHeight
             ZStack {
-                BoardWallpaper(name: layout.wallpaper).ignoresSafeArea()
+                // No wallpaper (deleted 2026-12-17): the canvas, and
+                // the ambience lives inside the tiles themselves.
+                ModulaPalette.resolve(app.appearance, scheme: systemScheme).canvas
+                    .ignoresSafeArea(.all, edges: isEmbedded ? [] : .all)
                 TabView(selection: $page) {
                     ForEach(Array(layout.pages.enumerated()), id: \.element.id) { index, boardPage in
                         pageView(boardPage, at: index, topClearance: topClearance, bottomClearance: bottomClearance).tag(index)
@@ -2998,9 +3732,10 @@ struct BoardView: View {
                 .tabViewStyle(.page(indexDisplayMode: .never))
                 // Round 19: widgets scroll under the glass navigation bar and the floating tab bar, and the
                 // shared progressive blur (ModulaEdgeBlur) takes them out gradually at both edges instead of a hard cut.
-                .ignoresSafeArea(.container, edges: [.top, .bottom])
+                .ignoresSafeArea(.container, edges: isEmbedded ? [] : [.top, .bottom])
             }
             .overlay(alignment: .top) {
+              if !isEmbedded {
                 // Progressive blur under the inline nav bar (same component as
                 // Discover/Profile): fades in as the page scrolls, so content
                 // never collides with the bar. At rest nothing sits behind it.
@@ -3010,7 +3745,7 @@ struct BoardView: View {
                 // wallpaper's own tone, or the canvas when there is none.
                 ModulaEdgeBlur(
                     edge: .top,
-                    base: edgeTint.map(ModulaEdgeBlurBase.custom) ?? .canvas,
+                    base: .canvas,
                     solid: 0.45,
                     reduceTransparency: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
                 )
@@ -3019,13 +3754,34 @@ struct BoardView: View {
                 .opacity(topBlurOpacity)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: topBlurOpacity)
                 .allowsHitTesting(false)
+              } else {
+                // Embedded under the fixed glass tabs: a short edge
+                // fade once scrolled, so widgets no longer hard-clip
+                // at the seam under the tabs (2026-12-15 QA).
+                ModulaEdgeBlur(
+                    edge: .top,
+                    base: .canvas,
+                    extendsIntoSafeArea: false,
+                    reduceTransparency: reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
+                )
+                .frame(height: ModulaEdgeBlur.restingFade)
+                .opacity(topBlurOpacity)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: topBlurOpacity)
+                .allowsHitTesting(false)
+              }
             }
             .overlay(alignment: .bottom) {
                 ZStack(alignment: .bottom) {
-                    ModulaEdgeBlur(edge: .bottom, base: edgeTint.map(ModulaEdgeBlurBase.custom) ?? .canvas)
-                        .frame(height: BoardEdges.bottomBlurHeight)
+                    // Embedded, no Board bottom blur: the shell chrome
+                    // already floats there, and a blur under its glass
+                    // was bars piling on bars. Dots sit above the chrome.
+                    if !isEmbedded {
+                        ModulaEdgeBlur(edge: .bottom, base: .canvas)
+                            .frame(height: BoardEdges.bottomBlurHeight)
+                    }
                     if layout.pages.count > 1 {
-                        BoardPageDots(count: layout.pages.count, page: $page).padding(.bottom, 12)
+                        BoardPageDots(count: layout.pages.count, page: $page)
+                            .padding(.bottom, shellChromeMetrics.reservedBottomHeight + 8)
                     }
                 }
             }
@@ -3041,17 +3797,6 @@ struct BoardView: View {
                 // Shared-sheet step 4c: a searchable gallery, so .full.
                 ModulaSheet(sizing: .full, contentScrolls: true) {
                     BoardWidgetGallery(page: min(page, max(0, store.layout.pages.count - 1)))
-                }
-            }
-            .modulaSheetStyle()
-        }
-        .sheet(isPresented: $showsWallpaperPicker) {
-            Group {
-                // Shared-sheet step 4c: a wallpaper gallery, so .full.
-                ModulaSheet(sizing: .full, contentScrolls: true) {
-                    BoardWallpaperPicker(current: store.layout.wallpaper) { name in
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) { store.mutate { $0.wallpaper = name } }
-                    }
                 }
             }
             .modulaSheetStyle()
@@ -3141,6 +3886,17 @@ struct BoardView: View {
             } else {
                 ModulaHeaderActionGroup {
                     addWidgetButton
+                    // Edit gets its own visible control in the Board's
+                    // chrome: it used to live only inside the overflow
+                    // menu and behind a long press, so the Board read
+                    // as fixed when it is anything but (audit B11
+                    // follow-on). The menu keeps its own Edit Board
+                    // item for anyone already looking there.
+                    Button { startEditing() } label: {
+                        Image(systemName: "square.and.pencil")
+                    }
+                    .accessibilityLabel("Edit Board")
+                    .accessibilityIdentifier("board.edit")
                     Menu {
                         Button("Add Widget", systemImage: "plus.square.on.square") { showsGallery = true }
                         Button("Edit Board", systemImage: "square.and.pencil") { startEditing() }
@@ -3165,11 +3921,24 @@ struct BoardView: View {
                             }
                         }
                         Divider()
-                        // One door, not a menu inside a menu with a text
-                        // picker duplicating the real one. Effects live
-                        // in the picker itself.
-                        Button("Wallpaper", systemImage: "photo.artframe") { showsWallpaperPicker = true }
-                            .accessibilityIdentifier("board.wallpaper")
+                        // Wallpapers are gone; the ambience is the
+                        // tiles' own, from this one global theme set --
+                        // the same treatment Home's tiles wear.
+                        Menu("Tile Theme", systemImage: "square.grid.2x2") {
+                            ForEach(BoardTileTheme.allCases) { theme in
+                                Button {
+                                    store.setTileTheme(theme)
+                                } label: {
+                                    if theme == store.tileTheme {
+                                        Label(theme.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(theme.title)
+                                    }
+                                }
+                                .accessibilityIdentifier("board.tileTheme.\(theme.rawValue)")
+                            }
+                        }
+                        .accessibilityIdentifier("board.tileTheme")
                         Toggle("Widget Labels", isOn: Binding(get: { store.layout.showsLabels }, set: { v in store.mutate { $0.showsLabels = v } }))
                         Button("Reset Board", systemImage: "arrow.counterclockwise", role: .destructive) {
                             let before = store.layout
@@ -3248,7 +4017,7 @@ struct BoardView: View {
             ScrollView {
                 ZStack(alignment: .topLeading) {
                     Color.clear.frame(height: grid.contentHeight(rows: shownRows)
-                                      + (store.layout.showsLabels && !widgets.isEmpty ? Self.labelOverhang : 0))
+                                      + (store.layout.showsLabels && editing && !widgets.isEmpty ? Self.labelOverhang : 0))
                     if let addSlot {
                         addSlotButton
                             .frame(width: addSlot.frame.width, height: addSlot.frame.height)
@@ -3261,7 +4030,7 @@ struct BoardView: View {
                             let origin = isDragged
                                 ? CGPoint(x: dragOrigin.x + dragTranslation.width, y: dragOrigin.y + dragTranslation.height)
                                 : frame.origin
-                            BoardWidgetTile(widget: widget, editing: editing, lifted: isDragged, showsLabel: store.layout.showsLabels,
+                            BoardWidgetTile(widget: widget, editing: editing, lifted: isDragged, showsLabel: store.layout.showsLabels && editing,
                                             onTap: { tapped(widget) },
                                             onEdit: { configuringID = BoardConfigTarget(id: widget.id) },
                                             onRemove: { remove(widget.id) },
@@ -3278,6 +4047,12 @@ struct BoardView: View {
                                 .transition(.scale(scale: 0.5).combined(with: .opacity))
                         }
                     }
+                    if dragID != nil, !snapGuides.isEmpty {
+                        ModulaSnapGuideOverlay(alignments: snapGuides,
+                                               bounds: CGSize(width: max(0, geo.size.width - inset * 2),
+                                                              height: grid.contentHeight(rows: shownRows)))
+                            .zIndex(9)
+                    }
                 }
                 .padding(.horizontal, inset)
                 .padding(.top, topClearance + 14)
@@ -3291,8 +4066,9 @@ struct BoardView: View {
                 Color.clear.frame(height: bottomClearance)
             }
             .scrollIndicators(.hidden)
+            .modifier(BoardEmbeddedBottomMargin(isEmbedded: isEmbedded, metrics: shellChromeMetrics))
             .onScrollGeometryChange(for: CGFloat.self) { geo in
-                min(max(geo.contentOffset.y + geo.contentInsets.top, 0), 130)
+                BoardTopBlurPolicy.quantisedOffset(geo.contentOffset.y + geo.contentInsets.top)
             } action: { _, offset in
                 // Only the visible page drives the top blur.
                 if index == page { topScroll = offset }
@@ -3339,6 +4115,22 @@ struct BoardView: View {
                     HapticEngine.shared.play(.selection)
                 }
                 dragTranslation = value.translation
+                // Find 479: visible guide first; one light tick per newly
+                // entered alignment, direct touch on a phone only. An iPad
+                // SwiftUI drag does not say finger or Pencil, so it stays
+                // visible-only rather than guessing. Device matrix owed.
+                let dragged = CGRect(origin: CGPoint(x: dragOrigin.x + value.translation.width,
+                                                     y: dragOrigin.y + value.translation.height),
+                                     size: frame.size)
+                let guides = ModulaSnapGuides.alignments(
+                    dragged: dragged,
+                    others: frames.filter { $0.key != id }.map(\.value))
+                let input: ModulaSnapInput = UIDevice.current.userInterfaceIdiom == .phone ? .directTouch : .unknown
+                if ModulaSnapGuides.shouldTick(previous: Set(snapGuides), current: Set(guides)),
+                   ModulaSnapGuides.feedback(for: input) == .lightImpact {
+                    HapticEngine.shared.play(.lightImpact)
+                }
+                snapGuides = guides
                 let center = CGPoint(x: dragOrigin.x + value.translation.width + frame.width / 2,
                                      y: dragOrigin.y + value.translation.height + frame.height / 2)
                 guard Date().timeIntervalSince(lastSwap) > 0.22,
@@ -3352,6 +4144,7 @@ struct BoardView: View {
                 withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.8)) {
                     dragID = nil
                     dragTranslation = .zero
+                    snapGuides = []
                 }
             }
     }
@@ -3419,7 +4212,8 @@ struct BoardView: View {
         case .scheduled: app.navigation.push(.drafts(.root))
         case .stories: app.navigation.open(.stories(.root))
         case .recents: break // its rows are the doors
-        case .quickActions, .stopwatch, .focus, .decide, .breathe, .water, .habit, .calculator, .converter, .mood, .tally: break
+        case .quickActions, .stopwatch, .focus, .decide, .breathe, .water, .habit, .calculator, .converter, .mood, .tally,
+             .greeting, .composer, .connect, .reels: break
         case .nowPlaying, .photos, .nextEvent, .dice, .moonPhase, .month, .weekend, .dayLeft, .weekNumber: break
         default: configuringID = BoardConfigTarget(id: widget.id)
         }
@@ -3435,7 +4229,7 @@ struct BoardView: View {
         app.drafts.pendingResumeID = latest.id
         switch latest.kind {
         case .post:
-            app.navigation.presented = .composer(.post)
+            app.navigation.present(.composer(.post))
         case .inMail:
             app.navigation.open(.messages(.inMail(.compose)))
         case .story:
@@ -3484,7 +4278,7 @@ struct BoardWidgetTile: View {
                 .offset(y: lifted ? 10 : 3)
                 .allowsHitTesting(false)
             Group {
-            BoardWidgetChrome(size: widget.size, tint: widget.setting("tint", "glass"), showsShimmer: !editing) {
+            BoardWidgetChrome(size: widget.size, tint: widget.setting("tint", "glass"), tone: BoardTone(kind: widget.kind), ambienceSeed: widget.kind.rawValue, showsShimmer: !editing) {
                 if widget.stack.isEmpty {
                     BoardWidgetView(widget: widget)
                 } else {
@@ -3655,78 +4449,16 @@ struct BoardJiggle: ViewModifier {
     }
 }
 
-/// The Board wallpaper, from the one resolver. The same view draws the
-/// Board, the picker's live preview and its still tiles, so a tile can
-/// never promise a wallpaper the Board does not draw.
-struct BoardWallpaper: View {
-    let name: String
-    /// False draws one still frame (picker tiles).
-    var animated = true
-    /// The picker's Light/Dark preview; nil follows the app.
-    var schemeOverride: ColorScheme? = nil
-    var tilt = true
-    @Environment(\.colorScheme) private var systemScheme
-    @Environment(\.modulaPaletteSelection) private var paletteSelection
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var systemContrast
-    @Environment(\.modulaContrastTransparency) private var inAppContrast
-
-    var body: some View {
-        let scheme = schemeOverride ?? systemScheme
-        let context = BoardWallpaperContext(selection: paletteSelection, scheme: scheme)
-        let resolved = BoardWallpaperPaletteResolver.resolve(name, context: context)
-        ZStack {
-            content(resolved, context: context)
-            if resolved.kind != .plain, accessibilityVeil > 0 {
-                // Reduce Transparency / Increased Contrast: the canvas
-                // itself settles over the wallpaper, so glass and text
-                // keep the contrast those settings ask for.
-                context.canvas.opacity(accessibilityVeil)
-            }
-        }
-        .environment(\.colorScheme, scheme)
-        // Round 8: the wallpaper drifts a little as you tilt the iPhone (Full effects only).
-        .modulaMotionTilt(parallax: tilt && resolved.kind != .plain ? 12 : 0)
-    }
-
-    private var accessibilityVeil: Double {
-        if reduceTransparency || inAppContrast == .reduceTransparency {
-            return BoardWallpaperPaletteResolver.reduceTransparencyVeil
-        }
-        if systemContrast == .increased || inAppContrast == .higherContrast {
-            return BoardWallpaperPaletteResolver.increasedContrastVeil
-        }
-        return 0
-    }
-
-    @ViewBuilder
-    private func content(_ resolved: BoardWallpaperResolution, context: BoardWallpaperContext) -> some View {
-        switch resolved.kind {
-        case .plain:
-            // "None" and any unknown stored name: the exact chosen canvas.
-            context.canvas
-        case .spectral:
-            SpectralRibbonsView(
-                intensity: 0.9,
-                animated: animated,
-                paletteOverride: SpectralRibbonPalette(
-                    accent: .purple, dark: context.dark,
-                    base: resolved.baseStops.map(\.color),
-                    bloom: resolved.blooms.first?.color ?? .purple,
-                    bloom2: resolved.blooms.last?.color ?? .blue,
-                    vignetteOpacity: resolved.vignetteOpacity))
-        case .mesh(let palette):
-            ModulaAnimatedMeshBackground(palette: palette, animated: animated,
-                                         colorsOverride: resolved.baseStops.map(\.color))
-        case .nature(let kind):
-            NatureWallpaperView(kind: kind, animated: animated,
-                                baseOverride: resolved.baseStops.map(\.color),
-                                veilOpacity: resolved.veilOpacity)
-        }
-    }
-
-    /// Round 8 animated mesh wallpapers are stored as "mesh.<palette>".
-    nonisolated static func meshPalette(_ name: String) -> ModulaMeshPalette? {
+/// What is left of the Board wallpaper (2026-12-17): a namespace, not
+/// a view. Nothing draws a wallpaper any more -- the picker, the
+/// full-bleed backgrounds and the selection are deleted, and the
+/// ambience lives inside the tiles (BoardTileTheme). The resolver in
+/// BoardWallpaperPicker.swift still resolves a stored name for the
+/// tile-theme migration and the tests that pin it, through this one
+/// remaining helper.
+enum BoardWallpaper {
+    /// "mesh.<name>" -> the mesh palette of that name; anything else nil.
+    static func meshPalette(_ name: String) -> ModulaMeshPalette? {
         guard name.hasPrefix("mesh.") else { return nil }
         return ModulaMeshPalette(rawValue: String(name.dropFirst(5)))
     }
@@ -3738,6 +4470,9 @@ struct BoardWidgetGallery: View {
     let page: Int
     @Environment(\.dismiss) private var dismiss
     @State private var sizes: [BoardWidgetKind: BoardWidgetSize] = [:]
+    /// The size each widget was last picked at, kept across visits —
+    /// the gallery used to reset every card to its default each time.
+    @AppStorage("board.gallery.sizes.v1") private var sizeMemoryRaw = ""
     @State private var query = ""
     @State private var added: BoardWidgetKind?
     @State private var category: BoardWidgetCategory = .modula
@@ -3760,9 +4495,9 @@ struct BoardWidgetGallery: View {
                         HapticEngine.shared.play(.selection)
                     } label: {
                         Label("\(c.title) \(count)", systemImage: c.symbol)
-                            .font(.subheadline.weight(.semibold))
+                            .font(.footnote.weight(.semibold))
                             .foregroundStyle(category == c ? Color.modulaOnPrimary : Color.primary)
-                            .padding(.horizontal, 14).frame(height: 36)
+                            .padding(.horizontal, 12).frame(height: 32)
                             .background { if category == c { Capsule().fill(Color.modulaPrimaryFill) } }
                             .modulaGlass(in: Capsule(), interactive: true)
                     }
@@ -3774,6 +4509,16 @@ struct BoardWidgetGallery: View {
             .padding(.horizontal, ModulaLayout.contentInset)
         }
         .scrollIndicators(.hidden)
+        // The row scrolls; a hard clip at the screen edge cut chip
+        // labels mid-word ("Productivi…"). The trailing edge fades
+        // instead, so a half-seen chip reads as "more this way".
+        .mask {
+            HStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: 28)
+            }
+        }
     }
 
     var body: some View {
@@ -3806,6 +4551,7 @@ struct BoardWidgetGallery: View {
             .onChange(of: query) { _, _ in proxy.scrollTo("board.gallery.top", anchor: .top) }
             }
             // In the bar, always: the default bottom search covered the cards.
+            .onAppear { if sizes.isEmpty { sizes = BoardGallerySizeMemory.decode(sizeMemoryRaw) } }
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search widgets")
             .navigationTitle("Add Widget")
             .navigationBarTitleDisplayMode(.inline)
@@ -3813,10 +4559,20 @@ struct BoardWidgetGallery: View {
         }
     }
 
+    /// Takes every widget of this kind off the page the gallery is
+    /// adding to — the On Board chip's other half.
+    private func removeAll(_ kind: BoardWidgetKind) {
+        let store = BoardStore.shared
+        guard store.layout.pages.indices.contains(page) else { return }
+        let ids = store.layout.pages[page].widgets.filter { $0.kinds.contains(kind) }.map(\.id)
+        ids.forEach { store.remove($0) }
+        if added == kind { added = nil }
+    }
+
     private func card(_ kind: BoardWidgetKind) -> some View {
         let size = sizes[kind] ?? kind.defaultSize
         let preview = BoardWidget(kind: kind, size: size)
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 Image(systemName: kind.symbol).font(.headline).frame(width: 34, height: 34).modulaGlass(in: Circle())
                 VStack(alignment: .leading, spacing: 1) {
@@ -3834,13 +4590,27 @@ struct BoardWidgetGallery: View {
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .modulaGlass(in: Capsule(), interactive: false)
                         .accessibilityIdentifier("board.gallery.onBoard.\(kind.rawValue)")
+                    Button {
+                        removeAll(kind)
+                        HapticEngine.shared.play(.selection)
+                    } label: {
+                        Text("Remove").font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.red)
+                    .accessibilityIdentifier("board.gallery.remove.\(kind.rawValue)")
                 }
             }
             // The shared preview owns the one size animation; the
             // segmented control below lands its selection at once.
-            BoardWidgetPreview(widget: preview)
+            BoardWidgetPreview(widget: preview, maximumHeight: 200)
             ModulaSegmentedControl(segments: kind.sizes.map { .init(id: $0, title: $0.title) },
-                                   selection: Binding(get: { size }, set: { sizes[kind] = $0 }),
+                                   selection: Binding(get: { size }, set: { newSize in
+                                       var updated = sizes
+                                       updated[kind] = newSize
+                                       sizes = updated
+                                       sizeMemoryRaw = BoardGallerySizeMemory.encode(updated)
+                                   }),
                                    accessibilityLabel: "\(kind.title) size",
                                    identifier: { "board.gallery.\(kind.rawValue).\($0.rawValue)" })
                 .withoutSelectionAnimation()
@@ -3858,16 +4628,20 @@ struct BoardWidgetGallery: View {
             .buttonStyle(.modulaPrimary)
             .accessibilityIdentifier("board.gallery.add.\(kind.rawValue)")
         }
-        .padding(16)
-        .modulaGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .padding(14)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 }
 
 struct BoardWidgetSettingsSheet: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(AppEnvironment.self) private var app: AppEnvironment?
     let widgetID: String
     @Environment(\.dismiss) private var dismiss
     private var store: BoardStore { BoardStore.shared }
+    /// Same optional-environment read as BoardWidgetView, so the sheet
+    /// and the tile pause on exactly the same condition.
+    private var isActingAsNonPrimary: Bool { app?.actingActor.isActingAsNonPrimary == true }
 
     var body: some View {
         NavigationStack {
@@ -4017,10 +4791,57 @@ struct BoardWidgetSettingsSheet: View {
                 ModulaSegmentedControl(segments: ["15", "30", "60", "120"].map { .init(id: $0, title: "\($0) min") },
                                        selection: binding(widget, "goal", "30"), accessibilityLabel: "Daily goal", identifier: { "board.activity.goal.\($0)" })
             }
+        case .dayHeatmap:
+            group("Your Days", footer: "Counted on this iPhone only, from the time Modula is in front of you. Never shared, never on your identity, and removed when the account changes. Removing the widget hides it too; the days themselves are the same local count Time in Modula uses.") {
+                Toggle("Hide your days", isOn: Binding(get: { widget.setting("hidden", "0") == "1" },
+                                                       set: { v in set(widget, "hidden", v ? "1" : "0") }))
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("board.dayHeatmap.hidden")
+            }
+            // A paused tile deliberately opens these settings, so the
+            // fence must hold here too: while acting as another
+            // identity the months are neither computed nor shown, only
+            // the tile's own paused line. Hide above and Remove Widget
+            // below stay available either way.
+            if BoardDayHeatmap.monthsInWordsVisible(hidden: widget.setting("hidden", "0") == "1",
+                                                    isActingAsNonPrimary: isActingAsNonPrimary) {
+                group("The months in words") {
+                    let days = BoardStore.shared.dayHeatmap(weeks: 26).flatMap { $0 }
+                    let months = BoardDayHeatmap.months(days: days, calendar: .current)
+                    if BoardDayHeatmap.activeDays(days) == 0 {
+                        Text("No days recorded yet on this iPhone.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        ForEach(months) { month in
+                            HStack {
+                                Text(month.start, format: .dateTime.month(.wide).year())
+                                    .font(.subheadline.weight(.semibold))
+                                Spacer(minLength: 8)
+                                Text("\(month.activeDays) \(month.activeDays == 1 ? "day" : "days") · \(month.minutes) min")
+                                    .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                            .frame(minHeight: 32)
+                            .accessibilityElement(children: .combine)
+                        }
+                    }
+                }
+            } else if isActingAsNonPrimary {
+                group("The months in words") {
+                    Text("Paused while you're acting as another identity.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
         case .focus:
-            group("Focus length") {
-                ModulaSegmentedControl(segments: ["10", "25", "45", "60"].map { .init(id: $0, title: "\($0) min") },
-                                       selection: binding(widget, "minutes", "25"), accessibilityLabel: "Focus length", identifier: { "board.focus.\($0)" })
+            group("Focus length", footer: "Drag the wheel sideways for any length from 1 to 120 minutes. Every five minutes is marked on the wheel, and the presets stay one tap away.") {
+                BoardFocusLengthWheel(minutes: Binding(
+                    get: { BoardFocusLength.minutes(stored: widget.setting("minutes", "25")) },
+                    set: { set(widget, "minutes", String(BoardFocusLength.clamped($0))) }))
+                // The presets this editor has always offered. A length
+                // chosen on the wheel that is not one of them simply
+                // leaves the row unselected; tapping one still lands
+                // on it exactly.
+                ModulaSegmentedControl(segments: BoardFocusLength.presets.map { .init(id: String($0), title: "\($0) min") },
+                                       selection: binding(widget, "minutes", "25"), accessibilityLabel: "Focus length presets", identifier: { "board.focus.\($0)" })
             }
         case .water:
             group("Daily goal") {
@@ -4155,14 +4976,14 @@ struct HomeBoardRail: View {
                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Open") { app.navigation.push(.board); HapticEngine.shared.play(.navigation) }
+                Button("Open") { NotificationCenter.default.post(name: .modulaHomeShowBoard, object: nil); HapticEngine.shared.play(.navigation) }
                     .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
                     ForEach(widgets) { widget in
                         let fitted = BoardRailFacts.frame(widget.size)
-                        BoardWidgetChrome(size: widget.size, tint: widget.setting("tint", "glass")) { BoardWidgetView(widget: widget) }
+                        BoardWidgetChrome(size: widget.size, tint: widget.setting("tint", "glass"), ambienceSeed: widget.kind.rawValue) { BoardWidgetView(widget: widget) }
                             .frame(width: fitted.width, height: fitted.height)
                             // A preview, not a second Board: the tile's own
                             // buttons and gestures stay off, and any tap
@@ -4170,23 +4991,32 @@ struct HomeBoardRail: View {
                             .allowsHitTesting(false)
                             .frame(height: BoardRailFacts.height)
                             .contentShape(Rectangle())
-                            .onTapGesture { app.navigation.push(.board) }
+                            .onTapGesture {
+                                NotificationCenter.default.post(name: .modulaHomeShowBoard, object: nil)
+                            }
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(widget.kind.title)
                             .accessibilityHint("Opens the Board")
                             .accessibilityAddTraits(.isButton)
                     }
                     if widgets.isEmpty {
-                        Button { app.navigation.push(.board) } label: {
+                        Button { NotificationCenter.default.post(name: .modulaHomeShowBoard, object: nil) } label: {
                             Label("Set up your Board", systemImage: "square.grid.2x2").font(.subheadline.weight(.semibold))
                                 .padding(.horizontal, 16).frame(height: 44)
                         }
                         .buttonStyle(.plain).modulaGlass(in: Capsule(), interactive: true)
                     }
                 }
+                .scrollTargetLayout()
             }
             .modulaHorizontalRail()
-            .scrollClipDisabled()
+            // Clipped at the content margins, not the screen edge
+            // (2026-12-17 video): scrollClipDisabled let the second
+            // widget run past the trailing margin and read as cut
+            // off by the phone. Now the rail is a rail, a whole
+            // first widget and an honest peek of the next, and it
+            // settles widget by widget.
+            .scrollTargetBehavior(.viewAligned)
         }
         .accessibilityIdentifier("home.board")
     }
@@ -4524,6 +5354,269 @@ enum BoardTint: String, CaseIterable, Identifiable {
     }
 }
 
+// MARK: - Focus length wheel (find 465)
+
+/// Find 465 — a tactile wheel for a precise value, only where Modula has
+/// a real bounded value that benefits from one. That is the Board Focus
+/// timer today: its length was four presets and nothing between, while
+/// the widget itself has always rendered any minute count. There is no
+/// media trim to put a wheel on and no camera value genuinely exposed,
+/// so neither gets a decorative one.
+///
+/// The numbers, kept pure so the feel is unit-tested without a finger:
+/// one to 120 minutes (far inside the Live Activity's eight-hour bound),
+/// the four presets the editor has always offered, and detents at
+/// meaningful units rather than every pixel — a light tick per minute
+/// crossed, a firmer one when a five-minute mark or either end is
+/// reached, and silence when the value has not changed.
+enum BoardFocusLength {
+    static let range = 1...120
+    static let presets = [10, 25, 45, 60]
+    /// Wheel travel per minute. The ticks are drawn at this spacing too,
+    /// so the drum never slips under the finger: what moves is what the
+    /// finger moved.
+    static let pointsPerMinute: CGFloat = 10
+
+    static func clamped(_ minutes: Int) -> Int {
+        min(max(minutes, range.lowerBound), range.upperBound)
+    }
+
+    /// What a stored setting means: an old preset or a wheel length as
+    /// written, an out-of-range number held at the nearest end, and
+    /// anything unparseable as the 25 minutes the widget has always
+    /// defaulted to — never a crash or a 999-minute timer.
+    static func minutes(stored: String) -> Int { clamped(Int(stored) ?? 25) }
+
+    /// Where the drum sits mid-drag, fraction and all. Dragging it left
+    /// brings the longer lengths in from the right, as a real drum does,
+    /// and it stops at both ends instead of stretching past them.
+    static func continuous(start: Int, translation: CGFloat) -> Double {
+        min(max(Double(start) - Double(translation / pointsPerMinute), Double(range.lowerBound)),
+            Double(range.upperBound))
+    }
+
+    static func minutes(start: Int, translation: CGFloat) -> Int {
+        clamped(Int(continuous(start: start, translation: translation).rounded()))
+    }
+
+    enum Detent: Equatable { case minute, landmark }
+
+    /// The tick a change earns, if any. A fast drag that jumps over a
+    /// five-minute mark still feels it; leaving a mark does not repeat
+    /// it, and pushing against an end the wheel is already at is silent
+    /// because nothing changed.
+    static func detent(from: Int, to: Int) -> Detent? {
+        guard from != to else { return nil }
+        if to == range.lowerBound || to == range.upperBound { return .landmark }
+        let crossed = (min(from, to)...max(from, to)).contains { $0 != from && $0 % 5 == 0 }
+        return crossed ? .landmark : .minute
+    }
+
+    /// The wheel takes sideways drags only. A drag that starts mostly
+    /// vertical is the person reaching for the sheet's scroll, so it is
+    /// latched out for that touch rather than changing the length on the
+    /// way past.
+    static func acceptsDrag(translation: CGSize) -> Bool {
+        abs(translation.width) >= abs(translation.height)
+    }
+
+    /// Only the ticks the drum can actually show, so a drag redraws a
+    /// window of the wheel rather than all 120 minutes of it.
+    static func visibleMinutes(around continuous: Double, width: CGFloat) -> ClosedRange<Int> {
+        let half = Int((width / pointsPerMinute / 2).rounded(.up)) + 1
+        let centre = Int(continuous.rounded())
+        return clamped(centre - half)...clamped(centre + half)
+    }
+
+    static func label(_ minutes: Int) -> String {
+        minutes == 1 ? "1 minute" : "\(minutes) minutes"
+    }
+}
+
+/// The Focus length as a drum you can feel: the exact length in text,
+/// a stepper beside it, and the wheel underneath — never the only route
+/// to a value. Detents go through `HapticEngine`, so Settings haptics
+/// Off silences the wheel with everything else; the drum is never clear
+/// glass, and under Reduce Transparency (the system's or Modula's own)
+/// the shared glass kit draws it solid and the ticks keep full strength
+/// to the edges instead of fading. VoiceOver gets an adjustable control
+/// whose value is the exact length, one minute per swipe.
+struct BoardFocusLengthWheel: View {
+    @Binding var minutes: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
+    @Environment(\.modulaContrastTransparency) private var inAppContrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// The length under the finger. A drag writes to the widget once,
+    /// when the finger lifts — not on every minute crossed, which would
+    /// re-render the sheet's live preview and update a running timer's
+    /// Live Activity dozens of times for one choice.
+    @State private var draft: Int?
+    @State private var dragStart: Int?
+    @State private var dragTranslation: CGFloat = 0
+    @State private var dragRejected = false
+
+    private var displayed: Int { draft ?? minutes }
+    private var solid: Bool { systemReduceTransparency || inAppContrast == .reduceTransparency }
+    private var continuous: Double {
+        dragStart.map { BoardFocusLength.continuous(start: $0, translation: dragTranslation) }
+            ?? Double(displayed)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            // Beside each other at ordinary sizes; stacked at
+            // accessibility sizes, where the exact length needs the
+            // whole line rather than wrapping around the stepper.
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    exactText
+                    stepper
+                }
+            } else {
+                HStack(spacing: 12) {
+                    exactText
+                    Spacer(minLength: 8)
+                    stepper
+                }
+            }
+            wheel
+        }
+    }
+
+    private var exactText: some View {
+        Text(BoardFocusLength.label(displayed))
+            .font(.title2.weight(.bold))
+            .monospacedDigit()
+            .contentTransition(reduceMotion ? .opacity : .numericText(value: Double(displayed)))
+            .accessibilityIdentifier("board.focus.exactLength")
+    }
+
+    private var stepper: some View {
+        Stepper("Focus length", value: Binding(get: { displayed }, set: { commit($0) }),
+                in: BoardFocusLength.range)
+            .labelsHidden()
+            .frame(minHeight: 44)
+            .accessibilityLabel("Focus length")
+            .accessibilityValue(BoardFocusLength.label(displayed))
+            .accessibilityIdentifier("board.focus.stepper")
+    }
+
+    private var wheel: some View {
+        GeometryReader { geo in
+            ZStack {
+                ForEach(BoardFocusLength.visibleMinutes(around: continuous, width: geo.size.width),
+                        id: \.self) { minute in
+                    tick(minute, width: geo.size.width)
+                        .offset(x: CGFloat(Double(minute) - continuous) * BoardFocusLength.pointsPerMinute)
+                }
+                // The fixed mark the drum turns under.
+                Capsule()
+                    .fill(Color.primary)
+                    .frame(width: 3, height: 40)
+                    .offset(y: -9)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .frame(height: 72)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous),
+                     interactive: false, neverClear: true)
+        .contentShape(Rectangle())
+        .gesture(drag)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Focus length wheel")
+        .accessibilityValue(BoardFocusLength.label(displayed))
+        .accessibilityHint("Swipe up or down to change by one minute")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: commit(displayed + 1)
+            case .decrement: commit(displayed - 1)
+            @unknown default: break
+            }
+        }
+        .accessibilityIdentifier("board.focus.wheel")
+    }
+
+    private func tick(_ minute: Int, width: CGFloat) -> some View {
+        let preset = BoardFocusLength.presets.contains(minute)
+        let five = minute % 5 == 0
+        let height: CGFloat = preset ? 30 : five ? 24 : 14
+        // Ticks settle towards the edges, as a drum curving away would —
+        // unless Reduce Transparency asked for full strength throughout.
+        let reach = max(1, Double(width / BoardFocusLength.pointsPerMinute / 2))
+        let fade = solid ? 1 : max(0.25, 1 - abs(Double(minute) - continuous) / reach * 0.75)
+        return ZStack {
+            Capsule()
+                .fill(Color.primary.opacity((five ? 0.75 : 0.4) * fade))
+                .frame(width: five ? 2.5 : 1.5, height: height)
+                .offset(y: -27 + height / 2)
+            if minute % 10 == 0 {
+                Text("\(minute)")
+                    .font(.caption2.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .opacity(fade)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                    .offset(y: 20)
+            }
+        }
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 4)
+            .onChanged { value in
+                if dragStart == nil, !dragRejected {
+                    if BoardFocusLength.acceptsDrag(translation: value.translation) {
+                        dragStart = displayed
+                    } else {
+                        dragRejected = true
+                    }
+                }
+                guard let dragStart else { return }
+                dragTranslation = value.translation.width
+                updateDraft(BoardFocusLength.minutes(start: dragStart, translation: dragTranslation))
+            }
+            .onEnded { _ in
+                // One write for the whole drag, then the drum settles on
+                // the minute it was left nearest.
+                if let draft { minutes = draft }
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+                    draft = nil
+                    dragStart = nil
+                    dragTranslation = 0
+                }
+                dragRejected = false
+            }
+    }
+
+    private func updateDraft(_ next: Int) {
+        let next = BoardFocusLength.clamped(next)
+        guard next != displayed else { return }
+        let old = displayed
+        draft = next
+        playDetent(from: old, to: next)
+    }
+
+    private func commit(_ next: Int) {
+        let next = BoardFocusLength.clamped(next)
+        guard next != displayed else { return }
+        let old = displayed
+        minutes = next
+        playDetent(from: old, to: next)
+    }
+
+    private func playDetent(from old: Int, to next: Int) {
+        switch BoardFocusLength.detent(from: old, to: next) {
+        case .minute: HapticEngine.shared.play(.selection)
+        case .landmark: HapticEngine.shared.play(.dragThreshold)
+        case nil: break
+        }
+    }
+}
+
 /// Focus timer: ring + remaining time. State lives in BoardStore (survives edit mode and relaunch).
 struct BoardFocusFace: View {
     let size: BoardWidgetSize
@@ -4717,6 +5810,7 @@ struct BoardQuoteFace: View {
     var body: some View {
         let day = Calendar.current.ordinality(of: .day, in: .year, for: .now) ?? 1
         let q = HomeQuoteCard.quotes[day % HomeQuoteCard.quotes.count]
+        let total = Calendar.current.range(of: .day, in: .year, for: .now)?.count ?? 365
         switch BoardFamily(size) {
         case .inline:
             HStack(spacing: 10) {
@@ -4726,12 +5820,30 @@ struct BoardQuoteFace: View {
             }
             .padding(.horizontal, 22)
         default:
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 8) {
                 BoardFaceHeader(title: "Daily line", symbol: "quote.opening")
                 Text(q.0)
                     .font(.system(size: size == .small ? 16 : size == .medium ? 19 : 26, weight: .semibold, design: .serif))
                     .minimumScaleFactor(0.55)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .fixedSize(horizontal: false, vertical: true)
+                // The author the Home section's card shows, which the
+                // widget used to drop.
+                Text(q.1)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                if size == .large || size == .extraLarge {
+                    // The section pairs the line with the year so far;
+                    // the large widget composes it the same way.
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Label("Year so far", systemImage: "calendar").font(.system(size: 12, weight: .bold))
+                            Spacer(minLength: 4)
+                            Text("Day \(day) · \(total - day) to go").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary).monospacedDigit()
+                        }
+                        ProgressView(value: Double(day), total: Double(total)).tint(.primary)
+                    }
+                }
             }
             .padding(BoardMetrics.padding)
         }
@@ -4884,6 +5996,8 @@ struct BoardYearFace: View {
             let end = cal.date(from: DateComponents(year: year + 1, month: 1, day: 1)) ?? ctx.date
             let p = max(0, min(1, ctx.date.timeIntervalSince(start) / end.timeIntervalSince(start)))
             let left = cal.dateComponents([.day], from: ctx.date, to: end).day ?? 0
+            let day = cal.ordinality(of: .day, in: .year, for: ctx.date) ?? 1
+            let total = cal.range(of: .day, in: .year, for: ctx.date)?.count ?? 365
             switch BoardFamily(size) {
             case .inline:
                 HStack(spacing: 12) {
@@ -4892,31 +6006,45 @@ struct BoardYearFace: View {
                     Text("\(Int(p * 100))%").font(.system(size: 18, weight: .semibold, design: .rounded)).monospacedDigit()
                 }
                 .padding(.horizontal, 22)
-            default:
-                HStack(spacing: 16) {
-                    ZStack {
-                        Circle().stroke(Color.primary.opacity(0.14), lineWidth: 10)
-                        Circle().trim(from: 0, to: p).stroke(Color.primary, style: StrokeStyle(lineWidth: 10, lineCap: .round)).rotationEffect(.degrees(-90))
-                        VStack(spacing: 0) {
-                            Text("\(Int(p * 100))%").font(.system(size: 26, weight: .bold, design: .rounded)).monospacedDigit()
-                            Text(String(year)).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(size == .circle ? 8 : 0)
-                    if size == .medium {
-                        VStack(alignment: .leading, spacing: 4) {
-                            BoardFaceHeader(title: "Year", symbol: "chart.pie.fill")
-                            Text("\(left) days left").font(.system(size: 20, weight: .semibold, design: .rounded))
-                            Text("Make them count.").font(.system(size: 13)).foregroundStyle(.secondary)
-                        }
-                    }
+            case .round, .square, .tall:
+                // Composed, not just a ring: what is left, and which day
+                // this is, under the ring — the facts the pill and the
+                // wide tile already had room to say.
+                VStack(spacing: 6) {
+                    ring(p, year: year, diameter: size == .tall ? 110 : 92)
+                    Text("\(left) days left").font(.system(size: 16, weight: .semibold, design: .rounded))
+                    Text("Day \(day) of \(total)").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).monospacedDigit()
                 }
                 .padding(size == .circle ? 22 : BoardMetrics.padding)
+            case .wide, .big:
+                HStack(spacing: 16) {
+                    ring(p, year: year, diameter: size == .medium ? 118 : 132)
+                    VStack(alignment: .leading, spacing: 4) {
+                        BoardFaceHeader(title: "Year", symbol: "chart.pie.fill")
+                        Text("\(left) days left").font(.system(size: 22, weight: .semibold, design: .rounded))
+                        Text("Day \(day) of \(total) · \(Int(p * 100))% gone").font(.system(size: 13)).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(BoardMetrics.padding)
             }
         }
         .accessibilityElement(children: .combine)
     }
+
+    private func ring(_ p: Double, year: Int, diameter: CGFloat) -> some View {
+        ZStack {
+            Circle().stroke(Color.primary.opacity(0.14), lineWidth: 10)
+            Circle().trim(from: 0, to: p).stroke(Color.primary, style: StrokeStyle(lineWidth: 10, lineCap: .round)).rotationEffect(.degrees(-90))
+            VStack(spacing: 0) {
+                Text("\(Int(p * 100))%").font(.system(size: 24, weight: .bold, design: .rounded)).monospacedDigit()
+                Text(String(year)).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: diameter, height: diameter)
+    }
 }
+
 
 // MARK: - Speed: shared ISO formatter
 
@@ -5412,7 +6540,8 @@ extension BoardWidgetKind {
         switch self {
         case .notifications, .messages, .inMail, .scheduled, .drafts, .modules,
              .moliboo, .molibooCare, .stories, .recents, .trending,
-             .callsFavourites, .quickActions, .activity, .streak, .connectNumber: .modula
+             .callsFavourites, .quickActions, .activity, .dayHeatmap, .streak, .connectNumber,
+             .greeting, .composer, .connect, .reels: .modula
         case .clock, .worldClock, .today, .countdown, .stopwatch, .yearProgress,
              .nextEvent, .month, .weekend, .dayLeft, .weekNumber, .daysSince: .time
         case .notes, .focus, .calculator, .converter, .battery, .tally, .sticky, .checklist: .productivity

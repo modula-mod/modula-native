@@ -92,8 +92,11 @@ struct PremiumHubView: View {
                 }
                 .padding(.vertical, ModulaSpacing.sm)
             }
-            .modulaHorizontalRail()
-            .scrollClipDisabled()
+            // Audit #10: this rail sits inside the canvas's padded column,
+            // so it takes the edge-to-edge variant -- the plain rail let the
+            // third tier card draw past the page margin and clip mid-card at
+            // the screen edge. First/last cards still align with the inset.
+            .modulaEdgeToEdgeRail()
             .accessibilityIdentifier("premium.plans")
 
             Text(PremiumDisplayPrice.note)
@@ -106,23 +109,23 @@ struct PremiumHubView: View {
             }
 
             TelegramSettingsCard {
-                TelegramRow(title: "Dashboard", symbol: "square.grid.2x2", tint: app.appearance.liveAccent, value: store.plan.shortTitle) {
+                ModulaListRow(title: "Dashboard", symbol: "square.grid.2x2", action: {
                     app.navigation.open(.settings(.premium(.dashboard)))
-                }
+                }, style: .telegram, value: store.plan.shortTitle, tileTint: app.appearance.liveAccent)
                 .accessibilityIdentifier("premium.dashboard.link")
                 TelegramDivider()
-                TelegramRow(title: "Compare plans", symbol: "checklist", tint: app.appearance.liveAccent) {
+                ModulaListRow(title: "Compare plans", symbol: "checklist", action: {
                     app.navigation.open(.settings(.premium(.compare)))
-                }
+                }, style: .telegram, tileTint: app.appearance.liveAccent)
                 TelegramDivider()
-                TelegramRow(title: "Why Horizon", symbol: "sun.horizon.fill", tint: app.appearance.liveAccent) {
+                ModulaListRow(title: "Why Horizon", symbol: "sun.horizon.fill", action: {
                     app.navigation.open(.settings(.premium(.intro)))
-                }
+                }, style: .telegram, tileTint: app.appearance.liveAccent)
                 .accessibilityIdentifier("premium.intro.link")
                 TelegramDivider()
-                TelegramRow(title: "Premium badge", symbol: "seal.fill", tint: app.appearance.liveAccent, value: store.plan.showsBadge ? store.plan.shortTitle : "Core") {
+                ModulaListRow(title: "Premium badge", symbol: "seal.fill", action: {
                     app.navigation.open(.settings(.premium(.badge)))
-                }
+                }, style: .telegram, value: store.plan.showsBadge ? store.plan.shortTitle : "Core", tileTint: app.appearance.liveAccent)
                 .accessibilityIdentifier("premium.badge.link")
             }
 
@@ -436,7 +439,7 @@ struct PremiumPromiseMasthead: View {
                     .foregroundStyle(app.appearance.liveAccent)
                     .padding(.horizontal, 10).frame(height: 24)
                     .background(app.appearance.liveAccent.opacity(0.12), in: Capsule())
-                (Text("More possibilities with ") + Text("Modula.").foregroundStyle(app.appearance.liveAccent))
+                (Text("More possibilities with ") + Text("modula.").foregroundStyle(app.appearance.liveAccent))
                     .font(.title.weight(.bold))
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
@@ -629,6 +632,14 @@ struct PremiumStickyCTA: View {
         .modulaPrimaryCTA()
         .padding(.horizontal, ModulaLayout.contentInset)
         .padding(.bottom, ModulaSpacing.xs)
+        .background {
+            // Audit #10: the pill floated over the tier cards with their
+            // feature lists reading through around it. A frosted bar behind
+            // the pill hides whatever scrolls beneath the CTA band.
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .ignoresSafeArea(edges: [.horizontal, .bottom])
+        }
         .accessibilityIdentifier("premium.continue")
     }
 }

@@ -22,6 +22,7 @@ enum ModulaPreferences {
         static let batteryDataSaver = "settings.battery.dataSaver"
         static let batteryPauseAutoplayOnLowPower = "settings.battery.pauseAutoplayOnLowPower"
         static let batteryReduceMotionExtra = "settings.battery.reduceMotionExtra"
+        static let passengerCalm = "settings.accessibility.passengerCalm"
         static let cameraFormat = "settings.camera.format"
         static let cameraGrid = "settings.camera.grid"
         static let cameraMirrorFront = "settings.camera.mirrorFront"
@@ -56,6 +57,8 @@ enum ModulaPreferences {
         static let gesturesSwipeReply = "settings.gestures.swipeReply"
         static let keyboardCapsLock = "settings.keyboard.capsLock"
         static let keyboardPeriodShortcut = "settings.keyboard.periodShortcut"
+        static let modulaKeyboard = "settings.keyboard.modulaKeyboard"
+        static let keyboardLanguage = "settings.keyboard.language"
         static let labsDebugOverlays = "settings.labs.debugOverlays"
         static let labsExperimentalChrome = "settings.labs.experimentalChrome"
         static let labsVerboseLogging = "settings.labs.verboseLogging"
@@ -66,6 +69,8 @@ enum ModulaPreferences {
         static let mediaVideoQuality = "settings.media.videoQuality"
         static let networkPreferWiFiUploads = "settings.network.preferWiFiUploads"
         static let networkPreloadMedia = "settings.network.preloadMedia"
+        static let networkAutoplayVideos = "settings.network.autoplayVideos"
+        static let networkDownloadsWiFiOnly = "settings.network.downloadsWiFiOnly"
         static let personalisationCaptionSize = "settings.personalisation.captionSize"
         static let personalisationModuleSuggestions = "settings.personalisation.moduleSuggestions"
         static let personalisationSuggestedPeople = "settings.personalisation.suggestedPeople"
@@ -111,7 +116,7 @@ enum ModulaPreferences {
     /// "Keep original file data": when off (default) photo uploads are re-encoded so
     /// location and camera metadata never leave the device.
     static var keepOriginalPhotoData: Bool { bool(Key.mediaSaveOriginals, false) }
-    static var audioAutoplayPreviews: Bool { bool(Key.audioAutoplayPreviews, false) }
+    static var audioAutoplayPreviews: Bool { bool(Key.audioAutoplayPreviews, false) && !passengerCalm }
     static var hapticOnPlay: Bool { bool(Key.audioHapticOnPlay, true) }
     static var raiseToListen: Bool { bool(Key.audioRaiseToListen, false) }
     static var voicePlaybackSpeed: Float {
@@ -119,18 +124,62 @@ enum ModulaPreferences {
     }
     static var dataSaver: Bool { bool(Key.batteryDataSaver, false) }
     static var pauseAutoplayOnLowPower: Bool { bool(Key.batteryPauseAutoplayOnLowPower, true) }
-    static var extraMotionReduction: Bool { bool(Key.batteryReduceMotionExtra, false) }
+    /// The Extra motion reduction switch itself, exactly as the person
+    /// set it. Copy that names that switch reads this (or the raw
+    /// AppStorage key the Settings switches use), never the effective
+    /// value below, so Passenger Calm is never reported as that switch.
+    static var extraMotionReductionSetting: Bool { bool(Key.batteryReduceMotionExtra, false) }
+    /// Effective extra motion reduction for motion consumers: the switch
+    /// or Passenger Calm (find 516). This is the one central place, so
+    /// every reader calms the same way -- ModulaMotionPolicy surfaces and
+    /// the direct ones alike (hero sheen, radar scope, tap ripple,
+    /// reaction hearts, immersive cards, tab blob, camera flash, module
+    /// environment, debug overlay). Motion that follows only iOS Reduce
+    /// Motion, or no policy at all, is not claimed here.
+    static var extraMotionReduction: Bool { extraMotionReductionSetting || passengerCalm }
+    /// Find 516: manual Passenger Calm only. A presentation preference on
+    /// this device; the feature itself uses no location, motion or
+    /// journey detection, and it never turns itself on.
+    static var passengerCalm: Bool { bool(Key.passengerCalm, false) }
     static var preferWiFiForUploads: Bool { bool(Key.networkPreferWiFiUploads, true) }
     static var preloadMedia: Bool { bool(Key.networkPreloadMedia, true) }
 
+    /// Find 546: serious or critical heat sheds work nobody asked for.
+    /// Pure, so the rung is unit-tested without a warm phone; fair heat
+    /// only narrows image prefetch (ModulaImagePrefetcher), it does not
+    /// stop autoplay or motion. No timing or speed claim is made here.
+    nonisolated static func thermalShedsUnaskedWork(_ thermal: ProcessInfo.ThermalState) -> Bool {
+        thermal == .serious || thermal == .critical
+    }
+
+    /// Find 546: an audio preview does not start on its own on a hot
+    /// phone. The Settings switch itself (`audioAutoplayPreviews`) is
+    /// untouched, so Settings never reports heat as the person's choice;
+    /// tapping Play still plays.
+    static func allowsAudioAutoplayPreview(
+        thermal: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState
+    ) -> Bool {
+        audioAutoplayPreviews && !thermalShedsUnaskedWork(thermal)
+    }
+
     /// Feed video autoplay policy: Reduce Motion (system or Modula's extra reduction),
-    /// Low Power Mode (when the user asked to pause), and Data saver on a metered
-    /// network all stop autoplay. Tapping still plays.
+    /// Low Power Mode (when the user asked to pause), Data saver on a metered
+    /// network, and serious or critical heat (find 546) all stop autoplay.
+    /// Tapping still plays. Heat is read when a caller already evaluates
+    /// this policy, the same on-demand read every preference here makes;
+    /// no thermal-change observer is added or claimed.
     static func allowsVideoAutoplay(
         systemReduceMotion: Bool,
         lowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled,
-        expensiveNetwork: Bool = NetworkConditions.shared.isExpensive
+        expensiveNetwork: Bool = NetworkConditions.shared.isExpensive,
+        thermal: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState
     ) -> Bool {
+        if thermalShedsUnaskedWork(thermal) { return false }
+        // Find 421: the master switch first. Before it, autoplay could
+        // only be stopped per condition (cellular, Low Power, motion),
+        // never simply turned off. Tapping still plays.
+        if passengerCalm { return false }
+        if !autoplayVideos { return false }
         if systemReduceMotion || extraMotionReduction { return false }
         if lowPowerMode && pauseAutoplayOnLowPower { return false }
         if dataSaver && expensiveNetwork { return false }
@@ -142,15 +191,32 @@ enum ModulaPreferences {
     /// Feed videos autoplay on cellular / Low Data Mode networks (default on; tapping always plays).
     static var autoplayOnCellular: Bool { bool("settings.network.autoplayCellular", true) }
 
+    /// Find 421: feed and discover videos start on their own at all
+    /// (default on, as before). A reel or story the person opened is a
+    /// deliberate play, not autoplay, and is not governed here.
+    static var autoplayVideos: Bool { bool(Key.networkAutoplayVideos, true) }
+
+    /// Find 421: explicit downloads refuse a metered link (no silent queue) (default
+    /// off -- a download the person asked for is not refused unasked).
+    /// Files already on disk always open.
+    static var downloadsWiFiOnly: Bool { bool(Key.networkDownloadsWiFiOnly, false) }
+
+    nonisolated static func downloadAllowed(wifiOnly: Bool, expensiveNetwork: Bool) -> Bool {
+        !wifiOnly || !expensiveNetwork
+    }
+
     /// Whether a feed video should be fetched before the user taps it.
     static func prefetchesVideo(expensiveNetwork: Bool = NetworkConditions.shared.isExpensive) -> Bool {
         if dataSaver { return false }
+        // Find 421: preload off means off. "High" used to ignore the
+        // preload switch and prefetch anyway on an unmetered link.
+        if !preloadMedia { return false }
         switch videoQuality {
         // Speed (#3): even "High" does not prefetch on an expensive network —
         // prefetching whole videos on cellular was the Reels data burn.
         case .high: return !expensiveNetwork
         case .saver: return false
-        case .auto: return !expensiveNetwork && preloadMedia
+        case .auto: return !expensiveNetwork
         }
     }
 
@@ -201,6 +267,9 @@ enum ModulaPreferences {
     static var composerAutoCapitalise: Bool { bool(Key.keyboardCapsLock, true) }
     /// "Autocorrect" in Modula's composers.
     static var composerAutocorrect: Bool { bool(Key.keyboardPeriodShortcut, true) }
+    /// The in-app modula keyboard. Off unless chosen in Settings; the
+    /// Apple keyboard is one tap away inside it either way.
+    static var modulaKeyboard: Bool { bool(Key.modulaKeyboard, false) }
     // No composerToolSwipe: the "Swipe between composer tools" setting was removed
     // in the no-fakes pass — no composer behaviour ever read it, and the composer
     // tool strip is a row of direct-action buttons, not swipeable panels.
@@ -341,5 +410,18 @@ enum ModulaTimeFormat {
         let measurement = Measurement(value: value, unit: UnitTemperature.celsius)
         let unit: UnitTemperature = ModulaPreferences.celsius ? .celsius : .fahrenheit
         return measurement.converted(to: unit).formatted(.measurement(width: .abbreviated, usage: .asProvided, numberFormatStyle: .number.precision(.fractionLength(0))))
+    }
+}
+
+/// Find 516, the layout half that is real today: content rests further
+/// from the screen edges and Settings card rows grow. No sensor dots, no
+/// inferred travel, no claim of stable chrome or large Previous/Next,
+/// which need the shell itself. Pure, so the bounds are unit-tested.
+enum ModulaPassengerCalm {
+    static func contentInset(base: Double, enabled: Bool) -> Double {
+        enabled ? base + 10 : base
+    }
+    static func settingsRowMinHeight(enabled: Bool) -> Double {
+        enabled ? 62 : 52
     }
 }

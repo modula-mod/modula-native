@@ -190,17 +190,26 @@ struct ArticleEditorView: View {
     }
 
     private func gateBanner(_ message: String) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "info.circle")
+        HStack(alignment: .top, spacing: ModulaSpacing.sm) {
+            Image(systemName: "info.circle.fill")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
+                .background(Color.primary.opacity(0.06), in: Circle())
             Text(message)
                 .font(.caption)
+                .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .foregroundStyle(.secondary)
+        .padding(ModulaSpacing.sm)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+        }
         .padding(.horizontal, ModulaSpacing.lg)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(0.04))
+        .padding(.bottom, ModulaSpacing.sm)
         .accessibilityIdentifier("article.editor.gate")
     }
 
@@ -213,27 +222,13 @@ struct ArticleEditorView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("article.editor.error")
             }
-            HStack {
-                Button("Moliboo desk") { showsWritingDesk = true }
-                    .accessibilityIdentifier("article.editor.desk")
-                Button("Drafts") { showsDrafts = true }
-                    .accessibilityIdentifier("article.editor.drafts")
-                Button("Save draft") {
-                    // Only a real write earns the Saved time: on an
-                    // editor locked by an account change the save
-                    // writes nothing, and confirming it would invite
-                    // closing in the belief the previous account's
-                    // draft was kept here.
-                    if store.saveDraft() { draftSavedAt = Date() }
-                }
-                .disabled(store.accountChangedDuringPublish)
-                .accessibilityIdentifier("article.editor.saveDraft")
+            HStack(spacing: ModulaSpacing.xs) {
                 // A time earned before the lock is hidden too: beside
                 // the not-saved-here copy it would read as the same
                 // false confirmation.
                 if let savedAt = draftSavedAt, !store.accountChangedDuringPublish {
-                    Text("Saved \(savedAt, style: .time)")
-                        .font(.caption)
+                    Label("Saved \(savedAt, style: .time)", systemImage: "checkmark.circle.fill")
+                        .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -249,10 +244,52 @@ struct ArticleEditorView: View {
                         .accessibilityIdentifier("article.editor.charCount")
                 }
             }
+            HStack(spacing: ModulaSpacing.xs) {
+                Button { showsWritingDesk = true } label: {
+                    footerToolLabel("Moliboo desk", systemImage: "pawprint")
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("article.editor.desk")
+                Button { showsDrafts = true } label: {
+                    footerToolLabel("Drafts", systemImage: "tray.full")
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("article.editor.drafts")
+                Button {
+                    // Only a real write earns the Saved time: on an
+                    // editor locked by an account change the save
+                    // writes nothing, and confirming it would invite
+                    // closing in the belief the previous account's
+                    // draft was kept here.
+                    if store.saveDraft() { draftSavedAt = Date() }
+                } label: {
+                    footerToolLabel("Save draft", systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(.plain)
+                .disabled(store.accountChangedDuringPublish)
+                .accessibilityIdentifier("article.editor.saveDraft")
+            }
         }
         .padding(.horizontal, ModulaSpacing.lg)
         .padding(.vertical, ModulaSpacing.sm)
         .background(Color(.systemBackground))
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(Color.primary.opacity(0.08))
+                .frame(height: 1)
+        }
+    }
+
+    /// One glass pill of the footer toolbar: icon + label, equal width,
+    /// so Desk / Drafts / Save read as one designed tool row.
+    private func footerToolLabel(_ title: String, systemImage: String) -> some View {
+        Label(title, systemImage: systemImage)
+            .font(.footnote.weight(.semibold))
+            .lineLimit(1)
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: 42)
+            .contentShape(Capsule())
+            .modulaGlass(in: Capsule())
     }
 
     // MARK: Long post
@@ -272,6 +309,7 @@ struct ArticleEditorView: View {
             .scrollContentBackground(.hidden)
             .background(writingSurface.background(scheme: scheme) ?? Color.primary.opacity(0.04))
             .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+            .modulaWritingTools(.longForm(text: store.draft.longPostText))
             .accessibilityIdentifier("article.editor.longPostText")
             .accessibilityLabel("Long post text")
             if !store.draft.longPostText.isEmpty {
@@ -305,34 +343,45 @@ struct ArticleEditorView: View {
 
     private var articleEditor: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.md) {
-            TextField("Title", text: Binding(
-                get: { store.draft.title },
-                set: { store.draft.title = $0 }
-            ), axis: .vertical)
-            .font(.system(.title, design: writingDesign, weight: .bold))
-            .accessibilityIdentifier("article.editor.title")
-            TextField("Subtitle (optional)", text: Binding(
-                get: { store.draft.subtitle },
-                set: { store.draft.subtitle = $0 }
-            ), axis: .vertical)
-            .font(.system(.subheadline, design: writingDesign))
-            .foregroundStyle(.secondary)
-            .accessibilityIdentifier("article.editor.subtitle")
+            VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                TextField("Title", text: Binding(
+                    get: { store.draft.title },
+                    set: { store.draft.title = $0 }
+                ), axis: .vertical)
+                .font(.system(.title, design: writingDesign, weight: .bold))
+                .modulaWritingTools(.limited)
+                .accessibilityIdentifier("article.editor.title")
+                TextField("Subtitle (optional)", text: Binding(
+                    get: { store.draft.subtitle },
+                    set: { store.draft.subtitle = $0 }
+                ), axis: .vertical)
+                .font(.system(.body, design: writingDesign))
+                .foregroundStyle(.secondary)
+                .modulaWritingTools(.limited)
+                .accessibilityIdentifier("article.editor.subtitle")
+            }
+            .padding(.top, ModulaSpacing.xs)
             headerImageEditor
-            Divider()
             ForEach(Array(store.draft.blocks.enumerated()), id: \.element.id) { _, block in
                 blockEditor(block).id(block.id)
             }
             addBlockMenu(after: nil)
             audiencePicker
-            Text("Formatting: **bold**, _italic_ and `code` work inside paragraph and quote text.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            HStack(alignment: .top, spacing: ModulaSpacing.xs) {
+                Image(systemName: "info.circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text("Formatting: **bold**, _italic_ and `code` work inside paragraph and quote text. Writing Tools, where your device offers them, leave quotes and code alone.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
         }
     }
 
     private var headerImageEditor: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             if let header = store.draft.headerImage, let image = store.images[header.id] {
                 Image(uiImage: image)
                     .resizable()
@@ -341,23 +390,60 @@ struct ArticleEditorView: View {
                     .frame(height: 180)
                     .clipped()
                     .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+                    .overlay(alignment: .topTrailing) {
+                        HStack(spacing: ModulaSpacing.xs) {
+                            PhotosPicker(selection: $headerPickerItem, matching: .images) {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .frame(width: 36, height: 36)
+                                    .contentShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .modulaGlass(in: Circle())
+                            .accessibilityLabel("Replace header image")
+                            .accessibilityIdentifier("article.editor.headerPicker")
+                            ModulaGlassIconButton(
+                                title: "Remove header image",
+                                systemImage: "trash",
+                                size: 36,
+                                foreground: .red
+                            ) { store.clearHeaderImage() }
+                        }
+                        .padding(ModulaSpacing.sm)
+                    }
                 TextField("Header image description (alt text)", text: Binding(
                     get: { store.draft.headerImage?.altText ?? "" },
                     set: { store.setAltText(imageID: header.id, text: $0) }
                 ))
                 .font(.caption)
+                .modulaWritingTools(.disabled)
+                .padding(.horizontal, ModulaSpacing.sm)
+                .padding(.vertical, ModulaSpacing.xs)
+                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
                 .accessibilityIdentifier("article.editor.headerAltText")
-                Button("Remove header image", role: .destructive) { store.clearHeaderImage() }
-                    .font(.caption)
             } else {
                 PhotosPicker(selection: $headerPickerItem, matching: .images) {
-                    Label("Add header image", systemImage: "photo")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(Color.primary.opacity(0.04))
-                        .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+                    VStack(spacing: ModulaSpacing.xs) {
+                        Image(systemName: "photo.on.rectangle.angled")
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                        Text("Add header image")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Shown at the top of your article")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, ModulaSpacing.lg)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
+                            .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [6, 4]))
+                            .foregroundStyle(Color.secondary.opacity(0.35))
+                    }
+                    .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
                 }
+                .buttonStyle(.plain)
                 .accessibilityIdentifier("article.editor.headerPicker")
             }
         }
@@ -365,8 +451,8 @@ struct ArticleEditorView: View {
 
     @ViewBuilder
     private func blockEditor(_ block: SocialArticleDraft.ArticleDraftBlock) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            HStack(spacing: ModulaSpacing.xs) {
                 Menu {
                     Button("Paragraph") { store.setBlockKind(id: block.id, kind: "paragraph") }
                     Button("Heading 1") { store.setBlockKind(id: block.id, kind: "heading1") }
@@ -374,25 +460,32 @@ struct ArticleEditorView: View {
                     Button("Heading 3") { store.setBlockKind(id: block.id, kind: "heading3") }
                     Button("Quote") { store.setBlockKind(id: block.id, kind: "quote") }
                 } label: {
-                    Label(blockKindLabel(block.kind), systemImage: "chevron.down")
-                        .font(.caption.weight(.semibold))
+                    HStack(spacing: 5) {
+                        Image(systemName: blockKindIcon(block.kind))
+                        Text(blockKindLabel(block.kind))
+                        Image(systemName: "chevron.up.chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, ModulaSpacing.sm)
+                    .padding(.vertical, 6)
+                    .background(Color.primary.opacity(0.06), in: Capsule())
+                    .contentShape(Capsule())
                 }
                 .disabled(block.kind == "image" || block.kind == "divider")
                 Spacer()
-                Button { store.moveBlock(id: block.id, earlier: true) } label: {
-                    Image(systemName: "chevron.up")
+                blockToolButton(systemImage: "chevron.up", label: "Move block up") {
+                    store.moveBlock(id: block.id, earlier: true)
                 }
-                .accessibilityLabel("Move block up")
                 .disabled(store.draft.blocks.first?.id == block.id)
-                Button { store.moveBlock(id: block.id, earlier: false) } label: {
-                    Image(systemName: "chevron.down")
+                blockToolButton(systemImage: "chevron.down", label: "Move block down") {
+                    store.moveBlock(id: block.id, earlier: false)
                 }
-                .accessibilityLabel("Move block down")
                 .disabled(store.draft.blocks.last?.id == block.id)
-                Button(role: .destructive) { store.removeBlock(id: block.id) } label: {
-                    Image(systemName: "trash")
+                blockToolButton(systemImage: "trash", label: "Delete block", destructive: true) {
+                    store.removeBlock(id: block.id)
                 }
-                .accessibilityLabel("Delete block")
             }
             switch block.kind {
             case "divider":
@@ -409,8 +502,18 @@ struct ArticleEditorView: View {
                         set: { store.setAltText(imageID: image.id, text: $0) }
                     ))
                     .font(.caption)
-                    Button("Remove image", role: .destructive) { store.clearBlockImage(blockID: block.id) }
-                        .font(.caption)
+                    .modulaWritingTools(.disabled)
+                    .padding(.horizontal, ModulaSpacing.sm)
+                    .padding(.vertical, ModulaSpacing.xs)
+                    .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+                    HStack {
+                        Spacer()
+                        Button(role: .destructive) { store.clearBlockImage(blockID: block.id) } label: {
+                            Label("Remove image", systemImage: "trash")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .accessibilityLabel("Remove image")
+                    }
                 } else {
                     PhotosPicker(
                         selection: Binding(
@@ -422,13 +525,24 @@ struct ArticleEditorView: View {
                         ),
                         matching: .images
                     ) {
-                        Label("Choose image", systemImage: "photo")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(Color.primary.opacity(0.04))
-                            .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+                        VStack(spacing: ModulaSpacing.xs) {
+                            Image(systemName: "photo.on.rectangle.angled")
+                                .font(.title3)
+                                .foregroundStyle(.secondary)
+                            Text("Choose image")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, ModulaSpacing.md)
+                        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
+                                .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [6, 4]))
+                                .foregroundStyle(Color.secondary.opacity(0.35))
+                        }
+                        .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
                     }
+                    .buttonStyle(.plain)
                     .accessibilityIdentifier("article.editor.blockImagePicker")
                 }
             default:
@@ -438,12 +552,56 @@ struct ArticleEditorView: View {
                 ), axis: .vertical)
                 .font(blockFont(block.kind))
                 .lineSpacing(writingSurface.lineSpacing)
+                .modulaWritingTools(blockWritingTools(block))
                 .accessibilityIdentifier("article.editor.blockText")
             }
         }
-        .padding(10)
+        .padding(ModulaSpacing.sm)
         .background(writingSurface.background(scheme: scheme) ?? Color.primary.opacity(0.03))
         .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+        }
+        .overlay(alignment: .leading) {
+            if block.kind == "quote" {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(Color.secondary.opacity(0.45))
+                    .frame(width: 3)
+                    .padding(.vertical, ModulaSpacing.sm)
+                    .padding(.leading, 5)
+            }
+        }
+    }
+
+    /// One small circular tool on a block card's header row. Destructive
+    /// tools carry the red on the icon only, never on the whole control.
+    private func blockToolButton(
+        systemImage: String,
+        label: String,
+        destructive: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(destructive ? Color.red : Color.primary)
+                .frame(width: 30, height: 30)
+                .background(Color.primary.opacity(0.05), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private func blockKindIcon(_ kind: String) -> String {
+        switch kind {
+        case "heading1", "heading2", "heading3": "textformat.size"
+        case "quote": "quote.opening"
+        case "image": "photo"
+        case "divider": "minus"
+        default: "text.alignleft"
+        }
     }
 
     private func addBlockMenu(after id: String?) -> some View {
@@ -454,14 +612,31 @@ struct ArticleEditorView: View {
             Button("Image") { store.addBlock(kind: "image", after: id) }
             Button("Divider") { store.addBlock(kind: "divider", after: id) }
         } label: {
-            Label("Add block", systemImage: "plus")
+            Label("Add block", systemImage: "plus.circle")
                 .font(.subheadline.weight(.semibold))
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
-                .background(Color.primary.opacity(0.04))
-                .clipShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+                .padding(.vertical, 12)
+                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
+                        .strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [6, 4]))
+                        .foregroundStyle(Color.secondary.opacity(0.35))
+                }
+                .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
         }
         .accessibilityIdentifier("article.editor.addBlock")
+    }
+
+    /// Find 560: a quote is somebody else's words and alt text is an
+    /// exact description, so neither is ever offered; headings get the
+    /// limited tool; a paragraph holding code or a reference gets none,
+    /// because a SwiftUI field cannot protect part of itself.
+    private func blockWritingTools(_ block: SocialArticleDraft.ArticleDraftBlock) -> ModulaWritingToolsPolicy {
+        switch block.kind {
+        case "quote": .disabled
+        case "heading1", "heading2", "heading3": .limited
+        default: .longForm(text: block.text)
+        }
     }
 
     private func blockKindLabel(_ kind: String) -> String {
@@ -518,38 +693,75 @@ private struct ArticleDraftsSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ModulaSheetHeader("Article drafts", subtitle: drafts.isEmpty ? "No saved drafts yet." : "\(drafts.count) saved")
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(drafts) { draft in
-                        HStack {
-                            Button {
-                                onSelect(draft)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(draft.previewTitle)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-                                    Text("\(draft.mode == .longPost ? "Long post" : "Article") · \(draft.updatedAt, style: .relative) ago")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                            .buttonStyle(.plain)
-                            Button(role: .destructive) {
-                                ArticleDraftStore.delete(id: draft.id)
-                                drafts = ArticleDraftStore.loadAll()
-                            } label: {
-                                Image(systemName: "trash")
-                            }
-                            .accessibilityLabel("Delete draft")
-                        }
-                        .padding(.horizontal, ModulaSpacing.md)
-                        .padding(.vertical, 8)
-                    }
+            if drafts.isEmpty {
+                VStack(spacing: ModulaSpacing.sm) {
+                    Image(systemName: "tray")
+                        .font(.largeTitle)
+                        .foregroundStyle(.secondary)
+                    Text("No saved drafts yet")
+                        .font(.headline)
+                    Text("Drafts you save in the editor are kept on this device and will be waiting here.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.bottom, ModulaSpacing.lg)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, ModulaSpacing.lg)
+                .padding(.vertical, ModulaSpacing.xl)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                        ForEach(drafts) { draft in
+                            HStack(spacing: ModulaSpacing.sm) {
+                                Button {
+                                    onSelect(draft)
+                                } label: {
+                                    HStack(spacing: ModulaSpacing.sm) {
+                                        Image(systemName: draft.mode == .longPost ? "text.alignleft" : "doc.text")
+                                            .font(.subheadline)
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 36, height: 36)
+                                            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: ModulaRadius.control, style: .continuous))
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(draft.previewTitle)
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(1)
+                                            Text("\(draft.mode == .longPost ? "Long post" : "Article") · \(draft.updatedAt, style: .relative) ago")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                Button(role: .destructive) {
+                                    ArticleDraftStore.delete(id: draft.id)
+                                    drafts = ArticleDraftStore.loadAll()
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.subheadline)
+                                        .foregroundStyle(.red)
+                                        .frame(width: 36, height: 36)
+                                        .background(Color.primary.opacity(0.05), in: Circle())
+                                        .contentShape(Circle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Delete draft")
+                            }
+                            .padding(ModulaSpacing.sm)
+                            .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: ModulaRadius.card, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.05), lineWidth: 1)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, ModulaSpacing.lg)
+                    .padding(.bottom, ModulaSpacing.lg)
+                }
             }
         }
     }

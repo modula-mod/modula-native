@@ -40,17 +40,48 @@ enum ReelVideoAvailability: Hashable, Sendable {
     }
 }
 
-/// Fill only when the crop is small. A phone page is about 0.46 wide for
-/// its height, so a 9:16 reel fills it, while 4:5, square and landscape
-/// keep every pixel over a blurred backdrop instead of being cropped to
-/// a slit. Unknown ratios fit until the player reports the real size.
+/// Fill only when the crop is genuinely small. A phone page is about
+/// 0.46 wide for its height: a 9:16 reel (0.5625) filled it by losing
+/// roughly a fifth of its width -- words at the edges of screen
+/// recordings were cut off on Andrei's phone (2026-12-17). Only ratios
+/// close to the page itself fill now; everything else keeps every pixel
+/// over its blurred poster backdrop. Unknown ratios fit until the
+/// player reports the real size.
 enum ReelVideoLayout: Hashable, Sendable {
     case fill, fitWithBackdrop
 
     static func resolve(width: Double?, height: Double?) -> ReelVideoLayout {
         guard let width, let height, width > 0, height > 0 else { return .fitWithBackdrop }
         let ratio = width / height
-        return (0.40...0.62).contains(ratio) ? .fill : .fitWithBackdrop
+        return (0.40...0.53).contains(ratio) ? .fill : .fitWithBackdrop
+    }
+}
+
+/// The one status a reel page shows, pure so no state can fall through
+/// to a blank coloured page. Before this, `.idle` (active page, player
+/// not attached yet) and `.preparing` without playback intent matched
+/// no branch in the view, so a reel with no poster was just its bright
+/// poster-colour gradient with no spinner, error or retry (Andrei's
+/// 2026-12-17 video). A person-paused reel shows nothing persistent:
+/// the tap itself gives transient feedback, and only a reel that has
+/// never played keeps the play glyph.
+enum ReelPlaybackPresentation: Hashable, Sendable {
+    case none, unavailable, processing, failed, buffering, loading, playGlyph
+
+    static func resolve(
+        isActive: Bool, playbackAllowed: Bool, videoPlaybackEnabled: Bool,
+        availability: ReelVideoAvailability, state: MediaPlaybackState, holdPaused: Bool
+    ) -> ReelPlaybackPresentation {
+        guard isActive else { return .none }
+        if !videoPlaybackEnabled || availability == .unavailable { return .unavailable }
+        if availability == .processing { return .processing }
+        switch state {
+        case .failed: return .failed
+        case .stalled: return playbackAllowed ? .buffering : .none
+        case .idle, .preparing: return playbackAllowed ? .loading : .none
+        case .ready: return playbackAllowed && !holdPaused ? .playGlyph : .none
+        case .playing, .paused: return .none
+        }
     }
 }
 
@@ -141,6 +172,9 @@ struct Reel: Identifiable, Hashable, Sendable {
     /// The server's viewer-true `isFollowing`. Nil means it did not say.
     var creatorIsFollowing: Bool? = nil
     var videoStatus: ReelVideoStatus? = nil
+    /// Server-stated link to an original reel (finds 427/428). Nil when
+    /// the payload says nothing — including after the source is withdrawn.
+    var provenance: ReelProvenance? = nil
 
     /// The selected media alone decides. The canonical post keeps the
     /// payload's unresolved spelling and may hold a different video
@@ -193,7 +227,7 @@ struct Reel: Identifiable, Hashable, Sendable {
             caption: caption, audio: audio, posterColor: posterColor,
             engagement: engagement, createdAt: createdAt, canonicalPost: canonicalPost,
             creatorActorID: creatorActorID, creatorIsFollowing: creatorIsFollowing,
-            videoStatus: videoStatus
+            videoStatus: videoStatus, provenance: provenance
         )
     }
 
@@ -312,7 +346,8 @@ enum ReelPayloadDecoder {
                 engagement: post.engagement, createdAt: post.createdAt, canonicalPost: post,
                 creatorActorID: authorValue?["actorId"]?.string ?? authorValue?["actor_id"]?.string,
                 creatorIsFollowing: authorValue?["isFollowing"]?.bool ?? authorValue?["is_following"]?.bool,
-                videoStatus: video.status.map(ReelVideoStatus.init(parsing:))
+                videoStatus: video.status.map(ReelVideoStatus.init(parsing:)),
+                provenance: ReelProvenance.decode(from: value["remixOf"], ownReelID: post.id)
             )
         }
         let id = value["id"]?.string
@@ -350,7 +385,8 @@ enum ReelPayloadDecoder {
             createdAt: MessagingPayloadDecoder.decodeDate(value["createdAt"]?.string) ?? Date(),
             creatorActorID: authorValue?["actorId"]?.string ?? authorValue?["actor_id"]?.string,
             creatorIsFollowing: authorValue?["isFollowing"]?.bool ?? authorValue?["is_following"]?.bool,
-            videoStatus: (value["media"]?["status"]?.string ?? value["status"]?.string).map(ReelVideoStatus.init(parsing:))
+            videoStatus: (value["media"]?["status"]?.string ?? value["status"]?.string).map(ReelVideoStatus.init(parsing:)),
+            provenance: ReelProvenance.decode(from: value["remixOf"], ownReelID: id)
         )
     }
 }

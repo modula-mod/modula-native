@@ -130,7 +130,10 @@ struct MolibooWardrobeSheet: View {
     }
 
     private var wardrobeBody: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        // Batch I: results filters and sorts the wardrobe catalogue;
+        // the count read it twice and the grid a third time.
+        let results = self.results
+        return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Wardrobe").font(.headline)
                 Spacer()

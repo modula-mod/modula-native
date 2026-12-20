@@ -46,7 +46,7 @@ enum CreatorPerformanceWindow: Int, CaseIterable, Equatable, Sendable {
 
 /// Creator Studio home — a workbench, not a dashboard (UI inspiration pack §3.1).
 /// Order a creator works: Next up → Your best post → Ask your Moliboo →
-/// Performance → Monetisation → LIVE.
+/// Performance → Money (only when MoneyGate allows it) → LIVE.
 /// Every number is real or absent; nothing is seeded, estimated or faked.
 /// If a section has no data it does not appear; it is never shown as a zero
 /// with an apology. Inspiration (seeded trending topics + news) was
@@ -71,6 +71,14 @@ struct CreatorStudioView: View {
     @State private var repliesError: String?
     @State private var payouts: PayoutsLedgerResponse?
     @State private var payoutsError: String?
+    @State private var moneyStatus: MonetisationStatus?
+    @State private var moneyFetchedAt: Date?
+
+    private var moneyVisibility: MoneyVisibility {
+        MoneyGate.ownPanel(
+            status: moneyStatus, fetchedAt: moneyFetchedAt,
+            developerMode: SettingsEligibility.currentDeveloperMode)
+    }
     /// LIVE follows the server capability probe, exactly like the
     /// Command Center / Reels Go Live entries — never a hardcoded claim.
     @State private var liveGate: LiveBroadcastGate?
@@ -94,8 +102,8 @@ struct CreatorStudioView: View {
         .navigationTitle("Creator Studio")
         .navigationBarTitleDisplayMode(.inline)
         .fullScreenCover(isPresented: $showsLive) { LiveHostFlow() }
-        .task { await load() }
-        .refreshable { await load() }
+        .task(id: moneyIdentityKey(app)) { moneyStatus = nil; moneyFetchedAt = nil; payouts = nil; await load() }
+        .modulaRefreshable { await load() }
     }
 
     // MARK: - Next up
@@ -103,14 +111,14 @@ struct CreatorStudioView: View {
     private var nextUpCard: some View {
         SettingsGroup(title: "Next up", subtitle: nextUpSubtitle) {
             VStack(spacing: 0) {
-                SettingsNavigationRow(title: "Create a post", subtitle: "Text, photos, video and more", symbol: "square.and.pencil") {
+                ModulaListRow(title: "Create a post", subtitle: "Text, photos, video and more", symbol: "square.and.pencil", action: {
                     app.navigation.open(.compose(.post))
-                }
+                }, style: .settingsTile)
                 if draftCount > 0 {
                     SettingsDivider()
-                    SettingsNavigationRow(title: "Drafts", subtitle: "\(draftCount) waiting", symbol: "doc.text") {
+                    ModulaListRow(title: "Drafts", subtitle: "\(draftCount) waiting", symbol: "doc.text", action: {
                         app.navigation.open(.drafts(.root))
-                    }
+                    }, style: .settingsTile)
                 }
             }
             SettingsDivider()
@@ -128,9 +136,9 @@ struct CreatorStudioView: View {
                         }
                     }
                     SettingsDivider()
-                    SettingsNavigationRow(title: "See all activity", subtitle: "Every like, follow and reply", symbol: "bell") {
+                    ModulaListRow(title: "See all activity", subtitle: "Every like, follow and reply", symbol: "bell", action: {
                         app.navigation.open(.activity(.all))
-                    }
+                    }, style: .settingsTile)
                 }
             } else {
                 ProgressView().frame(maxWidth: .infinity)
@@ -271,9 +279,9 @@ struct CreatorStudioView: View {
 
     private var molibooCard: some View {
         SettingsGroup(title: "Ask your Moliboo", subtitle: "Your Moliboo chats with you — ask it for a post idea") {
-            SettingsNavigationRow(title: "Open your Moliboo world", subtitle: "Double-tap your Moliboo to chat", symbol: "pawprint") {
+            ModulaListRow(title: "Open your Moliboo world", subtitle: "Double-tap your Moliboo to chat", symbol: "pawprint", action: {
                 app.navigation.open(.settings(.moliboo))
-            }
+            }, style: .settingsTile)
         }
     }
 
@@ -302,15 +310,15 @@ struct CreatorStudioView: View {
                         HStack(spacing: ModulaSpacing.gutter) {
                             headlineStat(label: "Post views", value: insights.totals.postViews.formatted(), trend: trendShort(insights.series.map(\.postViews)))
                             headlineStat(label: "Reach", value: insights.totals.reach.formatted(), trend: trendShort(insights.series.map(\.reach)))
-                            headlineStat(label: "Profile views", value: insights.totals.profileViews.formatted(), trend: trendShort(insights.series.map(\.profileViews)))
+                            headlineStat(label: "Identity views", value: insights.totals.profileViews.formatted(), trend: trendShort(insights.series.map(\.profileViews)))
                         }
                     }
                     if let error {
                         Text(error).font(.caption).foregroundStyle(.secondary)
                     }
-                    SettingsNavigationRow(title: "View analytics", subtitle: "Charts, trends and top posts", symbol: "chart.line.uptrend.xyaxis") {
+                    ModulaListRow(title: "View analytics", subtitle: "Charts, trends and top posts", symbol: "chart.line.uptrend.xyaxis", action: {
                         app.navigation.open(.settings(.creator(.insights)))
-                    }
+                    }, style: .settingsTile)
                 } else if let error {
                     ModulaEmptyState(title: "Insights unavailable", message: error, symbol: "chart.xyaxis.line")
                 } else {
@@ -387,12 +395,32 @@ struct CreatorStudioView: View {
 
     // MARK: - Monetisation
 
-    /// Eligibility as a checklist with real state, not a dead end: payouts
-    /// on/off with the server's reason verbatim while disabled, provider
-    /// status, and the real balance. Each locked item's next step is the
-    /// Payouts page below.
+    /// Money through MoneyGate, the same decision as the dashboard and
+    /// panel: absent for a normal user until tips are real (loading and
+    /// failed reads included, and a minor in any build), the marked
+    /// not-working preview with no amounts or actions in DEBUG, and only
+    /// live the real provider, ledger and payouts/invoices rows. Finance
+    /// bookkeeping is a separate module, untouched here.
+    @ViewBuilder
     private var monetisationCard: some View {
-        SettingsGroup(title: "Monetisation", subtitle: "Earnings and payouts") {
+        switch moneyVisibility {
+        case .hidden:
+            EmptyView()
+        case .developerPreview:
+            SettingsGroup(title: "Money") {
+                VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+                    MoneyDeveloperBanner()
+                    Text("Tips only, when payments are real. No balance, payouts, invoices or actions in this preview.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+            }
+        case .live:
+            liveMonetisationCard
+        }
+    }
+
+    private var liveMonetisationCard: some View {
+        SettingsGroup(title: "Money", subtitle: "Tips and payouts") {
             VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                 if let payouts {
                     if let provider = payouts.provider {
@@ -416,12 +444,12 @@ struct CreatorStudioView: View {
                 } else {
                     ProgressView().frame(maxWidth: .infinity)
                 }
-                SettingsNavigationRow(title: "Payouts", subtitle: payoutsSubtitle, symbol: "banknote") {
+                ModulaListRow(title: "Payouts", subtitle: payoutsSubtitle, symbol: "banknote", action: {
                     app.navigation.open(.settings(.monetisation(.payouts)))
-                }
-                SettingsNavigationRow(title: "Invoices", subtitle: "Billing history", symbol: "doc.richtext") {
+                }, style: .settingsTile)
+                ModulaListRow(title: "Invoices", subtitle: "Billing history", symbol: "doc.richtext", action: {
                     app.navigation.open(.settings(.monetisation(.invoices)))
-                }
+                }, style: .settingsTile)
             }
         }
     }
@@ -457,9 +485,9 @@ struct CreatorStudioView: View {
         SettingsGroup(title: "LIVE", subtitle: "Go live with your audience") {
             VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                 if liveGate?.canBroadcast == true {
-                    SettingsNavigationRow(title: "Go Live", subtitle: "Live video to your followers", symbol: "dot.radiowaves.left.and.right") {
+                    ModulaListRow(title: "Go Live", subtitle: "Live video to your followers", symbol: "dot.radiowaves.left.and.right", action: {
                         showsLive = true
-                    }
+                    }, style: .settingsTile)
                 } else if liveGate != nil {
                     // Live exists (broadcaster, viewer, /v1/live/*); this
                     // server simply has it switched off. Say that, not
@@ -469,9 +497,9 @@ struct CreatorStudioView: View {
                 } else {
                     ProgressView().frame(maxWidth: .infinity)
                 }
-                SettingsNavigationRow(title: "Voice calls", subtitle: "Talk live, one to one", symbol: "phone") {
+                ModulaListRow(title: "Voice calls", subtitle: "Talk live, one to one", symbol: "phone", action: {
                     app.navigation.open(.messages(.calls))
-                }
+                }, style: .settingsTile)
             }
         }
     }
@@ -497,6 +525,10 @@ struct CreatorStudioView: View {
             repliesError = nil
         } catch {
             if replies == nil { self.repliesError = "Couldn’t load replies. Pull to try again." }
+        }
+        (moneyStatus, moneyFetchedAt) = await loadMoneyStatus(app)
+        guard moneyVisibility == .live else {
+            payouts = nil; payoutsError = nil; return
         }
         do {
             let value = try await app.client.authenticatedJSON("GET", path: "/v1/creator/payouts")

@@ -111,22 +111,17 @@ struct IdentitiesView: View {
                 // the ten secondaries, which the founding flow states.
                 let listed = store.identities.filter(\.isListedIdentity)
                 ForEach(listed) { identity in
-                    SettingsTileRow(
-                        title: identity.displayName,
-                        subtitle: identitySubtitle(identity),
-                        value: isActing(identity) ? "Acting" : identity.presentation.kindLabel,
-                        symbol: symbol(for: identity)
-                    ) {
+                    ModulaListRow(title: identity.displayName, subtitle: identitySubtitle(identity), symbol: symbol(for: identity), action: {
                         route = .detail(identity)
-                    }
+                    }, style: .settingsTile, value: isActing(identity) ? "Acting" : identity.presentation.kindLabel)
                     if identity.actorId != listed.last?.actorId { SettingsDivider() }
                 }
             }
 
             SettingsGroup(title: "Create", subtitle: "A company identity is an asset of this account: it has its own handle, followers and posts, and it can be transferred later.") {
-                SettingsTileRow(title: "Found an Identity", subtitle: "Organisation or team, with a page if you want one", symbol: "building.2") {
+                ModulaListRow(title: "Found an Identity", subtitle: "Organisation or team, with a page if you want one", symbol: "building.2", action: {
                     route = .create
-                }
+                }, style: .settingsTile)
             }
 
             // An empty inbox is not a card: this group exists only when
@@ -134,14 +129,9 @@ struct IdentitiesView: View {
             if !store.incomingTransfers.isEmpty {
             SettingsGroup(title: "Incoming transfers") {
                 ForEach(store.incomingTransfers) { transfer in
-                    SettingsTileRow(
-                        title: transfer.identityDisplayName,
-                        subtitle: "From @\(transfer.fromHandle) · \(transfer.state.capitalized)",
-                        value: transfer.isPending ? "Action needed" : nil,
-                        symbol: "tray.and.arrow.down"
-                    ) {
+                    ModulaListRow(title: transfer.identityDisplayName, subtitle: "From @\(transfer.fromHandle) · \(transfer.state.capitalized)", symbol: "tray.and.arrow.down", action: {
                         route = .incoming(transfer)
-                    }
+                    }, style: .settingsTile, value: transfer.isPending ? "Action needed" : nil)
                     if transfer.transferId != store.incomingTransfers.last?.transferId { SettingsDivider() }
                 }
             }
@@ -168,7 +158,7 @@ struct IdentitiesView: View {
         .navigationTitle("Identities")
         .navigationBarTitleDisplayMode(.inline)
         .task { await store.loadIfNeeded() }
-        .refreshable { await store.load() }
+        .modulaRefreshable { await store.load() }
         .navigationDestination(item: $route) { route in
             switch route {
             case .detail(let identity):
@@ -217,26 +207,16 @@ struct IdentitiesView: View {
     @ViewBuilder
     private func transferHistoryRow(_ transfer: IdentityTransfer) -> some View {
         if store.incomingTransfers.contains(where: { $0.transferId == transfer.transferId }) {
-            SettingsTileRow(
-                title: transfer.identityDisplayName,
-                subtitle: "@\(transfer.fromHandle) → @\(transfer.toHandle) · \(transfer.state.capitalized)",
-                value: Self.dayLabel(transfer.completedAt ?? transfer.initiatedAt),
-                symbol: transfer.state == "accepted" ? "doc.text.fill" : "arrow.left.arrow.right"
-            ) {
+            ModulaListRow(title: transfer.identityDisplayName, subtitle: "@\(transfer.fromHandle) → @\(transfer.toHandle) · \(transfer.state.capitalized)", symbol: transfer.state == "accepted" ? "doc.text.fill" : "arrow.left.arrow.right", action: {
                 route = .incoming(transfer)
-            }
+            }, style: .settingsTile, value: Self.dayLabel(transfer.completedAt ?? transfer.initiatedAt))
         } else if transfer.isPending {
             // A pending outgoing transfer is still actionable: the
             // initiator can cancel it for the whole pending window, so
             // its history row opens the outgoing detail with Cancel.
-            SettingsTileRow(
-                title: transfer.identityDisplayName,
-                subtitle: "@\(transfer.fromHandle) → @\(transfer.toHandle) · \(transfer.state.capitalized)",
-                value: "Action needed",
-                symbol: "arrow.left.arrow.right"
-            ) {
+            ModulaListRow(title: transfer.identityDisplayName, subtitle: "@\(transfer.fromHandle) → @\(transfer.toHandle) · \(transfer.state.capitalized)", symbol: "arrow.left.arrow.right", action: {
                 route = .outgoing(transfer)
-            }
+            }, style: .settingsTile, value: "Action needed")
         } else {
             // Closed outgoing deeds are records, not actions: a plain row,
             // never a tappable tile that goes nowhere.
@@ -260,9 +240,10 @@ struct IdentitiesView: View {
     /// server sent no date (never a fabricated one).
     static func dayLabel(_ raw: String?) -> String? {
         guard let raw, !raw.isEmpty else { return nil }
-        let parser = ISO8601DateFormatter()
-        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let date = parser.date(from: raw) ?? ISO8601DateFormatter().date(from: raw)
+        // Batch P: fractional then plain is the shared cached pair;
+        // this allocated a formatter (two on a plain date) per
+        // transfer row per render.
+        let date = ModulaISODate.parse(raw)
         guard let date else { return nil }
         return date.formatted(date: .abbreviated, time: .omitted)
     }
@@ -343,20 +324,20 @@ struct IdentityDetailView: View {
                     }
                     .padding(.vertical, 8)
                     SettingsDivider()
-                    SettingsTileRow(title: "View Identity", subtitle: "Its own surface", symbol: "eye") {
+                    ModulaListRow(title: "View Identity", subtitle: "Its own surface", symbol: "eye", action: {
                         dismiss()
                         app.navigation.open(.profile(identity.handle, .overview))
-                    }
+                    }, style: .settingsTile)
                     if identity.isActableIdentity {
                         SettingsDivider()
                         if app.actingActor.actingActorId == identity.actorId {
-                            SettingsTileRow(title: "Act as Yourself", subtitle: "Posts and comments carry your own name again", symbol: "person.crop.circle") {
+                            ModulaListRow(title: "Act as Yourself", subtitle: "Posts and comments carry your own name again", symbol: "person.crop.circle", action: {
                                 app.actingActor.setActingAsPrimary()
-                            }
+                            }, style: .settingsTile)
                         } else {
-                            SettingsTileRow(title: "Act as \(identity.displayName)", subtitle: "Posts and comments will carry this name", symbol: "person.crop.circle.badge.checkmark") {
+                            ModulaListRow(title: "Act as \(identity.displayName)", subtitle: "Posts and comments will carry this name", symbol: "person.crop.circle.badge.checkmark", action: {
                                 Task { await app.actingActor.setActingActor(actorId: identity.actorId, handle: identity.handle) }
-                            }
+                            }, style: .settingsTile)
                         }
                     }
                 }
@@ -376,9 +357,9 @@ struct IdentityDetailView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 6)
-                    SettingsTileRow(title: "Try Again", symbol: "arrow.clockwise", showsChevron: false) {
+                    ModulaListRow(title: "Try Again", symbol: "arrow.clockwise", action: {
                         Task { await reloadSummary() }
-                    }
+                    }, style: .settingsTile, showsChevron: false)
                 }
             }
 
@@ -397,34 +378,30 @@ struct IdentityDetailView: View {
                         }
                         .padding(.vertical, 8)
                     } else if let page {
-                        SettingsTileRow(
-                            title: "Page Fields",
-                            subtitle: "\(PageCategory.label(for: page.category)) · \(page.links.count) links",
-                            symbol: "building.2"
-                        ) {
+                        ModulaListRow(title: "Page Fields", subtitle: "\(PageCategory.label(for: page.category)) · \(page.links.count) links", symbol: "building.2", action: {
                             route = .page
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsTileRow(title: "Team", subtitle: "Roles: who can act as this page", symbol: "person.2.badge.gearshape") {
+                        ModulaListRow(title: "Team", subtitle: "Roles: who can act as this page", symbol: "person.2.badge.gearshape", action: {
                             route = .team
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsTileRow(title: "People", subtitle: "Affiliations: who is shown with this page", symbol: "person.2") {
+                        ModulaListRow(title: "People", subtitle: "Affiliations: who is shown with this page", symbol: "person.2", action: {
                             route = .people
-                        }
+                        }, style: .settingsTile)
                     } else {
-                        SettingsTileRow(title: "Create Page", subtitle: "Category, About and public links", symbol: "building.2") {
+                        ModulaListRow(title: "Create Page", subtitle: "Category, About and public links", symbol: "building.2", action: {
                             route = .page
-                        }
+                        }, style: .settingsTile)
                     }
                 }
             }
 
             if identity.transferable && !identity.isPrimary {
                 SettingsGroup(title: "Ownership") {
-                    SettingsTileRow(title: "Transfer Ownership", subtitle: "Give this identity to another account", symbol: "arrow.left.arrow.right") {
+                    ModulaListRow(title: "Transfer Ownership", subtitle: "Give this identity to another account", symbol: "arrow.left.arrow.right", action: {
                         route = .transfer
-                    }
+                    }, style: .settingsTile)
                 }
                 Text("The transfer is recorded and both sides must agree. Final once accepted — there is no undo.")
                     .font(.caption)

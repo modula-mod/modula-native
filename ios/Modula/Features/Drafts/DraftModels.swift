@@ -327,7 +327,11 @@ struct PostDraft: Codable, Equatable, Hashable, DraftRecord {
             idempotencyKey: idempotencyKey,
             publishError: nil,
             originPath: originPath,
-            actingActorId: actingActorId
+            actingActorId: actingActorId,
+            // Find 402: this conversion used to drop the reply limit,
+            // so a synced draft that named one reopened unrestricted.
+            // Unknown stored values fail closed to No one.
+            replyPermission: ReplyPermissionSelection(greenfield: replyPermission)
         )
     }
 
@@ -351,6 +355,7 @@ struct PostDraft: Codable, Equatable, Hashable, DraftRecord {
             state: draft.state.rawValue,
             idempotencyKey: draft.idempotencyKey,
             originPath: draft.originPath,
+            replyPermission: draft.effectiveReplyPermission.greenfieldValue,
             scheduledAt: draft.scheduledAt,
             actingActorId: draft.actingActorId,
             location: draft.location,

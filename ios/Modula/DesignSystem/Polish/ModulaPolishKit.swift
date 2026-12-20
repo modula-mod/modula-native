@@ -238,6 +238,109 @@ struct ModulaRetryState: View {
     }
 }
 
+// MARK: - Bounded loading (the loading-state law)
+
+/// The loading-state law, as one pure timing rule (audit B3): a surface may
+/// show a skeleton while its load runs, but not forever. Past this limit the
+/// surface owes the person the shared error state with a way out — the load
+/// itself keeps running, and if it lands, content replaces the error on its
+/// own. One constant on purpose, like ModulaSkeletonDelay: tuning the feel
+/// stays a one-line change. A single request is already bounded at 20 s
+/// inside GreenfieldClient, but a surface load can stack a shared token
+/// refresh, a 401 refresh-and-retry and a coalesced GET on top of each
+/// other, so the surface — not the request — is where the bound has to live.
+enum ModulaLoadTimeout {
+    static let limit: Duration = .seconds(15)
+
+    /// Time still to wait before the load counts as timed out; zero once
+    /// the limit has passed. Negative elapsed (a clock read before the
+    /// start mark) counts as no time passed, never as extra delay.
+    static func remaining(after elapsed: Duration) -> Duration {
+        let elapsed = max(elapsed, .zero)
+        return elapsed >= limit ? .zero : limit - elapsed
+    }
+
+    static func hasTimedOut(after elapsed: Duration) -> Bool {
+        remaining(after: elapsed) == .zero
+    }
+
+    /// The plain words every timed-out surface shares.
+    static let message = "This is taking longer than usual. Check your connection, or try again."
+}
+
+/// The timeout half of the law as a small value the view drives: pure, so
+/// the transitions (timeout → error, retry → loading again) are unit-tested
+/// without a clock or a view. Monotonic on purpose: once a load has timed
+/// out it stays timed out until it is started again — a late tick from the
+/// old clock must never un-show the error the person is reading.
+struct ModulaLoadWatch: Equatable {
+    private(set) var hasTimedOut = false
+
+    /// A load (or a retry of it) starts: the clock and the verdict reset.
+    mutating func start() { hasTimedOut = false }
+
+    /// Time has passed on the current load. Only the first crossing of the
+    /// limit matters; later ticks change nothing.
+    mutating func elapse(_ elapsed: Duration) {
+        guard !hasTimedOut else { return }
+        hasTimedOut = ModulaLoadTimeout.hasTimedOut(after: elapsed)
+    }
+
+    /// The person tapped Try Again: reset the watch, then run the load.
+    /// The action runs exactly once, synchronously, so a test can count it.
+    mutating func retry(performing action: () -> Void) {
+        start()
+        action()
+    }
+
+    var showsError: Bool { hasTimedOut }
+}
+
+/// Shows `placeholder` (a surface's skeleton) while a load runs — and, past
+/// ModulaLoadTimeout.limit, the shared error state with a Try Again that
+/// re-runs the load and restarts the clock. Place it exactly where the
+/// unbounded skeleton used to sit (inside the surface's loading branch):
+/// when the load lands or fails, the surface's own state machine moves on
+/// and this view leaves with the branch, error and all. No surface may sit
+/// on a skeleton or spinner without this bound again (audit B3).
+struct ModulaBoundedLoading<Placeholder: View>: View {
+    var message: String = ModulaLoadTimeout.message
+    var onRetry: () -> Void
+    @ViewBuilder var placeholder: () -> Placeholder
+
+    @State private var watch = ModulaLoadWatch()
+    @State private var attempt = 0
+
+    var body: some View {
+        Group {
+            if watch.showsError {
+                ModulaErrorState(message: message) {
+                    watch.retry { attempt += 1; onRetry() }
+                }
+                .accessibilityIdentifier("loading.timedOut")
+            } else {
+                placeholder()
+            }
+        }
+        .task(id: attempt) {
+            // Cancelled by SwiftUI when the branch leaves the screen or a
+            // retry bumps the attempt — a stale clock never fires.
+            let clock = ContinuousClock()
+            let start = clock.now
+            while !watch.hasTimedOut {
+                do {
+                    try await Task.sleep(
+                        for: ModulaLoadTimeout.remaining(after: start.duration(to: clock.now))
+                    )
+                } catch {
+                    return
+                }
+                watch.elapse(start.duration(to: clock.now))
+            }
+        }
+    }
+}
+
 // MARK: - Tab reselect → scroll to top
 
 enum ModulaTabReselect {
@@ -419,9 +522,10 @@ extension View {
 // MARK: - Refresh with feedback
 
 extension View {
-    /// `refreshable` plus closure: a soft success haptic and a VoiceOver "Updated"
-    /// announcement when the pull finishes (goal-gradient: the gesture visibly completes).
-    func modulaRefreshable(_ action: @escaping @Sendable () async -> Void) -> some View {
+    /// `refreshable` with the island owning the state: a Dynamic Island
+    /// session while the real work runs, ending neutrally (never an
+    /// unproved "Updated").
+    func modulaRefreshable(_ action: @escaping @MainActor @Sendable () async -> Void) -> some View {
         // Round 8: a soft sparkle drops in at the top when the refresh lands (ModulaRefreshEffect).
         modifier(ModulaRefreshEffect(action: action))
     }

@@ -21,6 +21,10 @@ enum ProfileActivity {
             guard counts.indices.contains(week), counts[week].indices.contains(day) else { return 0 }
             return counts[week][day]
         }
+
+        /// Find 904: one ordered total per drawn week, for the truthful
+        /// accessibility representation. Derived only from the same counts.
+        var weekTotals: [Int] { counts.map { $0.reduce(0, +) } }
     }
 
     /// Builds the grid for the window ending today (the current week is the last column).
@@ -90,21 +94,19 @@ struct ProfileActivityGridView: View {
                 symbol: "square.grid.3x3.fill",
                 style: .compact
             )
-            GeometryReader { proxy in
-                let gap: CGFloat = 4
-                let side = min(22, max(6, (proxy.size.width - gap * CGFloat(ProfileActivity.weeks - 1)) / CGFloat(ProfileActivity.weeks)))
-                HStack(alignment: .top, spacing: gap) {
-                    ForEach(0..<ProfileActivity.weeks, id: \.self) { week in
-                        VStack(spacing: gap) {
-                            ForEach(0..<7, id: \.self) { day in
-                                cell(week: week, day: day, side: side)
-                            }
+            // Flexible square cells share the whole card width.
+            // The old 22 pt cap left the grid left-aligned in a
+            // wider card with dead space beside it (2026-12-15).
+            HStack(alignment: .top, spacing: 4) {
+                ForEach(0..<ProfileActivity.weeks, id: \.self) { week in
+                    VStack(spacing: 4) {
+                        ForEach(0..<7, id: \.self) { day in
+                            cell(week: week, day: day)
                         }
                     }
+                    .frame(maxWidth: .infinity)
                 }
-                .frame(maxWidth: .infinity)
             }
-            .frame(height: cellsHeight)
             HStack(spacing: 6) {
                 Text(selectedText ?? "Less")
                     .font(.caption)
@@ -129,16 +131,30 @@ struct ProfileActivityGridView: View {
             guard !shown else { return }
             withAnimation(reduceMotion ? nil : .smooth(duration: 0.6)) { shown = true }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Posting activity: \(grid.total) posts on \(grid.activeDays) days in the last \(ProfileActivity.weeks) weeks")
+        // Find 904: the drawing borrows ordered text records on the same
+        // counts, instead of one combined label that hid when activity
+        // happened. Twelve week totals, never 84 day cells to swipe past.
+        .accessibilityRepresentation {
+            VStack(alignment: .leading) {
+                Text("Posting activity: \(grid.total) posts on \(grid.activeDays) days in the last \(ProfileActivity.weeks) weeks")
+                ForEach(Array(grid.weekTotals.enumerated()), id: \.offset) { week, total in
+                    Text(weekLabel(week: week, total: total))
+                }
+            }
+        }
         .accessibilityIdentifier("profile.activityGrid")
     }
 
-    /// Sized for ~ 12 columns across the readable width; the grid's own GeometryReader fits the width.
-    private var cellsHeight: CGFloat { 7 * 22 + 6 * 4 }
+    private func weekLabel(week: Int, total: Int) -> String {
+        let start = Calendar.current.date(byAdding: .day, value: week * 7, to: grid.start) ?? grid.start
+        let day = start.formatted(.dateTime.day().month(.abbreviated))
+        return "Week of \(day): \(total) post\(total == 1 ? "" : "s")"
+    }
 
     private var subtitle: String {
-        "\(grid.total) post\(grid.total == 1 ? "" : "s") · \(grid.activeDays) active day\(grid.activeDays == 1 ? "" : "s") · last \(ProfileActivity.weeks) weeks"
+        // Window first: this is the loaded posts inside twelve
+        // weeks, never the header's all-time count.
+        "Last \(ProfileActivity.weeks) weeks · \(grid.total) post\(grid.total == 1 ? "" : "s") · \(grid.activeDays) active day\(grid.activeDays == 1 ? "" : "s")"
     }
 
     private var selectedText: String? {
@@ -153,19 +169,19 @@ struct ProfileActivityGridView: View {
         level == 0 ? Color.primary.opacity(0.08) : accent.opacity(0.25 + 0.25 * Double(level - 1))
     }
 
-    private func cell(week: Int, day: Int, side: CGFloat) -> some View {
+    private func cell(week: Int, day: Int) -> some View {
         let count = grid.count(week: week, day: day)
         let isFuture = (Calendar.current.date(byAdding: .day, value: week * 7 + day, to: grid.start) ?? grid.start) > .now
         let isSelected = selected?.week == week && selected?.day == day
-        return RoundedRectangle(cornerRadius: min(4, side * 0.25), style: .continuous)
+        return RoundedRectangle(cornerRadius: 4, style: .continuous)
             .fill(isFuture ? Color.clear : fill(shown ? ProfileActivity.level(count, max: grid.maxPerDay) : 0))
             .overlay {
                 if isSelected {
-                    RoundedRectangle(cornerRadius: min(4, side * 0.25), style: .continuous)
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
                         .strokeBorder(Color.primary, lineWidth: 1.5)
                 }
             }
-            .frame(width: side, height: side)
+            .aspectRatio(1, contentMode: .fit)
             .contentShape(Rectangle())
             .onTapGesture {
                 guard !isFuture else { return }

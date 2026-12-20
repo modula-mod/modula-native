@@ -24,9 +24,113 @@ final class E2EEService {
 
     // MARK: - Enrolment (section 5.3)
 
+    /// Enrolments that have already succeeded this launch, keyed by
+    /// account AND device identity, plus the one upload in flight per
+    /// account. Keying by identity matters: after an account-change
+    /// purge the same account signing back in holds a fresh identity,
+    /// which must enrol again instead of trusting a stale success.
+    private static var enrolledKeys: Set<String> = []
+    private static var enrolmentTasks: [String: Task<Void, Error>] = [:]
+
+    private static func enrolmentKey(accountID: String, identity: E2EEIdentity) -> String {
+        accountID + "|" + identity.deviceID + "|" + identity.agreementPublicKey.base64EncodedString()
+    }
+
+    /// Automatic own-device enrolment and repair (chat P0,
+    /// 2026-12-15). Called on sign-in and app launch through the
+    /// messaging probe, when messaging opens, and inside every
+    /// encrypted send, so a person only has to open modula once for
+    /// their keys to exist. Idempotent: a success this launch for
+    /// this exact account and identity is not re-uploaded, concurrent
+    /// callers share one POST, and a failure is thrown to the caller
+    /// to show — never swallowed here. The upload itself is the
+    /// existing bundle POST, bound to the account it started under.
+    func ensureEnrolled() async throws {
+        guard let binding = await client.currentAccountBinding() else {
+            throw APIError.unauthenticated
+        }
+        if let identity = E2EEKeyStore.load(),
+           Self.enrolledKeys.contains(Self.enrolmentKey(accountID: binding.accountID, identity: identity)) {
+            return
+        }
+        if let inFlight = Self.enrolmentTasks[binding.accountID] {
+            try await inFlight.value
+            return
+        }
+        let client = client
+        let task = Task { @MainActor in
+            try await E2EEService(client: client).enrol(binding: binding)
+        }
+        Self.enrolmentTasks[binding.accountID] = task
+        do {
+            try await task.value
+        } catch {
+            Self.enrolmentTasks[binding.accountID] = nil
+            throw error
+        }
+        Self.enrolmentTasks[binding.accountID] = nil
+    }
+
+    /// The server enrols and relays E2EE under the token's primary
+    /// actor and ignores X-Acting-Actor, so an encrypted action while
+    /// acting as another identity would silently go out as the
+    /// primary. Refuse visibly instead. Automatic enrolment itself
+    /// is not refused: publishing the primary's keys is exactly what
+    /// it says it does, whichever identity the shell is showing.
+    func requirePrimaryIdentity() async throws {
+        if await client.currentActingActorId() != nil {
+            throw E2EECryptoError.actingIdentityUnsupported
+        }
+    }
+
+    /// The signed-in account's real actor ids (primary first), for
+    /// participant resolution. Cached account-bound in the Keychain;
+    /// a failed refresh falls back to that cache, and no cache plus a
+    /// failed read throws rather than guessing who "self" is.
+    func ownActors(forceRefresh: Bool = false) async throws -> E2EEOwnActors {
+        guard let binding = await client.currentAccountBinding() else {
+            throw APIError.unauthenticated
+        }
+        let cached = E2EEOwnActorStore.load(accountID: binding.accountID)
+        if let cached, !forceRefresh { return cached }
+        let identities: [OwnedIdentity]
+        do {
+            identities = try await client.listOwnIdentities()
+        } catch {
+            if let cached { return cached }
+            throw error
+        }
+        guard await client.isCurrent(binding) else { throw APIError.accountChanged }
+        var actorIDs: [String] = []
+        for identity in identities where !identity.actorId.isEmpty && !actorIDs.contains(identity.actorId) {
+            actorIDs.append(identity.actorId)
+        }
+        guard !actorIDs.isEmpty else { throw APIError.invalidResponse }
+        let actors = E2EEOwnActors(
+            accountID: binding.accountID,
+            actorIDs: actorIDs,
+            primaryActorID: identities.first(where: \.isPrimary)?.actorId ?? actorIDs.first
+        )
+        E2EEOwnActorStore.save(actors)
+        return actors
+    }
+
     /// Upload this device's public bundle. Private keys stay in the
     /// Keychain; only public material is sent.
     func enrol() async throws {
+        guard let binding = await client.currentAccountBinding() else {
+            throw APIError.unauthenticated
+        }
+        try await enrol(binding: binding)
+    }
+
+    private func enrol(binding: GreenfieldClient.AccountBinding) async throws {
+        // An identity bound to another account is never uploaded
+        // under this one, even if an account-change purge was missed.
+        if let record = E2EEEnrolmentStore.load(), record.accountID != binding.accountID,
+           E2EEKeyStore.load() != nil {
+            throw E2EECryptoError.enrolmentAccountMismatch
+        }
         // PQXDH S2: first v2 enrolment runs the KEM self-test and
         // generates the device KEM keypair (design section 5.1). This
         // only PUBLISHES a key — no session uses PQ until S3/S4; all
@@ -51,7 +155,16 @@ final class E2EEService {
             "oneTimePrekeys": .array(oneTime.map(JSONValue.object)),
         ]
         for (field, value) in Self.kemUploadFields(for: identity) { body[field] = value }
-        _ = try await client.authenticatedJSON("POST", path: "/v1/e2ee/keys", body: .object(body))
+        _ = try await client.authenticatedJSON(
+            "POST", path: "/v1/e2ee/keys", body: .object(body), expectedAccount: binding
+        )
+        guard await client.isCurrent(binding) else { throw APIError.accountChanged }
+        E2EEEnrolmentStore.save(E2EEEnrolmentRecord(
+            accountID: binding.accountID,
+            deviceID: identity.deviceID,
+            identityPublicKey: identity.agreementPublicKey.base64EncodedString()
+        ))
+        Self.enrolledKeys.insert(Self.enrolmentKey(accountID: binding.accountID, identity: identity))
     }
 
     /// The S1 payload fields for the KEM prekey (PQXDH design
@@ -144,9 +257,9 @@ final class E2EEService {
     /// network failure simply defers maintenance to the next lifecycle
     /// point. It never throws and never blocks a send.
     func performKeyMaintenance() async {
-        // Only devices that already hold an identity maintain keys:
-        // maintenance must never enrol a device (or generate an
-        // identity) as a side effect of an app launch.
+        // Maintenance only: automatic enrolment is ensureEnrolled,
+        // called beside this at the same lifecycle points, and it is
+        // the one that may generate and publish an identity.
         guard let identity = E2EEKeyStore.load() else { return }
         if let remaining = await oneTimePrekeysRemaining(), remaining < E2EEKeyStore.oneTimePrekeyLowStock {
             try? await topUpOneTimePrekeysAndUpload(serverRemaining: remaining)
@@ -253,8 +366,48 @@ final class E2EEService {
     /// verified here — verification happens in verifyThenObserve,
     /// before any trust is persisted.
     private func fetchBundle(remoteActorID: String) async throws -> E2EEPrekeyBundle {
-        let value = try await client.authenticatedJSON("GET", path: "/v1/e2ee/keys/\(remoteActorID)")
-        return try Self.parseBundle(from: value)
+        do {
+            let value = try await client.authenticatedJSON("GET", path: "/v1/e2ee/keys/\(remoteActorID)")
+            return try Self.parseBundle(from: value)
+        } catch {
+            throw Self.mapRecipientFetchError(error)
+        }
+    }
+
+    /// An envelope 404 from a live key route means that actor has no
+    /// enrolled devices (production, 2026-12-15: eight 404
+    /// NOT_FOUND reads and no envelope ever posted; server #536 now
+    /// names it E2EE_DEVICE_KEYS_NOT_FOUND, same status). A missing ROUTE
+    /// is APIError.routeNotFound and stays a server failure, never a
+    /// claim about the person. Pure, so the distinction is tested.
+    static func mapRecipientFetchError(_ error: Error) -> Error {
+        if case APIError.rejected(404, _) = error {
+            return E2EECryptoError.recipientNotEnrolled
+        }
+        return error
+    }
+
+    /// Enable-time recipient preflight (chat P0): enrol this device,
+    /// then prove the other person has verifiable keys BEFORE the
+    /// conversation is flipped to e2ee, so turning encryption on can
+    /// never trap a chat whose recipient has not enrolled yet. The
+    /// non-consuming peek is preferred; only a server without that
+    /// route falls back to the consuming read, because an explicit
+    /// enable still needs a real answer. A changed identity key
+    /// blocks here exactly as it blocks a send.
+    func preflightRecipient(remoteActorID: String) async throws {
+        try await requirePrimaryIdentity()
+        try await ensureEnrolled()
+        let bundle: E2EEPrekeyBundle
+        do {
+            bundle = try await fetchBundlePeek(remoteActorID: remoteActorID)
+        } catch APIError.routeNotFound {
+            bundle = try await fetchBundle(remoteActorID: remoteActorID)
+        }
+        let trust = try Self.verifyThenObserve(bundle: bundle, actorID: remoteActorID)
+        if E2EEKeyChangeGate.isBlocked(trustState: trust) {
+            throw E2EECryptoError.identityKeyChanged
+        }
     }
 
     /// The NON-CONSUMING bundle read (audit R3, server contract:
@@ -265,12 +418,20 @@ final class E2EEService {
     /// contract dependency is greppable; ensureSession falls back to
     /// the stored trust state when this read is unavailable.
     func fetchBundlePeek(remoteActorID: String) async throws -> E2EEPrekeyBundle {
-        let value = try await client.authenticatedJSON("GET", path: "/v1/e2ee/keys/\(remoteActorID)/peek")
-        return try Self.parseBundle(from: value)
+        do {
+            let value = try await client.authenticatedJSON("GET", path: "/v1/e2ee/keys/\(remoteActorID)/peek")
+            return try Self.parseBundle(from: value)
+        } catch {
+            throw Self.mapRecipientFetchError(error)
+        }
     }
 
     /// Parse the first device bundle out of a key-server response.
     static func parseBundle(from value: JSONValue) throws -> E2EEPrekeyBundle {
+        // No devices is the waiting state, not a malformed bundle.
+        if let devices = value["devices"]?.array, devices.isEmpty {
+            throw E2EECryptoError.recipientNotEnrolled
+        }
         guard let device = value["devices"]?.array?.first,
               let identityKey = device["identityKeyPublic"]?.string.flatMap({ Data(base64Encoded: $0) }),
               let signingKey = device["identitySigningPublic"]?.string.flatMap({ Data(base64Encoded: $0) }),
@@ -315,8 +476,78 @@ final class E2EEService {
 
     // MARK: - Relay (section 6)
 
-    func enableEncryption(conversationID: String) async throws {
-        _ = try await client.authenticatedJSON("POST", path: "/v1/conversations/\(conversationID)/e2ee/enable", body: .object([:]))
+    /// One switch answer (server #536): the mode the server holds
+    /// now, and whether this call changed it. An idempotent call is
+    /// a success with changed false and no new event.
+    struct ModeSwitch: Equatable, Sendable {
+        let conversationID: String
+        let mode: E2EEChatMode
+        let changed: Bool
+    }
+
+    /// The explicit per-chat switch, and the only calls that ever
+    /// move a chat. Encrypted is key-guarded by the server (409
+    /// E2EE_SENDER_KEYS_MISSING / E2EE_RECIPIENT_KEYS_MISSING, chat
+    /// unchanged); the caller enrols this device and preflights the
+    /// recipient first, so the waiting explanation is the usual
+    /// answer. Standard needs no keys at all, which is what frees a
+    /// trapped chat. Bound to the account that started the POST and
+    /// refused while another identity is acting, exactly like every
+    /// other encrypted action: the server keys these routes to the
+    /// token's primary actor.
+    func switchEncryption(conversationID: String, to mode: E2EEChatMode) async throws -> ModeSwitch {
+        try await requirePrimaryIdentity()
+        guard let binding = await client.currentAccountBinding() else {
+            throw APIError.unauthenticated
+        }
+        let route = mode == .encrypted ? "enable" : "disable"
+        let value = try await client.authenticatedJSON(
+            "POST", path: "/v1/conversations/\(conversationID)/e2ee/\(route)",
+            body: .object([:]), expectedAccount: binding
+        )
+        return try Self.parseModeSwitch(from: value, conversationID: conversationID)
+    }
+
+    static func parseModeSwitch(from value: JSONValue, conversationID: String) throws -> ModeSwitch {
+        // The answer must be about this chat and name a real mode:
+        // anything else is not evidence the chat moved, and the
+        // records must not be rewritten on its word.
+        guard value["conversationId"]?.string == conversationID,
+              let mode = E2EEChatMode(serverValue: value["encryption"]?.string)
+        else { throw APIError.invalidResponse }
+        return ModeSwitch(conversationID: conversationID, mode: mode,
+                          changed: value["changed"]?.bool ?? false)
+    }
+
+    /// The durable switch history, latest 100, oldest first. Rows
+    /// for another conversation, with an unrecognised mode or with
+    /// no real time are dropped rather than rendered as a switch
+    /// this phone cannot place or name.
+    /// `coalesceGET: false` is a thread-load retry: it must not
+    /// rejoin the identical GET that already hung once.
+    func encryptionEvents(conversationID: String, coalesceGET: Bool = true) async throws -> [E2EEEncryptionEvent] {
+        guard let binding = await client.currentAccountBinding() else {
+            throw APIError.unauthenticated
+        }
+        let value = try await client.authenticatedJSON(
+            "GET", path: "/v1/conversations/\(conversationID)/e2ee/events",
+            coalesceGET: coalesceGET, expectedAccount: binding
+        )
+        return Self.parseEncryptionEvents(from: value, conversationID: conversationID)
+    }
+
+    static func parseEncryptionEvents(from value: JSONValue, conversationID: String) -> [E2EEEncryptionEvent] {
+        (value["items"]?.array ?? []).compactMap { item in
+            guard let eventID = item["eventId"]?.string, !eventID.isEmpty,
+                  item["conversationId"]?.string == conversationID,
+                  let mode = E2EEChatMode(serverValue: item["encryption"]?.string),
+                  let actorID = item["actorId"]?.string, !actorID.isEmpty,
+                  let at = MessagingPayloadDecoder.decodeDate(item["at"]?.string)
+            else { return nil }
+            return E2EEEncryptionEvent(eventID: eventID, conversationID: conversationID,
+                                       mode: mode, actorID: actorID, at: at)
+        }
+        .sorted { ($0.at, $0.eventID) < ($1.at, $1.eventID) }
     }
 
     /// Encrypt and send one message. The first message in a session also
@@ -343,6 +574,12 @@ final class E2EEService {
     /// one under the same id — re-encrypting on retry would be exactly
     /// that different payload.
     func prepareText(_ text: String, conversationID: String, remoteActorID: String, contentType: String = "message", targetEnvelopeID: String? = nil, disappearingSeconds: Int? = nil, attachmentIDs: [String] = [], clientEnvelopeId: String? = nil) async throws -> [String: JSONValue] {
+        // Chat P0: every encrypted send repairs this device's own
+        // enrolment first, and refuses to go out as the primary while
+        // another identity is acting. Both stop the send before the
+        // ratchet advances, so queued text can retry cleanly.
+        try await requirePrimaryIdentity()
+        try await ensureEnrolled()
         // Audit R13: whether the session was already fully established
         // before this send decides whether the X3DH handshake values
         // ride on the envelope (see shouldAttachHandshake). Captured
@@ -386,8 +623,10 @@ final class E2EEService {
         // recipient, and the client envelope id makes a retry the
         // same logical send. Names, types, keys and the caption stay
         // inside the ciphertext. Both keys are sent only when the
-        // caller has them, so text envelopes keep their exact shape
-        // against a server that knows neither field.
+        // caller has them: the durable text queue (2026-12-15) passes
+        // its id only when the server advertises the envelope
+        // contract that knows it, so text envelopes keep their exact
+        // shape against a server that knows neither field.
         if !attachmentIDs.isEmpty {
             body["attachmentIds"] = .array(attachmentIDs.prefix(4).map { .string($0) })
         }
@@ -397,7 +636,17 @@ final class E2EEService {
     }
 
     func postEnvelope(conversationID: String, body: [String: JSONValue]) async throws -> String? {
-        let response = try await client.authenticatedJSON("POST", path: "/v1/conversations/\(conversationID)/e2ee/envelopes", body: .object(body))
+        // A prepared-envelope retry gets the same honesty as a fresh
+        // send: never posted as the primary while another identity is
+        // acting, and bound to the account that started the POST.
+        try await requirePrimaryIdentity()
+        guard let binding = await client.currentAccountBinding() else {
+            throw APIError.unauthenticated
+        }
+        let response = try await client.authenticatedJSON(
+            "POST", path: "/v1/conversations/\(conversationID)/e2ee/envelopes",
+            body: .object(body), expectedAccount: binding
+        )
         return response["envelopeId"]?.string ?? response["envelope"]?["id"]?.string ?? response["id"]?.string
     }
 
@@ -509,13 +758,15 @@ final class E2EEService {
     /// Fetch envelopes and decrypt locally. Envelopes that fail decryption
     /// (tampered ciphertext, wrong keys) are dropped, never shown garbled —
     /// that failure is the integrity guarantee working (section 13).
-    func receive(conversationID: String, remoteActorID: String) async throws -> ReceiveBatch {
+    /// `coalesceGET: false` is a thread-load retry: it must not
+    /// rejoin an envelope page GET that already hung once.
+    func receive(conversationID: String, remoteActorID: String, coalesceGET: Bool = true) async throws -> ReceiveBatch {
         let page = try await Self.collectPages { cursor in
             var path = "/v1/conversations/\(conversationID)/e2ee/envelopes?limit=100"
             if let cursor, let encoded = cursor.addingPercentEncoding(withAllowedCharacters: .alphanumerics) {
                 path += "&cursor=\(encoded)"
             }
-            let value = try await client.authenticatedJSON("GET", path: path)
+            let value = try await client.authenticatedJSON("GET", path: path, coalesceGET: coalesceGET)
             return E2EEEnvelopePage.parse(from: value)
         }
         let items = page.items

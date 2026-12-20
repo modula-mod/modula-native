@@ -109,6 +109,7 @@ struct PostCard: View {
                     .simultaneousGesture(TapGesture(count: 2).onEnded {
                         guard ModulaPreferences.doubleTapToLike, post.hasMedia else { return }
                         if !post.liked { onLike() }
+                        guard !app.actingActor.isActingAsNonPrimary else { return }
                         HapticEngine.shared.play(.lightImpact)
                         heartBurst += 1
                     })
@@ -422,7 +423,28 @@ struct PostBody: View {
     /// False once the menu's explicit translation block is on screen,
     /// so one post never carries two translation controls.
     var includesInlineTranslation = true
-    @State private var expanded = false
+    @State private var localExpanded = false
+    @State private var localSpoilerRevealed = false
+    /// Hoisted above the swipe's conditional where a swipe modifier
+    /// stands there: the warp mounting remounts the card, and an
+    /// expanded post must not collapse under the finger, nor a
+    /// revealed spoiler close (see `PostCardSwipeState`).
+    @Environment(\.modulaPostCardSwipeState) private var swipeState
+    private var expanded: Bool {
+        get { swipeState?.bodyExpanded(for: post.id) ?? localExpanded }
+        nonmutating set {
+            if let swipeState { swipeState.bodyExpandedByPost[post.id] = newValue }
+            else { localExpanded = newValue }
+        }
+    }
+    private var spoilerRevealed: Binding<Bool> {
+        Binding(
+            get: { swipeState?.spoilerRevealed(for: post.id) ?? localSpoilerRevealed },
+            set: {
+                if let swipeState { swipeState.spoilerRevealedByPost[post.id] = $0 }
+                else { localSpoilerRevealed = $0 }
+            })
+    }
     @Environment(\.modulaLinkSource) private var linkSource
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -491,7 +513,7 @@ struct PostBody: View {
                     HStack(spacing: ModulaSpacing.xs) {
                         Button(expanded ? "Show less" : "Show more") {
                             withAnimation(ModulaMotion.animation(.reveal, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
-                                expanded.toggle()
+                                expanded = !expanded
                             }
                         }
                         .font(.caption.weight(.semibold))
@@ -506,6 +528,25 @@ struct PostBody: View {
                                 .accessibilityIdentifier("post.readingTime")
                         }
                     }
+                }
+                // Find 445: a post spoiler used to be a placeholder for
+                // good -- comments could reveal theirs, posts could not.
+                // The redacted text above stays as written; the hidden
+                // runs alone sit under the peel card, drawn only once
+                // somebody asks, with Reveal and Hide as one tap control.
+                let hidden = PostSpoilerSegments.segments(in: text)
+                if !hidden.isEmpty {
+                    ModulaPeelRevealCard(title: "Hidden content", revealed: spoilerRevealed) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(Array(hidden.enumerated()), id: \.offset) { _, segment in
+                                Text(ModulaRichText.attributed(segment, revealSpoilers: true))
+                                    .font(bodyFont)
+                                    .foregroundStyle(.primary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("post.spoiler")
                 }
                 if includesInlineTranslation {
                     PostTranslationControl(text: ModulaRichText.plainText(text))
@@ -689,13 +730,14 @@ struct PostActions: View {
                 action: onRepost
             )
             .accessibilityIdentifier("home.action.repost.\(post.id)")
+            .accessibilityHint(app.actingActor.engagementPauseHint(.repost) ?? "")
             Spacer(minLength: 0)
             Button(action: onSave) {
                 Image(systemName: post.saved ? "bookmark.fill" : "bookmark")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(post.saved ? app.appearance.liveAccent : .secondary)
-                    .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.bounce, value: reduceMotion ? false : post.saved)
+                    .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? false : post.saved)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
@@ -782,7 +824,8 @@ struct PostActions: View {
             }
         }
         .accessibilityIdentifier("home.action.like.\(post.id)")
-        .accessibilityHint("Tap to like. Touch and hold for more reactions.")
+        .accessibilityHint(app.actingActor.engagementPauseHint(.like)
+                           ?? "Tap to like. Touch and hold for more reactions.")
         .accessibilityAction(named: Text("React")) {
             showsReactionPicker = true
             HapticEngine.shared.play(.contextOpen)
@@ -810,7 +853,7 @@ struct PostActions: View {
                     .font(.system(size: 18, weight: .medium))
                     .symbolVariant(filled ? .fill : .none)
                     // Round 33: one bounce when it turns on.
-                    .symbolEffect(.bounce, value: reduceMotion ? false : active)
+                    .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? false : active)
                 if count > 0 {
                     Text(Self.formatCount(count))
                         .font(.caption.weight(.semibold))
@@ -869,9 +912,16 @@ enum PostRendererRegistry {
     ) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             if let onOpenPost {
-                Button(action: onOpenPost) { PostBody(post: post) }
-                    .buttonStyle(.plain)
+                // Not a Button, for the reason the card above already
+                // records: inline links, Show more and now the spoiler
+                // card's Reveal keep their own hit testing, which a
+                // button inside a button does not reliably give them.
+                PostBody(post: post)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onOpenPost)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityAction(named: "Open Post", onOpenPost)
                     .accessibilityHint("Opens the full post")
             } else {
                 PostBody(post: post, allowsCollapse: presentation != .detail)
@@ -922,7 +972,10 @@ struct DoubleTapHeartBurst: View {
                         }
                         Image(systemName: "heart.fill")
                             .font(.system(size: 88, weight: .bold))
-                            .foregroundStyle(.white)
+                            // Pink, never white: on a bright picture the
+                            // white heart read only by its shadow
+                            // (2026-12-15 post video).
+                            .foregroundStyle(Color(red: 1, green: 0.27, blue: 0.4))
                             .shadow(color: frameless ? .clear : .black.opacity(0.35), radius: 14, y: 4)
                             .rotationEffect(.degrees(heart.rotation))
                             .scaleEffect(heart.alive ? 1 : (calm ? 1 : 0.35))
@@ -944,7 +997,7 @@ struct DoubleTapHeartBurst: View {
             // Cap stacked hearts so long tap-spam stays light.
             if hearts.count > 6 { hearts.removeFirst(hearts.count - 6) }
             Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(calm ? 400 : 780))
+                try? await Task.sleep(for: .milliseconds(calm ? 400 : 500))
                 if let idx = hearts.firstIndex(where: { $0.id == heart.id }) {
                     withAnimation(calm ? nil : .easeOut(duration: 0.28)) { hearts[idx].alive = false }
                 }
@@ -1018,7 +1071,7 @@ struct SharedFeedPostCard: View {
                 HapticEngine.shared.play(.navigation)
             },
             onLike: {
-                if !resolved.liked { ModulaMascotEvent.post(.like) }
+                if !resolved.liked { app.actingActor.celebrateEngagement(.like) }
                 Task {
                     app.postActions.ingest(resolved)
                     await app.postActions.toggleLike(resolved)
@@ -1027,7 +1080,7 @@ struct SharedFeedPostCard: View {
             },
             onComment: { open(resolved, .comments) },
             onRepost: {
-                ModulaMascotEvent.post(.repost)
+                app.actingActor.celebrateEngagement(.repost)
                 Task {
                     app.postActions.ingest(resolved)
                     await app.postActions.toggleRepost(resolved)
@@ -1050,6 +1103,7 @@ struct SharedFeedPostCard: View {
         )
         .modifier(PostSwipeActions(
             enabled: resolved.media.count <= 1,
+            warpTreatment: PostSwipeWarpPolicy.treatment(for: resolved),
             saved: resolved.saved,
             accent: app.appearance.liveAccent,
             onSave: {
@@ -1113,8 +1167,13 @@ struct SharedFeedPostCard: View {
                     app.navigation.flash("Muted @\(author.handle)", symbol: "speaker.slash")
                 }
             }
-        case "report", "block-author":
-            // Report/block flows live on the post page, which owns the confirmation UI.
+        case "report", "spam":
+            // Sent here, against the post itself. This used to open
+            // the post page for "report" -- whose handler dropped it
+            // -- and drop "spam" outright.
+            PostMenuExecutor.reportAction(action.id, post: post, ownership: app.postOwnership(for: post), app: app)
+        case "block-author":
+            // The block confirmation lives on the post page.
             open(post, .root)
         case "edit-post": app.navigation.push(.post(post.id, .edit))
         case "delete": Task { _ = await app.postActions.deletePost(post) }
@@ -1145,5 +1204,18 @@ enum ModulaPostDateText {
         let value = "Posted \(date.formatted(date: .long, time: .shortened))"
         postedCache[date] = value
         return value
+    }
+}
+
+/// Find 445: the hidden runs of a post, in source order, from the one
+/// parser that decides what is hidden -- never a second scan that could
+/// disagree with the redaction above it. Empty when nothing is hidden,
+/// so an ordinary post carries no card and no extra work beyond the
+/// parser's own cheap marker check.
+enum PostSpoilerSegments {
+    static func segments(in text: String) -> [String] {
+        ModulaMarkup.hiddenContentRanges(in: text).compactMap { range in
+            Range(range, in: text).map { String(text[$0]) }
+        }.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 }

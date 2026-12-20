@@ -68,6 +68,9 @@ struct MolibooNeedBubble: View {
     var animating: Bool
     var action: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The pop (Slice 2): the bubble arrives — and re-arrives when
+    /// the need changes — on the pop token, never a plain fade.
+    @State private var popped = false
 
     var body: some View {
         Button {
@@ -93,7 +96,15 @@ struct MolibooNeedBubble: View {
                 }
         }
         .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: nil))
-        .symbolEffect(.pulse, isActive: animating && !reduceMotion)
+        .scaleEffect(popped || reduceMotion ? 1 : 0.6, anchor: .bottomLeading)
+        .onAppear {
+            withAnimation(MolibooMotionLanguage.resolve(.pop, reduceMotion: reduceMotion)) { popped = true }
+        }
+        .onChange(of: need) { _, _ in
+            popped = false
+            withAnimation(MolibooMotionLanguage.resolve(.pop, reduceMotion: reduceMotion)) { popped = true }
+        }
+        .symbolEffect(.pulse, isActive: animating && !ModulaEffectGate.reduceMotion(reduceMotion))
         .accessibilityLabel("\(need.title). \(need.actionTitle)")
         .accessibilityIdentifier("world.need.\(need.rawValue)")
     }

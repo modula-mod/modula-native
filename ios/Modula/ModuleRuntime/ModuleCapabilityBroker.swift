@@ -2,12 +2,40 @@ import Foundation
 
 /// Host-owned capability broker. Downloaded modules never import native modules directly.
 enum ModuleCapabilityBroker {
-    static let supported: Set<String> = Set([
+    /// The RN bridge vocabulary, and only that: every action here has a
+    /// real executor in `ModulaBridge`. Declarative capabilities used to
+    /// sit in the same set, so the bridge advertised actions it answered
+    /// UNSUPPORTED_ACTION to; the two vocabularies are separate now and
+    /// `supported` is only their union, for compatibility checks.
+    static let rnBridgeActions: Set<String> = Set([
+        "navigation.open",
+        "haptics.selection",
+        "diagnostics.ready",
+        "diagnostics.dataReady",
+        "diagnostics.fail",
+        "backend.records.list",
+        "backend.records.get",
+        "backend.records.create",
+        "backend.records.update",
+        "backend.records.delete",
+    ]).union(RNBridgeV1.actions).union(FinanceBridge.actions) // Finance is module-id scoped in ModulePolicy + bridge
+
+    /// Declarative Product UI vocabulary: renderer features, governed
+    /// media nodes and presence placeholders. None of these is an RN
+    /// bridge action, and the RN bridge refuses them as unsupported.
+    static let declarativeSupported: Set<String> = Set([
         "ui.richText@1",
         "ui.textTransform@1",
         "ui.recordRevisions@1",
         "ui.mediaAttach@1",
         "ui.mediaOpen@1",
+        // Governed record media v1. Presence is compatibility only: neither
+        // is inert UI (both read record data), so declaring one is never a
+        // grant, the broker never executes them, and the server still
+        // checks the records/media grants on every list, binding, byte and
+        // progress request.
+        "media.recordImage@1",
+        "media.playback@1",
         "ui.richText.commands@1",
         "ui.graph@1",
         "ui.revisions@1",
@@ -30,18 +58,10 @@ enum ModuleCapabilityBroker {
         "secureStorage",
         "localIntelligence",
         "backgroundTask",
-        "navigation.open",
-        "haptics.selection",
-        "diagnostics.ready",
-        "diagnostics.dataReady",
-        "diagnostics.fail",
-        "backend.records.list",
-        "backend.records.get",
-        "backend.records.create",
-        "backend.records.update",
-        "backend.records.delete",
-        ModulePolicy.identityUserID,
-    ]).union(FinanceBridge.actions) // module-id scoped in ModulePolicy + bridge
+    ])
+
+    static let supported: Set<String> = declarativeSupported
+        .union(rnBridgeActions).union([ModulePolicy.identityUserID, RecordsOwn.capability])
 
     /// Frontend files use dotted capability ids. The host implements the same
     /// abilities under the names it already grants.

@@ -228,7 +228,8 @@ struct ModulaPostContentRenderer: View {
                 PostMediaAspectContainer(items: [PostMediaAspectItem(value.attachment)], context: aspectContext) { plan in
                     ModulaVideoSurface(attachment: value.attachment, coordinator: videoCoordinator,
                                        onExpand: { onOpenAttachment(value.attachment) },
-                                       height: nil, preservesAspect: true)
+                                       height: nil, preservesAspect: true,
+                                       disclosures: post.disclosures)
                         .frame(width: plan.itemSizes.first?.width ?? plan.containerWidth,
                                height: plan.itemSizes.first?.height ?? plan.mediaHeight)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -247,7 +248,9 @@ struct ModulaPostContentRenderer: View {
 
     @ViewBuilder
     private var metadata: some View {
-        let chips = [
+        // Find 418: declarations are chips in words under every post that
+        // carries them, not only over its video.
+        let chips = (post.disclosures?.labels ?? []).map { ("info.circle", $0) } + [
             post.context.audioTitle.map { ("music.note", $0) },
             post.context.location.map { ("location", $0) },
             post.context.collection.map { ("square.stack.3d.up", $0) },
@@ -322,7 +325,7 @@ struct ModulaPostImage: View {
                 attachment: attachment,
                 displaySize: plan.itemSizes.first ?? CGSize(width: plan.containerWidth, height: plan.mediaHeight),
                 fillsFrame: plan.fillsFrame,
-                cornerRadius: immersive ? ModulaRadius.small : ModulaRadius.medium)
+                cornerRadius: ModulaRadius.postMedia)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onOpen)
@@ -419,7 +422,7 @@ struct ModulaPostImageGallery: View {
                         PostMediaAspectImage(
                             attachment: attachment,
                             displaySize: plan.itemSizes.indices.contains(index) ? plan.itemSizes[index] : CGSize(width: plan.containerWidth, height: plan.mediaHeight),
-                            cornerRadius: ModulaRadius.small)
+                            cornerRadius: ModulaRadius.postMedia)
                             .frame(height: plan.mediaHeight)
                             .contentShape(Rectangle())
                             .onTapGesture { onOpen(attachment) }
@@ -507,11 +510,11 @@ struct ModulaPostImageGallery: View {
             // whole picture fits its tile, from the smallest source
             // that is sharp at tile size.
             PostMediaAspectImage(attachment: attachment, displaySize: size,
-                                 cornerRadius: ModulaRadius.small)
+                                 cornerRadius: ModulaRadius.postMedia)
             .overlay {
                 if index == page {
                     // The page the person gathered from, still marked.
-                    RoundedRectangle(cornerRadius: ModulaRadius.small, style: .continuous)
+                    RoundedRectangle(cornerRadius: ModulaRadius.postMedia, style: .continuous)
                         .strokeBorder(.white.opacity(0.9), lineWidth: 2)
                 }
             }
@@ -623,6 +626,12 @@ struct ModulaVideoSurface: View {
     /// aspect the player keeps, from the 1,280 px preview rather than
     /// the 480 px thumbnail. Stories/Reels keep their fill.
     var preservesAspect = false
+    /// Find 418: the post's author declarations. Drawn over the video
+    /// permanently -- not part of the chrome that fades, not gated on
+    /// playback, captions or the data-saver tap -- so the AI label stays
+    /// while the video plays, scrubs or waits. Nil (reels, stories and
+    /// payloads that do not say) draws nothing: no label is invented.
+    var disclosures: PostDisclosures? = nil
     @State private var ownController = ModulaVideoPlaybackController()
     private var controller: ModulaVideoPlaybackController { externalController ?? ownController }
     @State private var download = AttachmentDownloadModel()
@@ -668,7 +677,8 @@ struct ModulaVideoSurface: View {
                 gravity: videoGravity,
                 handlesTap: !hostManagedPlayback,
                 showsPoster: !hostManagedPlayback,
-                preservesPosterAspect: preservesAspect
+                preservesPosterAspect: preservesAspect,
+                keepsLayerWhenInactive: hostManagedPlayback
             )
             .frame(maxWidth: .infinity).frame(height: height)
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
@@ -693,6 +703,18 @@ struct ModulaVideoSurface: View {
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityHint("Plays this video. Data saver is on.")
+            } else if playableURL != nil, attachment.bestPreviewURL == nil, decodedPoster == nil, controller.player == nil {
+                // No poster and no player yet: an honest typed card with
+                // the file's name, never a blank black rectangle.
+                VStack(spacing: 8) {
+                    Image(systemName: "play.rectangle.fill").font(.title2)
+                    Text(attachment.displayName).font(.caption.weight(.semibold)).lineLimit(2).multilineTextAlignment(.center)
+                }
+                .foregroundStyle(.secondary)
+                .padding(12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.primary.opacity(0.06))
+                .allowsHitTesting(false)
             } else if playableURL == nil {
                 Label("Video unavailable", systemImage: "video.badge.exclamationmark")
                     .font(.caption.weight(.semibold))
@@ -727,6 +749,24 @@ struct ModulaVideoSurface: View {
         .overlay(alignment: .bottom) {
             if immersive, !hostManagedPlayback, controller.player != nil {
                 ImmersiveVideoProgress(controller: controller)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if let disclosures, !disclosures.labels.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(disclosures.labels, id: \.self) { label in
+                        Text(label)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(.black.opacity(0.62), in: Capsule())
+                    }
+                }
+                .padding(8)
+                .padding(.top, controlsTopInset)
+                .allowsHitTesting(false)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(disclosures.spoken ?? "")
             }
         }
         // Speed: visible fraction quantised to 5% steps, so the coordinator is told only when the
@@ -850,7 +890,10 @@ struct ModulaPDFSurface: View {
             attachment: attachment,
             fileURL: fileURL,
             failed: failed,
-            height: embedded ? 400 : 420,
+            // Bounded in a feed card: at 400 pt plus its footer a PDF
+            // after a media carousel took most of the screen and ran
+            // under the bottom bars. The reader is one tap away.
+            height: embedded ? 320 : 420,
             onRetry: {
                 Task {
                     try? await app.attachmentDownloads.remove(attachment)

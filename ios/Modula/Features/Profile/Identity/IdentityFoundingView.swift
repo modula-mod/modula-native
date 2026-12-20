@@ -201,11 +201,13 @@ struct CreateIdentityView: View {
                 field("Name", counter: "\(draft.trimmedName.count)/\(IdentityFoundingDraft.nameLimit)",
                       over: draft.trimmedName.count > IdentityFoundingDraft.nameLimit) {
                     TextField(draft.kind == .team ? "Team name" : "Organisation name", text: $draft.displayName)
+                        .modulaTextFieldStyle(.plain)
                 }
                 field("Handle", counter: nil, over: false) {
                     HStack(spacing: 2) {
                         Text("@").foregroundStyle(.secondary)
                         TextField("handle", text: $draft.handle)
+                            .modulaTextFieldStyle(.plain)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .onChange(of: draft.handle) { _, value in
@@ -221,6 +223,7 @@ struct CreateIdentityView: View {
                 field("Bio (optional)", counter: "\(draft.trimmedBio.count)/\(IdentityFoundingDraft.bioLimit)",
                       over: draft.trimmedBio.count > IdentityFoundingDraft.bioLimit) {
                     TextField("One line about it", text: $draft.bio, axis: .vertical)
+                        .modulaTextFieldStyle(.plain)
                         .lineLimit(2...4)
                 }
                 Text("Modula cannot edit a secondary identity's name or bio yet, so check them here. The monogram seal is its mark until logos can be saved.")
@@ -307,6 +310,7 @@ struct CreateIdentityView: View {
             SettingsGroup(title: "About", subtitle: "The long-form About section on the page. The short bio stays on the identity itself.") {
                 VStack(alignment: .leading, spacing: 6) {
                     TextField("About (optional)", text: $draft.about, axis: .vertical)
+                        .modulaTextFieldStyle(.plain)
                         .lineLimit(3...8)
                     Text("\(draft.trimmedAbout.count)/\(IdentityFoundingDraft.aboutLimit)")
                         .font(.caption.monospacedDigit())
@@ -319,8 +323,10 @@ struct CreateIdentityView: View {
                     ForEach(draft.links.indices, id: \.self) { index in
                         VStack(alignment: .leading, spacing: 6) {
                             TextField("Label, e.g. Website", text: $draft.links[index].label)
+                                .modulaTextFieldStyle(.plain)
                             HStack(spacing: 8) {
                                 TextField("https://…", text: $draft.links[index].url)
+                                    .modulaTextFieldStyle(.plain)
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     .keyboardType(.URL)
@@ -519,18 +525,7 @@ struct CreateIdentityView: View {
 
     private func field<Content: View>(_ title: String, counter: String?, over: Bool,
                                       @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                Spacer()
-                if let counter {
-                    Text(counter)
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(over ? Color.red : Color.secondary)
-                }
-            }
-            content()
-        }
+        ModulaLabeledField(title: title, style: .plain, counter: counter, counterIsOver: over) { content() }
     }
 
     private func continueButton(_ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {

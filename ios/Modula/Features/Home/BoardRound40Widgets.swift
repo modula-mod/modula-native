@@ -49,10 +49,23 @@ enum BoardMonth {
         while cells.count % 7 != 0 { cells.append(Cell(day: nil, isToday: false, isWeekend: false)) }
         let symbols = calendar.veryShortStandaloneWeekdaySymbols
         let ordered = (0..<7).map { symbols[($0 + calendar.firstWeekday - 1) % 7] }
+        return Grid(title: BoardMonthFormatterCache.title(for: start, calendar: calendar), weekdaySymbols: ordered, cells: cells)
+    }
+}
+
+/// Speed: the month grid rebuilt an ICU-backed `DateFormatter` and
+/// re-applied its localised template on every render. One shared
+/// formatter; only its calendar is reassigned per call.
+private enum BoardMonthFormatterCache {
+    nonisolated(unsafe) static let month: DateFormatter = {
         let formatter = DateFormatter()
-        formatter.calendar = calendar
         formatter.setLocalizedDateFormatFromTemplate("MMMM")
-        return Grid(title: formatter.string(from: start), weekdaySymbols: ordered, cells: cells)
+        return formatter
+    }()
+
+    static func title(for date: Date, calendar: Calendar) -> String {
+        month.calendar = calendar
+        return month.string(from: date)
     }
 }
 
@@ -223,7 +236,7 @@ struct BoardWeekendFace: View {
                         .overlay {
                             Image(systemName: p.isWeekend ? "sun.max.fill" : "briefcase.fill")
                                 .font(.system(size: 20, weight: .bold))
-                                .symbolEffect(.bounce, value: reduceMotion ? false : p.isWeekend)
+                                .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? false : p.isWeekend)
                         }
                         .padding(14)
                 default:

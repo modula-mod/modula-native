@@ -30,6 +30,7 @@ struct IntelligenceSettingsRootView: View {
     @State private var providerLine = "Checking on-device providers"
     @State private var promptTitle = ""
     @State private var promptBody = ""
+    @State private var promptError: String?
 
     var body: some View {
         SettingsScrollCanvas {
@@ -41,9 +42,9 @@ struct IntelligenceSettingsRootView: View {
             NodusModelSettingsCard()
             SettingsGroup(title: "Chat") {
                 VStack(spacing: 0) {
-                    SettingsNavigationRow(title: "Open \(IntelligenceChatIdentity.title)", subtitle: "Local chat, projects, and prompts", symbol: "bubble.left.and.bubble.right") {
+                    ModulaListRow(title: "Open \(IntelligenceChatIdentity.title)", subtitle: "Local chat, projects, and prompts", symbol: "bubble.left.and.bubble.right", action: {
                         PresentationCoordinator.present(.intelligenceChat, in: app.navigation)
-                    }
+                    }, style: .settingsTile)
                     SettingsDivider()
                     labeled("Projects", value: "\(library.projects.filter { !$0.archived }.count)")
                     SettingsDivider()
@@ -67,17 +68,35 @@ struct IntelligenceSettingsRootView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contextMenu {
                             Button("Delete", role: .destructive) {
-                                Task { library = (try? await app.nodusConversationStore.deletePrompt(id: prompt.id)) ?? library }
+                                Task {
+                                    do {
+                                        library = try await app.nodusConversationStore.deletePrompt(id: prompt.id)
+                                        promptError = nil
+                                    } catch {
+                                        promptError = "That prompt could not be deleted, so it is still saved."
+                                    }
+                                }
                             }
                         }
+                    }
+                    if let promptError {
+                        Text(promptError).font(.footnote).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("settings.intelligence.prompt-error")
                     }
                     TextField("Title", text: $promptTitle).frame(minHeight: 44)
                     TextField("Prompt", text: $promptBody, axis: .vertical).lineLimit(2 ... 5)
                     Button("Save prompt") {
                         Task {
-                            library = (try? await app.nodusConversationStore.savePrompt(title: promptTitle, body: promptBody, projectID: nil)) ?? library
-                            promptTitle = ""
-                            promptBody = ""
+                            do {
+                                library = try await app.nodusConversationStore.savePrompt(title: promptTitle, body: promptBody, projectID: nil)
+                                // Cleared only once the prompt is actually
+                                // stored; a refused write keeps the typing.
+                                promptTitle = ""
+                                promptBody = ""
+                                promptError = nil
+                            } catch {
+                                promptError = "That prompt could not be saved on this iPhone. Your typing is still here."
+                            }
                         }
                     }
                     .disabled(promptBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -107,25 +126,25 @@ struct IntelligenceSettingsRootView: View {
             }
             SettingsGroup(title: "Models, knowledge and privacy") {
                 VStack(spacing: 0) {
-                    SettingsNavigationRow(title: "Models", subtitle: "Registered providers on this device", symbol: "cpu") {
+                    ModulaListRow(title: "Models", subtitle: "Registered providers on this device", symbol: "cpu", action: {
                         app.navigation.open(.settings(.intelligence(.models)))
-                    }
+                    }, style: .settingsTile)
                     SettingsDivider()
-                    SettingsNavigationRow(title: "Knowledge", subtitle: "\(knowledge.collections.count) collections on this iPhone", symbol: "books.vertical") {
+                    ModulaListRow(title: "Knowledge", subtitle: "\(knowledge.collections.count) collections on this iPhone", symbol: "books.vertical", action: {
                         app.navigation.open(.settings(.intelligence(.knowledge)))
-                    }
+                    }, style: .settingsTile)
                     SettingsDivider()
-                    SettingsNavigationRow(title: "Privacy", subtitle: "Local-only policy", symbol: "hand.raised.fill") {
+                    ModulaListRow(title: "Privacy", subtitle: "Local-only policy", symbol: "hand.raised.fill", action: {
                         app.navigation.open(.settings(.intelligence(.privacy)))
-                    }
+                    }, style: .settingsTile)
                     SettingsDivider()
-                    SettingsNavigationRow(title: "Tools", subtitle: "Registered tool descriptors", symbol: "wrench.and.screwdriver") {
+                    ModulaListRow(title: "Tools", subtitle: "Registered tool descriptors", symbol: "wrench.and.screwdriver", action: {
                         app.navigation.open(.settings(.intelligence(.tools)))
-                    }
+                    }, style: .settingsTile)
                     SettingsDivider()
-                    SettingsNavigationRow(title: "Missions & approvals", subtitle: "Governed missions and approval queue", symbol: "checkmark.seal") {
+                    ModulaListRow(title: "Missions & approvals", subtitle: "Governed missions and approval queue", symbol: "checkmark.seal", action: {
                         PresentationCoordinator.present(.intelligenceMissions, in: app.navigation)
-                    }
+                    }, style: .settingsTile)
                 }
             }
         }

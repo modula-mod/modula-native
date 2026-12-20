@@ -8,31 +8,28 @@ import SwiftUI
 struct SettingsLiveAppearanceCard: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.layoutDirection) private var layoutDirection
     var onOpenAppearance: () -> Void
+
+    /// Find 443: the preview travelling from the toggle that was tapped.
+    /// Both layers are the real sample forced to a scheme -- the palette
+    /// selection resolves at the leaf against its own scheme, which is
+    /// what it was built for -- so nothing is a screenshot and nothing
+    /// is a guessed colour.
+    private struct ThemeTravel: Equatable {
+        var from: ColorScheme
+        var to: ColorScheme
+        var originFraction: CGFloat
+        var progress: CGFloat = 0
+    }
+    @State private var travel: ThemeTravel?
 
     var body: some View {
         let appearance = app.appearance
         let calm = ModulaEffectGate.reduceMotion(systemReduceMotion)
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-            // Sample: what a post row and the primary button will look like.
-            HStack(spacing: 10) {
-                MolibooEmptyArt(mood: .happy, size: 18, animated: false)
-                    .frame(width: 44, height: 40)
-                VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                    RoundedRectangle(cornerRadius: 3).fill(Color.primary.opacity(0.75)).frame(width: 110, height: 8)
-                    RoundedRectangle(cornerRadius: 3).fill(Color.secondary.opacity(0.35)).frame(width: 160, height: 6)
-                }
-                Spacer(minLength: 0)
-                Text("Follow")
-                    .font(.footnote.weight(.semibold))
-                    .padding(.horizontal, 14).frame(height: 32)
-                    .modulaPrimaryCTA()
-                    .accessibilityHidden(true)
-            }
-            .padding(10)
-            .settingsThemeSurface(radius: ModulaRadius.medium)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Preview of the current accent")
+            previewSample
 
             HStack(spacing: 10) {
                 ForEach(AppearanceStore.Accent.allCases) { accent in
@@ -57,11 +54,11 @@ struct SettingsLiveAppearanceCard: View {
             }
 
             HStack(spacing: ModulaSpacing.xs) {
-                ForEach(AppearanceStore.Theme.allCases) { theme in
+                ForEach(Array(AppearanceStore.Theme.allCases.enumerated()), id: \.element.id) { index, theme in
                     let selected = appearance.theme == theme
                     Button {
                         HapticEngine.shared.play(.selection)
-                        withAnimation(ModulaSurfaceMotion.animation(reduce: calm)) { appearance.theme = theme }
+                        choose(theme, at: index, calm: calm)
                     } label: {
                         Text(theme.rawValue.capitalized)
                             .font(.footnote.weight(.semibold))
@@ -84,6 +81,141 @@ struct SettingsLiveAppearanceCard: View {
         }
         .padding(14)
         .accessibilityIdentifier("settings.live-appearance")
+    }
+
+    /// Sample: what a post row and the primary button will look like.
+    /// While a theme change travels, the old scheme stays underneath and
+    /// the new one is revealed by a circle growing from the tapped
+    /// toggle's place along the bottom edge; otherwise one live sample.
+    @ViewBuilder private var previewSample: some View {
+        if let travel {
+            sampleRow
+                .environment(\.colorScheme, travel.from)
+                .overlay {
+                    GeometryReader { geometry in
+                        let origin = CGPoint(x: travel.originFraction * geometry.size.width,
+                                             y: geometry.size.height)
+                        let radius = ModulaThemeTravelMetrics.radius(
+                            progress: travel.progress, size: geometry.size, origin: origin)
+                        sampleRow
+                            .environment(\.colorScheme, travel.to)
+                            .frame(width: geometry.size.width, height: geometry.size.height)
+                            .mask {
+                                Circle()
+                                    .frame(width: radius * 2, height: radius * 2)
+                                    .position(origin)
+                            }
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Preview of the current accent")
+        } else {
+            sampleRow
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Preview of the current accent")
+        }
+    }
+
+    private var sampleRow: some View {
+        HStack(spacing: 10) {
+            MolibooEmptyArt(mood: .happy, size: 18, animated: false)
+                .frame(width: 44, height: 40)
+            VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
+                RoundedRectangle(cornerRadius: 3).fill(Color.primary.opacity(0.75)).frame(width: 110, height: 8)
+                RoundedRectangle(cornerRadius: 3).fill(Color.secondary.opacity(0.35)).frame(width: 160, height: 6)
+            }
+            Spacer(minLength: 0)
+            Text("Follow")
+                .font(.footnote.weight(.semibold))
+                .padding(.horizontal, 14).frame(height: 32)
+                .modulaPrimaryCTA()
+                .accessibilityHidden(true)
+        }
+        .padding(10)
+        .settingsThemeSurface(radius: ModulaRadius.medium)
+    }
+
+    /// Find 443. The store is written at once in every mode -- the travel
+    /// is only how the preview shows a change that has already happened,
+    /// never a delay before it. System has no scheme of its own to travel
+    /// to, and guessing the phone's would be wrong the moment it differs,
+    /// so it fades; so do Reduce Motion and the Calm personality.
+    private func choose(_ theme: AppearanceStore.Theme, at index: Int, calm: Bool) {
+        let appearance = app.appearance
+        guard appearance.theme != theme else { return }
+        let target: ColorScheme? = switch theme {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+        switch ModulaThemeTravelMetrics.mode(reduceMotion: calm, personality: appearance.motion,
+                                             from: colorScheme, to: target) {
+        case .instant:
+            travel = nil
+            appearance.theme = theme
+        case .fade:
+            travel = nil
+            withAnimation(.easeOut(duration: 0.2)) { appearance.theme = theme }
+        case .travel:
+            guard let target else { return }
+            travel = ThemeTravel(from: colorScheme, to: target,
+                                 originFraction: layoutDirection == .rightToLeft
+                                    ? 1 - ModulaThemeTravelMetrics.originFraction(
+                                        index: index, count: AppearanceStore.Theme.allCases.count)
+                                    : ModulaThemeTravelMetrics.originFraction(
+                                        index: index, count: AppearanceStore.Theme.allCases.count))
+            withAnimation(.easeOut(duration: 0.25)) { appearance.theme = theme }
+            // A turn later, so the two layers exist at progress 0 before
+            // anything animates; in the same turn the new layer can be
+            // inserted already finished.
+            Task { @MainActor in
+                await Task.yield()
+                guard travel != nil else { return }
+                withAnimation(.easeInOut(duration: ModulaThemeTravelMetrics.duration)) {
+                    travel?.progress = 1
+                } completion: {
+                    travel = nil
+                }
+            }
+        }
+    }
+}
+
+/// Find 443, pure and unit-tested: when a theme change may travel, where
+/// it starts, and how far the circle must reach to cover the preview.
+/// The audit found theme, canvas and accent choices all real and all
+/// applied through AppearanceStore, with no spatial transition anywhere
+/// and no per-identity theme preference on the server -- so this is the
+/// device preview only, and claims nothing about an identity.
+enum ModulaThemeTravelMetrics {
+    /// Long enough to read as travelling, short enough that nobody waits
+    /// on it. One pass, no flash and no repeat.
+    static let duration: Double = 0.45
+
+    enum Mode: Equatable { case instant, fade, travel }
+
+    static func mode(reduceMotion: Bool, personality: AppearanceStore.MotionPersonality,
+                     from: ColorScheme, to: ColorScheme?) -> Mode {
+        guard let to else { return .fade }
+        if to == from { return .instant }
+        if reduceMotion || personality == .calm { return .fade }
+        return .travel
+    }
+
+    /// The centre of the tapped toggle, as a fraction of the row.
+    static func originFraction(index: Int, count: Int) -> CGFloat {
+        guard count > 0 else { return 0.5 }
+        let clamped = min(max(index, 0), count - 1)
+        return (CGFloat(clamped) + 0.5) / CGFloat(count)
+    }
+
+    /// Progress 0 is nothing revealed; 1 reaches the furthest corner, so
+    /// the preview is wholly the new scheme before the layers collapse.
+    static func radius(progress: CGFloat, size: CGSize, origin: CGPoint) -> CGFloat {
+        let corners = [CGPoint(x: 0, y: 0), CGPoint(x: size.width, y: 0),
+                       CGPoint(x: 0, y: size.height), CGPoint(x: size.width, y: size.height)]
+        let furthest = corners.map { hypot($0.x - origin.x, $0.y - origin.y) }.max() ?? 0
+        return min(max(progress, 0), 1) * furthest
     }
 }
 

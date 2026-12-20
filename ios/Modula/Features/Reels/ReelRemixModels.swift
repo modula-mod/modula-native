@@ -59,6 +59,65 @@ enum ReelRemixKind: String, Codable, CaseIterable, Sendable {
     }
 }
 
+// MARK: - Published provenance (finds 427/428)
+
+/// What the server itself says a published reel is linked to
+/// (`remixOf` on the reel DTO). The app used to drop this field, so a
+/// linked duet or remix showed no credit at all once published. Only
+/// the server's word is carried: it names the source reel and the
+/// kind, and — when the server sends it — the exact clip window a
+/// stitch reuses. It does not name the source creator, so no name is
+/// invented here; opening the original shows its identity. Absence
+/// means no provenance is shown, which is also how a withdrawn or
+/// no-longer-public source stops being pointed at: the server simply
+/// stops sending the field, and nothing cached in this value can
+/// resurrect it on the next load.
+struct ReelProvenance: Hashable, Sendable {
+    let sourceReelID: String
+    let kind: ReelRemixKind
+    /// Both set or both nil: a half or impossible window is not shown.
+    let clipStartMs: Int?
+    let clipEndMs: Int?
+
+    static func decode(from value: JSONValue?, ownReelID: String) -> ReelProvenance? {
+        guard let value,
+              let source = value["sourceReelId"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !source.isEmpty, source != ownReelID,
+              let raw = value["kind"]?.string,
+              let kind = ReelRemixKind(rawValue: raw) else { return nil }
+        var start: Int?
+        var end: Int?
+        if let s = value["clipStartMs"]?.int, let e = value["clipEndMs"]?.int,
+           s >= 0, e > s {
+            start = s; end = e
+        }
+        return ReelProvenance(sourceReelID: source, kind: kind, clipStartMs: start, clipEndMs: end)
+    }
+
+    /// 0:05, 12:34, 1:02:03 — whole seconds, truncated, never rounded
+    /// up past the moment the server named.
+    static func timestamp(ms: Int) -> String {
+        let total = max(0, ms) / 1_000
+        let h = total / 3_600, m = (total % 3_600) / 60, s = total % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s)
+                     : String(format: "%d:%02d", m, s)
+    }
+
+    var label: String {
+        if let clipStartMs, let clipEndMs {
+            return "\(kind.title) · original \(Self.timestamp(ms: clipStartMs))–\(Self.timestamp(ms: clipEndMs))"
+        }
+        return "\(kind.title) · linked to the original reel"
+    }
+
+    var accessibilityLabel: String {
+        if let clipStartMs, let clipEndMs {
+            return "\(kind.title), using the original reel from \(Self.timestamp(ms: clipStartMs)) to \(Self.timestamp(ms: clipEndMs)). Opens the original reel."
+        }
+        return "\(kind.title), linked to the original reel. Opens the original reel."
+    }
+}
+
 // MARK: - Typed server outcomes (CM2)
 
 /// Why a remix / trial / series call did not land. These used to flatten to

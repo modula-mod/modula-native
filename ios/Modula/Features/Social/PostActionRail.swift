@@ -49,7 +49,8 @@ struct PostActionRail: View {
                     HapticEngine.shared.play(.contextOpen)
                     if let onReactLongPress { onReactLongPress() } else { showsReactions = true }
                 }
-                .accessibilityHint("Tap to like. Touch and hold for more reactions.")
+                .accessibilityHint(app.actingActor.engagementPauseHint(.like)
+                                   ?? "Tap to like. Touch and hold for more reactions.")
                 railButton(
                     title: "Comment",
                     symbol: "bubble.right",
@@ -112,8 +113,8 @@ struct PostActionRail: View {
                     .font(.system(size: 21, weight: .regular))
                     .foregroundStyle(active ? app.appearance.liveAccent : .white)
                     .shadow(color: active ? app.appearance.liveAccent.opacity(0.6) : .black.opacity(0.25), radius: active ? 6 : 2)
-                    .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.bounce, value: active)
+                    .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? false : active)
                 if let count {
                     Text(count)
                         .font(.caption2.weight(.semibold))

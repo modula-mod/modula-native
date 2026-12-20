@@ -3,6 +3,7 @@ import SwiftUI
 #if DEBUG
 struct RuntimeDiagnosticsView: View {
     @Environment(AppEnvironment.self) private var app
+    @State private var showingLocalRNImport = false
     var body: some View {
         Form {
             LabeledContent("React Native", value: "0.87.1")
@@ -21,6 +22,16 @@ struct RuntimeDiagnosticsView: View {
             metric("Memory with module", app.runtime.memoryWithModuleMB, unit: "MB", id: "metric.memoryWith")
             metric("Memory after close", app.runtime.memoryAfterCloseMB, unit: "MB", id: "metric.memoryAfter")
             if let rejected = app.runtime.lastRejectedAction { LabeledContent("Last rejection", value: rejected) }
+            Section("Downloaded RN host") {
+                // Debug diagnostics only, like this whole screen: the
+                // local import harness is a developer proof lane, not a
+                // catalogue, and no release build contains it.
+                Button("Local RN import") { showingLocalRNImport = true }
+                    .accessibilityIdentifier("rn.local-import.open-harness")
+                Text("Import a production iOS bundle and its descriptor into this identity's verified cache. Not a download, not signed, not in Product Hub.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
             Section("Activity") {
                 activityDiagnostics
             }
@@ -39,6 +50,9 @@ struct RuntimeDiagnosticsView: View {
         }
         .modulaSoftScrollEdge()
         .navigationTitle("Runtime diagnostics")
+        .sheet(isPresented: $showingLocalRNImport) {
+            NavigationStack { RNLocalImportHarnessView() }
+        }
     }
     private func metric(_ label: String, _ value: Double?, unit: String, id: String) -> some View {
         LabeledContent(label, value: value.map { String(format: "%.1f %@", $0, unit) } ?? "pending")

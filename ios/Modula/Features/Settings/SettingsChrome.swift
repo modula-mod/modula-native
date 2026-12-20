@@ -157,6 +157,7 @@ struct SettingsDesignedUnavailableCanvas: View {
     var apiNote: String
     /// Real destinations that help today (shown instead of disabled preview rows).
     var alternatives: [(title: String, subtitle: String, symbol: String, route: SettingsRoute)] = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppEnvironment.self) private var app
 
     var body: some View {
@@ -167,10 +168,18 @@ struct SettingsDesignedUnavailableCanvas: View {
                 // Planned capabilities are not rendered as disabled controls.
                 ModulaCard {
                     HStack(alignment: .top, spacing: 14) {
-                        Image(systemName: "circle.dashed")
-                            .font(.title2)
-                            .foregroundStyle(.primary)
-                            .symbolEffect(.rotate, options: .nonRepeating)
+                        // Reduced motion shows the same dashed circle, still
+                        // (the CelebrationMoment symbol pattern).
+                        if ModulaEffectGate.reduceMotion(reduceMotion) {
+                            Image(systemName: "circle.dashed")
+                                .font(.title2)
+                                .foregroundStyle(.primary)
+                        } else {
+                            Image(systemName: "circle.dashed")
+                                .font(.title2)
+                                .foregroundStyle(.primary)
+                                .symbolEffect(.rotate, options: .nonRepeating)
+                        }
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Not available in this version")
                                 .font(.headline)
@@ -187,9 +196,9 @@ struct SettingsDesignedUnavailableCanvas: View {
                     SettingsGroup(title: "What you can do now") {
                         VStack(spacing: 0) {
                             ForEach(Array(alternatives.enumerated()), id: \.offset) { index, row in
-                                SettingsNavigationRow(title: row.title, subtitle: row.subtitle, symbol: row.symbol) {
+                                ModulaListRow(title: row.title, subtitle: row.subtitle, symbol: row.symbol, action: {
                                     app.navigation.open(.settings(row.route))
-                                }
+                                }, style: .settingsTile)
                                 if index < alternatives.count - 1 { SettingsDivider() }
                             }
                         }
@@ -210,6 +219,10 @@ struct SettingsDesignedUnavailableCanvas: View {
 /// already reserves the floating chrome in the scroll margins, and
 /// the old fixed 120 pt here stacked on top of it as a blank screenful.
 struct SettingsScrollCanvas<Content: View>: View {
+    /// Find 634, opt-in per page and per state: true only while the
+    /// page is an empty or recovery state with nothing to read from
+    /// the top. Rows, forms and skeletons keep the top.
+    var centresShortContent = false
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -222,6 +235,7 @@ struct SettingsScrollCanvas<Content: View>: View {
             .padding(.bottom, 32)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .modulaCentresShortContent(centresShortContent)
         .settingsAnchorScrolling()
         .modulaSoftScrollEdge()
         .settingsFlowPage()
@@ -633,73 +647,8 @@ struct SettingsIconTile: View {
     }
 }
 
-/// 52pt row: tile · title (+ optional subtitle) · value · chevron.
-struct SettingsTileRow: View {
-    var title: String
-    var subtitle: String? = nil
-    var value: String? = nil
-    var symbol: String
-    var showsChevron = true
-    /// Round 25: search text to bold inside the title (Settings search results).
-    var highlight: String? = nil
-    var action: () -> Void
-
-    var body: some View {
-        Button {
-            HapticEngine.shared.play(.selection)
-            action()
-        } label: {
-            HStack(spacing: 12) {
-                SettingsIconTile(symbol: symbol)
-                VStack(alignment: .leading, spacing: 1) {
-                    // Round 23: wraps instead of shrinking / truncating.
-                    Text(highlight.map { ModulaSearchHighlight.attributed(title, query: $0) } ?? AttributedString(title))
-                        .foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
-                    if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                Spacer(minLength: 8)
-                if let value, !value.isEmpty {
-                    Text(value).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                        .padding(.trailing, showsChevron ? 4 : 0)
-                }
-                if showsChevron {
-                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                }
-            }
-            .frame(minHeight: 52)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(ModulaRowPressStyle(nudgesChevron: showsChevron))
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-    }
-}
-
-/// 52pt toggle row with a tile; standard-size system switch.
-struct SettingsTileToggle: View {
-    var title: String
-    var subtitle: String? = nil
-    var symbol: String
-    @Binding var isOn: Bool
-    var body: some View {
-        Toggle(isOn: $isOn) {
-            HStack(spacing: 12) {
-                SettingsIconTile(symbol: symbol)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(title).fixedSize(horizontal: false, vertical: true)
-                    if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle).font(.caption).foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-        }
-        .toggleStyle(SettingsHapticToggleStyle())
-        .frame(minHeight: 52)
-    }
-}
+/// (The 52pt tile row and its toggle sibling folded into the shared
+/// `ModulaListRow` / `ModulaToggleRow` in phase 2 — see ModulaDesignSystem.)
 
 /// The grouped Settings card. The name is history: it is the opaque
 /// theme surface now, not glass (see `SettingsThemeSurfaceModifier`).
@@ -778,6 +727,9 @@ struct GeneralBehaviourSettingsPage: View {
     @AppStorage("gestures.postSwipeActions") private var postSwipeActions = true
     @AppStorage("settings.keyboard.periodShortcut") private var autocorrect = true
     @AppStorage("settings.keyboard.capsLock") private var autoCaps = true
+    @AppStorage(ModulaPreferences.Key.modulaKeyboard) private var modulaKeyboard = false
+    @AppStorage(ModulaPreferences.Key.keyboardLanguage) private var keyboardLanguage = "en"
+    @State private var learnedCleared = false
     @AppStorage("settings.finder.includeModules") private var includeModules = true
     @AppStorage("settings.finder.peopleFirst") private var peopleFirst = false
     @AppStorage("settings.sharing.includeHandle") private var includeHandle = true
@@ -809,7 +761,7 @@ struct GeneralBehaviourSettingsPage: View {
                     : "Shortcuts for moving around Modula. Gesture Navigation is off.",
                 symbol: "hand.draw.fill", showsTitle: false)
             SettingsGroup(title: "Gestures", anchor: "behaviour.gestures") {
-                SettingsTileToggle(title: "Gesture Navigation", symbol: "hand.draw.fill", isOn: $gestureNavigation)
+                ModulaToggleRow(title: "Gesture Navigation", symbol: "hand.draw.fill", isOn: $gestureNavigation)
                     .accessibilityIdentifier("settings.gestures.spatial")
                     .onChange(of: gestureNavigation) { _, on in
                         // Off: whatever layer is up goes away; Profile goes back to a tab.
@@ -817,9 +769,9 @@ struct GeneralBehaviourSettingsPage: View {
                         HapticEngine.shared.play(.selection)
                     }
                 SettingsDivider()
-                SettingsTileToggle(title: "Edge swipe to go back", symbol: "hand.draw.fill", isOn: $edgeBack).settingsAnchor("gestures.edgeBack")
+                ModulaToggleRow(title: "Edge swipe to go back", symbol: "hand.draw.fill", isOn: $edgeBack).settingsAnchor("gestures.edgeBack")
                 SettingsDivider()
-                SettingsTileToggle(title: "Pull down and slide for Search", symbol: "magnifyingglass", isOn: $pullToSearch)
+                ModulaToggleRow(title: "Pull down and slide for Search", symbol: "magnifyingglass", isOn: $pullToSearch)
                     .accessibilityIdentifier("settings.gestures.pullToSearch")
                 SettingsDivider()
                 HStack(spacing: 12) {
@@ -839,26 +791,26 @@ struct GeneralBehaviourSettingsPage: View {
                 .frame(minHeight: 52)
                 .accessibilityIdentifier("settings.gestures.hubSpine")
                 SettingsDivider()
-                SettingsTileToggle(title: "Edge reel haptics", symbol: "iphone.radiowaves.left.and.right", isOn: $hubSpineHaptics)
+                ModulaToggleRow(title: "Edge reel haptics", symbol: "iphone.radiowaves.left.and.right", isOn: $hubSpineHaptics)
                     .accessibilityIdentifier("settings.gestures.hubSpineHaptics")
                 SettingsDivider()
-                SettingsTileToggle(title: "Edge reel sounds", symbol: "speaker.wave.2.fill", isOn: $hubSpineSounds)
+                ModulaToggleRow(title: "Edge reel sounds", symbol: "speaker.wave.2.fill", isOn: $hubSpineSounds)
                     .accessibilityIdentifier("settings.gestures.hubSpineSounds")
                 SettingsDivider()
-                SettingsTileToggle(title: "Shake to undo", symbol: "iphone.radiowaves.left.and.right", isOn: $shakeUndo).settingsAnchor("settings.gestures.shakeUndo")
+                ModulaToggleRow(title: "Shake to undo", symbol: "iphone.radiowaves.left.and.right", isOn: $shakeUndo).settingsAnchor("settings.gestures.shakeUndo")
                 SettingsDivider()
-                SettingsTileToggle(title: "Swipe posts to save or share", symbol: "arrow.left.arrow.right", isOn: $postSwipeActions).settingsAnchor("gestures.postSwipeActions")
+                ModulaToggleRow(title: "Swipe posts to save or share", symbol: "arrow.left.arrow.right", isOn: $postSwipeActions).settingsAnchor("gestures.postSwipeActions")
                 SettingsDivider()
-                SettingsTileToggle(title: "Double-tap to like", symbol: "heart.fill", isOn: $doubleTapLike).settingsAnchor("settings.gestures.doubleTapLike")
+                ModulaToggleRow(title: "Double-tap to like", symbol: "heart.fill", isOn: $doubleTapLike).settingsAnchor("settings.gestures.doubleTapLike")
                 SettingsDivider()
-                SettingsTileToggle(title: "Swipe to reply in chats", symbol: "arrowshape.turn.up.left.fill", isOn: $swipeReply).settingsAnchor("settings.gestures.swipeReply")
+                ModulaToggleRow(title: "Swipe to reply in chats", symbol: "arrowshape.turn.up.left.fill", isOn: $swipeReply).settingsAnchor("settings.gestures.swipeReply")
                 SettingsDivider()
-                SettingsTileToggle(title: "Chat screen effects", symbol: "sparkles", isOn: $chatScreenEffects)
+                ModulaToggleRow(title: "Chat screen effects", symbol: "sparkles", isOn: $chatScreenEffects)
                 SettingsDivider()
-                SettingsTileToggle(title: "Keep screen on in Reels", symbol: "play.rectangle.fill", isOn: $keepAwakeReels)
+                ModulaToggleRow(title: "Keep screen on in Reels", symbol: "play.rectangle.fill", isOn: $keepAwakeReels)
                     .accessibilityIdentifier("settings.keepAwake.reels")
                 SettingsDivider()
-                SettingsTileToggle(title: "Keep screen on in Reader", symbol: "book.fill", isOn: $keepAwakeReader)
+                ModulaToggleRow(title: "Keep screen on in Reader", symbol: "book.fill", isOn: $keepAwakeReader)
                     .accessibilityIdentifier("settings.keepAwake.reader")
             }
             SettingsGroup(title: "Chat Swipes & Reactions") {
@@ -904,32 +856,61 @@ struct GeneralBehaviourSettingsPage: View {
                 .accessibilityIdentifier("settings.gestures.inboxSwipeLeft")
             }
             SettingsGroup(title: "Typing", anchor: "behaviour.typing") {
-                SettingsTileToggle(title: "Autocorrect in composers", symbol: "keyboard", isOn: $autocorrect).settingsAnchor("settings.keyboard.periodShortcut")
+                ModulaToggleRow(title: "Autocorrect in composers", symbol: "keyboard", isOn: $autocorrect).settingsAnchor("settings.keyboard.periodShortcut")
                 SettingsDivider()
-                SettingsTileToggle(title: "Auto-capitalise sentences", symbol: "textformat", isOn: $autoCaps).settingsAnchor("settings.keyboard.capsLock")
+                ModulaToggleRow(title: "Auto-capitalise sentences", symbol: "textformat", isOn: $autoCaps).settingsAnchor("settings.keyboard.capsLock")
+                SettingsDivider()
+                ModulaToggleRow(title: "modula keyboard", symbol: "keyboard.fill", isOn: $modulaKeyboard)
+                    .settingsAnchor("settings.keyboard.modulaKeyboard")
+                    .accessibilityIdentifier("settings.keyboard.modulaKeyboard")
+                Text("Our keyboard inside chats, posts, comments and In-Mail, in English and Română, with ă â î ș ț in the strip and on long press, and a space bar you can hold and drag to move the cursor. The Apple keyboard is always one tap away inside it, and password, payment, email and handle fields never use it. Suggestions come from the system spell checker and words learned only on this device — not Apple's autocorrect, and no swipe typing or dictation in the keyboard itself. Nothing you type is logged or sent anywhere.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if modulaKeyboard {
+                    SettingsDivider()
+                    HStack(spacing: 12) {
+                        SettingsIconTile(symbol: "globe")
+                        Text("Keyboard language")
+                        Spacer()
+                        Picker("Keyboard language", selection: $keyboardLanguage) {
+                            ForEach(ModulaKeyboardLanguage.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                    }
+                    .frame(minHeight: 52)
+                    .accessibilityIdentifier("settings.keyboard.language")
+                    SettingsDivider()
+                    Button(learnedCleared ? "Learned words cleared" : "Clear learned words", role: .destructive) {
+                        ModulaKeyboardLearnedWords().clear(
+                            identity: ModulaRecordingIdentity.key(accountId: app.auth.account?.accountId, actingActorId: app.actingActor.actingActorId))
+                        learnedCleared = true
+                    }
+                    .frame(minHeight: 52)
+                    .accessibilityIdentifier("settings.keyboard.clearLearned")
+                }
             }
             shortcutList
             SettingsGroup(title: "Search", anchor: "behaviour.search") {
-                SettingsTileToggle(title: "Include modules in results", symbol: "magnifyingglass", isOn: $includeModules).settingsAnchor("settings.finder.includeModules")
+                ModulaToggleRow(title: "Include modules in results", symbol: "magnifyingglass", isOn: $includeModules).settingsAnchor("settings.finder.includeModules")
                 SettingsDivider()
-                SettingsTileToggle(title: "Show people first", symbol: "person.2.fill", isOn: $peopleFirst).settingsAnchor("settings.finder.peopleFirst")
+                ModulaToggleRow(title: "Show people first", symbol: "person.2.fill", isOn: $peopleFirst).settingsAnchor("settings.finder.peopleFirst")
             }
             SettingsGroup(title: "Sharing", anchor: "behaviour.sharing") {
-                SettingsTileToggle(title: "Use the system share sheet", symbol: "square.and.arrow.up", isOn: $preferNative).settingsAnchor("sharing.sheet")
+                ModulaToggleRow(title: "Use the system share sheet", symbol: "square.and.arrow.up", isOn: $preferNative).settingsAnchor("sharing.sheet")
                 SettingsDivider()
-                SettingsTileToggle(title: "Include @handle in share text", symbol: "at", isOn: $includeHandle).settingsAnchor("settings.sharing.includeHandle")
+                ModulaToggleRow(title: "Include @handle in share text", symbol: "at", isOn: $includeHandle).settingsAnchor("settings.sharing.includeHandle")
                 SettingsDivider()
-                SettingsTileToggle(title: "Copy link instead of opening sheet", symbol: "link", isOn: $copyAsLink).settingsAnchor("settings.sharing.copyAsLink")
+                ModulaToggleRow(title: "Copy link instead of opening sheet", symbol: "link", isOn: $copyAsLink).settingsAnchor("settings.sharing.copyAsLink")
             }
             SettingsGroup(title: "Photos", anchor: "behaviour.photos") {
-                SettingsTileToggle(title: "Save Stories you post to Photos", symbol: "photo.fill", isOn: $autoSaveStories).settingsAnchor("settings.photos.autoSaveStories")
+                ModulaToggleRow(title: "Save Stories you post to Photos", symbol: "photo.fill", isOn: $autoSaveStories).settingsAnchor("settings.photos.autoSaveStories")
                 SettingsDivider()
-                SettingsTileToggle(title: "Explain photo access in the composer", symbol: "photo.badge.exclamationmark", isOn: $limitedHint).settingsAnchor("settings.photos.limitedLibraryHint")
+                ModulaToggleRow(title: "Explain photo access in the composer", symbol: "photo.badge.exclamationmark", isOn: $limitedHint).settingsAnchor("settings.photos.limitedLibraryHint")
             }
             SettingsGroup(title: "Break Reminder",
                           subtitle: "Off unless you turn it on. Time counts only while Modula is active in the foreground and unlocked; leaving for 5 minutes or more resets the stretch, and shorter absences pause it without counting. Elapsed time stays in memory on this device — there is no daily total, history, notification, or server record.",
                           anchor: "behaviour.breakReminder") {
-                SettingsTileToggle(title: "Remind me to take a break", symbol: "cup.and.saucer.fill", isOn: $breakReminderEnabled)
+                ModulaToggleRow(title: "Remind me to take a break", symbol: "cup.and.saucer.fill", isOn: $breakReminderEnabled)
                     .accessibilityIdentifier("settings.breakReminder.enabled")
                 if breakReminderEnabled {
                     SettingsDivider()
@@ -953,11 +934,11 @@ struct GeneralBehaviourSettingsPage: View {
                 }
             }
             SettingsGroup(title: "During iOS Focus", anchor: "behaviour.focus") {
-                SettingsTileToggle(title: "Hide tab badges", symbol: "moon.fill", isOn: $hideBadges).settingsAnchor("settings.focus.hideBadges")
+                ModulaToggleRow(title: "Hide tab badges", symbol: "moon.fill", isOn: $hideBadges).settingsAnchor("settings.focus.hideBadges")
                 SettingsDivider()
-                SettingsTileToggle(title: "Dim Activity", symbol: "moon.stars.fill", isOn: $dimActivity).settingsAnchor("focus.dimActivity")
+                ModulaToggleRow(title: "Dim Activity", symbol: "moon.stars.fill", isOn: $dimActivity).settingsAnchor("focus.dimActivity")
                 SettingsDivider()
-                SettingsTileToggle(title: "Still allow @mentions", symbol: "at.badge.plus", isOn: $allowMentions).settingsAnchor("settings.focus.allowMentions")
+                ModulaToggleRow(title: "Still allow @mentions", symbol: "at.badge.plus", isOn: $allowMentions).settingsAnchor("settings.focus.allowMentions")
             }
         }
         .navigationTitle("Gestures, Typing & Sharing")
@@ -1021,6 +1002,9 @@ struct BatteryNetworkSettingsPage: View {
     @AppStorage("settings.network.preferWiFiUploads") private var preferWiFi = true
     @AppStorage("settings.network.preloadMedia") private var preload = true
     @AppStorage("settings.network.autoplayCellular") private var autoplayCellular = true
+    @AppStorage("settings.network.autoplayVideos") private var autoplayVideos = true
+    @AppStorage("settings.network.downloadsWiFiOnly") private var downloadsWiFiOnly = false
+    @AppStorage("settings.media.videoQuality") private var videoQuality = "auto"
 
     var body: some View {
         SettingsScrollCanvas {
@@ -1030,19 +1014,40 @@ struct BatteryNetworkSettingsPage: View {
                     dataSaver: dataSaver, pauseAutoplayOnLowPower: pauseAutoplay) + ".",
                 symbol: "battery.100.bolt", showsTitle: false)
             SettingsGroup(title: "Power and data") {
-                SettingsTileToggle(title: "Data saver", symbol: "battery.100.bolt", isOn: $dataSaver).settingsAnchor("battery.dataSaver")
+                ModulaToggleRow(title: "Data saver", symbol: "battery.100.bolt", isOn: $dataSaver).settingsAnchor("battery.dataSaver")
                 SettingsDivider()
-                SettingsTileToggle(title: "Pause autoplay in Low Power Mode", symbol: "bolt.slash.fill", isOn: $pauseAutoplay).settingsAnchor("battery.lowPower")
+                ModulaToggleRow(title: "Pause autoplay in Low Power Mode", symbol: "bolt.slash.fill", isOn: $pauseAutoplay).settingsAnchor("battery.lowPower")
                 SettingsDivider()
-                SettingsTileToggle(title: "Extra motion reduction", symbol: "waveform.path", isOn: $reduceMotionExtra).settingsAnchor("settings.battery.reduceMotionExtra")
+                ModulaToggleRow(title: "Extra motion reduction", symbol: "waveform.path", isOn: $reduceMotionExtra).settingsAnchor("settings.battery.reduceMotionExtra")
             }
             SettingsGroup(title: "Network", subtitle: "Uploads over 25 MB wait for Wi‑Fi on cellular or Low Data Mode.", anchor: "battery.network") {
-                SettingsTileToggle(title: "Prefer Wi‑Fi for large uploads", symbol: "network", isOn: $preferWiFi).settingsAnchor("settings.network.preferWiFiUploads")
+                ModulaToggleRow(title: "Prefer Wi‑Fi for large uploads", symbol: "network", isOn: $preferWiFi).settingsAnchor("settings.network.preferWiFiUploads")
                 SettingsDivider()
-                SettingsTileToggle(title: "Preload feed media on Wi‑Fi", symbol: "arrow.down.circle.fill", isOn: $preload).settingsAnchor("settings.network.preloadMedia")
+                ModulaToggleRow(title: "Preload feed media", symbol: "arrow.down.circle.fill", isOn: $preload).settingsAnchor("settings.network.preloadMedia")
                 SettingsDivider()
-                SettingsTileToggle(title: "Autoplay videos on cellular", symbol: "play.rectangle.on.rectangle", isOn: $autoplayCellular)
+                ModulaToggleRow(title: "Autoplay videos on cellular", symbol: "play.rectangle.on.rectangle", isOn: $autoplayCellular)
                     .settingsAnchor("network.autoplayCellular")
+                SettingsDivider()
+                ModulaToggleRow(title: "Autoplay feed videos", subtitle: "Off means nothing starts on its own; tapping still plays. A reel or story you open still plays.", symbol: "play.circle", isOn: $autoplayVideos).settingsAnchor("settings.network.autoplayVideos")
+                SettingsDivider()
+                ModulaToggleRow(title: "Downloads on Wi-Fi only", subtitle: "A download on a metered connection does not start, and says why. Nothing is queued to fetch later on its own. Files already on this device always open.", symbol: "wifi", isOn: $downloadsWiFiOnly).settingsAnchor("settings.network.downloadsWiFiOnly")
+                SettingsDivider()
+                Picker("Video quality", selection: $videoQuality) {
+                    Text("Auto").tag("auto")
+                    Text("Data saver").tag("saver")
+                    Text("High").tag("high")
+                }
+                .frame(minHeight: 52)
+                .settingsAnchor("settings.media.videoQuality")
+            }
+            // Find 421: no invented number. Posts carry one video file and
+            // no rendition sizes, so an hourly estimate would be a guess
+            // dressed as a fact; the real size is shown where it is known.
+            SettingsGroup(title: "About these controls") {
+                Text("These are this device's choices, not an identity's: the network and the battery are the phone's, so they stay when you switch identity and are not sent to the server. No data-use estimate is shown, because posts do not carry rendition sizes and a guess would be wrong. When the server sends a video's real size, it is shown on the video before you tap it. Video quality caps an adaptive stream; a single-file video has no smaller version to choose.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 10)
             }
         }
         .navigationTitle(SettingsBatteryDataSummary.title)
@@ -1071,16 +1076,16 @@ struct PrivacySafetySettingsPage: View {
                     : "App Lock is off. Who can reach you, and what this device keeps private.",
                 symbol: "lock.shield.fill", showsTitle: false)
             SettingsGroup(title: "Privacy", subtitle: "Your email and phone number are never shown on your identity.", anchor: "privacy.privacy") {
-                SettingsTileRow(title: "Blocked Accounts", symbol: "nosign") { app.navigation.open(.settings(.privacy(.blocked))) }
+                ModulaListRow(title: "Blocked Accounts", symbol: "nosign", action: { app.navigation.open(.settings(.privacy(.blocked))) }, style: .settingsTile)
                 SettingsDivider()
-                SettingsTileRow(title: "Safety & Reporting", subtitle: "Muted words, sensitive content", symbol: "shield.checkered") { app.navigation.open(.settings(.safety(.root))) }
+                ModulaListRow(title: "Safety & Reporting", subtitle: "Muted words, sensitive content", symbol: ModulaSystemSymbol.validated("shield.checkered", fallback: "shield"), action: { app.navigation.open(.settings(.safety(.root))) }, style: .settingsTile)
                 SettingsDivider()
-                SettingsTileRow(title: "Export Your Data", symbol: "square.and.arrow.up") { app.navigation.open(.settings(.dataStorage(.export))) }
+                ModulaListRow(title: "Export Your Data", symbol: "square.and.arrow.up", action: { app.navigation.open(.settings(.dataStorage(.export))) }, style: .settingsTile)
                 SettingsDivider()
-                SettingsTileRow(title: "Make a Privacy Request", symbol: "hand.raised.fill") { app.navigation.open(.settings(.help(.contact))) }
+                ModulaListRow(title: "Make a Privacy Request", symbol: "hand.raised.fill", action: { app.navigation.open(.settings(.help(.contact))) }, style: .settingsTile)
             }
             SettingsGroup(title: "Security", subtitle: "App Lock protects the signed-in app on this device. It doesn’t replace account login.") {
-                SettingsTileToggle(title: "App Lock", symbol: "lock.fill", isOn: Binding(
+                ModulaToggleRow(title: "App Lock", symbol: "lock.fill", isOn: Binding(
                     get: { lock.enabled },
                     set: { value in
                         if value, (try? lock.setEnabled(true)) == nil {
@@ -1137,13 +1142,13 @@ struct PrivacySafetySettingsPage: View {
                     .frame(minHeight: 52)
                     SettingsDivider()
                     if lock.hasPasscode {
-                        SettingsTileRow(title: "Change Passcode", symbol: "key.fill") { showsChange = true }
+                        ModulaListRow(title: "Change Passcode", symbol: "key.fill", action: { showsChange = true }, style: .settingsTile)
                     } else {
-                        SettingsTileRow(title: "Set Up Passcode", symbol: "key.fill") { showsSetup = true }
+                        ModulaListRow(title: "Set Up Passcode", symbol: "key.fill", action: { showsSetup = true }, style: .settingsTile)
                     }
                 }
                 SettingsDivider()
-                SettingsTileToggle(title: "Unlock with \(lock.biometricAvailability.kind.title)",
+                ModulaToggleRow(title: "Unlock with \(lock.biometricAvailability.kind.title)",
                                    subtitle: lock.biometricAvailability.isUsable ? nil : lock.biometricAvailability.explanation,
                                    symbol: "faceid", isOn: Binding(
                     get: { lock.settings.biometricsEnabled },
@@ -1152,15 +1157,15 @@ struct PrivacySafetySettingsPage: View {
                 .disabled(!lock.biometricAvailability.isUsable)
                 .settingsAnchor("privacy.biometrics")
                 SettingsDivider()
-                SettingsTileToggle(title: "Hide in App Switcher", symbol: "eye.slash.fill", isOn: Binding(
+                ModulaToggleRow(title: "Hide in App Switcher", symbol: "eye.slash.fill", isOn: Binding(
                     get: { lock.settings.hideInAppSwitcher },
                     set: { lock.setHideInAppSwitcher($0) }
                 ))
                 if lock.enabled {
                     SettingsDivider()
-                    SettingsTileRow(title: "Lock Now", subtitle: "Lock Modula without leaving the app", symbol: "lock.fill", showsChevron: false) {
+                    ModulaListRow(title: "Lock Now", subtitle: "Lock Modula without leaving the app", symbol: "lock.fill", action: {
                         app.lockNow()
-                    }
+                    }, style: .settingsTile, showsChevron: false)
                     .accessibilityIdentifier("settings.applock.lock-now")
                 }
             }
@@ -1168,30 +1173,25 @@ struct PrivacySafetySettingsPage: View {
                 SettingsGroup(title: "Unlock Method", subtitle: "Your passcode always works as a backup, so you can’t get locked out.") {
                     ForEach(Array(AppLockMethod.allCases.enumerated()), id: \.element) { offset, method in
                         if offset > 0 { SettingsDivider() }
-                        SettingsTileRow(
-                            title: method.title,
-                            subtitle: method.subtitle,
-                            value: lock.settings.method == method ? "On" : (method != .passcode && !lock.hasSecret(for: method) ? "Set Up" : nil),
-                            symbol: method.symbol
-                        ) {
+                        ModulaListRow(title: method.title, subtitle: method.subtitle, symbol: method.symbol, action: {
                             if method == .passcode || lock.hasSecret(for: method) {
                                 lock.setMethod(method)
                             } else {
                                 setupMethod = method
                             }
-                        }
+                        }, style: .settingsTile, value: lock.settings.method == method ? "On" : (method != .passcode && !lock.hasSecret(for: method) ? "Set Up" : nil))
                         .accessibilityIdentifier("settings.applock.method.\(method.rawValue)")
                     }
                     if lock.settings.method != .passcode {
                         SettingsDivider()
-                        SettingsTileRow(title: "Change \(lock.settings.method.title)", symbol: "arrow.triangle.2.circlepath") { setupMethod = lock.settings.method }
+                        ModulaListRow(title: "Change \(lock.settings.method.title)", symbol: "arrow.triangle.2.circlepath", action: { setupMethod = lock.settings.method }, style: .settingsTile)
                     }
                 }
                 SettingsGroup(title: "Lock Screen") {
-                    SettingsTileToggle(title: "Unlock Effects", symbol: "sparkles", isOn: Binding(
+                    ModulaToggleRow(title: "Unlock Effects", symbol: "sparkles", isOn: Binding(
                         get: { lock.settings.effectsEnabled }, set: { lock.setEffectsEnabled($0) }))
                     SettingsDivider()
-                    SettingsTileToggle(title: "Time & Greeting", symbol: "clock.fill", isOn: Binding(
+                    ModulaToggleRow(title: "Time & Greeting", symbol: "clock.fill", isOn: Binding(
                         get: { lock.settings.showsGreeting }, set: { lock.setShowsGreeting($0) }))
                     SettingsDivider()
                     HStack(spacing: 12) {
@@ -1207,17 +1207,17 @@ struct PrivacySafetySettingsPage: View {
                     }
                     .frame(minHeight: 52)
                     SettingsDivider()
-                    SettingsTileToggle(title: "Hide Pattern Trail", symbol: "eye.slash", isOn: Binding(
+                    ModulaToggleRow(title: "Hide Pattern Trail", symbol: "eye.slash", isOn: Binding(
                         get: { lock.settings.hidesPatternTrail }, set: { lock.setHidesPatternTrail($0) }))
                     SettingsDivider()
-                    SettingsTileToggle(title: "Lock Haptics", symbol: "iphone.radiowaves.left.and.right", isOn: Binding(
+                    ModulaToggleRow(title: "Lock Haptics", symbol: "iphone.radiowaves.left.and.right", isOn: Binding(
                         get: { lock.settings.hapticsEnabled }, set: { lock.setHapticsEnabled($0) }))
                 }
             }
             SettingsGroup(title: "Account security") {
-                SettingsTileRow(title: "Password", value: "Reset by email", symbol: "key") { app.navigation.open(.settings(.account(.password))) }
+                ModulaListRow(title: "Password", symbol: "key", action: { app.navigation.open(.settings(.account(.password))) }, style: .settingsTile, value: "Reset by email")
                 SettingsDivider()
-                SettingsTileRow(title: "Sessions", symbol: "laptopcomputer.and.iphone") { app.navigation.open(.settings(.account(.sessions))) }
+                ModulaListRow(title: "Sessions", symbol: "laptopcomputer.and.iphone", action: { app.navigation.open(.settings(.account(.sessions))) }, style: .settingsTile)
             }
             if lock.enabled, !lock.isSlideOnly {
                 Button("Forgot Passcode? Sign Out and Reset App Lock", role: .destructive) { confirmSignOutReset = true }
@@ -1241,11 +1241,13 @@ struct PrivacySafetySettingsPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showsSetup) {
             Group {
-                NavigationStack {
-                    PasscodeSetupView(title: "App Lock") { passcode in
-                        try app.appLock.setPasscode(passcode)
-                        try app.appLock.setEnabled(true)
-                        app.refreshLaunchState()
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        PasscodeSetupView(title: "App Lock") { passcode in
+                            try app.appLock.setPasscode(passcode)
+                            try app.appLock.setEnabled(true)
+                            app.refreshLaunchState()
+                        }
                     }
                 }
             }
@@ -1253,9 +1255,11 @@ struct PrivacySafetySettingsPage: View {
         }
         .sheet(isPresented: $showsChange) {
             Group {
-                NavigationStack {
-                    PasscodeSetupView(title: "Change Passcode") { passcode in
-                        try app.appLock.setPasscode(passcode)
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        PasscodeSetupView(title: "Change Passcode") { passcode in
+                            try app.appLock.setPasscode(passcode)
+                        }
                     }
                 }
             }
@@ -1263,9 +1267,11 @@ struct PrivacySafetySettingsPage: View {
         }
         .sheet(item: $setupMethod) { method in
             Group {
-                NavigationStack {
-                    LockSecretSetupView(method: method) { secret in
-                        try app.appLock.setAlternativeSecret(secret, for: method)
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        LockSecretSetupView(method: method) { secret in
+                            try app.appLock.setAlternativeSecret(secret, for: method)
+                        }
                     }
                 }
             }
@@ -1402,65 +1408,6 @@ struct TelegramDivider: View {
             .fill(Color(uiColor: .separator))
             .frame(height: 1 / UIScreen.main.scale)
             .padding(.leading, 60)
-    }
-}
-
-struct TelegramRow: View {
-    var title: String
-    var symbol: String
-    @Environment(\.colorScheme) private var scheme
-    var tint: Color
-    var value: String? = nil
-    var badge: Int? = nil
-    var titleColor: Color? = nil
-    var action: () -> Void
-
-    var body: some View {
-        Button {
-            HapticEngine.shared.play(.selection)
-            action()
-        } label: {
-            HStack(spacing: 14) {
-                Image(systemName: symbol)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(SettingsTileContrast.glyph(on: tint, scheme: scheme))
-                    .shadow(color: .black.opacity(0.18), radius: 0.5, y: 0.5)
-                    .frame(width: 30, height: 30)
-                    .background {
-                        // Lit tile: top-light gradient + a bright hairline rim.
-                        let tile = RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        tile.fill(LinearGradient(colors: [tint.mix(with: .white, by: 0.24), tint], startPoint: .top, endPoint: .bottom))
-                            .overlay(tile.strokeBorder(LinearGradient(colors: [.white.opacity(0.45), .white.opacity(0.05)], startPoint: .top, endPoint: .bottom), lineWidth: 0.7))
-                    }
-                    .accessibilityHidden(true)
-                Text(title)
-                    .foregroundStyle(titleColor ?? .primary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                if let badge, badge > 0 {
-                    Text(badge > 99 ? "99+" : "\(badge)")
-                        .font(.footnote.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 7)
-                        .frame(minWidth: 22, minHeight: 22)
-                        .background(Color.red, in: Capsule())
-                }
-                if let value, !value.isEmpty {
-                    Text(value).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
-                }
-                if titleColor == nil {
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            .padding(.horizontal, 16)
-            .frame(minHeight: 48)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(ModulaRowPressStyle(nudgesChevron: titleColor == nil))
-        .accessibilityElement(children: .combine)
-        .accessibilityValue([value, badge.map { "\($0) new" }].compactMap { $0 }.joined(separator: ", "))
     }
 }
 

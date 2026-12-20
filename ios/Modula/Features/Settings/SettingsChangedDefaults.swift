@@ -50,6 +50,8 @@ enum SettingsChangedDefaults {
         Entry(key: "settings.network.autoplayCellular", title: "Autoplay on Cellular", symbol: "antenna.radiowaves.left.and.right", route: .battery(.root), fallback: .bool(true)),
         Entry(key: K.networkPreferWiFiUploads, title: "Prefer Wi‑Fi for Uploads", symbol: "wifi", route: .network(.root), fallback: .bool(true)),
         Entry(key: K.networkPreloadMedia, title: "Preload Media", symbol: "arrow.down.circle", route: .network(.root), fallback: .bool(true)),
+        Entry(key: K.networkAutoplayVideos, title: "Autoplay Feed Videos", symbol: "play.circle", route: .battery(.root), fallback: .bool(true)),
+        Entry(key: K.networkDownloadsWiFiOnly, title: "Downloads on Wi-Fi Only", symbol: "wifi", route: .battery(.root), fallback: .bool(false)),
         Entry(key: K.mediaVideoQuality, title: "Video Quality", symbol: "film", route: .media(.video), fallback: .string("auto")),
         Entry(key: K.mediaMuteStart, title: "Start Videos Muted", symbol: "speaker.slash.fill", route: .media(.video), fallback: .bool(true)),
         Entry(key: K.mediaHighResUploads, title: "High‑Resolution Uploads", symbol: "photo.badge.arrow.down", route: .media(.images), fallback: .bool(true)),
@@ -78,6 +80,8 @@ enum SettingsChangedDefaults {
         Entry(key: K.gesturesSwipeReply, title: "Swipe to Reply", symbol: "arrowshape.turn.up.left.fill", route: .gestures(.root), fallback: .bool(true)),
         Entry(key: K.keyboardCapsLock, title: "Auto‑Capitalise", symbol: "keyboard", route: .keyboard(.root), fallback: .bool(true)),
         Entry(key: K.keyboardPeriodShortcut, title: "Autocorrect", symbol: "keyboard", route: .keyboard(.root), fallback: .bool(true)),
+        Entry(key: K.modulaKeyboard, title: "modula Keyboard", symbol: "keyboard", route: .keyboard(.root), fallback: .bool(false)),
+        Entry(key: K.keyboardLanguage, title: "Keyboard Language", symbol: "globe", route: .keyboard(.root), fallback: .string("en")),
         Entry(key: K.languageTranslationHints, title: "Translation Hints", symbol: "globe", route: .language(.root), fallback: .bool(true)),
         Entry(key: K.translateShowButton, title: "Show Translate Button", symbol: "character.bubble", route: .translate(.root), fallback: .bool(true)),
         Entry(key: K.translateAutoDetect, title: "Detect Language", symbol: "character.bubble", route: .translate(.root), fallback: .bool(true)),
@@ -325,6 +329,7 @@ struct SettingsChangedDefaultsSheet: View {
                 .padding(.vertical, 16)
                 .animation(reduceMotion ? nil : .snappy, value: changed)
             }
+            .modulaCentresShortContent(changed.isEmpty && SettingsChangedDefaults.gestureConflicts().isEmpty)
             .settingsFlowPage()
             .modulaSoftScrollEdge()
             .navigationTitle("Changed Settings")

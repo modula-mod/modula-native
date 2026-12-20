@@ -18,7 +18,7 @@ struct PersonalisationSettingsHost: View {
         SettingsScrollCanvas {
             SettingsHeroBanner(
                 title: "Personalisation",
-                subtitle: "How Modula ranks and presents content for you — separate from theme, type, and Edge Picker.",
+                subtitle: "How modula ranks and presents content for you — separate from theme, type, and Edge Picker.",
                 symbol: "slider.horizontal.3", showsTitle: false)
             SettingsSceneGraphic(style: .constellation)
             SettingsGroup(title: "Recommendations", subtitle: "Controls the suggested people and featured modules on Discover → Trending. Search and the People and Modules tabs aren’t affected.") {
@@ -44,13 +44,13 @@ struct PersonalisationSettingsHost: View {
             }
             SettingsGroup(title: "Related") {
                 VStack(spacing: 0) {
-                    SettingsNavigationRow(title: "Feed", subtitle: "Home defaults and filters", symbol: "rectangle.stack") {
+                    ModulaListRow(title: "Feed", subtitle: "Home defaults and filters", symbol: "rectangle.stack", action: {
                         app.navigation.open(.settings(.feed(.root)))
-                    }
+                    }, style: .settingsTile)
                     SettingsDivider()
-                    SettingsNavigationRow(title: "Appearance", subtitle: "Theme, type and the Edge Picker", symbol: "paintpalette") {
+                    ModulaListRow(title: "Appearance", subtitle: "Theme, type and the Edge Picker", symbol: "paintpalette", action: {
                         app.navigation.open(.settings(.appearance(.root)))
-                    }
+                    }, style: .settingsTile)
                 }
             }
             SettingsAPIFootnote(text: "Saved on this device only.")
@@ -84,19 +84,15 @@ struct LanguageSettingsHost: View {
             SettingsScrollCanvas {
                 SettingsHeroBanner(
                     title: "Language & Region",
-                    subtitle: "Display language for Modula on this device.",
+                    subtitle: "Display language for modula on this device.",
                     symbol: "globe", showsTitle: false)
                 // The in-app override was never applied anywhere. iOS already
                 // offers a per-app language picker, so link to it instead.
-                SettingsGroup(title: "App language", subtitle: "iOS keeps a separate language for each app. Tapping opens Modula in iOS Settings, where you pick it; Modula restarts in that language.") {
+                SettingsGroup(title: "App language", subtitle: "iOS keeps a separate language for each app. Tapping opens modula in iOS Settings, where you pick it; modula restarts in that language.") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(
-                            title: "App Language",
-                            subtitle: "\(currentLanguageName) · Change in iOS Settings",
-                            symbol: "globe"
-                        ) {
+                        ModulaListRow(title: "App Language", subtitle: "\(currentLanguageName) · Change in iOS Settings", symbol: "globe", action: {
                             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                        }
+                        }, style: .settingsTile)
                     }
                 }
                 SettingsGroup(title: "Posts in other languages", subtitle: "When on, posts written in a language other than yours show a small “Translated from …” hint so you know what you’re reading.") {
@@ -106,16 +102,16 @@ struct LanguageSettingsHost: View {
                 }
                 SettingsGroup(title: "Region", subtitle: "Translation options and how times and measurements are shown on this device.") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Translate", subtitle: "Translation hints", symbol: "character.book.closed") {
+                        ModulaListRow(title: "Translate", subtitle: "Translation hints", symbol: "character.book.closed", action: {
                             app.navigation.open(.settings(.translate(.root)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Time & Units", subtitle: "Clocks and measurement", symbol: "clock") {
+                        ModulaListRow(title: "Time & Units", subtitle: "Clocks and measurement", symbol: "clock", action: {
                             app.navigation.open(.settings(.timeUnits(.root)))
-                        }
+                        }, style: .settingsTile)
                     }
                 }
-                SettingsAPIFootnote(text: "Modula uses the language you choose for it in iOS Settings.")
+                SettingsAPIFootnote(text: "modula uses the language you choose for it in iOS Settings.")
             }
             .navigationTitle("Language & Region")
             .navigationBarTitleDisplayMode(.inline)
@@ -178,17 +174,17 @@ struct MediaSettingsHost: View {
                 }
                 SettingsGroup(title: "More media") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Downloads", subtitle: "Offline media", symbol: "arrow.down.circle") {
+                        ModulaListRow(title: "Downloads", subtitle: "Offline media", symbol: "arrow.down.circle", action: {
                             app.navigation.open(.settings(.media(.downloads)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Camera", subtitle: "Capture framing and save", symbol: "camera") {
+                        ModulaListRow(title: "Camera", subtitle: "Capture framing and save", symbol: "camera", action: {
                             app.navigation.open(.settings(.camera(.root)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Photos", subtitle: "Library access and saves", symbol: "photo.on.rectangle") {
+                        ModulaListRow(title: "Photos", subtitle: "Library access and saves", symbol: "photo.on.rectangle", action: {
                             app.navigation.open(.settings(.photos(.root)))
-                        }
+                        }, style: .settingsTile)
                     }
                 }
                 SettingsAPIFootnote(text: "Saved on this device.")
@@ -233,7 +229,7 @@ struct FeedSettingsHost: View {
                     Toggle("Expand reply threads in posts", isOn: $showReplies).settingsAnchor("settings.feed.showReplies")
                   }
                 }
-                SettingsAPIFootnote(text: "Home opens on your default feed next time Modula starts. Media only and Hide module posts apply to every Home feed until you change that feed’s own filter on Home. Reply threads open automatically for the first few comments on a post.")
+                SettingsAPIFootnote(text: "Home opens on your default feed next time modula starts. Media only and Hide module posts apply to every Home feed until you change that feed’s own filter on Home. Reply threads open automatically for the first few comments on a post.")
             }
             .navigationTitle("Feed")
             .navigationBarTitleDisplayMode(.inline)
@@ -278,7 +274,7 @@ struct BatterySettingsHost: View {
             SettingsScrollCanvas {
                 SettingsHeroBanner(
                     title: "Battery & Data",
-                    subtitle: "Keep Modula light when power or cellular is constrained.",
+                    subtitle: "Keep modula light when power or cellular is constrained.",
                     symbol: "battery.100.bolt", showsTitle: false)
                 BatteryDataGraphic(dataSaver: dataSaver, pauseAutoplay: pauseAutoplay)
                 SettingsGroup(title: "Power and data") {
@@ -291,7 +287,7 @@ struct BatterySettingsHost: View {
                         .settingsAnchor("battery.motion")
                   }
                 }
-                SettingsAPIFootnote(text: "Data saver stops feed videos downloading on their own, stops autoplay on cellular, skips chat link previews and uploads smaller photos. Extra motion reduction calms animations and Metal effects across Modula, like Reduce Motion. Low Power Mode and Low Data Mode are set in iOS Settings.")
+                SettingsAPIFootnote(text: "Data saver stops feed videos downloading on their own, stops autoplay on cellular, skips chat link previews and uploads smaller photos. Extra motion reduction calms animations and Metal effects across modula, like Reduce Motion. Low Power Mode and Low Data Mode are set in iOS Settings.")
             }
             .navigationTitle("Battery & Data")
             .navigationBarTitleDisplayMode(.inline)
@@ -310,20 +306,20 @@ struct SafetySettingsHost: View {
                 SettingsHeroBanner(
                     title: "Safety",
                     subtitle: "Reporting, muting, and sensitive content controls.",
-                    symbol: "shield.checkered", showsTitle: false)
+                    symbol: ModulaSystemSymbol.validated("shield.checkered", fallback: "shield"), showsTitle: false)
                 SettingsGroup(title: "Tools") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Reporting", subtitle: "How reports work", symbol: "exclamationmark.bubble") {
+                        ModulaListRow(title: "Reporting", subtitle: "How reports work", symbol: "exclamationmark.bubble", action: {
                             app.navigation.open(.settings(.safety(.reporting)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Muted", subtitle: "Words and accounts", symbol: "speaker.slash") {
+                        ModulaListRow(title: "Muted", subtitle: "Words and accounts", symbol: "speaker.slash", action: {
                             app.navigation.open(.settings(.safety(.muted)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Sensitive content", subtitle: "Media warnings", symbol: "eye.trianglebadge.exclamationmark") {
+                        ModulaListRow(title: "Sensitive content", subtitle: "Media warnings", symbol: "eye.trianglebadge.exclamationmark", action: {
                             app.navigation.open(.settings(.safety(.sensitive)))
-                        }
+                        }, style: .settingsTile)
                     }
                 }
                 SettingsAPIFootnote(text: "You can block or mute people from their posts and identities, and report a safety concern from Help → Contact.")
@@ -340,12 +336,12 @@ struct SafetySettingsHost: View {
                 SettingsHeroBanner(title: "Sensitive content", subtitle: "Warnings before opening media.", symbol: "eye.trianglebadge.exclamationmark", showsTitle: false)
                 SettingsGroup(title: "What you can do now") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Report a safety concern", subtitle: "Open a case with the team", symbol: "shield.lefthalf.filled") {
+                        ModulaListRow(title: "Report a safety concern", subtitle: "Open a case with the team", symbol: "shield.lefthalf.filled", action: {
                             app.navigation.open(.settings(.help(.contact)))
-                        }
+                        }, style: .settingsTile)
                     }
                 }
-                SettingsAPIFootnote(text: "Modula doesn’t label sensitive media yet, so there’s no warning to switch on. You can report a post or identity from its menu.")
+                SettingsAPIFootnote(text: "modula doesn’t label sensitive media yet, so there’s no warning to switch on. You can report a post or identity from its menu.")
             }
             .navigationTitle("Sensitive content")
             .navigationBarTitleDisplayMode(.inline)
@@ -369,7 +365,7 @@ struct IntegrationsSettingsHost: View {
     var body: some View {
         SettingsDesignedUnavailableCanvas(
             title: "Integrations",
-            subtitle: "Modules and services that extend Modula.",
+            subtitle: "Modules and services that extend modula.",
             symbol: "puzzlepiece.extension",
             tiles: [
                 ("Webhooks", "Outbound events", "antenna.radiowaves.left.and.right"),
@@ -391,69 +387,122 @@ struct IntegrationsSettingsHost: View {
     }
 }
 
+/// The one host every monetisation settings route lands in, however it
+/// was reached: an incoming modula or modula.digital link, a link in a
+/// post or chat, the DEBUG previews row, search, commands or a door in
+/// the app. Routing grants nothing. Root, plans and payouts are gated
+/// here on a fresh MoneyGate.ownPanel read made on open (and again on an
+/// identity switch): hidden is a generic unavailable page with no money
+/// copy or amounts and no payouts fetch, a developer (DEBUG, or a
+/// fresh viewerIsDeveloper true) is only the marked
+/// not-working banner, and the ledger view exists only on the live
+/// payouts route. (Creator Studio's own payouts read is likewise
+/// live-only; no other surface fetches /v1/creator/payouts.)
+/// Dashboard insights and commerce invoices are the explicit exceptions
+/// in MoneyGate.settingsRoute.
 struct MonetisationSettingsHost: View {
     let route: MonetisationSettingsRoute
     @Environment(AppEnvironment.self) private var app
+    @State private var status: MonetisationStatus?
+    @State private var fetchedAt: Date?
+    @State private var loaded = false
+
+    private var isGated: Bool { MoneyGate.isGatedSettingsRoute(.monetisation(route)) }
+
+    private var decision: MoneySettingsRouteDecision {
+        MoneyGate.settingsRoute(
+            route, status: status, fetchedAt: fetchedAt,
+            developerMode: SettingsEligibility.currentDeveloperMode)
+    }
 
     var body: some View {
+        Group {
+            if isGated && !loaded {
+                // No money title or copy while the gate read is in flight.
+                SettingsScrollCanvas {
+                    ProgressView().padding(20)
+                }
+                .navigationTitle("Settings")
+                .navigationBarTitleDisplayMode(.inline)
+            } else {
+                switch decision {
+                case .dashboardInsights:
+                    CreatorDashboardView()
+                case .commerceInvoices:
+                    InvoicesListView()
+                case .hidden:
+                    SettingsCapabilityUnavailableView(
+                        title: "Settings",
+                        reason: "This page isn’t available.")
+                case .developerPreview:
+                    developerPreview
+                case .live:
+                    livePage
+                }
+            }
+        }
+        .task(id: "\(route.rawValue)|\(moneyIdentityKey(app))") {
+            guard isGated else { loaded = true; return }
+            loaded = false; status = nil; fetchedAt = nil
+            (status, fetchedAt) = await loadMoneyStatus(app)
+            loaded = true
+        }
+    }
+
+    /// Developer preview only, after a successful fresh non-minor read: the
+    /// marked banner and nothing else. No amounts, no ledger, no fetch
+    /// beyond the gate status, no teaser tiles.
+    private var developerPreview: some View {
+        SettingsScrollCanvas {
+            MoneyDeveloperBanner()
+            Text("Nothing on this page is fetched or shown until payments are real.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .navigationTitle(route == .payouts ? "Payouts" : "Monetisation")
+        .navigationBarTitleDisplayMode(.inline)
+        .accessibilityIdentifier("settings.monetisation.developerPreview")
+    }
+
+    @ViewBuilder
+    private var livePage: some View {
         switch route {
+        case .payouts:
+            // The only instantiation of the ledger view in the app:
+            // live contract, fresh read, or it is never fetched here.
+            PayoutsLedgerView()
         case .root:
             SettingsScrollCanvas {
                 SettingsHeroBanner(
                     title: "Monetisation",
-                    subtitle: "Plans, payouts, and invoices.",
+                    subtitle: "Tips, payouts, and invoices.",
                     symbol: "creditcard", showsTitle: false)
                 SettingsSceneGraphic(style: .meter)
-                SettingsGroup(title: "Earning") {
+                SettingsGroup(title: "Money") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Creator dashboard", subtitle: "Subscriptions, tips and gifts", symbol: "heart.circle") {
+                        ModulaListRow(title: "Creator dashboard", subtitle: "Insights and tips", symbol: "heart.circle", action: {
                             app.navigation.open(.settings(.monetisation(.dashboard)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Plans", subtitle: "Subscription tiers", symbol: "rectangle.stack") {
-                            app.navigation.open(.settings(.monetisation(.plans)))
-                        }
-                        SettingsDivider()
-                        SettingsNavigationRow(title: "Payouts", subtitle: "Creator balance", symbol: "banknote") {
+                        ModulaListRow(title: "Payouts", subtitle: "Creator payouts", symbol: "banknote", action: {
                             app.navigation.open(.settings(.monetisation(.payouts)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Invoices", subtitle: "Billing history", symbol: "doc.richtext") {
+                        ModulaListRow(title: "Invoices", subtitle: "Billing history", symbol: "doc.richtext", action: {
                             app.navigation.open(.settings(.monetisation(.invoices)))
-                        }
+                        }, style: .settingsTile)
                     }
                 }
-                SettingsAPIFootnote(text: SettingsRegistry.destination(for: .monetisation(.root))?.unavailableReason
-                    ?? "Plans and pricing aren’t available yet.")
             }
             .navigationTitle("Monetisation")
             .navigationBarTitleDisplayMode(.inline)
-        case .plans:
-            SettingsDesignedUnavailableCanvas(
-                title: "Plans",
-                subtitle: "Choose a Modula plan when billing is live.",
-                symbol: "rectangle.stack",
-                tiles: [
-                    ("Free", "Core social", "gift"),
-                    ("Plus", "Extras", "plus.circle"),
-                    ("Pro", "Creators", "star.circle"),
-                    ("Team", "Orgs", "person.3")
-                ],
-                previewRows: [
-                    ("Compare", "Feature matrix", "tablecells"),
-                    ("Restore", "App Store purchases", "arrow.clockwise")
-                ],
-                apiNote: "Modula plans can’t be purchased in the app yet.",
-                alternatives: [
-                    ("Contact support", "Ask about plans for your team", "envelope", .help(.contact))
-                ]
-            )
-        case .dashboard:
-            CreatorDashboardView()
-        case .payouts:
-            PayoutsLedgerView()
-        case .invoices:
-            InvoicesListView()
+        case .plans, .dashboard, .invoices:
+            // Unreachable: plans has no live v1 page and the other two are
+            // their own decisions. Fail closed if that ever changes.
+            SettingsCapabilityUnavailableView(
+                title: "Settings",
+                reason: "This page isn’t available.")
         }
     }
 }
@@ -492,27 +541,34 @@ struct ChatsSettingsHost: View {
                 ChatsPrivacyGraphic(receipts: readReceiptsDisplay)
                 SettingsGroup(title: "Writing and privacy") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Composer", subtitle: "Moliboo, enter to send, spell check", symbol: "keyboard") {
+                        ModulaListRow(title: "Composer", subtitle: "Moliboo, enter to send, spell check", symbol: "keyboard", action: {
                             app.navigation.open(.settings(.chats(.composer)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Previews", subtitle: "Media and links", symbol: "eye") {
+                        ModulaListRow(title: "Previews", subtitle: "Media and links", symbol: "eye", action: {
                             app.navigation.open(.settings(.chats(.previews)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Chat privacy", subtitle: app.messaging.capabilities.privacyControls ? "Receipts, typing, last seen, lock screen" : "Receipts on this device", symbol: "lock.rectangle.on.rectangle") {
+                        ModulaListRow(title: "Chat privacy", subtitle: app.messaging.capabilities.privacyControls ? "Receipts, typing, last seen, lock screen" : "Receipts on this device", symbol: "lock.rectangle.on.rectangle", action: {
                             app.navigation.open(.settings(.chats(.privacy)))
-                        }
+                        }, style: .settingsTile)
                         if app.messaging.capabilities.features4.quickReplies {
                             SettingsDivider()
-                            SettingsNavigationRow(title: "Quick replies", subtitle: "Type / in a chat to use them", symbol: "text.bubble") {
+                            ModulaListRow(title: "Quick replies", subtitle: "Type / in a chat to use them", symbol: "text.bubble", action: {
                                 showsQuickReplies = true
-                            }
+                            }, style: .settingsTile)
                             .accessibilityIdentifier("settings.chats.quickReplies")
                         }
                     }
                 }
-                .sheet(isPresented: $showsQuickReplies) { QuickRepliesManageSheet().modulaSheetStyle() }
+                .sheet(isPresented: $showsQuickReplies) {
+                    Group {
+                        ModulaSheet(sizing: .form) {
+                            QuickRepliesManageSheet()
+                        }
+                    }
+                    .modulaSheetStyle()
+                }
                 // Round 15: pinned chats as a grid of avatars at the top of the inbox.
                 SettingsGroup(title: "Inbox") {
                     ModulaGlassToggleRow(title: "Pinned chats as avatars", detail: "Big avatars at the top, with unread messages above them",
@@ -539,15 +595,15 @@ struct ChatsSettingsHost: View {
             .navigationBarTitleDisplayMode(.inline)
         case .previews:
             SettingsScrollCanvas {
-                SettingsGroup(title: "Previews", subtitle: "Image links in messages show as images. Other links show a preview card. Post and comment previews are fetched through Modula’s link preview service. Data saver turns link previews off.") {
+                SettingsGroup(title: "Previews", subtitle: "Image links in messages show as images. Other links show a preview card. Post and comment previews are fetched through modula’s link preview service. Data saver turns link previews off.") {
                     SettingsToggleCard {
                         Toggle("Preview media inline", isOn: $previewMedia).settingsAnchor("settings.chats.previewMedia")
                         Toggle("Link previews", isOn: $linkPreviews).settingsAnchor("settings.chats.linkPreviews")
                     }
                 }
-                SettingsGroup(title: "Links", subtitle: "Web links from posts, chats, bios, comments and notifications open in Modula’s browser, with the post or chat kept at hand. Modula links open right in the app, and links that belong to an installed app, like YouTube or Maps, still open in that app. Block trackers stops a short list of well-known ad and tracking services from loading. Check chat links first shows where every chat link goes before opening it (unusual links always get this check). Turn off Open links in Modula to use Safari; the browsing data controls below stay available either way.") {
+                SettingsGroup(title: "Links", subtitle: "Web links from posts, chats, bios, comments and notifications open in modula’s browser, with the post or chat kept at hand. modula links open right in the app, and links that belong to an installed app, like YouTube or Maps, still open in that app. Block trackers stops a short list of well-known ad and tracking services from loading. Check chat links first shows where every chat link goes before opening it (unusual links always get this check). Turn off Open links in modula to use Safari; the browsing data controls below stay available either way.") {
                     SettingsToggleCard {
-                    Toggle("Open links in Modula", isOn: $openLinksInApp).settingsAnchor("settings.links.openInApp")
+                    Toggle("Open links in modula", isOn: $openLinksInApp).settingsAnchor("settings.links.openInApp")
                         .accessibilityIdentifier("settings.links.openInApp")
                         // Browser extensions: hidden unless the server advertises them.
                         .task { await ModulaBrowserExtensions.shared.probeIfNeeded(client: app.client) }
@@ -563,7 +619,7 @@ struct ChatsSettingsHost: View {
                 // reachable. This group used to sit inside the Open links
                 // in Modula branch, so choosing Safari hid the only way
                 // to erase what the in-app browser had already saved.
-                SettingsGroup(title: "Browsing data", subtitle: "Keep browsing data is off by default. While it is on, Modula saves cookies, browser cache and website storage, your history, reading positions, per-site text size, sites set to always use Reader and browser extension site permissions on this iPhone. Turning it off erases that saved browsing data, the persistent website store included, and stops saving it: cookies, website storage and extension site permissions then stay in memory only, until Modula closes or you clear them. Reader appearance and installed browser extensions are separate choices and stay. Clear browsing data erases all of it, Reader settings and installed browser extensions included. It does not clear Safari, other apps, or data held by websites.") {
+                SettingsGroup(title: "Browsing data", subtitle: "Keep browsing data is off by default. While it is on, modula saves cookies, browser cache and website storage, your history, reading positions, per-site text size, sites set to always use Reader and browser extension site permissions on this iPhone. Turning it off erases that saved browsing data, the persistent website store included, and stops saving it: cookies, website storage and extension site permissions then stay in memory only, until modula closes or you clear them. Reader appearance and installed browser extensions are separate choices and stay. Clear browsing data erases all of it, Reader settings and installed browser extensions included. It does not clear Safari, other apps, or data held by websites.") {
                     SettingsToggleCard {
                         Toggle("Keep browsing data", isOn: Binding(
                             get: { keepBrowsingData },
@@ -701,7 +757,7 @@ struct AudioSettingsHost: View {
                         .settingsAnchor("audio.haptics")
                 }
             }
-            SettingsGroup(title: "Voice notes", subtitle: "While audio plays, holding your iPhone to your ear switches to the earpiece (only if Modula already has microphone access, which iOS requires for the earpiece).") {
+            SettingsGroup(title: "Voice notes", subtitle: "While audio plays, holding your iPhone to your ear switches to the earpiece (only if modula already has microphone access, which iOS requires for the earpiece).") {
                 SettingsToggleCard {
                     Toggle("Raise to listen", isOn: $raiseToListen).settingsAnchor("settings.audio.raiseToListen")
                     VStack(alignment: .leading) {
@@ -726,7 +782,7 @@ struct AudioSettingsHost: View {
                         .accessibilityIdentifier("settings.audio.interfaceSounds")
                 }
             }
-            SettingsAPIFootnote(text: "Applies to audio posts and video in Modula. Volume is managed by iOS.")
+            SettingsAPIFootnote(text: "Applies to audio posts and video in modula. Volume is managed by iOS.")
         }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)

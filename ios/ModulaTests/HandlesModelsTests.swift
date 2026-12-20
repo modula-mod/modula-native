@@ -72,7 +72,7 @@ final class HandlesModelsTests: XCTestCase {
 
         let held = HandleResult.parse(value(
             #"{"handle":"modula","status":"reserved","reasonCode":"system"}"#))
-        XCTAssertEqual(held?.message, "Held by Modula.")
+        XCTAssertEqual(held?.message, "Held by modula.")
         let released = HandleResult.parse(value(
             #"{"handle":"nova","status":"reserved","reasonCode":"recently_released"}"#))
         XCTAssertEqual(released?.message, "Recently released — held for a while.")
@@ -178,5 +178,18 @@ final class HandlesModelsTests: XCTestCase {
 
     func testUnknownFactorCodeIsShownNotHidden() {
         XCTAssertEqual(HandleRarityFactor(code: "vowel_balance", points: 3).label, "Vowel Balance")
+    }
+}
+
+final class HandlePastePolicyTests: XCTestCase {
+    func testExactHandlesOnly() {
+        XCTAssertEqual(HandlePastePolicy.candidate(from: " @Nova-1\n"), "nova-1")
+        XCTAssertEqual(HandlePastePolicy.candidate(from: "nova"), "nova")
+        XCTAssertNil(HandlePastePolicy.candidate(from: "hello world"))
+        XCTAssertNil(HandlePastePolicy.candidate(from: "nova!"))
+        XCTAssertNil(HandlePastePolicy.candidate(from: "@@nova"))
+        XCTAssertNil(HandlePastePolicy.candidate(from: "ab"))
+        XCTAssertNil(HandlePastePolicy.candidate(from: String(repeating: "a", count: 65)))
+        XCTAssertNil(HandlePastePolicy.candidate(from: ""))
     }
 }

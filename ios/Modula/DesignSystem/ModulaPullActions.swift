@@ -45,27 +45,6 @@ enum ModulaPullDestination: String, CaseIterable, Equatable, Sendable {
     }
 }
 
-/// Live pull chrome so feed content can frost instead of leaving a dead void.
-private struct ModulaPullProgressKey: EnvironmentKey {
-    static let defaultValue: CGFloat = 0
-}
-
-private struct ModulaPullDistanceKey: EnvironmentKey {
-    static let defaultValue: CGFloat = 0
-}
-
-extension EnvironmentValues {
-    var modulaPullProgress: CGFloat {
-        get { self[ModulaPullProgressKey.self] }
-        set { self[ModulaPullProgressKey.self] = newValue }
-    }
-
-    var modulaPullDistance: CGFloat {
-        get { self[ModulaPullDistanceKey.self] }
-        set { self[ModulaPullDistanceKey.self] = newValue }
-    }
-}
-
 struct ModulaPullActionsChooser: View {
     var destination: ModulaPullDestination
     var refreshing: Bool
@@ -108,7 +87,7 @@ struct ModulaPullActionsChooser: View {
         .opacity(0.18 + (0.82 * settle))
         .scaleEffect(reduceMotion ? 1 : 0.90 + (0.10 * settle), anchor: .top)
         .padding(.horizontal, 20)
-        // Sit on the frosted feed, just under the nav — never floating in a black hole.
+        // Sit over the top of the feed, just under the nav — its own capsule is the only surface.
         .offset(y: liftsAboveContent ? 16 : 12)
         .allowsHitTesting(false)
         .accessibilityIdentifier("pull.actions")
@@ -127,7 +106,7 @@ struct ModulaPullActionsChooser: View {
             } else {
                 Image(systemName: item.symbol)
                     .font(.system(size: 16, weight: selected ? .semibold : .medium))
-                    .symbolEffect(.bounce, value: reduceMotion ? false : selected)
+                    .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? false : selected)
             }
             Text(item.title)
                 .font(.caption2.weight(selected ? .semibold : .medium))
@@ -193,13 +172,13 @@ struct ModulaPullActionsModifier: ViewModifier {
     private let sideThreshold: CGFloat = 88
 
     private var progress: CGFloat {
-        refreshing ? 1 : min(max(pull / armDistance, 0), 1)
+        // The finger's pull only: once committed the island owns the
+        // state and the content rests at full size again.
+        min(max(pull / armDistance, 0), 1)
     }
 
     func body(content: Content) -> some View {
         content
-            .environment(\.modulaPullProgress, progress)
-            .environment(\.modulaPullDistance, pull)
             .onScrollGeometryChange(for: PullMetrics.self) { geometry in
                 let overscroll = -(geometry.contentOffset.y + geometry.contentInsets.top)
                 return PullMetrics(
@@ -208,6 +187,10 @@ struct ModulaPullActionsModifier: ViewModifier {
                 )
             } action: { _, metrics in
                 atTop = metrics.atTop
+                // The shared centre carries the cycle's life so
+                // scroll-driven header chrome can hold its state for
+                // the whole pull and refresh (2026-12-19).
+                ModulaPullOverlayCenter.shared.setEngaged(refreshing || metrics.pull > 0.5)
                 if refreshing { return }
                 pull = metrics.pull
                 if pull >= armDistance {
@@ -230,8 +213,9 @@ struct ModulaPullActionsModifier: ViewModifier {
             }
             .gesture(directionGesture)
             .scrollClipDisabled()
-            // The frost + chooser render at the app root (ModulaPullOverlayHost) so the blur
-            // covers the whole screen — header, tab bar, Tools bar and edge rail included.
+            // The chooser renders at the app root (ModulaIslandHost), above the
+            // shell chrome, but draws nothing over the screen at large: no full-screen
+            // frost or dim (2026-12-19 — reference apps keep pull feedback local).
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { if !ShellChromeFreeze.isSidebarDragging { anchorY = $0 } else { frozenAnchorY = $0 } }
             .onReceive(NotificationCenter.default.publisher(for: ShellChromeFreeze.didThaw)) { _ in
                 if let frozenAnchorY { anchorY = frozenAnchorY }
@@ -253,7 +237,10 @@ struct ModulaPullActionsModifier: ViewModifier {
     }
 
     private var overlayState: ModulaPullOverlayState? {
-        guard progress > 0.05 || refreshing else { return nil }
+        // On commit the chooser collapses and the island session owns
+        // refreshing (2026-12-16): no frost, no detached spinner under
+        // the Dynamic Island. Scroll geometry and arming are untouched.
+        guard !refreshing, progress > 0.05 else { return nil }
         return ModulaPullOverlayState(
             progress: progress,
             chooserVisible: pull >= revealDistance || refreshing,
@@ -330,8 +317,9 @@ struct ModulaPullActionsModifier: ViewModifier {
     private func runRefresh() async {
         refreshing = true
         destination = .refresh
+        pull = 0
         HapticEngine.shared.play(.confirmation)
-        await onRefresh()
+        await ModulaToastCenter.shared.runRefresh { await onRefresh() }
         refreshing = false
         reset()
     }
@@ -346,6 +334,7 @@ struct ModulaPullActionsModifier: ViewModifier {
         cancelArm()
         if !refreshing {
             pull = 0
+            ModulaPullOverlayCenter.shared.setEngaged(false)
         }
     }
 }
@@ -401,27 +390,13 @@ extension View {
     ) -> some View {
         modifier(ModulaShellPullActionsModifier(onRefresh: onRefresh, liftsAboveContent: liftsAboveContent))
     }
-
-    func modulaPullContentEffects() -> some View {
-        modifier(ModulaPullContentEffectsModifier())
-    }
 }
 
-/// Blurs and lifts the live feed into the overscroll so Command/Refresh/Search/AI sit on content, not a hole.
-private struct ModulaPullContentEffectsModifier: ViewModifier {
-    @Environment(\.modulaPullProgress) private var progress
-    @Environment(\.modulaPullDistance) private var pull
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    func body(content: Content) -> some View {
-        let t = min(max(progress, 0), 1)
-        content
-            .opacity(1 - t * 0.06)
-            .scaleEffect(reduceMotion ? 1 : 1 - t * 0.02, anchor: .top)
-            .offset(y: reduceMotion ? 0 : -min(pull * 0.68, 88))
-    }
-}
+// No content transform during a pull (2026-12-19): the modifier that
+// lifted the feed column up to 88 pt against the finger — with a scale
+// and an opacity dip — is gone. The scroll view's own rubber band is
+// the only content motion, exactly as with Apple's refresh control:
+// content follows the finger down, the island seed answers at the top.
 
 struct ModulaPullOverlayState: Equatable {
     var progress: CGFloat
@@ -435,11 +410,20 @@ struct ModulaPullOverlayState: Equatable {
     var includeSearch: Bool
 }
 
-/// Shared pull-menu state so the frost can live above the whole shell.
+/// Shared pull-menu state so the pull chrome can live above the whole shell.
 @MainActor @Observable
 final class ModulaPullOverlayCenter {
     static let shared = ModulaPullOverlayCenter()
     private(set) var state: ModulaPullOverlayState?
+    /// True while a pull cycle is live: finger pulling, armed, or the
+    /// refresh it committed still running. Scroll-driven header chrome
+    /// reads this and holds its state for the whole cycle, so the bar
+    /// cannot re-lay itself out mid-pull (2026-12-19).
+    private(set) var engaged = false
+
+    func setEngaged(_ engaged: Bool) {
+        if self.engaged != engaged { self.engaged = engaged }
+    }
     /// Set when the user taps outside during a refresh; hides the chrome until the pull cycle ends.
     private(set) var dismissed = false
     @ObservationIgnored private var owner: UUID?
@@ -455,6 +439,7 @@ final class ModulaPullOverlayCenter {
     func clear(owner: UUID) {
         guard self.owner == owner else { return }
         state = nil
+        engaged = false
         dismissed = false
         self.owner = nil
         onDismiss = nil
@@ -466,57 +451,70 @@ final class ModulaPullOverlayCenter {
     }
 }
 
-/// Full-screen frost + pull chooser, mounted at the app root above all chrome.
-struct ModulaPullOverlayHost: View {
-    @Environment(AppEnvironment.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorScheme) private var colorScheme
-    private var center = ModulaPullOverlayCenter.shared
+/// The pull's island seed, as pure measures.
+///
+/// One black capsule whose top edge and centre never leave the
+/// hardware cutout: it starts at the cutout's exact size and the
+/// finger grows it downwards and outwards, so there is no frame
+/// in which a separate pill exists below the island. The visual
+/// stretch saturates well before the arm distance -- the arm is
+/// deliberately long so a sideways slide can choose Command,
+/// Search or AI, and a seed that only finished growing at the
+/// arm looked like nothing happening for most of a real pull
+/// (Andrei, 2026-12-17). Thresholds, destinations and commit
+/// are untouched; only what the finger sees arrives sooner.
+///
+/// No Live Activity and no claim of one: Apple gives an app no
+/// drawing inside the hardware island, so this is the app's own
+/// black seed aligned on the cutout (see IslandToastGeometry).
+///
+/// Growth budget (2026-12-18, corrected 2026-12-19): the seed
+/// is the real ~125 pt cutout and growth is capped at +36 wide
+/// / +36 tall, so the shape peaks at ~161 pt wide. The
+/// 2026-12-18 budget was computed against a 168 pt seed in the
+/// belief that 168 was the cutout; 168 × 37 is in fact the
+/// Minimal Live Activity footprint (cutout + side slots), and
+/// the first version's 126 pt seed was the true cutout class
+/// all along (Andrei's researched dimensions, 2026-12-19). At
+/// 168 + 36 the black shape peaked around 204 pt wide -- a
+/// blob dwarfing the island, not the island stretching
+/// (Andrei's 2026-12-18 video: "the one you've made is
+/// bigger"). The destination mark needs the grown band below
+/// the cutout, not a second, larger pill around the hardware.
+enum ModulaPullIslandGeometry {
+    /// Pull progress at which the seed is visually whole. The
+    /// finger may travel on to the arm; the island has already
+    /// answered.
+    static let visualSaturation: CGFloat = 0.62
+    static let grownExtraWidth: CGFloat = 36
+    static let grownExtraHeight: CGFloat = 36
 
-    var body: some View {
-        if let state = center.state, !center.dismissed {
-            let p = min(max(state.progress, 0), 1)
-            let opaque = reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
-            ZStack(alignment: .top) {
-                Group {
-                    if opaque {
-                        // No translucency: a solid-ish dim instead of a blur.
-                        Color.black.opacity((colorScheme == .dark ? 0.55 : 0.28) * p)
-                    } else {
-                        ZStack {
-                            Rectangle()
-                                .fill(.ultraThinMaterial)
-                                // Reduce Motion: no progressive ramp, just present.
-                                .opacity(reduceMotion ? 0.9 : Double(min(0.2 + p * 0.75, 0.95)))
-                            Color.black.opacity((colorScheme == .dark ? 0.22 : 0.08) * (reduceMotion ? 1 : p))
-                        }
-                    }
-                }
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                // While the finger drives the pull, let touches reach the scroll view; once released
-                // (e.g. refreshing) the frost is a tap-to-dismiss surface.
-                .allowsHitTesting(!state.interacting)
-                .onTapGesture { center.dismiss() }
-                .accessibilityLabel("Dismiss")
-                .accessibilityAddTraits(.isButton)
+    struct Layout: Equatable {
+        var frame: CGRect
+        var stretch: CGFloat
+        /// Centre of the destination mark: inside the grown part
+        /// below the cutout, never under the hardware itself.
+        var markCenter: CGPoint
+        var markOpacity: CGFloat
+    }
 
-                if state.chooserVisible {
-                    ModulaPullActionsChooser(
-                        destination: state.destination,
-                        refreshing: state.refreshing,
-                        progress: state.chooserProgress,
-                        liftsAboveContent: state.liftsAboveContent,
-                        includeSearch: state.includeSearch
-                    )
-                    .padding(.top, max(state.anchorY, 0) + 6)
-                    .frame(maxWidth: .infinity, alignment: .top)
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .ignoresSafeArea()
-            .transition(.opacity)
-        }
+    static func resolve(metrics: IslandBannerMetrics, containerWidth: CGFloat,
+                        progress: CGFloat) -> Layout {
+        let raw = min(max(progress, 0), 1)
+        let t = min(raw / visualSaturation, 1)
+        let stretch = t * t * (3 - 2 * t)
+        let width = metrics.seedWidth + grownExtraWidth * stretch
+        let height = metrics.seedHeight + grownExtraHeight * stretch
+        let frame = CGRect(x: (containerWidth - width) / 2, y: metrics.topPadding,
+                           width: width, height: height)
+        // The mark lives in the part the finger grew, centred
+        // between the cutout's foot and the seed's foot.
+        let cutoutBottom = metrics.topPadding + metrics.seedHeight
+        return Layout(
+            frame: frame,
+            stretch: stretch,
+            markCenter: CGPoint(x: containerWidth / 2,
+                                y: (cutoutBottom + frame.maxY) / 2),
+            markOpacity: min(max((stretch - 0.25) / 0.45, 0), 1))
     }
 }

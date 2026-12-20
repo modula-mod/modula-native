@@ -321,4 +321,433 @@ final class ChatOpenBugsTests: XCTestCase {
         XCTAssertEqual(store.messages(for: key).first?.localDraft, "First words")
         XCTAssertEqual(store.messages(for: key).first?.delivery, .failed)
     }
+
+    // MARK: - P0 freeze (2026-12-16): bounded chat open
+
+    /// The deadline is a real one: work that hangs does not hold the
+    /// caller (a task group would wait for its hung child on exit),
+    /// the deadline lands first, and the work finishing late cannot
+    /// resume anything a second time.
+    func testMainActorDeadlineReturnsWhileWorkHangs() async {
+        var deadlineLanded = false
+        let started = Date()
+        let finished = await ModulaMainActorDeadline.run(
+            after: .milliseconds(50),
+            onDeadline: { deadlineLanded = true },
+            operation: { try? await Task.sleep(for: .seconds(30)) }
+        )
+        XCTAssertFalse(finished)
+        XCTAssertTrue(deadlineLanded)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
+    }
+
+    func testMainActorDeadlineReportsWorkThatFinishedInTime() async {
+        var deadlineLanded = false
+        let finished = await ModulaMainActorDeadline.run(
+            after: .seconds(30),
+            onDeadline: { deadlineLanded = true },
+            operation: {}
+        )
+        XCTAssertTrue(finished)
+        XCTAssertFalse(deadlineLanded)
+    }
+
+    #if DEBUG
+    private func freezeStore() -> MessagingStore {
+        let store = MessagingStore(client: GreenfieldClient(baseURL: URL(string: "https://api.modula.digital")))
+        store.threadLoadDeadline = .milliseconds(60)
+        return store
+    }
+
+    /// A hung first load with nothing cached becomes the failed state
+    /// with its retry, at the deadline — not a skeleton forever — and
+    /// the hung load's ticket can never land afterwards.
+    func testHungThreadLoadFailsVisiblyAndLateTicketCannotLand() async {
+        let store = freezeStore()
+        var ticket: ThreadLoadTicket?
+        store.threadLoadWorkOverride = { _, _, _, loadTicket in
+            ticket = loadTicket
+            try? await Task.sleep(for: .seconds(30))
+        }
+        await store.loadThreadIfNeeded("freeze-hung")
+        XCTAssertEqual(store.threadState["freeze-hung"], .failed(ThreadLoadPolicy.timeoutMessage))
+        let captured = ticket
+        XCTAssertNotNil(captured)
+        if let captured {
+            XCTAssertFalse(store.mayLandThreadLoad(captured, for: "freeze-hung"))
+        }
+    }
+
+    /// Content already on screen survives a hung refresh: loaded,
+    /// same messages, quiet error.
+    func testHungRefreshKeepsCachedContent() async {
+        let store = freezeStore()
+        store.installDebugThread("freeze-cached", messages: MessagingDebugFixture.thread("freeze-cached"))
+        let before = store.messages(for: "freeze-cached").map(\.id)
+        XCTAssertFalse(before.isEmpty)
+        store.threadLoadWorkOverride = { _, _, _, _ in try? await Task.sleep(for: .seconds(30)) }
+        await store.refreshThread("freeze-cached")
+        XCTAssertEqual(store.threadState["freeze-cached"], .loaded)
+        XCTAssertEqual(store.messages(for: "freeze-cached").map(\.id), before)
+        XCTAssertEqual(store.actionError, ThreadLoadPolicy.timeoutMessage)
+    }
+
+    /// Two callers, one flight: the second joins instead of starting
+    /// a rival load.
+    func testThreadLoadIsSingleFlightPerConversation() async {
+        let store = freezeStore()
+        store.threadLoadDeadline = .seconds(30)
+        var loads = 0
+        store.threadLoadWorkOverride = { _, _, _, _ in
+            loads += 1
+            try? await Task.sleep(for: .milliseconds(120))
+        }
+        async let first: Void = store.refreshThread("freeze-flight")
+        async let second: Void = store.refreshThread("freeze-flight")
+        _ = await (first, second)
+        XCTAssertEqual(loads, 1)
+    }
+
+    /// After a timeout the retry starts fresh requests, never the
+    /// coalesced GET that already hung.
+    func testRetryAfterTimeoutRequestsFresh() async {
+        let store = freezeStore()
+        var freshFlags: [Bool] = []
+        store.threadLoadWorkOverride = { _, _, fresh, _ in
+            freshFlags.append(fresh)
+            if freshFlags.count == 1 { try? await Task.sleep(for: .seconds(30)) }
+        }
+        await store.loadThreadIfNeeded("freeze-retry")
+        XCTAssertEqual(store.threadState["freeze-retry"], .failed(ThreadLoadPolicy.timeoutMessage))
+        await store.retryThread("freeze-retry")
+        XCTAssertEqual(freshFlags, [false, true])
+    }
+
+    /// An explicit retry is fresh even when the load before it simply
+    /// failed fast.
+    func testExplicitRetryRequestsFresh() async {
+        let store = freezeStore()
+        var freshFlags: [Bool] = []
+        store.threadLoadWorkOverride = { _, _, fresh, _ in freshFlags.append(fresh) }
+        await store.refreshThread("freeze-explicit")
+        await store.retryThread("freeze-explicit")
+        XCTAssertEqual(freshFlags, [false, true])
+    }
+
+    /// A ticket begun under the previous account lands nothing after
+    /// the reset, whatever its sequence.
+    func testAccountResetRefusesPreviousTicket() async {
+        let store = freezeStore()
+        var ticket: ThreadLoadTicket?
+        store.threadLoadWorkOverride = { _, _, _, loadTicket in ticket = loadTicket }
+        await store.refreshThread("freeze-account")
+        let captured = ticket
+        XCTAssertNotNil(captured)
+        store.resetForAccountChange()
+        if let captured {
+            XCTAssertFalse(store.mayLandThreadLoad(captured, for: "freeze-account"))
+        }
+    }
+    #endif
+
+    func testThreadLoadPolicyNeedsSequenceAndGeneration() {
+        let ticket = ThreadLoadTicket(sequence: 3, accountGeneration: 1)
+        XCTAssertTrue(ThreadLoadPolicy.mayLand(ticket, currentSequence: 3, accountGeneration: 1))
+        XCTAssertFalse(ThreadLoadPolicy.mayLand(ticket, currentSequence: 4, accountGeneration: 1))
+        XCTAssertFalse(ThreadLoadPolicy.mayLand(ticket, currentSequence: 3, accountGeneration: 2))
+        XCTAssertFalse(ThreadLoadPolicy.mayLand(ticket, currentSequence: nil, accountGeneration: 1))
+        XCTAssertEqual(ThreadLoadPolicy.deadline, .seconds(8))
+    }
+
+    // MARK: - P0 freeze: Board scroll and launch gate
+
+    func testBoardTopBlurQuantisesInsideVisualRangeOnly() {
+        XCTAssertEqual(BoardTopBlurPolicy.quantisedOffset(-40), 0)
+        XCTAssertEqual(BoardTopBlurPolicy.quantisedOffset(0), 0)
+        XCTAssertEqual(BoardTopBlurPolicy.quantisedOffset(1), 0)
+        XCTAssertEqual(BoardTopBlurPolicy.quantisedOffset(10), 12)
+        // Past saturation nothing changes, however far the scroll goes.
+        XCTAssertEqual(BoardTopBlurPolicy.quantisedOffset(24), 24)
+        XCTAssertEqual(BoardTopBlurPolicy.quantisedOffset(130), 24)
+        XCTAssertEqual(BoardTopBlurPolicy.quantisedOffset(4_000), 24)
+        // The whole scroll can only ever publish seven values.
+        let published = Set(stride(from: CGFloat(0), through: 500, by: 0.5).map(BoardTopBlurPolicy.quantisedOffset))
+        XCTAssertEqual(published, [0, 4, 8, 12, 16, 20, 24])
+        XCTAssertEqual(BoardTopBlurPolicy.opacity(forQuantisedOffset: 0), 0)
+        XCTAssertEqual(BoardTopBlurPolicy.opacity(forQuantisedOffset: 12), 0.5)
+        XCTAssertEqual(BoardTopBlurPolicy.opacity(forQuantisedOffset: 24), 1)
+    }
+
+    func testLaunchGateWaitsForCatalogueOnlyForDeepLink() {
+        XCTAssertFalse(LaunchCatalogueGate.waitsForCatalogue(pendingDeepLink: false))
+        XCTAssertTrue(LaunchCatalogueGate.waitsForCatalogue(pendingDeepLink: true))
+    }
+}
+
+/// Chat group P0 (Andrei's phone, 2026-12-16): Discover offers
+/// people production cannot message, the groups route is
+/// all-or-nothing by exact lowercase handle, and one such person
+/// failed every group. Bulk first, ask before leaving anyone out,
+/// then one by one with everyone left out named.
+@MainActor
+final class GroupCreationP0Tests: XCTestCase {
+
+    /// The production contract in miniature: a create with any
+    /// unavailable handle fails whole and names nobody.
+    @MainActor
+    private final class Server {
+        var unavailable: Set<String> = []
+        var forbidden: Set<String> = []
+        var createFailure: Error?
+        var addFailure: [String: Error] = [:]
+        private(set) var creates: [[String]] = []
+        private(set) var adds: [String] = []
+
+        func create(_ handles: [String]) async throws -> Conversation {
+            creates.append(handles)
+            if let createFailure { throw createFailure }
+            if handles.contains(where: unavailable.contains) { throw APIError.rejected(404, "NOT_FOUND") }
+            if handles.contains(where: forbidden.contains) { throw APIError.rejected(403, "FORBIDDEN") }
+            return Conversation(id: "group-1", kind: .group, participants: [],
+                                unreadCount: 0, updatedAt: Date(timeIntervalSince1970: 0),
+                                titleOverride: "Group")
+        }
+
+        func add(_ id: ConversationID, _ handle: String) async throws {
+            adds.append(handle)
+            if let failure = addFailure[handle] { throw failure }
+            if unavailable.contains(handle) { throw APIError.rejected(404, "NOT_FOUND") }
+            if forbidden.contains(handle) { throw APIError.rejected(403, "FORBIDDEN") }
+        }
+    }
+
+    private func people(_ handles: [String]) -> [GroupCreationCandidate] {
+        handles.map { GroupCreationCandidate(handle: $0, displayName: $0.capitalized) }
+    }
+
+    func testBulkCreateIsOneCallWithEveryone() async {
+        let server = Server()
+        let outcome = await GroupCreationFlow.bulk(candidates: people(["ana", "ben", "cy"]),
+                                                   create: server.create)
+        XCTAssertEqual(server.creates, [["ana", "ben", "cy"]])
+        guard case .created(let conversation, let notAdded, let interrupted) = outcome else {
+            return XCTFail("expected created, got \(outcome)")
+        }
+        XCTAssertEqual(conversation.id, "group-1")
+        XCTAssertTrue(notAdded.isEmpty)
+        XCTAssertFalse(interrupted)
+    }
+
+    func testBulk404AsksFirstAndCreatesNothingElse() async {
+        let server = Server()
+        server.unavailable = ["ben"]
+        let outcome = await GroupCreationFlow.bulk(candidates: people(["ana", "ben"]),
+                                                   create: server.create)
+        XCTAssertEqual(outcome, .needsConfirmation)
+        // One atomic attempt only: no silent drop, no guessing.
+        XCTAssertEqual(server.creates, [["ana", "ben"]])
+        XCTAssertTrue(server.adds.isEmpty)
+    }
+
+    func testBulkSingleUnavailableNamesThemWithoutAsking() async {
+        let server = Server()
+        server.unavailable = ["ben"]
+        let outcome = await GroupCreationFlow.bulk(candidates: people(["ben"]), create: server.create)
+        XCTAssertEqual(outcome, .nobodyAvailable(people(["ben"])))
+    }
+
+    func testFirstBadSecondSeedsAndRestAreAdded() async {
+        let server = Server()
+        server.unavailable = ["ana"]
+        let outcome = await GroupCreationFlow.withAvailable(
+            candidates: people(["ana", "ben", "cy"]), create: server.create, add: server.add)
+        XCTAssertEqual(server.creates, [["ana"], ["ben"]])
+        XCTAssertEqual(server.adds, ["cy"])
+        guard case .created(_, let notAdded, let interrupted) = outcome else {
+            return XCTFail("expected created, got \(outcome)")
+        }
+        XCTAssertEqual(notAdded.map(\.handle), ["ana"])
+        XCTAssertFalse(interrupted)
+    }
+
+    func testMiddleUnavailableIsSkippedAndNamedInSelectionOrder() async {
+        let server = Server()
+        server.unavailable = ["ben"]
+        let outcome = await GroupCreationFlow.withAvailable(
+            candidates: people(["ana", "ben", "cy"]), create: server.create, add: server.add)
+        XCTAssertEqual(server.creates, [["ana"]])
+        XCTAssertEqual(server.adds, ["ben", "cy"])
+        guard case .created(_, let notAdded, _) = outcome else {
+            return XCTFail("expected created, got \(outcome)")
+        }
+        XCTAssertEqual(notAdded.map(\.displayName), ["Ben"])
+        XCTAssertEqual(GroupCreationRules.notAddedMessage(notAdded, interrupted: false),
+                       "Couldn't add Ben. Everyone else is in.")
+    }
+
+    func test403IsTheSameGenericTruthAs404() async {
+        let server = Server()
+        server.forbidden = ["ben"]
+        let outcome = await GroupCreationFlow.withAvailable(
+            candidates: people(["ana", "ben"]), create: server.create, add: server.add)
+        guard case .created(_, let notAdded, _) = outcome else {
+            return XCTFail("expected created, got \(outcome)")
+        }
+        XCTAssertEqual(notAdded.map(\.handle), ["ben"])
+        let refused = GroupCreationRules.failureMessage(APIError.rejected(403, "FORBIDDEN"))
+        XCTAssertEqual(refused, GroupCreationRules.failureMessage(APIError.rejected(404, "NOT_FOUND")))
+        XCTAssertFalse(refused.lowercased().contains("block"))
+        XCTAssertFalse(refused.lowercased().contains("module"))
+        XCTAssertFalse(GroupCreationRules.notAddedMessage(notAdded, interrupted: false)
+            .lowercased().contains("block"))
+    }
+
+    func testAllUnavailableCreatesNothing() async {
+        let server = Server()
+        server.unavailable = ["ana", "ben"]
+        let outcome = await GroupCreationFlow.withAvailable(
+            candidates: people(["ana", "ben"]), create: server.create, add: server.add)
+        XCTAssertEqual(outcome, .nobodyAvailable(people(["ana", "ben"])))
+        XCTAssertEqual(server.creates, [["ana"], ["ben"]])
+        XCTAssertTrue(server.adds.isEmpty)
+    }
+
+    func test500DuringAddsKeepsTheGroupAndNeverRecreates() async {
+        let server = Server()
+        server.addFailure = ["ben": APIError.rejected(500, "SERVER_UNAVAILABLE")]
+        let outcome = await GroupCreationFlow.withAvailable(
+            candidates: people(["ana", "ben", "cy"]), create: server.create, add: server.add)
+        XCTAssertEqual(server.creates, [["ana"]])
+        XCTAssertEqual(server.adds, ["ben"])
+        guard case .created(let conversation, let notAdded, let interrupted) = outcome else {
+            return XCTFail("expected created, got \(outcome)")
+        }
+        XCTAssertEqual(conversation.id, "group-1")
+        XCTAssertEqual(notAdded.map(\.handle), ["ben", "cy"])
+        XCTAssertTrue(interrupted)
+        XCTAssertTrue(GroupCreationRules.notAddedMessage(notAdded, interrupted: true)
+            .contains("interrupted"))
+    }
+
+    func testCreateFailureThatIsNotAPersonAborts() async {
+        let server = Server()
+        server.createFailure = APIError.rejected(500, "SERVER_UNAVAILABLE")
+        let outcome = await GroupCreationFlow.withAvailable(
+            candidates: people(["ana", "ben"]), create: server.create, add: server.add)
+        XCTAssertEqual(server.creates.count, 1)
+        guard case .failed(let message) = outcome else {
+            return XCTFail("expected failed, got \(outcome)")
+        }
+        XCTAssertTrue(message.contains("Check Chats"))
+    }
+
+    func testDuplicateHandlesOwnAndEmptyGoOnceOrNever() {
+        let raw = [
+            GroupCreationCandidate(handle: " Ana ", displayName: "Ana"),
+            GroupCreationCandidate(handle: "@ana", displayName: "Ana Again"),
+            GroupCreationCandidate(handle: "ME", displayName: "Me"),
+            GroupCreationCandidate(handle: "  ", displayName: "Nobody"),
+            GroupCreationCandidate(handle: "Ben", displayName: " "),
+        ]
+        let candidates = GroupCreationRules.candidates(raw, ownHandle: "@me")
+        XCTAssertEqual(candidates.map(\.handle), ["ana", "ben"])
+        XCTAssertEqual(candidates.map(\.displayName), ["Ana", "ben"])
+    }
+
+    func testZeroAndWhitespace() async {
+        XCTAssertEqual(GroupCreationRules.cleanTitle("  Family \n"), "Family")
+        XCTAssertEqual(GroupCreationRules.cleanTitle("   "), "")
+        XCTAssertNil(GroupCreationRules.cleanDescription("  \n "))
+        XCTAssertNil(GroupCreationRules.cleanDescription(nil))
+        XCTAssertEqual(GroupCreationRules.cleanDescription("  Ours "), "Ours")
+        let server = Server()
+        let outcome = await GroupCreationFlow.bulk(candidates: [], create: server.create)
+        XCTAssertEqual(outcome, .failed("Choose at least one person."))
+        XCTAssertTrue(server.creates.isEmpty)
+    }
+
+    func testChatsTitleCollapsesOnTheMeasuredHeightWithHysteresis() {
+        // Unmeasured: the large title stays up.
+        XCTAssertEqual(InboxTitleCollapse.resolve(scrolled: 200, titleHeight: 0), .expanded)
+        // Accessibility-size title: the old fixed 44 would have
+        // collapsed halfway through it.
+        XCTAssertEqual(InboxTitleCollapse.resolve(scrolled: 44, titleHeight: 80), .expanded)
+        XCTAssertEqual(InboxTitleCollapse.resolve(scrolled: 80, titleHeight: 80), .collapsed)
+        XCTAssertEqual(InboxTitleCollapse.resolve(scrolled: 75, titleHeight: 80), .holding)
+        XCTAssertEqual(InboxTitleCollapse.resolve(scrolled: 68, titleHeight: 80), .expanded)
+        XCTAssertEqual(InboxTitleCollapse.resolve(scrolled: 0, titleHeight: 41), .expanded)
+    }
+}
+
+
+/// B5/B7 — conversation header peer resolution, message body font
+/// coverage, and the bounded chat GIF load.
+@MainActor
+final class ChatHeaderAndBodyTests: XCTestCase {
+
+    private func participant(_ id: String, name: String) -> ConversationParticipant {
+        ConversationParticipant(id: id, handle: "", displayName: name, avatarURL: nil)
+    }
+
+    private func message(_ id: String, sender: ConversationParticipant, own: Bool) -> Message {
+        Message(id: id, conversationID: "c1-header", sender: sender,
+                body: .text("hi"), sentAt: Date(timeIntervalSince1970: 1_700_000_000),
+                delivery: .sent, isOwn: own)
+    }
+
+    // MARK: - B5: header peer resolution
+
+    func testHeaderPeerPrefersRecordParticipant() {
+        let peer = participant("u1", name: "Andrei Milea")
+        let record = Conversation(id: "c1-header", kind: .direct, participants: [peer],
+                                  lastMessage: nil, unreadCount: 0,
+                                  updatedAt: Date(timeIntervalSince1970: 1_700_000_000),
+                                  titleOverride: nil)
+        let other = participant("u2", name: "Someone Else")
+        let resolved = ConversationHeaderPeer.resolve(
+            record: record, messages: [message("m1", sender: other, own: false)])
+        XCTAssertEqual(resolved?.id, "u1")
+    }
+
+    func testHeaderPeerFallsBackToNewestIncomingSender() {
+        let older = participant("u2", name: "Older Sender")
+        let newer = participant("u1", name: "Andrei Milea")
+        let me = participant("me", name: "You")
+        let messages = [message("m1", sender: older, own: false),
+                        message("m2", sender: me, own: true),
+                        message("m3", sender: newer, own: false)]
+        XCTAssertEqual(ConversationHeaderPeer.resolve(record: nil, messages: messages)?.id, "u1")
+    }
+
+    func testHeaderPeerIsNilWithoutRecordOrIncomingMessages() {
+        let me = participant("me", name: "You")
+        XCTAssertNil(ConversationHeaderPeer.resolve(record: nil, messages: [message("m1", sender: me, own: true)]))
+        XCTAssertNil(ConversationHeaderPeer.resolve(record: nil, messages: []))
+    }
+
+    // MARK: - B7: kaomoji coverage and the text pipeline
+
+    func testMessageBodyFontRequiresFullCoverageForKaomoji() {
+        XCTAssertTrue(MessageBodyFont.needsFullCoverage("(◕‿◕) (ﾉ◕ヮ◕)ﾉ*:･ﾟ✧"))
+        XCTAssertTrue(MessageBodyFont.needsFullCoverage("こんにちは"))
+        XCTAssertTrue(MessageBodyFont.needsFullCoverage("반가워요"))
+        XCTAssertFalse(MessageBodyFont.needsFullCoverage("How are you ?"))
+        XCTAssertFalse(MessageBodyFont.needsFullCoverage("Yoooo ❤️ My friend!"))
+        XCTAssertFalse(MessageBodyFont.needsFullCoverage("Testing modula.digital"))
+    }
+
+    func testKaomojiSurviveTheMessageTextPipeline() {
+        let kaomoji = "(◕‿◕) (ﾉ◕ヮ◕)ﾉ*:･ﾟ✧"
+        let resolved = MessageDisplayContent.resolve(body: kaomoji)
+        XCTAssertEqual(resolved.text, kaomoji)
+        let rendered = MessageLinkText.attributed(kaomoji)
+        XCTAssertEqual(String(rendered.characters), kaomoji)
+    }
+
+    // MARK: - B7: the GIF tile's load is bounded
+
+    func testInlineGifLoadIsBounded() {
+        XCTAssertGreaterThan(MessageInlineGifView.loadDeadline, .zero)
+        XCTAssertLessThanOrEqual(MessageInlineGifView.loadDeadline, .seconds(60))
+    }
 }

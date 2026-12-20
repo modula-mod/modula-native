@@ -386,6 +386,8 @@ struct GubicPlayerView: View {
             score = value
             HapticEngine.shared.play(.selection)
         case .achievement(let key): unlock(key)
+        case .storageSet, .storageRemove, .storageClear, .storageMigrate:
+            break // No installed namespace here; the parser only admits these with storage.namespaced, which this player never grants.
         }
     }
 
@@ -548,6 +550,7 @@ private struct GubicWebSurface: UIViewRepresentable {
             case .score: "score"
             case .achievement: "achievement"
             case .gameOver: "gameOver"
+            case .storageSet, .storageRemove, .storageClear, .storageMigrate: "storage"
             }
             guard limiter.allow(type) else { return }
             parent.onMessage(parsed)

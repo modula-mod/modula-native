@@ -12,6 +12,11 @@ extension ModulaRadius {
     static let control: CGFloat = 12
     /// Grid tiles, icon tiles, media thumbnails in lists.
     static let tile: CGFloat = 14
+    /// Post images in feed cards, post detail and multi-image grids:
+    /// one shared value so a post picture rounds the same everywhere
+    /// (Andrei, 2026-12-18: "just a little, little bit of border
+    /// radius, a little").
+    static let postMedia: CGFloat = 10
     /// The standard content card: glass cards, grouped rows, post cards.
     static let card: CGFloat = 18
     /// Large panels: sheet sections, hero cards, composer panels.
@@ -106,6 +111,39 @@ enum ModulaGrid {
     static func tileEdge(width: CGFloat, columns count: Int, spacing: CGFloat) -> CGFloat {
         let n = CGFloat(max(count, 1))
         return max(0, (width - spacing * (n - 1)) / n)
+    }
+}
+
+// MARK: - Spatial diagram options (X find 466)
+
+/// One tappable diagram for a setting the app really applies. The
+/// count is never decorative: it comes from the same `ModulaGrid`
+/// calculation the media grid itself uses at this width and Dynamic
+/// Type size, so the diagram shows the arrangement that choosing it
+/// produces here. There is deliberately no option for a layout the
+/// app cannot apply (the Board, for example, is a fixed four-column
+/// pack, so it gets no column diagram).
+struct MediaGridDiagramOption: Equatable, Identifiable, Sendable {
+    let size: ModulaGridSize
+    let columns: Int
+    var id: String { size.id }
+    /// The number in words beside the diagram, so the choice never
+    /// depends on counting tiles or on colour alone.
+    var countText: String { columns == 1 ? "1 column" : "\(columns) columns" }
+    var accessibilityLabel: String { "\(size.title), \(countText) at this width" }
+
+    /// Every real media-grid size at `width`. Empty until a real
+    /// width is measured: `mediaColumns(width: 0)` falls back to
+    /// three for every size, and drawing that would show diagrams
+    /// that do not match any result.
+    static func options(width: CGFloat, accessibilitySize: Bool = false) -> [MediaGridDiagramOption] {
+        guard width > 0 else { return [] }
+        return ModulaGridSize.allCases.map {
+            MediaGridDiagramOption(
+                size: $0,
+                columns: ModulaGrid.mediaColumns(width: width, size: $0,
+                                                 accessibilitySize: accessibilitySize))
+        }
     }
 }
 

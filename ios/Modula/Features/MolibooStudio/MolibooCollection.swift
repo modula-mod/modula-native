@@ -116,8 +116,17 @@ enum MolibooPortrait {
     }
 
     /// Warm tile thumbs off the critical path so Choose-your-Moliboo scroll never ImageRenderer-stalls.
-    static func warmThumbs(ids: [String]) {
-        for id in ids { _ = thumb(for: id) }
+    /// Cooperative by construction: this enum is @MainActor, so a synchronous loop here
+    /// renders the whole roster in ONE unbroken main-thread block (measured: multi-second
+    /// stalls and watchdog hang reports on the first Moliboo World open of a process, when
+    /// the cache is cold). Yielding between renders keeps each main-actor slice to a
+    /// single thumbnail, so navigation and touches interleave and the warm finishes in
+    /// the background instead of freezing the app.
+    static func warmThumbs(ids: [String]) async {
+        for id in ids {
+            _ = thumb(for: id)
+            await Task.yield()
+        }
     }
 
     /// Lightweight 3D presentation (portrait, no RealityKit) is used only with the dev flag on.

@@ -314,6 +314,48 @@ final class ModuleSecurityTests: XCTestCase {
         XCTAssertFalse(signedOut)
         try? await client.signOut()
     }
+
+    func testBridgeQuotaWindowAndInFlight() {
+        let tracker = ModuleBridgeQuotaTracker(limits: .init(maxRequestsPerWindow: 2, windowSeconds: 10,
+                                                              maxInFlight: 1, maxReplyBytes: 100))
+        let start = Date(timeIntervalSince1970: 1_000)
+        XCTAssertTrue(tracker.admit(sessionID: "a", needsSlot: true, now: start))
+        XCTAssertFalse(tracker.admit(sessionID: "a", needsSlot: true, now: start), "in-flight cap")
+        XCTAssertTrue(tracker.admit(sessionID: "b", needsSlot: true, now: start), "quotas are per surface")
+        XCTAssertTrue(tracker.admit(sessionID: "a", needsSlot: false, now: start))
+        XCTAssertFalse(tracker.admit(sessionID: "a", needsSlot: false, now: start), "window cap")
+        XCTAssertTrue(tracker.admit(sessionID: "a", needsSlot: false,
+                                    now: start.addingTimeInterval(11)), "window slides")
+    }
+
+    func testBridgeQuotaReplyReleasesSlotOnceAndRefusesOversize() {
+        let tracker = ModuleBridgeQuotaTracker(limits: .init(maxRequestsPerWindow: 10, windowSeconds: 10,
+                                                              maxInFlight: 1, maxReplyBytes: 10))
+        let now = Date(timeIntervalSince1970: 1_000)
+        XCTAssertTrue(tracker.admit(sessionID: "a", needsSlot: true, now: now))
+        var replies: [String] = []
+        let finish = tracker.completion(sessionID: "a", needsSlot: true) { replies.append($0) }
+        finish(String(repeating: "x", count: 11))
+        finish("{}")
+        XCTAssertEqual(replies.count, 1, "a reply is delivered exactly once")
+        XCTAssertTrue(replies[0].contains("RESPONSE_TOO_LARGE"), "oversize is an error, never truncated JSON")
+        XCTAssertTrue(tracker.admit(sessionID: "a", needsSlot: true, now: now), "slot released")
+    }
+
+    func testBridgeRateLimitsAnAuthorisedSurface() async throws {
+        let runtime = ModuleRuntimeController(manifests: [manifest("a.mod")])
+        bridge.runtime = runtime
+        bridge.bridgeQuota = ModuleBridgeQuotaTracker(
+            limits: .init(maxRequestsPerWindow: 2, windowSeconds: 10, maxInFlight: 8, maxReplyBytes: 1_000))
+        let fixed = Date()
+        bridge.quotaNow = { fixed }
+        let session = try XCTUnwrap(runtime.prepare(moduleID: "a.mod", environment: environment))
+        let first = await request(session.surfaceToken, module: "a.mod")
+        let second = await request(session.surfaceToken, module: "a.mod")
+        let third = await request(session.surfaceToken, module: "a.mod")
+        XCTAssertNil(code(first)); XCTAssertNil(code(second))
+        XCTAssertEqual(code(third), "HOST_RATE_LIMITED")
+    }
 }
 
 private final class ModuleAuthRouter: URLProtocol, @unchecked Sendable {

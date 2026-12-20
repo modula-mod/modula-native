@@ -52,24 +52,35 @@ struct DiscoverSearchState: Equatable {
     /// the whole request, not the words alone (audit 4): People results for
     /// "mod" are not All results for "mod".
     var section: SearchSection?
+    /// Find 406: the advanced filters are part of the request's identity
+    /// too, so unfiltered rows can never show as filtered ones, and a
+    /// cursor only ever pages the filters that produced it.
+    var filters = AdvancedSearchFilters()
     var results: [SearchHit] = []
     var nextCursor: String?
     var loadState: DiscoverLoadState = .idle
     var lastError: String?
+    /// Find 489 recovery for exactly this request; see SearchPage.
+    var recovery: [SearchRecoveryOption]?
 
     /// True only when this state is the answer to exactly that request.
     /// The screen asks before showing rows or an empty state, so a debounced
     /// keystroke or a scope tap can never present the previous request's
     /// rows (or its emptiness) as this one's.
-    func matches(query: String, section: SearchSection?) -> Bool {
+    func matches(query: String, section: SearchSection?,
+                 filters: AdvancedSearchFilters = AdvancedSearchFilters()) -> Bool {
         self.query == query.trimmingCharacters(in: .whitespacesAndNewlines)
             && self.section == section
+            && self.filters == filters
     }
 }
 
 @MainActor @Observable
 final class DiscoverStore {
     private let repository: any DiscoverRepository
+    /// Nil only in repository-mock tests; production always holds the
+    /// client so a primary-only follow can pause while acting.
+    private let client: GreenfieldClient?
     private(set) var trending = DiscoverTrendingState()
     private(set) var people = DiscoverPeopleState()
     private(set) var topics = DiscoverTopicsState()
@@ -113,13 +124,25 @@ final class DiscoverStore {
     /// paths themselves still publish without a generation check
     /// (pre-existing), so the store is not race-free as a whole.
     private var scopeGenerations: [DiscoverRoute: Int] = [:]
+    /// Find 891: one generation per hashtag timeline. A refresh bumps
+    /// its tag, a later page holds the generation it started under,
+    /// and an identity change bumps every known tag -- so a timeline
+    /// requested for the previous identity (or before a fresher
+    /// refresh) is dropped whole instead of writing that identity's
+    /// posts, cursor, counts and follow state back into a store the
+    /// reset had just emptied. Incremented, never cleared or zeroed,
+    /// matching searchGeneration. The topic-feed paths beside these
+    /// still publish without a generation check (pre-existing); this
+    /// slice is the hashtag surface only.
+    private var hashtagGenerations: [String: Int] = [:]
 
     convenience init(client: GreenfieldClient) {
-        self.init(repository: GreenfieldDiscoverRepository(client: client))
+        self.init(repository: GreenfieldDiscoverRepository(client: client), client: client)
     }
 
-    init(repository: any DiscoverRepository) {
+    init(repository: any DiscoverRepository, client: GreenfieldClient? = nil) {
         self.repository = repository
+        self.client = client
         // P10 — seed from the offline fallback cache only; the server load
         // (`loadAlgorithmPreferencesIfNeeded`, from the "Your Algorithm" sheet)
         // replaces these with the server's preferences when it succeeds.
@@ -233,6 +256,8 @@ final class DiscoverStore {
 
     func refreshHashtag(_ tag: String) async {
         let normalized = HashtagTag.normalized(tag)
+        let generation = hashtagGenerations[normalized, default: 0] + 1
+        hashtagGenerations[normalized] = generation
         var state = hashtagTimelines[normalized] ?? HashtagTimelineState(tag: normalized)
         let hasContent = !state.items.isEmpty
         state.loadState = hasContent ? .refreshing : .loading
@@ -240,6 +265,7 @@ final class DiscoverStore {
         hashtagTimelines[normalized] = state
         do {
             let page = try await repository.hashtagPosts(tag: normalized, cursor: nil)
+            guard hashtagGenerations[normalized] == generation else { return }
             state.items = page.posts.items
             state.nextCursor = page.posts.nextCursor
             state.postCount = page.postCount
@@ -255,11 +281,13 @@ final class DiscoverStore {
             hashtagTimelines[normalized] = state
             actionError = nil
         } catch let api as APIError {
+            guard hashtagGenerations[normalized] == generation else { return }
             state.loadState = hasContent ? .loaded : .failed(api.userFacingMessage)
             state.lastError = api.userFacingMessage
             hashtagTimelines[normalized] = state
             if !hasContent { actionError = api.userFacingMessage }
         } catch {
+            guard hashtagGenerations[normalized] == generation else { return }
             state.loadState = hasContent ? .loaded : .failed("Unable to load this hashtag.")
             state.lastError = "Unable to load this hashtag."
             hashtagTimelines[normalized] = state
@@ -270,10 +298,12 @@ final class DiscoverStore {
         let normalized = HashtagTag.normalized(tag)
         guard var state = hashtagTimelines[normalized],
               let cursor = state.nextCursor, state.loadState == .loaded else { return }
+        let generation = hashtagGenerations[normalized, default: 0]
         state.loadState = .loadingMore
         hashtagTimelines[normalized] = state
         do {
             let page = try await repository.hashtagPosts(tag: normalized, cursor: cursor)
+            guard hashtagGenerations[normalized, default: 0] == generation else { return }
             let existing = Set(state.items.map(\.id))
             state.items.append(contentsOf: page.posts.items.filter { !existing.contains($0.id) })
             state.nextCursor = page.posts.nextCursor
@@ -285,6 +315,7 @@ final class DiscoverStore {
             state.loadState = .loaded
             hashtagTimelines[normalized] = state
         } catch {
+            guard hashtagGenerations[normalized, default: 0] == generation else { return }
             state.loadState = .loaded
             hashtagTimelines[normalized] = state
             actionError = (error as? APIError)?.userFacingMessage ?? "Could not load more posts."
@@ -550,6 +581,7 @@ final class DiscoverStore {
 
     func follow(_ person: DiscoverPerson, signedIn: Bool) async -> Bool {
         guard signedIn else { return false }
+        if let client, await client.primaryOnlyEngagementIsPaused(.follow) { return false }
         applyFollow(id: person.id, handle: person.handle, following: true)
         followBusyID = person.id
         defer { followBusyID = nil }
@@ -566,6 +598,7 @@ final class DiscoverStore {
     }
 
     func unfollow(_ person: DiscoverPerson) async {
+        if let client, await client.primaryOnlyEngagementIsPaused(.follow) { return }
         applyFollow(id: person.id, handle: person.handle, following: false)
         followBusyID = person.id
         defer { followBusyID = nil }
@@ -579,7 +612,7 @@ final class DiscoverStore {
         }
     }
 
-    func performSearch(query: String, section: SearchSection?) async {
+    func performSearch(query: String, section: SearchSection?, filters: AdvancedSearchFilters = AdvancedSearchFilters()) async {
         searchGeneration += 1
         let generation = searchGeneration
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -588,13 +621,15 @@ final class DiscoverStore {
         // cannot show as this request's rows, page this request, or turn a
         // failure into "loaded" over somebody else's results. Re-running
         // the same request keeps its rows while it refreshes.
-        if !search.matches(query: trimmed, section: section) {
+        if !search.matches(query: trimmed, section: section, filters: filters) {
             search.results = []
             search.nextCursor = nil
             search.lastError = nil
+            search.recovery = nil
         }
         search.query = trimmed
         search.section = section
+        search.filters = filters
         if section == .topics {
             search.loadState = search.results.isEmpty ? .loading : .refreshing
             await searchTopics(query: trimmed, generation: generation)
@@ -614,12 +649,13 @@ final class DiscoverStore {
         ModulaSignpost.begin("Search", "search")
         defer { ModulaSignpost.end("Search", "search") }
         do {
-            let page = try await repository.search(query: trimmed, entityType: Self.entityType(section), cursor: nil)
+            let page = try await repository.search(query: trimmed, entityType: Self.entityType(section), cursor: nil, filters: filters)
             // A newer search has started since this one was issued — drop the stale reply
             // instead of letting it overwrite the fresher results.
             guard generation == searchGeneration else { return }
             search.results = page.results
             search.nextCursor = page.nextCursor
+            search.recovery = page.recovery
             search.loadState = .loaded
         } catch let api as APIError {
             guard generation == searchGeneration else { return }
@@ -650,9 +686,10 @@ final class DiscoverStore {
               !search.query.isEmpty, search.section == section else { return }
         let generation = searchGeneration
         let query = search.query
+        let filters = search.filters
         search.loadState = .loadingMore
         do {
-            let page = try await repository.search(query: query, entityType: Self.entityType(section), cursor: cursor)
+            let page = try await repository.search(query: query, entityType: Self.entityType(section), cursor: cursor, filters: filters)
             guard generation == searchGeneration else { return }
             let existing = Set(search.results.map(\.id))
             search.results.append(contentsOf: page.results.filter { !existing.contains($0.id) })
@@ -700,6 +737,13 @@ final class DiscoverStore {
         // zero or clear, matching searchGeneration.
         for scope in DiscoverRoute.allCases {
             scopeGenerations[scope, default: 0] += 1
+        }
+        // Find 891, the same rule for hashtag timelines: a refresh or
+        // page in flight for the previous identity must not pass its
+        // guard after the reset. Every tag that ever loaded is known
+        // here; increment each, never clear.
+        for tag in Array(hashtagGenerations.keys) {
+            hashtagGenerations[tag, default: 0] += 1
         }
         UserDefaults.standard.removeObject(forKey: TopicPreferences.storageKey)
         // Drop the repository's cached pages (dashboard, search) so the next account is

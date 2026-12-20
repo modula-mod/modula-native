@@ -1014,4 +1014,300 @@ final class ChatGifStickerTests: XCTestCase {
         XCTAssertEqual(ChatPendingStickers.combinedText(typed: "> q\nwords", stickers: [party]),
                        "> q\n{{sticker:anim:party}}\nwords")
     }
+
+    /// The remaining raw-token leaks after the chat composer fix:
+    /// every String-only surface reads stored comment and chat text
+    /// through ModulaRichText.plainText (comment quotes and reply
+    /// excerpts, the pinned-chat bubble, share, translation and
+    /// accessibility text), and it used to pass the token through.
+    func testPlainTextNeverShowsAStickerToken() {
+        let quoted = ModulaRichText.plainText("{{sticker:sprout:01_02_forex}}\nnice")
+        XCTAssertFalse(quoted.contains("{{"), quoted)
+        XCTAssertTrue(quoted.contains("[Sticker]"), quoted)
+        XCTAssertTrue(quoted.contains("nice"), quoted)
+        XCTAssertEqual(ModulaRichText.plainText(unknown), "[Sticker unavailable]")
+        // Markup still renders around it, and a hidden token is
+        // redacted with its run, never decoded into [Sticker].
+        let hidden = ModulaRichText.plainText("||{{sticker:anim:party}}||")
+        XCTAssertFalse(hidden.contains("{{"), hidden)
+        XCTAssertFalse(hidden.contains("[Sticker]"), hidden)
+        XCTAssertFalse(ModulaRichText.plainText("**bold** {{sticker:anim:party}}").contains("**"))
+        // A comment this build cannot draw is counted, not stripped
+        // to nothing (the comment row renders that count).
+        let comment = ModulaLocalSticker.parse(unknown + "\nwords")
+        XCTAssertEqual(comment.unavailableTokens, [unknown])
+        XCTAssertEqual(comment.text, "words")
+    }
+
+    /// Editing a scheduled message handed the stored text itself to
+    /// the field, raw token and GIF address included. The field now
+    /// holds the words alone and the staged items go back unchanged.
+    func testScheduledEditHidesTokensAndKeepsThem() {
+        let stored = "{{sticker:anim:party}} " + unknown + "\n" + gif + "\nwords"
+        let edit = ChatStagedTextEdit(stored: stored)
+        XCTAssertEqual(edit.words, "words")
+        XCTAssertFalse(edit.words.contains("{{"))
+        XCTAssertFalse(edit.words.contains("giphy"))
+        XCTAssertTrue(edit.hasStagedItems)
+        XCTAssertEqual(edit.stagedSummary, "2 stickers and 1 GIF stay attached.")
+        XCTAssertEqual(edit.recombined(words: "words"), stored)
+        XCTAssertEqual(edit.recombined(words: "changed"),
+                       "{{sticker:anim:party}} " + unknown + "\n" + gif + "\nchanged")
+        // Words alone stay words alone, with nothing claimed attached.
+        let plain = ChatStagedTextEdit(stored: "just words")
+        XCTAssertFalse(plain.hasStagedItems)
+        XCTAssertNil(plain.stagedSummary)
+        XCTAssertEqual(plain.recombined(words: "edited"), "edited")
+        XCTAssertEqual(ChatStagedTextEdit(stored: "{{sticker:anim:party}}").stagedSummary,
+                       "1 sticker stays attached.")
+    }
+}
+
+/// Finds 455 and 453: the locked-chat notification rule, the one door
+/// into a thread, and page hours decoding. Pure, no network.
+final class LockedChatsAndPageHoursTests: XCTestCase {
+    func testLockingAsksForGenericAndFallsBackToSilence() {
+        let full = ["all", "mentions", "generic", "none"]
+        XCTAssertEqual(LockedChatPolicy.levelOnLock(prior: "all", offered: full), "generic")
+        // A server without generic yet: silence, never a named push.
+        XCTAssertEqual(LockedChatPolicy.levelOnLock(prior: "all", offered: ["all", "mentions", "none"]), "none")
+        // Capabilities not loaded, or no unnamed level: no protection
+        // can be put in place, so hiding must refuse.
+        XCTAssertNil(LockedChatPolicy.levelOnLock(prior: "all", offered: []))
+        XCTAssertNil(LockedChatPolicy.levelOnLock(prior: "all", offered: ["all", "mentions"]))
+        XCTAssertNil(LockedChatPolicy.levelOnLock(prior: "something-new", offered: full))
+    }
+
+    func testLockingNeverWidensNotifications() {
+        let full = ["all", "mentions", "generic", "none"]
+        // Silent stays silent, generic stays generic.
+        XCTAssertEqual(LockedChatPolicy.levelOnLock(prior: "none", offered: full), "none")
+        XCTAssertEqual(LockedChatPolicy.levelOnLock(prior: "generic", offered: full), "generic")
+        // Mentions goes silent: generic would notify for every
+        // message instead of mentions alone.
+        XCTAssertEqual(LockedChatPolicy.levelOnLock(prior: "mentions", offered: full), "none")
+        XCTAssertNil(LockedChatPolicy.levelOnLock(prior: "mentions", offered: ["all", "mentions", "generic"]))
+        XCTAssertTrue(LockedChatPolicy.honestLimits.contains("mentions only goes silent"))
+    }
+
+    @MainActor
+    func testHideFailsClosedWithoutConfirmedProtection() async {
+        #if DEBUG
+        let store = MessagingStore(
+            client: GreenfieldClient(baseURL: URL(string: "https://api.modula.digital"))
+        )
+        store.resetInboxOrganisationForTesting()
+        defer { store.resetInboxOrganisationForTesting() }
+        var named = MessagingFixtures.readConversation
+        named.notificationLevel = "all"
+        store.installDebugInbox([named])
+        // Capabilities not loaded: the chat stays visible, with a reason.
+        let hidden = await store.hide(named.id)
+        XCTAssertFalse(hidden)
+        XCTAssertFalse(store.isHidden(named.id))
+        XCTAssertNotNil(store.actionError)
+        // A chat not in the list cannot be protected either.
+        let missing = await store.hide("convo-not-loaded")
+        XCTAssertFalse(missing)
+        XCTAssertFalse(store.isHidden("convo-not-loaded"))
+        // Already silent needs no request and stays silent; unhiding
+        // it has no prior level to lose.
+        var silent = MessagingFixtures.readConversation
+        silent.notificationLevel = "none"
+        store.installDebugInbox([silent])
+        let silentHidden = await store.hide(silent.id)
+        XCTAssertTrue(silentHidden)
+        XCTAssertTrue(store.isHidden(silent.id))
+        let restored = await store.unhide(silent.id)
+        XCTAssertTrue(restored)
+        XCTAssertFalse(store.isHidden(silent.id))
+        #endif
+    }
+
+    func testOlderServerAndConflictNeverClaimHoursSaved() {
+        let hours = PageOpeningHours(
+            timeZone: "Europe/London",
+            weekly: ["mon": [PageHoursInterval(opens: "09:00", closes: "17:00")]],
+            overrides: [])
+        var bare = ProfilePageBlock(category: "company", about: nil, links: [],
+                                    verifiedOrganisation: false, teamCount: 0)
+        // Older server: created without the hours it was sent.
+        XCTAssertTrue(PageHoursSaveCheck.wasDropped(hours: hours, awayMessage: nil, saved: bare))
+        XCTAssertTrue(PageHoursSaveCheck.wasDropped(hours: nil, awayMessage: "Back soon.", saved: bare))
+        XCTAssertFalse(PageHoursSaveCheck.wasDropped(hours: nil, awayMessage: nil, saved: bare))
+        // Create retry hitting CONFLICT: the existing page without
+        // hours, or with different hours, is not a save of these.
+        XCTAssertTrue(PageHoursSaveCheck.existingDiffers(hours: hours, awayMessage: nil, saved: bare))
+        bare.hours = PageOpeningHours(timeZone: "Europe/London", weekly: [:], overrides: [])
+        XCTAssertTrue(PageHoursSaveCheck.existingDiffers(hours: hours, awayMessage: nil, saved: bare))
+        bare.hours = hours
+        XCTAssertFalse(PageHoursSaveCheck.existingDiffers(hours: hours, awayMessage: nil, saved: bare))
+        XCTAssertFalse(PageHoursSaveCheck.wasDropped(hours: hours, awayMessage: nil, saved: bare))
+    }
+
+    func testMidnightCloseIsPreservedNotRewritten() {
+        let hours = PageOpeningHours(
+            timeZone: "Europe/London",
+            weekly: ["fri": [PageHoursInterval(opens: "18:00", closes: "24:00")]],
+            overrides: [])
+        XCTAssertFalse(hours.isSimple)
+    }
+
+    func testUnlockingRestoresOnlyWhatTheServerStillOffers() {
+        XCTAssertEqual(LockedChatPolicy.levelOnUnlock(prior: "mentions", offered: ["all", "mentions", "generic", "none"]), "mentions")
+        XCTAssertNil(LockedChatPolicy.levelOnUnlock(prior: "mentions", offered: ["all", "none"]))
+        XCTAssertNil(LockedChatPolicy.levelOnUnlock(prior: nil, offered: ["all"]))
+    }
+
+    func testEveryRouteAsksTheLock() {
+        XCTAssertTrue(LockedChatPolicy.mayOpen(hidden: false, unlockedThisSession: false))
+        XCTAssertFalse(LockedChatPolicy.mayOpen(hidden: true, unlockedThisSession: false))
+        XCTAssertTrue(LockedChatPolicy.mayOpen(hidden: true, unlockedThisSession: true))
+        // The limits are stated, not sold.
+        XCTAssertTrue(LockedChatPolicy.honestLimits.contains("not encryption"))
+        XCTAssertTrue(LockedChatPolicy.honestLimits.contains("calls can still arrive"))
+    }
+
+    func testPageHoursDecodeAndRoundTrip() throws {
+        let value = try JSONDecoder().decode(JSONValue.self, from: Data("""
+        {"category":"company","links":[],"verifiedOrganisation":false,"teamCount":0,
+         "hours":{"timeZone":"Europe/London",
+                  "weekly":{"mon":[{"opens":"09:00","closes":"17:00"}],
+                            "tue":[{"opens":"09:00","closes":"12:30"},{"opens":"13:30","closes":"17:00"}]},
+                  "overrides":[{"date":"2026-12-25","intervals":[]}]},
+         "openNow":false,"opensAt":"2026-12-15T13:30:00.000Z","closesAt":null,
+         "awayMessage":"Back after lunch."}
+        """.utf8))
+        let page = try XCTUnwrap(ProfilePageBlock.from(value))
+        XCTAssertEqual(page.hours?.timeZone, "Europe/London")
+        XCTAssertEqual(page.hours?.weekly["mon"], [PageHoursInterval(opens: "09:00", closes: "17:00")])
+        XCTAssertEqual(page.hours?.weekly["sun"], [])
+        XCTAssertEqual(page.openNow, false)
+        XCTAssertEqual(page.awayMessage, "Back after lunch.")
+        // Split days plus an override: shown and preserved, not flattened.
+        XCTAssertEqual(page.hours?.isSimple, false)
+        XCTAssertEqual(PageOpeningHours.from(page.hours?.json), page.hours)
+    }
+
+    func testAPageWithoutHoursClaimsNothing() throws {
+        let value = try JSONDecoder().decode(JSONValue.self, from: Data(
+            #"{"category":"brand","links":[],"verifiedOrganisation":true,"teamCount":2}"#.utf8))
+        let page = try XCTUnwrap(ProfilePageBlock.from(value))
+        XCTAssertNil(page.hours)
+        XCTAssertNil(page.openNow)
+    }
+}
+
+/// Find 492: pure grace-outbox decisions. No Keychain, no network.
+final class UndoSendGraceTests: XCTestCase {
+    private let now = Date(timeIntervalSince1970: 1_784_000_000)
+
+    private func entry(state: ChatGraceOutboxEntry.State = .held, in seconds: TimeInterval = 10) -> ChatGraceOutboxEntry {
+        ChatGraceOutboxEntry(
+            id: "e1", conversationID: "c1", text: "hello", replyID: "m1",
+            replySenderName: "Sam", replyBody: "hi", replyDeleted: false,
+            clientMessageId: "client-1234", dispatchAt: now.addingTimeInterval(seconds),
+            viewerID: "me", viewerHandle: "me", viewerName: "You", state: state)
+    }
+
+    func testOffByDefaultAndOnlyOfferedChoices() {
+        let suite = "UndoSendGraceTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertEqual(UndoSendGrace.seconds(defaults), 0)
+        defaults.set(10, forKey: UndoSendGrace.key)
+        XCTAssertEqual(UndoSendGrace.seconds(defaults), 10)
+        defaults.set(7, forKey: UndoSendGrace.key)
+        XCTAssertEqual(UndoSendGrace.seconds(defaults), 0)
+    }
+
+    func testHeldIsNeverCalledSent() {
+        XCTAssertEqual(entry().label(now: now), "Sending in 10s")
+        XCTAssertEqual(entry().label(now: now.addingTimeInterval(9.2)), "Sending in 1s")
+        XCTAssertEqual(entry().label(now: now.addingTimeInterval(11)), "Sending now")
+        XCTAssertFalse(entry(state: .dispatching).label(now: now).contains("Sent"))
+    }
+
+    func testInterruptedDispatchIsUncertainNotResent() {
+        let recovered = ChatGraceOutboxEntry.recovered([entry(state: .dispatching), entry()])
+        XCTAssertEqual(recovered[0].state, .uncertain)
+        XCTAssertEqual(recovered[1].state, .held)
+        XCTAssertTrue(recovered[0].label(now: now).contains("did not finish"))
+    }
+
+    func testAttemptKeepsWordsReplyAndIdempotencyKey() {
+        let attempt = entry().attempt
+        XCTAssertEqual(attempt.text, "hello")
+        XCTAssertEqual(attempt.replyTo?.id, "m1")
+        XCTAssertEqual(attempt.clientMessageId, "client-1234")
+    }
+
+    func testUndoDoesNotClobberNewDraft() {
+        XCTAssertEqual(ChatGraceOutboxEntry.restoredDraft(held: "old", current: ""), "old")
+        XCTAssertEqual(ChatGraceOutboxEntry.restoredDraft(held: "old", current: "new"), "old\nnew")
+    }
+
+    /// Review 6343194927 blocker 1: a due entry that cannot dispatch
+    /// is rescheduled with a future timer and an honest label, never
+    /// stranded on "Sending now".
+    func testDueEntryThatCannotDispatchIsRescheduledNotStranded() {
+        let due = entry(in: -60)
+        let waiting = due.rescheduled(reason: "this chat could not be loaded yet", now: now)
+        XCTAssertEqual(waiting.state, .held)
+        XCTAssertEqual(waiting.dispatchAttempts, 1)
+        XCTAssertEqual(waiting.fireAt, now.addingTimeInterval(5))
+        XCTAssertGreaterThan(waiting.fireAt, now)
+        XCTAssertTrue(waiting.label(now: now).contains("Kept on this iPhone, waiting to send"))
+        XCTAssertTrue(waiting.label(now: now).contains("could not be loaded"))
+        XCTAssertFalse(waiting.label(now: now).contains("Sending now"))
+        // Backoff grows and is capped; the words ride every reschedule.
+        let again = waiting.rescheduled(reason: "sending is not available yet", now: now)
+        XCTAssertEqual(again.dispatchAttempts, 2)
+        XCTAssertEqual(again.fireAt, now.addingTimeInterval(10))
+        XCTAssertEqual(again.text, "hello")
+        XCTAssertEqual(again.clientMessageId, "client-1234")
+        XCTAssertEqual(ChatGraceOutboxEntry.retryDelay(attempts: 1), 5)
+        XCTAssertEqual(ChatGraceOutboxEntry.retryDelay(attempts: 3), 20)
+        XCTAssertEqual(ChatGraceOutboxEntry.retryDelay(attempts: 50), 300)
+    }
+
+    func testWaitingLabelShowsEvenWhenSendNowFailedEarly() {
+        // Send now before the deadline, chat unloaded: the bar says it
+        // is waiting, not a countdown pretending nothing happened.
+        var held = entry(in: 10)
+        held.waitReason = "this chat could not be loaded yet"
+        XCTAssertTrue(held.label(now: now).contains("waiting to send"))
+        XCTAssertEqual(held.fireAt, held.dispatchAt)
+        var uncertain = entry(state: .uncertain)
+        uncertain.waitReason = "sending is not available yet"
+        XCTAssertTrue(uncertain.label(now: now).contains("Last try: sending is not available yet"))
+    }
+
+    /// Review 6343194927 blocker 2: only an acknowledged send deletes
+    /// the persisted entry; a failed or offline dispatch keeps the
+    /// words as uncertain, with no timer to auto-resend them.
+    func testFailedDispatchKeepsPersistedWords() {
+        XCTAssertNil(entry(state: .dispatching).afterDispatch(acknowledged: true))
+        let kept = entry(state: .dispatching).afterDispatch(acknowledged: false)
+        XCTAssertEqual(kept?.state, .uncertain)
+        XCTAssertEqual(kept?.text, "hello")
+        XCTAssertEqual(kept?.clientMessageId, "client-1234")
+        XCTAssertNil(kept?.nextAttemptAt)
+        XCTAssertTrue(kept?.label(now: now).contains("kept on this iPhone") == true)
+        // And relaunch recovery keeps it uncertain, not held again.
+        XCTAssertEqual(ChatGraceOutboxEntry.recovered([kept!]).first?.state, .uncertain)
+    }
+
+    func testEntryPersistedBeforeRetryFieldsStillDecodes() throws {
+        // The first version's Keychain shape: no retry fields at all.
+        let data = try JSONEncoder().encode([entry()])
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        object[0].removeValue(forKey: "dispatchAttempts")
+        object[0].removeValue(forKey: "nextAttemptAt")
+        object[0].removeValue(forKey: "waitReason")
+        let legacy = try JSONSerialization.data(withJSONObject: object)
+        let decoded = try JSONDecoder().decode([ChatGraceOutboxEntry].self, from: legacy)
+        XCTAssertEqual(decoded.first?.text, "hello")
+        XCTAssertNil(decoded.first?.dispatchAttempts)
+    }
 }

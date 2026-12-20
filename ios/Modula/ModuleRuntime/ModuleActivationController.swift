@@ -81,22 +81,47 @@ final class ModuleActivationController {
         }
         let digest = SHA256.hash(data: frontend).map { String(format: "%02x", $0) }.joined()
         guard digest == frontendSha256 else { throw ModuleActivationError.digestMismatch("frontend") }
-        let productUI = try ProductUIDocument.parse(data: frontend, productId: moduleId, version: version)
-        guard productUI.requiredCapabilities.allSatisfy(ModuleCapabilityBroker.hostSupports) else {
+        let correctedManifest: ModuleManifest
+        if mediaType == RNContributionPackage.mediaType {
+            // One full Metro plain-JS bundle (docs/architecture/
+            // rn-host-v1.md section 7), never a declarative document and
+            // never an archive alongside it. The manifest is the
+            // authority on identity and collections because a bundle
+            // declares neither; its entry is not a component name -- the
+            // host always mounts ModulaContributionRoot. Execution is
+            // still policy-gated at open (RNContributionPolicy), so
+            // staging bytes is not running them.
+            guard hostManifest.runtime == "react-native",
+                  hostManifest.id == moduleId, hostManifest.version == version,
+                  gameArchive == nil, gameSha256 == nil,
+                  runtimeArchive == nil, runtimeSha256 == nil,
+                  moduleArchive == nil, modulePackageSha256 == nil,
+                  panelArchive == nil, panelPackageSha256 == nil
+            else { throw ModuleActivationError.incompatible }
+            do { try RNContributionPreparer.validateBundle(data: frontend, sha256: frontendSha256) }
+            catch { throw ModuleActivationError.incompatible }
+            correctedManifest = hostManifest
+        } else if mediaType == ProductUIDocument.mediaType {
+            let productUI = try ProductUIDocument.parse(data: frontend, productId: moduleId, version: version)
+            guard productUI.requiredCapabilities.allSatisfy(ModuleCapabilityBroker.hostSupports) else {
+                throw ModuleActivationError.incompatible
+            }
+            // The verified frontend is the authority on its record types. Callers
+            // may hand in a synthesised host manifest; persisting its generic
+            // collection would send fallback bindings and writes to the wrong
+            // collection for the whole life of the cached release.
+            correctedManifest = ModuleManifest(
+                id: hostManifest.id, name: hostManifest.name, version: hostManifest.version,
+                runtime: hostManifest.runtime, entry: hostManifest.entry,
+                permissions: hostManifest.permissions,
+                minHostVersion: hostManifest.minHostVersion,
+                minBridgeVersion: hostManifest.minBridgeVersion,
+                collections: productUI.activationCollections(fallback: hostManifest.collections)
+            )
+        } else {
+            // Unknown media types are refused, never guessed from bytes.
             throw ModuleActivationError.incompatible
         }
-        // The verified frontend is the authority on its record types. Callers
-        // may hand in a synthesised host manifest; persisting its generic
-        // collection would send fallback bindings and writes to the wrong
-        // collection for the whole life of the cached release.
-        let correctedManifest = ModuleManifest(
-            id: hostManifest.id, name: hostManifest.name, version: hostManifest.version,
-            runtime: hostManifest.runtime, entry: hostManifest.entry,
-            permissions: hostManifest.permissions,
-            minHostVersion: hostManifest.minHostVersion,
-            minBridgeVersion: hostManifest.minBridgeVersion,
-            collections: productUI.activationCollections(fallback: hostManifest.collections)
-        )
         let game: WebGamePackage?
         if let gameArchive, let gameSha256 {
             game = try WebGamePackage(archive: gameArchive, expectedSha256: gameSha256)
@@ -160,10 +185,23 @@ final class ModuleActivationController {
         if let staged = store.release(in: .staged, accountID: accountID, moduleId: moduleId) {
             do {
                 let data = try store.frontendData(for: staged)
-                _ = try ProductUIDocument.parse(data: data, productId: staged.moduleId, version: staged.version)
-                if staged.gameSha256 != nil { _ = try store.verifiedGameEntry(for: staged) }
-                if staged.modulePackageSha256 != nil { _ = try store.verifiedModuleFrontend(for: staged) }
-                if staged.panelPackageSha256 != nil { _ = try store.verifiedPanelFrontend(for: staged) }
+                if staged.frontendMediaType == RNContributionPackage.mediaType {
+                    guard staged.hostManifest.runtime == "react-native",
+                          staged.hostManifest.id == staged.moduleId,
+                          staged.hostManifest.version == staged.version,
+                          staged.gameSha256 == nil, staged.runtimeSha256 == nil,
+                          staged.modulePackageSha256 == nil, staged.panelPackageSha256 == nil
+                    else { throw ModuleActivationError.incompatible }
+                    do { try RNContributionPreparer.validateBundle(data: data, sha256: staged.frontendSha256) }
+                    catch { throw ModuleActivationError.incompatible }
+                } else if staged.frontendMediaType == ProductUIDocument.mediaType {
+                    _ = try ProductUIDocument.parse(data: data, productId: staged.moduleId, version: staged.version)
+                    if staged.gameSha256 != nil { _ = try store.verifiedGameEntry(for: staged) }
+                    if staged.modulePackageSha256 != nil { _ = try store.verifiedModuleFrontend(for: staged) }
+                    if staged.panelPackageSha256 != nil { _ = try store.verifiedPanelFrontend(for: staged) }
+                } else {
+                    throw ModuleActivationError.incompatible
+                }
             } catch {
                 recordAudit(accountID: accountID, moduleId: moduleId, reason: "digest-rejected")
                 throw error
@@ -214,13 +252,14 @@ final class ModuleActivationController {
         releaseId: String,
         frontend: Data,
         hostManifest: ModuleManifest,
+        mediaType: String = ProductUIDocument.mediaType,
         descriptor: ModuleInstallDescriptor? = nil,
         activate: Bool = true
     ) throws -> ModuleCachedRelease {
         let digest = SHA256.hash(data: frontend).map { String(format: "%02x", $0) }.joined()
         try stageVerified(
             accountID: accountID, moduleId: moduleId, version: version, releaseId: releaseId,
-            frontend: frontend, frontendSha256: digest, mediaType: ProductUIDocument.mediaType,
+            frontend: frontend, frontendSha256: digest, mediaType: mediaType,
             hostManifest: hostManifest, descriptor: descriptor
         )
         if activate { return try self.activate(accountID: accountID, moduleId: moduleId) }

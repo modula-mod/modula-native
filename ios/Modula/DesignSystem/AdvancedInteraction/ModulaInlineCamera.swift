@@ -37,6 +37,7 @@ struct ModulaInlineCamera: View {
     @State private var flash: AVCaptureDevice.FlashMode = .off
     @State private var flashPulse = false
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
@@ -130,6 +131,13 @@ struct ModulaInlineCamera: View {
 
     private var shutter: some View {
         Button {
+            if camera.needsPermission {
+                // The shutter is capture intent: asking here, from a
+                // deliberate tap on the open card, is the one moment
+                // the prompt may fire (B8).
+                camera.requestPermission()
+                return
+            }
             if countdown != nil {
                 countdownTask?.cancel()
                 withAnimation(.snappy(duration: 0.2)) { countdown = nil }
@@ -165,7 +173,7 @@ struct ModulaInlineCamera: View {
             .animation(.spring(response: 0.3, dampingFraction: 0.8), value: mode)
         }
         .buttonStyle(.plain)
-        .disabled(!camera.isReady)
+        .disabled(!camera.isReady && !camera.needsPermission)
         .accessibilityLabel(mode == .photo ? "Take photo" : (camera.isRecording ? "Stop recording" : "Record \(mode.rawValue)"))
         .accessibilityIdentifier("\(idPrefix).shutter")
     }
@@ -212,11 +220,30 @@ struct ModulaInlineCamera: View {
     private var preview: some View {
         if camera.denied {
             notice("Camera access is off", symbol: "camera.fill", settings: true)
+        } else if camera.needsPermission {
+            permissionNotice
         } else if let message = camera.unavailable {
             notice(message, symbol: "camera", settings: false)
         } else {
             ModulaCameraLivePreview(session: camera.session).overlay(Color.black.opacity(0.05))
         }
+    }
+
+    /// Shown until the person asks for access themselves: a black
+    /// live preview with a dead shutter would be a dead end, and
+    /// asking on presentation is exactly what B8 forbids.
+    private var permissionNotice: some View {
+        VStack(spacing: ModulaSpacing.xs) {
+            Image(systemName: "camera").font(.title2)
+            Text("Camera access is needed to take a photo here.")
+                .font(.footnote).multilineTextAlignment(.center)
+            Button("Allow camera access") { camera.requestPermission() }
+                .font(.footnote.weight(.semibold))
+                .accessibilityIdentifier("\(idPrefix).allowCamera")
+        }
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(uiColor: .secondarySystemBackground))
     }
 
     private func notice(_ title: String, symbol: String, settings: Bool) -> some View {
@@ -240,7 +267,7 @@ struct ModulaInlineCamera: View {
             Image(systemName: symbol)
                 .font(.body.weight(.semibold))
                 .foregroundStyle(.white)
-                .contentTransition(.symbolEffect(.replace))
+                .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
                 .frame(width: 36, height: 36)
                 .modulaGlass(in: Circle(), interactive: true)
         }
@@ -265,9 +292,34 @@ private struct ModulaCameraLivePreview: UIViewRepresentable {
     }
 }
 
+/// What presenting the camera may do about access (B8): run when
+/// access is already granted, show the permission state when it has
+/// never been asked for, and treat every other status as denied.
+/// Presentation never requests — the ask belongs to an explicit tap
+/// on the open card.
+enum CameraPermissionGate {
+    enum StartAction: Equatable { case run, askFirst, denied }
+
+    static func startAction(for status: AVAuthorizationStatus) -> StartAction {
+        switch status {
+        case .authorized: return .run
+        case .notDetermined: return .askFirst
+        default: return .denied
+        }
+    }
+}
+
 private final class ModulaInlineCameraSession: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate, AVCaptureFileOutputRecordingDelegate, @unchecked Sendable {
     let session = AVCaptureSession()
     @Published var denied = false
+    /// Access has never been asked for. The camera card shows its
+    /// permission state instead of asking: a request fired from
+    /// presentation (or a pre-warm) can land while no stable
+    /// presenter exists, and iOS then defers the prompt to the next
+    /// activation over a black screen (B8). Only an explicit tap on
+    /// the open card — the enable button, or the shutter itself —
+    /// asks.
+    @Published var needsPermission = false
     @Published var unavailable: String?
     @Published var isReady = false
     @Published var isRecording = false
@@ -285,13 +337,21 @@ private final class ModulaInlineCameraSession: NSObject, ObservableObject, AVCap
 
     func start(withAudio: Bool) {
         self.withAudio = withAudio
-        switch AVCaptureDevice.authorizationStatus(for: .video) {
-        case .authorized: configureAndRun()
-        case .notDetermined:
-            AVCaptureDevice.requestAccess(for: .video) { granted in
-                DispatchQueue.main.async { if granted { self.configureAndRun() } else { self.denied = true } }
+        switch CameraPermissionGate.startAction(for: AVCaptureDevice.authorizationStatus(for: .video)) {
+        case .run: configureAndRun()
+        case .askFirst: needsPermission = true
+        case .denied: denied = true
+        }
+    }
+
+    /// The one place camera access is asked for, reached only from
+    /// an explicit tap on the open camera card (B8).
+    func requestPermission() {
+        AVCaptureDevice.requestAccess(for: .video) { granted in
+            DispatchQueue.main.async {
+                self.needsPermission = false
+                if granted { self.configureAndRun() } else { self.denied = true }
             }
-        default: denied = true
         }
     }
 
@@ -303,7 +363,7 @@ private final class ModulaInlineCameraSession: NSObject, ObservableObject, AVCap
 
     func flip() {
         position = position == .back ? .front : .back
-        configureAndRun()
+        if AVCaptureDevice.authorizationStatus(for: .video) == .authorized { configureAndRun() }
     }
 
     func capture(flash: AVCaptureDevice.FlashMode, _ handler: @escaping (UIImage) -> Void) {

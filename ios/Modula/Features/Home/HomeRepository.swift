@@ -10,6 +10,13 @@ protocol HomeRepository: Sendable {
     func repost(postID: SocialPostID) async throws
     func unrepost(postID: SocialPostID) async throws
     func post(id: SocialPostID) async throws -> SocialPost
+    func warmPage(mode: HomeMode) async -> HomePage?
+    func cachedPage(mode: HomeMode) async -> HomePage?
+}
+
+extension HomeRepository {
+    func warmPage(mode: HomeMode) async -> HomePage? { nil }
+    func cachedPage(mode: HomeMode) async -> HomePage? { nil }
 }
 
 actor GreenfieldHomeRepository: HomeRepository {

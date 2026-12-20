@@ -208,14 +208,19 @@ struct MolibooNeedRing: View {
     let value: Double
     let symbol: String
     let tint: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         let v = min(1, max(0, value / 100))
         VStack(spacing: 6) {
             ZStack {
                 Circle().stroke(Color.primary.opacity(0.08), lineWidth: 5)
+                // The ring sweeps to its new value on the morph token
+                // (Slice 2): the card's own state animates, the card
+                // itself never crossfades.
                 Circle().trim(from: 0, to: v)
                     .stroke(tint, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
+                    .animation(MolibooMotionLanguage.resolve(.morph, reduceMotion: reduceMotion), value: v)
                 Image(systemName: symbol).font(.footnote.weight(.semibold)).foregroundStyle(tint)
             }
             .frame(width: 46, height: 46)
@@ -236,6 +241,7 @@ struct MolibooStatusPanel: View {
     let state: MolibooCareState
     let life: MolibooLifeState
     let checkIn: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         let now = Date()
         let streak = life.currentStreak(at: now)
@@ -262,7 +268,10 @@ struct MolibooStatusPanel: View {
                     GeometryReader { g in
                         ZStack(alignment: .leading) {
                             Capsule().fill(Color.primary.opacity(0.08))
+                            // The bond bar fills on the morph token
+                            // (Slice 2), like the rings above it.
                             Capsule().fill(Color.orange.gradient).frame(width: max(6, g.size.width * state.bondProgress))
+                                .animation(MolibooMotionLanguage.resolve(.morph, reduceMotion: reduceMotion), value: state.bondProgress)
                         }
                     }
                     .frame(height: 6)
@@ -394,35 +403,47 @@ struct MolibooCareSheet: View {
     let characterID: String
     let name: String
     let care: MolibooCareStore
+    /// True when the World shell presents this as its Care panel:
+    /// the panel owns the chrome (title, close), so the content
+    /// stands without its own NavigationStack.
+    var embeddedInPanel = false
     let perform: (MolibooCareAction) -> Void
 
     var body: some View {
+        if embeddedInPanel {
+            content
+        } else {
+            NavigationStack {
+                content
+                    .navigationTitle("Care").navigationBarTitleDisplayMode(.inline)
+            }
+        }
+    }
+
+    private var content: some View {
         let s = care.state(for: characterID)
         let life = care.life(for: characterID)
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    HStack(spacing: 14) {
-                        if let img = MolibooPortrait.image(for: characterID) {
-                            Image(uiImage: img).resizable().interpolation(.high).scaledToFit().frame(width: 72, height: 72)
-                        }
-                        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                            Text(name).font(.title2.weight(.bold))
-                            Label(s.emotion.label, systemImage: s.emotion.symbol)
-                                .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                                .accessibilityIdentifier("care.feeling")
-                        }
-                        Spacer()
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack(spacing: 14) {
+                    if let img = MolibooPortrait.image(for: characterID) {
+                        Image(uiImage: img).resizable().interpolation(.high).scaledToFit().frame(width: 72, height: 72)
                     }
-                    MolibooStatusPanel(state: s, life: life) { _ = care.checkIn(characterID, name: name) }
-                    Text("Activities").font(.headline)
-                    MolibooActionGrid(life: life, asleep: s.asleep, columns: 3, perform: perform)
-                    Text("Recent moments").font(.headline)
-                    MolibooMomentsList(moments: life.moments, limit: 6)
+                    VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
+                        Text(name).font(.title2.weight(.bold))
+                        Label(s.emotion.label, systemImage: s.emotion.symbol)
+                            .font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("care.feeling")
+                    }
+                    Spacer()
                 }
-                .padding(20)
+                MolibooStatusPanel(state: s, life: life) { _ = care.checkIn(characterID, name: name) }
+                Text("Activities").font(.headline)
+                MolibooActionGrid(life: life, asleep: s.asleep, columns: 3, perform: perform)
+                Text("Recent moments").font(.headline)
+                MolibooMomentsList(moments: life.moments, limit: 6)
             }
-            .navigationTitle("Care").navigationBarTitleDisplayMode(.inline)
+            .padding(20)
         }
     }
 }
@@ -500,6 +521,10 @@ struct MolibooStickerSheet: View {
     /// unresolved -- never the presentation Companion, and never
     /// the stored posture a pending pre-selection is not in.
     var visitMode: MolibooVisitModeResolution
+    /// True when the World shell presents this as its Stickers
+    /// panel: the panel owns the chrome (title, close), so the
+    /// content stands without its own NavigationStack.
+    var embeddedInPanel = false
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -526,8 +551,23 @@ struct MolibooStickerSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
+        Group {
+            if embeddedInPanel {
+                content
+            } else {
+                NavigationStack {
+                    content
+                        .navigationTitle("\(resident.displayName) stickers").navigationBarTitleDisplayMode(.inline)
+                }
+            }
+        }
+        .task(id: app.auth.account?.accountId) {
+            await fenceSession.load(client: app.client, accountID: app.auth.account?.accountId)
+        }
+    }
+
+    private var content: some View {
+        ScrollView {
                 VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                     if resident.dna == nil {
                         Text("Your Moliboo's DNA has not loaded, so no sticker is invented.")
@@ -570,11 +610,6 @@ struct MolibooStickerSheet: View {
                 .padding()
                 .frame(maxWidth: 720)
                 .frame(maxWidth: .infinity)
-            }
-            .navigationTitle("\(resident.displayName) stickers").navigationBarTitleDisplayMode(.inline)
-        }
-        .task(id: app.auth.account?.accountId) {
-            await fenceSession.load(client: app.client, accountID: app.auth.account?.accountId)
         }
     }
 
@@ -866,7 +901,7 @@ struct MolibooGoalsCard: View {
                     Label(g.action.title, systemImage: g.done ? "checkmark.circle.fill" : g.action.symbol)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(g.done ? Color.green : Color.secondary)
-                        .contentTransition(.symbolEffect(.replace))
+                        .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
                         .frame(maxWidth: .infinity).padding(.vertical, 7)
                         .background(Capsule().fill(Color.primary.opacity(g.done ? 0.04 : 0.06)))
                         .accessibilityLabel("\(g.action.title), \(g.done ? "done" : "not done yet")")
@@ -1792,6 +1827,57 @@ enum MolibooGoalsSummary {
         }.first
     }
 
+    /// The card's load state: the last page that really loaded, and
+    /// whether the latest load succeeded. The two are kept apart on
+    /// purpose. Display may keep the last page through a reload, as
+    /// it always has; the record action may not. If recording from
+    /// Home completed the focus goal and the reload on dismiss then
+    /// fails, the stale page still shows that goal as active with
+    /// its old percent, so offering Record progress on it would be
+    /// recording on a goal the server no longer has active. The
+    /// action therefore needs the latest load to have succeeded,
+    /// not merely a page to be present.
+    struct LoadState: Equatable {
+        /// The last page that really loaded; kept for display
+        /// through a reload and after a failed one.
+        private(set) var page: GoalPage? = nil
+        /// Nil until a load finishes, and again while one is in
+        /// flight; then whether that latest load succeeded.
+        private(set) var lastLoadSucceeded: Bool? = nil
+
+        init() {}
+
+        /// A failed read with nothing to show. A failed reload keeps
+        /// the last page on screen instead, as before.
+        var showsFailure: Bool { page == nil && lastLoadSucceeded == false }
+
+        /// The one goal Home may offer to record progress on: the
+        /// focus goal already shown, and only when the latest load
+        /// succeeded. Loading, a failed first read, a reload still
+        /// in flight or failed, an empty list and a list with
+        /// nothing active all offer no record action -- there is no
+        /// goal known to be active to record on, and none is
+        /// invented.
+        var recordTarget: GoalDto? {
+            guard lastLoadSucceeded == true, let page else { return nil }
+            return MolibooGoalsSummary.focus(page.items)
+        }
+
+        /// A load is starting, so the page on screen is no longer
+        /// known to be current: keep showing it, stop offering to
+        /// record on it until this load succeeds.
+        mutating func started() { lastLoadSucceeded = nil }
+
+        mutating func succeeded(with page: GoalPage) {
+            self.page = page
+            lastLoadSucceeded = true
+        }
+
+        /// Keep the last page for display; it is stale, so it must
+        /// not carry a record action.
+        mutating func failed() { lastLoadSucceeded = false }
+    }
+
     static func countLine(active: Int, hasMore: Bool) -> String {
         "\(active)\(hasMore ? "+" : "") active goal\(active == 1 && !hasMore ? "" : "s")"
     }
@@ -1799,42 +1885,110 @@ enum MolibooGoalsSummary {
 
 struct MolibooGoalsSummaryCard: View {
     let client: GreenfieldClient
+    /// The Home visit's one goals store, owned by World and shared
+    /// with the Goals sheet -- never a second store for this card, so
+    /// a record intent whose answer was lost keeps its idempotency
+    /// key whether the person retries here or in the sheet. Nil
+    /// until World has an account to scope it to; no store, no
+    /// record action.
+    var store: GoalsStore?
+    /// The account the loaded page must belong to. A change drops
+    /// the page before anything reloads, so one account's goals are
+    /// never shown -- or recorded on -- under another.
+    var accountID: String?
     /// True while the goals sheet is open; the card reloads when it
     /// closes, so progress recorded there is what home shows.
     var goalsSheetOpen: Bool = false
     let action: () -> Void
-    @State private var page: GoalPage?
-    @State private var loadFailed = false
+    @State private var load = MolibooGoalsSummary.LoadState()
+    @State private var loadedAccountID: String?
+    @State private var recordGoal: GoalDto?
+    /// Bumped when the record sheet closes, so the card reloads the
+    /// server's percent exactly as it does when the Goals sheet does.
+    @State private var reloadCount = 0
+
+    private var loadID: String { "\(accountID ?? "")|\(goalsSheetOpen)|\(reloadCount)" }
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: ModulaSpacing.sm) {
-                Image(systemName: "target").accessibilityHidden(true)
-                content
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
+            Button(action: action) {
+                HStack(spacing: ModulaSpacing.sm) {
+                    Image(systemName: "target").accessibilityHidden(true)
+                    content
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                // The 44pt target lives inside the button: in the
+                // loading and failed states the caption alone is
+                // well under it, and the card padding and glass
+                // around this button are not interactive.
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(ModulaSpacing.sm)
-            .contentShape(RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous))
-            .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: true)
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("world.goals.card")
+            .accessibilityHint("Opens your goals")
+            // Record alone, by the council's decision: the existing
+            // record sheet for the focus goal shown above -- same
+            // store call, same per-intent idempotency, the person's
+            // own amount and unit, never a guessed increment. No
+            // Home reaction is added here, and a completion stays
+            // the S6 detector's moment, never celebrated twice.
+            if let store,
+               let goal = load.recordTarget {
+                Button {
+                    store.beginProgressIntent()
+                    recordGoal = goal
+                } label: {
+                    Label("Record progress", systemImage: "plus.circle")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                        .modulaGlass(in: Capsule(), interactive: true)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("world.goals.recordProgress")
+                .accessibilityHint("Records progress on \(goal.title)")
+            }
         }
-        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(ModulaSpacing.sm)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: ModulaRadius.medium, style: .continuous), interactive: false)
         .foregroundStyle(.primary)
-        .accessibilityIdentifier("world.goals.card")
-        .task(id: goalsSheetOpen) {
-            guard !goalsSheetOpen else { return }
-            do {
-                page = try await client.listGoals(filter: .active, limit: 50)
-                loadFailed = false
-            } catch {
-                if page == nil { loadFailed = true }
+        .task(id: loadID) {
+            if loadedAccountID != accountID {
+                loadedAccountID = accountID
+                load = MolibooGoalsSummary.LoadState()
+                recordGoal = nil
             }
+            guard !goalsSheetOpen, accountID != nil else { return }
+            load.started()
+            do {
+                let fetched = try await client.listGoals(filter: .active, limit: 50)
+                guard !Task.isCancelled else { return }
+                load.succeeded(with: fetched)
+            } catch {
+                // Any failure, not only the first read: the last
+                // page stays on screen, but a stale page must not
+                // offer Record progress (see LoadState).
+                if !Task.isCancelled { load.failed() }
+            }
+        }
+        .sheet(item: $recordGoal, onDismiss: { reloadCount += 1 }) { goal in
+            Group {
+                ModulaSheet(sizing: .form) {
+                    if let store {
+                        RecordProgressView(store: store, goal: goal) { recordGoal = nil }
+                    }
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 
     @ViewBuilder private var content: some View {
-        if let page, let goal = MolibooGoalsSummary.focus(page.items) {
+        if let page = load.page, let goal = MolibooGoalsSummary.focus(page.items) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(MolibooGoalsSummary.countLine(active: page.items.count, hasMore: page.hasMore))
                     .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -1846,11 +2000,11 @@ struct MolibooGoalsSummaryCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-        } else if page != nil {
+        } else if load.page != nil {
             Text("No active goals yet. Set one together — progress, streaks and deadlines will be real.")
                 .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
-        } else if loadFailed {
+        } else if load.showsFailure {
             Text("Your goals could not be loaded. Tap to open Goals.")
                 .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.leading)
         } else {

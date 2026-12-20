@@ -56,14 +56,19 @@ struct StarterPacksScreen: View {
             }
         }
         .task { await app.starterPacks.loadMyPacksIfNeeded() }
-        .refreshable { await app.starterPacks.refreshMyPacks() }
+        .modulaRefreshable { await app.starterPacks.refreshMyPacks() }
         .sheet(isPresented: $showingCreate) {
-            NavigationStack {
-                StarterPackCreateView { pack in
-                    showingCreate = false
-                    app.navigation.push(.starterPack(.detail(pack.id)))
+            Group {
+                ModulaSheet(sizing: .form) {
+                    NavigationStack {
+                        StarterPackCreateView { pack in
+                            showingCreate = false
+                            app.navigation.push(.starterPack(.detail(pack.id)))
+                        }
+                    }
                 }
             }
+            .modulaSheetStyle()
         }
         .overlay(alignment: .bottom) {
             if let message = app.starterPacks.actionError {
@@ -203,7 +208,7 @@ struct StarterPackDetailView: View {
         .navigationTitle(pack?.title ?? "Starter Pack")
         .navigationBarTitleDisplayMode(.inline)
         .task { await app.starterPacks.loadPackIfNeeded(packID) }
-        .refreshable { await app.starterPacks.refreshPack(packID) }
+        .modulaRefreshable { await app.starterPacks.refreshPack(packID) }
         .overlay(alignment: .bottom) {
             if let message = app.starterPacks.actionError {
                 ModulaErrorBanner(message: message, identifier: "starter-pack.banner") {
@@ -501,11 +506,14 @@ struct StarterPackAvatar: View {
             if let url = person.avatarURL {
                 AsyncImage(url: url) { phase in
                     if case .success(let image) = phase {
+                        // Find 545: a real avatar photo is not recoloured
+                        // by Smart Invert; initials underneath still are.
                         image
                             .resizable()
                             .scaledToFill()
                             .frame(width: 40, height: 40)
                             .clipShape(Circle())
+                            .accessibilityIgnoresInvertColors(true)
                     }
                 }
             }
@@ -534,6 +542,9 @@ struct StarterPackShareSection: View {
                         .scaledToFit()
                         .frame(width: 180, height: 180)
                         .frame(maxWidth: .infinity, alignment: .center)
+                        // A QR code must stay the code that was generated,
+                        // not a Smart Invert recolour of it.
+                        .accessibilityIgnoresInvertColors(true)
                         .accessibilityLabel("QR code for this starter pack link")
                         .accessibilityIdentifier("starter-pack.qr")
                 }
@@ -628,7 +639,7 @@ struct StarterPackPreviewCard: View {
             Text(pack.summary)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text("Modula")
+            Text("modula")
                 .font(.caption.weight(.bold))
         }
         .padding(20)

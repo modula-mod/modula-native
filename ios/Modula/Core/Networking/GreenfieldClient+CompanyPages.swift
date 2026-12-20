@@ -91,12 +91,104 @@ struct PageLinkItem: Equatable, Hashable, Sendable, Identifiable {
 /// marker renders only from this field, never from a stored flag
 /// (§8 rule 4). `teamCount` counts exactly the publicly displayed
 /// affiliation rows, and reads 0 while the verification gate is unmet.
+
+/// Find 453: opening hours as the server publishes them — the page's
+/// own IANA zone, weekly intervals and date overrides. Open-now and
+/// the next change arrive derived from the server as UTC instants, so
+/// this iPhone renders them in the visitor's time and never recomputes
+/// a claim the server did not make.
+struct PageHoursInterval: Equatable, Hashable, Sendable {
+    var opens: String
+    var closes: String
+    static func from(_ value: JSONValue) -> PageHoursInterval? {
+        guard let opens = value["opens"]?.string, let closes = value["closes"]?.string else { return nil }
+        return PageHoursInterval(opens: opens, closes: closes)
+    }
+    var json: JSONValue { .object(["opens": .string(opens), "closes": .string(closes)]) }
+}
+
+struct PageOpeningHours: Equatable, Hashable, Sendable {
+    var timeZone: String
+    var weekly: [String: [PageHoursInterval]]
+    var overrides: [Override]
+
+    struct Override: Equatable, Hashable, Sendable {
+        var date: String
+        var intervals: [PageHoursInterval]
+    }
+
+    static let days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    static func dayLabel(_ day: String) -> String {
+        ["mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday",
+         "fri": "Friday", "sat": "Saturday", "sun": "Sunday"][day] ?? day
+    }
+
+    /// One interval a day, no overrides and no 24:00 (a midnight
+    /// close has no picker position, and rewriting it to 23:59 on
+    /// save would be a silent edit): what the editor on this iPhone
+    /// can change without destroying anything. Anything richer is
+    /// shown and preserved, never flattened on save.
+    var isSimple: Bool {
+        overrides.isEmpty
+            && weekly.values.allSatisfy { $0.count <= 1 }
+            && weekly.values.flatMap { $0 }.allSatisfy { $0.opens != "24:00" && $0.closes != "24:00" }
+    }
+
+    static func from(_ value: JSONValue?) -> PageOpeningHours? {
+        guard let value, let timeZone = value["timeZone"]?.string else { return nil }
+        var weekly: [String: [PageHoursInterval]] = [:]
+        for day in days {
+            weekly[day] = (value["weekly"]?[day]?.array ?? []).compactMap(PageHoursInterval.from)
+        }
+        let overrides = (value["overrides"]?.array ?? []).compactMap { item -> Override? in
+            guard let date = item["date"]?.string else { return nil }
+            return Override(date: date, intervals: (item["intervals"]?.array ?? []).compactMap(PageHoursInterval.from))
+        }
+        return PageOpeningHours(timeZone: timeZone, weekly: weekly, overrides: overrides)
+    }
+
+    var json: JSONValue {
+        .object([
+            "timeZone": .string(timeZone),
+            "weekly": .object(Dictionary(uniqueKeysWithValues: Self.days.map {
+                ($0, JSONValue.array((weekly[$0] ?? []).map(\.json)))
+            })),
+            "overrides": .array(overrides.map {
+                .object(["date": .string($0.date), "intervals": .array($0.intervals.map(\.json))])
+            }),
+        ])
+    }
+}
+
+/// What a page save may claim. An older server ignores fields it
+/// does not know, so hours sent and not echoed were not saved; and a
+/// page that already existed (create CONFLICT) saved nothing from
+/// this editor, so different hours there are not the entered ones.
+enum PageHoursSaveCheck {
+    static func wasDropped(hours: PageOpeningHours?, awayMessage: String?, saved: ProfilePageBlock?) -> Bool {
+        if hours != nil, saved?.hours == nil { return true }
+        if let awayMessage, !awayMessage.isEmpty, (saved?.awayMessage ?? "").isEmpty { return true }
+        return false
+    }
+
+    static func existingDiffers(hours: PageOpeningHours?, awayMessage: String?, saved: ProfilePageBlock?) -> Bool {
+        if let hours, saved?.hours != hours { return true }
+        if let awayMessage, !awayMessage.isEmpty, saved?.awayMessage != awayMessage { return true }
+        return false
+    }
+}
+
 struct ProfilePageBlock: Equatable, Hashable, Sendable {
     var category: String
     var about: String?
     var links: [PageLinkItem]
     var verifiedOrganisation: Bool
     var teamCount: Int
+    var hours: PageOpeningHours? = nil
+    var openNow: Bool? = nil
+    var closesAt: String? = nil
+    var opensAt: String? = nil
+    var awayMessage: String? = nil
 
     static func from(_ value: JSONValue?) -> ProfilePageBlock? {
         guard let value, let category = value["category"]?.string else { return nil }
@@ -105,7 +197,12 @@ struct ProfilePageBlock: Equatable, Hashable, Sendable {
             about: value["about"]?.string,
             links: (value["links"]?.array ?? []).compactMap(PageLinkItem.from),
             verifiedOrganisation: value["verifiedOrganisation"]?.bool ?? false,
-            teamCount: value["teamCount"]?.int ?? 0
+            teamCount: value["teamCount"]?.int ?? 0,
+            hours: PageOpeningHours.from(value["hours"]),
+            openNow: value["openNow"]?.bool,
+            closesAt: value["closesAt"]?.string,
+            opensAt: value["opensAt"]?.string,
+            awayMessage: value["awayMessage"]?.string
         )
     }
 }
@@ -455,9 +552,12 @@ extension GreenfieldClient {
     }
 
     /// Creates the page record for an owned organisation/team identity.
-    func createPage(actorId: String, category: String, about: String?, links: [PageLinkItem]) async throws -> ProfilePageBlock? {
+    func createPage(actorId: String, category: String, about: String?, links: [PageLinkItem],
+                    hours: PageOpeningHours? = nil, awayMessage: String? = nil) async throws -> ProfilePageBlock? {
         var body: [String: JSONValue] = ["category": .string(category), "links": .array(links.map(\.json))]
         if let about, !about.isEmpty { body["about"] = .string(about) }
+        if let hours { body["hours"] = hours.json }
+        if let awayMessage, !awayMessage.isEmpty { body["awayMessage"] = .string(awayMessage) }
         let value = try await authenticatedJSON(
             "POST",
             path: "/v1/me/identities/\(Self.pagePathComponent(actorId))/page",
@@ -467,11 +567,16 @@ extension GreenfieldClient {
     }
 
     /// Updates page fields. Owner or Admin on the server.
-    func updatePage(actorId: String, category: String, about: String?, links: [PageLinkItem]) async throws -> ProfilePageBlock? {
+    /// `hours` nil clears the published hours: the editor loaded the
+    /// page first, so nil is a choice, never a missing field.
+    func updatePage(actorId: String, category: String, about: String?, links: [PageLinkItem],
+                    hours: PageOpeningHours?, awayMessage: String?) async throws -> ProfilePageBlock? {
         let body: [String: JSONValue] = [
             "category": .string(category),
             "about": about.map(JSONValue.string) ?? .null,
             "links": .array(links.map(\.json)),
+            "hours": hours?.json ?? .null,
+            "awayMessage": awayMessage.map(JSONValue.string) ?? .null,
         ]
         let value = try await authenticatedJSON(
             "PATCH",

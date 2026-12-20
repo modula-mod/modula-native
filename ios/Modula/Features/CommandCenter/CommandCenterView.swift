@@ -2,12 +2,20 @@ import SwiftUI
 
 struct CommandCenterView: View {
     var context: CommandContext = .global
+    /// True only for the pushed `.command` route; the central sheet is
+    /// the default. Which one this view is cannot be read off
+    /// `navigation.presented` (that only says some sheet was up), and
+    /// the two leave differently: the sheet's transition dismisses it,
+    /// the pushed route is removed from the path before a route opens.
+    var isPushedRoute = false
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var queryFocused: Bool
     @State private var query = ""
     @State private var selectedIndex = 0
+    /// Momentary selection of the quick-actions segmented control.
+    @State private var quickSelection = ""
     @State private var searchTask: Task<Void, Never>?
     /// Shown inline (the sheet would cover a shell banner) when a command can't run.
     @State private var notice: String?
@@ -74,12 +82,14 @@ struct CommandCenterView: View {
             return CommandRegistry.emptyQuerySections(
                 context: context,
                 capabilities: capabilities,
-                recentIDs: app.commandRecents.recentIDs
+                recentIDs: app.commandRecents.recentIDs,
+                useCounts: app.commandRecents.useCounts,
+                pinnedIDs: app.commandRecents.pinnedIDs
             )
         }
         var result: [CommandSectionModel] = []
         if !matches.isEmpty {
-            result.append(.init(id: "results", title: "Commands", commands: matches.map(\.command)))
+            result.append(contentsOf: CommandRegistry.searchSections(matches: matches))
         }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
@@ -105,6 +115,14 @@ struct CommandCenterView: View {
         sections.flatMap(\.commands)
     }
 
+    /// Pinned commands that are still visible right now, in pin order.
+    /// A pin whose command went away (module uninstalled, signed out)
+    /// simply does not render — and runs nothing — until it is back.
+    private var pinnedCommands: [ModulaCommand] {
+        let byID = Dictionary(uniqueKeysWithValues: commands.map { ($0.id, $0) })
+        return app.commandRecents.pinnedIDs.compactMap { byID[$0] }
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -112,6 +130,9 @@ struct CommandCenterView: View {
                     .padding(.horizontal, 16)
                     .padding(.top, 12)
                     .padding(.bottom, 8)
+                    // The keyboard's Go key runs the top result, like
+                    // Return on a hardware keyboard already did.
+                    .onSubmit { executeSelected() }
 
                 // Quick actions from the retired pull chooser: Refresh / Search / AI Mode.
                 // Shown only before typing, so they never compete with search results.
@@ -144,11 +165,22 @@ struct CommandCenterView: View {
                         .accessibilityIdentifier("command.notice")
                 }
 
+                if currentPage == nil, trimmed.isEmpty, !pinnedCommands.isEmpty {
+                    favouritesStrip
+                }
+
                 // Speed: the sections (fuzzy match over every command) and the row → keyboard index map
                 // are built once per render. Before, each row re-ran `flatCommands`, which rebuilt every
                 // section and re-matched every command: O(rows²) matcher passes per keystroke.
                 let sectionList = sections
                 let indexByID = Self.indexByID(sectionList)
+                // Batch P: each hit section read its computed list for
+                // the empty check and again for the rows, so modules
+                // scanned the catalogue twice per keystroke render.
+                // All three already answer empty for an empty query.
+                let people = self.people
+                let posts = self.posts
+                let modules = self.modules
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: sectionSpacing, pinnedViews: []) {
@@ -172,9 +204,14 @@ struct CommandCenterView: View {
                                     ProgressView().frame(maxWidth: .infinity)
                                 }
                             }
-                            if currentPage == nil, trimmed.isEmpty, !pages.isEmpty {
-                                CommandSectionView(title: "Pages") {
-                                    ForEach(pages) { page in pageRow(page) }
+                            if currentPage == nil, trimmed.isEmpty {
+                                // Batch P: the registry pages were built
+                                // for the empty check and again for the rows.
+                                let pages = self.pages
+                                if !pages.isEmpty {
+                                    CommandSectionView(title: "Pages") {
+                                        ForEach(pages) { page in pageRow(page) }
+                                    }
                                 }
                             }
                             if let page = currentPage, sectionList.isEmpty {
@@ -184,7 +221,13 @@ struct CommandCenterView: View {
                                     .accessibilityIdentifier("command.page.empty")
                             }
                             ForEach(sectionList) { section in
-                                CommandSectionView(title: section.title) {
+                                CommandSectionView(
+                                    title: section.title,
+                                    headerActionTitle: section.id == "recent" ? "Clear" : nil,
+                                    headerAction: section.id == "recent"
+                                        ? { app.commandRecents.clearRecents() }
+                                        : nil
+                                ) {
                                     ForEach(section.commands, id: \.id) { command in
                                         let globalIndex = indexByID[command.id] ?? 0
                                         CommandRow(
@@ -194,6 +237,7 @@ struct CommandCenterView: View {
                                             run(command)
                                         }
                                         .id(command.id.rawValue)
+                                        .contextMenu { pinMenu(for: command) }
                                     }
                                 }
                             }
@@ -203,9 +247,13 @@ struct CommandCenterView: View {
                     }
                     .modulaSoftScrollEdge()
                     .onChange(of: selectedIndex) { _, index in
-                        guard index >= 0, index < flatCommands.count else { return }
+                        // Batch P: flatCommands rebuilds every section,
+                        // matcher included; the bounds check and the
+                        // row it scrolls to read one copy.
+                        let commands = flatCommands
+                        guard index >= 0, index < commands.count else { return }
                         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.12)) {
-                            proxy.scrollTo(flatCommands[index].id.rawValue, anchor: .center)
+                            proxy.scrollTo(commands[index].id.rawValue, anchor: .center)
                         }
                     }
                 }
@@ -268,14 +316,16 @@ struct CommandCenterView: View {
     }
 
     private func moveSelection(_ delta: Int) {
-        guard !flatCommands.isEmpty else { return }
-        selectedIndex = max(0, min(flatCommands.count - 1, selectedIndex + delta))
+        let commands = flatCommands
+        guard !commands.isEmpty else { return }
+        selectedIndex = max(0, min(commands.count - 1, selectedIndex + delta))
         HapticEngine.shared.play(.selection)
     }
 
     private func executeSelected() {
-        guard selectedIndex >= 0, selectedIndex < flatCommands.count else { return }
-        run(flatCommands[selectedIndex])
+        let commands = flatCommands
+        guard selectedIndex >= 0, selectedIndex < commands.count else { return }
+        run(commands[selectedIndex])
     }
 
     private func pageRow(_ page: CommandPage) -> some View {
@@ -299,7 +349,7 @@ struct CommandCenterView: View {
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 10)
-            .frame(minHeight: 48)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(ModulaPressStyle(scale: 0.98, haptic: .navigation))
@@ -313,6 +363,71 @@ struct CommandCenterView: View {
         query = ""
         selectedIndex = 0
         notice = nil
+    }
+
+    // MARK: - Favourites (pinned commands)
+
+    /// The pinned strip: one tap runs the command, a long press removes
+    /// it. Pins are the user's own curation, stored on this device only.
+    private var favouritesStrip: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("FAVOURITES")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.leading, 20)
+                .accessibilityAddTraits(.isHeader)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(pinnedCommands) { command in
+                        Button {
+                            run(command)
+                        } label: {
+                            Label(command.title, systemImage: command.icon.systemName)
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .modulaGlass(in: Capsule(), interactive: true)
+                        }
+                        .buttonStyle(ModulaPressStyle(scale: 0.97, haptic: .navigation))
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                app.commandRecents.unpin(command.id)
+                            } label: {
+                                Label("Remove from Favourites", systemImage: "pin.slash")
+                            }
+                        }
+                        .accessibilityLabel("Pinned: \(command.title)")
+                        .accessibilityHint("Runs the command. Long press to remove it from Favourites.")
+                        .accessibilityIdentifier("command.pin.\(command.id.rawValue)")
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+        .padding(.bottom, 8)
+        .accessibilityIdentifier("command.favourites")
+    }
+
+    /// Long-press menu for any command row: pin it to the Favourites
+    /// strip, or take it back off. The store refuses commands that must
+    /// not be remembered (share payloads, free-form searches), so those
+    /// rows simply never appear in the strip.
+    @ViewBuilder
+    private func pinMenu(for command: ModulaCommand) -> some View {
+        if app.commandRecents.isPinned(command.id) {
+            Button(role: .destructive) {
+                app.commandRecents.unpin(command.id)
+            } label: {
+                Label("Remove from Favourites", systemImage: "pin.slash")
+            }
+        } else {
+            Button {
+                app.commandRecents.pin(command)
+            } label: {
+                Label("Pin to Favourites", systemImage: "pin")
+            }
+        }
     }
 
     private func run(_ shown: ModulaCommand) {
@@ -329,21 +444,27 @@ struct CommandCenterView: View {
             AccessibilityNotification.Announcement(message).post()
             return
         }
+        // In the central sheet the executor's transition owns the
+        // dismissal (queue, clear, run from onDismiss); dismissing here
+        // too is what killed the composer it had just queued. Pushed as
+        // a route, a route destination first takes this view off the
+        // path and a presentation leaves it underneath: dismiss() after
+        // either popped the destination just opened.
         let outcome = CommandExecutor.execute(
             command,
             navigation: app.navigation,
             signedIn: app.auth.isSignedIn,
-            ownIdentity: app.ownIdentitySharePayload
+            ownIdentity: app.ownIdentitySharePayload,
+            beforeOpeningRoute: { leavePushedCommandForRoute() }
         ) { presentation in
-            app.navigation.presented = presentation
+            app.navigation.present(presentation)
         }
         switch outcome {
         case .executed:
             app.commandRecents.record(command)
             HapticEngine.shared.play(.confirmation)
-            dismiss()
         case .requiresSignIn(let route):
-            dismiss()
+            leavePushedCommandForRoute()
             app.navigation.requestAuthentication(returningTo: route)
         case .unavailable, .unsupported:
             HapticEngine.shared.play(.failure)
@@ -373,35 +494,39 @@ struct CommandCenterView: View {
         }
     }
 
+    /// One segmented control for the three modes (plus Lock when App
+    /// Lock is on) instead of a row of separate pills. The selection is
+    /// momentary: a segment fires its action and the control springs
+    /// back to unselected, because these are actions, not a state.
     private var quickActions: some View {
-        HStack(spacing: 10) {
+        Picker("Quick actions", selection: $quickSelection) {
             if canRefreshUnderlying {
-                quickActionButton(title: "Refresh", symbol: "arrow.clockwise") { refreshUnderlying() }
+                Label("Refresh", systemImage: "arrow.clockwise").tag("refresh")
             }
-            quickActionButton(title: "Search", symbol: "magnifyingglass") { openSearch() }
-            quickActionButton(title: "AI Mode", symbol: "pencil.and.scribble") { openIntelligence() }
+            Label("Search", systemImage: "magnifyingglass").tag("search")
+            Label("AI Mode", systemImage: "pencil.and.scribble").tag("ai")
             // Only when App Lock is on: lock Modula straight from the palette.
             if app.appLock.enabled {
-                quickActionButton(title: "Lock", symbol: "lock.fill") { lockNow() }
+                Label("Lock", systemImage: "lock.fill").tag("lock")
             }
         }
+        .pickerStyle(.segmented)
+        .labelsHidden()
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
-        .accessibilityIdentifier("command.quickActions")
-    }
-
-    private func quickActionButton(title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: symbol)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
-                .modulaGlass(in: Capsule(), interactive: true)
+        .onChange(of: quickSelection) { _, value in
+            guard !value.isEmpty else { return }
+            quickSelection = ""
+            HapticEngine.shared.play(.navigation)
+            switch value {
+            case "refresh": refreshUnderlying()
+            case "search": openSearch()
+            case "ai": openIntelligence()
+            case "lock": lockNow()
+            default: break
+            }
         }
-        .buttonStyle(ModulaPressStyle(scale: 0.98, haptic: .navigation))
-        .accessibilityLabel(title)
+        .accessibilityIdentifier("command.quickActions")
     }
 
     /// Refreshes the feed underneath the sheet, mirroring that feed's own
@@ -413,18 +538,20 @@ struct CommandCenterView: View {
         switch route {
         case .home(let feedID):
             Task {
-                if let mode = HomeMode(rawValue: feedID) {
-                    await app.home.refresh(mode, signedIn: app.auth.isSignedIn)
-                } else {
-                    await app.feeds.refreshFeed(feedID)
+                await ModulaToastCenter.shared.runRefresh {
+                    if let mode = HomeMode(rawValue: feedID) {
+                        await app.home.refresh(mode, signedIn: app.auth.isSignedIn)
+                    } else {
+                        await app.feeds.refreshFeed(feedID)
+                    }
+                    await app.stories.refresh()
                 }
-                await app.stories.refresh()
                 HapticEngine.shared.play(.lightImpact)
                 ModulaMascotEvent.post(.refresh)
             }
         case .discover(let scope):
             Task {
-                await app.discover.refresh(scope)
+                await ModulaToastCenter.shared.runRefresh { await app.discover.refresh(scope) }
                 HapticEngine.shared.play(.confirmation)
             }
         default:
@@ -441,13 +568,21 @@ struct CommandCenterView: View {
         }
     }
 
+    /// The pushed route leaving for another route: off the path first,
+    /// never a dismiss() after the destination has opened. In the sheet
+    /// this is a no-op and the central transition owns the dismissal.
+    private func leavePushedCommandForRoute() {
+        if isPushedRoute { app.navigation.removePushedCommandRoute() }
+    }
+
     private func openSearch() {
+        leavePushedCommandForRoute()
         app.navigation.openWhenPresentationClears(.search(.root(nil)))
-        dismiss()
     }
 
     private func openIntelligence() {
-        // Presenting replaces this sheet (presented is a single slot).
+        // A presentation: the central transition dismisses the sheet
+        // first, and the pushed route stays underneath the new sheet.
         PresentationCoordinator.present(.intelligenceChat, in: app.navigation)
     }
 
@@ -477,7 +612,7 @@ struct CommandCenterView: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
-            .frame(minHeight: 48)
+            .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(ModulaPressStyle(scale: 0.98, haptic: .navigation))
@@ -506,15 +641,15 @@ struct CommandCenterView: View {
             title: product.name,
             subtitle: app.catalogue.installedIDs.contains(product.id) ? "Installed" : "Module"
         ) {
-            app.navigation.open(.productHub(.module(product.id, .overview)))
-            dismiss()
+            leavePushedCommandForRoute()
+            app.navigation.openWhenPresentationClears(.productHub(.module(product.id, .overview)))
         }
     }
 
     private func open(_ hit: SearchHit) {
         guard let destination = hit.destination else { return }
-        app.navigation.open(destination)
-        dismiss()
+        leavePushedCommandForRoute()
+        app.navigation.openWhenPresentationClears(destination)
     }
 }
 
@@ -543,15 +678,27 @@ struct CommandSearchField: View {
 
 struct CommandSectionView<Content: View>: View {
     let title: String
+    /// Optional quiet action at the section header's trailing edge
+    /// (Recent's Clear). Nil for every other section.
+    var headerActionTitle: String? = nil
+    var headerAction: (() -> Void)? = nil
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title.uppercased())
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.leading, 4)
-                .accessibilityAddTraits(.isHeader)
+            HStack(alignment: .firstTextBaseline) {
+                Text(title.uppercased())
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                if let headerActionTitle, let headerAction {
+                    Button(headerActionTitle, action: headerAction)
+                        .font(.caption.weight(.semibold))
+                        .accessibilityLabel("\(headerActionTitle) \(title.lowercased())")
+                }
+            }
+            .padding(.leading, 4)
             content
         }
     }
@@ -590,7 +737,7 @@ struct CommandRow: View {
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 10)
+            .padding(.vertical, 6)
             .frame(minHeight: 44)
             .background(selected ? app.appearance.liveAccent.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .contentShape(Rectangle())
@@ -660,8 +807,7 @@ struct CreateActionPicker: View {
                     .accessibilityIdentifier("create.live")
                 }
                 Button {
-                    dismiss()
-                    app.navigation.open(.audioRooms(.list))
+                    app.navigation.openWhenPresentationClears(.audioRooms(.list))
                 } label: {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
@@ -705,19 +851,21 @@ struct CreateActionPicker: View {
             availability: item.availability,
             action: item.action
         )
+        // The picker is only ever the central sheet: the executor queues
+        // the composer or route, clears the sheet, and onDismiss
+        // delivers it. No dismiss() here, or the queued destination dies
+        // with the picker (the Create flicker).
         let outcome = CommandExecutor.execute(
             command,
             navigation: app.navigation,
             signedIn: app.auth.isSignedIn,
             ownIdentity: app.ownIdentitySharePayload
         ) { presentation in
-            app.navigation.presented = presentation
+            app.navigation.present(presentation)
         }
         if outcome == .executed {
             HapticEngine.shared.play(.confirmation)
-            dismiss()
         } else if case .requiresSignIn(let route) = outcome {
-            dismiss()
             app.navigation.requestAuthentication(returningTo: route)
         }
     }

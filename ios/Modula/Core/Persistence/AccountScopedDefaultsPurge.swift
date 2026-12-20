@@ -167,6 +167,7 @@ enum AccountScopedDefaultsPurge {
         // is a §2b device preference and survives; the data it enabled does not)
         "browser.history.v1",
         "browser.readingPositions.v1",
+        "browser.reader.positions.v1",
         "browser.siteZoom.v1",
         "browser.reader.autoDomains",
         "browser.extensions.installed",
@@ -176,6 +177,7 @@ enum AccountScopedDefaultsPurge {
         // The messaging, activity and reel stores also drop their in-memory copies in their
         // account-change resets, so a later save cannot rewrite these.
         "messages.hidden.v1",
+        "messages.hiddenPriorLevels.v1",
         "messages.archived.v1",
         "messages.lastRead.v1",
         "messages.outgoingColor.v1",
@@ -211,6 +213,16 @@ enum AccountScopedDefaultsPurge {
         // a composer next opens. ComposerDockStore is reset in memory
         // first in AppEnvironment, so a later save cannot rewrite it.
         "composer.dock.v1",
+        // modula keyboard learned words: the departing account's words,
+        // per identity inside one blob. Purged whole on the switch.
+        "keyboard.learnedWords.v1",
+        // Find 403: the pre-403 global comment order, now only a
+        // one-way inheritance for the primary identity.
+        "comments.sort",
+        // Find 352: named Appearance looks. The dials are device
+        // preferences, but the names are the departing person's words;
+        // AppearanceStore also drops its in-memory copy on the switch.
+        "modula.native.appearance.namedLooks.v1",
     ]
 
     // MARK: Prefix families (scanned via dictionaryRepresentation)
@@ -228,14 +240,24 @@ enum AccountScopedDefaultsPurge {
         // the draft-text family above so text export never includes the
         // quoted excerpt; purged with the account all the same.
         "comments.draft-context.",
+        // Find 403: per-identity comment order; the key carries the
+        // acting actor id, so it goes with the account.
+        "comments.sort.v1.",
         // Moliboo care / life, one slot per character kind ID
         "moliboo.care.v1.",
         "moliboo.life.v1.",
         "moliboo.greeting.shown.",
         "moliboo.genesis.completed.v1.",
+        // Birth journey answers + hand-ticked starter plan, one slot per
+        // account ID (MolibooBirthJourneyStore): the key names the
+        // departed account and its choices, so it goes on the switch.
+        "moliboo.birth.journey.v1.",
         // Resident wardrobe look, one slot per account ID: the key carries
         // the departed identity, so account-keying alone is not a purge.
         "moliboo.resident.wearables.v1.",
+        // The Moliboo Room, one slot per account ID: the departing
+        // account's room goes with them, like the look above.
+        "moliboo.room.v1.",
         // Moliboo voice volume and off, one slot per account ID.
         "moliboo.voice.settings.v1.",
         // Outfit-of-the-day, one slot per day/kind (A0 review blocker 8)
@@ -257,6 +279,26 @@ enum AccountScopedDefaultsPurge {
         // (ProductHubSpineHintStore): the key carries the departed
         // identity, so it goes with the account like the rest.
         "productHub.spine.hintSeen.v1.",
+        // Identity shelf choices (find 399), one slot per account
+        // handle and visited identity: the keys themselves name the
+        // departing account and every identity it browsed.
+        "identity.shelf-choice.v1.",
+        // Identity tab layouts, one slot per account handle, visited
+        // identity and tab: the keys name the departing account and
+        // every identity it rearranged.
+        "identity.tab-layout.v1.",
+        // Identity widget order and hidden set, one slot per account
+        // handle and identity: the keys name the departing account.
+        "identity.widgets.v1.",
+        // Identity layout and transparent mode, one slot per account
+        // handle and identity: the keys name the departing account.
+        "identity.surface.v1.",
+        // Identity tab submenu choices, one slot per account
+        // handle, identity and tab: the keys name the departing
+        // account and every identity it arranged.
+        "identity.tab-submenu.v1.",
+        // Find 548: saved legal-document section, one slot per document.
+        "settings.legal.readingPlace.v1.",
     ]
 
     // MARK: Widget App-Group suite (Lab30WidgetSnapshot.appGroup)

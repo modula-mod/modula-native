@@ -147,7 +147,11 @@ final class CameraEffectStore {
         let builtInOrder = CameraEffect.builtInPack().map(\.id)
         effects = byID.values
             .filter { effect in
-                effect.serverID != nil || !serverTitles.contains(effect.title.lowercased())
+                // Keep what the repository actually returned, by id:
+                // serverID is nil for the local repository's built-ins,
+                // and keying on it erased the whole browser. A built-in
+                // stand-in still steps aside: different id, same title.
+                serverOrder[effect.id] != nil || !serverTitles.contains(effect.title.lowercased())
             }
             .sorted { a, b in
                 let aServer = serverOrder[a.id] ?? Int.max

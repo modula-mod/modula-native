@@ -21,15 +21,34 @@ struct ProfileView: View {
     /// Round 15: the own-profile checklist card, hidden for good once dismissed.
     @AppStorage("profile.strength.dismissed.v1") private var strengthDismissed = false
     @State private var mutualsMemo = ProfileMutualsMemo()
+    /// This identity's saved widget order, read once per revision.
+    @State private var widgetMemo = IdentityWidgetLayoutMemo()
+    @AppStorage(IdentityWidgetLayoutStore.revisionKey) private var widgetRevision = 0
+    @AppStorage(IdentityTabSubmenuStore.revisionKey) private var submenuRevision = 0
+    @AppStorage(IdentitySurfaceStore.revisionKey) private var surfaceRevision = 0
+    @State private var surfaceMemo = IdentitySurfaceMemo()
     @Environment(\.accessibilityReduceTransparency) private var navReduceTransparency
     @Environment(\.accessibilityReduceMotion) private var navReduceMotion
     @AppStorage(MascotProfileSettings.showOnProfileKey) private var showProfileMascot = true
-    @State private var confirmsBlock = false
-    @State private var confirmsReport = false
-    @State private var mediaViewer: ModulaMediaViewerItem?
+    @State private var showsIdentityMenu = false
+    @State private var identityMenuInitialMode: IdentityMenuMode = .menu
+    /// The ellipsis button's measured frame, global: the dropdown
+    /// drops from the button itself, in a tab, pushed, and inside
+    /// the identity panel alike.
+    @State private var identityMenuAnchor: CGRect = .zero
+    @State private var mediaViewer: IdentityPictureViewerContext?
+    /// Picture/cover history (server #558), loaded only when the
+    /// capability and the list both really succeeded. While that
+    /// work is held this never loads and nothing gated renders.
+    @State private var identityMediaStore = IdentityMediaStore()
+    /// A viewer door that opens after the cover has gone: the media
+    /// workspace, or the standing Report identity dialog.
+    @State private var pendingMediaAction: ProfileMediaWorkspaceAction?
+    @State private var pendingReportIdentity = false
     @State private var mediaAction: ProfileMediaWorkspaceAction?
     @State private var showsShareSheet = false
     @State private var showsModulaCode = false
+    @State private var showsIdentityAbout = false
     @State private var showsProfiles = false
     @State private var showsIdentities = false
     /// The owned identity whose real management detail is up, if any.
@@ -58,30 +77,34 @@ struct ProfileView: View {
     /// shelf landing is measured against the rect `scrollTo`
     /// actually aligns in, not the window.
     @State private var shelfViewport = ProfileShelfViewport()
-    /// The shelf bar's measured height (the custom-tab row makes
-    /// the owner's bar taller than the nominal 54).
-    @State private var shelfBarHeight: CGFloat = 54
+    /// The text row's measured height: 48 points, taller at
+    /// accessibility text sizes.
+    @State private var shelfBarHeight: CGFloat = 48
     @State private var showsTabEditor = false
     /// Custom profile tab selected in the shelf (DESIGN §10.4); nil means a
     /// built-in shelf is showing.
     @State private var selectedCustomTab: ProfileTabDto?
-    @State private var monetisationStatus: MonetisationStatus?
-    @State private var myMonetisationSubscription: CreatorSubscription?
-    @State private var monetisationSheet: ProfileMonetisationSheet?
     @State private var followBusy = false
     /// People-list rows with a follow/unfollow request in flight.
     @State private var followBusyIDs: Set<String> = []
-    @State private var copiedBanner = false
     /// Dominant colour of the real avatar image; tints the aurora hero and glow ring.
     @State private var avatarTint: Color?
     @State private var contentTab: ProfileContentTab = .posts
     @State private var shelf: ProfileShelfTab = .posts
+    /// This viewer's remembered shelf views for this identity
+    /// (find 399), loaded once the real handle is known.
+    @State private var shelfChoice = IdentityShelfChoice()
+    @State private var shelfChoiceHandle: String?
     @State private var showsFrames = false
     @State private var showsRecap = false
     @Namespace private var shelfNamespace
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
     @Environment(\.colorScheme) private var colorScheme
-    @AppStorage("profile.postLayout") private var postLayoutRaw = ProfilePostLayout.grid.rawValue
+    /// This viewer's posts layout for this identity's Posts tab,
+    /// loaded with the shelf choice once the real handle is known.
+    @State private var postLayoutChoice: ProfilePostLayout = .grid
+    /// The standing device-wide media tile size the grids read.
+    @AppStorage(ModulaGridSize.storageKey) private var gridSizeRaw = ModulaGridSize.standard.rawValue
     #if DEBUG
     /// DEBUG-only: `--debug-autoscroll` scrolls the page for screen recordings.
     @State private var debugScrollPosition = ScrollPosition(edge: .top)
@@ -180,6 +203,29 @@ struct ProfileView: View {
     /// personal, organisation, team, a page with its category, or a
     /// plain unknown. The primary is personal by proven fact; everyone
     /// else is read as the DTO sent them.
+    /// The surface this identity is shown with. Only the owner's own
+    /// device holds a choice, so visitor preview and everyone else
+    /// get the expressive default, opaque -- the same honesty as the
+    /// widget order. Company, Page and Team surfaces never read it.
+    private func surfaceChoice(_ profile: ModulaProfile) -> IdentitySurfaceChoice {
+        guard isOwnProfile, !app.profile.visitorPreviewActive else {
+            return IdentitySurfaceChoice()
+        }
+        return surfaceMemo.choice(account: accountHandle, handle: profile.handle,
+                                  revision: surfaceRevision)
+    }
+
+    private func isExpressive(_ profile: ModulaProfile) -> Bool {
+        surfaceChoice(profile).resolvedLayout == .expressive
+    }
+
+    private func isTransparent(_ profile: ModulaProfile) -> Bool {
+        IdentityTransparentPolicy.isActive(
+            requested: surfaceChoice(profile).wantsTransparent,
+            systemReduceTransparency: navReduceTransparency,
+            inAppReduceTransparency: app.appearance.contrastTransparency == .reduceTransparency)
+    }
+
     private func presentation(_ profile: ModulaProfile) -> IdentityPresentation {
         profile.presentation(isPrimary: relationship == .primary)
     }
@@ -223,6 +269,22 @@ struct ProfileView: View {
             }
             landOnRoutedShelfIfNeeded()
         }
+        .task(id: "\(accountHandle ?? "")|\(profile?.handle ?? "")") {
+            guard let profile else { return }
+            let handle = profile.handle
+            let key = "\(accountHandle ?? "")|\(handle)"
+            guard shelfChoiceHandle != key else { return }
+            shelfChoiceHandle = key
+            var choice = IdentityShelfChoiceStore.load(account: accountHandle, handle: handle)
+            choice.apply(section: section)
+            // Against the routed or initial shelf this opening
+            // actually lands on, never a fixed Posts-then-Media
+            // order the tab out of sight could win.
+            shelfChoice = reconciled(choice, handle: handle,
+                                     active: selectedShelf(profile))
+            postLayoutChoice = IdentityTabLayoutStore.load(
+                account: accountHandle, handle: handle, tab: .posts)
+        }
         .task(id: profile?.avatarURL) {
             if isOwnProfile, let profile {
                 // Lets every ModulaAvatar of "me" carry the open-to arc frame.
@@ -235,6 +297,44 @@ struct ProfileView: View {
             }
             avatarTint = await ModulaImageTint.tint(for: url, cacheKey: "tint:\(url.path)", client: app.client)
         }
+        .task(id: "\(profile?.id ?? "")|\(profile?.avatarURL?.absoluteString ?? "")|\(profile?.coverURL?.absoluteString ?? "")") {
+            // The gated history, re-read when the current picture or
+            // cover really changes. On a server without it this is
+            // one cached /v1/meta answer and nothing renders.
+            guard let profile else { return }
+            await identityMediaStore.load(
+                profileID: profile.id, client: app.client, force: true)
+        }
+        .task(id: "mute|\(app.auth.account?.accountId ?? "")|\(profile?.id ?? "")") {
+            guard app.auth.isSignedIn, profile != nil, relationship.showsStrangerActions else { return }
+            await app.profile.loadMuteStateIfNeeded()
+        }
+        .onChange(of: submenuRevision) { _, _ in
+            // A submenu edit applies at once: a view or sort just
+            // hidden never stays on show under a menu that no
+            // longer names it.
+            guard let profile else { return }
+            let handle = profile.handle
+            let next = reconciled(shelfChoice, handle: handle,
+                                  active: selectedShelf(profile))
+            if next != shelfChoice {
+                shelfChoice = next
+                IdentityShelfChoiceStore.save(next, account: accountHandle, handle: handle)
+            }
+        }
+        .onChange(of: profile.map { selectedShelf($0) }) { _, active in
+            // The shelf on show can move without a tap -- a routed
+            // transient landing, or a brand page opening on its
+            // media once real media arrives -- so the shared sort
+            // follows it there too, once this identity's stored
+            // choice is the one in hand. A tap already applied
+            // that tab's default, so this never overrules a choice.
+            guard let profile, let active,
+                  shelfChoiceHandle == "\(accountHandle ?? "")|\(profile.handle)"
+            else { return }
+            let next = reconciled(shelfChoice, handle: profile.handle, active: active)
+            if next != shelfChoice { shelfChoice = next }
+        }
         .onChange(of: app.auth.account?.accountId) { _, _ in
             Task { await bootstrap() }
         }
@@ -246,35 +346,10 @@ struct ProfileView: View {
         }
         .overlay(alignment: .bottom) {
             if let message = app.profile.actionError {
-                Label(message, systemImage: "exclamationmark.triangle")
-                    .font(.footnote.weight(.semibold))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .modulaGlass(in: Capsule(), interactive: false)
-                    .padding(.bottom, 12)
-                    .onTapGesture { app.profile.clearActionError() }
-                    .accessibilityIdentifier("profile.banner")
-            }
-        }
-        .confirmationDialog("Block this identity?", isPresented: $confirmsBlock, titleVisibility: .visible) {
-            Button("Block", role: .destructive) {
-                Task {
-                    await app.profile.block(identity: identity, handleHint: profile?.handle ?? accountHandle)
+                ModulaErrorBanner(message: message, identifier: "profile.banner") {
+                    app.profile.clearActionError()
                 }
             }
-            Button("Cancel", role: .cancel) {}
-        }
-        .confirmationDialog("Report this identity?", isPresented: $confirmsReport, titleVisibility: .visible) {
-            Button("Report spam", role: .destructive) {
-                Task { await reportProfile(category: "spam") }
-            }
-            Button("Report harassment", role: .destructive) {
-                Task { await reportProfile(category: "harassment") }
-            }
-            Button("Report other", role: .destructive) {
-                Task { await reportProfile(category: "other") }
-            }
-            Button("Cancel", role: .cancel) {}
         }
         .profileMediaWorkspace(profile: profile, action: $mediaAction) { kind in
             guard let profile else { return }
@@ -283,8 +358,27 @@ struct ProfileView: View {
             case .cover: openCoverViewer(profile)
             }
         }
-        .fullScreenCover(item: $mediaViewer) { item in
-            ModulaMediaViewer(items: [item], initialID: item.id) {
+        .fullScreenCover(item: $mediaViewer, onDismiss: {
+            if let pending = pendingMediaAction {
+                pendingMediaAction = nil
+                mediaAction = pending
+            } else if pendingReportIdentity {
+                pendingReportIdentity = false
+                openIdentityMenu(.report)
+            }
+        }) { context in
+            IdentityPictureViewer(
+                profile: context.profile, kind: context.kind,
+                standing: context.standing, store: identityMediaStore,
+                onOwnerAction: { action in
+                    pendingMediaAction = action
+                    mediaViewer = nil
+                },
+                onReportIdentity: {
+                    pendingReportIdentity = true
+                    mediaViewer = nil
+                }
+            ) {
                 mediaViewer = nil
             }
         }
@@ -301,30 +395,6 @@ struct ProfileView: View {
             }
             .modulaSheetStyle()
         }
-        .sheet(item: $monetisationSheet) { sheet in
-            Group {
-                switch sheet {
-                case .subscribe(let tiers, let viewerSubscription, let currency):
-                    if let profile {
-                        ModulaSheet(sizing: .form) {
-                            SubscribeSheet(handle: profile.handle, displayName: profile.displayName, tiers: tiers, viewerSubscription: viewerSubscription, currency: currency) {
-                                monetisationSheet = nil
-                                Task { await loadMonetisationState(for: profile) }
-                            }
-                        }
-                    }
-                case .tip(let currency):
-                    if let profile {
-                        ModulaSheet(sizing: .form) {
-                            TipSheet(handle: profile.handle, displayName: profile.displayName, currency: currency) {
-                                monetisationSheet = nil
-                            }
-                        }
-                    }
-                }
-            }
-            .modulaSheetStyle()
-        }
         .sheet(isPresented: $showsModulaCode) {
             Group {
                 // Shared-sheet step 5.
@@ -336,6 +406,20 @@ struct ProfileView: View {
                 }
             }
             .modulaSheetStyle()
+            }
+        }
+        .sheet(isPresented: $showsIdentityAbout, onDismiss: {
+            if pendingReportIdentity {
+                pendingReportIdentity = false
+                openIdentityMenu(.report)
+            }
+        }) {
+            if let profile {
+                IdentityAboutView(
+                    handle: profile.handle, profile: profile,
+                    isPrimary: relationship == .primary,
+                    canReport: relationship.showsStrangerActions,
+                    onReport: { pendingReportIdentity = true })
             }
         }
         .sheet(isPresented: $showsProfiles) {
@@ -388,8 +472,21 @@ struct ProfileView: View {
             }
             .modulaSheetStyle()
         }
-        .sheet(isPresented: $showsTabEditor) {
-            ProfileTabsEditorView()
+        // The editor writes the server tab set; closing it re-reads
+        // the real identity, so a created, renamed, hidden or
+        // reordered tab stands in the row at once instead of the
+        // stale DTO this screen opened with.
+        .sheet(isPresented: $showsTabEditor, onDismiss: { Task { await refreshCurrent() } }) {
+            // Large, always: with no detent the editor opened
+            // part-height and its last rows stood cut at the
+            // bottom of the screen (2026-12-15 video). The people
+            // shelves on show go in too, so the editor accounts
+            // for every word in the row.
+            ProfileTabsEditorView(peopleTitles: shelfTabs
+                .filter { [.followers, .following, .connections, .links].contains($0) }
+                .map(\.title), account: accountHandle, handle: profile?.handle)
+                .presentationDetents([.large])
+                .modulaSheetStyle()
         }
         .sheet(isPresented: $showsFrames) {
             Group {
@@ -408,17 +505,90 @@ struct ProfileView: View {
             // December when a recap already exists.
             await app.recap.checkAvailabilityIfNeeded()
         }
-        .overlay(alignment: .top) {
-            if copiedBanner {
-                Text("Link copied")
-                    .font(.footnote.weight(.semibold))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .modulaGlass(in: Capsule(), interactive: false)
-                    .padding(.top, 56)
-                    .transition(.opacity)
+        .overlay(alignment: .bottom) {
+            if let profile, relationship.showsStrangerActions,
+               app.profile.muteState(profileID: profile.id).isMuted, !showsIdentityMenu {
+                HStack(spacing: 10) {
+                    Image(systemName: "speaker.slash.fill")
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Muted").font(.subheadline.weight(.semibold))
+                        Text("Their posts stay out of your feeds.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Button("Unmute") { toggleMute(profile) }
+                        .font(.subheadline.weight(.semibold))
+                        .disabled(app.profile.isMuteBusy(profileID: profile.id))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .modulaChromePanel(in: Capsule())
+                .padding(.horizontal, 16)
+                .padding(.bottom, isIdentityPanelRoot ? 12
+                         : shellChromeMetrics.reservedBottomHeight + shellChromeMetrics.opticalClearance)
+                .transition(.opacity)
+                .accessibilityIdentifier("profile.mutedState")
             }
         }
+        .overlay {
+            // A dropdown, not a panel (Andrei, 2026-12-17): no dim
+            // over the page, no header card -- the glass menu drops
+            // from the measured ellipsis button, trailing edges
+            // aligned, bounded by the room under it. An outside tap
+            // still closes it; the layer that catches that tap
+            // paints nothing.
+            if showsIdentityMenu, let profile {
+            GeometryReader { geo in
+                let placement = IdentityMenuDropdownLayout.placement(
+                    containerSize: geo.size,
+                    containerOrigin: geo.frame(in: .global).origin,
+                    anchor: identityMenuAnchor,
+                    menuWidth: IdentityMenuDropdownLayout.width(
+                        availableWidth: geo.size.width,
+                        accessibilitySize: profileTypeSize.isAccessibilitySize))
+                ZStack(alignment: .topLeading) {
+                    Color.clear
+                        .ignoresSafeArea()
+                        .contentShape(Rectangle())
+                        .onTapGesture { closeIdentityMenu() }
+                        .accessibilityLabel("Close identity options")
+                        .accessibilityAddTraits(.isButton)
+                    IdentityMenuDropdown(
+                        profile: profile,
+                        layout: identityMenuLayout(profile),
+                        availableSize: CGSize(width: geo.size.width,
+                                              height: placement.availableHeight),
+                        initialMode: identityMenuInitialMode,
+                        subtitle: { identityMenuSubtitle($0, profile: profile) },
+                        onAction: { handleIdentityMenuAction($0, profile: profile) },
+                        onBlock: {
+                            let done = await app.profile.block(
+                                identity: identity, handleHint: profile.handle)
+                            if done {
+                                app.navigation.flash("Blocked @\(profile.handle)", symbol: "hand.raised.fill")
+                            }
+                            return done
+                        },
+                        onReport: { category, details in
+                            let done = await app.profile.report(
+                                identity: identity, handleHint: profile.handle,
+                                category: category, details: details)
+                            if done {
+                                app.navigation.flash("Report sent. Thank you.", symbol: "checkmark.shield")
+                            }
+                            return done
+                        },
+                        onClose: { closeIdentityMenu() })
+                    .offset(x: placement.leading, y: placement.top)
+                    .transition(systemReduceMotion
+                        ? .opacity
+                        : .scale(scale: 0.92, anchor: .topTrailing).combined(with: .opacity))
+                }
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            }
+            }
+        }
+        .animation(systemReduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.84),
+                   value: showsIdentityMenu)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("profile.\(section.rawValue)")
     }
@@ -604,8 +774,17 @@ struct ProfileView: View {
         // the two copies coincide exactly (both tops at windowSafeAreaTop + 44).
         .animation(ModulaEffectGate.reduceMotion(systemReduceMotion) ? nil : .easeOut(duration: 0.2), value: shelfPinned)
         .ignoresSafeArea(edges: .top)
+        // The ambient cover is a background and nothing else: as a
+        // ZStack child its picture sized the page (2026-12-17
+        // video). Behind it, the root modifier still answers the
+        // canvas in a tab and the panel's frost at the panel root.
+        .background {
+            if let profile, presentation(profile).isPersonal, isTransparent(profile) {
+                IdentityTransparentBackground(profile: profile, tint: heroTint)
+            }
+        }
         .modifier(ProfileRootBackgroundModifier(clear: isIdentityPanelRoot))
-        .environment(\.profileAccentColor, profile?.presentation.accent?.color)
+        .environment(\.profileAccentColor, IdentityLook.color(hex: profile?.coverColour, scheme: colorScheme) ?? profile?.presentation.accent.flatMap { IdentityLook.color(hex: $0.hex, scheme: colorScheme) })
         .modulaImmersiveSystemNavigation()
         .modulaSpatialSheetClose()
         .toolbar {
@@ -664,31 +843,28 @@ struct ProfileView: View {
                             .accessibilityLabel("Edit Identity")
                             .accessibilityIdentifier("profile.edit.toolbar")
                         }
-                        // The one identity menu (2026-12-13 video: a second
-                        // hero menu duplicated it with different labels and
-                        // material). Plain full-label sections, no icon
-                        // ControlGroup: short labels over cover art were
-                        // the low-contrast half of the fault.
-                        Menu {
-                            let menu = ProfileMoreMenuLayout(actions: ProfileContextActions.moreMenu(relationship: relationship, canManageIdentity: ownedIdentityRecord != nil, canActAs: managedActorID != nil), isOwn: relationship.isManaged)
-                            if !menu.row.isEmpty {
-                                Section {
-                                    ForEach(menu.row) { action in
-                                        moreMenuButton(action, profile: profile, short: false)
-                                    }
-                                }
-                            }
-                            ForEach(menu.sections.indices, id: \.self) { index in
-                                Section {
-                                    ForEach(menu.sections[index]) { action in
-                                        moreMenuButton(action, profile: profile, short: false)
-                                    }
-                                }
+                        // The one identity menu: a Liquid Glass
+                        // dropdown dropping from this ellipsis --
+                        // never a panel, and never the stock menu.
+                        // The glyph takes the group's whole cell, so
+                        // the frame measured below is the button the
+                        // person sees, not the dots inside it.
+                        Button {
+                            if showsIdentityMenu {
+                                closeIdentityMenu()
+                            } else {
+                                openIdentityMenu(.menu)
                             }
                         } label: {
                             Image(systemName: "ellipsis")
+                                .frame(width: ModulaHeaderActionGroup.cell,
+                                       height: ModulaHeaderActionGroup.cell)
+                                .contentShape(Rectangle())
                         }
-                        .accessibilityLabel("More")
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                            if frame != identityMenuAnchor { identityMenuAnchor = frame }
+                        }
+                        .accessibilityLabel("Identity options")
                         .accessibilityIdentifier("profile.more")
                     }
                 }
@@ -707,11 +883,19 @@ struct ProfileView: View {
     /// only the strip below. Reduce Transparency is opaque in both.
     private var headerBlur: some View {
         let header = ProfileFullBleedMetrics.windowSafeAreaTop + 44
-        // The measured bar, not the nominal 54: the owner's
-        // custom-tab row rides under the shelves, and the blur must
-        // hold through all of it.
+        // The measured row, not a nominal height: accessibility
+        // text sizes grow it, and the backdrop must hold through
+        // all of it.
         let protectedHeight = header + (shelfPinned ? shelfBarHeight : 0)
-        let totalHeight = header + (shelfPinned ? shelfBarHeight + 30
+        // 56 pt of progressive fade under the pinned identity
+        // menu (Andrei, 2026-12-15), not 30: the shared
+        // theme-matched ModulaEdgeBlur (canvas or panel frost,
+        // opaque under Reduce Transparency) holds full strength
+        // through the header and tabs, then melts the posts
+        // scrolling under it instead of cutting them on a line.
+        // It is a backdrop behind the row, never a filter over
+        // it, so View and Edit stay outside any filtered layer.
+        let totalHeight = header + (shelfPinned ? shelfBarHeight + 56
                                                 : ModulaEdgeBlur.restingFade)
         let solid = ProfileScrollMath.headerSolidFraction(protectedHeight: protectedHeight,
                                                           totalHeight: totalHeight)
@@ -793,18 +977,27 @@ struct ProfileView: View {
         return x * x * (3 - 2 * x)
     }
 
-    /// Avatar colour → profile accent → cover colour → app accent.
+    /// The identity's own look first, in this scheme's exact
+    /// contrast-checked variant (find 409); then the avatar colour,
+    /// a legacy accent in the same treatment, and the viewer's accent.
     private var heroTint: Color {
+        if let look = IdentityLook.color(hex: profile?.coverColour, scheme: colorScheme) { return look }
         if let avatarTint { return avatarTint }
-        if let accent = profile?.presentation.accent?.color { return accent }
-        if let hex = profile?.coverColour, !hex.isEmpty { return Color(hex: hex) }
+        if let accent = profile?.presentation.accent,
+           let colour = IdentityLook.color(hex: accent.hex, scheme: colorScheme) { return colour }
         return app.appearance.liveAccent
     }
 
     private var postLayout: Binding<ProfilePostLayout> {
         Binding(
-            get: { ProfilePostLayout(rawValue: postLayoutRaw) ?? .grid },
-            set: { postLayoutRaw = $0.rawValue }
+            get: { postLayoutChoice },
+            set: { layout in
+                postLayoutChoice = layout
+                if let handle = profile?.handle {
+                    IdentityTabLayoutStore.save(
+                        layout, account: accountHandle, handle: handle, tab: .posts)
+                }
+            }
         )
     }
 
@@ -941,7 +1134,9 @@ struct ProfileView: View {
             onManage: { managedIdentity = ownedIdentityRecord },
             onPageTeam: { pageManage = pageTarget(profile) },
             onFollowers: { openSection(.followers) },
-            onPosts: { openSection(.posts) }
+            onPosts: { openSection(.posts) },
+            onFollowing: { openSection(.following) },
+            onAboutIdentity: { showsIdentityAbout = true }
         ) {
             VStack(alignment: .leading, spacing: 8) {
                 Color.clear.frame(height: 0).id(ProfileIdentityFlow.shelfAnchorID)
@@ -971,8 +1166,10 @@ struct ProfileView: View {
                     .transition(.opacity)
                 }
 
-                ProfileInfoChips(profile: profile)
-                    .modulaPageEntrance(delay: 0.04)
+                if !isExpressive(profile) {
+                    ProfileInfoChips(profile: profile)
+                        .modulaPageEntrance(delay: 0.04)
+                }
 
                 let mutuals = mutualFollowers(profile)
                 if !mutuals.isEmpty {
@@ -982,14 +1179,32 @@ struct ProfileView: View {
                     .transition(.opacity)
                 }
 
-                AnyView(metrics(profile))
-                    .modulaPageEntrance(delay: 0.08)
+                if !isExpressive(profile) {
+                    AnyView(metrics(profile))
+                        .modulaPageEntrance(delay: 0.08)
+                }
 
                 AnyView(heroActions(profile))
                     .modulaPageEntrance(delay: 0.1)
 
                 AnyView(monetisationSupportRow(profile))
                     .modulaPageEntrance(delay: 0.11)
+
+                if isExpressive(profile) {
+                    IdentityExpressiveCards(
+                        profile: profile,
+                        isOwn: isOwnProfile && !app.profile.visitorPreviewActive,
+                        tint: heroTint,
+                        canOpenPosts: shelfSet.canOpen(.posts),
+                        canOpenModules: shelfSet.canOpen(.modules),
+                        transparent: isTransparent(profile),
+                        onPosts: { openSection(.posts) },
+                        onFollowers: { openSection(.followers) },
+                        onFollowing: { openSection(.following) },
+                        onModules: { openSection(.modules) },
+                        onEdit: { openSection(.edit) })
+                    .modulaPageEntrance(delay: 0.115)
+                }
 
                 if isOwnProfile, !app.profile.visitorPreviewActive, !strengthDismissed {
                     let strength = ProfileStrength.evaluate(profile)
@@ -1010,61 +1225,34 @@ struct ProfileView: View {
                     }
                 }
 
-                AnyView(highlights(profile))
-                    .modulaPageEntrance(delay: 0.12)
-
                 // Levels & badges wait on Greenfield: flag-gated and fed `nil` until a producer exists.
                 if FeatureFlagRegistry.isEnabled("profile.progression"), let progression = profileProgression(profile) {
                     ProfileProgressionCard(progression: progression)
                         .modulaPageEntrance(delay: 0.13)
                 }
 
-                if isOwnProfile, !app.profile.visitorPreviewActive {
-                    ProfileShowcaseShelf()
-                        .modulaPageEntrance(delay: 0.13)
-                    creatorStudioRow
-                        .modulaPageEntrance(delay: 0.14)
+                // The blocks above the tabs, in the order this
+                // identity chose in Edit Identity (Andrei,
+                // 2026-12-16: "profile widgets like posting
+                // activity, etc / Need to edit them"). Only the
+                // owner's own device holds that choice, so visitor
+                // preview and everyone else keep the standing order.
+                ForEach(identityWidgets(profile)) { widget in
+                    identityWidgetView(widget, profile)
                 }
 
-                // P20 Year in Review: own profile only; the store decides
-                // visibility (December, or once a recap exists).
-                if isOwnProfile, !app.profile.visitorPreviewActive, app.recap.showsEntry {
-                    RecapEntryCard(year: app.recap.currentYear) {
-                        showsRecap = true
-                    }
-                    .modulaPageEntrance(delay: 0.135)
+                // Discover's real suggested people and its real follow
+                // action, on the owner's own expressive identity only.
+                // The gate is checked before mounting: the rail loads
+                // people in its task, so personalisation off or signed
+                // out must mean no rail, not a hidden one that fetched.
+                if IdentitySuggestedPeopleGate.shouldMount(
+                    isExpressive: isExpressive(profile), isOwn: isOwnProfile,
+                    visitorPreview: app.profile.visitorPreviewActive,
+                    isSignedIn: app.auth.isSignedIn,
+                    personalisationOn: ModulaPreferences.showsSuggestedPeople) {
+                    ModulaFollowSuggestionsRail()
                 }
-
-                if !session.modules.items.isEmpty {
-                    ProfileFeaturedModulesRow(
-                        products: session.modules.items,
-                        installedIDs: app.catalogue.installedIDs,
-                        showsSeeAll: shelfSet.canOpen(.modules),
-                        onOpen: openModule,
-                        onSeeAll: { openSection(.modules) }
-                    )
-                    .modulaPageEntrance(delay: 0.14)
-                }
-
-                let pinned = session.posts.items.filter(\.isPinned)
-                if !pinned.isEmpty {
-                    ProfilePinnedRail(posts: Array(pinned.prefix(6)))
-                        .modulaPageEntrance(delay: 0.15)
-                }
-
-                // Round 43: 12-week posting heatmap from the posts already loaded (memoised per profile).
-                if session.posts.items.count >= 3 {
-                    let activity = ProfileActivity.grid(
-                        for: String(describing: profile.id),
-                        posts: session.posts.items.map { (id: $0.id, createdAt: $0.createdAt) }
-                    )
-                    if activity.total >= 3 {
-                        ProfileActivityGridView(grid: activity)
-                            .modulaPageEntrance(delay: 0.16)
-                    }
-                }
-
-                AnyView(linksPreviewSection(profile))
             }
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.leading, leadingInteractionInset)
@@ -1073,8 +1261,76 @@ struct ProfileView: View {
             .padding(.bottom, 14)
     }
 
+    /// The visible blocks that have something to show, in the chosen
+    /// order. Highlights always mount when shown: their load lives in
+    /// the row itself, so gating on loaded stories would never load.
+    private func identityWidgets(_ profile: ModulaProfile) -> [IdentityWidget] {
+        let layout = isOwnProfile && !app.profile.visitorPreviewActive
+            ? widgetMemo.layout(account: accountHandle, handle: profile.handle,
+                                revision: widgetRevision)
+            : IdentityWidgetLayout()
+        let own = isOwnProfile && !app.profile.visitorPreviewActive
+        return layout.visible.filter { widget in
+            switch widget {
+            case .highlights: true
+            case .showcase, .creatorStudio: own
+            case .yearInReview: own && app.recap.showsEntry
+            case .featuredModules: !session.modules.items.isEmpty
+            case .pinnedPosts: session.posts.items.contains(where: \.isPinned)
+            case .postingActivity:
+                session.posts.items.count >= 3 && postingActivity(profile).total >= 3
+            case .links: !profile.publicLinks.isEmpty
+            }
+        }
+    }
+
+    /// Round 43: 12-week posting heatmap from the posts already loaded (memoised per profile).
+    private func postingActivity(_ profile: ModulaProfile) -> ProfileActivity.Grid {
+        ProfileActivity.grid(
+            for: String(describing: profile.id),
+            posts: session.posts.items.map { (id: $0.id, createdAt: $0.createdAt) }
+        )
+    }
+
+    /// One block, exactly as it always rendered; only its place and
+    /// presence are the owner's to choose.
+    private func identityWidgetView(_ widget: IdentityWidget, _ profile: ModulaProfile) -> AnyView {
+        switch widget {
+        case .highlights:
+            AnyView(highlights(profile).modulaPageEntrance(delay: 0.12))
+        case .showcase:
+            AnyView(ProfileShowcaseShelf().modulaPageEntrance(delay: 0.13))
+        case .creatorStudio:
+            AnyView(creatorStudioRow.modulaPageEntrance(delay: 0.14))
+        case .yearInReview:
+            // P20 Year in Review: own identity only; the store decides
+            // visibility (December, or once a recap exists).
+            AnyView(RecapEntryCard(year: app.recap.currentYear) {
+                showsRecap = true
+            }
+            .modulaPageEntrance(delay: 0.135))
+        case .featuredModules:
+            AnyView(ProfileFeaturedModulesRow(
+                products: session.modules.items,
+                installedIDs: app.catalogue.installedIDs,
+                showsSeeAll: shelfSet.canOpen(.modules),
+                onOpen: openModule,
+                onSeeAll: { openSection(.modules) }
+            )
+            .modulaPageEntrance(delay: 0.14))
+        case .pinnedPosts:
+            AnyView(ProfilePinnedRail(posts: Array(session.posts.items.filter(\.isPinned).prefix(6)))
+                .modulaPageEntrance(delay: 0.15))
+        case .postingActivity:
+            AnyView(ProfileActivityGridView(grid: postingActivity(profile))
+                .modulaPageEntrance(delay: 0.16))
+        case .links:
+            AnyView(linksPreviewSection(profile))
+        }
+    }
+
     /// Own-profile entry point for the Studio: create, reply, analytics
-    /// and earnings in one place.
+    /// in one place.
     private var creatorStudioRow: some View {
         Button {
             HapticEngine.shared.play(.navigation)
@@ -1087,7 +1343,7 @@ struct ProfileView: View {
                     .background(app.appearance.liveAccent.opacity(0.12), in: Circle())
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Creator Studio").font(.subheadline.weight(.semibold))
-                    Text("Create, reply, analytics and earnings").font(.caption).foregroundStyle(.secondary)
+                    Text("Create, reply and analytics").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
@@ -1103,6 +1359,15 @@ struct ProfileView: View {
     private func hero(_ profile: ModulaProfile) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             heroMedia(profile)
+            if isExpressive(profile) {
+                // Full width under the overlapping image, so the larger
+                // name has room for long names and handles.
+                ProfileIdentityBlock(profile: profile, showsFollowsYou: relationship.showsStrangerActions, part: .name, expressive: true)
+                    .padding(.horizontal, ModulaLayout.contentInset)
+                    .padding(.leading, leadingInteractionInset)
+                    .padding(.trailing, trailingInteractionInset)
+                    .padding(.top, 6)
+            }
             ProfileIdentityBlock(profile: profile, showsFollowsYou: relationship.showsStrangerActions, part: .details)
                 .padding(.horizontal, ModulaLayout.contentInset)
                 .padding(.leading, leadingInteractionInset)
@@ -1165,11 +1430,28 @@ struct ProfileView: View {
                 // driven by the scroll offset, so it behaves the same pushed or in the sheet.
                 .opacity(heroAvatarOpacity)
 
-                ProfileIdentityBlock(profile: profile, showsFollowsYou: relationship.showsStrangerActions, part: .name)
-                    .padding(.leading, ModulaLayout.contentInset + avatarSize + 12)
-                    .padding(.trailing, ModulaLayout.contentInset + trailingInteractionInset)
-                    .padding(.top, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !isExpressive(profile) {
+                    ProfileIdentityBlock(profile: profile, showsFollowsYou: relationship.showsStrangerActions, part: .name)
+                        .padding(.leading, ModulaLayout.contentInset + avatarSize + 12)
+                        .padding(.trailing, ModulaLayout.contentInset + trailingInteractionInset)
+                        .padding(.top, 8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                // The Thought bubble, anchored above the identity
+                // picture and separate from Focus. It renders nothing
+                // at all until the server capabilities and thought
+                // reads succeed (draft server PR #559, not live), so
+                // this changes no identity today. Visitor preview is
+                // left out entirely: the authenticated read would show
+                // the owner their own private thought and call it what
+                // a visitor sees.
+                if !(app.profile.visitorPreviewActive && isOwnProfile) {
+                    ThoughtIdentityBubble(actorID: profile.actorID, isOwn: isOwnProfile)
+                        .padding(.leading, ModulaLayout.contentInset + 28)
+                        .offset(y: -124)
+                        .zIndex(2)
+                }
             }
             // The pull's morph, answered below the cover too: avatar and
             // name grow two and a half percent about their own corner as
@@ -1220,20 +1502,20 @@ struct ProfileView: View {
         .accessibilitySortPriority(90)
     }
 
-    // MARK: - Creator monetisation (P2)
+    // MARK: - Creator dashboard and modula Money
 
-    /// Subscribe / Tip row on other people's profiles; a dashboard link on
-    /// your own (the dashboard states its own disabled state). The payment
-    /// buttons show only when the status says payments can actually be
-    /// accepted — monetisation on, provider configured, publishable key
-    /// sent (audit 17; a loaded status alone used to reveal them while
-    /// paid features were off). Whether this creator has monetisation
-    /// enabled is still enforced by the server when the fan acts: there is
-    /// no per-creator probe.
+    /// Your own identity keeps the Creator Dashboard door (real insights; its money sections
+    /// follow MoneyGate, so a normal user sees none) and gains the Money door, which
+    /// gates itself. Another person's identity gets only the accessible
+    /// Tip button, and only when `MoneyGate` allows it: absent for a
+    /// normal user today -- no money capability and no per-creator
+    /// eligibility probe -- and marked not working in a developer build.
+    /// The viewer's own status is never used to claim this creator can
+    /// receive tips, and subscriptions and tiers are not v1.
     @ViewBuilder
     private func monetisationSupportRow(_ profile: ModulaProfile) -> some View {
-        Group {
-            if isOwnProfile {
+        if isOwnProfile {
+            VStack(alignment: .leading, spacing: 0) {
                 Button {
                     app.navigation.open(.settings(.monetisation(.dashboard)))
                     HapticEngine.shared.play(.navigation)
@@ -1243,7 +1525,7 @@ struct ProfileView: View {
                         Text("Creator dashboard")
                             .font(.subheadline.weight(.semibold))
                         Spacer()
-                        Text("Subscriptions, tips and gifts")
+                        Text("Insights and creator tools")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         Image(systemName: "chevron.right")
@@ -1251,62 +1533,18 @@ struct ProfileView: View {
                             .foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 6)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("profile.monetisation.dashboard")
-            } else if relationship.showsStrangerActions, let status = monetisationStatus, status.canAcceptPayments {
-                HStack(spacing: 10) {
-                    if !status.tiers.isEmpty {
-                        Button {
-                            monetisationSheet = .subscribe(tiers: status.tiers, viewerSubscription: myMonetisationSubscription, currency: status.currency)
-                            HapticEngine.shared.play(.selection)
-                        } label: {
-                            Label(
-                                myMonetisationSubscription?.viewerStatusLabel ?? "Subscribe",
-                                systemImage: myMonetisationSubscription?.status == "active" ? "star.fill" : "star"
-                            )
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .frame(minHeight: 44)
-                        }
-                        .modulaPrimaryCTA()
-                        .accessibilityIdentifier("profile.subscribe.cta")
-                    }
-                    Button {
-                        monetisationSheet = .tip(currency: status.currency)
-                        HapticEngine.shared.play(.selection)
-                    } label: {
-                        Label("Send a tip", systemImage: "heart")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .frame(minHeight: 44)
-                    }
-                    .buttonStyle(.bordered)
-                    .accessibilityIdentifier("profile.tip.cta")
-                }
+                MoneyPanelDoor(style: .identity)
             }
-        }
-        .task(id: profile.handle) {
-            monetisationStatus = nil
-            myMonetisationSubscription = nil
-            await loadMonetisationState(for: profile)
-        }
-    }
-
-    private func loadMonetisationState(for profile: ModulaProfile) async {
-        guard app.auth.isSignedIn, !profile.handle.isEmpty else { return }
-        do {
-            async let statusValue = MonetisationService(client: app.client).status()
-            async let mineValue = MonetisationService(client: app.client).mySubscriptions()
-            let loaded = try await (statusValue, mineValue)
-            monetisationStatus = loaded.0
-            myMonetisationSubscription = loaded.1
-                .filter(\.isLive)
-                .first { $0.creatorHandle == profile.handle }
-        } catch {
-            // 404 = P2 not live yet; any other failure also hides the row.
-            monetisationStatus = nil
-            myMonetisationSubscription = nil
+        } else if relationship.showsStrangerActions, app.auth.isSignedIn {
+            MoneyTipButton(recipient: MoneyTipRecipient(
+                handle: profile.handle, displayName: profile.displayName,
+                avatarURL: profile.avatarURL, identityKind: profile.kind,
+                context: .identity))
         }
     }
 
@@ -1324,13 +1562,17 @@ struct ProfileView: View {
         .task(id: profile.handle) { await app.stories.loadHighlights(handle: profile.handle) }
         .sheet(item: $openHighlight) { ref in
             Group {
-                StoryHighlightSheet(highlightID: ref.id, ownerHandle: profile.handle) { editingHighlight = ref }
+                ModulaSheet(sizing: .full) {
+                    StoryHighlightSheet(highlightID: ref.id, ownerHandle: profile.handle) { editingHighlight = ref }
+                }
             }
             .modulaSheetStyle()
         }
         .sheet(item: $editingHighlight) { ref in
             Group {
-                StoryHighlightEditor(highlightID: ref.id.hasPrefix("new:") ? nil : ref.id, ownerHandle: profile.handle)
+                ModulaSheet(sizing: .form) {
+                    StoryHighlightEditor(highlightID: ref.id.hasPrefix("new:") ? nil : ref.id, ownerHandle: profile.handle)
+                }
             }
             .modulaSheetStyle()
         }
@@ -1434,7 +1676,18 @@ struct ProfileView: View {
         // modules (no identity-to-products read), no saved (the
         // account's library), no reels shelf of its own.
         if let profile, !presentation(profile).isPersonal {
-            return presentation(profile).shelfKeys.compactMap(ProfileShelfTab.init(rawValue:))
+            var keys = presentation(profile).shelfKeys.compactMap(ProfileShelfTab.init(rawValue:))
+            if picturesShelfSupplied(profile), !keys.contains(.pictures) {
+                keys.append(.pictures)
+            }
+            // Featured modules the DTO really names, resolved
+            // against the catalogue by the same shelf a person uses.
+            // No identity-to-products read exists, so a bare count
+            // alone never opens an empty Modules tab.
+            if !profile.featuredModuleIds.isEmpty, !keys.contains(.modules) {
+                keys.append(.modules)
+            }
+            return keys
         }
         // DESIGN §10.4: when the server sends the profile's tab set, the
         // built-in shelves follow it (order + hidden); the canonical
@@ -1450,6 +1703,14 @@ struct ProfileView: View {
             case "video": derived.append(.reels)
             case "modules": derived.append(.modules)
             case "saved": if isShelfOwner { derived.append(.saved) }
+            case "pictures":
+                // Server #558: the built-in alone is not enough. The
+                // shelf joins the bar only once the capability and
+                // the history read both succeeded for this identity,
+                // so it can never be a dead tab.
+                if let profile, identityMediaStore.isLoaded(for: profile.id) {
+                    derived.append(.pictures)
+                }
             default: break
             }
         }
@@ -1464,6 +1725,26 @@ struct ProfileView: View {
     /// Visitor preview is what others see, so Saved and a hidden
     /// built-in's transient door close with it.
     private var isShelfOwner: Bool { isOwnProfile && !app.profile.visitorPreviewActive }
+
+    /// The server supplied a visible pictures built-in and its
+    /// history really loaded. Both, or no shelf.
+    private func picturesShelfSupplied(_ profile: ModulaProfile) -> Bool {
+        identityMediaStore.isLoaded(for: profile.id)
+            && (profile.tabs ?? []).contains {
+                $0.isBuiltin && $0.builtinKey == "pictures" && !$0.hidden
+            }
+    }
+
+    /// Who the viewer is to this identity's pictures. Visitor
+    /// preview is neither the owner's editor nor a stranger's
+    /// report, so it stands with the managed identities.
+    private var pictureStanding: IdentityPictureStanding {
+        if relationship == .other { return .other }
+        if relationship == .primary, !app.profile.visitorPreviewActive {
+            return .primaryOwner
+        }
+        return .managed
+    }
 
     /// Real modules, by any fact the client holds: the server count,
     /// featured ids, or products already resolved.
@@ -1482,7 +1763,8 @@ struct ProfileView: View {
             isPersonal: presentation(profile).isPersonal,
             hasLinks: !profile.publicLinks.isEmpty,
             isOwner: isShelfOwner,
-            hasRealModules: hasRealModules(profile))
+            hasRealModules: hasRealModules(profile),
+            followingCount: profile.followingCount)
     }
 
 
@@ -1493,20 +1775,16 @@ struct ProfileView: View {
     /// Custom (non-built-in) tabs from the DTO, in strip order. Empty when
     /// the server sent no tab set — the strip is then exactly the shelves.
     private func customTabs(_ profile: ModulaProfile) -> [ProfileTabDto] {
-        // Custom-tab writes are the primary's; a secondary surface
-        // does not borrow them.
-        guard presentation(profile).isPersonal else { return [] }
+        // Custom-tab WRITES are the primary's (the tab routes key on
+        // the session actor), but the DTO's tab set is this actor's
+        // own, hidden rows already withheld from non-owners by the
+        // server. A team or organisation therefore shows the custom
+        // tabs it really has; it just cannot edit them from here.
         return profile.tabs?.filter { !$0.isBuiltin && !$0.hidden }
             .sorted { $0.position != $1.position ? $0.position < $1.position : $0.id < $1.id } ?? []
     }
 
     @State private var shelfPinned = false
-
-    /// Width of the shelf segmented control, measured live: under 388 pt the
-    /// tabs go icon-only (Reels precedent). Measured on the control itself,
-    /// after the layout toggle takes its ~100 pt, so icon-only applies exactly
-    /// when space is tight and titles return on wider devices.
-    @State private var shelfControlWidth: CGFloat = .infinity
 
     /// The shelf on show. A brand page opens on its media when real
     /// media exists -- the same loaded posts, presented media-first --
@@ -1548,38 +1826,303 @@ struct ProfileView: View {
         shelfScrollRequest += 1
     }
 
+    private func shelfTitle(_ tab: ProfileShelfTab) -> String {
+        switch tab {
+        case .posts: shelfChoice.posts.tabTitle
+        case .media: shelfChoice.media.tabTitle
+        default: tab.title
+        }
+    }
+
+    private func chooseShelf(_ change: (inout IdentityShelfChoice) -> Void, profile: ModulaProfile) {
+        var choice = shelfChoice
+        change(&choice)
+        shelfChoice = choice
+        IdentityShelfChoiceStore.save(choice, account: accountHandle, handle: profile.handle)
+        HapticEngine.shared.play(.selection)
+    }
+
+    /// A bar shelf chosen by its word or by its dropdown: the same
+    /// landing either way, so a view picked from an unselected tab
+    /// is the view on show, never a change made out of sight.
+    private func selectShelf(_ tab: ProfileShelfTab) {
+        selectedCustomTab = nil
+        transientShelf = nil
+        shelfChosenByUser = true
+        withAnimation(ModulaEffectGate.reduceMotion(systemReduceMotion)
+                        ? nil : .spring(response: 0.34, dampingFraction: 0.82)) {
+            shelf = tab
+        }
+    }
+
+    /// This identity's submenu arrangement for one tab, re-read
+    /// when the editor bumps the revision.
+    private func submenu(_ tab: ProfileShelfTab, handle: String) -> IdentityTabSubmenuCustomisation {
+        _ = submenuRevision
+        return IdentityTabSubmenuStore.load(account: accountHandle, handle: handle, shelf: tab)
+    }
+
+    /// A standing choice the submenus still name, with the one
+    /// shared sort answering to the shelf on show alone (see
+    /// `IdentityShelfChoice.reconciled`).
+    private func reconciled(_ choice: IdentityShelfChoice, handle: String,
+                            active: ProfileShelfTab) -> IdentityShelfChoice {
+        choice.reconciled(posts: submenu(.posts, handle: handle),
+                          media: submenu(.media, handle: handle),
+                          active: active)
+    }
+
+    /// Tapping an unselected Posts or Media tab lands on its
+    /// default view and sort, as the submenu editor promises.
+    private func applySubmenuDefault(_ tab: ProfileShelfTab, profile: ModulaProfile) {
+        guard tab == .posts || tab == .media else { return }
+        let customisation = submenu(tab, handle: profile.handle)
+        var choice = shelfChoice
+        if tab == .posts { choice.posts = customisation.defaultView }
+        else { choice.media = customisation.defaultView }
+        choice.sort = customisation.defaultSort
+        shelfChoice = choice
+        IdentityShelfChoiceStore.save(choice, account: accountHandle, handle: profile.handle)
+    }
+
+    /// The dropdown under a tab's own chevron (Andrei, 2026-12-16:
+    /// "I'm not seeing any dropdown on the profile like on X").
+    /// Only what the identity posts route can really answer, in the
+    /// same remembered choice the trailing View entry writes, so
+    /// the two can never disagree: Media is all media, photos or
+    /// videos, and the tab renames itself to the choice; Posts is
+    /// all or text posts. Both carry the named sort, because both
+    /// queries apply the one shared sort -- recent, or most liked
+    /// only where the server confirms it applied that exact view
+    /// and order, an honest unavailable shelf until then, never a
+    /// re-sorted recent page, with Recent first reachable in the
+    /// same dropdown. No Highlights, no Replies, no livestreams: no
+    /// producer or field stands behind them (see
+    /// IdentityTabDropdownPolicy). Layout, grid size and the
+    /// view's address stay in View, beside Edit.
+    private func tabDropdown(_ tab: ProfileShelfTab, profile: ModulaProfile) -> IdentityShelfMenu? {
+        guard !IdentityTabDropdownPolicy.views(for: tab).isEmpty else { return nil }
+        let customisation = submenu(tab, handle: profile.handle)
+        let views = customisation.visibleViews
+        let current = tab == .posts ? shelfChoice.posts : shelfChoice.media
+        var sections: [IdentityShelfMenu.Section] = [
+            .init(id: "show", title: nil, options: views.map { view in
+                .init(id: view.rawValue, title: view.menuTitle, symbol: view.symbol,
+                      selected: view == current) {
+                    chooseShelf({ choice in
+                        if tab == .posts { choice.posts = view } else { choice.media = view }
+                    }, profile: profile)
+                    selectShelf(tab)
+                }
+            }),
+        ]
+        let sorts = customisation.visibleSorts
+        if !sorts.isEmpty {
+            sections.append(.init(id: "sort", title: "Sort by", options: sorts.map { sort in
+                .init(id: sort.rawValue, title: sort.title, symbol: sort.symbol,
+                      selected: sort == shelfChoice.sort) {
+                    chooseShelf({ $0.sort = sort }, profile: profile)
+                    selectShelf(tab)
+                }
+            }))
+        }
+        return IdentityShelfMenu(sections: sections,
+                                 accessibilityValue: shelfChoice.sort.title)
+    }
+
+    /// The real options of the shelf on show, in one named View
+    /// menu: what to show and the named sort for the two shelves
+    /// that have them, the posts layout on Posts alone, the grid
+    /// size wherever a grid is really under the row (Posts in grid,
+    /// Media, Reels -- the size those grids already read), and the
+    /// address of the view. A shelf with nothing to honour gets no
+    /// View entry at all.
+    private func shelfMenu(_ tab: ProfileShelfTab, profile: ModulaProfile) -> IdentityShelfMenu? {
+        var sections: [IdentityShelfMenu.Section] = []
+        var currentView: IdentityPostView?
+        if tab == .posts || tab == .media {
+            let customisation = submenu(tab, handle: profile.handle)
+            let views = customisation.visibleViews
+            let current = tab == .posts ? shelfChoice.posts : shelfChoice.media
+            currentView = current
+            sections.append(.init(id: "show", title: "Show", options: views.map { view in
+                .init(id: view.rawValue, title: view.menuTitle, symbol: view.symbol,
+                      selected: view == current) {
+                    chooseShelf({ choice in
+                        if tab == .posts { choice.posts = view } else { choice.media = view }
+                    }, profile: profile)
+                }
+            }))
+            sections.append(.init(id: "sort", title: "Sort by", options: customisation.visibleSorts.map { sort in
+                .init(id: sort.rawValue, title: sort.title, symbol: sort.symbol,
+                      selected: sort == shelfChoice.sort) {
+                    chooseShelf({ $0.sort = sort }, profile: profile)
+                }
+            }))
+        }
+        if tab == .posts {
+            sections.append(.init(id: "layout", title: "Layout", options: ProfilePostLayout.allCases.map { layout in
+                .init(id: "layout-\(layout.rawValue)", title: layout.title, symbol: layout.symbol,
+                      selected: layout == postLayoutChoice,
+                      identifier: "profile.posts.layout.\(layout.title)") {
+                    postLayout.wrappedValue = layout
+                    HapticEngine.shared.play(.selection)
+                }
+            }))
+        }
+        if tab == .media || tab == .reels || (tab == .posts && postLayoutChoice == .grid) {
+            // The standing device-wide tile size every media grid
+            // reads; only the layout above is per identity.
+            sections.append(.init(id: "grid-size", title: "Grid size", options: ModulaGridSize.allCases.map { size in
+                .init(id: "grid-size-\(size.rawValue)", title: size.title,
+                      symbol: "square.grid.3x3.square",
+                      selected: size.rawValue == gridSizeRaw,
+                      identifier: "profile.posts.grid-size.\(size.rawValue)") {
+                    gridSizeRaw = size.rawValue
+                    HapticEngine.shared.play(.selection)
+                }
+            }))
+        }
+        if let currentView {
+            sections.append(.init(id: "link", title: nil, options: [
+                .init(id: "copy-link", title: "Copy link to this view", symbol: "link",
+                      selected: false) {
+                    UIPasteboard.general.string = ModulaShareLink
+                        .link("profile", profile.routeID, currentView.section.rawValue).absoluteString
+                    ModulaToastCenter.shared.show("Link copied", symbol: "link", tone: .info)
+                    HapticEngine.shared.play(.confirmation)
+                },
+            ]))
+        }
+        return sections.isEmpty ? nil : IdentityShelfMenu(sections: sections)
+    }
+
+    /// What the View entry says is on show, in words.
+    private func shelfViewValue(_ tab: ProfileShelfTab) -> String {
+        let size = (ModulaGridSize(rawValue: gridSizeRaw) ?? .standard).title
+        switch tab {
+        case .posts:
+            return postLayoutChoice == .grid
+                ? "\(shelfChoice.posts.tabTitle), Grid, \(size)"
+                : "\(shelfChoice.posts.tabTitle), \(postLayoutChoice.title)"
+        case .media: return "\(shelfChoice.media.tabTitle), Grid, \(size)"
+        case .reels: return "Reels, Grid, \(size)"
+        default: return tab.title
+        }
+    }
+
     private func shelfBar(_ profile: ModulaProfile, floating: Bool = false,
                           pinnedBehaviour: Bool = true, inset: Bool = true) -> some View {
         let tabs = shelfTabs
+        let customs = customTabs(profile)
         let selected = selectedShelf(profile)
+        let selection = IdentityTextTabs.selected(
+            shelf: selected, shelves: tabs,
+            customID: selectedCustomTab?.id, customs: customs)
+        // The shelf whose options the View entry may offer: none
+        // while a custom tab is on show, so Posts options never
+        // stand over somebody else's content. The owner's hidden
+        // built-in, opened transiently, keeps its real options.
+        let contentShelf: ProfileShelfTab? = {
+            switch selection {
+            case .custom: return nil
+            case .shelf, nil: return selected
+            }
+        }()
+        let viewMenu = contentShelf.flatMap { shelfMenu($0, profile: profile) }
         let stickTop = ProfileFullBleedMetrics.windowSafeAreaTop + 44
-        let reduce = ModulaEffectGate.reduceMotion(systemReduceMotion)
-        return HStack(spacing: 10) {
-            // Shared segmented control: 6–7 shelves scroll and the selection auto-centres.
-            ModulaSegmentedControl("Identity shelves", selection: Binding(get: { selected }, set: { tab in
-                selectedCustomTab = nil
-                transientShelf = nil
-                shelfChosenByUser = true
-                withAnimation(reduce ? nil : .spring(response: 0.34, dampingFraction: 0.82)) { shelf = tab }
-            }), options: tabs, compact: shelfControlWidth < 388, symbol: { $0.symbol }, identifier: { "profile.tab.\($0.rawValue)" }) { $0.title }
+        // One line while the words fit one. At accessibility text
+        // sizes View and Edit would squeeze the tabs into a slot
+        // too narrow to read, so the actions take their own line
+        // under the full-width row; the measured height below is
+        // what the header backdrop and the shelf landing read, so
+        // the taller bar is accounted for, pinned or not.
+        let layout = profileTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            // One row of words: the shelves, then the identity's
+            // real custom tabs from the server DTO, exactly one
+            // selected. The words scroll inside their own slot;
+            // they never slide under View or Edit.
+            IdentityShelfTabBar(
+                entries: IdentityTextTabs.entries(
+                    shelves: tabs, shelfTitle: { shelfTitle($0) }, customs: customs),
+                selected: selection,
+                // The viewer's full-strength accent: the identity
+                // tint could be a washed cover colour the underline
+                // vanished into (2026-12-15 video).
+                accent: app.appearance.liveAccent,
+                onSelect: { choice in
+                    switch choice {
+                    case .shelf(let tab):
+                        applySubmenuDefault(tab, profile: profile)
+                        selectShelf(tab)
+                    case .custom(let id):
+                        guard let tab = customs.first(where: { $0.id == id }) else { return }
+                        selectedCustomTab = tab
+                    }
+                    HapticEngine.shared.play(.selection)
+                },
+                // Posts and Media carry their chevron in the row,
+                // selected or not; every other word stands plain.
+                dropdown: { tabDropdown($0, profile: profile) })
                 .spatialGesturePriority()
-                // The shelves scroll inside their own slot; they no longer slide under the layout toggle.
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .clipShape(Capsule())
-                .modulaMeasureWidth($shelfControlWidth)
 
-            if selected == .posts {
-                ProfilePostLayoutToggle(layout: postLayout, tint: heroTint)
-                    .padding(2)
-                    .modulaGlass(in: Capsule(), interactive: false)
-                    .fixedSize()
-                    .transition(.opacity)
+            // View and Edit as plain words beside the tabs, in
+            // their own reserved slot: the tab scroll view can
+            // never run under them, and they paint nothing, so the
+            // page and the pinned progressive blur show through
+            // (Andrei, 2026-12-16: "Don't use view and edit as
+            // buttons"). Absent altogether when neither applies,
+            // so a shelf with no options and no owner is the tabs alone.
+            if viewMenu != nil || isShelfOwner {
+                HStack(spacing: 4) {
+                    if let contentShelf, let viewMenu {
+                        IdentityShelfViewButton(menu: viewMenu, value: shelfViewValue(contentShelf))
+                    }
+
+                    // The primary, as themselves, alone: visitor
+                    // preview is what others see, so the editor
+                    // door closes with it, and a managed identity
+                    // never borrows the primary's tab writes.
+                    if isShelfOwner {
+                        Button {
+                            showsTabEditor = true
+                        } label: {
+                            IdentityShelfTextActionLabel(title: "Edit")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Edit Tabs")
+                        .accessibilityHint("Add, reorder, hide or rename tabs")
+                        .accessibilityIdentifier("profile.tabs.edit")
+                    }
+                }
+                .fixedSize()
             }
         }
         .padding(.horizontal, inset ? ModulaLayout.contentInset : 0)
         .padding(.leading, inset ? leadingInteractionInset : 0)
         .padding(.trailing, inset ? trailingInteractionInset : 0)
-        .padding(.vertical, 8)
+        // The one hairline under the words, behind the selected
+        // underline so the accent stands whole. The bar itself
+        // paints no capsule, glass or blur: in the scroll it rests
+        // on the page, and pinned the header backdrop already holds
+        // at full strength through its whole measured height
+        // (opaque under Reduce Transparency), so the floating copy
+        // stays legible over the posts in both schemes and on the
+        // identity panel's frost.
+        .background(alignment: .bottom) {
+            // No hard line on the floating copy: the progressive
+            // blur under it is the edge (2026-12-15).
+            if !floating {
+                Rectangle()
+                    .fill(Color.primary.opacity(0.12))
+                    .frame(height: 0.5)
+                    .accessibilityHidden(true)
+            }
+        }
         // The in-scroll bar only reports whether it has reached the pin line; once pinned, a
         // copy is drawn outside the ScrollView (above a real blur strip) and this one hides.
         // A material inside the scroll content could not blur the posts scrolling under it.
@@ -1589,6 +2132,9 @@ struct ProfileView: View {
             if pinned != shelfPinned { shelfPinned = pinned }
         }
         .opacity(!pinnedBehaviour || floating || !shelfPinned ? 1 : 0)
+        // The hidden in-scroll copy must never take a tap meant
+        // for the floating row above it.
+        .allowsHitTesting(!pinnedBehaviour || floating || !shelfPinned)
         // No manual pin offset, and no top content margin for the pinned
         // section header to rest at: this copy only reports its real
         // position and hides at the pin line, where the floating copy
@@ -1597,58 +2143,9 @@ struct ProfileView: View {
         .zIndex(1)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("profile.tabs")
-        // Custom tabs (DESIGN §10.4): a chip row under the shelves, rendered
-        // from the server DTO. Visitors get exactly what the server sent.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            let customs = customTabs(profile)
-            if !customs.isEmpty || isOwnProfile {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(customs) { tab in
-                            Button {
-                                selectedCustomTab = tab
-                                HapticEngine.shared.play(.selection)
-                            } label: {
-                                Label(tab.title, systemImage: tab.icon ?? "rectangle.stack")
-                                    .font(.caption.weight(.semibold))
-                                    .labelStyle(.titleAndIcon)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(selectedCustomTab?.id == tab.id ? Color.primary : Color.primary.opacity(0.08), in: Capsule())
-                                    .foregroundStyle(selectedCustomTab?.id == tab.id ? Color(uiColor: .systemBackground) : Color.primary)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("profile.tab.custom.\(tab.id)")
-                            if tab.kind == "link" {
-                                Image(systemName: "arrow.up.forward")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(.secondary)
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        if isOwnProfile {
-                            Button {
-                                showsTabEditor = true
-                            } label: {
-                                Label("Edit Tabs", systemImage: "slider.horizontal.3")
-                                    .font(.caption.weight(.semibold))
-                                    .labelStyle(.titleAndIcon)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 6)
-                                    .background(Color.primary.opacity(0.08), in: Capsule())
-                                    .foregroundStyle(.primary)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("profile.tabs.edit")
-                        }
-                    }
-                    .padding(.horizontal, ModulaLayout.contentInset)
-                    .padding(.vertical, 4)
-                }
-            }
-        }
-        // After the inset, so the custom-tab row is in the number
-        // the blur and the landing read.
+        // The measured row -- 48 points, taller at accessibility
+        // text sizes -- is the number the header backdrop and the
+        // shelf landing read.
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
             if height > 0, abs(height - shelfBarHeight) > 0.5 { shelfBarHeight = height }
         }
@@ -1656,8 +2153,11 @@ struct ProfileView: View {
 
     @ViewBuilder
     private func shelfContent(_ profile: ModulaProfile) -> some View {
-        if let custom = selectedCustomTab, customTabs(profile).contains(where: { $0.id == custom.id }) {
-            return AnyView(ProfileCustomTabContent(tab: custom).id(custom.id))
+        // The fresh DTO, not the copy tapped earlier: an editor
+        // rename or retarget is what renders after the re-read.
+        if let id = selectedCustomTab?.id,
+           let custom = customTabs(profile).first(where: { $0.id == id }) {
+            return AnyView(ProfileCustomTabContent(tab: custom).id(custom.id).modulaPlainEmptyStates())
         }
         let selected = selectedShelf(profile)
         return AnyView(VStack(alignment: .leading, spacing: 8) {
@@ -1669,9 +2169,7 @@ struct ProfileView: View {
             }
             Group {
             switch selected {
-            case .posts: postsShelf(profile, mediaOnly: false)
-            case .media: postsShelf(profile, mediaOnly: true)
-            case .reels: postsShelf(profile, mediaOnly: true, videoOnly: true)
+            case .posts, .media, .reels: postsShelf(profile, shelf: selected)
             case .replies:
                 // Stub: profile posts carry no reply/parent field, so replies can't be listed yet.
                 ModulaEmptyState(title: "Replies", message: "Replies by this identity will show here.", symbol: "arrowshape.turn.up.left")
@@ -1681,18 +2179,22 @@ struct ProfileView: View {
             case .following: peopleSection(kind: .following, profile: profile, embedded: true)
             case .connections: connectionsSection(profile, embedded: true)
             case .links: linksTab(profile)
+            case .pictures:
+                IdentityPicturesShelf(
+                    profile: profile, store: identityMediaStore,
+                    standing: pictureStanding)
             case .saved: savedShelf
             case .liked: likedShelf
             }
             }
         }
-        .id(selected)
+        .id("\(selected.rawValue)|\(shelfChoice.query(for: selected)?.key ?? "")")
         .transition(ModulaEffectGate.reduceMotion(systemReduceMotion) ? .opacity : .asymmetric(
             insertion: .opacity.combined(with: .offset(y: 10)),
             removal: .opacity
         ))
         // No swipe-to-switch: horizontal gestures belong to post carousels / media; tabs switch by tap.
-        .task(id: selected) {
+        .task(id: "\(selected.rawValue)|\(shelfChoice.query(for: selected)?.key ?? "")") {
             switch selected {
             case .posts, .media, .reels:
                 // The overview route's only posts fetch lived in `refresh()` as a
@@ -1700,8 +2202,11 @@ struct ProfileView: View {
                 // error and no retry, because the pushed route's section is
                 // `.overview` and `bootstrap()` only loads posts for `.posts`.
                 // The shelf now retries through `loadPostsIfNeeded`, which is a
-                // no-op once the first page has landed.
-                await app.profile.loadPostsIfNeeded(identity, handle: profile.handle)
+                // no-op once the first page has landed. A chosen view
+                // loads its own server page the same way.
+                if let query = shelfChoice.query(for: selected) {
+                    await app.profile.loadShelfPostsIfNeeded(identity, handle: profile.handle, query: query)
+                }
             case .modules:
                 await app.profile.loadModulesIfNeeded(
                     identity,
@@ -1720,10 +2225,15 @@ struct ProfileView: View {
                 } else {
                     await loadMutuals(profile)
                 }
-            case .replies, .saved, .liked, .links:
+            case .replies, .saved, .liked, .links, .pictures:
                 break
             }
-        })
+        }
+        // Andrei, 2026-12-16, red box round "No connections yet":
+        // no outline, no background in the identity tabs. Every tab
+        // empty state sits plainly on the page; loading skeletons
+        // and error states here never had a card.
+        .modulaPlainEmptyStates())
     }
 
     /// Grid ↔ list swap: crossfade + rise (opacity only under Reduce Motion).
@@ -1734,36 +2244,94 @@ struct ProfileView: View {
         )
     }
 
-    private func postsShelf(_ profile: ModulaProfile, mediaOnly: Bool, videoOnly: Bool = false) -> some View {
-        let items = ProfilePostFilter.items(
-            session.posts.items.isEmpty ? session.overviewPreviewPosts : session.posts.items,
-            mediaOnly: mediaOnly,
-            videoOnly: videoOnly
-        )
+    private func postsShelf(_ profile: ModulaProfile, shelf: ProfileShelfTab) -> some View {
+        let query = shelfChoice.query(for: shelf) ?? IdentityPostQuery(view: .all, sort: .recent)
+        let collection = query.isStanding
+            ? session.posts
+            : (session.shelfPosts[query.key] ?? ProfileCollectionState())
+        let source = query.isStanding && collection.items.isEmpty
+            ? session.overviewPreviewPosts : collection.items
+        let items = query.items(source)
+        // A lone post is the full-width card, never a tiny grid
+        // tile (IdentityPostShelfPolicy); Media and Reels keep
+        // their grids.
+        let grid = (shelf != .posts || postLayout.wrappedValue == .grid)
+            && !(shelf == .posts
+                 && IdentityPostShelfPolicy.lonePostUsesFullWidthCard(postCount: items.count))
         return VStack(alignment: .leading, spacing: 12) {
             if items.isEmpty {
-                if case .loading = session.posts.loadState {
+                if collection.loadState == .idle || collection.loadState == .loading
+                    || collection.loadState == .refreshing {
+                    // Idle is a shelf that has not loaded yet, a
+                    // cancelled load included: skeleton, and the
+                    // load policy retries it, never an empty claim.
                     ProfilePostGridSkeleton()
-                } else if case .failed = session.posts.loadState {
-                    // Mirrors postsSection: a failed first page shows retry,
-                    // not "No posts yet" under a header count that says otherwise.
-                    ModulaErrorState(message: session.posts.lastError ?? "Unable to load posts.") {
-                        Task { await app.profile.refreshPosts(identity, handle: profile.handle) }
-                    }
-                    .padding(.vertical, 8)
-                } else if mediaOnly {
+                } else if collection.loadState == .unavailable {
+                    // The server never confirmed this order, so no
+                    // subset of recent posts stands in for it.
                     ModulaEmptyState(
-                        title: videoOnly ? "No reels yet" : "No media yet",
-                        message: isOwnProfile
-                            ? "Photos and videos you post will collect here."
-                            : "Photos and videos from this identity will appear here.",
-                        symbol: "photo.on.rectangle"
+                        title: "Most liked is not available yet",
+                        message: "This server does not sort posts by likes yet. Recent first is real and ready.",
+                        symbol: "heart"
                     )
                     .padding(.vertical, 8)
-                } else {
+                    .accessibilityIdentifier("profile.shelf.unavailable")
+                } else if case .failed = collection.loadState {
+                    // A failed first page shows retry, not an empty
+                    // claim under a header count that says otherwise.
+                    ModulaErrorState(message: collection.lastError ?? "Unable to load posts.") {
+                        Task {
+                            if query.isStanding {
+                                await app.profile.refreshPosts(identity, handle: profile.handle)
+                            } else {
+                                await app.profile.refreshShelfPosts(identity, handle: profile.handle, query: query)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 8)
+                } else if collection.hasMore {
+                    // An older server can answer a view with an
+                    // unfiltered page holding none of it. That is not
+                    // an empty shelf while pages remain.
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("No \(query.view.tabTitle.lowercased()) in the posts loaded so far.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Button("Load more posts") {
+                            Task { await app.profile.loadMoreShelfPosts(identity, handle: profile.handle, query: query) }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minHeight: ModulaLayout.minimumTouch)
+                        .accessibilityIdentifier("profile.shelf.load-more")
+                    }
+                    .padding(.vertical, 8)
+                } else if query.view == .all {
                     emptyPosts(for: profile, compact: true)
+                } else {
+                    ModulaEmptyState(
+                        title: shelf == .reels ? "No reels yet" : "No \(query.view.tabTitle.lowercased()) yet",
+                        message: isOwnProfile
+                            ? "Posts in this view will collect here."
+                            : "Posts in this view from this identity will appear here.",
+                        symbol: query.view.symbol
+                    )
+                    .padding(.vertical, 8)
                 }
-            } else if mediaOnly || postLayout.wrappedValue == .grid {
+            } else if shelf == .posts && postLayout.wrappedValue == .circles {
+                ProfileCircleMediaCanvas(
+                    posts: items,
+                    tint: heroTint,
+                    onOpen: { post in
+                        app.navigation.open(.post(post.id, .root))
+                        HapticEngine.shared.play(.navigation)
+                    },
+                    hasMore: collection.hasMore,
+                    onReachEnd: {
+                        Task { await app.profile.loadMoreShelfPosts(identity, handle: profile.handle, query: query) }
+                    }
+                )
+                .transition(gridListTransition)
+            } else if grid {
                 ProfilePostGrid(
                     posts: items,
                     tint: heroTint,
@@ -1772,7 +2340,7 @@ struct ProfileView: View {
                         HapticEngine.shared.play(.navigation)
                     },
                     onReachEnd: {
-                        Task { await app.profile.loadMorePosts(identity, handle: profile.handle) }
+                        Task { await app.profile.loadMoreShelfPosts(identity, handle: profile.handle, query: query) }
                     }
                 )
                 .transition(gridListTransition)
@@ -1782,7 +2350,7 @@ struct ProfileView: View {
                         postCard(post, compactAuthor: true)
                             .onAppear {
                                 if post.id == items.last?.id {
-                                    Task { await app.profile.loadMorePosts(identity, handle: profile.handle) }
+                                    Task { await app.profile.loadMoreShelfPosts(identity, handle: profile.handle, query: query) }
                                 }
                             }
                     }
@@ -1790,7 +2358,7 @@ struct ProfileView: View {
                 .transition(gridListTransition)
             }
         }
-        .accessibilityIdentifier(mediaOnly ? "profile.preview.media" : "profile.preview.posts")
+        .accessibilityIdentifier(shelf == .posts ? "profile.preview.posts" : "profile.preview.media")
     }
 
     private var savedShelf: some View {
@@ -1979,7 +2547,22 @@ struct ProfileView: View {
                 } else {
                     emptyPosts(for: profile, compact: true)
                 }
-            } else if postLayout.wrappedValue == .grid {
+            } else if postLayout.wrappedValue == .circles {
+                ProfileCircleMediaCanvas(
+                    posts: items,
+                    tint: heroTint,
+                    onOpen: { post in
+                        app.navigation.open(.post(post.id, .root))
+                        HapticEngine.shared.play(.navigation)
+                    },
+                    hasMore: session.posts.hasMore,
+                    onReachEnd: {
+                        Task { await app.profile.loadMorePosts(identity, handle: profile.handle) }
+                    }
+                )
+                .transition(gridListTransition)
+            } else if postLayout.wrappedValue == .grid,
+                      !IdentityPostShelfPolicy.lonePostUsesFullWidthCard(postCount: items.count) {
                 ProfilePostGrid(
                     posts: items,
                     tint: heroTint,
@@ -2170,6 +2753,29 @@ struct ProfileView: View {
 
     private enum PeopleKind { case followers, following }
 
+    private func peopleHeading(_ title: String) -> some View {
+        Text(title)
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.top, ModulaSpacing.md)
+            .padding(.bottom, 2)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func peopleRow(_ person: ModulaProfile) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ProfilePeopleRow(
+                person: person,
+                followBusy: followBusyIDs.contains(person.routeID),
+                showsFollow: !isSameAsViewer(person),
+                onOpen: { openPerson(person) },
+                onFollow: { Task { await toggleFollow(person) } }
+            )
+            .modulaScrollReveal()
+            Divider().opacity(0.3)
+        }
+    }
+
     private func peopleSection(kind: PeopleKind, profile: ModulaProfile, embedded: Bool = false) -> some View {
         let collection = kind == .followers ? session.followers : session.following
         return VStack(alignment: .leading, spacing: 0) {
@@ -2201,19 +2807,23 @@ struct ProfileView: View {
                     )
                     .padding(.top, 20)
                 default:
-                    ForEach(collection.items) { person in
-                        ProfilePeopleRow(
-                            person: person,
-                            followBusy: followBusyIDs.contains(person.routeID),
-                            showsFollow: !isSameAsViewer(person),
-                            onOpen: { openPerson(person) },
-                            onFollow: {
-                                Task { await toggleFollow(person) }
-                            }
-                        )
-                        .modulaScrollReveal()
-                        Divider().opacity(0.3)
+                    // Followers you know first (find 410): the server
+                    // orders by your own follow edges and the headings
+                    // name exactly that. No badge, count or payment
+                    // moves anyone up this list. The headings render
+                    // only when the server echoed that order back:
+                    // an older server answers the standing list, and
+                    // partitioning its loaded pages would claim a
+                    // completeness the headings do not have.
+                    let confirmed = kind == .followers && collection.appliedOrder == "known-first"
+                    let known = confirmed ? collection.items.filter(\.isFollowing) : []
+                    let rest = confirmed ? collection.items.filter { !$0.isFollowing } : collection.items
+                    if !known.isEmpty {
+                        peopleHeading("People you follow")
+                        ForEach(known) { person in peopleRow(person) }
+                        if !rest.isEmpty { peopleHeading("Everyone else") }
                     }
+                    ForEach(rest) { person in peopleRow(person) }
                     peopleFooter(
                         ProfilePeopleFooter.resolve([collection]),
                         partialNote: nil,
@@ -2539,6 +3149,7 @@ struct ProfileView: View {
         )
         .modifier(PostSwipeActions(
             enabled: resolved.media.count <= 1,
+            warpTreatment: PostSwipeWarpPolicy.treatment(for: resolved),
             saved: resolved.saved,
             accent: app.appearance.liveAccent,
             onSave: {
@@ -2751,7 +3362,7 @@ struct ProfileView: View {
 
         let featured = app.profile.session(for: identity, handleHint: accountHandle).profile?.featuredModuleIds ?? []
         switch section {
-        case .posts:
+        case .posts, .textPosts, .media, .photos, .videos:
             await app.profile.loadPostsIfNeeded(identity, handle: handle)
         case .modules:
             await app.profile.loadModulesIfNeeded(
@@ -2792,7 +3403,9 @@ struct ProfileView: View {
         // screen happened to be opened with.
         switch selectedShelf(profile) {
         case .posts, .media, .reels:
-            if !postsFresh {
+            if let query = shelfChoice.query(for: selectedShelf(profile)), !query.isStanding {
+                await app.profile.refreshShelfPosts(identity, handle: handle, query: query)
+            } else if !postsFresh {
                 await app.profile.refreshPosts(identity, handle: handle)
             }
         case .modules:
@@ -2815,6 +3428,9 @@ struct ProfileView: View {
                 await app.profile.refreshFollowers(identity, handle: handle)
                 await loadMutuals(profile)
             }
+        case .pictures:
+            await identityMediaStore.load(
+                profileID: profile.id, client: app.client, force: true)
         case .replies, .saved, .liked, .links:
             break
         }
@@ -2826,7 +3442,7 @@ struct ProfileView: View {
         // header and the same close button, and bring it into view.
         if next != .edit, let target = ProfileIdentityFlow.shelf(for: next) {
             // A shelf that may not open -- a visitor's hidden
-            // built-in, a kind surface's following, modules that do
+            // built-in, a kind surface's zero following, modules that do
             // not exist -- is no door at all; its count was already
             // plain text, so nothing here can be a dead tap.
             guard shelfSet.canOpen(target) else { return }
@@ -2878,7 +3494,7 @@ struct ProfileView: View {
                 handleHint: person.handle,
                 signedIn: app.auth.isSignedIn
             )
-            ModulaMascotEvent.post(.follow)
+            app.actingActor.celebrateEngagement(.follow)
         }
     }
 
@@ -2895,30 +3511,22 @@ struct ProfileView: View {
                 handleHint: profile.handle,
                 signedIn: app.auth.isSignedIn
             )
-            HapticEngine.shared.play(.followComplete)
-            ModulaMascotEvent.post(.follow)
+            if app.actingActor.celebrateEngagement(.follow) {
+                HapticEngine.shared.play(.followComplete)
+            }
         }
     }
 
     private func openAvatarViewer(_ profile: ModulaProfile) {
-        mediaViewer = ModulaMediaViewerItem(
-            title: "Identity image",
-            url: profile.avatarURL,
-            accessibilityDescription: "\(profile.displayName)'s identity image",
-            shareGate: .established,
-            sharePayload: profile.mediaSharePayload(title: "Identity image", imageURL: profile.avatarURL)
-        )
+        guard profile.avatarURL != nil else { return }
+        mediaViewer = IdentityPictureViewerContext(
+            profile: profile, kind: .avatar, standing: pictureStanding)
     }
 
     private func openCoverViewer(_ profile: ModulaProfile) {
         guard profile.coverURL != nil else { return }
-        mediaViewer = ModulaMediaViewerItem(
-            title: "Cover photo",
-            url: profile.coverURL,
-            accessibilityDescription: "\(profile.displayName)'s cover photo",
-            shareGate: .established,
-            sharePayload: profile.mediaSharePayload(title: "Cover photo", imageURL: profile.coverURL)
-        )
+        mediaViewer = IdentityPictureViewerContext(
+            profile: profile, kind: .cover, standing: pictureStanding)
     }
 
     private func presentShare(_ profile: ModulaProfile) {
@@ -2928,14 +3536,8 @@ struct ProfileView: View {
 
     private func copyProfileLink(_ profile: ModulaProfile) {
         UIPasteboard.general.string = profile.shareURL.absoluteString
-        withAnimation { copiedBanner = true }
+        ModulaToastCenter.shared.show("Link copied", symbol: "link", tone: .info)
         HapticEngine.shared.play(.confirmation)
-        Task {
-            try? await Task.sleep(for: .seconds(1.4))
-            await MainActor.run {
-                withAnimation { copiedBanner = false }
-            }
-        }
     }
 
 
@@ -2948,7 +3550,9 @@ struct ProfileView: View {
     /// Message opens the 1:1 chat with this person (existing thread, else a starter addressed to them),
     /// never the inbox. Without chat, In-Mail compose opens already addressed to them.
     private func openMessaging(for profile: ModulaProfile) {
-        guard relationship.showsStrangerActions else { return }
+        // Personal strangers only, the same fence as the panel door:
+        // messaging a secondary actor is unproven in production.
+        guard relationship.showsStrangerActions, presentation(profile).isPersonal else { return }
         let person = profile.handle.isEmpty ? profile.id : profile.handle
         if app.messaging.capabilities.send {
             if let existing = app.messaging.directConversation(with: person) {
@@ -2990,20 +3594,143 @@ struct ProfileView: View {
         }
     }
 
-    @ViewBuilder
-    private func moreMenuButton(_ action: ModulaContextAction, profile: ModulaProfile, short: Bool) -> some View {
-        Button(role: action.role == .destructive ? .destructive : nil) {
-            handleContextAction(action, profile: profile)
-        } label: {
-            let title = short ? ProfileMoreMenuLayout.shortTitle(action) : action.title
-            if let systemImage = action.systemImage {
-                Label(title, systemImage: systemImage)
+    // MARK: - Identity dropdown
+
+    private func openIdentityMenu(_ mode: IdentityMenuMode) {
+        identityMenuInitialMode = mode
+        showsIdentityMenu = true
+        HapticEngine.shared.play(.contextOpen)
+        if relationship.showsStrangerActions, app.auth.isSignedIn {
+            Task { await app.profile.loadMuteStateIfNeeded() }
+        }
+    }
+
+    private func closeIdentityMenu() {
+        showsIdentityMenu = false
+        identityMenuInitialMode = .menu
+    }
+
+    private func identityMenuLayout(_ profile: ModulaProfile) -> ProfileMoreMenuLayout {
+        var capabilities = ProfileContextActions.Capabilities()
+        if !app.auth.isSignedIn {
+            capabilities.canMute = false
+            capabilities.canBlock = false
+            capabilities.canReport = false
+        }
+        let shelfKeys: [(String, ProfileShelfTab)] = [
+            ("posts", .posts), ("media", .media), ("modules", .modules),
+            ("followers", .followers), ("following", .following),
+            ("connections", .connections), ("links", .links),
+        ]
+        let options = ProfileContextActions.IdentityOptions(
+            muteState: app.profile.muteState(profileID: profile.id),
+            muteBusy: app.profile.isMuteBusy(profileID: profile.id),
+            isFollowing: profile.isFollowing,
+            canFollow: app.auth.isSignedIn && relationship.showsStrangerActions,
+            messageTitle: ProfileContextActions.identityMessageTitle(
+                relationship: relationship,
+                presentation: presentation(profile),
+                availableTitle: messageActionTitle),
+            shelves: shelfKeys.filter { shelfSet.canOpen($0.1) }.map(\.0),
+            hasPhoto: profile.avatarURL != nil,
+            hasCover: profile.coverURL != nil,
+            canCopyHandle: !profile.handle.isEmpty,
+            canShowCode: relationship.showsStrangerActions,
+            canShowInsights: relationship == .primary && app.auth.isSignedIn,
+            canShowDashboard: relationship == .primary && app.auth.isSignedIn)
+        return ProfileMoreMenuLayout(
+            actions: ProfileContextActions.moreMenu(
+                relationship: relationship,
+                canManageIdentity: ownedIdentityRecord != nil,
+                canActAs: managedActorID != nil,
+                capabilities: capabilities,
+                options: options),
+            isOwn: relationship.isManaged)
+    }
+
+    private func identityMenuSubtitle(_ action: ModulaContextAction, profile: ModulaProfile) -> String? {
+        switch action.id {
+        case "mute":
+            switch app.profile.muteState(profileID: profile.id) {
+            case .muted: return "Muted — their posts stay out of your feeds"
+            case .loading: return "Checking your mutes…"
+            case .failed: return "Your mute list could not be loaded"
+            case .unconfirmed: return "Hide their posts from your feeds. They are not notified."
+            case .unmuted: return "Hide their posts from your feeds. They are not notified."
+            }
+        case "mute-retry": return "Your mute list could not be loaded. Nothing was guessed."
+        case "follow-toggle":
+            return profile.isFollowing ? "Stop seeing their new posts in Following"
+                                       : "See their new posts in Following"
+        case "message": return "Open your conversation with this identity"
+        case "about-identity": return "Joined, verification, affiliations and handle record"
+        case "share": return "Send this identity to someone"
+        case "copy-link": return profile.shareURL.absoluteString
+        case "copy-handle": return "@\(profile.handle)"
+        case "modula-code": return "A code anyone can scan to open this identity"
+        case "shelf-posts": return profile.postCount == 1 ? "1 post" : "\(profile.postCount) posts"
+        case "shelf-media": return "Photos and videos from their posts"
+        case "shelf-modules": return "Modules this identity features"
+        case "shelf-followers": return profile.followerCount == 1 ? "1 follower" : "\(profile.followerCount) followers"
+        case "shelf-following": return "\(profile.followingCount) identities"
+        case "shelf-connections": return "People you have in common"
+        case "shelf-links": return "Links this identity chose to publish"
+        case "view-photo": return "See the identity picture full screen"
+        case "view-cover": return "See the cover full screen"
+        case "edit": return "Name, picture, cover, bio and links"
+        case "insights": return "Engagement and followers from real activity"
+        case "dashboard": return ProfileContextActions.dashboardMenuSubtitle
+        case "saved": return "Posts you kept"
+        case "drafts": return "Posts you started"
+        case "profiles": return "Your assembled modula arrangements: tabs, Board and settings"
+        case "identities": return "Every identity on this account"
+        case "manage-identity": return "Page fields, team, people and ownership"
+        case "act-as": return "Post and comment as \(profile.displayName)"
+        case "act-as-yourself": return "Go back to your primary identity"
+        case "preview-visitor": return "See what a visitor sees"
+        case "settings": return "Account and identity settings"
+        case "block": return "Remove the follow both ways and make this identity unavailable"
+        case "report": return "Send this identity to reviewers with a reason"
+        default: return nil
+        }
+    }
+
+    private func handleIdentityMenuAction(_ action: ModulaContextAction, profile: ModulaProfile) {
+        // Mute and Follow stay in the panel so the row itself proves
+        // the new state; every door that goes somewhere closes it.
+        if !["mute", "mute-retry", "follow-toggle"].contains(action.id) {
+            closeIdentityMenu()
+        }
+        handleContextAction(action, profile: profile)
+    }
+
+    private func toggleMute(_ profile: ModulaProfile) {
+        guard relationship.showsStrangerActions, app.auth.isSignedIn else { return }
+        let state = app.profile.muteState(profileID: profile.id)
+        guard let requested = state.requestedMuted else {
+            Task { await app.profile.loadMuteStateIfNeeded(force: true) }
+            return
+        }
+        Task {
+            let done = await app.profile.setMuted(requested, profileID: profile.id)
+            if done {
+                app.navigation.flash(
+                    requested ? "Muted @\(profile.handle). Their posts stay out of your feeds."
+                              : "Unmuted @\(profile.handle)",
+                    symbol: requested ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                    actionTitle: "Undo") {
+                        Task { _ = await app.profile.setMuted(!requested, profileID: profile.id) }
+                    }
             } else {
-                Text(title)
+                app.navigation.flash(
+                    requested ? "Could not mute @\(profile.handle). Nothing was changed."
+                              : "Could not unmute @\(profile.handle). Nothing was changed.",
+                    symbol: "exclamationmark.triangle.fill",
+                    actionTitle: "Retry") {
+                        toggleMute(profile)
+                    }
             }
         }
-        .disabled(action.role == .disabled)
-        .accessibilityLabel(action.resolvedAccessibilityLabel)
     }
 
     private func handleContextAction(_ action: ModulaContextAction, profile: ModulaProfile) {
@@ -3017,6 +3744,9 @@ struct ProfileView: View {
             HapticEngine.shared.play(.navigation)
         case "drafts":
             app.navigation.open(.drafts(.root))
+            HapticEngine.shared.play(.navigation)
+        case "about-identity":
+            showsIdentityAbout = true
             HapticEngine.shared.play(.navigation)
         case "modula-code":
             showsModulaCode = true
@@ -3049,16 +3779,40 @@ struct ProfileView: View {
             app.actingActor.setActingAsPrimary()
             HapticEngine.shared.play(.selection)
         case "mute":
-            guard relationship.showsStrangerActions else { return }
-            Task {
-                await app.profile.mute(identity: identity, handleHint: profile.handle)
+            toggleMute(profile)
+        case "mute-retry":
+            Task { await app.profile.loadMuteStateIfNeeded(force: true) }
+        case "follow-toggle":
+            Task { await toggleFollowPrimary(profile) }
+        case "message":
+            openMessaging(for: profile)
+        case "copy-handle":
+            UIPasteboard.general.string = "@\(profile.handle)"
+            HapticEngine.shared.play(.confirmation)
+            app.navigation.flash("Handle copied", symbol: "at")
+        case "insights":
+            app.navigation.open(.settings(.creator(.insights)))
+            HapticEngine.shared.play(.navigation)
+        case "dashboard":
+            app.navigation.open(.settings(.monetisation(.dashboard)))
+            HapticEngine.shared.play(.navigation)
+        case let id where id.hasPrefix("shelf-"):
+            switch String(id.dropFirst("shelf-".count)) {
+            case "posts": openSection(.posts)
+            case "media": openSection(.media)
+            case "modules": openSection(.modules)
+            case "followers": openSection(.followers)
+            case "following": openSection(.following)
+            case "connections": openSection(.connections)
+            case "links": openSection(.links)
+            default: break
             }
         case "block":
             guard relationship.showsStrangerActions else { return }
-            confirmsBlock = true
+            openIdentityMenu(.block)
         case "report":
             guard relationship.showsStrangerActions else { return }
-            confirmsReport = true
+            openIdentityMenu(.report)
         case "view-photo":
             openAvatarViewer(profile)
         case "view-cover":
@@ -3106,8 +3860,11 @@ struct ProfileView: View {
             Task {
                 await app.profile.mute(identity: identity, handleHint: profile?.handle)
             }
-        case "report":
-            confirmsReport = true
+        case "report", "spam":
+            // The post, not the identity: this used to open "Report
+            // this identity?" for a post row and drop "spam". The
+            // identity's own menu still owns that dialog.
+            PostMenuExecutor.reportAction(action.id, post: post, ownership: PostOwnership(relationship), app: app)
         case "edit-post":
             app.navigation.open(.post(post.id, .edit))
         case "delete":
@@ -3119,14 +3876,6 @@ struct ProfileView: View {
         }
     }
 
-    private func reportProfile(category: String) async {
-        guard let profile else { return }
-        await app.profile.report(
-            identity: identity,
-            handleHint: profile.handle,
-            category: category
-        )
-    }
 }
 
 
@@ -3134,6 +3883,10 @@ struct ProfileView: View {
 /// the Saved library. Replies and Likes need API support that doesn't exist yet.
 enum ProfileShelfTab: String, Hashable, Identifiable {
     case posts, replies, media, reels, modules, followers, following, connections, links, saved, liked
+    /// Picture/cover history (server #558). Never in the canonical
+    /// fallback and never from the built-in alone: only where the
+    /// server supplied it and its history loaded.
+    case pictures
 
     var id: String { rawValue }
 
@@ -3161,6 +3914,7 @@ enum ProfileShelfTab: String, Hashable, Identifiable {
         case .links: "Links"
         case .saved: "Saved"
         case .liked: "Likes"
+        case .pictures: "Pictures"
         }
     }
 
@@ -3177,6 +3931,7 @@ enum ProfileShelfTab: String, Hashable, Identifiable {
         case .links: "link"
         case .saved: "bookmark"
         case .liked: "heart"
+        case .pictures: "photo.on.rectangle.angled"
         }
     }
 
@@ -3197,9 +3952,10 @@ enum ProfileShelfTab: String, Hashable, Identifiable {
 /// Modules shelf for an identity with no modules. A count that
 /// points at a shelf which may not open is plain text; the owner
 /// reaches their own hidden built-in transiently, in place, without
-/// it rejoining the bar. A non-person identity has no following
-/// write path, no identity-to-products read and no personal links
-/// or connections, so it gains followers alone.
+/// it rejoining the bar. No write path fills a non-person
+/// identity's following today, so its Following shelf stands only
+/// when the server really counts some; it has no
+/// identity-to-products read and no personal links or connections.
 struct ProfileShelfSet: Equatable {
     let bar: [ProfileShelfTab]
     let isPersonal: Bool
@@ -3239,7 +3995,7 @@ struct ProfileShelfViewport: Equatable {
 /// bar and the floating copy then coincide exactly, as the pin swap
 /// was built to do, and the first row stands the bar's whole
 /// measured height plus the content padding below that line -- fully
-/// under the floating shelf, whatever the custom-tab row made it.
+/// under the floating shelf, whatever the text sizes made it.
 /// On an organisation, team or page there is no pinned copy, so the
 /// bar itself stands below the navigation header instead of under
 /// it. No top scroll content margin is set for this: the cover still
@@ -3272,7 +4028,8 @@ enum ProfileIdentityFlow {
     static let shelfAnchorID = "profile.identity.shelf"
 
     static func shelfSet(content: [ProfileShelfTab], isPersonal: Bool, hasLinks: Bool,
-                         isOwner: Bool, hasRealModules: Bool) -> ProfileShelfSet {
+                         isOwner: Bool, hasRealModules: Bool,
+                         followingCount: Int = 0) -> ProfileShelfSet {
         var bar: [ProfileShelfTab] = []
         for tab in content where !bar.contains(tab) { bar.append(tab) }
         // Defence behind the derivation: Saved is the primary's
@@ -3281,9 +4038,13 @@ enum ProfileIdentityFlow {
         // bar stands as they chose it.
         if !isOwner { bar.removeAll { $0 == .saved } }
         if !isOwner, !hasRealModules { bar.removeAll { $0 == .modules } }
+        // A secondary's following is structurally zero until a write
+        // path exists: a zero is not dressed as a shelf, and a real
+        // count is never hidden if one ever arrives.
+        if !isPersonal, followingCount <= 0 { bar.removeAll { $0 == .following } }
         let people: [ProfileShelfTab] = isPersonal
             ? [.followers, .following, .connections] + (hasLinks ? [.links] : [])
-            : [.followers]
+            : [.followers] + (followingCount > 0 ? [.following] : [])
         for tab in people where !bar.contains(tab) {
             if let privateIndex = bar.firstIndex(where: { $0 == .saved || $0 == .liked }) {
                 bar.insert(tab, at: privateIndex)
@@ -3300,7 +4061,8 @@ enum ProfileIdentityFlow {
     /// a separate task, never a shelf.
     static func shelf(for section: ProfileSection) -> ProfileShelfTab? {
         switch section {
-        case .posts: .posts
+        case .posts, .textPosts: .posts
+        case .media, .photos, .videos: .media
         case .modules: .modules
         case .followers: .followers
         case .following: .following
@@ -3363,37 +4125,60 @@ private struct ProfileTopEdgeEffectHidden: ViewModifier {
 }
 
 
-/// "…" menu layout (Apple Notes style): three short icon actions in a row, then sections.
+/// The identity menu's layout: plain groups in the order a person
+/// reaches for them, the shelves behind one Explore row, and safety
+/// always last on its own. An action no group names still stands
+/// rather than vanishing, and nothing appears twice.
 struct ProfileMoreMenuLayout {
-    let row: [ModulaContextAction]
-    let sections: [[ModulaContextAction]]
+    let groups: [[ModulaContextAction]]
+    /// Always empty since the 2026-12-18 slimming: the shelves live
+    /// in the identity's own shelf bar, the picture and the cover
+    /// open by tapping them, and the handle copies by tapping it, so
+    /// the dropdown carries no Explore step any more. The property
+    /// stays so the layout keeps one shape and vocabulary.
+    let explore: [ModulaContextAction]
+    /// Mute, Block, Report: a stranger's alone, always the end.
+    let safety: [ModulaContextAction]
 
-    init(actions: [ModulaContextAction], isOwn: Bool) {
-        // My Code has its own top-bar button, so the own row is Share · Saved · Copy Link.
-        let rowIDs = isOwn ? ["share", "saved", "copy-link"] : ["share", "copy-link", "mute"]
-        row = rowIDs.compactMap { id in actions.first { $0.id == id } }
-        let rest = actions.filter { !rowIDs.contains($0.id) && $0.id != "edit" && !(isOwn && $0.id == "modula-code") }
-        let groups: [[String]] = isOwn
-            ? [["drafts"], ["preview-visitor", "settings"]]
-            : [["block", "report"]]
-        var sections = groups.map { ids in rest.filter { ids.contains($0.id) } }
-        let grouped = Set(groups.flatMap { $0 })
-        let leftovers = rest.filter { !grouped.contains($0.id) }
-        if !leftovers.isEmpty { sections.append(leftovers) }
-        self.sections = sections.filter { !$0.isEmpty }
+    var allActions: [ModulaContextAction] {
+        groups.flatMap { $0 } + explore + safety
     }
 
+    init(actions: [ModulaContextAction], isOwn: Bool) {
+        func pick(_ ids: [String]) -> [ModulaContextAction] {
+            ids.compactMap { id in actions.first { $0.id == id } }
+        }
+        let exploreIDs: [String] = []
+        let safetyIDs = isOwn ? [] : ["mute", "mute-retry", "block", "report"]
+        let groupIDs: [[String]] = isOwn
+            ? [["manage-identity", "act-as", "act-as-yourself",
+                "insights", "settings"],
+               ["profiles", "identities"],
+               ["copy-link", "preview-visitor", "about-identity"]]
+            : [["share", "copy-link", "modula-code", "about-identity"]]
+        explore = pick(exploreIDs)
+        safety = pick(safetyIDs)
+        var kept = groupIDs.map(pick).filter { !$0.isEmpty }
+        let named = Set(groupIDs.flatMap { $0 } + exploreIDs + safetyIDs)
+        let leftovers = actions.filter { !named.contains($0.id) }
+        if !leftovers.isEmpty {
+            // With the ordinary groups, never after safety.
+            kept.append(leftovers)
+        }
+        groups = kept
+    }
+
+    /// Menu words, not settings words: the identity is already in
+    /// the header, so its rows do not repeat it. The full title
+    /// stays the row's VoiceOver label.
     static func shortTitle(_ action: ModulaContextAction) -> String {
         switch action.id {
         case "share": "Share"
-        case "modula-code": "My Code"
-        case "copy-link": "Copy Link"
-        case "mute": "Mute"
+        case "copy-link": "Copy link"
         default: action.title
         }
     }
 }
-
 
 /// Pinned posts as a compact horizontal rail on the profile overview (tap opens the post).
 struct ProfilePinnedRail: View {

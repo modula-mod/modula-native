@@ -31,11 +31,20 @@ struct ChatSendAttempt: Equatable, Sendable {
         self.init(text: draft, replyTo: message.replyTo, clientMessageId: message.clientMessageId)
     }
 
+    /// A reply target the plain route can resolve. An encrypted
+    /// envelope or a local bubble is not a server message row, so a
+    /// standard reply to one keeps its local preview and sends no
+    /// target, rather than failing the whole message.
+    static func plainReplyID(_ id: MessageID?) -> MessageID? {
+        guard let id, !id.hasPrefix("e2ee-"), !id.hasPrefix("local-") else { return nil }
+        return id
+    }
+
     /// The reply id only goes on the wire when the server offers replies;
     /// the preview stays on the bubble either way, exactly as a first send.
     func wireDraft(conversation: ConversationID, replyAllowed: Bool) -> MessageDraft {
         MessageDraft(conversationID: conversation, text: text,
-                     replyToID: replyAllowed ? replyTo?.id : nil,
+                     replyToID: replyAllowed ? Self.plainReplyID(replyTo?.id) : nil,
                      clientMessageId: clientMessageId)
     }
 
@@ -44,6 +53,288 @@ struct ChatSendAttempt: Equatable, Sendable {
         Message(id: id, conversationID: conversation, sender: sender, body: .text(text),
                 sentAt: sentAt, delivery: .sending, isOwn: true, localDraft: text,
                 replyTo: replyTo, clientMessageId: clientMessageId)
+    }
+}
+
+
+/// One person chosen for a new group, by the only identity the
+/// groups route accepts: the handle. `handle` is canonical (trimmed,
+/// no "@", lowercased) once it has been through
+/// `GroupCreationRules.candidates`, because production resolves a
+/// handle by exact lowercase match and one unresolved handle fails
+/// the whole request (Andrei's phone, 2026-12-16: "Chat group
+/// aren't working" — six 404s in the sanitized log).
+struct GroupCreationCandidate: Equatable, Hashable, Sendable {
+    let handle: String
+    let displayName: String
+}
+
+/// How a group creation ended. Typed, so the picker can tell "ask
+/// before leaving anyone out" from "nobody can be added" from a
+/// plain failure, instead of reading a global error string that a
+/// stale failure could be wearing.
+enum GroupCreationOutcome: Equatable {
+    /// The group exists. `notAdded` names everyone chosen who is
+    /// not in it (empty on a clean bulk create); `interrupted` is
+    /// true when a failure that is not about a person stopped the
+    /// one-by-one adds partway, so the words never claim those
+    /// people were refused.
+    case created(conversation: Conversation, notAdded: [GroupCreationCandidate], interrupted: Bool)
+    /// Someone chosen cannot be added and the server does not say
+    /// who. Nothing was created and nobody is dropped until the
+    /// person making the group says so.
+    case needsConfirmation
+    case nobodyAvailable([GroupCreationCandidate])
+    case failed(String)
+}
+
+enum GroupCreationRules {
+    static func canonicalHandle(_ raw: String) -> String {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while value.hasPrefix("@") { value.removeFirst() }
+        return value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    /// Selection order, one row per canonical handle. Suggested
+    /// people and search hits are two lists with two id spaces, so
+    /// the same person can arrive twice under different ids; the
+    /// handle is the identity. Empty handles and the person making
+    /// the group never go on the wire.
+    static func candidates(_ people: [GroupCreationCandidate], ownHandle: String?) -> [GroupCreationCandidate] {
+        let own = ownHandle.map(canonicalHandle)
+        var seen: Set<String> = []
+        var result: [GroupCreationCandidate] = []
+        for person in people {
+            let handle = canonicalHandle(person.handle)
+            guard !handle.isEmpty, handle != own, seen.insert(handle).inserted else { continue }
+            let name = person.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+            result.append(GroupCreationCandidate(handle: handle, displayName: name.isEmpty ? handle : name))
+        }
+        return result
+    }
+
+    static func cleanTitle(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A whitespace-only description is no description, not a
+    /// description made of spaces.
+    static func cleanDescription(_ raw: String?) -> String? {
+        guard let value = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+        return value
+    }
+
+    /// The two answers production gives for a person who cannot be
+    /// in the group: the handle does not resolve to an active
+    /// account (404 NOT_FOUND, all-or-nothing, offender unnamed),
+    /// or the pair is refused (403 FORBIDDEN). Both stay one
+    /// generic truth on screen — which one it was is the other
+    /// person's business, never disclosed.
+    static func isRecipientUnavailable(_ error: Error) -> Bool {
+        guard let api = error as? APIError else { return false }
+        switch api {
+        case .rejected(404, "NOT_FOUND"), .rejected(403, "FORBIDDEN"): return true
+        default: return false
+        }
+    }
+
+    /// Messaging words for a group failure. Never the global
+    /// FORBIDDEN copy, which is about module records and false
+    /// here. `creationMayHaveLanded` marks a create whose answer
+    /// never arrived: the group may exist, so the words say check
+    /// Chats rather than inviting a duplicate.
+    static func failureMessage(_ error: Error, creationMayHaveLanded: Bool = false,
+                               fallback: String = "Couldn't create the group.") -> String {
+        if isRecipientUnavailable(error) {
+            return "That person can't be added to a group right now."
+        }
+        let check = creationMayHaveLanded
+            ? " Check Chats before trying again, so you don't make the group twice."
+            : " Try again in a moment."
+        guard let api = error as? APIError else {
+            return "Couldn't reach modula.\(check)"
+        }
+        switch api {
+        case .unauthenticated:
+            return "Sign in to modula to continue."
+        case .accountChanged:
+            return "The account changed, so this group was not finished here."
+        case .routeNotFound:
+            return "Group chats aren't available on this server yet."
+        case .rejected(_, "VALIDATION_FAILED"):
+            return "Check the details, then try again."
+        case .rejected(429, _), .rejected(_, "RATE_LIMITED"), .rejected(_, "TOO_MANY_REQUESTS"):
+            return "Too many attempts. Try again shortly."
+        case .rejected(let status, _) where status >= 500:
+            return "modula is having trouble right now.\(check)"
+        default:
+            return "\(fallback)\(check)"
+        }
+    }
+
+    static func notAddedMessage(_ people: [GroupCreationCandidate], interrupted: Bool) -> String {
+        let names = people.map(\.displayName).joined(separator: ", ")
+        if interrupted {
+            return "Group created, but adding people was interrupted. Not added: \(names). You can add them from Group info."
+        }
+        return "Couldn't add \(names). Everyone else is in."
+    }
+
+    static func nobodyAvailableMessage(_ people: [GroupCreationCandidate]) -> String {
+        let names = people.map(\.displayName).joined(separator: ", ")
+        if people.count == 1 {
+            return "\(names) can't be added to a group right now, so no group was created."
+        }
+        return "None of the people you chose can be added to a group right now (\(names)), so no group was created."
+    }
+}
+
+/// Group creation against the production contract, with the two
+/// server calls injected so every ending is testable without a
+/// server. Bulk first and atomic: one request with everyone, and
+/// a recipient refusal creates nothing and drops nobody. The
+/// one-by-one recovery runs only after the person making the
+/// group agrees to it.
+@MainActor
+enum GroupCreationFlow {
+    typealias Create = @MainActor ([String]) async throws -> Conversation
+    typealias Add = @MainActor (ConversationID, String) async throws -> Void
+
+    static func bulk(candidates: [GroupCreationCandidate], create: Create) async -> GroupCreationOutcome {
+        guard !candidates.isEmpty else { return .failed("Choose at least one person.") }
+        do {
+            let conversation = try await create(candidates.map(\.handle))
+            return .created(conversation: conversation, notAdded: [], interrupted: false)
+        } catch {
+            guard GroupCreationRules.isRecipientUnavailable(error) else {
+                return .failed(GroupCreationRules.failureMessage(error, creationMayHaveLanded: true))
+            }
+            // One person chosen: there is no partial group to ask
+            // about, and who it was is not a guess.
+            return candidates.count == 1 ? .nobodyAvailable(candidates) : .needsConfirmation
+        }
+    }
+
+    /// With consent: candidates in selection order, one seed
+    /// member until a create lands, then the rest one by one. A
+    /// recipient refusal skips that person and no one else; any
+    /// other failure stops where it stands. Once the group exists
+    /// it is never created again, however the adds end, so an
+    /// interruption can never make a duplicate.
+    static func withAvailable(candidates: [GroupCreationCandidate],
+                              create: Create, add: Add) async -> GroupCreationOutcome {
+        guard !candidates.isEmpty else { return .failed("Choose at least one person.") }
+        var notAdded: Set<String> = []
+        var seed: (index: Int, conversation: Conversation)?
+        for (index, candidate) in candidates.enumerated() {
+            do {
+                seed = (index, try await create([candidate.handle]))
+                break
+            } catch {
+                guard GroupCreationRules.isRecipientUnavailable(error) else {
+                    return .failed(GroupCreationRules.failureMessage(error, creationMayHaveLanded: true))
+                }
+                notAdded.insert(candidate.handle)
+            }
+        }
+        guard let seed else { return .nobodyAvailable(candidates) }
+        var interrupted = false
+        let rest = Array(candidates.dropFirst(seed.index + 1))
+        for (index, candidate) in rest.enumerated() {
+            do {
+                try await add(seed.conversation.id, candidate.handle)
+            } catch {
+                if GroupCreationRules.isRecipientUnavailable(error) {
+                    notAdded.insert(candidate.handle)
+                } else {
+                    // The group exists; this person and everyone
+                    // after them were not reached, and the words
+                    // say interrupted, not refused.
+                    interrupted = true
+                    for unreached in rest.dropFirst(index) { notAdded.insert(unreached.handle) }
+                    break
+                }
+            }
+        }
+        return .created(conversation: seed.conversation,
+                        notAdded: candidates.filter { notAdded.contains($0.handle) },
+                        interrupted: interrupted)
+    }
+}
+
+/// One thread load's identity. The sequence is per conversation and
+/// only ever moves forward (it survives an account reset on purpose,
+/// so a repository cache write can always tell a newer load from an
+/// older one); the generation is the account the load began under.
+/// A result may land only while both still match: a load that timed
+/// out, was superseded, or began under the previous account is
+/// discarded whole when it finally arrives.
+struct ThreadLoadTicket: Equatable, Sendable {
+    let sequence: Int
+    let accountGeneration: Int
+}
+
+enum ThreadLoadPolicy {
+    /// Total bound on one chat open / refresh, every leg together
+    /// (queue, warm cache, switch history, page, envelopes). Each
+    /// network leg alone allows a 20 s idle timeout and envelopes can
+    /// be many serial pages, so without this the skeleton could stand
+    /// for minutes with no error and no retry (Andrei's phone,
+    /// 2026-12-16: 6 s and counting). Eight seconds is long enough
+    /// for a slow mobile round trip plus a normal envelope pass, and
+    /// short enough that a hung leg becomes a visible, retryable
+    /// failure. Content already on screen is never taken away by it,
+    /// and the open chat's poll rescues a slow envelope pass after.
+    static let deadline: Duration = .seconds(8)
+    static let timeoutMessage = "Messages are taking too long to load."
+
+    static func mayLand(_ ticket: ThreadLoadTicket, currentSequence: Int?, accountGeneration: Int) -> Bool {
+        ticket.sequence == currentSequence && ticket.accountGeneration == accountGeneration
+    }
+}
+
+/// A real deadline for MainActor work. A task group is NOT one: the
+/// group waits for its hung child on exit, so the "timeout" returns
+/// only when the hung request does. Here the work and the clock are
+/// unstructured tasks racing to claim one continuation, so this
+/// returns at the deadline even if the underlying request never
+/// answers. `onDeadline` runs synchronously on the main actor before
+/// the work is cancelled, so the caller can invalidate the work's
+/// ticket first and nothing the cancellation shakes loose can land.
+/// Returns whether the work finished in time.
+@MainActor
+enum ModulaMainActorDeadline {
+    static func run(
+        after duration: Duration,
+        sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+        onDeadline: @escaping @MainActor () -> Void,
+        operation: @escaping @MainActor () async -> Void
+    ) async -> Bool {
+        await withCheckedContinuation { continuation in
+            let race = Race()
+            let work = Task { @MainActor in
+                await operation()
+                if race.claim() { continuation.resume(returning: true) }
+            }
+            Task { @MainActor in
+                await sleep(duration)
+                if race.claim() {
+                    onDeadline()
+                    work.cancel()
+                    continuation.resume(returning: false)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private final class Race {
+        private var claimed = false
+        func claim() -> Bool {
+            if claimed { return false }
+            claimed = true
+            return true
+        }
     }
 }
 
@@ -60,10 +351,54 @@ final class MessagingStore {
     private(set) var typingPeople: [ConversationID: [ConversationParticipant]] = [:]
     private var lastTypingPing: [ConversationID: Date] = [:]
     private var probedV2 = false
+    /// The capability probe in flight, if any. A failed probe clears
+    /// it without setting `probedV2`, so the next open probes again
+    /// instead of the session staying capability-less because one
+    /// launch-time request hung or failed.
+    @ObservationIgnored private var probeTask: Task<Void, Never>?
+    /// Thread loads (chat P0 freeze): one flight per conversation,
+    /// the sequence each conversation's current load owns, and the
+    /// chats whose next load must start fresh requests rather than
+    /// rejoin a coalesced GET that already hung once.
+    @ObservationIgnored private var threadLoadSequences: [ConversationID: Int] = [:]
+    @ObservationIgnored private var threadLoadFlights: [ConversationID: ThreadLoadFlight] = [:]
+    @ObservationIgnored private var threadLoadsNeedingFreshRequest: Set<ConversationID> = []
+    /// Bound on one thread load; a var only so tests can shorten it.
+    @ObservationIgnored var threadLoadDeadline: Duration = ThreadLoadPolicy.deadline
+    #if DEBUG
+    /// Test seam (DEBUG only): replaces a thread load's network legs
+    /// (conversation, markRead, freshRequest, ticket), so the
+    /// deadline / single-flight / late-landing state machine can be
+    /// exercised with a hung leg and no network.
+    @ObservationIgnored var threadLoadWorkOverride: (@MainActor (ConversationID, Bool, Bool, ThreadLoadTicket) async -> Void)?
+    #endif
+
+    private struct ThreadLoadFlight {
+        let ticket: ThreadLoadTicket
+        let markRead: Bool
+        let task: Task<Void, Never>
+    }
+
+    /// Whether a thread load may still land anything for this chat.
+    func mayLandThreadLoad(_ ticket: ThreadLoadTicket, for id: ConversationID) -> Bool {
+        ThreadLoadPolicy.mayLand(ticket, currentSequence: threadLoadSequences[id],
+                                 accountGeneration: accountGeneration)
+    }
+
+    private func mayLandThreadLoad(_ ticket: ThreadLoadTicket?, for id: ConversationID) -> Bool {
+        ticket.map { mayLandThreadLoad($0, for: id) } ?? true
+    }
     /// Device-only personal touches (never synced, never shown to the other person).
     private(set) var nicknames: [ConversationID: String] = MessagingLocalStore.dictionary("messages.nicknames.v1")
     private(set) var wallpapers: [ConversationID: String] = MessagingLocalStore.dictionary("messages.wallpapers.v1")
     private(set) var starredIDs: Set<MessageID> = Set(UserDefaults.standard.stringArray(forKey: "messages.starred.v1") ?? [])
+
+    /// Island notifications (2026-12-16), injected by AppEnvironment so
+    /// the store never retains it: what only the shell knows (gate, open
+    /// chat, quiet), and where a vetted descriptor goes. Both nil in
+    /// tests, which suppresses rather than guesses.
+    @ObservationIgnored var islandHostContext: (@MainActor (ConversationID) -> IncomingMessageNotificationPolicy.HostContext)?
+    @ObservationIgnored var onIncomingMessageNotification: (@MainActor (IncomingMessageNotification) -> Void)?
 
     private(set) var conversations: [Conversation] = [] {
         didSet { conversationsRevision &+= 1 }
@@ -168,11 +503,22 @@ final class MessagingStore {
     /// Device-only hidden chats, revealed after Face ID / device passcode in the current session.
     private var hiddenIDs: Set<ConversationID> = MessagingIDSetStore.load("messages.hidden.v1")
     private(set) var hiddenUnlockedThisSession = false
+    /// Find 455: the notification level each hidden chat had before it
+    /// was locked, so unlocking restores it instead of guessing.
+    private var hiddenPriorLevels: [ConversationID: String] = MessagingLocalStore.dictionary("messages.hiddenPriorLevels.v1")
+    /// Hide/unhide in flight: the optimistic level of an unconfirmed
+    /// change must never let a second tap hide on its word.
+    private var hiddenTransitions: Set<ConversationID> = []
     /// Device-only folder name per conversation (never synced).
     private var folderAssignments: [ConversationID: String] = MessagingLocalStore.dictionary("messages.folders.v1")
     /// Local unmute deadlines for timed mute. The server mute flag is still boolean.
     private var muteUntil: [ConversationID: Date] = MessagingDateStore.load("messages.muteUntil.v1")
     private(set) var sendingIDs: Set<MessageID> = []
+    /// Find 492: opt-in undo-send grace. Held text lives only in the
+    /// Keychain outbox on this iPhone until dispatch; an entry found
+    /// dispatching after a relaunch is uncertain, never auto-resent.
+    private(set) var graceOutbox: [ChatGraceOutboxEntry] = ChatGraceOutboxEntry.recovered(ChatGraceOutboxStore.load())
+    @ObservationIgnored private var graceTasks: [String: Task<Void, Never>] = [:]
     /// Attachments waiting in each composer (2026-12-14). In memory
     /// plus account-scoped files, never in the draft store: a draft's
     /// words survive relaunch, a staged photo honestly does not, and
@@ -208,7 +554,61 @@ final class MessagingStore {
 
     /// Server-owned unread total. Never summed from loaded rows.
     private(set) var accountUnreadCount: Int?
-    private(set) var actionError: String?
+    private(set) var actionError: String? {
+        didSet {
+            // Every direct assignment elsewhere in the store is an
+            // unscoped error; only setActionError may keep a scope,
+            // so a later load failure can never wear an old chat's id.
+            if !isSettingScopedActionError { actionErrorConversationID = nil }
+        }
+    }
+    @ObservationIgnored private var isSettingScopedActionError = false
+    /// The chat a scoped actionError belongs to, when it has one.
+    /// ConversationView renders the error in that thread (chat P0:
+    /// send failures used to be set here and shown nowhere in the
+    /// chat), and a scoped error never leaks into another thread.
+    private(set) var actionErrorConversationID: ConversationID?
+    /// Automatic E2EE enrolment failure, shown in messaging instead
+    /// of swallowed. Cleared by the next successful repair.
+    private(set) var e2eeEnrolmentError: String?
+    /// Durable encrypted text waiting on this iPhone, current account
+    /// only. The Keychain store is the truth; this is its loaded copy.
+    private(set) var e2eeQueuedTexts: [E2EEQueuedText] = []
+    @ObservationIgnored private var e2eeQueueAccountID: String?
+    /// This account's real actor ids once known, so views can resolve
+    /// the one non-self participant without guessing.
+    private(set) var e2eeOwnActorIDs: Set<String> = []
+    @ObservationIgnored private var e2eeLifecycleTask: Task<Void, Never>?
+    /// Account whose enrolment and maintenance already succeeded this
+    /// launch, so opening messaging again is a repair only after a
+    /// failure, never a key-count request every time.
+    @ObservationIgnored private var e2eeLifecycleAccountID: String?
+    /// Durable switch history per chat, once read. A missing key is
+    /// "not read yet, or the read failed"; an empty list is the
+    /// server saying no switch was ever recorded. The history guard
+    /// needs that distinction.
+    private(set) var encryptionEvents: [ConversationID: [E2EEEncryptionEvent]] = [:]
+    /// Chats whose mode is being switched right now. Sends refuse
+    /// for the moment rather than race the flip, and a payload that
+    /// lands during it cannot rewrite the mode.
+    private(set) var encryptionSwitchBusyIDs: Set<ConversationID> = []
+    /// Bumped when a switch starts, so a fetch that began before it
+    /// can be recognised when its older answer lands after it.
+    @ObservationIgnored private var encryptionSwitchRevisions: [ConversationID: Int] = [:]
+    /// Local bubbles written while their chat was encrypted but not
+    /// in the durable text queue (a voice note, a text whose remote
+    /// could not be resolved). In memory, like the bubbles: a retry
+    /// after a switch to standard refuses instead of sending them
+    /// in the clear under a bare "Retry".
+    @ObservationIgnored private var encryptedLocalMessageIDs: Set<MessageID> = []
+
+    func setActionError(_ message: String, conversationID: ConversationID?) {
+        isSettingScopedActionError = true
+        actionError = message
+        isSettingScopedActionError = false
+        actionErrorConversationID = conversationID
+    }
+
     private(set) var privacy = MessagingPrivacy()
     private(set) var privacyState: MessagingLoadState = .idle
     private(set) var presenceByActor: [String: PresenceItem] = [:]
@@ -348,17 +748,28 @@ final class MessagingStore {
         return try? await repository.editHistory(conversation: message.conversationID, message: message.id)
     }
 
-    func setNotificationLevel(_ conversation: ConversationID, level: String) async {
+    /// True only when the server confirmed exactly this level.
+    /// Capabilities not loaded, a chat not in the list, a failed
+    /// request or a different level echoed back are all false, so a
+    /// caller that needs the change (hiding) can refuse without it.
+    @discardableResult
+    func setNotificationLevel(_ conversation: ConversationID, level: String) async -> Bool {
         guard capabilities.features4.notificationLevels.contains(level),
-              let index = conversations.firstIndex(where: { $0.id == conversation }) else { return }
+              let index = conversations.firstIndex(where: { $0.id == conversation }) else { return false }
         let before = conversations[index].notificationLevel
         conversations[index].notificationLevel = level
         do {
             let saved = try await repository.setNotificationLevel(conversation: conversation, level: level)
             if let i = conversations.firstIndex(where: { $0.id == conversation }) { conversations[i].notificationLevel = saved }
+            guard saved == level else {
+                actionError = "Couldn't change notifications."
+                return false
+            }
+            return true
         } catch {
             if let i = conversations.firstIndex(where: { $0.id == conversation }) { conversations[i].notificationLevel = before }
             actionError = "Couldn't change notifications."
+            return false
         }
     }
 
@@ -421,7 +832,7 @@ final class MessagingStore {
         // the message text on the server until send time, so scheduling
         // in a conversation treated as encrypted would put plaintext on
         // the server. Refuse under the same routing rule as every send.
-        guard !isTreatedAsEncrypted(conversation) else {
+        guard !isTreatedAsEncrypted(conversation), !encryptionSwitchBusyIDs.contains(conversation) else {
             actionError = Self.schedulingUnavailableInEncryptedChat
             return false
         }
@@ -442,7 +853,7 @@ final class MessagingStore {
         // scheduled message in a now-encrypted conversation would keep
         // (or newly put) plaintext on the server. Refuse; cancelling the
         // item stays allowed, since that removes the stored text.
-        guard !isTreatedAsEncrypted(item.conversationID) else {
+        guard !isTreatedAsEncrypted(item.conversationID), !encryptionSwitchBusyIDs.contains(item.conversationID) else {
             actionError = Self.schedulingUnavailableInEncryptedChat
             return
         }
@@ -468,7 +879,7 @@ final class MessagingStore {
         // delivered as a plaintext server message. Refuse honestly; the
         // user can cancel it (which deletes the stored text) or send the
         // message again straight away through the encrypted path.
-        guard !isTreatedAsEncrypted(item.conversationID) else {
+        guard !isTreatedAsEncrypted(item.conversationID), !encryptionSwitchBusyIDs.contains(item.conversationID) else {
             actionError = Self.schedulingUnavailableInEncryptedChat
             return
         }
@@ -721,6 +1132,9 @@ final class MessagingStore {
     var searchIsLocalOnly: Bool { true }
 
     func loadInboxIfNeeded() async {
+        // Messaging opening is an enrolment lifecycle point (chat
+        // P0), even when the inbox itself is already loaded.
+        ensureE2EEEnrolledInBackground()
         guard conversationState == .idle || conversations.isEmpty else { return }
         await refreshInbox()
     }
@@ -729,24 +1143,29 @@ final class MessagingStore {
         // Backend not live yet: show a calm empty inbox instead of an error.
         guard capabilities.listConversations else { conversationState = .loaded; return }
         if conversations.isEmpty, let warm = await repository.warmConversations(), conversations.isEmpty {
-            adoptInbox(warm.items, replacing: false)
+            adoptInbox(adoptCachedEncryption(warm.items), replacing: false)
         }
         let hasContent = !conversations.isEmpty
         conversationState = hasContent ? .refreshing : .loading
         actionError = nil
         do {
+            let startedAt = encryptionSwitchRevisions
             let page = try await repository.conversations(cursor: nil)
-            adoptInbox(page.items, replacing: true)
+            adoptInbox(adoptFreshEncryption(page.items, startedAt: startedAt), replacing: true)
             conversationCursor = page.nextCursor
             conversationHasMore = page.hasMore
             conversationState = .loaded
+            resumeGraceOutbox()
             await refreshUnreadSummary()
         } catch let api as APIError {
             if hasContent {
                 conversationState = .loaded
                 actionError = userMessage(api, fallback: "Couldn't load messages.")
             } else if let cached = await repository.cachedConversations(), !cached.items.isEmpty {
-                conversations = cached.items
+                // Through adoptInbox, never a bare assignment: the
+                // offline cache was one of the paths that left the
+                // persisted encryption record behind the live list.
+                adoptInbox(adoptCachedEncryption(cached.items), replacing: false)
                 conversationState = .loaded
                 actionError = userMessage(api, fallback: "Couldn't load messages.")
             } else {
@@ -760,9 +1179,14 @@ final class MessagingStore {
     func loadMoreConversations() async {
         guard conversationHasMore, let cursor = conversationCursor else { return }
         do {
+            let startedAt = encryptionSwitchRevisions
             let page = try await repository.conversations(cursor: cursor)
+            // Pagination was the other missing adoption path: a chat
+            // beyond the first page could be live-e2ee while the
+            // router's persisted record said nothing.
+            let items = adoptFreshEncryption(page.items, startedAt: startedAt)
             let seen = Set(conversations.map(\.id))
-            conversations.append(contentsOf: page.items.filter { !seen.contains($0.id) })
+            conversations.append(contentsOf: items.filter { !seen.contains($0.id) })
             conversationCursor = page.nextCursor
             conversationHasMore = page.hasMore
         } catch {
@@ -772,33 +1196,572 @@ final class MessagingStore {
 
     private(set) var olderLoadingIDs: Set<ConversationID> = []
 
-    /// The audit R1 routing rule for this store: a conversation is
-    /// treated as encrypted if EITHER the server-surfaced encryption
-    /// state (the live Conversation value first, then the persisted
-    /// E2EEServerEncryptionStore record) OR the local enablement
-    /// record says so. Plaintext is allowed only when both say off.
-    static let encryptedRouteUnavailableCopy =
-        "This chat is encrypted, but Modula can't reach the person to encrypt to right now. Nothing was sent."
-
+    /// The routing rule for this store: a recognised live server
+    /// value is authoritative over the on-device records in both
+    /// directions, and only an absent one leaves the records to
+    /// answer, fail closed. Cached payloads never reach the list
+    /// unadjusted (adoptCachedEncryption), so the live value is a
+    /// fresh DTO, a switch response, the latest switch event, or
+    /// the records themselves — never a stale cache.
     func isTreatedAsEncrypted(_ id: ConversationID) -> Bool {
         E2EERoutingRule.isTreatedAsEncrypted(
-            serverEncryption: conversation(id: id)?.encryption ?? E2EEServerEncryptionStore.encryption(for: id),
+            liveServerEncryption: conversation(id: id)?.encryption,
+            persistedServerEncryption: E2EEServerEncryptionStore.encryption(for: id),
             localEnabled: E2EEEnabledStore.isEnabled(conversationID: id)
         )
     }
 
-    /// Audit R1, receive side: a plaintext (non-envelope) message that
-    /// arrives in a conversation treated as encrypted is a mixed-mode
-    /// violation. It renders as an explicit notice — never as a normal
-    /// bubble carrying the sender's words, because those words were
-    /// not protected, and showing them normally would pretend they
-    /// were. Pure transform so the rule is unit-testable.
-    static func applyingEncryptionGuard(to messages: [Message], treatedAsEncrypted: Bool) -> [Message] {
-        guard treatedAsEncrypted else { return messages }
-        return messages.map { message in
-            Message(
+    func chatMode(_ id: ConversationID) -> E2EEChatMode {
+        isTreatedAsEncrypted(id) ? .encrypted : .standard
+    }
+
+    /// Fresh server DTOs, adopted as the authority they are: a
+    /// recognised encryption value overwrites the persisted record
+    /// AND the local enablement record, standard included, so a chat
+    /// switched back by either participant is standard here and no
+    /// sticky record can trap it again. Two payloads are not fresh
+    /// evidence and are adjusted from the records instead: a chat
+    /// being switched right now, and a chat whose switch started
+    /// after this fetch began (`startedAt`), whose answer may
+    /// predate the flip. An omitted field also falls back to the
+    /// records, so the live list never carries less than this phone
+    /// already knows.
+    func adoptFreshEncryption(_ items: [Conversation],
+                              startedAt: [ConversationID: Int]) -> [Conversation] {
+        var records: [String: String?] = [:]
+        var local: [String: Bool] = [:]
+        var adjusted: [Conversation] = []
+        adjusted.reserveCapacity(items.count)
+        for item in items {
+            let switchIntervened = encryptionSwitchBusyIDs.contains(item.id)
+                || (encryptionSwitchRevisions[item.id] ?? 0) != (startedAt[item.id] ?? 0)
+            if !switchIntervened, let mode = E2EEChatMode(serverValue: item.encryption) {
+                records[item.id] = mode.rawValue
+                local[item.id] = mode == .encrypted
+                adjusted.append(item)
+            } else {
+                adjusted.append(encryptionFromRecords(item))
+            }
+        }
+        E2EEServerEncryptionStore.recordAll(records)
+        E2EEEnabledStore.apply(local)
+        return adjusted
+    }
+
+    /// A warm cache, an offline cache or an archived snapshot: real
+    /// chats, but their encryption field is however old the payload
+    /// is. The records answer instead, so a cache written before a
+    /// switch on this iPhone can neither reopen the plaintext route
+    /// into a chat now encrypted nor re-trap one now standard.
+    func adoptCachedEncryption(_ items: [Conversation]) -> [Conversation] {
+        items.map(encryptionFromRecords)
+    }
+
+    private func encryptionFromRecords(_ item: Conversation) -> Conversation {
+        var copy = item
+        if E2EEEnabledStore.isEnabled(conversationID: item.id) {
+            // An enable whose refresh never landed still counts: the
+            // persisted record may be the older of the two. A fresh
+            // DTO or a switch clears this record, so it cannot
+            // outlive a known switch to standard.
+            copy.encryption = E2EEChatMode.encrypted.rawValue
+        } else if let record = E2EEServerEncryptionStore.encryption(for: item.id) {
+            copy.encryption = record
+        }
+        return copy
+    }
+
+    /// The one write of a mode the server just confirmed — a switch
+    /// response or the latest durable event — into the records and
+    /// the live list together.
+    private func applyConfirmedEncryption(_ mode: E2EEChatMode, to id: ConversationID) {
+        E2EEServerEncryptionStore.record(conversationID: id, encryption: mode.rawValue)
+        E2EEEnabledStore.setEnabled(mode == .encrypted, conversationID: id)
+        if let index = conversations.firstIndex(where: { $0.id == id }) {
+            conversations[index].encryption = mode.rawValue
+        }
+    }
+
+    /// The durable switch history for one direct chat. The latest
+    /// event is also a confirmed mode — every real switch writes
+    /// one — so a chat beyond the loaded inbox pages still follows
+    /// the other participant's switch. A read that began before a
+    /// switch on this iPhone is discarded whole when it lands, and a
+    /// failed read keeps whatever history was already known.
+    @discardableResult
+    func loadEncryptionEvents(_ id: ConversationID, ifNeeded: Bool = false, threadTicket: ThreadLoadTicket? = nil, freshRequest: Bool = false) async -> [E2EEEncryptionEvent]? {
+        if ifNeeded, let known = encryptionEvents[id] { return known }
+        guard capabilities.e2eeModeSwitch,
+              conversation(id: id)?.kind == .direct,
+              !id.hasPrefix("pending-direct:") else { return encryptionEvents[id] }
+        let generation = accountGeneration
+        let revision = encryptionSwitchRevisions[id] ?? 0
+        guard let events = try? await E2EEService(client: client).encryptionEvents(conversationID: id, coalesceGET: !freshRequest),
+              isCurrentAccountGeneration(generation),
+              mayLandThreadLoad(threadTicket, for: id),
+              (encryptionSwitchRevisions[id] ?? 0) == revision
+        else { return encryptionEvents[id] }
+        encryptionEvents[id] = events
+        if let latest = events.last, !encryptionSwitchBusyIDs.contains(id) {
+            applyConfirmedEncryption(latest.mode, to: id)
+        }
+        return events
+    }
+
+    /// Switch one direct chat, explicitly, and say what happened.
+    /// Nil is success; anything else is the words to show, and the
+    /// chat is exactly as it was. Encrypted enrols this device
+    /// first and proves the other person has verifiable keys before
+    /// the server is asked, so a person who has not opened modula
+    /// yet is a waiting explanation and the chat stays standard and
+    /// usable — the server's own 409s say the same if the keys move
+    /// in between. Standard asks for no keys and resolves no
+    /// participant, because freeing a trapped chat must not depend
+    /// on the very things that trapped it. Queued encrypted words
+    /// are left queued either way; nothing here sends them.
+    func switchChatEncryption(_ id: ConversationID, to mode: E2EEChatMode) async -> String? {
+        guard capabilities.e2eeModeSwitch else { return E2EEChatModeSwitchCopy.unavailable }
+        guard let chat = conversation(id: id), chat.kind == .direct else {
+            return "Only one-to-one chats can be switched between encrypted and standard."
+        }
+        if mode == .encrypted, !capabilities.e2eeEnabled {
+            return E2EEChatModeSwitchCopy.encryptedUnavailable
+        }
+        guard !encryptionSwitchBusyIDs.contains(id) else { return E2EEChatModeSwitchCopy.switching }
+        encryptionSwitchBusyIDs.insert(id)
+        encryptionSwitchRevisions[id, default: 0] += 1
+        defer { encryptionSwitchBusyIDs.remove(id) }
+        let generation = accountGeneration
+        let service = E2EEService(client: client)
+        var remoteName = cachedE2EERemote(for: id)?.displayName
+        do {
+            if mode == .encrypted {
+                let remote = try await e2eeRemote(for: id)
+                remoteName = remote.displayName
+                try await service.preflightRecipient(remoteActorID: remote.id)
+                guard isCurrentAccountGeneration(generation) else { return nil }
+                e2eeEnrolmentError = nil
+            }
+            let result = try await service.switchEncryption(conversationID: id, to: mode)
+            guard isCurrentAccountGeneration(generation) else { return nil }
+            applyConfirmedEncryption(result.mode, to: id)
+            if mode == .encrypted { await service.performKeyMaintenance() }
+            guard isCurrentAccountGeneration(generation) else { return nil }
+            // The durable row for this switch, then the thread under
+            // its new mode: old envelopes stay readable in a standard
+            // chat, and standard history stays readable in an
+            // encrypted one.
+            await loadEncryptionEvents(id)
+            if threads[id] != nil { await refreshThread(id) }
+            return nil
+        } catch {
+            guard isCurrentAccountGeneration(generation) else { return nil }
+            let unchanged = mode == .encrypted
+                ? "The chat was not switched, so it is still standard. "
+                : "The chat was not switched, so it is still encrypted. "
+            return unchanged + E2EEFailure.message(
+                for: error, recipientName: remoteName, queued: false, sendContext: false)
+        }
+    }
+
+    // MARK: E2EE lifecycle, participant and durable text queue (chat P0)
+
+    /// Automatic enrolment at a lifecycle point, coalesced. Sign-in
+    /// and launch reach this through probeCapabilities; messaging
+    /// opening calls it again, which is a no-op after a success and
+    /// a real repair after a failure.
+    func ensureE2EEEnrolledInBackground() {
+        guard e2eeLifecycleTask == nil else { return }
+        e2eeLifecycleTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await ensureE2EEEnrolled()
+            e2eeLifecycleTask = nil
+        }
+    }
+
+    func ensureE2EEEnrolled() async {
+        let generation = accountGeneration
+        guard let binding = await client.currentAccountBinding(),
+              isCurrentAccountGeneration(generation) else { return }
+        loadE2EEQueue(accountID: binding.accountID)
+        if let cached = E2EEOwnActorStore.load(accountID: binding.accountID) {
+            e2eeOwnActorIDs = Set(cached.actorIDs)
+        }
+        if e2eeLifecycleAccountID == binding.accountID, e2eeEnrolmentError == nil {
+            for id in Array(threads.keys) { injectE2EEQueuedTexts(into: id) }
+            return
+        }
+        let service = E2EEService(client: client)
+        do {
+            try await service.ensureEnrolled()
+            guard isCurrentAccountGeneration(generation) else { return }
+            e2eeEnrolmentError = nil
+        } catch {
+            guard isCurrentAccountGeneration(generation) else { return }
+            // Visible, content-free, and retried at the next lifecycle
+            // point or encrypted send. Never a silent try?.
+            e2eeEnrolmentError = "Encrypted messaging could not be set up on this iPhone yet. "
+                + E2EEFailure.message(for: error, recipientName: nil, queued: false, sendContext: false)
+            return
+        }
+        // Actor ids and key maintenance ride along, but neither can
+        // undo a successful enrolment: participant resolution retries
+        // the identities read when a chat actually needs it.
+        if let actors = try? await service.ownActors(),
+           isCurrentAccountGeneration(generation) {
+            e2eeOwnActorIDs = Set(actors.actorIDs)
+        }
+        await service.performKeyMaintenance()
+        guard isCurrentAccountGeneration(generation) else { return }
+        e2eeLifecycleAccountID = binding.accountID
+        for id in Array(threads.keys) { injectE2EEQueuedTexts(into: id) }
+    }
+
+    private func loadE2EEQueue(accountID: String) {
+        guard e2eeQueueAccountID != accountID else { return }
+        e2eeQueueAccountID = accountID
+        e2eeQueuedTexts = E2EEQueuedTextStore.load(accountID: accountID)
+    }
+
+    @discardableResult
+    private func persistE2EEQueue(_ entries: [E2EEQueuedText]) -> Bool {
+        guard E2EEQueuedTextStore.save(entries) else { return false }
+        e2eeQueuedTexts = entries
+        return true
+    }
+
+    func e2eeQueuedTexts(for id: ConversationID) -> [E2EEQueuedText] {
+        e2eeQueuedTexts.filter { $0.conversationID == id }
+    }
+
+    /// Whether a no-device explanation in this chat may point at the
+    /// explicit switch to standard: only a direct chat treated as
+    /// encrypted right now, on a server that has the mode switch,
+    /// really offers that control (thread menu and Encryption).
+    func e2eeStandardRecoveryAvailable(_ id: ConversationID) -> Bool {
+        capabilities.e2eeModeSwitch && isTreatedAsEncrypted(id)
+            && conversation(id: id)?.kind == .direct
+    }
+
+    /// The one non-self actor from what is already known, for views.
+    /// Nil until the account's actor ids are known — a view shows no
+    /// one-to-one encryption actions rather than guessing.
+    func cachedE2EERemote(for id: ConversationID) -> ConversationParticipant? {
+        guard let conversation = conversation(id: id) else { return nil }
+        return E2EEParticipantResolver.remote(
+            kind: conversation.kind,
+            participants: conversation.participants,
+            ownActorIDs: e2eeOwnActorIDs
+        )
+    }
+
+    /// The one non-self actor, fetching the account's actor ids when
+    /// they are not known yet. Throws invalidParticipantSet for a
+    /// group, a missing chat, or anything but exactly one other
+    /// actor; network and server failures throw as themselves so the
+    /// thread can say offline or the server code.
+    func e2eeRemote(for id: ConversationID) async throws -> ConversationParticipant {
+        let generation = accountGeneration
+        guard let conversation = conversation(id: id), conversation.kind == .direct else {
+            throw E2EECryptoError.invalidParticipantSet
+        }
+        if e2eeOwnActorIDs.isEmpty {
+            let actors = try await E2EEService(client: client).ownActors()
+            guard isCurrentAccountGeneration(generation) else { throw APIError.accountChanged }
+            e2eeOwnActorIDs = Set(actors.actorIDs)
+        }
+        guard let remote = E2EEParticipantResolver.remote(
+            kind: conversation.kind,
+            participants: conversation.participants,
+            ownActorIDs: e2eeOwnActorIDs
+        ) else { throw E2EECryptoError.invalidParticipantSet }
+        return remote
+    }
+
+    /// Persist first, send second. A retry of the same logical send
+    /// (the share sheet's clientMessageId, a grace entry's attempt)
+    /// finds its existing entry instead of queueing the words twice.
+    private func enqueueE2EEText(
+        text: String, conversation id: ConversationID,
+        remote: ConversationParticipant, replyTo: MessageReplyPreview?,
+        clientMessageId: String?, viewer: ConversationParticipant
+    ) async throws -> E2EEQueuedText {
+        guard let binding = await client.currentAccountBinding() else {
+            throw APIError.unauthenticated
+        }
+        loadE2EEQueue(accountID: binding.accountID)
+        if let clientMessageId, !clientMessageId.isEmpty,
+           let existing = e2eeQueuedTexts.first(where: {
+               $0.conversationID == id && $0.clientMessageId == clientMessageId
+           }) {
+            guard existing.remoteActorID == remote.id else {
+                throw E2EECryptoError.invalidParticipantSet
+            }
+            return existing
+        }
+        let entry = E2EEQueuedText(
+            id: UUID().uuidString,
+            accountID: binding.accountID,
+            conversationID: id,
+            remoteActorID: remote.id,
+            remoteName: remote.displayName,
+            text: text,
+            replyID: replyTo?.id,
+            replySenderName: replyTo?.senderName,
+            replyBody: replyTo?.body,
+            replyDeleted: replyTo?.deleted ?? false,
+            clientMessageId: clientMessageId,
+            disappearingSeconds: conversation(id: id)?.disappearingTtlSeconds,
+            createdAt: Date(),
+            viewerID: viewer.id,
+            viewerHandle: viewer.handle,
+            viewerName: viewer.displayName,
+            state: .queuedBeforeEncryption,
+            preparedEnvelope: nil,
+            lastFailure: nil
+        )
+        guard persistE2EEQueue(e2eeQueuedTexts + [entry]) else {
+            throw APIError.secureStorage
+        }
+        return entry
+    }
+
+    /// One dispatch of one queued entry. Before encryption, retry
+    /// re-resolves the participant (and refuses if the chat now names
+    /// someone else), re-enrols this device and re-reads the
+    /// recipient's keys inside prepareText. The exact prepared body
+    /// is persisted BEFORE the first POST; after that, retry only
+    /// re-posts that body. Success deletes the entry; every failure
+    /// keeps it with content-free copy for the thread.
+    private func dispatchE2EEQueuedText(_ entryID: String, generation: Int) async throws -> String? {
+        guard var entry = e2eeQueuedTexts.first(where: { $0.id == entryID }) else {
+            throw E2EECryptoError.encryptedRouteUnavailable
+        }
+        let service = E2EEService(client: client)
+        do {
+            // Written encrypted, dispatched only encrypted. A chat
+            // switched to standard keeps the entry queued until the
+            // person chooses for it; this path never makes that
+            // choice, and never encrypts into a chat that would
+            // refuse the envelope either.
+            guard isTreatedAsEncrypted(entry.conversationID),
+                  !encryptionSwitchBusyIDs.contains(entry.conversationID)
+            else { throw E2EECryptoError.chatModeChanged }
+            try await service.ensureEnrolled()
+            guard isCurrentAccountGeneration(generation) else { throw APIError.accountChanged }
+            e2eeEnrolmentError = nil
+            if entry.preparedEnvelope == nil {
+                let remote = try await e2eeRemote(for: entry.conversationID)
+                guard remote.id == entry.remoteActorID else {
+                    throw E2EECryptoError.invalidParticipantSet
+                }
+                entry.remoteName = remote.displayName
+                let prepared = try await service.prepareText(
+                    entry.text,
+                    conversationID: entry.conversationID,
+                    remoteActorID: entry.remoteActorID,
+                    disappearingSeconds: entry.disappearingSeconds,
+                    clientEnvelopeId: capabilities.e2eeMedia ? entry.id : nil
+                )
+                guard isCurrentAccountGeneration(generation) else { throw APIError.accountChanged }
+                entry.preparedEnvelope = prepared
+                entry.state = .preparedEnvelope
+                entry.lastFailure = nil
+                // The ratchet has advanced. If the exact body cannot
+                // be persisted it is NOT posted: the entry stays
+                // queued-before-encryption and a later retry encrypts
+                // a fresh counter the recipient can still open, rather
+                // than risking an unrecorded envelope.
+                guard persistE2EEQueue(e2eeQueuedTexts.map { $0.id == entry.id ? entry : $0 }) else {
+                    throw APIError.secureStorage
+                }
+            }
+            guard let prepared = entry.preparedEnvelope else { throw E2EECryptoError.noSession }
+            guard isTreatedAsEncrypted(entry.conversationID),
+                  !encryptionSwitchBusyIDs.contains(entry.conversationID)
+            else { throw E2EECryptoError.chatModeChanged }
+            let envelopeID = try await service.postEnvelope(
+                conversationID: entry.conversationID, body: prepared
+            )
+            guard isCurrentAccountGeneration(generation) else { throw APIError.accountChanged }
+            // Acknowledged: the entry goes. If that write fails the
+            // in-memory copy still goes, so this session cannot send
+            // it twice; a relaunch copy can only be re-posted by an
+            // explicit retry of the exact same envelope.
+            let remaining = e2eeQueuedTexts.filter { $0.id != entry.id }
+            if !persistE2EEQueue(remaining) { e2eeQueuedTexts = remaining }
+            return envelopeID
+        } catch {
+            if isCurrentAccountGeneration(generation),
+               var kept = e2eeQueuedTexts.first(where: { $0.id == entryID }) {
+                kept.lastFailure = E2EEFailure.message(
+                    for: error, recipientName: kept.remoteName, queued: true,
+                    standardRecoveryAvailable: e2eeStandardRecoveryAvailable(kept.conversationID)
+                )
+                persistE2EEQueue(e2eeQueuedTexts.map { $0.id == kept.id ? kept : $0 })
+            }
+            throw error
+        }
+    }
+
+    /// Queued words back in the thread after a relaunch or refresh,
+    /// as their own failed bubbles. Local ids carry the queue id, so
+    /// the bubble's Retry is the entry's retry.
+    func injectE2EEQueuedTexts(into id: ConversationID) {
+        let entries = e2eeQueuedTexts(for: id)
+        guard !entries.isEmpty, threads[id] != nil else { return }
+        var items = threads[id] ?? []
+        for entry in entries where !items.contains(where: { $0.id == entry.localMessageID }) {
+            items.append(entry.message())
+        }
+        threads[id] = MessagingOrdering.messagesChronological(items)
+    }
+
+    /// Explicit retry of one queued entry, from its bubble or the
+    /// queue bar. Recipient keys are re-checked on the
+    /// before-encryption path; a prepared envelope is re-posted exact.
+    @discardableResult
+    func retryE2EEQueuedText(_ entryID: String) async -> Bool {
+        let generation = accountGeneration
+        if e2eeQueueAccountID == nil, let binding = await client.currentAccountBinding() {
+            loadE2EEQueue(accountID: binding.accountID)
+        }
+        guard let entry = e2eeQueuedTexts.first(where: { $0.id == entryID }) else { return false }
+        guard isTreatedAsEncrypted(entry.conversationID) else {
+            // A bare Retry is not consent to send encrypted words as
+            // standard. The queue bar carries the explicit choices.
+            setActionError(
+                E2EEChatModeSwitchCopy.queuedChoice(preparedEnvelope: entry.state == .preparedEnvelope),
+                conversationID: entry.conversationID)
+            return false
+        }
+        // One dispatch per entry at a time: a double tap must never
+        // encrypt the same words twice or post two envelopes.
+        guard !sendingIDs.contains(entry.localMessageID) else { return false }
+        let id = entry.conversationID
+        if threads[id] == nil { threads[id] = [] }
+        injectE2EEQueuedTexts(into: id)
+        markSending(localID: entry.localMessageID, in: id)
+        sendingIDs.insert(entry.localMessageID)
+        do {
+            let envelopeID = try await dispatchE2EEQueuedText(entryID, generation: generation)
+            sendingIDs.remove(entry.localMessageID)
+            guard isCurrentAccountGeneration(generation) else { return false }
+            updateMessage(entry.localMessageID, in: id) { $0.delivery = .sent; $0.localDraft = nil }
+            if let envelopeID {
+                renameLocalMessage(entry.localMessageID, in: id, toEnvelopeID: envelopeID)
+            }
+            if actionErrorConversationID == id { clearActionError() }
+            HapticEngine.shared.play(.success)
+            return true
+        } catch {
+            sendingIDs.remove(entry.localMessageID)
+            guard isCurrentAccountGeneration(generation) else { return false }
+            markFailed(localID: entry.localMessageID, in: id)
+            setActionError(
+                E2EEFailure.message(for: error, recipientName: entry.remoteName, queued: true,
+                                    standardRecoveryAvailable: e2eeStandardRecoveryAvailable(id)),
+                conversationID: id
+            )
+            HapticEngine.shared.play(.failure)
+            return false
+        }
+    }
+
+    /// The explicit standard choice for one queued encrypted text,
+    /// and the only path that ever sends it in the clear. The mode
+    /// is re-asked at send time, the entry's own attempt identity
+    /// rides as the plain idempotency key when the server knows one,
+    /// and the entry is deleted only after acknowledgement. A
+    /// prepared envelope may already have reached the server if its
+    /// reply was lost; the confirmation says so before this is
+    /// called, because that duplicate is the person's to choose.
+    @discardableResult
+    func sendE2EEQueuedTextAsStandard(_ entryID: String) async -> Bool {
+        let generation = accountGeneration
+        guard let entry = e2eeQueuedTexts.first(where: { $0.id == entryID }),
+              !sendingIDs.contains(entry.localMessageID) else { return false }
+        let id = entry.conversationID
+        guard capabilities.send, !isTreatedAsEncrypted(id),
+              !encryptionSwitchBusyIDs.contains(id) else {
+            setActionError(E2EEChatModeSwitchCopy.switching, conversationID: id)
+            return false
+        }
+        if threads[id] == nil { threads[id] = [] }
+        injectE2EEQueuedTexts(into: id)
+        markSending(localID: entry.localMessageID, in: id)
+        sendingIDs.insert(entry.localMessageID)
+        do {
+            let clientMessageId = capabilities.idempotentSend
+                ? (entry.clientMessageId ?? entry.id) : nil
+            let attempt = ChatSendAttempt(text: entry.text, replyTo: entry.replyTo,
+                                          clientMessageId: clientMessageId)
+            guard !isTreatedAsEncrypted(id), !encryptionSwitchBusyIDs.contains(id) else {
+                throw E2EECryptoError.chatModeChanged
+            }
+            let confirmed = try await repository.send(
+                conversation: id,
+                message: attempt.wireDraft(conversation: id, replyAllowed: capabilities.reply))
+            sendingIDs.remove(entry.localMessageID)
+            guard isCurrentAccountGeneration(generation) else { return false }
+            let remaining = e2eeQueuedTexts.filter { $0.id != entry.id }
+            if !persistE2EEQueue(remaining) { e2eeQueuedTexts = remaining }
+            let settled = confirmedWithDelivery(confirmed, fallbackReply: entry.replyTo)
+            replace(localID: entry.localMessageID, in: id, with: settled)
+            noteLocalSend(settled, preview: entry.text)
+            if actionErrorConversationID == id { clearActionError() }
+            HapticEngine.shared.play(.success)
+            return true
+        } catch {
+            sendingIDs.remove(entry.localMessageID)
+            guard isCurrentAccountGeneration(generation) else { return false }
+            markFailed(localID: entry.localMessageID, in: id)
+            setActionError(
+                "The message was not sent as standard, and is still kept on this iPhone. Check your connection and try again.",
+                conversationID: id)
+            HapticEngine.shared.play(.failure)
+            return false
+        }
+    }
+
+    /// Delete one queued encrypted text, explicitly. The Keychain
+    /// entry and its bubble go together, or neither does.
+    @discardableResult
+    func deleteE2EEQueuedText(_ entryID: String) -> Bool {
+        guard let entry = e2eeQueuedTexts.first(where: { $0.id == entryID }),
+              !sendingIDs.contains(entry.localMessageID),
+              persistE2EEQueue(e2eeQueuedTexts.filter { $0.id != entryID })
+        else { return false }
+        remove(messageID: entry.localMessageID, in: entry.conversationID)
+        return true
+    }
+
+    /// Receive side: a plain (non-envelope) message that arrived
+    /// while the chat was encrypted is a mixed-mode violation. It
+    /// renders as an explicit notice — never as a normal bubble
+    /// carrying the sender's words, because those words were not
+    /// protected, and showing them normally would pretend they
+    /// were. With the durable switch history in hand the judgement
+    /// is per message, at its own time: standard history stays
+    /// readable in a chat now encrypted, and only plain rows inside
+    /// an encrypted period (or before a history the server's
+    /// latest-100 bound may have cut) are held back. With no history
+    /// read, or none recorded, the current mode judges, exactly as
+    /// before switches existed. Pure transform so the rule is
+    /// unit-testable.
+    static func applyingEncryptionGuard(to messages: [Message], treatedAsEncrypted: Bool,
+                                        events: [E2EEEncryptionEvent]? = nil) -> [Message] {
+        messages.map { message in
+            let heldBack: Bool
+            if let events, !events.isEmpty {
+                heldBack = E2EEEncryptionTimeline.mode(at: message.sentAt, events: events) != .standard
+            } else {
+                heldBack = treatedAsEncrypted
+            }
+            guard heldBack else { return message }
+            return Message(
                 id: message.id, conversationID: message.conversationID, sender: message.sender,
-                body: .text("This message was not encrypted, so it isn't shown. It arrived as a plain message in an encrypted chat."),
+                body: .text("This message was not encrypted, so it isn't shown. It arrived as a plain message while this chat was encrypted."),
                 sentAt: message.sentAt, delivery: message.delivery, isOwn: message.isOwn
             )
         }
@@ -829,7 +1792,7 @@ final class MessagingStore {
     @discardableResult
     private func mergeLatest(_ page: MessagePage, into id: ConversationID) -> [Message] {
         let existing = threads[id] ?? []
-        let fresh = MessagingOrdering.messagesChronological(Self.applyingEncryptionGuard(to: page.items, treatedAsEncrypted: isTreatedAsEncrypted(id)))
+        let fresh = MessagingOrdering.messagesChronological(Self.applyingEncryptionGuard(to: page.items, treatedAsEncrypted: isTreatedAsEncrypted(id), events: encryptionEvents[id]))
         let serverIDs = Set(fresh.map(\.id))
         let knownIDs = Set(existing.map(\.id))
         let oldestFresh = fresh.first?.sentAt
@@ -873,18 +1836,23 @@ final class MessagingStore {
     /// tombstones (audit R5). Returns how many messages were newly
     /// added.
     @discardableResult
-    private func mergeEncryptedEnvelopes(into id: ConversationID) async -> Int {
+    private func mergeEncryptedEnvelopes(into id: ConversationID, threadTicket: ThreadLoadTicket? = nil, freshRequest: Bool = false) async -> Int {
         // Captured at entry (PR 636 review blocker): receive, the voice
         // fetches and the privacy resolve below are all awaits an account
         // switch can land inside, and nothing begun for the previous
         // account may write a thread or send a read call for the next.
         let generation = accountGeneration
-        guard isTreatedAsEncrypted(id),
+        // Current mode is not the condition: a chat switched to
+        // standard keeps its encrypted history, and any recorded
+        // switch means envelopes may exist. A direct chat with no
+        // switch and no encryption is the only one skipped.
+        guard isTreatedAsEncrypted(id) || !(encryptionEvents[id] ?? []).isEmpty,
               let conversation = conversation(id: id), conversation.kind == .direct,
-              let remote = conversation.participants.first else { return 0 }
+              let remote = try? await e2eeRemote(for: id) else { return 0 }
+        guard isCurrentAccountGeneration(generation), mayLandThreadLoad(threadTicket, for: id) else { return 0 }
         let service = E2EEService(client: client)
-        guard let batch = try? await service.receive(conversationID: id, remoteActorID: remote.id) else { return 0 }
-        guard isCurrentAccountGeneration(generation) else { return 0 }
+        guard let batch = try? await service.receive(conversationID: id, remoteActorID: remote.id, coalesceGET: !freshRequest) else { return 0 }
+        guard isCurrentAccountGeneration(generation), mayLandThreadLoad(threadTicket, for: id) else { return 0 }
         var inputs: [E2EEEnvelopeMerger.Input] = []
         for envelope in batch.envelopes {
             var input = E2EEEnvelopeMerger.Input(
@@ -920,7 +1888,8 @@ final class MessagingStore {
         }
         // The voice fetches above await too: re-check before the batch is
         // merged against, or written into, whatever account is current now.
-        guard isCurrentAccountGeneration(generation) else { return 0 }
+        // A thread load that already timed out lands nothing here either.
+        guard isCurrentAccountGeneration(generation), mayLandThreadLoad(threadTicket, for: id) else { return 0 }
         let result = E2EEEnvelopeMerger.apply(
             envelopes: inputs,
             tombstonedEnvelopeIDs: batch.tombstonedEnvelopeIDs,
@@ -940,7 +1909,7 @@ final class MessagingStore {
         // A switch during that resolve must not let the read loop decide
         // the previous account's envelopes under the next account's
         // settings and credentials.
-        guard isCurrentAccountGeneration(generation) else { return 0 }
+        guard isCurrentAccountGeneration(generation), mayLandThreadLoad(threadTicket, for: id) else { return 0 }
         let disappearingByEnvelope = Dictionary(
             batch.envelopes.map { ($0.envelopeID, $0.disappearingSeconds) },
             uniquingKeysWith: { first, _ in first }
@@ -953,7 +1922,7 @@ final class MessagingStore {
         ) {
             // Each read call awaits, so a switch mid-loop stops the rest
             // rather than sending them under the next account.
-            guard isCurrentAccountGeneration(generation) else { return 0 }
+            guard isCurrentAccountGeneration(generation), mayLandThreadLoad(threadTicket, for: id) else { return 0 }
             await service.markRead(envelopeID: envelopeID)
         }
         return result.added
@@ -1008,10 +1977,14 @@ final class MessagingStore {
         olderLoadingIDs.insert(id)
         defer { olderLoadingIDs.remove(id) }
         do {
+            await loadEncryptionEvents(id, ifNeeded: true)
             let page = try await repository.conversation(id, cursor: cursor)
             let existing = threads[id] ?? []
             let seen = Set(existing.map(\.id))
-            threads[id] = MessagingOrdering.messagesChronological(page.items.filter { !seen.contains($0.id) }) + existing
+            let older = Self.applyingEncryptionGuard(
+                to: page.items.filter { !seen.contains($0.id) },
+                treatedAsEncrypted: isTreatedAsEncrypted(id), events: encryptionEvents[id])
+            threads[id] = MessagingOrdering.messagesChronological(older) + existing
             threadCursors[id] = page.nextCursor
             threadHasMore[id] = page.hasMore
             return true
@@ -1033,12 +2006,18 @@ final class MessagingStore {
         // clientMessageId, so polling through a send shows no duplicate.
         guard capabilities.listMessages, threadState[id] == .loaded,
               !id.hasPrefix("pending-direct:") else { return 0 }
-        guard let page = try? await repository.conversation(id, cursor: nil) else { return 0 }
+        // The open chat follows the other participant's switch even
+        // with the socket down: the durable history carries the mode
+        // and the row, and the page below is judged under it.
+        async let fetched = repository.conversation(id, cursor: nil)
+        await loadEncryptionEvents(id)
+        guard let page = try? await fetched else { return 0 }
         if capabilities.typing {
             typingPeople[id] = (try? await repository.typing(conversation: id)) ?? []
         }
         let added = mergeLatest(page, into: id).filter { !$0.isOwn }
         let encryptedAdded = await mergeEncryptedEnvelopes(into: id)
+        injectE2EEQueuedTexts(into: id)
         if !added.isEmpty || encryptedAdded > 0 { typingPeople[id] = [] }
         if !added.isEmpty, capabilities.markRead, (try? await repository.markRead(conversation: id)) != nil {
             clearUnreadLocally(id)
@@ -1048,41 +2027,62 @@ final class MessagingStore {
 
     /// Quiet inbox refresh for polling: never shows a spinner or an error banner.
     func pollInbox() async {
-        guard capabilities.listConversations, conversationState == .loaded,
-              let page = try? await repository.conversations(cursor: nil) else { return }
+        guard capabilities.listConversations, conversationState == .loaded else { return }
+        let startedAt = encryptionSwitchRevisions
+        guard let page = try? await repository.conversations(cursor: nil) else { return }
         let fresh = Set(page.items.map(\.id))
-        adoptInbox(page.items + conversations.filter { !fresh.contains($0.id) }, replacing: true)
+        // Only the page is fresh evidence; chats retained from the
+        // list keep the mode they already carry.
+        adoptInbox(adoptFreshEncryption(page.items, startedAt: startedAt)
+                   + conversations.filter { !fresh.contains($0.id) }, replacing: true)
         await refreshUnreadSummary()
         if capabilities.messageRequests, let items = try? await repository.messageRequests() { requests = items }
     }
 
     // MARK: Messaging v2 (lights up once the API is deployed)
 
-    /// One probe per launch. `messages.v2.disabled` (debug default) keeps v2 hidden even when deployed.
+    /// One successful probe per launch. `messages.v2.disabled` (debug default) keeps v2 hidden even when deployed.
+    /// Concurrent callers share the flight; a probe that fails (neither
+    /// v3 nor v2 answered) is not remembered, so the next chat or inbox
+    /// open probes again rather than the whole session running without
+    /// capabilities because one launch-time request failed.
     func probeCapabilities() async {
-        guard !probedV2 else { return }
-        probedV2 = true
-        if UserDefaults.standard.bool(forKey: "messages.v2.disabled") { return }
+        if probedV2 { return }
+        if let probeTask { await probeTask.value; return }
+        let task = Task { @MainActor in await self.performProbeCapabilities() }
+        probeTask = task
+        await task.value
+    }
+
+    private func performProbeCapabilities() async {
+        defer { probeTask = nil }
+        let generation = accountGeneration
+        if UserDefaults.standard.bool(forKey: "messages.v2.disabled") { probedV2 = true; return }
         #if DEBUG
-        if MessagingDebugFixture.isEnabled { return }
+        if MessagingDebugFixture.isEnabled { probedV2 = true; return }
         #endif
-        // E2EE key maintenance lifecycle point (audit R3/R4): app
-        // session start — one-time prekey top-up on the server's
-        // low-stock signal, and signed prekey rotation when due.
-        // Best-effort and fire-and-forget; it never blocks probing.
-        Task { await E2EEService(client: client).performKeyMaintenance() }
+        // E2EE lifecycle point (chat P0, audit R3/R4): app launch
+        // and sign-in both reach this probe. Automatic own-device
+        // enrolment or repair first — visible on failure, never
+        // swallowed — then actor ids and key maintenance. It never
+        // blocks probing.
+        ensureE2EEEnrolledInBackground()
         if let v3 = await repository.probeV3() {
+            guard isCurrentAccountGeneration(generation) else { return }
             var merged = v3
             merged.report = true
             merged.block = true
             capabilities = merged
             MessagingV3FlagStore.save(merged)
             CallManager.shared.updateCapabilities(merged.calls)
+            probedV2 = true
             await loadPrivacyIfNeeded()
+            guard isCurrentAccountGeneration(generation) else { return }
             startRealtimeIfNeeded()
             return
         }
-        guard await repository.probeV2() else { return }
+        guard isCurrentAccountGeneration(generation), await repository.probeV2(),
+              isCurrentAccountGeneration(generation) else { return }
         capabilities.reactions = true
         capabilities.reply = true
         capabilities.edit = true
@@ -1090,6 +2090,7 @@ final class MessagingStore {
         capabilities.typing = true
         capabilities.mute = true
         capabilities.archive = true
+        probedV2 = true
     }
 
     private func updateMessage(_ id: MessageID, in conversation: ConversationID, _ change: (inout Message) -> Void) {
@@ -1140,10 +2141,17 @@ final class MessagingStore {
     /// received envelope's local id, so edit / delete-for-everyone /
     /// report on my own messages resolve the real envelope id.
     private func renameLocalMessage(_ localID: MessageID, in id: ConversationID, toEnvelopeID envelopeID: String) {
+        renameMessage(localID, in: id, to: E2EEEnvelopeMerger.localID(forEnvelopeID: envelopeID))
+    }
+
+    /// Re-key one bubble without dropping a field: envelope ids on
+    /// success, and the durable queue id the moment an encrypted
+    /// text is persisted (chat P0).
+    private func renameMessage(_ localID: MessageID, in id: ConversationID, to newID: MessageID) {
         guard var items = threads[id], let index = items.firstIndex(where: { $0.id == localID }) else { return }
         let old = items[index]
         items[index] = Message(
-            id: E2EEEnvelopeMerger.localID(forEnvelopeID: envelopeID), conversationID: old.conversationID, sender: old.sender,
+            id: newID, conversationID: old.conversationID, sender: old.sender,
             body: old.body, sentAt: old.sentAt, delivery: old.delivery, isOwn: old.isOwn, localDraft: old.localDraft,
             reactions: old.reactions, replyTo: old.replyTo, editedAt: old.editedAt, isDeleted: old.isDeleted,
             kind: old.kind, attachments: old.attachments, mentions: old.mentions, clientMessageId: old.clientMessageId,
@@ -1160,9 +2168,15 @@ final class MessagingStore {
     /// the key-change gate — and never falls back to the plaintext
     /// routes, which cannot resolve e2ee- ids.
     private func sendControlEnvelope(kind: String, text: String, target message: Message) async -> Bool {
-        guard let targetEnvelopeID = E2EEEnvelopeMerger.envelopeID(forLocalID: message.id),
-              let remote = conversation(id: message.conversationID)?.participants.first else { return false }
+        guard let targetEnvelopeID = E2EEEnvelopeMerger.envelopeID(forLocalID: message.id) else { return false }
+        // Envelopes only travel while the chat is encrypted; the
+        // server refuses them in a standard chat, so an edit,
+        // reaction or delete of old encrypted history waits for the
+        // chat to be encrypted again rather than going plain.
+        guard isTreatedAsEncrypted(message.conversationID),
+              !encryptionSwitchBusyIDs.contains(message.conversationID) else { return false }
         do {
+            let remote = try await e2eeRemote(for: message.conversationID)
             try await E2EEService(client: client).sendText(
                 text, conversationID: message.conversationID, remoteActorID: remote.id,
                 contentType: kind, targetEnvelopeID: targetEnvelopeID
@@ -1215,6 +2229,18 @@ final class MessagingStore {
             discardFailedEdit(for: message)
             HapticEngine.shared.play(.success)
             return true
+        }
+        // A standard message in a chat now encrypted is not edited
+        // in the clear: the new words would be plain content in an
+        // encrypted chat.
+        guard !isTreatedAsEncrypted(message.conversationID),
+              !encryptionSwitchBusyIDs.contains(message.conversationID) else {
+            rememberFailedEdit(clean, for: message)
+            setActionError(
+                "This standard message can't be edited while the chat is encrypted. Your edit is kept on this iPhone.",
+                conversationID: message.conversationID)
+            HapticEngine.shared.play(.failure)
+            return false
         }
         do {
             let updated = try await repository.edit(conversation: message.conversationID, message: message.id, text: clean)
@@ -1338,8 +2364,10 @@ final class MessagingStore {
         // go nowhere. The user confirms the disclosure in the thread
         // view before this is called (the reported message's decrypted
         // text is exactly what is disclosed — nothing else).
-        if let envelopeID = E2EEEnvelopeMerger.envelopeID(forLocalID: message.id),
-           isTreatedAsEncrypted(message.conversationID) {
+        // Per message, not per current mode: an old encrypted
+        // envelope in a chat now standard is still disclosed only
+        // through this consented flow.
+        if let envelopeID = E2EEEnvelopeMerger.envelopeID(forLocalID: message.id) {
             do {
                 try await E2EEService(client: client).reportWithDisclosure(
                     conversationID: message.conversationID,
@@ -1529,36 +2557,145 @@ final class MessagingStore {
         await refreshThread(id, markRead: true)
     }
 
+    /// The failed state's retry. It never rejoins the coalesced GETs
+    /// that already hung or failed once: the page, the switch history
+    /// and the envelopes all start fresh requests.
+    func retryThread(_ id: ConversationID) async {
+        threadLoadsNeedingFreshRequest.insert(id)
+        await refreshThread(id, markRead: true)
+    }
+
+    /// One flight per conversation, bounded whole (ThreadLoadPolicy).
+    /// A second caller while a load runs joins it instead of starting
+    /// a rival load whose landings interleave; a caller that needs the
+    /// chat marked read when the flight does not (a prefetch the
+    /// person then opened) marks it read once the flight lands.
     private func refreshThread(_ id: ConversationID, markRead: Bool) async {
+        if let flight = threadLoadFlights[id],
+           flight.ticket.accountGeneration == accountGeneration {
+            await flight.task.value
+            if markRead, !flight.markRead, capabilities.markRead,
+               threadState[id] == .loaded,
+               flight.ticket.accountGeneration == accountGeneration,
+               (try? await repository.markRead(conversation: id)) != nil,
+               flight.ticket.accountGeneration == accountGeneration {
+                clearUnreadLocally(id)
+            }
+            return
+        }
+        let sequence = (threadLoadSequences[id] ?? 0) + 1
+        threadLoadSequences[id] = sequence
+        let ticket = ThreadLoadTicket(sequence: sequence, accountGeneration: accountGeneration)
+        let freshRequest = threadLoadsNeedingFreshRequest.remove(id) != nil
+        let task = Task { @MainActor in
+            await self.runThreadLoad(id, markRead: markRead, freshRequest: freshRequest, ticket: ticket)
+        }
+        threadLoadFlights[id] = ThreadLoadFlight(ticket: ticket, markRead: markRead, task: task)
+        await task.value
+    }
+
+    private func runThreadLoad(_ id: ConversationID, markRead: Bool, freshRequest: Bool,
+                               ticket: ThreadLoadTicket) async {
+        if mayLandThreadLoad(ticket, for: id) {
+            threadState[id] = (threads[id] ?? []).isEmpty ? .loading : .refreshing
+        }
+        _ = await ModulaMainActorDeadline.run(
+            after: threadLoadDeadline,
+            onDeadline: { [weak self] in self?.expireThreadLoad(id, markRead: markRead, ticket: ticket) },
+            operation: { [weak self] in
+                await self?.performThreadLoad(id, markRead: markRead, freshRequest: freshRequest, ticket: ticket)
+            }
+        )
+        if threadLoadFlights[id]?.ticket == ticket { threadLoadFlights[id] = nil }
+    }
+
+    /// The deadline, landed synchronously before the hung work is
+    /// cancelled: the ticket is invalidated first, so nothing that
+    /// work does afterwards can write this chat. No content becomes
+    /// the existing failed state with its retry; content already on
+    /// screen stays, with a quiet error for a load the person asked
+    /// for. Either way the next load starts fresh requests, and the
+    /// open chat's poll (which only runs on a loaded thread) can
+    /// rescue a slow envelope pass behind the page.
+    private func expireThreadLoad(_ id: ConversationID, markRead: Bool, ticket: ThreadLoadTicket) {
+        guard mayLandThreadLoad(ticket, for: id) else { return }
+        threadLoadSequences[id] = ticket.sequence + 1
+        threadLoadsNeedingFreshRequest.insert(id)
+        if (threads[id] ?? []).isEmpty {
+            threadState[id] = .failed(ThreadLoadPolicy.timeoutMessage)
+        } else {
+            threadState[id] = .loaded
+            if markRead { actionError = ThreadLoadPolicy.timeoutMessage }
+        }
+    }
+
+    private func performThreadLoad(_ id: ConversationID, markRead: Bool, freshRequest: Bool,
+                                   ticket: ThreadLoadTicket) async {
+        #if DEBUG
+        if let threadLoadWorkOverride {
+            await threadLoadWorkOverride(id, markRead, freshRequest, ticket)
+            return
+        }
+        #endif
+        // Chat P0: opening a chat repairs enrolment in the background
+        // and loads this account's durable queue, so waiting words
+        // are back in the thread instead of lost with the last launch.
+        if e2eeQueueAccountID == nil, let binding = await client.currentAccountBinding() {
+            guard mayLandThreadLoad(ticket, for: id) else { return }
+            loadE2EEQueue(accountID: binding.accountID)
+        }
+        ensureE2EEEnrolledInBackground()
         // Item 13: seed from the on-disk warm cache so a cold open renders
         // instantly. The network refresh below then renders as `.refreshing`
         // on top of the cached content instead of the skeleton.
-        if threads[id]?.isEmpty ?? true,
-           let warm = await repository.warmMessages(for: id), !warm.items.isEmpty {
-            threads[id] = MessagingOrdering.messagesChronological(warm.items)
-            threadState[id] = .loaded
+        if threads[id]?.isEmpty ?? true {
+            let warm = await repository.warmMessages(for: id)
+            guard mayLandThreadLoad(ticket, for: id) else { return }
+            if let warm, !warm.items.isEmpty {
+                threads[id] = MessagingOrdering.messagesChronological(Self.applyingEncryptionGuard(
+                    to: warm.items, treatedAsEncrypted: isTreatedAsEncrypted(id), events: encryptionEvents[id]))
+                threadState[id] = .loaded
+            }
         }
         let hasContent = !(threads[id] ?? []).isEmpty
         threadState[id] = hasContent ? .refreshing : .loading
         do {
-            let page = try await repository.conversation(id, cursor: nil)
+            // Switch history and the page together: the page is
+            // judged per message under the history, and old envelopes
+            // are merged even in a chat now standard.
+            async let fetched = repository.conversation(id, cursor: nil, freshRequest: freshRequest,
+                                                        loadSequence: ticket.sequence)
+            await loadEncryptionEvents(id, threadTicket: ticket, freshRequest: freshRequest)
+            let page = try await fetched
+            guard mayLandThreadLoad(ticket, for: id) else { return }
             mergeLatest(page, into: id)
-            await mergeEncryptedEnvelopes(into: id)
+            await mergeEncryptedEnvelopes(into: id, threadTicket: ticket, freshRequest: freshRequest)
+            guard mayLandThreadLoad(ticket, for: id) else { return }
+            injectE2EEQueuedTexts(into: id)
             threadState[id] = .loaded
             if markRead, capabilities.markRead {
-                if (try? await repository.markRead(conversation: id)) != nil { clearUnreadLocally(id) }
+                if (try? await repository.markRead(conversation: id)) != nil,
+                   mayLandThreadLoad(ticket, for: id) {
+                    clearUnreadLocally(id)
+                }
             }
         } catch let api as APIError {
+            guard mayLandThreadLoad(ticket, for: id) else { return }
             if hasContent {
                 threadState[id] = .loaded
                 actionError = userMessage(api, fallback: "Couldn't load messages.")
             } else if let cached = await repository.cachedMessages(for: id), !cached.items.isEmpty {
-                threads[id] = MessagingOrdering.messagesChronological(cached.items)
+                guard mayLandThreadLoad(ticket, for: id) else { return }
+                threads[id] = MessagingOrdering.messagesChronological(Self.applyingEncryptionGuard(
+                    to: cached.items, treatedAsEncrypted: isTreatedAsEncrypted(id), events: encryptionEvents[id]))
+                injectE2EEQueuedTexts(into: id)
                 threadState[id] = .loaded
             } else {
+                guard mayLandThreadLoad(ticket, for: id) else { return }
                 threadState[id] = .failed(userMessage(api, fallback: "Couldn't load messages."))
             }
         } catch {
+            guard mayLandThreadLoad(ticket, for: id) else { return }
             threadState[id] = hasContent ? .loaded : .failed("Couldn't load messages.")
         }
     }
@@ -1572,9 +2709,10 @@ final class MessagingStore {
     /// a retry with the original message instead of a duplicate. Callers
     /// with no retry of their own leave it nil and get a fresh id, exactly
     /// as before. Either way the id only goes on the wire when the server
-    /// has confirmed idempotent send. The encrypted route cannot use it:
-    /// the relay assigns envelope ids and accepts no client identity, so
-    /// an encrypted retry is still a new envelope.
+    /// has confirmed idempotent send. The encrypted route keeps the
+    /// caller's id on its durable queue entry instead: a retry finds
+    /// the same entry, re-checks the recipient before encryption, or
+    /// re-posts the exact prepared envelope after it (chat P0).
     func sendPrepared(text: String, conversation id: ConversationID, clientMessageId: String? = nil) async -> Bool {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
@@ -1582,31 +2720,45 @@ final class MessagingStore {
             actionError = "Couldn't send message."
             return false
         }
+        guard !encryptionSwitchBusyIDs.contains(id) else {
+            setActionError(E2EEChatModeSwitchCopy.switching, conversationID: id)
+            return false
+        }
+        let callerClientMessageId = clientMessageId
         let clientMessageId = capabilities.idempotentSend ? (clientMessageId ?? freshClientMessageId()) : nil
+        let generation = accountGeneration
+        var queuedEntry: E2EEQueuedText?
+        var remoteName: String?
         do {
-            var confirmed: Message?
-            let (route, sentEnvelopeID) = try await e2eeRouter.performWithEnvelopeID(
-                text: text,
-                conversationID: id,
-                remoteActorID: conversation(id: id).flatMap { $0.kind == .direct ? $0.participants.first?.id : nil },
-                disappearingSeconds: conversation(id: id)?.disappearingTtlSeconds
-            ) {
-                confirmed = try await repository.send(
-                    conversation: id,
-                    message: MessageDraft(conversationID: id, text: text, clientMessageId: clientMessageId)
+            if isTreatedAsEncrypted(id) {
+                // Chat P0: exactly one non-self actor, words persisted
+                // in the Keychain queue before anything is encrypted,
+                // own enrolment repaired, recipient keys re-read. A
+                // recipient who has not enrolled is a waiting state
+                // in the thread, never a plaintext fallback.
+                let remote = try await e2eeRemote(for: id)
+                remoteName = remote.displayName
+                let viewer: ConversationParticipant
+                if let own = (threads[id] ?? []).last(where: { $0.isOwn }) {
+                    viewer = own.sender
+                } else {
+                    viewer = ConversationParticipant(
+                        id: await client.currentAccountID() ?? "me",
+                        handle: "", displayName: "You", avatarURL: nil
+                    )
+                }
+                let entry = try await enqueueE2EEText(
+                    text: text, conversation: id, remote: remote, replyTo: nil,
+                    clientMessageId: callerClientMessageId ?? clientMessageId, viewer: viewer
                 )
-            }
-            if route == .encrypted {
-                // The relay returns no Message to confirm with. Append a
-                // local sent copy when the thread is loaded, reusing the
-                // sender identity of an earlier own message in it. The
-                // copy is keyed by the real envelope id when the relay
-                // reported one, so it can be edited/deleted/reported.
-                if threads[id] != nil, let own = (threads[id] ?? []).last(where: { $0.isOwn }) {
+                queuedEntry = entry
+                let sentEnvelopeID = try await dispatchE2EEQueuedText(entry.id, generation: generation)
+                guard isCurrentAccountGeneration(generation) else { return false }
+                if threads[id] != nil {
                     let stored = Message(
                         id: sentEnvelopeID.map { E2EEEnvelopeMerger.localID(forEnvelopeID: $0) } ?? "local-\(UUID().uuidString)",
                         conversationID: id,
-                        sender: own.sender,
+                        sender: viewer,
                         body: .text(text),
                         sentAt: Date(),
                         delivery: .sent,
@@ -1620,6 +2772,26 @@ final class MessagingStore {
                 }
                 NotificationCenter.default.post(name: .modulaPushMoment, object: PushPrePromptMoment.messageSent.rawValue)
                 return true
+            }
+            var confirmed: Message?
+            // The router re-asks the full rule with no remote: a chat
+            // that turned encrypted since the check above is blocked,
+            // never sent plain, and the closure re-asks once more at
+            // the wire.
+            _ = try await e2eeRouter.performWithEnvelopeID(
+                text: text,
+                conversationID: id,
+                remoteActorID: nil,
+                disappearingSeconds: conversation(id: id)?.disappearingTtlSeconds,
+                liveServerEncryption: conversation(id: id)?.encryption
+            ) {
+                guard !self.encryptionSwitchBusyIDs.contains(id), !self.isTreatedAsEncrypted(id) else {
+                    throw E2EECryptoError.chatModeChanged
+                }
+                confirmed = try await repository.send(
+                    conversation: id,
+                    message: MessageDraft(conversationID: id, text: text, clientMessageId: clientMessageId)
+                )
             }
             guard let confirmed else { return false }
             let stored = Message(
@@ -1644,10 +2816,14 @@ final class MessagingStore {
             NotificationCenter.default.post(name: .modulaPushMoment, object: PushPrePromptMoment.messageSent.rawValue)
             return true
         } catch {
-            if (error as? E2EECryptoError) == .identityKeyChanged {
-                actionError = "Sending is paused until you accept the new security code. Open the encryption info for this chat to review it."
-            } else if (error as? E2EECryptoError) == .encryptedRouteUnavailable {
-                actionError = Self.encryptedRouteUnavailableCopy
+            guard isCurrentAccountGeneration(generation) else { return false }
+            if isTreatedAsEncrypted(id) || error is E2EECryptoError {
+                if queuedEntry != nil { injectE2EEQueuedTexts(into: id) }
+                setActionError(
+                    E2EEFailure.message(for: error, recipientName: remoteName, queued: queuedEntry != nil,
+                                        standardRecoveryAvailable: e2eeStandardRecoveryAvailable(id)),
+                    conversationID: id
+                )
             } else {
                 actionError = "Couldn't send message."
             }
@@ -1712,63 +2888,111 @@ final class MessagingStore {
         items.append(optimistic)
         threads[id] = items
         sendingIDs.insert(localID)
+        let generation = accountGeneration
+        var activeLocalID = localID
+        var queuedEntry: E2EEQueuedText?
+        var remoteName: String?
         do {
+            if isTreatedAsEncrypted(id) { encryptedLocalMessageIDs.insert(localID) }
+            guard !encryptionSwitchBusyIDs.contains(id) else {
+                throw E2EECryptoError.chatModeChanged
+            }
+            if isTreatedAsEncrypted(id) {
+                // Chat P0, the whole fix in one path: resolve exactly
+                // one non-self actor, persist the words in the
+                // Keychain queue before encryption, re-key the bubble
+                // to the queue entry, then dispatch — own enrolment
+                // repaired, recipient keys read, trust gate honoured,
+                // exact envelope persisted before the POST. A
+                // recipient who has not enrolled leaves a waiting
+                // bubble and banner, never plaintext.
+                let remote = try await e2eeRemote(for: id)
+                remoteName = remote.displayName
+                let entry = try await enqueueE2EEText(
+                    text: text, conversation: id, remote: remote,
+                    replyTo: attempt.replyTo, clientMessageId: attempt.clientMessageId,
+                    viewer: viewer
+                )
+                queuedEntry = entry
+                guard isCurrentAccountGeneration(generation) else { throw APIError.accountChanged }
+                if entry.localMessageID != activeLocalID {
+                    if (threads[id] ?? []).contains(where: { $0.id == entry.localMessageID }) {
+                        remove(messageID: activeLocalID, in: id)
+                    } else {
+                        renameMessage(activeLocalID, in: id, to: entry.localMessageID)
+                    }
+                    sendingIDs.remove(activeLocalID)
+                    activeLocalID = entry.localMessageID
+                    sendingIDs.insert(activeLocalID)
+                    markSending(localID: activeLocalID, in: id)
+                }
+                let sentEnvelopeID = try await dispatchE2EEQueuedText(entry.id, generation: generation)
+                guard isCurrentAccountGeneration(generation) else { throw APIError.accountChanged }
+                // The relay returns no Message to confirm with: the
+                // bubble itself becomes the sent copy, re-keyed to the
+                // real envelope id when the relay reported one, so
+                // delete-for-everyone, edit and report work on it
+                // (audit R5/R8). The reply preview stays local; the
+                // envelope contract has no reply-to field.
+                updateMessage(activeLocalID, in: id) { $0.delivery = .sent; $0.localDraft = nil }
+                if let sentEnvelopeID {
+                    renameLocalMessage(activeLocalID, in: id, toEnvelopeID: sentEnvelopeID)
+                }
+                sendingIDs.remove(activeLocalID)
+                let settledID = sentEnvelopeID.map { E2EEEnvelopeMerger.localID(forEnvelopeID: $0) } ?? activeLocalID
+                let sent = threads[id]?.first(where: { $0.id == settledID })
+                if let sent { noteLocalSend(sent, preview: text) }
+                if actionErrorConversationID == id { clearActionError() }
+                NotificationCenter.default.post(name: .modulaPushMoment, object: PushPrePromptMoment.messageSent.rawValue)
+                HapticEngine.shared.play(.success)
+                return sent
+            }
             var confirmed: Message?
-            let (route, sentEnvelopeID) = try await e2eeRouter.performWithEnvelopeID(
+            // The router re-asks the full rule with no remote: a chat
+            // that turned encrypted since the check above is blocked,
+            // never sent plain, and the closure re-asks once more at
+            // the wire.
+            _ = try await e2eeRouter.performWithEnvelopeID(
                 text: text,
                 conversationID: id,
-                remoteActorID: conversation(id: id).flatMap { $0.kind == .direct ? $0.participants.first?.id : nil },
-                disappearingSeconds: conversation(id: id)?.disappearingTtlSeconds
+                remoteActorID: nil,
+                disappearingSeconds: conversation(id: id)?.disappearingTtlSeconds,
+                liveServerEncryption: conversation(id: id)?.encryption
             ) {
+                guard !self.encryptionSwitchBusyIDs.contains(id), !self.isTreatedAsEncrypted(id) else {
+                    throw E2EECryptoError.chatModeChanged
+                }
                 confirmed = try await repository.send(
                     conversation: id,
                     message: attempt.wireDraft(conversation: id, replyAllowed: capabilities.reply)
                 )
             }
-            if route == .encrypted {
-                // The relay returns no Message to confirm with: the
-                // optimistic bubble itself becomes the sent copy, and
-                // is re-keyed to the real envelope id when the relay
-                // reported one, so delete-for-everyone, edit and report
-                // work on it (audit R5/R8). The reply preview stays on
-                // the bubble locally; the envelope contract has no
-                // reply-to field.
-                var sent = optimistic
-                sent.delivery = .sent
-                sent.localDraft = nil
-                replace(localID: localID, in: id, with: sent)
-                if let sentEnvelopeID {
-                    renameLocalMessage(localID, in: id, toEnvelopeID: sentEnvelopeID)
-                }
-                sendingIDs.remove(localID)
-                noteLocalSend(sent, preview: text)
-                NotificationCenter.default.post(name: .modulaPushMoment, object: PushPrePromptMoment.messageSent.rawValue)
-                HapticEngine.shared.play(.success)
-                return threads[id]?.first(where: { $0.id == sentEnvelopeID.map { E2EEEnvelopeMerger.localID(forEnvelopeID: $0) } ?? localID }) ?? sent
-            }
             guard let confirmed else {
-                markFailed(localID: localID, in: id)
-                sendingIDs.remove(localID)
+                markFailed(localID: activeLocalID, in: id)
+                sendingIDs.remove(activeLocalID)
                 actionError = "Couldn't send message."
                 HapticEngine.shared.play(.failure)
                 return nil
             }
-            replace(localID: localID, in: id, with: confirmedWithDelivery(confirmed, fallbackReply: optimistic.replyTo))
-            sendingIDs.remove(localID)
+            replace(localID: activeLocalID, in: id, with: confirmedWithDelivery(confirmed, fallbackReply: optimistic.replyTo))
+            sendingIDs.remove(activeLocalID)
             HapticEngine.shared.play(.success)
             return threads[id]?.first(where: { $0.id == confirmed.id })
         } catch {
-            markFailed(localID: localID, in: id)
-            sendingIDs.remove(localID)
-            if (error as? E2EECryptoError) == .identityKeyChanged {
-                // Section 5.4: the key-change gate blocked this send.
-                // Same paused state the banner and the encryption info
-                // screen describe; the failed bubble keeps the words for
-                // a retry once the code is accepted, and nothing was
-                // sent in plaintext instead.
-                actionError = "Sending is paused until you accept the new security code. Open the encryption info for this chat to review it."
-            } else if (error as? E2EECryptoError) == .encryptedRouteUnavailable {
-                actionError = Self.encryptedRouteUnavailableCopy
+            sendingIDs.remove(activeLocalID)
+            guard isCurrentAccountGeneration(generation) else { return nil }
+            markFailed(localID: activeLocalID, in: id)
+            if isTreatedAsEncrypted(id) || error is E2EECryptoError {
+                // Distinct, in-thread and content-free: waiting for
+                // the recipient, a trust change, offline, the server
+                // code, acting identity or a participant set that is
+                // not exactly one other person. Queued words stay in
+                // the Keychain; nothing was sent in plaintext.
+                setActionError(
+                    E2EEFailure.message(for: error, recipientName: remoteName, queued: queuedEntry != nil,
+                                        standardRecoveryAvailable: e2eeStandardRecoveryAvailable(id)),
+                    conversationID: id
+                )
             } else {
                 actionError = "Couldn't send message."
             }
@@ -1782,12 +3006,15 @@ final class MessagingStore {
         "pending-direct:" + handle.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "@"))
     }
 
-    /// Creates or reuses a direct conversation through `POST /v1/conversations`.
-    /// When `text` is present GreenField persists it as the first message
-    /// only if this request creates the conversation, and the route takes
-    /// no clientMessageId. Callers that need an idempotent, retryable send
-    /// (the share sheet, audit 15) therefore start with no text and send
-    /// through sendPrepared with their attempt id.
+    /// Creates or reuses a direct conversation through `POST /v1/conversations`,
+    /// always with NO text (chat P0). The conversation may already exist
+    /// and be encrypted beyond the loaded inbox pages, so words are
+    /// never handed to the creation route: its encryption state is
+    /// recorded from the server's answer first, and only then does any
+    /// first message go through the normal send path, which queues it
+    /// encrypted or sends it plain only for a chat known to be plain.
+    /// Callers that need their own attempt id (the share sheet, audit
+    /// 15) still start with no text and call sendPrepared themselves.
     func startConversation(handle: String, text: String?) async -> Conversation? {
         let cleanHandle = handle.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "@"))
@@ -1798,10 +3025,10 @@ final class MessagingStore {
             return nil
         }
         let requestKey = cleanHandle.lowercased() + "\u{001F}" + (firstMessage ?? "")
+        let startedAt = encryptionSwitchRevisions
         if let pending = startingConversations[requestKey] {
             do {
-                let conversation = try await pending.value
-                rememberStartedConversation(conversation)
+                let conversation = rememberStartedConversation(try await pending.value, startedAt: startedAt)
                 return conversation
             } catch {
                 actionError = directStartError(error)
@@ -1809,13 +3036,18 @@ final class MessagingStore {
             }
         }
         let repository = self.repository
-        let task = Task { try await repository.startConversation(handle: cleanHandle, text: firstMessage) }
+        let task = Task { try await repository.startConversation(handle: cleanHandle, text: nil) }
         startingConversations[requestKey] = task
         defer { startingConversations[requestKey] = nil }
         do {
-            let conversation = try await task.value
-            rememberStartedConversation(conversation)
+            let conversation = rememberStartedConversation(try await task.value, startedAt: startedAt)
             actionError = nil
+            if let firstMessage {
+                // The real conversation is returned even when this is
+                // queued or failed, so the waiting bubble and banner
+                // are where the person lands.
+                _ = await sendPrepared(text: firstMessage, conversation: conversation.id)
+            }
             return conversation
         } catch {
             actionError = directStartError(error)
@@ -1823,18 +3055,20 @@ final class MessagingStore {
         }
     }
 
-    private func rememberStartedConversation(_ conversation: Conversation) {
-        // Audit R1, same rule as adoptInbox: the composer router reads the
-        // persisted server encryption state, not this list. A chat reached
-        // through start may already exist and be encrypted (beyond the
-        // loaded inbox pages, say); without recording it here the send
-        // that follows could take the plaintext route into an encrypted
-        // chat. The server would refuse it, but the words would already
+    private func rememberStartedConversation(_ fetched: Conversation,
+                                             startedAt: [ConversationID: Int]) -> Conversation {
+        // The server's answer is fresh evidence: a chat reached
+        // through start may already exist and be encrypted (beyond
+        // the loaded inbox pages, say), or standard again after a
+        // switch. Without adopting it here the send that follows
+        // could take the plaintext route into an encrypted chat —
+        // the server would refuse it, but the words would already
         // have left the device unencrypted.
-        E2EEServerEncryptionStore.record(conversationID: conversation.id, encryption: conversation.encryption)
+        let conversation = adoptFreshEncryption([fetched], startedAt: startedAt).first ?? fetched
         conversations.removeAll { $0.id == conversation.id }
         conversations.insert(conversation, at: 0)
         conversationState = .loaded
+        return conversation
     }
 
     private func directStartError(_ error: Error) -> String {
@@ -1852,7 +3086,7 @@ final class MessagingStore {
         let text = (drafts[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let inFlight = (threads[key] ?? []).contains { sendingIDs.contains($0.id) }
         guard !text.isEmpty, !inFlight else { return nil }
-        guard capabilities.startConversation else {
+        guard capabilities.startConversation, capabilities.send else {
             actionError = "Couldn't start this chat."
             return nil
         }
@@ -1865,19 +3099,24 @@ final class MessagingStore {
         return await startDirect(handle: handle, viewer: viewer, text: text)
     }
 
-    /// First send to someone with no chat yet: shows an optimistic bubble, creates the
-    /// conversation with the message via `POST /v1/conversations`, then moves the thread
-    /// under the real id. Returns the conversation on success; on failure the bubble is
-    /// marked failed (tap to retry) and keeps its own words, and the live draft is
-    /// never touched. `replacing` follows the chat send rule: a failed bubble is
-    /// removed only once this attempt is known to be starting.
+    /// First send to someone with no chat yet: shows an optimistic
+    /// bubble, creates or reuses the conversation with NO text,
+    /// records its encryption state from the server's answer, and
+    /// only then routes the words through the normal send path —
+    /// exactly as first-message media already did. A chat that turns
+    /// out to exist and be encrypted can therefore never receive the
+    /// first message plain (chat P0). The real conversation is
+    /// returned even when the send itself is queued or failed, so the
+    /// waiting bubble and its banner are where the person lands; a
+    /// failed start keeps the pending bubble for retry. `replacing`
+    /// follows the chat send rule.
     func startDirect(handle: String, viewer: ConversationParticipant, text rawText: String,
                      replacing failedMessageID: MessageID? = nil) async -> Conversation? {
         let key = Self.pendingDirectKey(handle)
         let text = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         let inFlight = (threads[key] ?? []).contains { sendingIDs.contains($0.id) }
         guard !text.isEmpty, !inFlight else { return nil }
-        guard capabilities.startConversation else {
+        guard capabilities.startConversation, capabilities.send else {
             actionError = "Couldn't start this chat."
             return nil
         }
@@ -1892,20 +3131,19 @@ final class MessagingStore {
         sendingIDs.insert(localID)
         do {
             let clean = handle.trimmingCharacters(in: CharacterSet(charactersIn: "@"))
-            let conversation = try await repository.startConversation(handle: clean, text: text)
+            let startedAt = encryptionSwitchRevisions
+            let fetched = try await repository.startConversation(handle: clean, text: nil)
             sendingIDs.remove(localID)
-            conversations.removeAll { $0.id == conversation.id }
-            conversations.insert(conversation, at: 0)
-            conversationState = .loaded
-            // Carry the pending thread over so it isn't blank while it
-            // reloads. Only this attempt becomes sent: a bubble that
-            // failed earlier keeps its failed state and its words, so it
-            // can still be retried in the real chat instead of being
-            // quietly reported as delivered.
-            let carried = (threads[key] ?? []).map { m -> Message in
+            let conversation = rememberStartedConversation(fetched, startedAt: startedAt)
+            // Carry earlier pending bubbles over so the chat isn't
+            // blank while it reloads and a bubble that failed earlier
+            // keeps its failed state and its words. This attempt is
+            // not carried: the normal send path below owns its bubble
+            // in the real chat, queued or sent.
+            let carried = (threads[key] ?? []).filter { $0.id != localID }.map { m -> Message in
                 Message(id: m.id, conversationID: conversation.id, sender: m.sender, body: m.body,
-                        sentAt: m.sentAt, delivery: m.id == localID ? .sent : m.delivery,
-                        isOwn: m.isOwn, localDraft: m.id == localID ? nil : m.localDraft,
+                        sentAt: m.sentAt, delivery: m.delivery,
+                        isOwn: m.isOwn, localDraft: m.localDraft,
                         reactions: m.reactions, replyTo: m.replyTo, editedAt: m.editedAt,
                         isDeleted: m.isDeleted, kind: m.kind, attachments: m.attachments,
                         mentions: m.mentions, clientMessageId: m.clientMessageId,
@@ -1917,6 +3155,7 @@ final class MessagingStore {
                 merged.append(message)
             }
             threads[conversation.id] = merged
+            threadState[conversation.id] = .loaded
             // Words typed while the first send was away follow the person
             // into the real chat, unless that chat already has a draft of
             // its own, which is never overwritten to make room.
@@ -1928,7 +3167,10 @@ final class MessagingStore {
             }
             threads[key] = nil
             threadState[key] = nil
-            HapticEngine.shared.play(.success)
+            _ = await send(
+                ChatSendAttempt(text: text, replyTo: nil, clientMessageId: freshClientMessageId()),
+                conversation: conversation.id, viewer: viewer
+            )
             Task { await self.refreshThread(conversation.id) }
             return conversation
         } catch {
@@ -1953,6 +3195,19 @@ final class MessagingStore {
     }
 
     func retry(message: Message, viewer: ConversationParticipant) async {
+        // Written encrypted, never downgraded by a bare Retry: a
+        // local bubble from an encrypted period stays failed in a
+        // standard chat, with the reason on screen. Durable queued
+        // text has its own explicit choices in the queue bar.
+        if encryptedLocalMessageIDs.contains(message.id),
+           E2EEQueuedText.queueID(forLocalMessageID: message.id) == nil,
+           !isTreatedAsEncrypted(message.conversationID) {
+            setActionError(
+                "This message was written while the chat was encrypted, and the chat is standard now, so Retry will not send it in the clear. Switch the chat back to encrypted to send it, or write it again as a standard message.",
+                conversationID: message.conversationID)
+            HapticEngine.shared.play(.failure)
+            return
+        }
         // Voice notes carry no text draft, so the text path below can never
         // fire for them — they retry from the locally stored recording.
         if message.kind == .voice {
@@ -1961,6 +3216,14 @@ final class MessagingStore {
         }
         if message.kind == .media || chatMediaAttempts[message.id] != nil {
             await retryChatMedia(message: message, viewer: viewer)
+            return
+        }
+        // Chat P0: a queued encrypted bubble retries its durable
+        // entry — recipient re-checked before encryption, exact
+        // envelope re-posted after it — never a rebuilt attempt that
+        // could re-encrypt under the same identity.
+        if let queueID = E2EEQueuedText.queueID(forLocalMessageID: message.id) {
+            await retryE2EEQueuedText(queueID)
             return
         }
         // Audit I02: the attempt is rebuilt from the failed bubble alone,
@@ -2029,8 +3292,10 @@ final class MessagingStore {
     func acceptRequest(_ request: MessageRequest) async -> Conversation? {
         guard capabilities.acceptRequest else { return nil }
         requestBusyIDs.insert(request.id)
+        let startedAt = encryptionSwitchRevisions
         do {
-            let conversation = try await repository.acceptRequest(id: request.id)
+            let fetched = try await repository.acceptRequest(id: request.id)
+            let conversation = adoptFreshEncryption([fetched], startedAt: startedAt).first ?? fetched
             requests.removeAll { $0.id == request.id }
             if !conversations.contains(where: { $0.id == conversation.id }) {
                 conversations.insert(conversation, at: 0)
@@ -2151,6 +3416,13 @@ final class MessagingStore {
         conversations.first { $0.id == id }
     }
 
+    /// The person this conversation's header should show: the record's
+    /// participant when the record has loaded, the thread's own newest
+    /// incoming sender until then (B5).
+    func headerPeer(for id: ConversationID) -> ConversationParticipant? {
+        ConversationHeaderPeer.resolve(record: conversation(id: id), messages: messages(for: id))
+    }
+
     func messages(for id: ConversationID) -> [Message] {
         let raw = threads[id] ?? []  // read through `threads` so observation still tracks it
         let sorted: [Message]
@@ -2181,6 +3453,7 @@ final class MessagingStore {
         // view's parting or debounced write under the old generation is
         // refused, whatever order SwiftUI unmounts it in.
         accountGeneration += 1
+        clearGraceOutboxForAccountChange()
         livePostIDs = []
         pinnedMessages = [:]
         scheduledByConversation = [:]
@@ -2195,6 +3468,13 @@ final class MessagingStore {
         stopRealtime()
         // Next account re-probes (and restarts realtime) on its first Messages visit.
         probedV2 = false
+        probeTask = nil
+        // No load begun under the previous account can be joined or
+        // land: the flights go, and the generation bump above already
+        // refuses their tickets. Sequences stay monotonic on purpose
+        // (see ThreadLoadTicket).
+        threadLoadFlights = [:]
+        threadLoadsNeedingFreshRequest = []
         conversations = []
         conversationCursor = nil
         conversationHasMore = false
@@ -2245,6 +3525,18 @@ final class MessagingStore {
         receiptsByMessage = [:]
         hiddenUnlockedThisSession = false
         actionError = nil
+        actionErrorConversationID = nil
+        e2eeEnrolmentError = nil
+        e2eeQueuedTexts = []
+        e2eeQueueAccountID = nil
+        e2eeOwnActorIDs = []
+        e2eeLifecycleTask?.cancel()
+        e2eeLifecycleTask = nil
+        e2eeLifecycleAccountID = nil
+        encryptionEvents = [:]
+        encryptionSwitchBusyIDs = []
+        encryptionSwitchRevisions = [:]
+        encryptedLocalMessageIDs = []
         // Per-conversation local organisation is the previous account's data
         // too: folder assignments, per-chat nicknames, mute state and
         // per-chat wallpapers. Clear memory AND the persisted copies (the
@@ -2264,16 +3556,21 @@ final class MessagingStore {
         archivedIDs = []
         archivedSnapshots = [:]
         hiddenIDs = []
+        hiddenPriorLevels = [:]
         lastReadIDs = [:]
         outgoingColorRaw = [:]
         MessagingIDSetStore.save([], "messages.archived.v1")
         MessagingArchiveSnapshotStore.save([:])
         MessagingIDSetStore.save([], "messages.hidden.v1")
+        MessagingLocalStore.save([:], "messages.hiddenPriorLevels.v1")
         MessagingLocalStore.save([:], "messages.lastRead.v1")
         MessagingLocalStore.save([:], "messages.outgoingColor.v1")
     }
 
-    func clearActionError() { actionError = nil }
+    func clearActionError() {
+        actionError = nil
+        actionErrorConversationID = nil
+    }
 
     #if DEBUG
     func installDebugInbox(_ items: [Conversation]) {
@@ -2441,16 +3738,77 @@ final class MessagingStore {
         MessagingLocalStore.save(folderAssignments, "messages.folders.v1")
     }
 
-    func hide(_ id: ConversationID) {
+    /// Find 455, fail closed: a chat is hidden only once its
+    /// notifications are confirmed unnamed or silent, never widened
+    /// (see LockedChatPolicy). Capabilities not loaded, a chat not
+    /// in the list or a refused level change leave it visible with
+    /// the reason in actionError, because a hidden chat whose pushes
+    /// still name the sender is a claim this screen must not make.
+    /// A chat already silent or generic needs no request: the loaded
+    /// level is the protection.
+    @discardableResult
+    func hide(_ id: ConversationID) async -> Bool {
+        guard !hiddenIDs.contains(id) else { return true }
+        guard hiddenTransitions.insert(id).inserted else { return false }
+        defer { hiddenTransitions.remove(id) }
+        guard let conversation = conversations.first(where: { $0.id == id }) else {
+            actionError = "This chat was not hidden: it is not loaded, so its notifications could not be made private. Refresh and try again."
+            return false
+        }
+        let prior = conversation.notificationLevel ?? "all"
+        guard let target = LockedChatPolicy.levelOnLock(
+            prior: prior, offered: capabilities.features4.notificationLevels) else {
+            actionError = "This chat was not hidden: its notifications cannot be made private right now, so hiding it would still let pushes name the sender."
+            return false
+        }
+        if prior != target {
+            let previousPrior = hiddenPriorLevels[id]
+            hiddenPriorLevels[id] = prior
+            MessagingLocalStore.save(hiddenPriorLevels, "messages.hiddenPriorLevels.v1")
+            guard await setNotificationLevel(id, level: target) else {
+                hiddenPriorLevels[id] = previousPrior
+                MessagingLocalStore.save(hiddenPriorLevels, "messages.hiddenPriorLevels.v1")
+                actionError = "This chat was not hidden: its notifications could not be made private. Try again."
+                return false
+            }
+        }
         hiddenIDs.insert(id)
         MessagingIDSetStore.save(hiddenIDs, "messages.hidden.v1")
+        // Hits already loaded for this chat leave search with it.
+        historyHits.removeAll { $0.conversationID == id }
         HapticEngine.shared.play(.confirmation)
+        return true
     }
 
-    func unhide(_ id: ConversationID) {
+    /// The saved prior level is restored and confirmed BEFORE the
+    /// chat leaves the folder, and erased only then. A failure keeps
+    /// the chat hidden and the prior level kept, so a retry can still
+    /// put notifications back exactly as they were.
+    @discardableResult
+    func unhide(_ id: ConversationID) async -> Bool {
+        guard hiddenIDs.contains(id) else { return true }
+        guard hiddenTransitions.insert(id).inserted else { return false }
+        defer { hiddenTransitions.remove(id) }
+        if let prior = hiddenPriorLevels[id] {
+            guard let conversation = conversations.first(where: { $0.id == id }) else {
+                actionError = "This chat is still hidden: it is not loaded, so its earlier notification setting could not be restored. Refresh and try again."
+                return false
+            }
+            if (conversation.notificationLevel ?? "all") != prior {
+                guard let restore = LockedChatPolicy.levelOnUnlock(
+                    prior: prior, offered: capabilities.features4.notificationLevels),
+                      await setNotificationLevel(id, level: restore) else {
+                    actionError = "This chat is still hidden: its earlier notification setting could not be restored. Try again."
+                    return false
+                }
+            }
+        }
         hiddenIDs.remove(id)
         MessagingIDSetStore.save(hiddenIDs, "messages.hidden.v1")
+        hiddenPriorLevels[id] = nil
+        MessagingLocalStore.save(hiddenPriorLevels, "messages.hiddenPriorLevels.v1")
         HapticEngine.shared.play(.selection)
+        return true
     }
 
     func unlockHiddenFolder() { hiddenUnlockedThisSession = true }
@@ -2511,6 +3869,7 @@ final class MessagingStore {
         archivedIDs = []
         archivedSnapshots = [:]
         hiddenIDs = []
+        hiddenPriorLevels = [:]
         hiddenUnlockedThisSession = false
         folderAssignments = [:]
         muteUntil = [:]
@@ -2536,7 +3895,8 @@ final class MessagingStore {
     #endif
 
     private func rememberArchived(_ conversation: Conversation) {
-        var stored = conversation
+        // A snapshot is not fresh evidence; the records keep its mode.
+        var stored = adoptCachedEncryption([conversation]).first ?? conversation
         stored.isArchived = true
         if let index = conversations.firstIndex(where: { $0.id == conversation.id }) {
             conversations[index].isArchived = true
@@ -2562,13 +3922,8 @@ final class MessagingStore {
     /// Reconciles a server inbox page with local archive/hide flags without inventing chats the API never returned,
     /// while keeping archived snapshots so the Archived folder still has something to show.
     private func adoptInbox(_ items: [Conversation], replacing: Bool) {
-        // Audit R1: persist the server-surfaced encryption state of
-        // every adopted conversation, so the routing rule (and the
-        // composer router, which has no store access) can honour
-        // server-e2ee even where this device has no local record.
-        for item in items {
-            E2EEServerEncryptionStore.record(conversationID: item.id, encryption: item.encryption)
-        }
+        // Encryption was settled by the caller, who knows whether
+        // the payload is a fresh server answer or a cache.
         adoptServerChatPins(items)
         var incoming = items
         for index in incoming.indices {
@@ -2900,33 +4255,118 @@ extension MessagingStore {
 
     // MARK: Groups
 
-    func createGroup(title: String, description: String?, handles: [String]) async -> Conversation? {
-        guard capabilities.groups else {
-            actionError = "Group chats aren't available on this server yet."
-            return nil
-        }
-        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return nil }
-        do {
-            let conversation = try await repository.createGroup(title: clean, description: description, handles: handles)
-            conversations.removeAll { $0.id == conversation.id }
-            conversations.insert(conversation, at: 0)
-            conversationState = .loaded
-            HapticEngine.shared.play(.success)
-            return conversation
-        } catch {
-            actionError = (error as? APIError)?.userFacingMessage ?? "Couldn't create the group."
-            HapticEngine.shared.play(.failure)
-            return nil
-        }
+    /// Bulk-first group creation (chat group P0, 2026-12-16).
+    /// Discover offers people production cannot message — its
+    /// suggested list checks the profile only, while the groups
+    /// route needs an active account behind the exact lowercase
+    /// handle — and one such handle used to fail the whole group
+    /// behind a generic error. The typed outcome lets the picker
+    /// ask before anyone is left out; see `GroupCreationFlow`.
+    func createGroup(title: String, description: String?,
+                     candidates: [GroupCreationCandidate], ownHandle: String?) async -> GroupCreationOutcome {
+        await runGroupCreation(title: title, description: description,
+                               candidates: candidates, ownHandle: ownHandle, sequential: false)
     }
 
-    func loadGroup(_ id: ConversationID) async {
-        guard capabilities.groups else { return }
+    /// The consented recovery: create with everyone who can be
+    /// added, name everyone who could not. Only the picker's
+    /// explicit confirmation calls this.
+    func createGroupWithAvailable(title: String, description: String?,
+                                  candidates: [GroupCreationCandidate], ownHandle: String?) async -> GroupCreationOutcome {
+        await runGroupCreation(title: title, description: description,
+                               candidates: candidates, ownHandle: ownHandle, sequential: true)
+    }
+
+    private func runGroupCreation(title: String, description: String?,
+                                  candidates raw: [GroupCreationCandidate],
+                                  ownHandle: String?, sequential: Bool) async -> GroupCreationOutcome {
+        guard capabilities.groups else {
+            return .failed("Group chats aren't available on this server yet.")
+        }
+        let clean = GroupCreationRules.cleanTitle(title)
+        guard !clean.isEmpty else { return .failed("Add a group name.") }
+        let details = GroupCreationRules.cleanDescription(description)
+        let candidates = GroupCreationRules.candidates(raw, ownHandle: ownHandle)
+        guard !candidates.isEmpty else { return .failed("Choose at least one person.") }
+        // Every leg belongs to the account that started it: a
+        // switch partway stops the next request and keeps the
+        // result, and its error, off the next account.
+        let generation = accountGeneration
+        let startedAt = encryptionSwitchRevisions
+        let create: GroupCreationFlow.Create = { handles in
+            guard self.isCurrentAccountGeneration(generation) else { throw APIError.accountChanged }
+            return try await self.repository.createGroup(title: clean, description: details, handles: handles)
+        }
+        let add: GroupCreationFlow.Add = { id, handle in
+            guard self.isCurrentAccountGeneration(generation) else { throw APIError.accountChanged }
+            let result = try await self.repository.addGroupMembers(id, handles: [handle])
+            guard self.isCurrentAccountGeneration(generation) else { throw APIError.accountChanged }
+            self.groups[id] = result.group
+        }
+        let outcome = sequential
+            ? await GroupCreationFlow.withAvailable(candidates: candidates, create: create, add: add)
+            : await GroupCreationFlow.bulk(candidates: candidates, create: create)
+        guard case .created(let fetched, let notAdded, let interrupted) = outcome else {
+            if case .needsConfirmation = outcome {} else { HapticEngine.shared.play(.failure) }
+            return outcome
+        }
+        guard isCurrentAccountGeneration(generation) else {
+            return .failed("The account changed, so this group was not finished here.")
+        }
+        var conversation = adoptFreshEncryption([fetched], startedAt: startedAt).first ?? fetched
+        conversations.removeAll { $0.id == conversation.id }
+        conversations.insert(conversation, at: 0)
+        conversationState = .loaded
+        if sequential {
+            // The seed response knows one member; the list and the
+            // header should open with everyone who was added. A
+            // refresh that fails or pages the group out never loses
+            // the group the server just made.
+            await refreshInbox()
+            guard isCurrentAccountGeneration(generation) else {
+                return .failed("The account changed, so this group was not finished here.")
+            }
+            if let fresh = conversations.first(where: { $0.id == conversation.id }) {
+                conversation = fresh
+            } else {
+                conversations.insert(conversation, at: 0)
+                conversationState = .loaded
+            }
+        }
+        // A stale unscoped error must not greet the new group; who
+        // was left out rides the existing scoped banner in the
+        // thread itself, named, until dismissed.
+        clearActionError()
+        if !notAdded.isEmpty {
+            setActionError(GroupCreationRules.notAddedMessage(notAdded, interrupted: interrupted),
+                           conversationID: conversation.id)
+        }
+        HapticEngine.shared.play(.success)
+        return .created(conversation: conversation, notAdded: notAdded, interrupted: interrupted)
+    }
+
+    /// How a group load ended, so a caller already holding a cached
+    /// group can tell a fresh copy from a failed refresh. The store's
+    /// actionError cannot say that: success leaves it alone, so a
+    /// stale "Couldn't load group info." looks exactly like a new one.
+    enum GroupLoadOutcome: Equatable { case loaded, failed, cancelled }
+
+    @discardableResult
+    func loadGroup(_ id: ConversationID) async -> GroupLoadOutcome {
+        guard capabilities.groups else { return .failed }
+        let generation = accountGeneration
         do {
-            groups[id] = try await repository.group(id)
+            let fetched = try await repository.group(id)
+            guard isCurrentAccountGeneration(generation) else { return .cancelled }
+            groups[id] = fetched
+            return .loaded
         } catch {
+            guard isCurrentAccountGeneration(generation) else { return .cancelled }
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled {
+                return .cancelled
+            }
             actionError = "Couldn't load group info."
+            return .failed
         }
     }
 
@@ -2955,7 +4395,9 @@ extension MessagingStore {
             HapticEngine.shared.play(.success)
             return true
         } catch {
-            actionError = (error as? APIError)?.userFacingMessage ?? "Couldn't add people to this group."
+            // Messaging words, never the global module FORBIDDEN
+            // copy, and never which side of the refusal it was.
+            actionError = GroupCreationRules.failureMessage(error, fallback: "Couldn't add people to this group.")
             return false
         }
     }
@@ -3086,6 +4528,10 @@ extension MessagingStore {
     /// the records live in the Keychain; called on return to the inbox and
     /// around every batch, never from view rendering.
     func pruneEncryptedHistoryHits() {
+        // Find 455: a hidden chat is out of global search too, locked
+        // or unlocked. Search inside the chat still works once it is
+        // open; the inbox field must never surface its words.
+        historyHits.removeAll { isHidden($0.conversationID) }
         guard !historyHits.isEmpty else { return }
         var treatedByConversation: [ConversationID: Bool] = [:]
         historyHits = Self.searchHitsExcludingEncrypted(historyHits) { id in
@@ -3119,7 +4565,7 @@ extension MessagingStore {
             pruneEncryptedHistoryHits()
             let seen = Set(historyHits.map(\.id))
             let newHits = Self.searchHitsExcludingEncrypted(page.items) { isTreatedAsEncrypted($0) }
-                .filter { !seen.contains($0.id) }
+                .filter { !seen.contains($0.id) && !isHidden($0.conversationID) }
             historyHits.append(contentsOf: newHits)
             historyCursor = page.nextCursor
             historyHasMore = Self.historySearchHasContinuation(
@@ -3541,7 +4987,8 @@ extension MessagingStore {
             },
             clientMessageId: freshClientMessageId(),
             clientEnvelopeId: UUID().uuidString,
-            items: items
+            items: items,
+            wasEncrypted: access.encrypted
         )
         let localID = "local-\(UUID().uuidString)"
         let optimistic = Message(
@@ -3621,8 +5068,12 @@ extension MessagingStore {
         do {
             let binding = await client.currentAccountBinding()
             guard isCurrentAccountGeneration(generation) else { return nil }
+            guard !encryptionSwitchBusyIDs.contains(id),
+                  !attempt.wasEncrypted || isTreatedAsEncrypted(id)
+            else { throw E2EECryptoError.chatModeChanged }
             let settled: MessageID
             if isTreatedAsEncrypted(id) {
+                attempt.wasEncrypted = true
                 settled = try await sendEncryptedChatMedia(&attempt, localID: localID, binding: binding, generation: generation)
             } else {
                 settled = try await sendPlainChatMedia(&attempt, localID: localID, binding: binding, generation: generation)
@@ -3644,10 +5095,12 @@ extension MessagingStore {
             markFailed(localID: localID, in: id)
             if Task.isCancelled || error is CancellationError {
                 actionError = "Upload cancelled. Tap Retry to send it again."
-            } else if (error as? E2EECryptoError) == .identityKeyChanged {
-                actionError = "Sending is paused until you accept the new security code. Open the encryption info for this chat to review it."
-            } else if (error as? E2EECryptoError) == .encryptedRouteUnavailable {
-                actionError = Self.encryptedRouteUnavailableCopy
+            } else if error is E2EECryptoError {
+                setActionError(
+                    E2EEFailure.message(for: error, recipientName: cachedE2EERemote(for: id)?.displayName, queued: false,
+                                        standardRecoveryAvailable: e2eeStandardRecoveryAvailable(id)),
+                    conversationID: id
+                )
             } else if case APIError.rejected(403, _) = error {
                 actionError = isPendingRequest(id)
                     ? "Accept this request before sending attachments."
@@ -3676,6 +5129,9 @@ extension MessagingStore {
         binding: GreenfieldClient.AccountBinding?, generation: Int
     ) async throws -> MessageID {
         let id = attempt.conversationID
+        // Chat P0: a chat that turned encrypted while files sat staged
+        // must not receive them plain, at upload time or send time.
+        guard !isTreatedAsEncrypted(id), !encryptionSwitchBusyIDs.contains(id) else { throw E2EECryptoError.chatModeChanged }
         var doneBytes = attempt.items.filter { attempt.uploaded[$0.id] != nil }.reduce(0) { $0 + $1.byteSize }
         for index in attempt.items.indices {
             let item = attempt.items[index]
@@ -3717,11 +5173,12 @@ extension MessagingStore {
             chatMediaProgress[localID] = min(0.99, Double(doneBytes) / Double(attempt.totalBytes))
         }
         try Task.checkCancellation()
+        guard !isTreatedAsEncrypted(id), !encryptionSwitchBusyIDs.contains(id) else { throw E2EECryptoError.chatModeChanged }
         let confirmed = try await repository.send(
             conversation: id,
             message: MessageDraft(
                 conversationID: id, text: attempt.text,
-                replyToID: capabilities.reply ? attempt.replyTo?.id : nil,
+                replyToID: capabilities.reply ? ChatSendAttempt.plainReplyID(attempt.replyTo?.id) : nil,
                 kind: .media, clientMessageId: attempt.clientMessageId,
                 attachments: attempt.items.compactMap { item in
                     attempt.uploaded[item.id].map {
@@ -3749,10 +5206,10 @@ extension MessagingStore {
     ) async throws -> MessageID {
         let id = attempt.conversationID
         guard capabilities.e2eeMedia else { throw E2EECryptoError.encryptedRouteUnavailable }
-        guard let chat = conversation(id: id), chat.kind == .direct,
-              let remote = chat.participants.first, !remote.id.isEmpty else {
-            throw E2EECryptoError.encryptedRouteUnavailable
+        guard let chat = conversation(id: id), chat.kind == .direct else {
+            throw E2EECryptoError.invalidParticipantSet
         }
+        let remote = try await e2eeRemote(for: id)
         var doneBytes = attempt.items.filter { attempt.sealed[$0.id] != nil }.reduce(0) { $0 + $1.byteSize }
         for item in attempt.items {
             if attempt.sealed[item.id] != nil { continue }
@@ -3813,6 +5270,9 @@ extension MessagingStore {
             guard landChatMediaAttempt(attempt, localID: localID, generation: generation) else { throw APIError.accountChanged }
         }
         guard let prepared = attempt.preparedEnvelope else { throw E2EECryptoError.noSession }
+        guard isTreatedAsEncrypted(id), !encryptionSwitchBusyIDs.contains(id) else {
+            throw E2EECryptoError.chatModeChanged
+        }
         let envelopeID = try await service.postEnvelope(conversationID: id, body: prepared)
         guard isCurrentAccountGeneration(generation) else { throw APIError.accountChanged }
         updateMessage(localID, in: id) { $0.delivery = .sent; $0.localDraft = nil }
@@ -3970,15 +5430,23 @@ extension MessagingStore {
 
     func presence(for actorID: String) -> PresenceItem? { presenceByActor[actorID] }
 
-    func refreshPresence(for actorIDs: [String]) async {
+    /// Asks in the caller's order (the picker asks newest chat first,
+    /// so the 50 cap keeps the people actually on screen, not a
+    /// `Set`'s arbitrary fifty) and returns the actor ids the server
+    /// actually answered for. A caller that draws presence should
+    /// draw it only for those ids: the cache keeps older answers, and
+    /// an unanswered or failed refresh must not dress one up as now.
+    @discardableResult
+    func refreshPresence(for actorIDs: [String]) async -> Set<String> {
         guard capabilities.presence, capabilities.privacyControls == false || privacy.presenceVisibility != .nobody else {
-            return
+            return []
         }
-        let ids = Array(Set(actorIDs.filter { !$0.isEmpty })).prefix(50)
-        guard !ids.isEmpty else { return }
-        if let items = try? await repository.presence(actorIDs: Array(ids)) {
-            for item in items { presenceByActor[item.actorId] = item }
-        }
+        var seen: Set<String> = []
+        let ids = actorIDs.filter { !$0.isEmpty && seen.insert($0).inserted }.prefix(50)
+        guard !ids.isEmpty else { return [] }
+        guard let items = try? await repository.presence(actorIDs: Array(ids)) else { return [] }
+        for item in items { presenceByActor[item.actorId] = item }
+        return Set(items.map(\.actorId))
     }
 
     // MARK: Voice notes
@@ -4027,6 +5495,10 @@ extension MessagingStore {
         }
         sendingIDs.insert(localID)
         do {
+            if isTreatedAsEncrypted(id) { encryptedLocalMessageIDs.insert(localID) }
+            guard !encryptionSwitchBusyIDs.contains(id),
+                  !encryptedLocalMessageIDs.contains(localID) || isTreatedAsEncrypted(id)
+            else { throw E2EECryptoError.chatModeChanged }
             // Audit R2: in a conversation treated as encrypted (the R1
             // rule), a voice note goes through the encrypted path —
             // the audio is sealed under a per-file key and uploaded as
@@ -4043,10 +5515,10 @@ extension MessagingStore {
                 // record, fell through to the plaintext pipeline below
                 // with the recording in the clear.
                 guard let encryptedConversation = conversation(id: id),
-                      encryptedConversation.kind == .direct,
-                      let remote = encryptedConversation.participants.first, !remote.id.isEmpty else {
-                    throw E2EECryptoError.encryptedRouteUnavailable
+                      encryptedConversation.kind == .direct else {
+                    throw E2EECryptoError.invalidParticipantSet
                 }
+                let remote = try await e2eeRemote(for: id)
                 let data = try Data(contentsOf: note.fileURL)
                 let voiceEnvelopeID = try await E2EEService(client: client).sendVoiceNote(
                     audio: data, durationMs: note.durationMs, waveform: note.waveform,
@@ -4061,9 +5533,11 @@ extension MessagingStore {
                 NotificationCenter.default.post(name: .modulaPushMoment, object: PushPrePromptMoment.messageSent.rawValue)
                 return threads[id]?.first(where: { $0.id == voiceEnvelopeID.map { E2EEEnvelopeMerger.localID(forEnvelopeID: $0) } ?? localID })
             }
+            guard !isTreatedAsEncrypted(id), !encryptionSwitchBusyIDs.contains(id) else { throw E2EECryptoError.chatModeChanged }
             let data = try Data(contentsOf: note.fileURL)
             let prepared = PreparedMedia(id: localID, kind: .audio, data: data, mimeType: mime, filename: "voice.m4a", altText: "Voice note")
             let uploaded = try await GreenfieldMediaUploader(client: client).upload(prepared, progress: { _ in }, sessionCreated: { _, _ in })
+            guard !isTreatedAsEncrypted(id), !encryptionSwitchBusyIDs.contains(id) else { throw E2EECryptoError.chatModeChanged }
             let confirmed = try await repository.send(
                 conversation: id,
                 message: MessageDraft(
@@ -4082,10 +5556,12 @@ extension MessagingStore {
         } catch {
             markFailed(localID: localID, in: id)
             sendingIDs.remove(localID)
-            if (error as? E2EECryptoError) == .identityKeyChanged {
-                actionError = "Sending is paused until you accept the new security code. Open the encryption info for this chat to review it."
-            } else if (error as? E2EECryptoError) == .encryptedRouteUnavailable {
-                actionError = Self.encryptedRouteUnavailableCopy
+            if error is E2EECryptoError || isTreatedAsEncrypted(id) {
+                setActionError(
+                    E2EEFailure.message(for: error, recipientName: cachedE2EERemote(for: id)?.displayName, queued: false,
+                                        standardRecoveryAvailable: e2eeStandardRecoveryAvailable(id)),
+                    conversationID: id
+                )
             } else {
                 actionError = "Couldn't send voice note."
             }
@@ -4129,6 +5605,67 @@ extension MessagingStore {
         }
     }
 
+    /// After the poll, never from the socket's ids alone: the loaded
+    /// thread message when the thread is in memory, else the inbox
+    /// preview the poll just carried under the same message id. Absent
+    /// either way, nothing is shown. The per-category push switch is
+    /// not mirrored on device (only the settings screen loads it), so
+    /// it cannot gate this honestly; mute, level, preview, quiet hours
+    /// and the device-local in-app banner switch do.
+    private func noteIncomingMessage(conversation id: ConversationID,
+                                     message messageID: MessageID, senderID: String) {
+        guard let islandHostContext, let onIncomingMessageNotification,
+              let conversation = conversation(id: id) else { return }
+        let loaded = messages(for: id).first { $0.id == messageID }
+        let sender: ConversationParticipant?
+        let text: String
+        let isOwn: Bool
+        let ownIdentityKnown: Bool
+        let mentionsMe: Bool
+        if let loaded {
+            sender = loaded.sender
+            text = loaded.previewText
+            isOwn = loaded.isOwn
+            // The loaded message carries the server's own isOwn, so it
+            // never depends on the asynchronous own-actor set.
+            ownIdentityKnown = true
+            mentionsMe = loaded.mentions.contains { e2eeOwnActorIDs.contains($0.actorId) }
+        } else if let preview = conversation.lastMessage, preview.id == messageID,
+                  let person = conversation.participants.first(where: { $0.id == (preview.senderID ?? senderID) }) {
+            sender = person
+            text = preview.attachmentSummary.map { preview.body.isEmpty ? $0 : "\($0) · \(preview.body)" } ?? preview.body
+            isOwn = e2eeOwnActorIDs.contains(person.id)
+            // No reliable synchronous own-actor source exists here (the
+            // set is cache- or enrolment-filled), so an empty set
+            // suppresses the preview path instead of risking a full
+            // preview of the person's own message from another device.
+            ownIdentityKnown = IncomingMessageNotificationPolicy
+                .previewOwnIdentityKnown(ownActorIDs: e2eeOwnActorIDs)
+            mentionsMe = false
+        } else {
+            return
+        }
+        let preview = MessageReminderPlanner.effectivePreview(
+            controlsAvailable: capabilities.privacyControls,
+            loaded: privacyState == .loaded, setting: privacy.notificationPreview)
+        guard var note = IncomingMessageNotificationPolicy.compose(
+            conversation: conversation, sender: sender, text: text,
+            isDeleted: loaded?.isDeleted ?? false,
+            context: .init(
+                host: islandHostContext(id), isOwn: isOwn,
+                ownIdentityKnown: ownIdentityKnown,
+                isMuted: conversation.isMuted || (muteUntilDate(for: id) ?? .distantPast) > Date(),
+                isHidden: isHidden(id) || ChatLockStore.shared.needsUnlock(id),
+                isBlockedDirect: isBlockedDirect(id),
+                isPendingRequest: isPendingRequest(id),
+                mentionsMe: mentionsMe,
+                encrypted: isTreatedAsEncrypted(id) || messageID.hasPrefix("e2ee-"),
+                preview: preview))
+        else { return }
+        note.messageID = messageID
+        onIncomingMessageNotification(note)
+    }
+
     private func handleRealtime(_ event: MessagingRealtimeClient.Event) {
         switch event {
         case .hello:
@@ -4141,7 +5678,13 @@ extension MessagingStore {
             realtimeConnected = false
             if !livePostIDs.isEmpty { livePostIDs = [] }
             startPresenceHeartbeatFallback()
-        case .messageCreated(let conversation, _, _, _), .messageUpdated(let conversation, _), .messageDeleted(let conversation, _):
+        case .messageCreated(let conversation, let message, let sender, _):
+            Task {
+                _ = await pollThread(conversation)
+                await pollInbox()
+                noteIncomingMessage(conversation: conversation, message: message, senderID: sender)
+            }
+        case .messageUpdated(let conversation, _), .messageDeleted(let conversation, _):
             Task { _ = await pollThread(conversation); await pollInbox() }
         case .reactionChanged(let conversation, let message):
             if let item = messages(for: conversation).first(where: { $0.id == message }) {
@@ -4168,6 +5711,15 @@ extension MessagingStore {
                 if reason == "disappearing", let now = self.conversation(id: conversation), now.disappearingTtlSeconds != ttlBefore {
                     systemNotes[conversation, default: []].append(
                         MessagingSystemNote(text: DisappearingNote.text(ttlSeconds: now.disappearingTtlSeconds), at: Date()))
+                }
+                if reason == "encryption" {
+                    // The other participant switched the chat. The
+                    // inbox poll above carried the fresh DTO; the
+                    // durable history carries who and when, and an
+                    // open thread re-reads under the new mode so old
+                    // envelopes and standard history both stay.
+                    await loadEncryptionEvents(conversation)
+                    if threads[conversation] != nil { await refreshThread(conversation) }
                 }
             }
         case .scheduledUpdated(let conversation):
@@ -4394,5 +5946,627 @@ enum E2EEEnvelopeMerger {
             }
         }
         return Result(items: items, added: added, changed: changed, readableEnvelopeIDs: readable, newlyAppliedControlEnvelopeIDs: newlyAppliedControl)
+    }
+}
+
+
+// MARK: - Find 492: opt-in undo-send grace (real local outbox)
+
+/// Off by default. Text chats only: staged media files are in memory
+/// plus account-scoped files with their own attempt pipeline, voice has
+/// no durable local attempt, and In-Mail send is a server call with no
+/// authenticated server-held cancellation, so none of those is held
+/// here and the picker copy says so. No recall is ever pretended: once
+/// dispatch starts the entry can no longer be undone.
+enum UndoSendGrace {
+    static let key = "messages.undoSendGrace.seconds.v1"
+    static let choices = [0, 5, 10, 30]
+
+    static func seconds(_ defaults: UserDefaults = .standard) -> Int {
+        let raw = defaults.integer(forKey: key)
+        return choices.contains(raw) ? raw : 0
+    }
+
+    static func title(_ seconds: Int) -> String {
+        seconds == 0 ? "Off" : "\(seconds) seconds"
+    }
+}
+
+struct ChatGraceOutboxEntry: Codable, Identifiable, Equatable, Sendable {
+    enum State: String, Codable, Sendable { case held, dispatching, uncertain }
+
+    let id: String
+    let conversationID: ConversationID
+    let text: String
+    let replyID: String?
+    let replySenderName: String?
+    let replyBody: String?
+    let replyDeleted: Bool
+    /// The attempt identity minted when the draft changed hands. The
+    /// plain route sends it as clientMessageId, so an explicit resend
+    /// of an uncertain plain entry is the same logical message. The
+    /// encrypted text route is deliberately NOT given a reused
+    /// clientEnvelopeId: re-encrypting advances the ratchet and makes
+    /// a different payload, which the relay rightly rejects under the
+    /// same id (see E2EEService.prepareText). Uncertain entries are
+    /// therefore never auto-resent on either route.
+    let clientMessageId: String?
+    let dispatchAt: Date
+    let viewerID: String
+    let viewerHandle: String
+    let viewerName: String
+    var state: State
+    /// Retry bookkeeping for a due entry that could not dispatch yet
+    /// (review 6343194927 blocker 1). Optional so entries persisted
+    /// before these fields existed still decode. A due held entry is
+    /// never left without a timer: it either dispatches, or it is
+    /// rescheduled here with the reason the bar shows.
+    var dispatchAttempts: Int? = nil
+    var nextAttemptAt: Date? = nil
+    var waitReason: String? = nil
+    /// The mode the words were written in. Optional so entries
+    /// persisted before per-chat switching still decode; an unknown
+    /// stamp in a chat with recorded switches is treated as
+    /// encrypted, because guessing standard could send encrypted
+    /// words in the clear.
+    var wasEncrypted: Bool? = nil
+
+    func needsEncryptionChoice(currentEncrypted: Bool, everEncrypted: Bool) -> Bool {
+        !currentEncrypted && (wasEncrypted ?? everEncrypted)
+    }
+
+    var attempt: ChatSendAttempt {
+        ChatSendAttempt(
+            text: text,
+            replyTo: replyID.map {
+                MessageReplyPreview(id: $0, senderName: replySenderName ?? "",
+                                    body: replyBody ?? "", deleted: replyDeleted)
+            },
+            clientMessageId: clientMessageId)
+    }
+
+    var viewer: ConversationParticipant {
+        ConversationParticipant(id: viewerID, handle: viewerHandle,
+                                displayName: viewerName, avatarURL: nil)
+    }
+
+    /// Never "Sent": a held message has not left this iPhone. A due
+    /// entry that is waiting on something says what, and that it is
+    /// still here, instead of claiming "Sending now" with no timer
+    /// behind it (review 6343194927 blocker 1).
+    func label(now: Date) -> String {
+        switch state {
+        case .held:
+            if let waitReason {
+                return "Kept on this iPhone, waiting to send: \(waitReason)"
+            }
+            let remaining = Int(dispatchAt.timeIntervalSince(now).rounded(.up))
+            return remaining > 0 ? "Sending in \(remaining)s" : "Sending now"
+        case .dispatching:
+            return "Sending"
+        case .uncertain:
+            let base = "A send did not finish, so it is kept on this iPhone. Check this chat before sending it again."
+            return waitReason.map { base + " Last try: \($0)." } ?? base
+        }
+    }
+
+    /// Capped exponential backoff: 5s, 10s, 20s ... never past five
+    /// minutes, so a chat that loads late is picked up promptly and a
+    /// chat that never loads is not polled hard for ever.
+    static func retryDelay(attempts: Int) -> TimeInterval {
+        min(300, 5 * pow(2, Double(max(0, attempts - 1))))
+    }
+
+    /// A due entry that could not dispatch: still held, reason
+    /// recorded for the bar, next attempt in the future. The caller
+    /// persists this and arms the timer, so no due entry is stranded.
+    func rescheduled(reason: String, now: Date) -> ChatGraceOutboxEntry {
+        var copy = self
+        copy.state = .held
+        copy.dispatchAttempts = (dispatchAttempts ?? 0) + 1
+        copy.nextAttemptAt = now.addingTimeInterval(Self.retryDelay(attempts: copy.dispatchAttempts ?? 1))
+        copy.waitReason = reason
+        return copy
+    }
+
+    /// When the timer should next fire: the grace deadline, or the
+    /// retry deadline when one is later.
+    var fireAt: Date { max(dispatchAt, nextAttemptAt ?? dispatchAt) }
+
+    /// Review 6343194927 blocker 2: the persisted entry is deleted
+    /// only when the send was acknowledged. Any other outcome (failed,
+    /// offline, response lost, key-change pause) keeps the words in
+    /// the Keychain as uncertain: the outcome is not known to be a
+    /// clean failure, so it is never auto-resent and only an explicit
+    /// Send again or Discard settles it.
+    func afterDispatch(acknowledged: Bool) -> ChatGraceOutboxEntry? {
+        if acknowledged { return nil }
+        var copy = self
+        copy.state = .uncertain
+        copy.nextAttemptAt = nil
+        copy.waitReason = nil
+        return copy
+    }
+
+    /// A dispatch interrupted by termination has an unknown outcome.
+    static func recovered(_ entries: [ChatGraceOutboxEntry]) -> [ChatGraceOutboxEntry] {
+        entries.map { entry in
+            guard entry.state == .dispatching else { return entry }
+            var copy = entry
+            copy.state = .uncertain
+            return copy
+        }
+    }
+
+    /// Undo restores the words without clobbering anything typed since.
+    static func restoredDraft(held: String, current: String) -> String {
+        let current = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        return current.isEmpty ? held : held + "\n" + current
+    }
+}
+
+/// Keychain, when-unlocked-this-device-only (KeychainStore), not
+/// UserDefaults: a held encrypted-chat message is plaintext until
+/// dispatch, when the existing router encrypts it or fails closed.
+enum ChatGraceOutboxStore {
+    private static let namespace = "messages.graceOutbox.v1"
+
+    static func load() -> [ChatGraceOutboxEntry] {
+        guard let data = try? KeychainStore(namespace: namespace).load(),
+              let decoded = try? JSONDecoder().decode([ChatGraceOutboxEntry].self, from: data)
+        else { return [] }
+        return decoded
+    }
+
+    @discardableResult
+    static func save(_ entries: [ChatGraceOutboxEntry]) -> Bool {
+        if entries.isEmpty { return (try? KeychainStore(namespace: namespace).clear()) != nil }
+        guard let data = try? JSONEncoder().encode(entries) else { return false }
+        return (try? KeychainStore(namespace: namespace).save(data)) != nil
+    }
+}
+
+extension MessagingStore {
+    func graceEntries(for id: ConversationID) -> [ChatGraceOutboxEntry] {
+        graceOutbox.filter { $0.conversationID == id }
+    }
+
+    /// Persist first, show second: if the Keychain write fails nothing
+    /// is held and the caller puts the words back in the composer.
+    @discardableResult
+    func enqueueGrace(_ attempt: ChatSendAttempt, conversation id: ConversationID,
+                      viewer: ConversationParticipant, seconds: Int,
+                      now: Date = Date()) -> Bool {
+        guard seconds > 0, UndoSendGrace.choices.contains(seconds), !attempt.text.isEmpty else { return false }
+        let entry = ChatGraceOutboxEntry(
+            id: UUID().uuidString, conversationID: id, text: attempt.text,
+            replyID: attempt.replyTo?.id, replySenderName: attempt.replyTo?.senderName,
+            replyBody: attempt.replyTo?.body, replyDeleted: attempt.replyTo?.deleted ?? false,
+            clientMessageId: attempt.clientMessageId,
+            dispatchAt: now.addingTimeInterval(TimeInterval(seconds)),
+            viewerID: viewer.id, viewerHandle: viewer.handle, viewerName: viewer.displayName,
+            state: .held, wasEncrypted: isTreatedAsEncrypted(id))
+        let next = graceOutbox + [entry]
+        guard ChatGraceOutboxStore.save(next) else {
+            actionError = "Could not hold that message on this iPhone, so it was not sent."
+            return false
+        }
+        graceOutbox = next
+        scheduleGrace(entry)
+        return true
+    }
+
+    /// After relaunch or an inbox load: held entries get their timers
+    /// back. A due entry whose chat is not loaded fetches it by paging
+    /// or reschedules with a reason; none is left timer-less.
+    func resumeGraceOutbox() {
+        ChatGraceOutboxStore.save(graceOutbox)
+        for entry in graceOutbox where entry.state == .held { scheduleGrace(entry) }
+    }
+
+    private func scheduleGrace(_ entry: ChatGraceOutboxEntry) {
+        graceTasks[entry.id]?.cancel()
+        let delay = max(0, entry.fireAt.timeIntervalSinceNow)
+        graceTasks[entry.id] = Task { @MainActor [weak self] in
+            // Task.sleep does not run while the app is suspended: a
+            // countdown that ends in the background fires on the next
+            // foreground (or, after termination, on relaunch, when
+            // the persisted deadline is already due). The picker copy
+            // says exactly that; no background send is promised.
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            // Clear this timer's own slot first, so dispatchGrace
+            // cancelling a still-pending timer can never cancel the
+            // dispatch that is already running.
+            self?.graceTasks[entry.id] = nil
+            await self?.dispatchGrace(entry.id)
+        }
+    }
+
+    /// Persist a reschedule and arm its timer. If the Keychain write
+    /// fails the in-memory entry and timer still stand for this
+    /// session, and the older persisted entry is due again on
+    /// relaunch, so the words are not lost either way.
+    private func rescheduleGrace(_ id: String, reason: String) {
+        guard let index = graceOutbox.firstIndex(where: { $0.id == id }) else { return }
+        // An uncertain entry whose explicit Send again could not even
+        // start stays uncertain with the reason shown: rescheduling it
+        // as held would auto-resend a message that may have arrived.
+        guard graceOutbox[index].state == .held else {
+            graceOutbox[index].waitReason = reason
+            ChatGraceOutboxStore.save(graceOutbox)
+            return
+        }
+        let entry = graceOutbox[index].rescheduled(reason: reason, now: Date())
+        graceOutbox[index] = entry
+        ChatGraceOutboxStore.save(graceOutbox)
+        scheduleGrace(entry)
+    }
+
+    /// There is no single-conversation route, so a chat outside the
+    /// loaded inbox pages (held, app killed, relaunch, first page
+    /// only) is found by paging the conversation list, bounded, and
+    /// only the found chat is adopted: the inbox pagination cursor is
+    /// not disturbed. The conversation must be real and loaded before
+    /// dispatch because the send router reads its remote and
+    /// encryption state from it; sending blind could strip an
+    /// encrypted chat of its remote. Returns whether it is loaded now.
+    private func fetchConversationForGrace(_ id: ConversationID) async -> Bool {
+        if conversation(id: id) != nil { return true }
+        guard capabilities.listConversations else { return false }
+        let generation = accountGeneration
+        let startedAt = encryptionSwitchRevisions
+        var cursor: String?
+        for _ in 0..<40 {
+            guard let page = try? await repository.conversations(cursor: cursor) else { return false }
+            guard isCurrentAccountGeneration(generation) else { return false }
+            if let fetched = page.items.first(where: { $0.id == id }) {
+                let found = adoptFreshEncryption([fetched], startedAt: startedAt).first ?? fetched
+                if conversation(id: id) == nil { conversations.append(found) }
+                return true
+            }
+            guard page.hasMore, let next = page.nextCursor, next != cursor else { return false }
+            cursor = next
+        }
+        return false
+    }
+
+    /// Only a held entry can be undone. Dispatching is already leaving
+    /// the phone and uncertain may already have arrived; neither gets
+    /// a pretend recall.
+    @discardableResult
+    func undoGrace(_ id: String) -> Bool {
+        guard let entry = graceOutbox.first(where: { $0.id == id }), entry.state == .held else { return false }
+        let next = graceOutbox.filter { $0.id != id }
+        guard ChatGraceOutboxStore.save(next) else { return false }
+        graceTasks[id]?.cancel()
+        graceTasks[id] = nil
+        graceOutbox = next
+        drafts[entry.conversationID] = ChatGraceOutboxEntry.restoredDraft(
+            held: entry.text, current: drafts[entry.conversationID] ?? "")
+        return true
+    }
+
+    func discardGrace(_ id: String) {
+        guard let entry = graceOutbox.first(where: { $0.id == id }), entry.state == .uncertain else { return }
+        let next = graceOutbox.filter { $0.id != id }
+        guard ChatGraceOutboxStore.save(next) else { return }
+        graceOutbox = next
+    }
+
+    /// Encrypted words still on this iPhone for one chat, for the
+    /// switch confirmation: the durable queue plus held grace words
+    /// written encrypted (an unstamped held entry in an encrypted
+    /// chat counts, rather than being promised away).
+    func queuedEncryptedCount(_ id: ConversationID) -> Int {
+        e2eeQueuedTexts(for: id).count
+            + graceEntries(for: id).filter { $0.state != .dispatching && ($0.wasEncrypted ?? true) }.count
+    }
+
+    func graceNeedsEncryptionChoice(_ entry: ChatGraceOutboxEntry) -> Bool {
+        entry.needsEncryptionChoice(
+            currentEncrypted: isTreatedAsEncrypted(entry.conversationID),
+            everEncrypted: !(encryptionEvents[entry.conversationID] ?? []).isEmpty)
+    }
+
+    func dispatchGrace(_ id: String, explicit: Bool = false, sendAsStandard: Bool = false) async {
+        guard let entry = graceOutbox.first(where: { $0.id == id }) else { return }
+        guard entry.state == .held || (explicit && entry.state == .uncertain) else { return }
+        // Review 6343194927 blocker 1: never a silent return. Sending
+        // unavailable, or the chat not in the loaded list, reschedules
+        // with backoff and an honest reason on the bar; an unloaded
+        // chat is fetched by paging first, so an old chat outside the
+        // first inbox page dispatches instead of stranding, and Send
+        // now does the same work rather than nothing.
+        guard capabilities.send else {
+            rescheduleGrace(id, reason: "sending is not available yet")
+            return
+        }
+        if conversation(id: entry.conversationID) == nil {
+            let generation = accountGeneration
+            let loaded = await fetchConversationForGrace(entry.conversationID)
+            guard isCurrentAccountGeneration(generation) else { return }
+            guard loaded else {
+                rescheduleGrace(id, reason: "this chat could not be loaded yet")
+                return
+            }
+            // The fetch awaited: the entry may have been undone or
+            // settled meanwhile, so re-check before dispatching it.
+            guard let current = graceOutbox.first(where: { $0.id == id }),
+                  current.state == .held || (explicit && current.state == .uncertain) else { return }
+        }
+        // An unstamped entry from before switching needs the chat's
+        // history to be judged at all.
+        if entry.wasEncrypted == nil { await loadEncryptionEvents(entry.conversationID, ifNeeded: true) }
+        guard let current = graceOutbox.first(where: { $0.id == id }),
+              current.state == .held || (explicit && current.state == .uncertain) else { return }
+        if encryptionSwitchBusyIDs.contains(entry.conversationID) {
+            rescheduleGrace(id, reason: "this chat's encryption is changing")
+            return
+        }
+        if graceNeedsEncryptionChoice(current), !sendAsStandard {
+            // Held words never follow the chat into standard on
+            // their own, and a bare Send now is not that consent.
+            // The timer keeps checking, so switching the chat back
+            // to encrypted lets them go as written; the bar carries
+            // the explicit standard choice.
+            rescheduleGrace(id, reason: "the chat is standard now, so this encrypted message needs your choice")
+            return
+        }
+        guard let index = graceOutbox.firstIndex(where: { $0.id == id }) else { return }
+        var next = graceOutbox
+        next[index].state = .dispatching
+        next[index].nextAttemptAt = nil
+        next[index].waitReason = nil
+        guard ChatGraceOutboxStore.save(next) else {
+            rescheduleGrace(id, reason: "this iPhone could not update the outbox")
+            return
+        }
+        graceOutbox = next
+        graceTasks[id]?.cancel()
+        graceTasks[id] = nil
+        let generation = accountGeneration
+        // The existing send path, unchanged: plain idempotency key,
+        // encrypted chats encrypt here and only here, fail closed.
+        // It returns the settled message only after acknowledgement.
+        let acknowledged = await send(entry.attempt, conversation: entry.conversationID, viewer: entry.viewer) != nil
+        guard isCurrentAccountGeneration(generation) else { return }
+        // Review 6343194927 blocker 2: delete the Keychain entry only
+        // on acknowledgement. A failed or offline send also leaves an
+        // in-memory failed bubble, but the persisted words stay here
+        // as uncertain, so relaunch cannot lose them; only an explicit
+        // Send again or Discard settles the entry, and if the bubble
+        // retry is what succeeds, Discard clears this copy.
+        if let current = graceOutbox.first(where: { $0.id == id }),
+           let kept = current.afterDispatch(acknowledged: acknowledged) {
+            graceOutbox = graceOutbox.map { $0.id == id ? kept : $0 }
+        } else {
+            graceOutbox = graceOutbox.filter { $0.id != id }
+        }
+        ChatGraceOutboxStore.save(graceOutbox)
+    }
+
+    func clearGraceOutboxForAccountChange() {
+        for task in graceTasks.values { task.cancel() }
+        graceTasks = [:]
+        graceOutbox = []
+        ChatGraceOutboxStore.save([])
+    }
+}
+
+struct ChatGraceOutboxBar: View {
+    let conversationID: ConversationID
+    @Environment(AppEnvironment.self) private var app
+    @State private var now = Date()
+    @State private var standardChoice: ChatGraceOutboxEntry?
+
+    private var entries: [ChatGraceOutboxEntry] { app.messaging.graceEntries(for: conversationID) }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ForEach(entries) { entry in
+                if app.messaging.graceNeedsEncryptionChoice(entry), entry.state != .dispatching {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("Encrypted message kept on this iPhone", systemImage: "lock.fill")
+                            .font(.footnote.weight(.semibold))
+                        Text("It was written while the chat was encrypted, and the chat is standard now, so it has not been sent. Keep it queued until the chat is encrypted again, or choose to send it as a standard message.")
+                            .font(.footnote)
+                        HStack(spacing: 16) {
+                            Button("Send as standard") { standardChoice = entry }
+                            if entry.state == .held {
+                                Button("Undo") { app.messaging.undoGrace(entry.id) }
+                            } else {
+                                Button("Discard", role: .destructive) { app.messaging.discardGrace(entry.id) }
+                            }
+                        }
+                        .font(.footnote.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .accessibilityIdentifier("messages.grace.encryptionChoice")
+                } else {
+                    HStack(spacing: 12) {
+                        Text(entry.label(now: now)).font(.footnote)
+                        Spacer(minLength: 8)
+                        if entry.state == .held {
+                            Button("Undo") { app.messaging.undoGrace(entry.id) }
+                            Button("Send now") { Task { await app.messaging.dispatchGrace(entry.id, explicit: true) } }
+                        } else if entry.state == .uncertain {
+                            Button("Discard", role: .destructive) { app.messaging.discardGrace(entry.id) }
+                            Button("Send again") { Task { await app.messaging.dispatchGrace(entry.id, explicit: true) } }
+                        }
+                    }
+                    .font(.footnote)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                }
+            }
+        }
+        .confirmationDialog(
+            "Send as a standard message?",
+            isPresented: Binding(get: { standardChoice != nil },
+                                 set: { if !$0 { standardChoice = nil } }),
+            titleVisibility: .visible, presenting: standardChoice
+        ) { entry in
+            Button("Send as standard") {
+                Task { await app.messaging.dispatchGrace(entry.id, explicit: true, sendAsStandard: true) }
+                standardChoice = nil
+            }
+            Button("Keep queued", role: .cancel) { standardChoice = nil }
+        } message: { entry in
+            Text(entry.state == .uncertain
+                ? "This message was written while the chat was encrypted, and its first send did not finish, so it may already have arrived. Sending it as standard puts it in readable form on modula's servers and could deliver it twice."
+                : "This message was written while the chat was encrypted. Sending it as standard puts it in readable form on modula's servers, not end-to-end encrypted.")
+        }
+        .task(id: entries.map(\.id).joined(separator: ",")) {
+            app.messaging.resumeGraceOutbox()
+            guard !entries.isEmpty else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                now = Date()
+            }
+        }
+    }
+}
+
+struct UndoSendGracePicker: View {
+    @AppStorage(UndoSendGrace.key) private var seconds = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Picker("Undo send (all chats)", selection: $seconds) {
+                ForEach(UndoSendGrace.choices, id: \.self) { choice in
+                    Text(UndoSendGrace.title(choice)).tag(choice)
+                }
+            }
+            Text("One setting for every chat, not just this one. Holds text messages in chats on this iPhone for that long, labelled with the countdown, so you can undo before anything is sent. Encrypted chats stay on this iPhone until the countdown ends. If you leave Modula, the countdown does not run in the background: a held message sends when you next open the app. Photos, files, voice notes and In-Mail are not held. Once sending starts there is no recall.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 6)
+        .accessibilityIdentifier("messages.undoSendGrace")
+    }
+}
+
+
+/// Chat P0: the store's actionError, finally rendered in the
+/// conversation it belongs to. Send failures used to be set on the
+/// store and shown nowhere in the thread, so a recipient who had
+/// never enrolled looked like a message that simply vanished.
+/// Automatic-enrolment failure rides here too, visible until a
+/// repair succeeds. A scoped error never shows in another chat.
+struct ConversationActionErrorBanner: View {
+    let conversationID: ConversationID
+    @Environment(AppEnvironment.self) private var app
+
+    private var scopedError: String? {
+        guard let message = app.messaging.actionError else { return nil }
+        let scope = app.messaging.actionErrorConversationID
+        return scope == nil || scope == conversationID ? message : nil
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            if let enrolment = app.messaging.e2eeEnrolmentError {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle")
+                    Text(enrolment).font(.footnote)
+                    Spacer(minLength: 8)
+                    Button("Retry") { app.messaging.ensureE2EEEnrolledInBackground() }
+                        .font(.footnote.weight(.semibold))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .accessibilityIdentifier("messages.e2ee.enrolmentError")
+            }
+            if let message = scopedError {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.circle")
+                    Text(message).font(.footnote)
+                    Spacer(minLength: 8)
+                    Button("Dismiss") { app.messaging.clearActionError() }
+                        .font(.footnote.weight(.semibold))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .accessibilityIdentifier("messages.conversation.actionError")
+            }
+        }
+    }
+}
+
+/// Durable encrypted text waiting in this chat (chat P0): why it is
+/// waiting, in the words recorded at the last failure, and an
+/// explicit Retry that re-checks the recipient's keys before
+/// encryption or re-posts the exact prepared envelope after it. The
+/// words themselves are the failed bubble in the thread; this bar
+/// never repeats them. In a chat switched to standard there is no
+/// Retry at all: the entry stays queued until the person chooses
+/// for it — keep it, send it as standard after a confirmation that
+/// says what that means, or delete it.
+struct ChatE2EEQueueBar: View {
+    let conversationID: ConversationID
+    @Environment(AppEnvironment.self) private var app
+    @State private var standardChoice: E2EEQueuedText?
+
+    private var entries: [E2EEQueuedText] { app.messaging.e2eeQueuedTexts(for: conversationID) }
+    private var encrypted: Bool { app.messaging.isTreatedAsEncrypted(conversationID) }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ForEach(entries) { entry in
+                if encrypted {
+                    HStack(spacing: 10) {
+                        Image(systemName: entry.state == .preparedEnvelope ? "lock.fill" : "clock")
+                        Text(entry.lastFailure ?? "Encrypted message kept on this iPhone.")
+                            .font(.footnote)
+                        Spacer(minLength: 8)
+                        Button("Retry") {
+                            Task { await app.messaging.retryE2EEQueuedText(entry.id) }
+                        }
+                        .font(.footnote.weight(.semibold))
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .accessibilityIdentifier("messages.e2ee.queued")
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("Encrypted message kept on this iPhone", systemImage: "lock.fill")
+                            .font(.footnote.weight(.semibold))
+                        Text(E2EEChatModeSwitchCopy.queuedChoice(
+                            preparedEnvelope: entry.state == .preparedEnvelope))
+                            .font(.footnote)
+                        HStack(spacing: 16) {
+                            Button("Send as standard") { standardChoice = entry }
+                            Button("Delete", role: .destructive) {
+                                app.messaging.deleteE2EEQueuedText(entry.id)
+                            }
+                        }
+                        .font(.footnote.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .accessibilityIdentifier("messages.e2ee.queued.choice")
+                }
+            }
+        }
+        .confirmationDialog(
+            "Send as a standard message?",
+            isPresented: Binding(get: { standardChoice != nil },
+                                 set: { if !$0 { standardChoice = nil } }),
+            titleVisibility: .visible, presenting: standardChoice
+        ) { entry in
+            Button("Send as standard") {
+                Task { await app.messaging.sendE2EEQueuedTextAsStandard(entry.id) }
+                standardChoice = nil
+            }
+            Button("Keep queued", role: .cancel) { standardChoice = nil }
+        } message: { entry in
+            Text(E2EEChatModeSwitchCopy.queuedChoice(
+                preparedEnvelope: entry.state == .preparedEnvelope)
+                + " A standard message is handled in readable form on modula's servers, not end-to-end encrypted.")
+        }
     }
 }

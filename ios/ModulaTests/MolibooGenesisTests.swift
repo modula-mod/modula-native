@@ -504,3 +504,142 @@ final class MolibooNamePropagationTests: XCTestCase {
         XCTAssertNil(centre.state.companion)
     }
 }
+
+/// Birth journey (2026-12-17): chapters, two skippable questions and a
+/// hand-ticked starter plan. Pure policy and a throwaway defaults suite —
+/// no view, no server, and nothing that can reroll who was born.
+final class MolibooBirthJourneyTests: XCTestCase {
+    func testSuggestionsAreNeverADefaultOrARepeat() {
+        XCTAssertFalse(MolibooBirthNames.suggestions.contains("Nebbi"))
+        for seed in 0..<60 {
+            let first = MolibooBirthNames.suggestion(avoiding: "", seed: seed)
+            XCTAssertTrue(MolibooBirthNames.suggestions.contains(first))
+            XCTAssertNotEqual(MolibooBirthNames.suggestion(avoiding: first, seed: seed), first,
+                              "shuffling again always moves")
+        }
+    }
+
+    func testEachPostureAnswersWithItsOwnRealClip() {
+        let companion = MolibooBirthReaction.plan(mode: .companion, reduceMotion: false)
+        let planner = MolibooBirthReaction.plan(mode: .planner, reduceMotion: false)
+        let coach = MolibooBirthReaction.plan(mode: .coach, reduceMotion: false)
+        let focus = MolibooBirthReaction.plan(mode: .focus, reduceMotion: false)
+        XCTAssertEqual(companion.clipIDs.first, "jump")
+        XCTAssertEqual(planner.clipIDs.first, "walk")
+        XCTAssertEqual(coach.clipIDs.first, "run")
+        XCTAssertEqual(focus.clipIDs.first, "idle")
+        XCTAssertEqual(Set([companion, planner, coach, focus].map { $0.clipIDs.joined() }).count, 4)
+        XCTAssertEqual(MolibooBirthReaction.greeting(reduceMotion: false).clipIDs.first, "jump")
+    }
+
+    func testReduceMotionHoldsAStillPoseForEveryPosture() {
+        for mode in MolibooMode.allCases {
+            let plan = MolibooBirthReaction.plan(mode: mode, reduceMotion: true)
+            XCTAssertTrue(plan.isStill, "\(mode) must not travel under Reduce Motion")
+            XCTAssertFalse(plan.allowsRoaming)
+            XCTAssertEqual(plan.clipIDs.first, "idle")
+        }
+        XCTAssertTrue(MolibooBirthReaction.greeting(reduceMotion: true).isStill)
+    }
+
+    func testAChoiceOnlyReordersThePlan() {
+        var journey = MolibooBirthJourney()
+        XCTAssertEqual(journey.orderedSteps, MolibooBirthFirstStep.allCases)
+        journey.firstStep = .identity
+        XCTAssertEqual(journey.orderedSteps.first, .identity)
+        XCTAssertEqual(Set(journey.orderedSteps), Set(MolibooBirthFirstStep.allCases),
+                       "no step dropped, none invented")
+        XCTAssertFalse(journey.planComplete, "an unkept plan is never complete")
+        journey.planSaved = true
+        journey.tickedSteps = [.identity, .world]
+        XCTAssertFalse(journey.planComplete)
+        journey.tickedSteps.append(.productHub)
+        XCTAssertTrue(journey.planComplete)
+    }
+
+    func testAnswersArePerAccountAndPurgedOnAccountChange() {
+        let suite = "birth-journey-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = MolibooBirthJourneyStore(defaults: defaults)
+        var journey = MolibooBirthJourney()
+        journey.mode = .planner; journey.firstStep = .productHub; journey.planSaved = true
+        store.save(journey, accountID: "a")
+        XCTAssertEqual(store.load(accountID: "a"), journey)
+        XCTAssertEqual(store.load(accountID: "b"), MolibooBirthJourney(),
+                       "the next account never inherits answers")
+        XCTAssertTrue(AccountScopedDefaultsPurge.accountKeyPrefixes
+            .contains(MolibooBirthJourneyStore.keyPrefix),
+            "account-keying alone is not a purge")
+        store.clear(accountID: "a")
+        XCTAssertEqual(store.load(accountID: "a"), MolibooBirthJourney())
+    }
+
+    func testChaptersAreTheFourTheFlowShows() {
+        XCTAssertEqual(MolibooBirthChapter.allCases.map(\.title),
+                       ["Meet", "Name", "Together", "Certificate"])
+    }
+}
+
+
+/// The World store binding decision (cold-start fix, 2026-12-18): the
+/// World could be presented before the session finished restoring the
+/// account, its one-shot arrival task then never created the Genesis
+/// store, and residentState sat at .loading for the whole visit while
+/// the resident centre resolved the same account in parallel.
+final class MolibooWorldStoreBindingTests: XCTestCase {
+
+    func testBindsWhenTheVisitHasNoStoreYet() {
+        XCTAssertTrue(MolibooWorldStoreBinding.needsStore(existingAccountID: nil,
+                                                          currentAccountID: "account-1"))
+    }
+
+    func testStandsWhenBoundToTheSameAccount() {
+        XCTAssertFalse(MolibooWorldStoreBinding.needsStore(existingAccountID: "account-1",
+                                                           currentAccountID: "account-1"))
+    }
+
+    func testRebindsWhenTheAccountChangedUnderTheVisit() {
+        XCTAssertTrue(MolibooWorldStoreBinding.needsStore(existingAccountID: "account-1",
+                                                          currentAccountID: "account-2"))
+    }
+
+    func testNeverBindsWhileTheAccountIsUnknown() {
+        XCTAssertFalse(MolibooWorldStoreBinding.needsStore(existingAccountID: nil,
+                                                           currentAccountID: nil))
+        XCTAssertFalse(MolibooWorldStoreBinding.needsStore(existingAccountID: nil,
+                                                           currentAccountID: ""))
+        XCTAssertFalse(MolibooWorldStoreBinding.needsStore(existingAccountID: "account-1",
+                                                           currentAccountID: nil))
+    }
+
+    /// The live shape for an account whose in-app reveal never ran
+    /// (verified live 2026-12-18, @muse): revealedAt is null and the
+    /// reveal block says isNew — the companion is still a RESIDENT.
+    /// Reveal state must never gate residency into a loading state.
+    func testUnrevealedCompanionResolvesAsResident() throws {
+        let json: JSONValue = .object([
+            "instanceId": .string("018e0000-0000-7000-8000-000000000001"),
+            "registryId": .string("MLB-GEN-018e0000-0000-7000-8000-000000000002"),
+            "name": .string("Matei"),
+            "characterId": .null,
+            "origin": .string("Modula Genesis"),
+            "bond": .string("Original"),
+            "transferStatus": .string("non-transferable"),
+            "bornAt": .string("2026-12-08T10:00:00.000Z"),
+            "revealedAt": .null,
+            "reveal": .object([
+                "isNew": .bool(true),
+                "bornAt": .string("2026-12-08T10:00:00.000Z"),
+                "certificateRegistryId": .string("MLB-CERT-018e0000-0000-7000-8000-000000000003"),
+            ]),
+        ])
+        let companion = try XCTUnwrap(MolibooGenesisCompanion(json: json))
+        XCTAssertEqual(companion.revealIsNew, true)
+        let state = MolibooResidentState.resolve(accountID: "account-1",
+                                                 phase: .loaded,
+                                                 companion: companion)
+        XCTAssertEqual(state, .resident(companion))
+        XCTAssertTrue(state.isResident)
+    }
+}

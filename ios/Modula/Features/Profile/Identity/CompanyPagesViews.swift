@@ -48,6 +48,15 @@ struct PageManagementView: View {
     @State private var working = false
     @State private var loaded = false
     @State private var confirmsDelete = false
+    /// Find 453 editor state. One interval a day here; richer hours
+    /// already on the server are preserved untouched on save.
+    @State private var publishesHours = false
+    @State private var hoursTimeZone = TimeZone.current.identifier
+    @State private var dayOpen: [String: Bool] = [:]
+    @State private var dayOpens: [String: Date] = [:]
+    @State private var dayCloses: [String: Date] = [:]
+    @State private var awayMessage = ""
+    @State private var preservedHours: PageOpeningHours?
     @State private var stepUpRetry: IdentityStepUpRetry?
 
     private var store: CompanyPagesStore { app.companyPages }
@@ -106,6 +115,7 @@ struct PageManagementView: View {
 
                 SettingsGroup(title: "About", subtitle: "The long-form About section on the page's identity. The short bio stays on the identity itself.") {
                     TextField("About (optional)", text: $about, axis: .vertical)
+                        .modulaTextFieldStyle(.plain)
                         .lineLimit(3...8)
                         .padding(.vertical, 8)
                 }
@@ -115,8 +125,10 @@ struct PageManagementView: View {
                         ForEach(links.indices, id: \.self) { index in
                             VStack(alignment: .leading, spacing: 6) {
                                 TextField("Label, e.g. Website", text: $links[index].label)
+                                    .modulaTextFieldStyle(.plain)
                                 HStack(spacing: 8) {
                                     TextField("https://…", text: $links[index].url)
+                                        .modulaTextFieldStyle(.plain)
                                         .textInputAutocapitalization(.never)
                                         .autocorrectionDisabled()
                                         .keyboardType(.URL)
@@ -138,6 +150,50 @@ struct PageManagementView: View {
                                     .font(.subheadline.weight(.semibold))
                             }
                             .padding(.vertical, 4)
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+
+                SettingsGroup(title: "Opening hours", subtitle: "Published in the page's own time zone. Visitors see open now and the next change in their time. The away line is shown while closed; Modula never sends it for you.") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Toggle("Publish opening hours", isOn: $publishesHours)
+                        if publishesHours {
+                            if preservedHours != nil {
+                                Text("This page has split days, date overrides or a midnight close. They are shown on the identity and kept exactly as they are; this editor changes one interval a day, so it will not flatten or rewrite them.")
+                                    .font(.subheadline).foregroundStyle(.secondary)
+                                Button("Remove opening hours", role: .destructive) {
+                                    preservedHours = nil
+                                    publishesHours = false
+                                }
+                            } else {
+                                HStack {
+                                    Text(hoursTimeZone).font(.subheadline).foregroundStyle(.secondary)
+                                    Spacer()
+                                    if hoursTimeZone != TimeZone.current.identifier {
+                                        Button("Use this iPhone's zone") { hoursTimeZone = TimeZone.current.identifier }
+                                            .font(.subheadline)
+                                    }
+                                }
+                                ForEach(PageOpeningHours.days, id: \.self) { day in
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        Toggle(PageOpeningHours.dayLabel(day), isOn: dayBinding(day))
+                                        if dayOpen[day] == true {
+                                            HStack(spacing: 12) {
+                                                DatePicker("Opens", selection: timeBinding(day, opens: true), displayedComponents: .hourAndMinute)
+                                                    .labelsHidden()
+                                                Text("to").foregroundStyle(.secondary)
+                                                DatePicker("Closes", selection: timeBinding(day, opens: false), displayedComponents: .hourAndMinute)
+                                                    .labelsHidden()
+                                            }
+                                            .accessibilityLabel("\(PageOpeningHours.dayLabel(day)) hours")
+                                        }
+                                    }
+                                }
+                            }
+                            TextField("Away line while closed (optional)", text: $awayMessage, axis: .vertical)
+                                .modulaTextFieldStyle(.plain)
+                                .lineLimit(1...3)
                         }
                     }
                     .padding(.vertical, 8)
@@ -198,8 +254,56 @@ struct PageManagementView: View {
         }
     }
 
+    private func dayBinding(_ day: String) -> Binding<Bool> {
+        Binding(get: { dayOpen[day] ?? false }, set: { dayOpen[day] = $0 })
+    }
+
+    private func timeBinding(_ day: String, opens: Bool) -> Binding<Date> {
+        Binding(
+            get: { (opens ? dayOpens[day] : dayCloses[day]) ?? Self.timeOfDay(opens ? "09:00" : "17:00") },
+            set: { if opens { dayOpens[day] = $0 } else { dayCloses[day] = $0 } })
+    }
+
+    private static func timeOfDay(_ raw: String) -> Date {
+        let parts = raw.split(separator: ":").compactMap { Int($0) }
+        var components = DateComponents()
+        components.hour = min(parts.first ?? 9, 23)
+        components.minute = parts.count > 1 ? parts[1] : 0
+        return Calendar.current.date(from: components) ?? Date()
+    }
+
+    private static func hhmm(_ date: Date) -> String {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+    }
+
+    /// The hours this save publishes, or nil for none. Preserved
+    /// richer hours go back exactly as they arrived.
+    private var hoursToSave: PageOpeningHours? {
+        guard publishesHours else { return nil }
+        if let preservedHours { return preservedHours }
+        var weekly: [String: [PageHoursInterval]] = [:]
+        for day in PageOpeningHours.days {
+            weekly[day] = dayOpen[day] == true
+                ? [PageHoursInterval(
+                    opens: Self.hhmm(dayOpens[day] ?? Self.timeOfDay("09:00")),
+                    closes: Self.hhmm(dayCloses[day] ?? Self.timeOfDay("17:00")))]
+                : []
+        }
+        return PageOpeningHours(timeZone: hoursTimeZone, weekly: weekly, overrides: [])
+    }
+
+    private var hoursAreValid: Bool {
+        guard publishesHours, preservedHours == nil else { return true }
+        return PageOpeningHours.days.allSatisfy { day in
+            dayOpen[day] != true
+                || Self.hhmm(dayCloses[day] ?? Self.timeOfDay("17:00")) > Self.hhmm(dayOpens[day] ?? Self.timeOfDay("09:00"))
+        }
+    }
+
     private var formIsValid: Bool {
-        PageCategory(rawValue: category) != nil
+        hoursAreValid
+            && PageCategory(rawValue: category) != nil
             && links.allSatisfy { link in
                 !link.label.trimmingCharacters(in: .whitespaces).isEmpty
                     && (link.url.hasPrefix("https://") || link.url.hasPrefix("http://"))
@@ -214,6 +318,22 @@ struct PageManagementView: View {
             category = page.category
             about = page.about ?? ""
             links = page.links
+            awayMessage = page.awayMessage ?? ""
+            if let hours = page.hours {
+                publishesHours = true
+                hoursTimeZone = hours.timeZone
+                if hours.isSimple {
+                    for day in PageOpeningHours.days {
+                        if let interval = hours.weekly[day]?.first {
+                            dayOpen[day] = true
+                            dayOpens[day] = Self.timeOfDay(interval.opens)
+                            dayCloses[day] = Self.timeOfDay(interval.closes)
+                        }
+                    }
+                } else {
+                    preservedHours = hours
+                }
+            }
         }
         loaded = true
     }
@@ -231,12 +351,18 @@ struct PageManagementView: View {
         if hasPage {
             ok = await store.updatePage(
                 actorId: identity.actorId, category: category,
-                about: trimmedAbout.isEmpty ? nil : trimmedAbout, links: cleanLinks
+                about: trimmedAbout.isEmpty ? nil : trimmedAbout, links: cleanLinks,
+                hours: hoursToSave,
+                awayMessage: publishesHours && !awayMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? awayMessage.trimmingCharacters(in: .whitespacesAndNewlines) : nil
             )
         } else {
             ok = await store.createPage(
                 actorId: identity.actorId, handle: identity.handle, category: category,
-                about: trimmedAbout.isEmpty ? nil : trimmedAbout, links: cleanLinks
+                about: trimmedAbout.isEmpty ? nil : trimmedAbout, links: cleanLinks,
+                hours: hoursToSave,
+                awayMessage: publishesHours && !awayMessage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? awayMessage.trimmingCharacters(in: .whitespacesAndNewlines) : nil
             )
         }
         if ok {
@@ -342,9 +468,9 @@ struct PageTeamView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 6)
-                    SettingsTileRow(title: "Try Again", symbol: "arrow.clockwise", showsChevron: false) {
+                    ModulaListRow(title: "Try Again", symbol: "arrow.clockwise", action: {
                         Task { await store.loadTeam(pageActorId: pageActorId) }
-                    }
+                    }, style: .settingsTile, showsChevron: false)
                 } else {
                     HStack(spacing: 10) {
                         ProgressView()
@@ -358,6 +484,7 @@ struct PageTeamView: View {
                 SettingsGroup(title: "Grant a role", subtitle: "By handle — roles attach to a person's own identity, never to another page. Granting an Admin asks you to confirm it's you first.") {
                     VStack(alignment: .leading, spacing: 12) {
                         TextField("Handle, e.g. alex", text: $grantHandle)
+                            .modulaTextFieldStyle(.plain)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         ModulaSegmentedControl("Role", selection: $grantRole, segments: roleOptions)
@@ -473,9 +600,9 @@ struct PagePeopleView: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 6)
-                    SettingsTileRow(title: "Try Again", symbol: "arrow.clockwise", showsChevron: false) {
+                    ModulaListRow(title: "Try Again", symbol: "arrow.clockwise", action: {
                         Task { await store.loadTeam(pageActorId: pageActorId) }
-                    }
+                    }, style: .settingsTile, showsChevron: false)
                 } else {
                     HStack(spacing: 10) {
                         ProgressView()
@@ -489,9 +616,11 @@ struct PagePeopleView: View {
                 SettingsGroup(title: "Invite", subtitle: "Propose a person and their title. Nothing is displayed until they accept the title as written.") {
                     VStack(alignment: .leading, spacing: 12) {
                         TextField("Handle, e.g. alex", text: $inviteHandle)
+                            .modulaTextFieldStyle(.plain)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         TextField("Title, e.g. Designer", text: $inviteTitle)
+                            .modulaTextFieldStyle(.plain)
                     }
                     .padding(.vertical, 8)
                 }
@@ -641,13 +770,13 @@ struct PageInvitesSection: View {
                 if invite.affiliationId != store.invites.last?.affiliationId { SettingsDivider() }
             }
             SettingsDivider()
-            SettingsTileRow(title: "My Affiliations", subtitle: "All of yours, every state — hide or revoke", symbol: "person.2.badge.gearshape") {
+            ModulaListRow(title: "My Affiliations", subtitle: "All of yours, every state — hide or revoke", symbol: "person.2.badge.gearshape", action: {
                 showsMyAffiliations = true
-            }
+            }, style: .settingsTile)
             SettingsDivider()
-            SettingsTileRow(title: "Request Affiliation", subtitle: "Ask a page to show you as affiliated, with your title", symbol: "person.badge.plus") {
+            ModulaListRow(title: "Request Affiliation", subtitle: "Ask a page to show you as affiliated, with your title", symbol: "person.badge.plus", action: {
                 showsRequest = true
-            }
+            }, style: .settingsTile)
         }
         .task { await store.loadInvites() }
         .sheet(isPresented: $showsRequest) {
@@ -692,6 +821,9 @@ struct PageInvitesSection: View {
 /// decide; nothing displays until they accept and the page passes the
 /// public display rule.
 struct RequestAffiliationView: View {
+    /// Set when opened from the page itself, so nobody retypes the
+    /// handle they are already looking at.
+    var presetHandle: String = ""
     @Environment(AppEnvironment.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var pageHandle = ""
@@ -719,9 +851,11 @@ struct RequestAffiliationView: View {
                 SettingsGroup(title: "Page") {
                     VStack(alignment: .leading, spacing: 12) {
                         TextField("Page handle, e.g. milea-studio", text: $pageHandle)
+                            .modulaTextFieldStyle(.plain)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         TextField("Your title, e.g. Designer", text: $title)
+                            .modulaTextFieldStyle(.plain)
                     }
                     .padding(.vertical, 8)
                 }
@@ -752,7 +886,10 @@ struct RequestAffiliationView: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button(sent ? "Done" : "Cancel") { dismiss() } }
         }
-        .onAppear { store.clearActionError() }
+        .onAppear {
+            store.clearActionError()
+            if pageHandle.isEmpty { pageHandle = presetHandle }
+        }
     }
 
     private func send() async {
@@ -832,9 +969,9 @@ struct MyAffiliationsView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.vertical, 6)
-                    SettingsTileRow(title: "Try Again", symbol: "arrow.clockwise", showsChevron: false) {
+                    ModulaListRow(title: "Try Again", symbol: "arrow.clockwise", action: {
                         Task { await store.loadMyAffiliations() }
-                    }
+                    }, style: .settingsTile, showsChevron: false)
                     .disabled(store.isLoadingMyAffiliations)
                 }
             }
@@ -1011,13 +1148,13 @@ struct PageManageSheet: View {
                 subtitle: "Who can act as this page, and who is shown with it.",
                 symbol: "person.2.badge.gearshape")
             SettingsGroup(title: "Page") {
-                SettingsTileRow(title: "Team", subtitle: "Roles: who can act as this page", symbol: "person.2.badge.gearshape") {
+                ModulaListRow(title: "Team", subtitle: "Roles: who can act as this page", symbol: "person.2.badge.gearshape", action: {
                     showsTeam = true
-                }
+                }, style: .settingsTile)
                 SettingsDivider()
-                SettingsTileRow(title: "People", subtitle: "Affiliations: who is shown with this page", symbol: "person.2") {
+                ModulaListRow(title: "People", subtitle: "Affiliations: who is shown with this page", symbol: "person.2", action: {
                     showsPeople = true
-                }
+                }, style: .settingsTile)
             }
         }
         .navigationTitle("Team and People")
@@ -1046,4 +1183,39 @@ struct PageManageSheet: View {
             .modulaSheetStyle()
         }
     }
+}
+
+// MARK: - No wrong-name tap
+
+/// The paused-write explanation, once, at the moment of the tap: an
+/// alert that can hold the sentence and the way back, never a timed
+/// toast and never a banner on every row. Applied by the shell so
+/// feed, detail, Reels and profile share it, and again by the comments
+/// sheet and Live cover, which the shell cannot present over. No manual
+/// VoiceOver announcement: the system already announces a presented
+/// alert, and one posted here would fire once per mounted copy on top
+/// of the alert itself.
+struct EngagementPauseAlert: ViewModifier {
+    @Environment(AppEnvironment.self) private var app
+
+    func body(content: Content) -> some View {
+        content
+            .alert("Not sent under this name", isPresented: Binding(
+                get: { app.actingActor.engagementPause != nil },
+                set: { if !$0 { app.actingActor.dismissEngagementPause() } }
+            )) {
+                Button("Switch back to yourself") {
+                    app.actingActor.setActingAsPrimary()
+                }
+                Button("Keep acting", role: .cancel) {
+                    app.actingActor.dismissEngagementPause()
+                }
+            } message: {
+                Text(app.actingActor.engagementPause?.message ?? "")
+            }
+    }
+}
+
+extension View {
+    func engagementPauseAlert() -> some View { modifier(EngagementPauseAlert()) }
 }

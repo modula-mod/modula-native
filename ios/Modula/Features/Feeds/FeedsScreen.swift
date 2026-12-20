@@ -10,6 +10,8 @@ import SwiftUI
 struct FeedsScreen: View {
     @Environment(AppEnvironment.self) private var app
     @State private var showingBuilder = false
+    @State private var showingPins = false
+    @State private var showingQuiet = false
     @State private var discoverQuery = ""
 
     var body: some View {
@@ -39,6 +41,7 @@ struct FeedsScreen: View {
                 default:
                     myFeedsSection
                 }
+                pinsAndQuietSection
                 starterPacksSection
                 featuredSection
                 discoverSection
@@ -67,13 +70,33 @@ struct FeedsScreen: View {
             await app.feeds.loadFeaturedIfNeeded()
             await app.feeds.loadDiscoverIfNeeded()
         }
-        .refreshable {
+        .modulaRefreshable {
             await app.feeds.refreshMyFeeds()
             await app.feeds.refreshDiscover()
         }
+        .sheet(isPresented: $showingPins) {
+            Group {
+                ModulaSheet(sizing: .form) {
+                    PinRegistrySheet()
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showingQuiet) {
+            Group {
+                ModulaSheet(sizing: .form) {
+                    QuietListSheet()
+                }
+            }
+            .modulaSheetStyle()
+        }
         .sheet(isPresented: $showingBuilder) {
-            FeedBuilderView { created in
-                app.navigation.push(.feeds(.feed(created.id)))
+            Group {
+                ModulaSheet(sizing: .form) {
+                    FeedBuilderView { created in
+                        app.navigation.push(.feeds(.feed(created.id)))
+                    }
+                }
             }
             .modulaSheetStyle()
         }
@@ -116,6 +139,49 @@ struct FeedsScreen: View {
                 FeedRow(feed: feed)
             }
         }
+    }
+
+    // Finds 401/404/407: one registry for everything pinnable, and the
+    // one reviewable Quiet list, beside the feeds they govern.
+    private var pinsAndQuietSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ModulaSectionHeader(title: "Yours", style: .compact)
+            entryRow(
+                symbol: "pin.fill", title: "Everything pinnable",
+                detail: "Feeds and lists, topics, communities and channels in one pin order.",
+                identifier: "feeds.pins") { showingPins = true }
+            entryRow(
+                symbol: "moon.zzz.fill", title: "Quiet list",
+                detail: "Topics resting for 24 hours, and identities whose reposts are quiet.",
+                identifier: "feeds.quiet") { showingQuiet = true }
+        }
+    }
+
+    private func entryRow(symbol: String, title: String, detail: String, identifier: String, action: @escaping () -> Void) -> some View {
+        Button {
+            guardSignedIn { action(); HapticEngine.shared.play(.navigation) }
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.headline)
+                    .foregroundStyle(app.appearance.liveAccent)
+                    .frame(width: 40, height: 40)
+                    .background(Circle().fill(app.appearance.liveAccent.opacity(0.12)))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.body.weight(.semibold)).lineLimit(1)
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.tertiary).accessibilityHidden(true)
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
+        .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+        .accessibilityIdentifier(identifier)
     }
 
     // P11 entry point: Starter Packs live next to My Feeds.

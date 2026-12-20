@@ -9,6 +9,7 @@ struct CommentMediaContent: View {
     let media: [SocialCommentMedia]
     /// A comment inherits its post's audience, so its files carry it.
     let postID: SocialPostID
+    var votePaused = false
     var onVote: ((Int?) -> Void)? = nil
 
     var body: some View {
@@ -21,7 +22,7 @@ struct CommentMediaContent: View {
                     ModulaStickerView(emoji: item.emoji ?? "⭐️", size: 110)
                         .accessibilityLabel("\(item.label ?? "Sticker") sticker")
                 case .poll:
-                    if let poll = item.poll { CommentPollView(poll: poll, onVote: onVote) }
+                    if let poll = item.poll { CommentPollView(poll: poll, votePaused: votePaused, onVote: onVote) }
                 case .voice:
                     CommentVoicePlayer(url: item.url, durationMs: item.durationMs ?? 0, waveform: item.waveform)
                 case .file:
@@ -42,6 +43,9 @@ struct CommentMediaContent: View {
 
 struct CommentPollView: View {
     let poll: CommentPoll
+    /// While a non-primary identity is acting the vote will pause,
+    /// so no selection haptic may confirm a vote never sent.
+    var votePaused = false
     var onVote: ((Int?) -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -56,7 +60,7 @@ struct CommentPollView: View {
                 Button {
                     guard !poll.closed else { return }
                     onVote?(poll.viewerVote == index ? nil : index)
-                    HapticEngine.shared.play(.selection)
+                    if !votePaused { HapticEngine.shared.play(.selection) }
                 } label: {
                     HStack {
                         if poll.viewerVote == index { Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.primary) }
@@ -165,30 +169,107 @@ struct CommentPollCreator: View {
 
 // MARK: - Voice
 
+/// Find 240, comment voice notes only: pure scrub maths. Chat bubbles
+/// already scrub; a comment note could only play from the start, at one
+/// speed, over flat invented bars when the server sent no peaks.
+enum CommentVoiceScrub {
+    /// Nil when the track has no width to scrub in, never a guessed jump.
+    static func fraction(x: CGFloat, width: CGFloat) -> CGFloat? {
+        guard width > 0, x.isFinite else { return nil }
+        return min(1, max(0, x / width))
+    }
+
+    /// The far end stops just short of the duration, so scrubbing to the
+    /// end does not finish the note under the person's finger.
+    static func seekTime(fraction: CGFloat, duration: TimeInterval) -> TimeInterval {
+        guard duration > 0 else { return 0 }
+        let clamped = min(1, max(0, fraction.isFinite ? fraction : 0))
+        return min(duration * Double(clamped), max(0, duration - 0.05))
+    }
+
+    static func nextRate(_ rate: Float) -> Float {
+        rate == 1 ? 1.5 : (rate == 1.5 ? 2 : 1)
+    }
+
+    static func rateTitle(_ rate: Float) -> String {
+        rate == 1 ? "1×" : (rate == 1.5 ? "1.5×" : "2×")
+    }
+
+    /// The peaks the recording actually sent, clamped to their stated
+    /// 0...100 range. Nil when none were sent: the player then draws a
+    /// plain progress track, never bars pretending to be a waveform.
+    static func levels(_ waveform: [Int]) -> [CGFloat]? {
+        guard !waveform.isEmpty else { return nil }
+        return waveform.map { CGFloat(min(100, max(0, $0))) / 100 }
+    }
+}
+
 @MainActor
 fileprivate final class CommentAudioPlayer: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var isPlaying = false
     @Published var progress: CGFloat = 0
     @Published var loading = false
+    @Published var rate: Float = 1
     private var player: AVAudioPlayer?
     private var timer: Timer?
+    /// Find 240: one comment note at a time. Weak, so a dismissed row
+    /// never keeps a player alive to be paused later.
+    private static weak var playing: CommentAudioPlayer?
 
     func toggle(url: URL, client: GreenfieldClient) async {
         if let player {
-            if player.isPlaying { player.pause(); isPlaying = false } else { player.play(); isPlaying = true; startTimer() }
+            if player.isPlaying { pause() } else { play(player) }
             return
         }
+        guard let player = await prepare(url: url, client: client) else { return }
+        play(player)
+    }
+
+    /// Scrubbing seeks, loading first if needed, without starting
+    /// playback. The shown position only moves once the audio is really
+    /// there, so a failed load never leaves a pretend position.
+    func seek(to fraction: CGFloat, url: URL, client: GreenfieldClient) async {
+        guard let player = await prepare(url: url, client: client), player.duration > 0 else { return }
+        player.currentTime = CommentVoiceScrub.seekTime(fraction: fraction, duration: player.duration)
+        progress = CGFloat(player.currentTime / player.duration)
+    }
+
+    func cycleRate() {
+        rate = CommentVoiceScrub.nextRate(rate)
+        player?.rate = rate
+    }
+
+    private func prepare(url: URL, client: GreenfieldClient) async -> AVAudioPlayer? {
+        if let player { return player }
+        guard !loading else { return nil }
         loading = true
         defer { loading = false }
         guard let data = try? await client.mediaData(from: url, maximumBytes: 20_000_000),
-              let player = try? AVAudioPlayer(data: data) else { return }
+              let player = try? AVAudioPlayer(data: data) else { return nil }
+        player.delegate = self
+        player.enableRate = true
+        player.rate = rate
+        player.prepareToPlay()
+        self.player = player
+        return player
+    }
+
+    private func play(_ player: AVAudioPlayer) {
+        if let other = Self.playing, other !== self { other.pause() }
+        Self.playing = self
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
         try? AVAudioSession.sharedInstance().setActive(true)
-        player.delegate = self
-        self.player = player
+        player.rate = rate
         player.play()
         isPlaying = true
         startTimer()
+    }
+
+    private func pause() {
+        player?.pause()
+        isPlaying = false
+        timer?.invalidate()
+        if Self.playing === self { Self.playing = nil }
     }
 
     private func startTimer() {
@@ -208,16 +289,23 @@ fileprivate final class CommentAudioPlayer: NSObject, ObservableObject, AVAudioP
             self.isPlaying = false
             self.progress = 0
             self.timer?.invalidate()
+            if Self.playing === self { Self.playing = nil }
         }
     }
 }
 
+/// Find 240 on this surface, plus find 260 coverage here only: scrubbing
+/// is never the only way in — the track is an adjustable accessibility
+/// element and play and speed are plain named taps. Not claimed: a
+/// mini-player on leaving, a remembered position across visits, haptic
+/// second ticks, word-tap seeking, or anything about chat bubbles.
 struct CommentVoicePlayer: View {
     let url: URL
     let durationMs: Int
     let waveform: [Int]
     @StateObject private var player = CommentAudioPlayer()
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 10) {
@@ -226,7 +314,7 @@ struct CommentVoicePlayer: View {
             } label: {
                 Group {
                     if player.loading { ProgressView().controlSize(.small) }
-                    else { Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").contentTransition(.symbolEffect(.replace)) }
+                    else { Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace)) }
                 }
                 .frame(width: 38, height: 38)
                 .foregroundStyle(.white)
@@ -234,14 +322,67 @@ struct CommentVoicePlayer: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(player.isPlaying ? "Pause voice note" : "Play voice note")
-            ModulaWaveformView(levels: waveform.isEmpty ? Array(repeating: 0.3, count: 32) : waveform.map { CGFloat($0) / 100 }, tint: .accentColor, progress: player.progress)
-                .frame(height: 28)
-            Text(Duration.milliseconds(durationMs).formatted(.time(pattern: .minuteSecond)))
+            GeometryReader { geo in
+                Group {
+                    if let levels = CommentVoiceScrub.levels(waveform) {
+                        ModulaWaveformView(levels: levels, tint: .accentColor, progress: player.progress)
+                    } else {
+                        // No peaks were sent for this note, so a plain
+                        // track says exactly that and no more.
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.accentColor.opacity(0.25))
+                            Capsule().fill(Color.accentColor)
+                                .frame(width: geo.size.width * min(1, max(0, player.progress)))
+                        }
+                        .frame(height: 5)
+                        .frame(maxHeight: .infinity)
+                    }
+                }
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                // Tap a spot to jump there; drag sideways to scrub, the
+                // same gestures a chat voice bubble already uses, with no
+                // zero-distance drag racing the row around it.
+                .onTapGesture(coordinateSpace: .local) { location in
+                    guard let fraction = CommentVoiceScrub.fraction(x: location.x, width: geo.size.width) else { return }
+                    Task { await player.seek(to: fraction, url: url, client: app.client) }
+                }
+                .gesture(
+                    DragGesture(minimumDistance: 10)
+                        .onEnded { value in
+                            guard let fraction = CommentVoiceScrub.fraction(x: value.location.x, width: geo.size.width) else { return }
+                            Task { await player.seek(to: fraction, url: url, client: app.client) }
+                        }
+                )
+            }
+            .frame(minWidth: 70, maxWidth: .infinity)
+            .frame(height: 28)
+            .accessibilityElement()
+            .accessibilityLabel("Playback position")
+            .accessibilityValue("\(Int(player.progress * 100)) percent")
+            .accessibilityAdjustableAction { direction in
+                let step: CGFloat = direction == .increment ? 0.1 : -0.1
+                Task { await player.seek(to: player.progress + step, url: url, client: app.client) }
+            }
+            Text(verbatim: MessageVoiceClock.label(durationMs: durationMs, progress: player.progress, active: player.isPlaying || player.progress > 0))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
+                .fixedSize()
+            Button { player.cycleRate() } label: {
+                Text(CommentVoiceScrub.rateTitle(player.rate))
+                    .font(.caption2.weight(.bold).monospacedDigit())
+                    .padding(.horizontal, 6)
+                    .frame(minWidth: 34, minHeight: 28)
+                    .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+                    .fixedSize()
+            }
+            .buttonStyle(.plain)
+            .frame(minHeight: 44)
+            .accessibilityLabel("Playback speed \(player.rate == 1 ? "normal" : (player.rate == 1.5 ? "one and a half times" : "double"))")
+            .accessibilityInputLabels(["Playback speed", "Speed"])
         }
         .padding(ModulaSpacing.xs)
-        .frame(maxWidth: 280)
+        .frame(maxWidth: 300)
         .modulaGlass(in: Capsule(), interactive: false)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("comment.voice")
@@ -293,11 +434,16 @@ struct CommentFileRow: View {
             get: { localURL != nil },
             set: { if !$0 { discardLocalCopy() } }
         )) {
-            if let localURL {
-                ModulaLocalFilePreviewSheet(url: localURL, title: name, shareGate: .post(postID)) {
-                    discardLocalCopy()
+            Group {
+                ModulaSheet(sizing: .full) {
+                    if let localURL {
+                        ModulaLocalFilePreviewSheet(url: localURL, title: name, shareGate: .post(postID)) {
+                            discardLocalCopy()
+                        }
+                    }
                 }
             }
+            .modulaSheetStyle()
         }
         .accessibilityLabel("File \(name)")
         .accessibilityHint("Opens a preview")
@@ -415,6 +561,7 @@ fileprivate final class CommentLocationFetcher: NSObject, CLLocationManagerDeleg
 struct CommentReactionChips: View {
     let reactions: [CommentReactionCount]
     let viewerReaction: String?
+    var reactionPaused = false
     var onToggle: (String) -> Void
 
     var body: some View {
@@ -424,7 +571,7 @@ struct CommentReactionChips: View {
                     let mine = reaction.type == viewerReaction
                     Button {
                         onToggle(reaction.type)
-                        HapticEngine.shared.play(.selection)
+                        if !reactionPaused { HapticEngine.shared.play(.selection) }
                     } label: {
                         HStack(spacing: ModulaSpacing.xxs) {
                             Text(reaction.emoji)
@@ -456,6 +603,7 @@ struct CommentActionOverlay<Actions: View>: View {
     let viewerReaction: String?
     var onReact: (String) -> Void
     var onDismiss: () -> Void
+    var reactionPaused = false
     @ViewBuilder var actions: () -> Actions
     @State private var appeared = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -485,7 +633,8 @@ struct CommentActionOverlay<Actions: View>: View {
                     onPick: { option in
                         onReact(option.id)
                         onDismiss()
-                    }
+                    },
+                    paused: reactionPaused
                 )
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("comment.reaction.strip")

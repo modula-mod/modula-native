@@ -208,7 +208,7 @@ final class CreationValidationTests: XCTestCase {
         draft.text = "  Hello world  "
         draft.idempotencyKey = "idem-1"
         let body = CreationPayloadEncoder.textPostBody(from: draft)
-        XCTAssertEqual(CreationPayloadEncoder.keys(in: body), ["audience", "idempotencyKey", "kind", "text"])
+        XCTAssertEqual(CreationPayloadEncoder.keys(in: body), ["audience", "idempotencyKey", "kind", "replyPermission", "text"])
         XCTAssertEqual(body["kind"]?.string, "text")
         XCTAssertEqual(body["audience"]?.string, "followers")
         XCTAssertEqual(body["text"]?.string, "Hello world")

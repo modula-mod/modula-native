@@ -9,6 +9,10 @@ struct ProductUIRecord: Identifiable, Equatable, Sendable {
     var createdAt: String = ""
     var updatedAt: String = ""
     var deletedAt: String = ""
+    /// The governed media bindings the server joined onto this record
+    /// (ids only), empty when the binding asked for no roles. Never part
+    /// of `data`: a package cannot write it and a form cannot send it.
+    var media: [ProductUIRecordMedia] = []
 
     func fieldValue(_ path: String) -> JSONValue? {
         path.split(separator: ".").reduce(JSONValue.object(data) as JSONValue?) { value, key in value?[String(key)] }
@@ -40,6 +44,9 @@ struct ProductUIRecord: Identifiable, Equatable, Sendable {
 struct ProductUIMediaAttachmentRequest: Equatable, Sendable {
     let recordType: String
     let recordId: String
+    /// The governed attach v1 declaration, or nil for the legacy
+    /// attachment-only path.
+    var attach: ProductUIGovernedMedia.Attach? = nil
 }
 
 struct ProductUIMediaOpenRequest: Equatable, Sendable {
@@ -80,13 +87,19 @@ final class ProductUIRuntime {
     var pendingMutations: [ProductUIMutation] = []
     /// The account-backed write the host should send. Nil while idle.
     var serverMutation: ProductUIMutation?
-    /// Records fetched for this account, keyed by `type|recordState`.
+    /// Records fetched for this account. Legacy lists keep their shared
+    /// `type|recordState` key; a governed binding has its own
+    /// `ProductUIGovernedMedia.cacheKey`, so two shelves of one type can
+    /// never render each other's records.
     var serverRecords: [String: [ProductUIRecord]] = [:]
     var nextPageCursors: [String: String] = [:]
     var requestedNextPage: String?
     var loadingNextPage = false
     var viewState: String = "populated"
     var lastError: String?
+    /// A completed action's literal success message, shown verbatim.
+    /// Output values are never spliced into it.
+    var lastMessage: String?
     var lastAction: String?
     var capabilityResults: [String: String] = [:]
     var online = true
@@ -95,6 +108,8 @@ final class ProductUIRuntime {
     var pendingMediaAttachment: ProductUIMediaAttachmentRequest?
     var pendingMediaOpen: ProductUIMediaOpenRequest?
     var pendingMediaDetachment: ProductUIMediaDetachmentRequest?
+    /// The real fraction of the host upload in flight, nil while idle.
+    var mediaUploadProgress: Double?
     /// Host-owned canvas projects, keyed by capability binding id. The
     /// project lives here — not in the module — so the canvas editor
     /// works offline and the module never holds editing state.
@@ -119,6 +134,13 @@ final class ProductUIRuntime {
     var settingsDefaults: [String: JSONValue] = [:]
     /// The account-backed settings write the host should send. Nil while idle.
     var pendingSettingsPatch: [String: JSONValue]?
+    /// The governed function attempt the host should send. Nil while idle.
+    /// Frozen at the tap — input, mutation id and context together — so a
+    /// transport retry can never become a different attempt.
+    var pendingFunctionInvoke: ProductUIFunctionInvokeRequest?
+    /// True from the tap until the host has the server's answer, which is
+    /// what makes a second tap impossible rather than merely unlikely.
+    var functionInvokeInProgress = false
     /// Route the settings drafts were seeded for, so a fresh visit re-seeds new fields.
     private var seededSettingsRoute: String?
     var recordSource: ((String, String) -> [ProductUIRecord])?
@@ -260,10 +282,18 @@ final class ProductUIRuntime {
                 case "record.revisions": hasCached = serverRecords["\(type)|revisions|\(recordID)"] != nil
                 case "record.revision": hasCached = serverRecords["\(type)|revision|\(recordID)|\(revision)"] != nil
                 case "record.media": hasCached = serverRecords["\(type)|media|\(recordID)"] != nil
-                default: hasCached = recordSource != nil
-                    || serverRecords["\(type)|\(state)"] != nil
-                    || serverRecords["\(type)|active"] != nil
-                    || serverRecords["\(type)|deleted"] != nil
+                default:
+                    if recordSource != nil {
+                        hasCached = true
+                    } else if let key = governedCacheKey(for: binding) {
+                        // Its own answer or none: a shared list of the
+                        // same type is not this binding's records.
+                        hasCached = serverRecords[key] != nil
+                    } else {
+                        hasCached = serverRecords["\(type)|\(state)"] != nil
+                            || serverRecords["\(type)|active"] != nil
+                            || serverRecords["\(type)|deleted"] != nil
+                    }
                 }
                 if !hasCached {
                     waitingForRecords = true
@@ -273,15 +303,22 @@ final class ProductUIRuntime {
             if source == "record.query" {
                 let type = binding["recordType"]?.string ?? fallbackRecordType ?? id
                 let state = binding["query"]?["recordState"]?.string ?? "active"
-                let items = ProductUIRecords.visibleRecords(loadRecords(type: type, state: state, query: query), binding: binding, routeParams: routeParams)
+                let items = ProductUIRecords.visibleRecords(loadRecords(binding: binding, type: type, state: state, query: query), binding: binding, routeParams: routeParams)
                 records[id] = items
                 if items.isEmpty { emptyRecordBindings += 1 }
             } else if source == "record.detail" {
                 let type = binding["recordType"]?.string ?? ""
                 let param = binding["recordIdParam"]?.string ?? "id"
                 let recordId = routeParams[param] ?? ""
-                let item = loadRecords(type: type, state: "active", query: "").first(where: { $0.id == recordId })
-                    ?? loadRecords(type: type, state: "deleted", query: "").first(where: { $0.id == recordId })
+                let item: ProductUIRecord?
+                if recordSource == nil, let key = governedCacheKey(for: binding) {
+                    // The detail load's own answer, media join and all —
+                    // never a same-type list's copy of the record.
+                    item = serverRecords[key]?.first(where: { $0.id == recordId })
+                } else {
+                    item = loadRecords(type: type, state: "active", query: "").first(where: { $0.id == recordId })
+                        ?? loadRecords(type: type, state: "deleted", query: "").first(where: { $0.id == recordId })
+                }
                 if let item {
                     selected[id] = item
                     records[id] = [item]
@@ -340,7 +377,8 @@ final class ProductUIRuntime {
                 deleted: (item["deleted_at"]?.string ?? item["deletedAt"]?.string) != nil,
                 createdAt: item["created_at"]?.string ?? item["createdAt"]?.string ?? "",
                 updatedAt: item["updated_at"]?.string ?? item["updatedAt"]?.string ?? "",
-                deletedAt: item["deleted_at"]?.string ?? item["deletedAt"]?.string ?? ""
+                deletedAt: item["deleted_at"]?.string ?? item["deletedAt"]?.string ?? "",
+                media: ProductUIGovernedMedia.media(from: item)
             )
         }
     }
@@ -377,13 +415,20 @@ final class ProductUIRuntime {
     func perform(actionId: String, record: ProductUIRecord? = nil) {
         guard session.isValid else { return }
         lastError = nil
+        lastMessage = nil
         lastAction = actionId
         guard let action = document.action(id: actionId) else {
             lastError = "Unknown action \(actionId)."
             viewState = "error"
             return
         }
-        if let capability = action["capability"]?.string,
+        let family = action["family"]?.string ?? ""
+        // The invoke families carry no host capability in v1 (a legacy
+        // action smuggling one is already disabled), so the capability
+        // gate below must not turn their plain refusal into a whole
+        // capability-unavailable screen.
+        if !["function.invoke", "service.invoke", "extension.invoke", "module.invoke"].contains(family),
+           let capability = action["capability"]?.string,
            !session.grantedCapabilities.contains(capability)
             && !ModuleCapabilityBroker.hostSupports(capability) {
             if document.optionalCapabilities.contains(capability) {
@@ -392,10 +437,9 @@ final class ProductUIRuntime {
                 return
             }
             viewState = "capabilityUnavailable"
-            lastError = "This screen needs a newer version of Modula."
+            lastError = "This screen needs a newer version of modula."
             return
         }
-        let family = action["family"]?.string ?? ""
         let target = record ?? boundRecord(action)
         switch family {
         case "route.open":
@@ -456,13 +500,36 @@ final class ProductUIRuntime {
                 lastError = "Reconnect to attach a file. Your record is unchanged."
                 return
             }
-            guard let record = target,
+            // A governed attach action carries no recordIdBinding (the
+            // contract's closed keys), so a screen-level button resolves
+            // to the open detail record of its declared type.
+            let detailRecord = currentView?["bindings"]?.array?.compactMap { binding -> ProductUIRecord? in
+                guard binding["source"]?.string == "record.detail",
+                      binding["recordType"]?.string == action["recordType"]?.string,
+                      let id = binding["id"]?.string else { return nil }
+                return selected[id]
+            }.first
+            guard let record = target ?? detailRecord,
                   let recordType = action["recordType"]?.string,
                   recordType.range(of: "^[a-z][a-z0-9-]{0,63}$", options: .regularExpression) != nil else {
                 lastError = "Open the record again, then attach the file."
                 return
             }
-            pendingMediaAttachment = ProductUIMediaAttachmentRequest(recordType: recordType, recordId: record.id)
+            // A governed attach was validated whole at parse; re-parsed
+            // here so the request the host acts on is the contract shape,
+            // never the raw JSON.
+            var attach: ProductUIGovernedMedia.Attach?
+            if action["mediaAttach"] != nil {
+                guard let parsed = ProductUIGovernedMedia.attach(from: action) else {
+                    lastError = "This upload is not available on this host."
+                    return
+                }
+                attach = parsed
+            }
+            pendingMediaAttachment = ProductUIMediaAttachmentRequest(
+                recordType: recordType, recordId: record.id,
+                attach: attach
+            )
             filePickToken += 1
         case "media.open":
             guard let target, let assetId = target.data["assetId"]?.string else {
@@ -484,7 +551,7 @@ final class ProductUIRuntime {
                 recordType: recordType, recordId: owner.id, bindingId: target.id
             )
         case "function.invoke":
-            lastError = "This module function is not available on this host."
+            performFunctionInvoke(actionId: actionId, record: record)
         case "share":
             lastAction = family
             guard let record = target else {
@@ -515,29 +582,78 @@ final class ProductUIRuntime {
                 return
             }
             pendingSettingsPatch = values
-        case "service.invoke", "extension.invoke":
+        case "service.invoke", "extension.invoke", "module.invoke":
+            // Not covered by function.invoke v1, and no host executor runs
+            // them: the button is disabled, and a programmatic call says so
+            // plainly instead of queueing a mutation nothing would ever send.
             lastAction = family
-            if !online {
-                pendingMutations.append(ProductUIMutation(
-                    id: UUID().uuidString, actionId: actionId, family: family, recordType: action["recordType"]?.string ?? "",
-                    recordId: record?.id, expectedRevision: record?.revision, payload: drafts, queuedOffline: true
-                ))
-            }
-        case "module.invoke":
-            lastAction = family
-            lastError = nil
-            pendingMutations.append(ProductUIMutation(
-                id: UUID().uuidString,
-                actionId: actionId,
-                family: family,
-                recordType: action["targetModuleId"]?.string ?? "",
-                recordId: action["targetActionId"]?.string,
-                expectedRevision: nil,
-                payload: drafts,
-                queuedOffline: !online
-            ))
+            lastError = "This kind of module action is not available on this host yet."
         default:
             lastError = "Unsupported action family \(family)."
+        }
+    }
+
+    // MARK: - Governed function.invoke v1
+
+    /// Whether a button for this action may be tapped at all. A
+    /// `function.invoke` action is available only when its nested contract
+    /// parsed exactly and no attempt is already running; the service,
+    /// extension and module invoke families have no host executor and stay
+    /// gated. `capability.invoke` keeps its real broker, canvas and AI
+    /// paths — this contract neither enables nor disables it.
+    func isActionAvailable(_ actionId: String?) -> Bool {
+        guard let actionId, let action = document.action(id: actionId) else { return false }
+        switch action["family"]?.string ?? "" {
+        case "function.invoke":
+            return document.functionInvokes[actionId] != nil && !functionInvokeInProgress
+        case "service.invoke", "extension.invoke", "module.invoke":
+            return false
+        default:
+            return true
+        }
+    }
+
+    /// The one record this screen is a detail of, when it declares exactly
+    /// one detail binding. Several would make `recordId` a guess.
+    private var detailRecord: ProductUIRecord? {
+        let bindings = (currentView?["bindings"]?.array ?? []).filter {
+            $0["source"]?.string == "record.detail"
+        }
+        guard bindings.count == 1, let id = bindings[0]["id"]?.string else { return nil }
+        return selected[id]
+    }
+
+    /// Freezes one governed attempt for the host view to send. The mutation
+    /// id is generated for every attempt, mutating or not — the installed
+    /// release's declaration is the only authority on that, so the frontend
+    /// and the server can never disagree — and it is also the value of an
+    /// `idempotencyKey` binding. Offline, nothing is queued: a function
+    /// call the server never saw must not pretend to be saved work.
+    private func performFunctionInvoke(actionId: String, record: ProductUIRecord?) {
+        guard let invoke = document.functionInvokes[actionId] else {
+            lastError = "This module function is not available on this host."
+            return
+        }
+        guard !functionInvokeInProgress else { return }
+        guard online else {
+            lastError = "Reconnect to run this. Nothing was queued."
+            return
+        }
+        let mutationId = UUID().uuidString
+        let recordId = (record ?? detailRecord)?.id
+        switch ProductUIFunctionInvokeContract.assembleInput(
+            invoke, moduleId: document.productId, drafts: drafts, recordId: recordId,
+            routeParams: routeParams, mutationId: mutationId,
+            localDate: ProductUIFunctionInvokeContract.localDate()
+        ) {
+        case .failure(let failure):
+            lastError = failure.message
+        case .success(let input):
+            functionInvokeInProgress = true
+            pendingFunctionInvoke = ProductUIFunctionInvokeRequest(
+                actionId: actionId, invoke: invoke, mutationId: mutationId, input: input,
+                recordId: recordId, routeParams: routeParams
+            )
         }
     }
 
@@ -867,8 +983,24 @@ final class ProductUIRuntime {
         return ""
     }
 
+    /// A governed binding's own cache key in the open view and route, or
+    /// nil for a legacy binding on its shared key.
+    func governedCacheKey(for binding: JSONValue) -> String? {
+        ProductUIGovernedMedia.governedCacheKey(
+            binding: binding, viewId: currentView?["id"]?.string ?? "", route: route
+        )
+    }
+
     private func loadRecords(type: String, state: String = "active", query: String) -> [ProductUIRecord] {
         if let recordSource { return recordSource(type, query) }
+        return serverRecords["\(type)|\(state)"] ?? []
+    }
+
+    private func loadRecords(
+        binding: JSONValue, type: String, state: String, query: String
+    ) -> [ProductUIRecord] {
+        if let recordSource { return recordSource(type, query) }
+        if let key = governedCacheKey(for: binding) { return serverRecords[key] ?? [] }
         return serverRecords["\(type)|\(state)"] ?? []
     }
 
@@ -1105,8 +1237,18 @@ enum ProductUIRecords {
         if let param = query?["filterParam"]?.string, ["references", "relatedTo"].contains(param) {
             return []
         }
+        // A governed query extension's filters were the server's to apply,
+        // typed and from the collection definition — chapters scoped to a
+        // story, episodes in numeric order. Re-filtering them here over
+        // text would only disagree. A legacy binding keeps its client-side
+        // filters exactly.
+        let serverFiltered: Bool = {
+            if case .valid = ProductUIGovernedMedia.queryExtension(of: binding) { return true }
+            return false
+        }()
         let filters: [String: JSONValue]
-        if case .object(let object) = query?["filters"] { filters = object } else { filters = [:] }
+        if serverFiltered { filters = [:] }
+        else if case .object(let object) = query?["filters"] { filters = object } else { filters = [:] }
         return items.filter { record in
             guard filters.allSatisfy({ key, expected in matches(record, field: key, expected: expected) }) else { return false }
             if let field = query?["membership"]?["field"]?.string,

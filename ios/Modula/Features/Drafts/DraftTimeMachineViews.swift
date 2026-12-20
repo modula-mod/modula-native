@@ -281,7 +281,7 @@ struct DraftCaptureInboxSection: View {
                         Button("Start a draft") {
                             if let id = app.drafts.draftFromCapture(id: capture.id) {
                                 app.drafts.pendingResumeID = id
-                                app.navigation.presented = .composer(.post)
+                                app.navigation.present(.composer(.post))
                             } else {
                                 message = "That capture couldn’t become a draft."
                             }
@@ -356,6 +356,9 @@ struct ScheduleEventStartSection: View {
     let policy: PostSchedulePolicy
     @State private var events: [CommunityEvent] = []
     @State private var state: LoadState = .idle
+    /// True when a community or page was not checked, so an empty or
+    /// short list never claims to be every upcoming event.
+    @State private var eventsIncomplete = false
 
     private enum LoadState: Equatable { case idle, loading, loaded, failed }
 
@@ -375,7 +378,13 @@ struct ScheduleEventStartSection: View {
                     .font(.footnote).foregroundStyle(.secondary)
                 Button("Try again") { Task { await load() } }
             case .loaded:
-                if events.isEmpty {
+                if eventsIncomplete {
+                    Text("Some events may be missing: not every community could be checked.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("compose.schedule.events.incomplete")
+                    Button("Try again") { Task { await load() } }
+                }
+                if events.isEmpty, !eventsIncomplete {
                     Text("No upcoming events in communities you’ve joined.")
                         .font(.footnote).foregroundStyle(.secondary)
                 } else {
@@ -418,11 +427,18 @@ struct ScheduleEventStartSection: View {
         do {
             let joined = try await repository.list(query: nil, membership: "joined", cursor: nil)
             var found: [CommunityEvent] = []
+            var incomplete = joined.hasMore || joined.items.count > 20
             for community in joined.items.prefix(20) {
-                if let page = try? await repository.events(community.id, cursor: nil) {
+                do {
+                    let page = try await repository.events(community.id, cursor: nil)
                     found.append(contentsOf: page.items)
+                    if page.hasMore { incomplete = true }
+                } catch {
+                    if Task.isCancelled { throw error }
+                    incomplete = true
                 }
             }
+            eventsIncomplete = incomplete
             let now = Date()
             events = found
                 .filter { $0.startsAt > now && $0.status != "cancelled" }

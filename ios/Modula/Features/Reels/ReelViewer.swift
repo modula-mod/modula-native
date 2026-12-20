@@ -118,7 +118,7 @@ struct ReelFeedView: View {
                         primarySymbol: "play.rectangle.fill",
                         primaryAction: { feedTab = .forYou },
                         secondaryTitle: "Refresh",
-                        secondaryAction: { Task { await app.reels.refresh(scope: .following) } }
+                        secondaryAction: { Task { await ModulaToastCenter.shared.runRefresh { await app.reels.refresh(scope: .following) } } }
                     )
                 } else {
                     ModulaEmptyState(
@@ -132,11 +132,11 @@ struct ReelFeedView: View {
                                 app.navigation.composeOrigin = .reels
                                 app.navigation.open(.compose(.video))
                             } else {
-                                Task { await app.reels.refresh(scope: .forYou) }
+                                Task { await ModulaToastCenter.shared.runRefresh { await app.reels.refresh(scope: .forYou) } }
                             }
                         },
                         secondaryTitle: app.auth.isSignedIn ? "Refresh" : nil,
-                        secondaryAction: app.auth.isSignedIn ? { Task { await app.reels.refresh(scope: .forYou) } } : nil
+                        secondaryAction: app.auth.isSignedIn ? { Task { await ModulaToastCenter.shared.runRefresh { await app.reels.refresh(scope: .forYou) } } } : nil
                     )
                 }
             default:
@@ -152,7 +152,8 @@ struct ReelFeedView: View {
         .toolbar(.hidden, for: .navigationBar)
         .onAppear {
             if let focusID { app.reels.activate(focusID) }
-            else if let restored = app.reels.restoredID { app.reels.activate(restored) }
+            else if let restored = app.reels.restoredID, visibleItems.contains(where: { $0.id == restored }) { app.reels.activate(restored) }
+            else if !visibleItems.contains(where: { $0.id == app.reels.activeID }), let first = visibleItems.first { app.reels.activate(first.id) }
             prefetchNeighbours(of: app.reels.activeID)
         }
         .overlay(alignment: .top) {
@@ -265,9 +266,12 @@ struct ReelFeedView: View {
         }
         .accessibilityAction(.escape) { app.navigation.close() }
         .sheet(isPresented: $showsComments) {
-            if let reel = current, reel.postID != nil {
-                PostCommentsSheet(postID: reel.postID ?? reel.id)
+            Group {
+                if let reel = current, reel.postID != nil {
+                    PostCommentsSheet(postID: reel.postID ?? reel.id, overVideo: true)
+                }
             }
+            .modulaSheetStyle()
         }
         .fullScreenCover(isPresented: $showsLive) { LiveHostFlow() }
         .task {
@@ -277,18 +281,40 @@ struct ReelFeedView: View {
                 await created.load()
             }
         }
-        .sheet(isPresented: $showsLiveNow) { LiveNowView() }
-        .sheet(isPresented: $showsTemplates) {
-            ReelTemplatePickerView(selected: nil, kind: nil) { template in
-                guard let template, let reel = current else { return }
-                pendingTemplatePick = ReelRemixTarget(reel: reel, kind: template.kind, template: template)
+        .sheet(isPresented: $showsLiveNow) {
+            Group {
+                ModulaSheet(sizing: .full) {
+                    LiveNowView()
+                }
             }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showsTemplates) {
+            Group {
+                ModulaSheet(sizing: .form) {
+                    ReelTemplatePickerView(selected: nil, kind: nil) { template in
+                        guard let template, let reel = current else { return }
+                        pendingTemplatePick = ReelRemixTarget(reel: reel, kind: template.kind, template: template)
+                    }
+                }
+            }
+            .modulaSheetStyle()
         }
         .sheet(isPresented: $showsDrafts) {
-            ReelRemixDraftsView()
+            Group {
+                ModulaSheet(sizing: .form) {
+                    ReelRemixDraftsView()
+                }
+            }
+            .modulaSheetStyle()
         }
         .sheet(item: $remixTarget) { target in
-            ReelRemixEditorView(source: target.reel, kind: target.kind, template: target.template)
+            Group {
+                ModulaSheet(sizing: .full) {
+                    ReelRemixEditorView(source: target.reel, kind: target.kind, template: target.template)
+                }
+            }
+            .modulaSheetStyle()
         }
         .onChange(of: showsTemplates) { _, shown in
             if !shown, let pick = pendingTemplatePick {
@@ -378,6 +404,10 @@ struct ReelFeedView: View {
                         }
                     )
                     .containerRelativeFrame(.vertical)
+                    // Chrome, scrims and the poster belong to this page
+                    // alone: nothing may paint into the neighbour while
+                    // paging (safe-area-ignoring layers did).
+                    .clipped()
                     .modifier(ReelPageTransition(reduceMotion: reduceMotion))
                     .id(reel.id)
                 }
@@ -481,6 +511,10 @@ struct ReelPageView: View {
     @State private var seekTick = 0
     /// A retry or processing check is re-reading the server.
     @State private var isRefreshingReel = false
+    /// Transient tap feedback ("play.fill"/"pause.fill"), cleared shortly
+    /// after the tap so no glyph sits over the video permanently.
+    @State private var tapFeedback: String?
+    @State private var tapFeedbackTask: Task<Void, Never>?
 
     private var isPlayable: Bool {
         reel.availability == .playable && app.reels.capabilities.videoPlayback
@@ -582,6 +616,10 @@ struct ReelPageView: View {
                     app.navigation.flash(minutes == 0 ? "Sleep timer off" : "Reels pause in \(minutes) min", symbol: "moon.zzz")
                 },
                 sleepMinutesLeft: ReelSleepTimer.shared.minutesLeft,
+                onReport: isReportable ? { category in
+                    PostMenuExecutor.report(resolved, category: category,
+                                            ownership: app.postOwnership(for: resolved), app: app)
+                } : nil,
                 onDismiss: { showsQuickMenu = false }
             )
             // Grows out of the press point area instead of popping in.
@@ -654,6 +692,17 @@ struct ReelPageView: View {
             ReelSeekRipple(side: seekSide, trigger: seekTick)
             ReelScrubTimeBubble(controller: playback)
             playbackStatus
+            if let tapFeedback {
+                Image(systemName: tapFeedback)
+                    .font(.system(size: 26, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 68, height: 68)
+                    .modulaGlass(in: Circle(), interactive: false, tint: .black.opacity(0.35), specular: true)
+                    .environment(\.colorScheme, .dark)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.85).combined(with: .opacity))
+            }
             if let anchor = reactionAnchor {
                 reactionLayer(anchor: anchor)
             }
@@ -731,7 +780,7 @@ struct ReelPageView: View {
                         .foregroundStyle(.white)
                         .frame(width: 44, height: 44)
                         .contentShape(Circle())
-                        .modulaGlass(in: Circle(), tint: .black.opacity(0.25), specular: true)
+                        .modulaGlass(in: Circle(), tint: .black.opacity(0.45), specular: true)
                         .environment(\.colorScheme, .dark)
                 }
                 .buttonStyle(.plain)
@@ -805,15 +854,30 @@ struct ReelPageView: View {
         .onChange(of: isActive) { _, active in activeChanged(active) }
         .onDisappear { finishWatch() }
         .sheet(item: $seriesReel) { target in
-            ReelAddToSeriesSheet(reel: target)
+            Group {
+                ModulaSheet(sizing: .content()) {
+                    ReelAddToSeriesSheet(reel: target)
+                }
+            }
+            .modulaSheetStyle()
         }
         .sheet(item: $insightsReel) { target in
-            ReelInsightsView(reel: target)
+            Group {
+                ModulaSheet(sizing: .form) {
+                    ReelInsightsView(reel: target)
+                }
+            }
+            .modulaSheetStyle()
         }
         .sheet(item: $seriesDetail) { series in
-            ReelSeriesDetailView(series: series) { reelID in
-                app.reels.activate(reelID)
+            Group {
+                ModulaSheet(sizing: .full) {
+                    ReelSeriesDetailView(series: series) { reelID in
+                        app.reels.activate(reelID)
+                    }
+                }
             }
+            .modulaSheetStyle()
         }
         .onAppear { pageAppeared() }
         .onChange(of: autoScroll) { _, enabled in applyEndBehavior(enabled) }
@@ -841,7 +905,20 @@ struct ReelPageView: View {
     }
 
     private func togglePlaybackIfPlayable() {
-        if isPlayable { playback.toggle() }
+        if isPlayable { toggleWithFeedback() }
+    }
+
+    private func toggleWithFeedback() {
+        playback.toggle()
+        tapFeedbackTask?.cancel()
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
+            tapFeedback = playback.wantsPlayback ? "play.fill" : "pause.fill"
+        }
+        tapFeedbackTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(650))
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { tapFeedback = nil }
+        }
     }
 
     private func handlePlayToEnd(_ note: Notification) {
@@ -894,6 +971,8 @@ struct ReelPageView: View {
             guard reel.postID != nil else { return }
             let post = resolved
             Task { await app.postActions.toggleLike(post) }
+            // A paused like gets the explanation, never the burst.
+            guard !app.actingActor.isActingAsNonPrimary else { return }
             HapticEngine.shared.play(.reactionSelect)
             if !post.liked { heartBurst += 1 }
         case "s": savedRate = Double(playback.cycleRate())
@@ -936,6 +1015,14 @@ struct ReelPageView: View {
         app.posts.resolved(reel.asSocialPost())
     }
 
+    /// A reel is reportable only as the post it really is, and only
+    /// a stranger's: the same standing and capability every post
+    /// menu reads, so a managed reel keeps no report row.
+    private var isReportable: Bool {
+        reel.postID != nil && !isOwnReel
+            && app.postOwnership(for: resolved).menuRows(capabilities: app.postActions.capabilities).report
+    }
+
     /// P7 retention: close the current watch session. Only recorded once the
     /// player knows the reel's duration, so the drop-off quartile is real.
     private func finishWatch() {
@@ -968,15 +1055,17 @@ struct ReelPageView: View {
                 return
             }
             guard reel.postID != nil, ModulaPreferences.doubleTapToLike else { return }
-            heartPoint = event.location
             let post = resolved
             if !post.liked { Task { await app.postActions.toggleLike(post) } }
+            // A paused like gets the explanation, never the burst.
+            guard !app.actingActor.isActingAsNonPrimary else { return }
+            heartPoint = event.location
             HapticEngine.shared.play(.reactionSelect) // same haptic as picking a reaction
             heartBurst += 1
         }
         .exclusively(before: TapGesture().onEnded {
             guard isPlayable, !showsQuickMenu else { return }
-            playback.toggle()
+            toggleWithFeedback()
             HapticEngine.shared.play(.selection)
         })
     }
@@ -1015,7 +1104,8 @@ struct ReelPageView: View {
                     options: PostEmojiReaction.quick.map { ModulaEmojiReactionOption(id: $0.emoji, emoji: $0.emoji, title: $0.title) },
                     selectedID: resolved.liked ? (PostEmojiReactionStore.shared.emoji(for: resolved.id) ?? PostEmojiReaction.heart.emoji) : nil,
                     onPick: { option in react(option.emoji) },
-                    onMore: nil
+                    onMore: nil,
+                    paused: app.actingActor.isActingAsNonPrimary
                 )
                 .environment(\.colorScheme, .dark)
                 .position(x: x, y: anchor.midY - origin.y)
@@ -1034,7 +1124,16 @@ struct ReelPageView: View {
     private func react(_ emoji: String) {
         let option = PostEmojiReaction.custom(emoji)
         let post = resolved
-        PostEmojiReactionStore.shared.set(emoji == PostEmojiReaction.heart.emoji ? nil : emoji, for: post.id)
+        // Paused while acting: no persistent emoji and no burst.
+        guard PostEmojiReactionStore.shared.commit(
+            emoji == PostEmojiReaction.heart.emoji ? nil : emoji,
+            for: post.id,
+            isPaused: app.actingActor.isActingAsNonPrimary
+        ) else {
+            closeReactions()
+            app.actingActor.noteEngagementPaused(.reaction)
+            return
+        }
         heartPoint = nil
         heartBurst += 1
         closeReactions()
@@ -1046,26 +1145,33 @@ struct ReelPageView: View {
     /// server first, buffering, loading, or the play glyph for a video
     /// the person paused (or autoplay never started).
     @ViewBuilder private var playbackStatus: some View {
-        if isActive, !showsQuickMenu {
-            if !app.reels.capabilities.videoPlayback || reel.availability == .unavailable {
+        if !showsQuickMenu {
+            switch ReelPlaybackPresentation.resolve(
+                isActive: isActive, playbackAllowed: playbackAllowedHere,
+                videoPlaybackEnabled: app.reels.capabilities.videoPlayback,
+                availability: reel.availability, state: playback.state, holdPaused: holdPaused
+            ) {
+            case .none:
+                EmptyView()
+            case .unavailable:
                 statusCard(symbol: "video.slash", title: "Video unavailable",
                            message: "This reel has no playable video right now.",
                            actionTitle: "Check again", identifier: "reels.unavailable") {
                     Task { await checkReelAgain() }
                 }
-            } else if reel.availability == .processing {
+            case .processing:
                 statusCard(symbol: "hourglass", title: "Processing video",
                            message: "This reel will play here as soon as the server has finished it.",
                            actionTitle: "Check again", identifier: "reels.processing") {
                     Task { await checkReelAgain() }
                 }
-            } else if playback.state == .failed {
+            case .failed:
                 statusCard(symbol: "exclamationmark.triangle", title: "Couldn't play this video",
                            message: playback.failure?.userMessage ?? "This video could not be played on this device.",
                            actionTitle: "Try again", identifier: "reels.retry") {
                     Task { await retryPlayback() }
                 }
-            } else if playback.state == .stalled {
+            case .buffering:
                 HStack(spacing: 8) {
                     ProgressView().tint(.white).controlSize(.small)
                     Text("Buffering").font(.footnote.weight(.semibold))
@@ -1078,18 +1184,19 @@ struct ReelPageView: View {
                 .allowsHitTesting(false)
                 .accessibilityLabel("Buffering video")
                 .accessibilityIdentifier("reels.buffering")
-            } else if playback.state == .preparing, playback.wantsPlayback {
+            case .loading:
                 ProgressView()
                     .tint(.white)
                     .controlSize(.large)
                     .allowsHitTesting(false)
                     .accessibilityLabel("Loading video")
-            } else if playback.state == .paused || playback.state == .ready, !holdPaused, playbackAllowedHere {
+                    .accessibilityIdentifier("reels.loading")
+            case .playGlyph:
                 Image(systemName: "play.fill")
                     .font(.system(size: 26, weight: .semibold))
                     .foregroundStyle(.white)
                     .frame(width: 68, height: 68)
-                    .modulaGlass(in: Circle(), interactive: false, tint: .black.opacity(0.25), specular: true)
+                    .modulaGlass(in: Circle(), interactive: false, tint: .black.opacity(0.35), specular: true)
                     .environment(\.colorScheme, .dark)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
@@ -1162,8 +1269,11 @@ struct ReelPageView: View {
     /// black page with a camera icon.
     private var poster: some View {
         ZStack {
+            // Dimmed hard: the raw glow colour (a bright teal on real
+            // reels) read as broken blank content, not a backdrop.
             LinearGradient(colors: [Color(hex: reel.posterColor ?? "#111111"), .black],
                            startPoint: .top, endPoint: .bottom)
+                .overlay(Color.black.opacity(0.62))
             if let attachment = reel.attachment, let posterURL = attachment.bestPreviewURL {
                 ModulaRemoteImage(url: posterURL, cacheKey: "media:\(attachment.id):poster",
                                   maximumPixelSize: 1200) { phase in
@@ -1215,9 +1325,11 @@ private struct ReelPageTransition: ViewModifier {
             content
         } else {
             content.scrollTransition(.interactive, axis: .vertical) { view, phase in
-                view
-                    .scaleEffect(phase.isIdentity ? 1 : 0.94)
-                    .brightness(phase.isIdentity ? 0 : -0.18)
+                // No scale: shrinking neighbours opened black gaps and
+                // floated two pages' rails/captions on screen at once.
+                // Paging stays a clean full-bleed snap; only brightness
+                // tells the pages apart mid-swipe.
+                view.brightness(phase.isIdentity ? 0 : -0.18)
             }
         }
     }

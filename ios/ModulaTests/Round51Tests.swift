@@ -438,3 +438,80 @@ final class AuditHonestyRaceTests: XCTestCase {
         XCTAssertFalse(store.hasMore)
     }
 }
+
+// MARK: - Integration train 2026-12-15: liquid Saved header, finds 888 and 653
+
+@MainActor
+final class IntegrationTrain1215Tests: XCTestCase {
+    func testAListThatCannotScrollNeverClaimsToCollapse() {
+        XCTAssertNil(LiquidCollapsingHeaderPolicy.collapseDistance(preferred: 120, maxOffset: 0))
+        XCTAssertNil(LiquidCollapsingHeaderPolicy.collapseDistance(preferred: 120, maxOffset: 0.5))
+        XCTAssertEqual(LiquidCollapsingHeaderPolicy.progress(offset: 40, distance: nil), 0)
+        let state = LiquidCollapsingHeaderState()
+        state.update(offset: 0, maxOffset: 0, preferredDistance: 120)
+        XCTAssertEqual(state.progress, 0)
+    }
+
+    func testAShortListCollapsesOverTheDistanceItReallyHas() {
+        XCTAssertEqual(LiquidCollapsingHeaderPolicy.collapseDistance(preferred: 120, maxOffset: 40), 40)
+        XCTAssertEqual(LiquidCollapsingHeaderPolicy.collapseDistance(preferred: 120, maxOffset: 900), 120)
+        XCTAssertEqual(LiquidCollapsingHeaderPolicy.progress(offset: 40, distance: 40), 1,
+                       "the compact state is reachable at the bottom of a short list")
+        XCTAssertEqual(LiquidCollapsingHeaderPolicy.progress(offset: -30, distance: 120), 0,
+                       "overscroll pins expanded")
+        XCTAssertEqual(LiquidCollapsingHeaderPolicy.progress(offset: 999, distance: 120), 1)
+    }
+
+    func testAPageLandingMidScrollCannotReExpandTheHeader() {
+        let state = LiquidCollapsingHeaderState()
+        state.update(offset: 0, maxOffset: 40, preferredDistance: 120)
+        state.update(offset: 20, maxOffset: 900, preferredDistance: 120)
+        XCTAssertEqual(state.progress, 0.5, "the distance measured at the top is kept under the finger")
+        state.update(offset: 0, maxOffset: 900, preferredDistance: 120)
+        state.update(offset: 60, maxOffset: 900, preferredDistance: 120)
+        XCTAssertEqual(state.progress, 0.5, "back at the top, the longer list is measured again")
+    }
+
+    func testGeometryEndpointsAndModes() {
+        let start = LiquidCollapsingHeaderPolicy.geometry(progress: 0, mode: .liquid, gap: 12, summaryHeight: 64)
+        XCTAssertEqual(start.gap, 12); XCTAssertEqual(start.summaryHeight, 64)
+        XCTAssertEqual(start.summaryOpacity, 1); XCTAssertEqual(start.bulge, 0); XCTAssertEqual(start.cardFraction, 1)
+        let end = LiquidCollapsingHeaderPolicy.geometry(progress: 1, mode: .liquid, gap: 12, summaryHeight: 64)
+        XCTAssertEqual(end.gap, 0); XCTAssertEqual(end.summaryHeight, 0)
+        XCTAssertEqual(end.summaryOpacity, 0); XCTAssertEqual(end.compactOpacity, 1)
+        XCTAssertEqual(end.dividerOpacity, 1); XCTAssertEqual(end.cardFraction, 0)
+        XCTAssertGreaterThan(
+            LiquidCollapsingHeaderPolicy.geometry(progress: 0.6, mode: .liquid, gap: 12, summaryHeight: 64).bulge, 0)
+        for mode in [LiquidCollapsingHeaderMode.reducedMotion, .plain] {
+            XCTAssertEqual(
+                LiquidCollapsingHeaderPolicy.geometry(progress: 0.6, mode: mode, gap: 12, summaryHeight: 64).bulge, 0)
+            XCTAssertEqual(
+                LiquidCollapsingHeaderPolicy.geometry(progress: 1, mode: mode, gap: 12, summaryHeight: 64), end,
+                "every mode ends in the same compact layout")
+        }
+        XCTAssertEqual(LiquidCollapsingHeaderMode.resolve(effectsOff: true, lowPower: false, reduceMotion: false), .plain)
+        XCTAssertEqual(LiquidCollapsingHeaderMode.resolve(effectsOff: false, lowPower: true, reduceMotion: true), .plain)
+        XCTAssertEqual(LiquidCollapsingHeaderMode.resolve(effectsOff: false, lowPower: false, reduceMotion: true), .reducedMotion)
+        XCTAssertEqual(LiquidCollapsingHeaderMode.resolve(effectsOff: false, lowPower: false, reduceMotion: false), .liquid)
+    }
+
+    func testSavedSummaryNeverPresentsAPageOrAFilterAsTheLibrary() {
+        XCTAssertEqual(SavedView.liquidSummary(postCount: 20, hasMore: true, folderCount: 3),
+                       "20 saved posts loaded so far, with more available. 3 folders on this iPhone.")
+        XCTAssertEqual(SavedView.liquidSummary(postCount: 1, hasMore: false, folderCount: 0),
+                       "1 saved post. No folders yet.")
+        XCTAssertEqual(SavedView.liquidCompact(postCount: 20, hasMore: true), "20 loaded")
+        XCTAssertEqual(SavedView.liquidCompact(postCount: 20, hasMore: false), "20 posts")
+    }
+
+    func testFind888ReservedTitleLinesYieldAtAccessibilitySizes() {
+        XCTAssertEqual(GubicGameTile.titleLines(isAccessibilitySize: false), 2)
+        XCTAssertNil(GubicGameTile.titleLines(isAccessibilitySize: true))
+    }
+
+    func testFind653MosaicThresholdPicksOneMostVisibleReel() {
+        XCTAssertEqual(FeedVideoHandoff.pick(visibility: ["a": 0.75, "b": 1.0], current: nil, threshold: 0.7), "b")
+        XCTAssertNil(FeedVideoHandoff.pick(visibility: ["a": 0.65, "b": 0.5], current: nil, threshold: 0.7),
+                     "no tile mostly on screen, no decoder")
+    }
+}

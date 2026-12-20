@@ -48,8 +48,10 @@ struct AppGateHost: View {
             set: { presented in if !presented, app.push.prePromptPresented { app.push.dismissPrePrompt() } }
         )) {
             Group {
-                // Shared-sheet step 5.
-                ModulaSheet(sizing: .content()) {
+                // Shared-sheet step 5. Find 468: the explanation scrolls
+                // (examples plus what will and will not happen), so it
+                // takes the scrollable sizing, not a measured card.
+                ModulaSheet(sizing: .form, contentScrolls: true) {
                     PushPrePromptSheet()
                         .environment(app)
                 }
@@ -242,8 +244,24 @@ struct PreShellAuthHost: View {
     /// app session, and skipped if something (a deep link, sign-out) already opened an
     /// auth route.
     @State private var landingPassed = false
+    @State private var introPassed = false
+    private let introStore = CinematicIntroStore()
 
     var body: some View {
+        if showsIntro {
+            CinematicIntroView {
+                introStore.markSeen()
+                withAnimation(ModulaMotion.animation(.presentation, personality: app.appearance.motion, reduceMotion: reduceMotion)) {
+                    introPassed = true
+                }
+            }
+            .transition(.opacity)
+        } else {
+            signedOutFlow
+        }
+    }
+
+    private var signedOutFlow: some View {
         ZStack {
             // One backdrop for the whole signed-out flow, created once: the wave keeps its
             // clock running while only the foreground (landing, onboarding, auth screens)
@@ -263,6 +281,24 @@ struct PreShellAuthHost: View {
             }
         }
         .environment(\.authBackdropHoisted, true)
+        // Suppression is latched for the session: an auth route popped
+        // back to empty must not make the film appear mid-session.
+        .onAppear { introPassed = true }
+    }
+
+    /// Once, before the landing, and only at a genuinely new front
+    /// door. A deep link or an auth route already open goes straight
+    /// where it was headed; Settings can replay the film any time.
+    private var showsIntro: Bool {
+        !introPassed && CinematicIntroScript.shouldShow(
+            hasSeenIntro: introStore.hasSeenIntro,
+            hasSeenOnboarding: app.gate.onboarding.hasSeenOnboarding,
+            // Both places a followed link can wait: an auth route in
+            // the stack, or any other destination queued in the gate
+            // (persisted across a relaunch during sign-in).
+            hasPendingRoute: !app.navigation.binding(for: .home).wrappedValue.isEmpty
+                || app.gate.pendingDestination != nil
+        )
     }
 
     private var showsLanding: Bool {

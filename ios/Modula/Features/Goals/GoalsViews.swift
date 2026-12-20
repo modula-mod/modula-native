@@ -19,6 +19,13 @@ import SwiftUI
 
 struct GoalsListView: View {
     let client: GreenfieldClient
+    /// The host's one goals store, when it has one: Home shares its
+    /// account-scoped store with this sheet, so a record intent
+    /// begun on the Home card and retried here (or the other way
+    /// round) keeps the same idempotency key instead of minting a
+    /// second store with a second key. Nil in a host without one,
+    /// where this sheet keeps its own, as before.
+    var sharedStore: GoalsStore?
     /// The resident, when the host has one: the empty state is
     /// warmed by this being's own figure, never a stand-in.
     var companion: MolibooGenesisCompanion?
@@ -46,7 +53,7 @@ struct GoalsListView: View {
                 }
         }
         .task {
-            if store == nil { store = GoalsStore(client: client) }
+            if store == nil { store = sharedStore ?? GoalsStore(client: client) }
             await store?.load(filter: filter)
         }
         .onChange(of: filter) { _, newFilter in
@@ -170,7 +177,7 @@ struct GoalsListView: View {
             }
         }
         .listStyle(.plain)
-        .refreshable { await store.load(filter: filter) }
+        .modulaRefreshable { await store.load(filter: filter) }
     }
 }
 
@@ -452,13 +459,16 @@ struct GoalFormView: View {
             Form {
                 Section("Goal") {
                     TextField("Title", text: $title)
+                        .modulaTextFieldStyle(.plain)
                         .accessibilityIdentifier("goals.form.title")
                     if isCreate {
                         HStack {
                             TextField("Target", text: $targetText)
+                                .modulaTextFieldStyle(.plain)
                                 .keyboardType(.decimalPad)
                                 .accessibilityIdentifier("goals.form.target")
                             TextField("Unit", text: $unit)
+                                .modulaTextFieldStyle(.plain)
                                 .autocorrectionDisabled()
                                 .accessibilityIdentifier("goals.form.unit")
                         }
@@ -572,6 +582,7 @@ struct RecordProgressView: View {
                             .font(.title3.weight(.semibold))
                             .frame(width: 24)
                         TextField("Amount", text: $amountText)
+                            .modulaTextFieldStyle(.plain)
                             .keyboardType(.decimalPad)
                             .accessibilityIdentifier("goals.progress.amount")
                         Text(goal.unit)
@@ -580,6 +591,7 @@ struct RecordProgressView: View {
                     .modulaValueDustAnchor(.source)
                     Toggle("This is a correction", isOn: $isCorrection)
                     TextField("Note (optional)", text: $note)
+                        .modulaTextFieldStyle(.plain)
                         .accessibilityIdentifier("goals.progress.note")
                     Text("So far: \(GoalAmountText.progressLine(for: goal)). Progress is added as an entry — it is never set to a total, and never entered as a percent.")
                         .font(.caption)

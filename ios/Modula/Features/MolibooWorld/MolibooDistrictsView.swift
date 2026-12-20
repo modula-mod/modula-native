@@ -254,8 +254,6 @@ struct MolibooDistrictsContent: View {
     var onPersonal: () -> Void = {}
     @State private var filterID: String?
 
-    private var open: [MolibooDistrict] { districts.filter(\.isOpen) }
-    private var notYetOpen: [MolibooDistrict] { districts.filter { !$0.isOpen } }
     private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
@@ -263,7 +261,13 @@ struct MolibooDistrictsContent: View {
             worldHero
             personalCard
             if query.isEmpty {
-                districtTiles
+                // Batch P: the tiles, their citizen count and the cards
+                // re-filtered the open districts, and every not-yet-open
+                // row re-filtered its own list just to ask whether it
+                // was last. Same districts, bound once for this render.
+                let open = districts.filter(\.isOpen)
+                let notYetOpen = districts.filter { !$0.isOpen }
+                districtTiles(open: open)
                 Text("The numbered Moliboos are citizens of the World — the same for everyone, and glad to be met. Nobody is born as them.")
                     .font(.subheadline).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -320,7 +324,7 @@ struct MolibooDistrictsContent: View {
 
     /// Soft place tiles: every open district, its own accent and its
     /// real citizen count. Draft places are not filters to nothing.
-    private var districtTiles: some View {
+    private func districtTiles(open: [MolibooDistrict]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
                 // The All tile is fixed pastel, so its mark is fixed

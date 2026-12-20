@@ -78,7 +78,7 @@ enum PostOwnership: Equatable, Sendable {
             delete: canEditOrDelete && capabilities.deleteOwnPost,
             authorActions: self == .other,
             feedback: self == .other && !PostFeedbackTruth.actionIDs(isOwn: false, capabilities: capabilities).isEmpty,
-            report: self == .other)
+            report: self == .other && capabilities.reportPost)
     }
 }
 
@@ -170,7 +170,7 @@ enum PostContextActions {
         if capabilities.communityNotesCreate {
             items.append(.init(id: "community-note", title: "Add a Community Note", systemImage: "megaphone"))
         }
-        if rows.report, capabilities.reportPost {
+        if rows.report {
             items.append(.init(id: "report", title: "Report post", systemImage: "flag", role: .destructive))
             items.append(.init(id: "spam", title: "Mark as spam", systemImage: "exclamationmark.octagon", role: .destructive))
         }
@@ -278,6 +278,9 @@ struct PostOptionsMenuContent: View {
             Button("Send in message", systemImage: "paperplane") { onSelect("send-message") }
             if let text = post.text, !text.isEmpty {
                 Button("Copy text", systemImage: "doc.on.doc") { onSelect("copy-text") }
+                // Find 607: partial copy without a second long press
+                // on the card. The sheet re-checks the audience.
+                Button("Select text", systemImage: "selection.pin.in.out") { onSelect("select-text") }
             }
             if PostFirstLink.find(in: post.text) != nil {
                 Button("Open link", systemImage: "safari") { onSelect("open-link") }
@@ -339,13 +342,12 @@ struct PostOptionsMenuContent: View {
             if capabilities.communityNotesCreate {
                 Button("Add a Community Note", systemImage: "megaphone") { onSelect("community-note") }
             }
-            // Reports ride the author endpoint, so a payload with no
-            // author gets no row the executor would silently drop
-            // (PR 758 re-review menu audit).
-            // Combined: rows.report is the true-stranger
-            // standing (never a managed post), and the author
-            // gate above still applies.
-            if rows.report, post.author != nil {
+            // rows.report is the true-stranger standing (never a
+            // managed post) with the capability on. No author gate:
+            // the report targets the post itself, so a payload with
+            // no author is still reportable, and the executor says
+            // so out loud if the server refuses it.
+            if rows.report {
                 Section {
                     Menu {
                         Button("Report post", systemImage: "flag", role: .destructive) { onSelect("report") }
@@ -661,7 +663,10 @@ private struct PostMenuOverlay: View {
                     // enable, or the Genesis entry. Genuinely
                     // unavailable states render no row.
                     if InFeedAssistantCenter.shared.showsEntryPoint { row("ask-moliboo", InFeedAssistantCenter.shared.entryPointLabel, "sparkles") }
-                    if let text = request.post.text, !text.isEmpty { row("copy-text", "Copy text", "doc.on.doc") }
+                    if let text = request.post.text, !text.isEmpty {
+                        row("copy-text", "Copy text", "doc.on.doc")
+                        row("select-text", "Select text", "selection.pin.in.out")
+                    }
                     if PostFirstLink.find(in: request.post.text) != nil { row("open-link", "Open link", "safari") }
                     if request.isOwn {
                         let rows = request.ownership.menuRows(capabilities: caps)
@@ -684,6 +689,16 @@ private struct PostMenuOverlay: View {
                         }
                         ForEach(PostMuteCandidates.tags(in: request.post.text, muted: app.home.mutedWords), id: \.self) { tag in
                             row("mute-word:\(tag)", "Mute \(tag)", "text.badge.minus")
+                        }
+                        // Find 401: rest the exact hashtag for 24 hours,
+                        // For You and Explore only. The tag on the post is
+                        // the whole reason; nothing is inferred.
+                        ForEach(PostMuteCandidates.tags(in: request.post.text, muted: []), id: \.self) { tag in
+                            row("rest-topic:\(tag)", "Rest \(tag) for 24 hours", "moon.zzz")
+                        }
+                        // Find 407: reposts only, never the identity.
+                        if let handle, !app.actingActor.isActingAsNonPrimary {
+                            row("quiet-reposts", "Quiet reposts from @\(handle)", "arrow.2.squarepath")
                         }
                         if caps.likesList || caps.reactionsList || caps.reactionsSummary { row("interactions", "View Post Interactions", "chart.bar") }
                         if handle != nil { row("block-author", "Block", "nosign", destructive: true) }
@@ -772,7 +787,7 @@ private struct PostMenuOverlay: View {
             Image(systemName: symbol)
                 .font(.title3)
                 .foregroundStyle(Color.red)
-                .symbolEffect(.bounce, value: stage)
+                .symbolEffect(.bounce, value: calm ? .main : stage)
             Text(title).font(.headline).foregroundStyle(.primary)
             Text(message).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
@@ -782,14 +797,12 @@ private struct PostMenuOverlay: View {
         .accessibilityElement(children: .combine)
     }
 
-    static let reportReasons: [(String, String)] = [
-        ("spam", "Spam"),
-        ("harassment", "Harassment or bullying"),
-        ("hate", "Hate speech"),
-        ("misinformation", "Misleading information"),
-        ("violence", "Violence or threats"),
-        ("other", "Something else"),
-    ]
+    /// Only categories the server accepts. This panel used to offer
+    /// hate / misinformation / violence, every one refused with
+    /// VALIDATION_FAILED; it is not mounted today, and it must not
+    /// come back carrying rows that cannot work.
+    static let reportReasons: [(String, String)] =
+        ModulaReportCategory.allCases.map { ($0.rawValue, $0.title) }
 
     private func row(_ id: String, _ title: String, _ symbol: String?, destructive: Bool = false, trailing: String? = nil, emphasized: Bool = false, panel: String = "main") -> some View {
         let key = "\(panel).\(id)"
@@ -800,7 +813,7 @@ private struct PostMenuOverlay: View {
                     Image(systemName: symbol)
                         .font(.system(size: 19))
                         .frame(width: 26)
-                        .symbolEffect(.bounce, value: lit)
+                        .symbolEffect(.bounce, value: calm ? false : lit)
                 }
                 Text(title)
                     .font(emphasized ? .body.weight(.semibold) : .body)
@@ -839,8 +852,8 @@ private struct PostMenuOverlay: View {
             VStack(spacing: 5) {
                 Image(systemName: symbol)
                     .font(.system(size: 18, weight: .medium))
-                    .contentTransition(.symbolEffect(.replace))
-                    .symbolEffect(.bounce, value: lit)
+                    .contentTransition(calm ? .identity : .symbolEffect(.replace))
+                    .symbolEffect(.bounce, value: calm ? false : lit)
                 Text(title)
                     .font(.caption2.weight(.medium))
                     .lineLimit(1)
@@ -1024,7 +1037,7 @@ enum PostMenuExecutor {
         // too, so a stale or hand-built request can never report a
         // managed post or open an editor that will refuse it.
         let strangerOnly = id == "report" || id == "spam" || id.hasPrefix("report:")
-            || id == "follow-author" || id == "mute-author"
+            || id == "follow-author" || id == "mute-author" || id == "quiet-reposts"
             || id == "block-author" || id == "block-confirmed"
         if strangerOnly, request.ownership != .other { return }
         if (id == "edit-post" || id == "delete" || id == "delete-confirmed"),
@@ -1041,8 +1054,9 @@ enum PostMenuExecutor {
             let current = app.posts.resolved(post)
             let active = current.viewerReaction ?? (current.liked ? .like : nil)
             let next: SocialReaction? = active == reaction ? nil : reaction
-            if next != nil {
-                ModulaMascotEvent.post(.like)
+            // A paused menu reaction gets the explanation, never
+            // the mascot hearts or the like haptic texture.
+            if next != nil, app.actingActor.celebrateEngagement(.like) {
                 ModulaHapticTexture.play(.like)
             }
             Task {
@@ -1056,11 +1070,20 @@ enum PostMenuExecutor {
             // Content export takes the same checked gate as a link, and
             // copies the server copy, not a stale local one.
             PostSharing.ifPublic(post, app: app) { server in
-                guard let text = server.text, !text.isEmpty else { return }
-                UIPasteboard.general.string = text
+                // Find 607: the body as it reads, alone. The raw
+                // source carried markup markers and the hidden words
+                // of an unrevealed spoiler; neither is copied now.
+                guard let body = ModulaSelectableBody.post(server.text) else { return }
+                UIPasteboard.general.string = body
                 HapticEngine.shared.play(.success)
                 app.navigation.flash("Text copied", symbol: "doc.on.doc")
             }
+        case "select-text":
+            // Only the id travels. The sheet re-reads and re-checks
+            // the post itself, so no cached or restricted words are
+            // ever handed to a selectable region.
+            // Through the central sheet queue, never a sheet-item swap.
+            app.navigation.present(.postTextSelection(postID: post.id))
         case "send-message":
             // The shared sheet is the real send path (people, In-Mail,
             // copy) and it checks the audience first; no link is copied
@@ -1077,10 +1100,42 @@ enum PostMenuExecutor {
             app.home.setMutedWords(app.home.mutedWords + [word])
             HapticEngine.shared.play(.success)
             app.navigation.flash("Muted \(word). Undo in Settings › Muted Words", symbol: "text.badge.minus")
+        case let value where value.hasPrefix("rest-topic:"):
+            // Find 401. Server-owned and reversible: Undo wakes it, and the
+            // Quiet list in Feeds reviews it. Following is never touched.
+            let tag = String(value.dropFirst("rest-topic:".count))
+            let repository = QuietRegistryRepository(client: app.client)
+            Task {
+                do {
+                    try await repository.rest(tag: tag)
+                    HapticEngine.shared.play(.success)
+                    app.navigation.flash("\(tag) is resting for 24 hours in For You and Explore", symbol: "moon.zzz", actionTitle: "Undo") {
+                        Task { try? await repository.wake(tag: tag.hasPrefix("#") ? String(tag.dropFirst()) : tag) }
+                    }
+                } catch {
+                    app.navigation.flash("That topic could not rest. Nothing was changed.", symbol: "moon.zzz")
+                }
+            }
+        case "quiet-reposts":
+            // Find 407. Reposts never enter a Modula feed; this stops new
+            // repost notifications from this identity. Posts and quotes stay.
+            guard let author = post.author, !app.actingActor.isActingAsNonPrimary else { return }
+            let repository = QuietRegistryRepository(client: app.client)
+            Task {
+                do {
+                    try await repository.quietReposts(identityID: author.id)
+                    HapticEngine.shared.play(.success)
+                    app.navigation.flash("Repost notifications from @\(author.handle) are quiet. Their posts stay.", symbol: "arrow.2.squarepath", actionTitle: "Undo") {
+                        Task { try? await repository.unquietReposts(identityID: author.id) }
+                    }
+                } catch {
+                    app.navigation.flash("Those reposts could not be quieted. Nothing was changed.", symbol: "arrow.2.squarepath")
+                }
+            }
         case "interactions":
             let caps = app.postActions.capabilities
             if caps.reactionsList || caps.reactionsSummary {
-                app.navigation.push(.post(post.id, .reactions))
+                app.navigation.present(.postReactions(postID: post.id))
             } else {
                 app.navigation.flash("Post interactions are coming soon", symbol: "chart.bar")
             }
@@ -1097,13 +1152,10 @@ enum PostMenuExecutor {
             // is only this in-memory hide, and the copy says so.
             hide(post, app: app)
             flashUndo(PostFeedbackTruth.postHiddenForNow, post: post, app: app)
-        case "report":
-            report(post, category: "other", details: "Post \(post.id)", app: app, done: "Thanks, report sent")
-        case "spam":
-            report(post, category: "spam", details: "Post \(post.id) marked as spam", app: app, done: "Marked as spam")
+        case "report", "spam":
+            reportAction(id, post: post, ownership: request.ownership, app: app)
         case let value where value.hasPrefix("report:"):
-            let category = String(value.dropFirst("report:".count))
-            report(post, category: category, details: "Post \(post.id)", app: app, done: "Thanks, report sent")
+            reportAction(value, post: post, ownership: request.ownership, app: app)
         case "follow-author":
             guard let author = post.author else { return }
             Task {
@@ -1164,13 +1216,46 @@ enum PostMenuExecutor {
         }
     }
 
-    /// Post reports ride the existing profile-report endpoint with the post id in details.
-    private static func report(_ post: SocialPost, category: String, details: String, app: AppEnvironment, done: String) {
-        guard let author = post.author else { return }
+    /// The one post-report route, for the live menu and for every
+    /// host handed a data-menu action (the standard card's VoiceOver
+    /// actions reach Home, the identity screen, post detail and the
+    /// shared feed card). Those hosts used to drop "spam" -- and post
+    /// detail dropped "report" too -- into `default`, so turning the
+    /// capability on would have drawn fake controls. Returns false
+    /// only when the id is not a report, so a host can fall through.
+    @discardableResult
+    static func reportAction(
+        _ id: String,
+        post: SocialPost,
+        ownership: PostOwnership,
+        app: AppEnvironment,
+        onSuccess: (@MainActor () -> Void)? = nil
+    ) -> Bool {
+        guard let category = ModulaReportCategory.postAction(id) else { return false }
+        report(post, category: category, ownership: ownership, app: app, onSuccess: onSuccess)
+        return true
+    }
+
+    /// Sends the report against the post itself, hides it here only
+    /// once the server has it, and says plainly when it could not be
+    /// sent. A managed post is refused here as well as in the rows,
+    /// so a stale or hand-built action can never report your own.
+    static func report(
+        _ post: SocialPost,
+        category: ModulaReportCategory,
+        ownership: PostOwnership,
+        app: AppEnvironment,
+        onSuccess: (@MainActor () -> Void)? = nil
+    ) {
+        guard ownership == .other, app.postActions.capabilities.reportPost else { return }
         Task {
-            if await app.profile.report(profileID: author.id, category: category, details: details) {
+            if await app.postActions.reportPost(post, category: category) {
                 hide(post, app: app)
-                app.navigation.flash(done, symbol: "checkmark.shield")
+                app.navigation.flash(category == .spam ? "Marked as spam" : "Thanks, report sent",
+                                     symbol: "checkmark.shield")
+                onSuccess?()
+            } else {
+                app.navigation.flash("That report could not be sent. Nothing was changed.", symbol: "flag")
             }
         }
     }
@@ -1187,22 +1272,36 @@ struct PostMenuButton<Label: View>: View {
     /// Speed: a plain reference box, not @State. Writing @State here on every scroll frame
     /// re-rendered every visible row's menu button while scrolling.
     @State private var frameBox = ModulaFrameBox()
+    @Environment(\.modulaPostSwipeRasterising) private var rasterising
 
     var body: some View {
-        let request = makeRequest(CGRect(x: 0, y: 0, width: 44, height: 44))
-        PostOptionsMenuButton(
-            post: request.post,
-            ownership: request.ownership,
-            capabilities: app.postActions.capabilities,
-            canTranslate: request.hooks.onTranslate != nil,
-            onSelect: { id in
-                // Anchor from the latest frame at selection time.
-                let anchor = frameBox.frame == .zero ? CGRect(x: 0, y: 0, width: 44, height: 44) : frameBox.frame
-                PostMenuExecutor.run(id, request: makeRequest(anchor), app: app)
-            },
-            label: label
-        )
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frameBox.frame = $0 }
+        if rasterising {
+            // The swipe's layer effect is capturing this card, and a
+            // native Menu cannot draw into a filtered layer -- Apple
+            // placeholders it yellow. The label itself is SwiftUI, so
+            // the same ellipsis in the same frame rides the warp, and
+            // the live Menu returns with the spring's completion. Not
+            // a control for these few hundred milliseconds, so
+            // VoiceOver is not offered one; the card's own actions
+            // stay where they were.
+            label()
+                .accessibilityHidden(true)
+        } else {
+            let request = makeRequest(CGRect(x: 0, y: 0, width: 44, height: 44))
+            PostOptionsMenuButton(
+                post: request.post,
+                ownership: request.ownership,
+                capabilities: app.postActions.capabilities,
+                canTranslate: request.hooks.onTranslate != nil,
+                onSelect: { id in
+                    // Anchor from the latest frame at selection time.
+                    let anchor = frameBox.frame == .zero ? CGRect(x: 0, y: 0, width: 44, height: 44) : frameBox.frame
+                    PostMenuExecutor.run(id, request: makeRequest(anchor), app: app)
+                },
+                label: label
+            )
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frameBox.frame = $0 }
+        }
     }
 }
 
@@ -1449,5 +1548,74 @@ enum PostMuteCandidates {
             if out.count == 2 { break }
         }
         return out
+    }
+}
+
+// MARK: - Find 607: select part of a post
+
+/// Partial copy for a post, behind exactly the gate Copy text takes.
+/// The sheet is handed an id and nothing else: it re-reads the server
+/// copy, and only an established public post reaches the one
+/// selectable region. A followers-only, private, unknown or
+/// unreachable post gets the plain reason and no words at all, so
+/// this door can never become the way round the audience check.
+struct PostTextSelectionSheet: View {
+    let postID: String
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedBody: String?
+    @State private var refusal: String?
+
+    var body: some View {
+        Group {
+            if let selectedBody {
+                ModulaSelectableTextSheet(text: selectedBody)
+            } else {
+                NavigationStack {
+                    Group {
+                        if let refusal {
+                            ContentUnavailableView(
+                                "Text not available to copy",
+                                systemImage: "lock",
+                                description: Text(refusal))
+                        } else {
+                            ProgressView("Checking who can see this post")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .navigationTitle("Select text")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") { dismiss() }
+                        }
+                    }
+                }
+            }
+        }
+        .task(id: postID) {
+            let (server, access) = await PostSharing.checked(postID: postID, app: app)
+            guard !Task.isCancelled else { return }
+            if access.allowsLink, let text = ModulaSelectableBody.post(server?.text) {
+                selectedBody = text
+            } else {
+                refusal = Self.refusal(access: access, visibility: server?.visibility)
+            }
+        }
+        .accessibilityIdentifier("post.text.selection")
+    }
+
+    /// Plain words for this door. The shared gate's own reasons talk
+    /// about links and QR codes, which is not what was asked for here.
+    static func refusal(access: ShareAccess, visibility: PostVisibility?) -> String {
+        if access.allowsLink { return "This post has no text to select." }
+        switch visibility {
+        case .followers:
+            return "This post is for followers only, so its text cannot be copied out of modula."
+        case .private:
+            return "This post is private, so its text cannot be copied out of modula."
+        case .public, .unknown, nil:
+            return "modula could not check who can see this post, so no text was made selectable."
+        }
     }
 }

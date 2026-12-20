@@ -128,13 +128,27 @@ struct GubicLobbyRoomView: View {
 
     private var me: GubicLobby.Member? { lobby.members.first { $0.isYou } }
 
+    /// X find 815: the real server join code, unchanged on screen and in
+    /// selection, marked so VoiceOver spells it character by character
+    /// instead of reading it as a word or a number. No inserted spaces,
+    /// which would harm Voice Control and Braille.
+    static func spelledOutCode(_ code: String) -> AttributedString {
+        var text = AttributedString(code)
+        text.accessibilitySpeechSpellsOutCharacters = true
+        return text
+    }
+
     var body: some View {
         List {
             Section {
                 LabeledContent("Game", value: gameTitle)
                 LabeledContent("Status", value: lobby.status.capitalized)
                 if let code = lobby.joinCode {
-                    LabeledContent("Code") { Text(code).font(.body.monospaced().weight(.semibold)).textSelection(.enabled) }
+                    LabeledContent("Code") {
+                        Text(Self.spelledOutCode(code))
+                            .font(.body.monospaced().weight(.semibold))
+                            .textSelection(.enabled)
+                    }
                 }
                 LabeledContent("Updates", value: live ? "Live" : "Refresh to update")
             }

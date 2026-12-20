@@ -362,6 +362,22 @@ final class ProductHubStore {
 
     func product(_ id: String) -> CatalogueProduct? { products.first { $0.moduleId == id } }
 
+    /// The operation already in `operations[id]`, as an island session
+    /// (2026-12-16). Indeterminate only -- there is no progress feed --
+    /// and the outcome stays the lifecycle UI's real state and error.
+    private func beginIslandOperation(_ id: String) -> UUID {
+        let verb = switch operations[id] {
+        case .installing: "Installing"
+        case .updating: "Updating"
+        case .uninstalling: "Removing"
+        case nil: "Working"
+        }
+        let name = product(id)?.name
+        return ModulaToastCenter.shared.beginSession(
+            id: "module.\(id)", title: name.map { "\(verb) \($0)" } ?? verb,
+            symbol: "square.grid.2x2")
+    }
+
     func isWebGameCached(_ id: String) -> Bool {
         activation?.active(accountID: accountID, moduleId: id)?.hostManifest.runtime == "web-game"
     }
@@ -833,7 +849,11 @@ final class ProductHubStore {
         }
         operations[id] = .installing
         lifecycleErrors[id] = nil
-        defer { operations[id] = nil }
+        let islandToken = beginIslandOperation(id)
+        defer {
+            operations[id] = nil
+            ModulaToastCenter.shared.endSession(id: "module.\(id)", token: islandToken)
+        }
         do {
             let fresh = try await preparePackagePlan(id, version: version)
             guard fresh?.lockSha256 == approvedPlan.lockSha256 else {
@@ -1032,7 +1052,11 @@ final class ProductHubStore {
         guard operations[id] == nil else { return false }
         operations[id] = .installing
         lifecycleErrors[id] = nil
-        defer { operations[id] = nil }
+        let islandToken = beginIslandOperation(id)
+        defer {
+            operations[id] = nil
+            ModulaToastCenter.shared.endSession(id: "module.\(id)", token: islandToken)
+        }
         do {
             // Same as `switchVersion`: the review sheet already fetched this
             // plan and the user consented to it; the server still enforces
@@ -1093,7 +1117,11 @@ final class ProductHubStore {
         guard operations[id] == nil, !permissions.isEmpty else { return false }
         operations[id] = .updating
         lifecycleErrors[id] = nil
-        defer { operations[id] = nil }
+        let islandToken = beginIslandOperation(id)
+        defer {
+            operations[id] = nil
+            ModulaToastCenter.shared.endSession(id: "module.\(id)", token: islandToken)
+        }
         do {
             try await client.reviewModulePermissions(id, approvedPermissions: permissions, idempotencyKey: Self.key("permissions", id))
             invalidateEligibility(for: id)
@@ -1114,7 +1142,11 @@ final class ProductHubStore {
         guard operations[id] == nil, let latest = product(id)?.latestVersion else { return false }
         operations[id] = .updating
         lifecycleErrors[id] = nil
-        defer { operations[id] = nil }
+        let islandToken = beginIslandOperation(id)
+        defer {
+            operations[id] = nil
+            ModulaToastCenter.shared.endSession(id: "module.\(id)", token: islandToken)
+        }
         do {
             if try await preparePackagePlan(id, version: latest) != nil {
                 lifecycleErrors[id] = "This package update needs dependency review before it can be activated."
@@ -1162,7 +1194,11 @@ final class ProductHubStore {
         guard operations[id] == nil else { return false }
         operations[id] = .updating
         lifecycleErrors[id] = nil
-        defer { operations[id] = nil }
+        let islandToken = beginIslandOperation(id)
+        defer {
+            operations[id] = nil
+            ModulaToastCenter.shared.endSession(id: "module.\(id)", token: islandToken)
+        }
         let verb = preview.isDowngrade ? "downgrade" : "update"
         do {
             // The review sheet fetched this plan moments ago and the user
@@ -1240,7 +1276,11 @@ final class ProductHubStore {
         guard operations[id] == nil else { return .failed }
         operations[id] = .uninstalling
         lifecycleErrors[id] = nil
-        defer { operations[id] = nil }
+        let islandToken = beginIslandOperation(id)
+        defer {
+            operations[id] = nil
+            ModulaToastCenter.shared.endSession(id: "module.\(id)", token: islandToken)
+        }
         do {
             if let activation, let accountID,
                WebGameSessionPins.shared.contains(activation.store.moduleRoot(accountID: accountID, moduleId: id)) {
@@ -1288,7 +1328,11 @@ final class ProductHubStore {
         guard operations[id] == nil else { return .failed("This module is already being updated. Try again in a moment.") }
         operations[id] = .uninstalling
         lifecycleErrors[id] = nil
-        defer { operations[id] = nil }
+        let islandToken = beginIslandOperation(id)
+        defer {
+            operations[id] = nil
+            ModulaToastCenter.shared.endSession(id: "module.\(id)", token: islandToken)
+        }
         let outcome = await ModuleUninstallFlow(client: client).submitStepUpAndRetryDelete(
             moduleID: id,
             credential: credential,
@@ -1338,7 +1382,11 @@ final class ProductHubStore {
         guard operations[id] == nil else { return false }
         operations[id] = .uninstalling
         lifecycleErrors[id] = nil
-        defer { operations[id] = nil }
+        let islandToken = beginIslandOperation(id)
+        defer {
+            operations[id] = nil
+            ModulaToastCenter.shared.endSession(id: "module.\(id)", token: islandToken)
+        }
         guard let activation else {
             lifecycleErrors[id] = "Couldn’t remove the module. Try again."
             return false
@@ -2222,6 +2270,9 @@ struct PublisherLabel: View {
 struct ProductCard: View {
     let product: CatalogueProduct
     let installed: Bool
+    /// Find 519 coverage: set only by Search; nil everywhere else, so
+    /// Hub, Discover and publisher cards are unchanged.
+    var highlightQuery: String? = nil
     var action: () -> Void
     @Environment(AppEnvironment.self) private var app
     @Environment(\.modulaHeroScope) private var heroScope
@@ -2231,7 +2282,7 @@ struct ProductCard: View {
             product, installed: installed,
             installation: app.catalogue.installations[product.id])
         if let item {
-            ProductHubItemCard(item: item, onOpen: { _ in action() })
+            ProductHubItemCard(item: item, highlightQuery: highlightQuery, onOpen: { _ in action() })
         }
     }
 }
@@ -2397,7 +2448,6 @@ struct ProductHubView: View {
             // Content scrolls under the floating capsule; the last
             // section still rests clear of it. No blur band.
             .padding(.bottom, shellChromeMetrics.contentBottomInset)
-            .modulaPullContentEffects()
             .modulaScrollsToTopOnReselect(.modules)
         }
         .coordinateSpace(name: ProductHubScrollAnchors.coordinateSpace)

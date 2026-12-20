@@ -71,16 +71,18 @@ struct NodusKnowledgeView: View {
         ) { result in Task { await importFile(result) } }
         .sheet(isPresented: $showingTextEntry) {
             Group {
-                NodusTextKnowledgeSheet(collections: snapshot.collections.filter { !$0.isReadOnly }) { title, text, collectionID in
-                    Task {
-                        do {
-                            _ = try await app.nodusKnowledgeStore.add(
-                                title: title, sourceType: .pastedText, sourceName: "Pasted text",
-                                text: text, collectionID: collectionID
-                            )
-                            status = "Knowledge added locally"
-                            await refresh()
-                        } catch { status = error.localizedDescription }
+                ModulaSheet(sizing: .form) {
+                    NodusTextKnowledgeSheet(collections: snapshot.collections.filter { !$0.isReadOnly }) { title, text, collectionID in
+                        Task {
+                            do {
+                                _ = try await app.nodusKnowledgeStore.add(
+                                    title: title, sourceType: .pastedText, sourceName: "Pasted text",
+                                    text: text, collectionID: collectionID
+                                )
+                                status = "Knowledge added locally"
+                                await refresh()
+                            } catch { status = error.localizedDescription }
+                        }
                     }
                 }
             }

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // MARK: - Badge pack
 //
@@ -57,7 +58,7 @@ enum PremiumBadgeAsset: String, CaseIterable, Identifiable {
         case .obsidian: "Obsidian"
         case .crest: "Crest"
         case .crown: "Crown"
-        case .frame: "Profile frame"
+        case .frame: "Identity frame"
         case .gift: "Gift"
         case .ticket: "Access ticket"
         case .analytics: "Analytics mark"
@@ -70,10 +71,18 @@ enum PremiumBadgeAsset: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Supporting artwork. Not a profile badge and not a live feature.
-    static let gallery: [PremiumBadgeAsset] = [
-        .crest, .crown, .frame, .inMail, .studio, .nameplate, .gift, .ticket, .analytics, .tokens, .sparkle, .memberMark
-    ]
+    /// Whether the compiled bundle can actually draw this mark. The
+    /// source catalog carries every pack SVG, nameplate included,
+    /// but a gallery must never promise art the bundle dropped.
+    var isBundled: Bool { UIImage(named: rawValue) != nil }
+
+    /// Supporting artwork. Not a profile badge and not a live
+    /// feature, and only the marks this bundle can draw: a missing
+    /// asset leaves the gallery, never a blank tile or fake art.
+    static var gallery: [PremiumBadgeAsset] {
+        [.crest, .crown, .frame, .inMail, .studio, .nameplate, .gift, .ticket, .analytics, .tokens, .sparkle, .memberMark]
+            .filter(\.isBundled)
+    }
 }
 
 struct PremiumBadgeImage: View {
@@ -81,12 +90,16 @@ struct PremiumBadgeImage: View {
     var size: CGFloat = 44
 
     var body: some View {
-        Image(asset.rawValue)
-            .renderingMode(.original)
-            .resizable()
-            .scaledToFit()
-            .frame(width: size, height: size)
-            .accessibilityLabel(asset.title)
+        // Guarded, not assumed: an asset the bundle cannot draw
+        // shows nothing, never an empty frame standing in for art.
+        if asset.isBundled {
+            Image(asset.rawValue)
+                .renderingMode(.original)
+                .resizable()
+                .scaledToFit()
+                .frame(width: size, height: size)
+                .accessibilityLabel(asset.title)
+        }
     }
 }
 

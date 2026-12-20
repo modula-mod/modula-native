@@ -1137,7 +1137,6 @@ struct MascotItemDetailSheet: View {
         }()
         ScrollView {
             VStack(spacing: 14) {
-                ModulaSheetHandle(bottomPadding: 0)
                 ZStack {
                     if let bg = preview.background {
                         MascotSceneView(item: bg, dye: preview.color(for: .background), animated: true)
@@ -1196,6 +1195,8 @@ struct MascotItemDetailSheet: View {
                 actions(owned: owned, fit: fit)
             }
             .padding(.horizontal, 20)
+            // Clear of the system drag indicator, the sheet's only grabber.
+            .padding(.top, ModulaSheetMetrics.dragIndicatorAllowance + ModulaSpacing.xs)
             .padding(.bottom, 20)
         }
         .modulaGlassPresentation()
@@ -1265,7 +1266,7 @@ struct MascotItemDetailSheet: View {
             } else if item.isPremium {
                 VStack(spacing: 6) {
                     Text("Part of the Premium wardrobe.").font(.subheadline).foregroundStyle(.secondary)
-                    Text("Premium unlocks with Modula Premium.").font(.caption).foregroundStyle(.secondary)
+                    Text("Premium unlocks with modula Premium.").font(.caption).foregroundStyle(.secondary)
                 }
             }
             Button("Close") { dismiss() }.font(.subheadline.weight(.semibold))
@@ -1446,9 +1447,16 @@ struct CustomMascotEditor: View {
                     .frame(width: 22, height: 22)
                     .overlay(Circle().stroke(Color.primary.opacity(0.15), lineWidth: 1))
             }
+            // Tint was the only thing telling nine sliders apart.
             Slider(value: r, in: 0...1).tint(.red)
+                .accessibilityLabel("\(title) red")
+                .accessibilityValue("\(Int((r.wrappedValue * 255).rounded())) of 255")
             Slider(value: g, in: 0...1).tint(.green)
+                .accessibilityLabel("\(title) green")
+                .accessibilityValue("\(Int((g.wrappedValue * 255).rounded())) of 255")
             Slider(value: b, in: 0...1).tint(.blue)
+                .accessibilityLabel("\(title) blue")
+                .accessibilityValue("\(Int((b.wrappedValue * 255).rounded())) of 255")
         }
     }
 }
@@ -1649,7 +1657,14 @@ struct ProfileMascotChip: View {
                     dressUp = true
                     onLongPress?()
                 }
-                .sheet(isPresented: $dressUp) { MascotDressUpSheet().modulaSheetStyle() }
+                .sheet(isPresented: $dressUp) {
+                    Group {
+                        ModulaSheet(sizing: .full) {
+                            MascotDressUpSheet()
+                        }
+                    }
+                    .modulaSheetStyle()
+                }
                 .accessibilityLabel("\(resident.displayName). The DNA figure is still for now.")
                 .accessibilityHint("Long-press to open the Studio")
                 .accessibilityIdentifier("profile.mascot")
@@ -1683,12 +1698,12 @@ struct MascotProfileSettingsSection: View {
 
     var body: some View {
         Section {
-            Toggle("Show Moliboo on Profile", isOn: $show)
+            Toggle("Show Moliboo on Identity", isOn: $show)
             Toggle("Use Moliboo as avatar", isOn: $asAvatar)
         } header: {
-            Text("Profile Moliboo")
+            Text("Identity Moliboo")
         } footer: {
-            Text("Your Moliboo’s DNA figure appears on your Profile. Long-press it there to open the Studio and wardrobe.")
+            Text("Your Moliboo’s DNA figure appears on your identity. Long-press it there to open the Studio and wardrobe.")
         }
     }
 }

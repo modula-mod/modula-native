@@ -23,6 +23,36 @@ private enum DraftLibraryFilter: String, CaseIterable, Identifiable {
     }
 }
 
+/// Find 694, pure so it can be tested without a screen.
+/// Find 696 (pending gauge) is deliberately NOT here: the app has no
+/// shared, refreshed, explicitly server-sent pending limit (the composer
+/// copy falls back to a hardcoded number when the server omits the field)
+/// and the scheduled store has no successful-load state, so a gauge could
+/// show a fallback limit or a confirmed zero that was never confirmed.
+enum ScheduledPostPresentation {
+    /// How long until a pending post is due, at minute granularity — the
+    /// granularity the label's declared schedule actually redraws at. A
+    /// post past its time is "due", never claimed published: the server
+    /// state beside it is the truth.
+    static func countdown(publishAt: Date, now: Date) -> String {
+        let seconds = publishAt.timeIntervalSince(now)
+        guard seconds > 0 else { return "Due now — waiting for the server" }
+        let minutes = Int((seconds / 60).rounded(.down))
+        if minutes < 1 { return "Publishes in under a minute" }
+        if minutes < 60 { return "Publishes in \(minutes) \(minutes == 1 ? "minute" : "minutes")" }
+        let hours = minutes / 60
+        if hours < 24 {
+            let rest = minutes % 60
+            return rest == 0 ? "Publishes in \(hours) \(hours == 1 ? "hour" : "hours")"
+                             : "Publishes in \(hours)h \(rest)m"
+        }
+        let days = hours / 24
+        let rest = hours % 24
+        return rest == 0 ? "Publishes in \(days) \(days == 1 ? "day" : "days")"
+                         : "Publishes in \(days)d \(rest)h"
+    }
+}
+
 struct DraftsView: View {
     @Environment(AppEnvironment.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -32,17 +62,27 @@ struct DraftsView: View {
     @State private var filter: DraftLibraryFilter = .all
     @State private var timeMachineDraftID: String?
 
-    private var items: [DraftLibraryItem] {
+    private func filteredItems(_ library: [DraftLibraryItem]) -> [DraftLibraryItem] {
         switch filter {
-        case .all: app.drafts.libraryItems
-        case .posts: app.drafts.libraryItems.filter { $0.kind == .post }
-        case .stories: app.drafts.libraryItems.filter { $0.kind == .story }
-        case .inMail: app.drafts.libraryItems.filter { $0.kind == .inMail }
+        case .all: library
+        case .posts: library.filter { $0.kind == .post }
+        case .stories: library.filter { $0.kind == .story }
+        case .inMail: library.filter { $0.kind == .inMail }
         case .reels: []
         }
     }
 
     var body: some View {
+        // Batch P: libraryItems maps posts, letters and stories and
+        // sorts the lot. With sync exceptions showing, the exceptions
+        // check and list, the empty check and list, and the filter bar
+        // built it five times per render. The bar always built it, so
+        // binding it here adds no build to any render; the rows, the
+        // exceptions and the counts now read the one copy.
+        let library = app.drafts.libraryItems
+        let items = filteredItems(library)
+        let syncExceptions = app.drafts.capabilities.anyServerDraftSync
+            ? self.syncExceptions(in: library) : []
         List {
             // P13: scheduled posts from GET /v1/me/scheduled-posts, filtered by
             // server state. They publish on the server at the scheduled time;
@@ -89,6 +129,20 @@ struct DraftsView: View {
                                         Text(ScheduledPostTimeZone.line(for: item.publishAt))
                                             .font(.footnote)
                                             .foregroundStyle(.secondary)
+                                        if item.isPending {
+                                            // Find 694: only this label redraws,
+                                            // on the minute schedule its words
+                                            // actually need — not the list, and
+                                            // not every second.
+                                            TimelineView(.everyMinute) { context in
+                                                Text(ScheduledPostPresentation.countdown(
+                                                    publishAt: item.publishAt, now: context.date))
+                                                    .font(.footnote.weight(.semibold))
+                                                    .foregroundStyle(.secondary)
+                                                    .monospacedDigit()
+                                            }
+                                            .id(item.publishAt)
+                                        }
                                         if item.state == .failed {
                                             Text(item.plainFailureReason)
                                                 .font(.footnote)
@@ -289,7 +343,7 @@ struct DraftsView: View {
         .navigationTitle("Drafts")
         // Inline like the rest of the app: an inherited large title stuck over the first row.
         .navigationBarTitleDisplayMode(.inline)
-        .modulaPinnedTopBar { draftsFilterBar }
+        .modulaPinnedTopBar { draftsFilterBar(library: library) }
         .animation(reduceMotion ? nil : .snappy(duration: 0.3), value: filter)
         .accessibilityIdentifier("drafts.root")
         .confirmationDialog(
@@ -315,7 +369,12 @@ struct DraftsView: View {
             get: { timeMachineDraftID.map { TimeMachineTarget(id: $0) } },
             set: { timeMachineDraftID = $0?.id }
         )) { target in
-            DraftTimeMachineSheet(draftID: target.id)
+            Group {
+                ModulaSheet(sizing: .form) {
+                    DraftTimeMachineSheet(draftID: target.id)
+                }
+            }
+            .modulaSheetStyle()
         }
         .confirmationDialog(
             pendingCancelScheduled?.state == .failed
@@ -344,26 +403,31 @@ struct DraftsView: View {
                 : "It won’t publish at the scheduled time.")
         }
         .sheet(item: $rescheduleTarget) { item in
-            NavigationStack {
-                PostScheduleSheet(
-                    // A failed post's time is in the past, outside the
-                    // picker's range: start from the sheet's own default.
-                    initial: item.state == .failed ? nil : item.publishAt,
-                    policy: app.creationCapabilities.schedulePolicy,
-                    onSave: { date in
-                        Task {
-                            if item.state == .failed {
-                                await app.scheduledPosts.retry(id: item.id, publishAt: date)
-                            } else {
-                                await app.scheduledPosts.reschedule(id: item.id, to: date)
-                            }
-                        }
-                        rescheduleTarget = nil
-                    },
-                    onClear: { rescheduleTarget = nil },
-                    onCancel: { rescheduleTarget = nil }
-                )
+            Group {
+                ModulaSheet(sizing: .full) {
+                    NavigationStack {
+                        PostScheduleSheet(
+                            // A failed post's time is in the past, outside the
+                            // picker's range: start from the sheet's own default.
+                            initial: item.state == .failed ? nil : item.publishAt,
+                            policy: app.creationCapabilities.schedulePolicy,
+                            onSave: { date in
+                                Task {
+                                    if item.state == .failed {
+                                        await app.scheduledPosts.retry(id: item.id, publishAt: date)
+                                    } else {
+                                        await app.scheduledPosts.reschedule(id: item.id, to: date)
+                                    }
+                                }
+                                rescheduleTarget = nil
+                            },
+                            onClear: { rescheduleTarget = nil },
+                            onCancel: { rescheduleTarget = nil }
+                        )
+                    }
+                }
             }
+            .modulaSheetStyle()
         }
     }
 
@@ -387,8 +451,8 @@ struct DraftsView: View {
         }
     }
 
-    private var syncExceptions: [String] {
-        let all = app.drafts.libraryItems.filter { syncEnabled(for: $0.kind) }
+    private func syncExceptions(in library: [DraftLibraryItem]) -> [String] {
+        let all = library.filter { syncEnabled(for: $0.kind) }
         func line(_ count: Int, _ one: String, _ many: String) -> String? {
             count == 0 ? nil : "\(count) \(count == 1 ? one : many)"
         }
@@ -446,7 +510,7 @@ struct DraftsView: View {
         switch kind {
         case .post:
             app.drafts.pendingResumeID = id
-            app.navigation.presented = .composer(.post)
+            app.navigation.present(.composer(.post))
         case .inMail:
             // Resume this exact draft (not always the primary one).
             app.drafts.pendingResumeID = id
@@ -470,13 +534,12 @@ struct DraftsView: View {
     /// change the segments' intrinsic widths, and the whole bar shifts. A width gate would
     /// not fix it: 402-440 pt phones (including the 440 pt iPhone 17 Pro Max) sit in the
     /// flip zone, so the bar stays scrolling on every width and the thumb does the moving.
-    private var draftsFilterBar: some View {
-        let items = app.drafts.libraryItems
+    private func draftsFilterBar(library: [DraftLibraryItem]) -> some View {
         let counts: [DraftLibraryFilter: Int] = [
-            .all: items.count,
-            .posts: items.filter { $0.kind == .post }.count,
-            .stories: items.filter { $0.kind == .story }.count,
-            .inMail: items.filter { $0.kind == .inMail }.count,
+            .all: library.count,
+            .posts: library.filter { $0.kind == .post }.count,
+            .stories: library.filter { $0.kind == .story }.count,
+            .inMail: library.filter { $0.kind == .inMail }.count,
             .reels: 0
         ]
         return ModulaSegmentedControl(
@@ -567,12 +630,13 @@ struct DraftRow: View {
         .accessibilityHint("Continue draft")
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             Button("Continue", systemImage: "arrow.right.circle", action: onContinue)
-                .tint(.accentColor)
+                .tint(ModulaSwipeTint.blue.color)
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button("Delete", role: .destructive, action: onDelete)
-            Button("Continue", action: onContinue)
-                .tint(.accentColor)
+            Button("Delete", systemImage: "trash", role: .destructive, action: onDelete)
+            .tint(ModulaSwipeTint.red.color)
+            Button("Continue", systemImage: "arrow.right.circle", action: onContinue)
+                .tint(ModulaSwipeTint.blue.color)
         }
         .contextMenu {
             Button("Continue", systemImage: "arrow.right.circle", action: onContinue)

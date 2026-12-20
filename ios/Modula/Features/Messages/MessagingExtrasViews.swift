@@ -111,6 +111,7 @@ struct ChatPinnedMessagesList: View {
                         Button("Unpin", systemImage: "pin.slash", role: .destructive) {
                             extras.unpin(pin.id, in: conversationID)
                         }
+                        .tint(ModulaSwipeTint.red.color)
                     }
                 }
             }
@@ -196,7 +197,7 @@ struct ChatScheduleSheet: View {
                     Section("Scheduled") {
                         ForEach(items) { item in
                             VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
-                                Text(item.text).lineLimit(3)
+                                Text(MessagePreviewText.plain(item.text)).lineLimit(3)
                                 HStack(spacing: 6) {
                                     if item.failed {
                                         Label("Couldn't send", systemImage: "exclamationmark.circle").foregroundStyle(.red)
@@ -211,15 +212,18 @@ struct ChatScheduleSheet: View {
                             .accessibilityElement(children: .combine)
                             .swipeActions {
                                 Button("Cancel", systemImage: "trash", role: .destructive) { extras.cancelScheduled(item.id) }
+                                .tint(ModulaSwipeTint.red.color)
                                 Button("Reschedule", systemImage: "clock.arrow.circlepath") {
                                     reschedulingID = item.id
                                     rescheduleAt = max(item.sendAt, Date().addingTimeInterval(60 * 60))
                                 }
+                                .tint(ModulaSwipeTint.blue.color)
                                 if item.failed {
                                     Button("Retry", systemImage: "arrow.clockwise") {
                                         extras.retryScheduled(item.id)
                                         Task { await extras.dispatchDue(using: app.messaging) }
                                     }
+                                    .tint(ModulaSwipeTint.green.color)
                                 }
                             }
                             .contextMenu {
@@ -243,7 +247,7 @@ struct ChatScheduleSheet: View {
                 if let reschedulingID,
                    let item = extras.scheduled(for: conversationID).first(where: { $0.id == reschedulingID }) {
                     Section("Reschedule") {
-                        Text(item.text).lineLimit(3)
+                        Text(MessagePreviewText.plain(item.text)).lineLimit(3)
                         DatePicker("Send at", selection: $rescheduleAt,
                                    in: Date().addingTimeInterval(MessageScheduleStore.minLead)...Date().addingTimeInterval(MessageScheduleStore.maxLead))
                         Button {
@@ -339,23 +343,6 @@ struct MessagingScheduleDispatcher: ViewModifier {
 extension View {
     func messagingScheduleDispatcher() -> some View { modifier(MessagingScheduleDispatcher()) }
 
-    /// Small glass toast for local chat tools (pinned, reminder set, scheduled).
-    func messagingExtrasToast() -> some View { modifier(MessagingExtrasToastModifier()) }
-}
-
-private struct MessagingExtrasToastModifier: ViewModifier {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func body(content: Content) -> some View {
-        content.overlay(alignment: .top) {
-            if let toast = MessagingExtras.shared.toast {
-                ModulaInlineToast(text: toast, font: .subheadline.weight(.semibold), minHeight: 40)
-                    .padding(.top, ModulaSpacing.xs)
-                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-            }
-        }
-        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: MessagingExtras.shared.toast)
-    }
 }
 
 // MARK: - Quick replies
@@ -405,7 +392,13 @@ struct IdentifiedMessageText: Identifiable {
     let text: String
 }
 
-struct MessageTextSelectionSheet: View {
+/// Find 607: the one explicit selection mode, for a message body and
+/// for a checked post body alike. Exactly one selectable `Text`
+/// holds the body, so a selection cannot cross into a header, quote
+/// or caption that is not in this view at all; Copy all is the
+/// explicit whole-body door for anyone who does not want to drag
+/// handles, and Done is always in the toolbar.
+struct ModulaSelectableTextSheet: View {
     let text: String
     @Environment(\.dismiss) private var dismiss
 
@@ -417,6 +410,8 @@ struct MessageTextSelectionSheet: View {
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(ModulaLayout.contentInset)
+                    .accessibilityIdentifier("text.selection.body")
+                    .accessibilityHint("Long press to select part of the text, or use Copy all.")
             }
             .navigationTitle("Select text")
             .navigationBarTitleDisplayMode(.inline)
@@ -428,6 +423,7 @@ struct MessageTextSelectionSheet: View {
                         HapticEngine.shared.play(.confirmation)
                         dismiss()
                     }
+                    .accessibilityIdentifier("text.selection.copyAll")
                 }
             }
         }
@@ -518,7 +514,7 @@ struct ConversationExtrasPresenter: ViewModifier {
                 Group {
                     // Shared-sheet step 5.
                     ModulaSheet(sizing: .form) {
-                        MessageTextSelectionSheet(text: item.text)
+                        ModulaSelectableTextSheet(text: item.text)
                     }
                 }
                 .modulaSheetStyle()
@@ -532,7 +528,14 @@ struct ConversationExtrasPresenter: ViewModifier {
                 }
                 .modulaSheetStyle()
             }
-            .sheet(isPresented: $showSchedule) { ChatScheduleSheet(conversationID: conversationID) }
+            .sheet(isPresented: $showSchedule) {
+                Group {
+                    ModulaSheet(sizing: .form) {
+                        ChatScheduleSheet(conversationID: conversationID)
+                    }
+                }
+                .modulaSheetStyle()
+            }
             .translationPresentation(isPresented: $showTranslate, text: translateText)
             .onAppear { MessagingExtras.shared.clearUnreadMark(conversationID) }
             .onChange(of: conversationID) { _, id in MessagingExtras.shared.clearUnreadMark(id) }

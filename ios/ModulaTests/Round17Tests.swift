@@ -261,3 +261,32 @@ final class VoiceRecorderReviewTests: XCTestCase {
 /// Outside the MainActor test class: the destination closure is a plain
 /// closure, exactly as the composer hands it over.
 private final class RecordingSentProbe { var urls: [URL] = [] }
+
+/// Find 240, comment voice scrub maths. Written, not run in this slice.
+final class CommentVoiceScrubTests: XCTestCase {
+    func testFractionClampsAndRefusesAWidthlessTrack() {
+        XCTAssertEqual(CommentVoiceScrub.fraction(x: 50, width: 100), 0.5)
+        XCTAssertEqual(CommentVoiceScrub.fraction(x: -20, width: 100), 0)
+        XCTAssertEqual(CommentVoiceScrub.fraction(x: 140, width: 100), 1)
+        XCTAssertNil(CommentVoiceScrub.fraction(x: 10, width: 0))
+        XCTAssertNil(CommentVoiceScrub.fraction(x: .nan, width: 100))
+    }
+
+    func testSeekTimeNeverFinishesTheNoteOrInventsOne() {
+        XCTAssertEqual(CommentVoiceScrub.seekTime(fraction: 0.5, duration: 40), 20)
+        XCTAssertEqual(CommentVoiceScrub.seekTime(fraction: 1, duration: 40), 39.95, accuracy: 0.0001)
+        XCTAssertEqual(CommentVoiceScrub.seekTime(fraction: 2, duration: 40), 39.95, accuracy: 0.0001)
+        XCTAssertEqual(CommentVoiceScrub.seekTime(fraction: -1, duration: 40), 0)
+        XCTAssertEqual(CommentVoiceScrub.seekTime(fraction: 0.5, duration: 0), 0)
+        XCTAssertEqual(CommentVoiceScrub.seekTime(fraction: .nan, duration: 40), 0)
+    }
+
+    func testRatesCycleAndAbsentPeaksStayAbsent() {
+        XCTAssertEqual(CommentVoiceScrub.nextRate(1), 1.5)
+        XCTAssertEqual(CommentVoiceScrub.nextRate(1.5), 2)
+        XCTAssertEqual(CommentVoiceScrub.nextRate(2), 1)
+        XCTAssertEqual(CommentVoiceScrub.rateTitle(1.5), "1.5×")
+        XCTAssertNil(CommentVoiceScrub.levels([]), "no peaks sent means no waveform drawn")
+        XCTAssertEqual(CommentVoiceScrub.levels([0, 50, 100, 140, -5]), [0, 0.5, 1, 1, 0])
+    }
+}

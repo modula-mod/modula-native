@@ -12,13 +12,23 @@ protocol ProfileRepository: Sendable {
     func unblock(profileID: ProfileID) async throws
     func mute(profileID: ProfileID) async throws
     func unmute(profileID: ProfileID) async throws
+    func mutedIdentities() async throws -> IdentityMuteList
     func report(profileID: ProfileID, category: String, details: String?) async throws
     func updateMe(_ draft: ProfileEditDraft, original: ProfileEditDraft?) async throws -> ModulaProfile
-    func uploadOwnMedia(kind: ProfileMediaKind, image: PreparedImage) async throws -> ModulaProfile
+    func uploadOwnMedia(kind: ProfileMediaKind, image: PreparedImage, altText: String?) async throws -> ModulaProfile
     func removeOwnMedia(kind: ProfileMediaKind) async throws -> ModulaProfile
 }
 
-actor GreenfieldProfileRepository: ProfileRepository {
+/// The mute read and writes alone, so ProfileStore -- the one owner
+/// of the shared mute cache -- can be exercised against a fake
+/// without a network, and every caller routes through the store.
+protocol IdentityMuteService: Sendable {
+    func mute(profileID: ProfileID) async throws
+    func unmute(profileID: ProfileID) async throws
+    func mutedIdentities() async throws -> IdentityMuteList
+}
+
+actor GreenfieldProfileRepository: ProfileRepository, IdentityMuteService {
     private let client: GreenfieldClient
     private let mediaUploader: GreenfieldMediaUploader
     private var profileCache: [String: ModulaProfile] = [:]
@@ -89,13 +99,35 @@ actor GreenfieldProfileRepository: ProfileRepository {
     }
 
     func posts(_ identity: ProfileIdentity, handle: String, cursor: String?) async throws -> ProfilePostPage {
+        try await posts(identity, handle: handle, cursor: cursor,
+                        query: IdentityPostQuery(view: .all, sort: .recent))
+    }
+
+    /// One identity shelf view, asked of the server by name. The
+    /// standing query sends no parameters, exactly as before.
+    func posts(_ identity: ProfileIdentity, handle: String, cursor: String?,
+               query: IdentityPostQuery) async throws -> ProfilePostPage {
         var path = "/v1/profiles/\(Self.pathEscaped(handle))/posts?limit=20"
+        if !query.isStanding {
+            path += "&view=\(query.view.rawValue)&sort=\(query.sort.rawValue)"
+        }
         if let cursor, let encoded = Self.queryEscaped(cursor) {
             path += "&cursor=\(encoded)"
         }
         let value = try await client.json("GET", path: path)
         let page = ProfilePayloadDecoder.postPage(from: value)
+        // The capability gate: a most-liked page the server did not
+        // confirm applying is refused whole, never shown as a
+        // re-sorted recent subset and never paged by recency.
+        guard query.isConfirmed(by: page) else {
+            throw ProfileRepositoryError.unavailable
+        }
         let key = cacheKey(identity, handle: handle)
+        // Only the standing page is the cached posts page; a view
+        // must never be served later as all posts.
+        if !query.isStanding {
+            return page
+        }
         if cursor == nil {
             postsCache[key] = page
         } else if var existing = postsCache[key] {
@@ -128,7 +160,12 @@ actor GreenfieldProfileRepository: ProfileRepository {
             path: "/v1/profiles/\(Self.pathEscaped(handle))/followers",
             handle: handle,
             cursor: cursor,
-            cache: .followers
+            cache: .followers,
+            // People you know first (find 410), by your own follow
+            // edges. An older server ignores it and answers its
+            // standing order with its own cursor and no echo, and
+            // the headings stay off until the echo confirms it.
+            extraQuery: "order=known-first"
         )
     }
 
@@ -181,6 +218,15 @@ actor GreenfieldProfileRepository: ProfileRepository {
         )
     }
 
+    /// The viewer's mutes, from the one production read that knows
+    /// them. The profile DTO carries no mute flag, which is why the
+    /// identity menu used to say Mute forever.
+    func mutedIdentities() async throws -> IdentityMuteList {
+        let value: JSONValue = try await client.authenticatedJSON(
+            "GET", path: "/v1/accounts/me/mutes")
+        return try IdentityMuteList.decode(value)
+    }
+
     func report(profileID: ProfileID, category: String, details: String?) async throws {
         var body: [String: JSONValue] = [
             "targetType": .string("profile"),
@@ -213,7 +259,7 @@ actor GreenfieldProfileRepository: ProfileRepository {
         return profile
     }
 
-    func uploadOwnMedia(kind: ProfileMediaKind, image: PreparedImage) async throws -> ModulaProfile {
+    func uploadOwnMedia(kind: ProfileMediaKind, image: PreparedImage, altText: String?) async throws -> ModulaProfile {
         var prepared = PreparedMedia(
             id: "profile-\(kind.rawValue)-\(UUID().uuidString)",
             kind: .image,
@@ -226,10 +272,15 @@ actor GreenfieldProfileRepository: ProfileRepository {
         prepared.height = image.height
         let uploaded = try await mediaUploader.upload(prepared, progress: { _ in }, sessionCreated: { _, _ in })
         do {
+            var body: [String: JSONValue] = ["attachmentId": .string(uploaded.remoteID)]
+            // Sent only when the identity-media capability was really
+            // there and the person wrote one (server #558, held): the
+            // production bind keeps exactly the body it always had.
+            if let altText, !altText.isEmpty { body["altText"] = .string(altText) }
             let value: JSONValue = try await client.authenticatedJSON(
                 "POST",
                 path: "/v1/profiles/me/\(kind.rawValue)",
-                body: .object(["attachmentId": .string(uploaded.remoteID)])
+                body: .object(body)
             )
             return try decodedOwnProfile(value)
         } catch {
@@ -277,9 +328,11 @@ actor GreenfieldProfileRepository: ProfileRepository {
         path base: String,
         handle: String,
         cursor: String?,
-        cache: PeopleCache
+        cache: PeopleCache,
+        extraQuery: String? = nil
     ) async throws -> ProfilePeoplePage {
         var path = "\(base)?limit=30"
+        if let extraQuery { path += "&\(extraQuery)" }
         if let cursor, let encoded = Self.queryEscaped(cursor) {
             path += "&cursor=\(encoded)"
         }
@@ -404,6 +457,9 @@ enum ProfileEditPayload {
             body["website"] = value.isEmpty ? .null : .object([
                 "url": .string(value), "label": .string(draft.websiteLabel), "visibility": .string("public")
             ])
+        }
+        if changed(draft.coverColour, original?.coverColour) {
+            body["coverColour"] = draft.coverColour.map(JSONValue.string) ?? .null
         }
         if let version = draft.expectedVersion {
             body["expectedVersion"] = .number(Double(version))

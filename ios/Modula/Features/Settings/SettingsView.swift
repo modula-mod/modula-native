@@ -15,8 +15,9 @@ struct SettingsGroup<Content: View>: View {
                 Text(title).font(.footnote.weight(.semibold)).tracking(0.4).foregroundStyle(.secondary)
                     .textCase(.uppercase).padding(.leading, 14)
                     // M05: a real heading, so the VoiceOver Headings rotor can
-                    // move group to group on a long Settings page.
-                    .accessibilityAddTraits(.isHeader)
+                    // move group to group on a long Settings page. Find 802
+                    // adds the level the trait alone never carried.
+                    .modulaHeading()
                     .settingsAnchor(ifPresent: anchor)
             }
             SettingsGlassCard { content }
@@ -36,6 +37,7 @@ struct SettingsToggleCard<Content: View>: View {
     @ViewBuilder var content: Content
     @Environment(AppEnvironment.self) private var app
     @Environment(\.settingsInsideCard) private var insideCard
+    @AppStorage("settings.accessibility.passengerCalm") private var passengerCalm = false
 
     var body: some View {
         Group {
@@ -51,18 +53,47 @@ struct SettingsToggleCard<Content: View>: View {
         .tint(.primary)
     }
 
-    /// 52pt rows; dividers stay hairlines (the minHeight used to apply to each divider too,
-    /// which spaced Push › Notify me about rows ~110pt apart).
+    /// 52pt rows (62 in Passenger Calm, find 516); dividers stay hairlines
+    /// (the minHeight used to apply to each divider too, which spaced
+    /// Push › Notify me about rows ~110pt apart).
+    /// Find 666: the card reads its resolved composition as a whole, so a
+    /// conditional row that resolved away cannot leave a stray divider at
+    /// an edge or doubled against its neighbour. Bounded Settings cards
+    /// only; never a lazy list, and no business logic hides here.
     private var rows: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(subviews: content) { row in
-                if row.containerValues.settingsIsDivider {
-                    row
-                } else {
-                    row.frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            Group(subviews: content) { subviews in
+                let kept = SettingsCardComposition.keptIndices(
+                    isDivider: subviews.map { $0.containerValues.settingsIsDivider })
+                ForEach(kept.map { subviews[$0] }) { row in
+                    if row.containerValues.settingsIsDivider {
+                        row
+                    } else {
+                        row.frame(maxWidth: .infinity,
+                                  minHeight: ModulaPassengerCalm.settingsRowMinHeight(enabled: passengerCalm),
+                                  alignment: .leading)
+                    }
                 }
             }
         }
+    }
+}
+
+/// Find 666, pure: which resolved subviews a Settings card keeps. Rows
+/// always; a divider only between two rows, never leading, trailing or
+/// doubled.
+enum SettingsCardComposition {
+    static func keptIndices(isDivider: [Bool]) -> [Int] {
+        var kept: [Int] = []
+        for (index, divider) in isDivider.enumerated() {
+            if !divider {
+                kept.append(index)
+            } else if let last = kept.last, !isDivider[last],
+                      isDivider[(index + 1)...].contains(false) {
+                kept.append(index)
+            }
+        }
+        return kept
     }
 }
 
@@ -85,8 +116,8 @@ extension ContainerValues {
     @Entry var settingsIsDivider: Bool = false
 }
 
-/// Round 23: was a pass-through wrapper view; now the same type as `SettingsTileRow` (same arguments).
-typealias SettingsNavigationRow = SettingsTileRow
+/// Round 23's `SettingsNavigationRow` was a pass-through alias of the tile row;
+/// phase 2 folded both spellings into `ModulaListRow` (`.settingsTile`).
 
 struct SettingsRouteView: View {
     let route: SettingsRoute
@@ -412,10 +443,10 @@ struct SettingsView: View {
                         ForEach(groups, id: \.category) { group in
                             SettingsGroup(title: group.category) {
                                 ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
-                                    SettingsTileRow(title: item.title, subtitle: searchSubtitle(item, category: group.category, values: values), symbol: item.symbol, highlight: query) {
+                                    ModulaListRow(title: item.title, subtitle: searchSubtitle(item, category: group.category, values: values), symbol: item.symbol, action: {
                                         SettingsRecentSearches.add(query)
                                         openSearchResult(item)
-                                    }
+                                    }, style: .settingsTile, highlight: query)
                                     if index < group.items.count - 1 { SettingsDivider() }
                                 }
                             }
@@ -431,7 +462,7 @@ struct SettingsView: View {
 
                     if identityAvatarURL == nil, app.auth.account != nil {
                         SettingsGroup(title: "") {
-                            SettingsTileRow(title: "Set identity photo", symbol: "camera.fill") { openProfileEdit() }
+                            ModulaListRow(title: "Set identity photo", symbol: "camera.fill", action: { openProfileEdit() }, style: .settingsTile)
                         }
                     }
 
@@ -440,24 +471,24 @@ struct SettingsView: View {
                     molibooHero
 
                     SettingsGroup(title: "Account & Membership") {
-                        SettingsTileRow(title: "Account", symbol: "person.fill") { app.navigation.open(.settings(.account(.root))) }
-                        SettingsTileRow(title: "Profiles", subtitle: "Arrangements you can switch, export and fork", symbol: "person.crop.rectangle.stack") { showsProfiles = true }
-                        SettingsTileRow(title: "Identities", subtitle: "Company identities you own and their transfers", value: app.identities.incomingPendingCount > 0 ? "\(app.identities.incomingPendingCount) incoming" : nil, symbol: "person.2.badge.gearshape") { showsIdentities = true }
+                        ModulaListRow(title: "Account", symbol: "person.fill", action: { app.navigation.open(.settings(.account(.root))) }, style: .settingsTile)
+                        ModulaListRow(title: "Arrangements", subtitle: "Setups you can switch, export and fork", symbol: "square.grid.2x2", action: { showsProfiles = true }, style: .settingsTile)
+                        ModulaListRow(title: "Identities", subtitle: "Company identities you own and their transfers", symbol: "person.2.badge.gearshape", action: { showsIdentities = true }, style: .settingsTile, value: app.identities.incomingPendingCount > 0 ? "\(app.identities.incomingPendingCount) incoming" : nil)
                         SettingsDivider()
-                        SettingsTileRow(title: "Insights", subtitle: "How your posts are doing", symbol: "chart.line.uptrend.xyaxis") {
+                        ModulaListRow(title: "Insights", subtitle: "How your posts are doing", symbol: "chart.line.uptrend.xyaxis", action: {
                             app.navigation.open(.settings(.creator(.insights)))
-                        }
+                        }, style: .settingsTile)
                         if PremiumFeatureFlags.premiumEnabled() {
                             SettingsDivider()
-                            SettingsTileRow(title: "Modula Premium", value: PremiumEntitlementStore.shared.plan.shortTitle, symbol: "sun.horizon.fill") {
+                            ModulaListRow(title: "Modula Premium", symbol: "sun.horizon.fill", action: {
                                 app.navigation.open(.settings(.premium(.root)))
-                            }
+                            }, style: .settingsTile, value: PremiumEntitlementStore.shared.plan.shortTitle)
                             .accessibilityIdentifier("settings.premium")
                         }
                         SettingsDivider()
-                        SettingsTileRow(title: "Verification", symbol: "checkmark.seal.fill") {
+                        ModulaListRow(title: "Verification", symbol: "checkmark.seal.fill", action: {
                             app.navigation.open(.settings(.verification))
-                        }
+                        }, style: .settingsTile)
                         .accessibilityIdentifier("settings.verification.open")
                     }
 
@@ -465,82 +496,91 @@ struct SettingsView: View {
 
                     SettingsGroup(title: "Appearance & Accessibility") {
                             // A plain row into the Appearance page (the inline preview block is gone).
-                            SettingsTileRow(title: "Appearance", value: themeValue, symbol: "paintbrush.fill") { app.navigation.open(.settings(.appearance(.root))) }
+                            ModulaListRow(title: "Appearance", symbol: "paintbrush.fill", action: { app.navigation.open(.settings(.appearance(.root))) }, style: .settingsTile, value: themeValue)
                                 .accessibilityIdentifier("settings.appearance")
                             SettingsDivider()
-                            SettingsTileRow(title: "Personalisation", symbol: "slider.horizontal.3") { app.navigation.open(.settings(.personalisation(.root))) }
+                            ModulaListRow(title: "Personalisation", symbol: "slider.horizontal.3", action: { app.navigation.open(.settings(.personalisation(.root))) }, style: .settingsTile)
                             SettingsDivider()
-                            SettingsTileRow(title: "Accessibility", symbol: "accessibility") { app.navigation.open(.settings(.accessibility(.root))) }
+                            ModulaListRow(title: "Accessibility", symbol: "accessibility", action: { app.navigation.open(.settings(.accessibility(.root))) }, style: .settingsTile)
                             SettingsDivider()
-                            SettingsTileRow(title: "Language", symbol: "globe") { app.navigation.open(.settings(.language(.root))) }
+                            // Find 421: data usage beside Accessibility, where
+                            // a person on a small plan looks for it, not only
+                            // under storage. Same page, same keys.
+                            ModulaListRow(title: "Data usage", subtitle: SettingsBatteryDataSummary.subtitle(dataSaver: dataSaver, pauseAutoplayOnLowPower: pauseAutoplay), symbol: "antenna.radiowaves.left.and.right", action: { app.navigation.open(.settings(.battery(.root))) }, style: .settingsTile)
+                                .accessibilityIdentifier("settings.data-usage.open")
+                            SettingsDivider()
+                            ModulaListRow(title: "Language", symbol: "globe", action: { app.navigation.open(.settings(.language(.root))) }, style: .settingsTile)
                     }
     }
 
     @ViewBuilder
     private var settingsHomeMiddle: some View {
                     SettingsGroup(title: "Notifications & Communication") {
-                        SettingsTileRow(title: "Notifications and Sounds", symbol: "bell.fill") { app.navigation.open(.settings(.notifications(.root))) }
+                        ModulaListRow(title: "Notifications and Sounds", symbol: "bell.fill", action: { app.navigation.open(.settings(.notifications(.root))) }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsTileRow(title: "Chats", symbol: "bubble.left.and.bubble.right.fill") { app.navigation.open(.settings(.chats(.root))) }
+                        ModulaListRow(title: "Chats", symbol: "bubble.left.and.bubble.right.fill", action: { app.navigation.open(.settings(.chats(.root))) }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsTileRow(title: "Audio and Haptics", symbol: "speaker.wave.2.fill") { app.navigation.open(.settings(.audio(.root))) }
+                        ModulaListRow(title: "Audio and Haptics", symbol: "speaker.wave.2.fill", action: { app.navigation.open(.settings(.audio(.root))) }, style: .settingsTile)
                     }
 
                     SettingsGroup(title: "Privacy & Security") {
-                        SettingsTileRow(title: "Privacy and Security", symbol: "lock.fill") { app.navigation.open(.settings(.privacy(.root))) }
+                        ModulaListRow(title: "Privacy and Security", symbol: "lock.fill", action: { app.navigation.open(.settings(.privacy(.root))) }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsTileRow(title: "Security Centre", symbol: "lock.shield.fill") { app.navigation.open(.settings(.privacy(.security))) }
+                        ModulaListRow(title: "Security Centre", symbol: "lock.shield.fill", action: { app.navigation.open(.settings(.privacy(.security))) }, style: .settingsTile)
                             .accessibilityIdentifier("settings.security-center.open")
                         if SettingsEligibility.decision(forRoute: .family(.root), developerMode: SettingsEligibility.currentDeveloperMode) != .hidden {
                             SettingsDivider()
-                            SettingsTileRow(title: "Family Centre", symbol: "figure.2.and.child.holdinghands") { app.navigation.open(.settings(.family(.root))) }
+                            ModulaListRow(title: "Family Centre", symbol: "figure.2.and.child.holdinghands", action: { app.navigation.open(.settings(.family(.root))) }, style: .settingsTile)
                                 .accessibilityIdentifier("settings.family-centre.open")
                         }
                         SettingsDivider()
-                        SettingsTileRow(title: "Privacy Dashboard", symbol: "checkmark.shield.fill") { showsPrivacyDashboard = true }
+                        ModulaListRow(title: "Privacy Dashboard", symbol: "checkmark.shield.fill", action: { showsPrivacyDashboard = true }, style: .settingsTile)
                             .accessibilityIdentifier("settings.privacy-dashboard.open")
                     }
 
                     SettingsGroup(title: "Content, Social & Activity") {
-                        SettingsTileRow(title: "Saved", symbol: "bookmark.fill") { app.navigation.open(.saved(.root)) }
+                        ModulaListRow(title: "Saved", symbol: "bookmark.fill", action: { app.navigation.open(.saved(.root)) }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsTileRow(title: "Recent Activity", value: app.activity.state(for: .all).unreadCount.flatMap { $0 > 0 ? "\($0) new" : nil }, symbol: "clock.fill") { app.navigation.open(.activity(.all)) }
+                        ModulaListRow(title: "Recent Activity", symbol: "clock.fill", action: { app.navigation.open(.activity(.all)) }, style: .settingsTile, value: app.activity.state(for: .all).unreadCount.flatMap { $0 > 0 ? "\($0) new" : nil })
                         SettingsDivider()
-                        SettingsTileRow(title: "Feed", value: feedValue, symbol: "rectangle.stack.fill") { app.navigation.open(.settings(.feed(.root))) }
+                        ModulaListRow(title: "Feed", symbol: "rectangle.stack.fill", action: { app.navigation.open(.settings(.feed(.root))) }, style: .settingsTile, value: feedValue)
                         SettingsDivider()
-                        SettingsTileRow(title: "Media and Camera", symbol: "photo.on.rectangle.angled") { app.navigation.open(.settings(.media(.root))) }
+                        ModulaListRow(title: "Media and Camera", symbol: "photo.on.rectangle.angled", action: { app.navigation.open(.settings(.media(.root))) }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsTileRow(title: "Gestures, Typing and Sharing", symbol: "hand.draw.fill") { app.navigation.open(.settings(.gestures(.root))) }
+                        ModulaListRow(title: "Gestures, Typing and Sharing", symbol: "hand.draw.fill", action: { app.navigation.open(.settings(.gestures(.root))) }, style: .settingsTile)
                     }
 
+                    // modula Money: absent for a normal user until a fresh
+                    // server status says payments are real; a marked,
+                    // not-working preview in a developer build.
+                    MoneyPanelDoor()
+
                     SettingsGroup(title: "Modules & Intelligence") {
-                        SettingsTileRow(title: "Modules", value: "\(app.catalogue.installedIDs.count)", symbol: "shippingbox.fill") { app.navigation.open(.settings(.modules(.root))) }
+                        ModulaListRow(title: "Modules", symbol: "shippingbox.fill", action: { app.navigation.open(.settings(.modules(.root))) }, style: .settingsTile, value: "\(app.catalogue.installedIDs.count)")
                         SettingsDivider()
-                        SettingsTileRow(title: "Finance",
-                                        value: app.catalogue.installations[FinanceBridge.moduleID]?.isRunnable == true ? "Installed"
+                        ModulaListRow(title: "Finance", symbol: "banknote.fill", action: { showsFinance = true }, style: .settingsTile, value: app.catalogue.installations[FinanceBridge.moduleID]?.isRunnable == true ? "Installed"
                                             : app.catalogue.product(FinanceBridge.moduleID) != nil ? "In Product Hub"
-                                            : app.catalogue.loaded ? "Not yet available" : nil,
-                                        symbol: "banknote.fill") { showsFinance = true }
+                                            : app.catalogue.loaded ? "Not yet available" : nil)
                             .accessibilityHint("Creator earnings, invoices and bookkeeping. Opens an explanation; nothing is installed from here unless Finance is a real catalogue product.")
                             .accessibilityIdentifier("settings.finance")
                         SettingsDivider()
-                        SettingsTileRow(title: "Intelligence", value: intelligenceStatus, symbol: "brain") { app.navigation.open(.settings(.intelligence(.root))) }
+                        ModulaListRow(title: "Intelligence", symbol: "brain", action: { app.navigation.open(.settings(.intelligence(.root))) }, style: .settingsTile, value: intelligenceStatus)
                     }
 
                     SettingsGroup(title: "Devices, Storage & Sync") {
-                        SettingsTileRow(title: "Devices", symbol: "laptopcomputer") { app.navigation.open(.settings(.account(.sessions))) }
+                        ModulaListRow(title: "Devices", symbol: "laptopcomputer", action: { app.navigation.open(.settings(.account(.sessions))) }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsTileRow(title: "Data and Storage", symbol: "internaldrive.fill") { app.navigation.open(.settings(.dataStorage(.root))) }
+                        ModulaListRow(title: "Data and Storage", symbol: "internaldrive.fill", action: { app.navigation.open(.settings(.dataStorage(.root))) }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsTileRow(title: "Storage & Downloads", symbol: "square.stack.3d.up.fill") { app.navigation.open(.settings(.dataStorage(.packages))) }
+                        ModulaListRow(title: "Storage & Downloads", symbol: "square.stack.3d.up.fill", action: { app.navigation.open(.settings(.dataStorage(.packages))) }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsTileRow(title: SettingsBatteryDataSummary.title, subtitle: SettingsBatteryDataSummary.subtitle(dataSaver: dataSaver, pauseAutoplayOnLowPower: pauseAutoplay), symbol: "battery.100.bolt") { app.navigation.open(.settings(.battery(.root))) }
+                        ModulaListRow(title: SettingsBatteryDataSummary.title, subtitle: SettingsBatteryDataSummary.subtitle(dataSaver: dataSaver, pauseAutoplayOnLowPower: pauseAutoplay), symbol: "battery.100.bolt", action: { app.navigation.open(.settings(.battery(.root))) }, style: .settingsTile)
                             .accessibilityIdentifier("settings.battery-data.open")
                         // Atlas v5.0 M-01: after Devices/Storage, before Help & About.
                         // Listable as an honest explanation, never a working command.
                         if SettingsEligibility.decision(forRoute: .migration(.root), developerMode: SettingsEligibility.currentDeveloperMode) != .hidden {
                             SettingsDivider()
-                            SettingsTileRow(title: "Migration", value: "Not yet available", symbol: "arrow.triangle.swap") { app.navigation.open(.settings(.migration(.root))) }
+                            ModulaListRow(title: "Migration", symbol: "arrow.triangle.swap", action: { app.navigation.open(.settings(.migration(.root))) }, style: .settingsTile, value: "Not yet available")
                                 .accessibilityHint("Explanation only. Moving your account to another GreenField node is not available yet.")
                                 .accessibilityIdentifier("settings.migration")
                         }
@@ -550,13 +590,13 @@ struct SettingsView: View {
     @ViewBuilder
     private var settingsHomeBottom: some View {
                     SettingsGroup(title: "Help, Legal & About") {
-                        SettingsTileRow(title: "Help and Status", symbol: "questionmark.bubble.fill") { app.navigation.open(.settings(.help(.root))) }
+                        ModulaListRow(title: "Help and Status", symbol: "questionmark.bubble.fill", action: { app.navigation.open(.settings(.help(.root))) }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsTileRow(title: "What’s New", symbol: "sparkles") { app.navigation.open(.settings(.whatsNew(.root))) }
+                        ModulaListRow(title: "What’s New", symbol: "sparkles", action: { app.navigation.open(.settings(.whatsNew(.root))) }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsTileRow(title: "About", value: shortVersion, symbol: "info.circle.fill") { app.navigation.open(.settings(.about(.root))) }
+                        ModulaListRow(title: "About", symbol: "info.circle.fill", action: { app.navigation.open(.settings(.about(.root))) }, style: .settingsTile, value: shortVersion)
                         SettingsDivider()
-                        SettingsTileRow(title: "Changed Settings", value: changedCount == 0 ? "None" : "\(changedCount)", symbol: "arrow.uturn.backward.circle.fill") { showsChanged = true }
+                        ModulaListRow(title: "Changed Settings", symbol: "arrow.uturn.backward.circle.fill", action: { showsChanged = true }, style: .settingsTile, value: changedCount == 0 ? "None" : "\(changedCount)")
                             .accessibilityHint("Settings on this device that differ from their defaults")
                             .accessibilityIdentifier("settings.changed.open")
                     }
@@ -567,7 +607,7 @@ struct SettingsView: View {
                         SettingsDivider()
                         row("Labs", "flask.fill", value: nil, .labs(.root))
                         SettingsDivider()
-                        SettingsTileRow(title: "Component Catalog", symbol: "square.grid.3x3.fill") { app.navigation.open(.developer(.components)) }
+                        ModulaListRow(title: "Component Catalog", symbol: "square.grid.3x3.fill", action: { app.navigation.open(.developer(.components)) }, style: .settingsTile)
                         SettingsDivider()
                         row("Runtime diagnostics", "stethoscope", value: nil, .developer(.runtime))
                             .accessibilityIdentifier("settings.runtime")
@@ -602,9 +642,9 @@ struct SettingsView: View {
                                 Text("Signing out clears the session on this device. You can sign back in any time.")
                             }
                             SettingsDivider()
-                            SettingsTileRow(title: "Delete Account", symbol: "trash.fill") {
+                            ModulaListRow(title: "Delete Account", symbol: "trash.fill", action: {
                                 app.navigation.open(.settings(.account(.deleteAccount)))
-                            }
+                            }, style: .settingsTile)
                             .accessibilityIdentifier("settings.delete-account")
                         }
                     }
@@ -745,11 +785,11 @@ struct SettingsView: View {
 
     /// Developer rows: each gets its own symbol and colour tile (they all looked like the same puzzle piece).
     private func tinted(_ title: String, _ symbol: String, _ tint: Color, _ route: SettingsRoute) -> some View {
-        SettingsTileRow(title: title, symbol: symbol) { app.navigation.open(.settings(route)) }
+        ModulaListRow(title: title, symbol: symbol, action: { app.navigation.open(.settings(route)) }, style: .settingsTile)
     }
 
     private func row(_ title: String, _ symbol: String, value: String?, _ route: SettingsRoute) -> some View {
-        SettingsTileRow(title: title, value: value, symbol: symbol) { app.navigation.open(.settings(route)) }
+        ModulaListRow(title: title, symbol: symbol, action: { app.navigation.open(.settings(route)) }, style: .settingsTile, value: value)
     }
 
     private var themeValue: String {
@@ -911,7 +951,7 @@ struct SettingsView: View {
     }
 
     private func category(_ title: String, _ subtitle: String, _ symbol: String, _ route: SettingsRoute) -> some View {
-        SettingsNavigationRow(title: title, subtitle: subtitle, symbol: symbol) { app.navigation.open(.settings(route)) }
+        ModulaListRow(title: title, subtitle: subtitle, symbol: symbol, action: { app.navigation.open(.settings(route)) }, style: .settingsTile)
     }
 
     private func sectionHeader(_ title: String) -> some View {
@@ -1028,7 +1068,7 @@ struct SettingsView: View {
     private var suggestedGroup: some View {
         SettingsGroup(title: "Suggested") {
             ForEach(Array(Self.suggestions.enumerated()), id: \.element.0) { index, suggestion in
-                SettingsTileRow(title: suggestion.0, symbol: suggestion.1) { query = suggestion.0 }
+                ModulaListRow(title: suggestion.0, symbol: suggestion.1, action: { query = suggestion.0 }, style: .settingsTile)
                 if index < Self.suggestions.count - 1 { SettingsDivider() }
             }
         }
@@ -1346,40 +1386,331 @@ struct AppearancePreviewScreen: View {
     }
 }
 
+// MARK: - App icon (alternate icons)
+//
+// The picker is the only door to UIApplication's alternate-icon API.
+// iOS shows its own confirmation after a successful change, and
+// UIApplication.alternateIconName is the truth: the picker reads it on
+// appear and reconciles the stored AppearanceStore.appIcon cache
+// against it, never the other way round. Every variant is the real
+// modula flower — the primary artwork and the generated alternate icon
+// sets in the asset catalogue share the same source image.
+
+enum AppIconService {
+    static var supportsAlternateIcons: Bool {
+        UIApplication.shared.supportsAlternateIcons
+    }
+
+    static var currentIcon: AppearanceStore.AppIcon {
+        AppearanceStore.AppIcon.fromAlternateIconName(UIApplication.shared.alternateIconName)
+    }
+
+    /// Applies an icon. The completion runs on the main actor with a
+    /// plain-words refusal when iOS declines, or nil on success.
+    static func apply(_ icon: AppearanceStore.AppIcon,
+                      completion: @escaping @MainActor (String?) -> Void) {
+        guard UIApplication.shared.supportsAlternateIcons else {
+            Task { @MainActor in
+                completion("This iPhone does not let apps change their Home Screen icon.")
+            }
+            return
+        }
+        UIApplication.shared.setAlternateIconName(icon.alternateIconName) { error in
+            Task { @MainActor in
+                if let error {
+                    completion("iOS could not change the icon: \(error.localizedDescription)")
+                } else {
+                    completion(nil)
+                }
+            }
+        }
+    }
+}
+
 struct AppIconPickerView: View {
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var activeIcon: AppearanceStore.AppIcon = .default
+    @State private var refusal: String?
+    @State private var applying = false
+
+    private var groups: [(section: AppearanceStore.AppIconSection, icons: [AppearanceStore.AppIcon])] {
+        AppearanceStore.AppIcon.groupedBySection
+    }
+
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: AppIconGridMetrics.tileSpacing),
+              count: AppIconGridMetrics.columnCount)
+    }
 
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 132), spacing: 18)], spacing: 18) {
-                Button {
-                    app.appearance.appIcon = .default
-                    HapticEngine.shared.play(.selection)
-                } label: {
-                    VStack(spacing: 10) {
-                        Image("ModulaAppIcon")
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 96, height: 96)
-                            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-                        Label("Default", systemImage: "checkmark.circle.fill").font(.headline)
+            VStack(alignment: .leading, spacing: 24) {
+                Text("Choose a custom app icon for your device's home screen. Change it any time.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                previewHeader
+
+                ForEach(groups, id: \.section) { group in
+                    VStack(alignment: .leading, spacing: 16) {
+                        sectionHeader(group.section)
+
+                        LazyVGrid(columns: columns, spacing: AppIconGridMetrics.rowSpacing) {
+                            ForEach(group.icons) { icon in
+                                iconTile(icon)
+                            }
+                        }
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .background(.background, in: RoundedRectangle(cornerRadius: 20))
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(.isSelected)
+
+                if !AppIconService.supportsAlternateIcons {
+                    Text("This iPhone does not let apps change their Home Screen icon, so these icons cannot be applied.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("appicon.unsupported-note")
+                }
             }
-            .padding(18)
-            Text("Only the approved production icon is available. Alternate icons will appear here after their device assets pass visual review.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 18)
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 24)
         }
-        .modulaSoftScrollEdge()
-        .modulaCanvas()
         .navigationTitle("App Icon")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            // The system value wins: the icon may have been changed in a
+            // previous session, so the stored cache follows it.
+            activeIcon = AppIconService.currentIcon
+            if app.appearance.appIcon != activeIcon {
+                app.appearance.appIcon = activeIcon
+            }
+        }
+        .alert("Icon not changed", isPresented: Binding(
+            get: { refusal != nil },
+            set: { if !$0 { refusal = nil } }
+        )) {
+            Button("OK") { refusal = nil }
+        } message: {
+            Text(refusal ?? "")
+        }
+    }
+
+    /// The icon the phone is wearing, shown large on a soft wash of
+    /// its own light — the one fancy surface on the page; the grid
+    /// below stays calm. The artwork and copy swap with an identity
+    /// content transition and the wash colours interpolate, all in a
+    /// single layer, so the old icon never ghosts through the new
+    /// one. Reduce Motion makes the swap a plain cut.
+    private var previewHeader: some View {
+        HStack(spacing: 16) {
+            Image(activeIcon.previewImageName)
+                .resizable()
+                .scaledToFill()
+                .frame(width: AppIconGridMetrics.previewSide,
+                       height: AppIconGridMetrics.previewSide)
+                .clipShape(RoundedRectangle(cornerRadius: AppIconGridMetrics.previewCornerRadius, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: AppIconGridMetrics.previewCornerRadius, style: .continuous)
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [Color.white.opacity(0.35), Color.white.opacity(0.05), Color.black.opacity(0.06)],
+                                startPoint: .top, endPoint: .bottom
+                            ),
+                            lineWidth: 1
+                        )
+                }
+                .shadow(color: .black.opacity(0.20), radius: 10, x: 0, y: 4)
+                .contentTransition(.opacity)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Your icon")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                    .tracking(0.8)
+
+                Text(activeIcon.title)
+                    .font(.headline)
+                    .contentTransition(.opacity)
+
+                Text(activeIcon.iconDescription)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .contentTransition(.opacity)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .background {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            activeIcon.glowColor.opacity(0.38),
+                            activeIcon.glowColor.opacity(0.10),
+                            Color.clear
+                        ],
+                        center: .leading,
+                        startRadius: 8,
+                        endRadius: 280
+                    )
+                )
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: activeIcon)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Your icon: \(activeIcon.title). \(activeIcon.accessibilityDescription).")
+        .accessibilityIdentifier("appicon.preview")
+    }
+
+    /// A quiet shelf title over one section of the grid: small caps,
+    /// letterspaced, with a hairline under it, plus the shelf's
+    /// explainer line where it has one.
+    private func sectionHeader(_ section: AppearanceStore.AppIconSection) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(section.title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+                .tracking(1.2)
+
+            if let subtitle = section.subtitle {
+                Text(subtitle)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Divider()
+        }
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("appicon.section.\(section.rawValue)")
+    }
+
+    /// One tile: the artwork filling a large squircle, and under it the
+    /// selection indicator — an empty ring, or the green check when this
+    /// is the icon the phone is wearing. No name caption: the artwork is
+    /// the label, exactly as it is on the Home Screen itself. Tapping
+    /// applies at once; the check moves only when iOS confirms the
+    /// change, so the grid never claims an icon the phone is not
+    /// wearing, and a refusal is shown plainly instead.
+    private func iconTile(_ icon: AppearanceStore.AppIcon) -> some View {
+        Button {
+            apply(icon)
+        } label: {
+            VStack(spacing: 10) {
+                Color.clear
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        Image(icon.previewImageName)
+                            .resizable()
+                            .scaledToFill()
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: AppIconGridMetrics.tileCornerRadius, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: AppIconGridMetrics.tileCornerRadius, style: .continuous)
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [Color.white.opacity(0.32), Color.white.opacity(0.04), Color.black.opacity(0.05)],
+                                    startPoint: .top, endPoint: .bottom
+                                ),
+                                lineWidth: 1
+                            )
+                    }
+                    .shadow(color: .black.opacity(0.18), radius: 9, x: 0, y: 4)
+                selectionIndicator(for: icon)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(AppIconTileButtonStyle(reduceMotion: reduceMotion))
+        .disabled(applying)
+        .accessibilityLabel("\(icon.title) icon. \(icon.accessibilityDescription).")
+        .accessibilityHint(icon == activeIcon ? "This is your current icon." : "Applies this icon to your Home Screen.")
+        .accessibilityAddTraits(icon == activeIcon ? [.isSelected] : [])
+        .accessibilityIdentifier("appicon.row.\(icon.rawValue)")
+    }
+
+    /// The ring under a tile, or the green check when this is the
+    /// icon the phone is wearing. The check springs in when it
+    /// lands; Reduce Motion swaps it with a plain fade.
+    @ViewBuilder
+    private func selectionIndicator(for icon: AppearanceStore.AppIcon) -> some View {
+        let isActive = AppIconGridMetrics.showsCheck(for: icon, active: activeIcon)
+        ZStack {
+            if isActive {
+                ZStack {
+                    Circle()
+                        .fill(AppIconGridMetrics.checkColour)
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                }
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
+            } else {
+                Circle()
+                    .strokeBorder(Color.secondary.opacity(0.45), lineWidth: 1.5)
+                    .transition(.opacity)
+            }
+        }
+        .frame(width: AppIconGridMetrics.indicatorDiameter,
+               height: AppIconGridMetrics.indicatorDiameter)
+        .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.35, dampingFraction: 0.55),
+                   value: isActive)
+    }
+
+    private func apply(_ icon: AppearanceStore.AppIcon) {
+        guard icon != activeIcon, !applying else { return }
+        applying = true
+        AppIconService.apply(icon) { refusalMessage in
+            applying = false
+            if let refusalMessage {
+                refusal = refusalMessage
+            } else {
+                activeIcon = icon
+                app.appearance.appIcon = icon
+                HapticEngine.shared.play(.selection)
+            }
+        }
+    }
+}
+
+/// The tile's press: a small spring bounce under the finger, so
+/// the grid answers the tap before iOS answers the apply. Reduce
+/// Motion keeps the press still.
+private struct AppIconTileButtonStyle: ButtonStyle {
+    var reduceMotion: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? AppIconGridMetrics.pressScale : 1)
+            .animation(.spring(response: 0.32, dampingFraction: 0.55), value: configuration.isPressed)
+    }
+}
+
+/// Pure layout facts for the App Icon grid, pinned by tests so the page
+/// stays the sectioned settings grid it is: three columns of large
+/// tiles, one indicator under each, and the check on the active icon
+/// only. The grid is data-driven from the sectioned variant list, so a
+/// future icon is a new case, its artwork and its section — never a
+/// layout change.
+enum AppIconGridMetrics {
+    static let columnCount = 3
+    static let tileSpacing: CGFloat = 18
+    static let rowSpacing: CGFloat = 24
+    static let tileCornerRadius: CGFloat = 26
+    static let indicatorDiameter: CGFloat = 26
+    static let previewSide: CGFloat = 84
+    static let previewCornerRadius: CGFloat = 20
+    static let pressScale: CGFloat = 0.93
+    static let checkColour = Color(red: 0.08, green: 0.72, blue: 0.38)
+
+    /// The green check marks the icon the phone is wearing — that one
+    /// and no other.
+    static func showsCheck(for icon: AppearanceStore.AppIcon,
+                           active: AppearanceStore.AppIcon) -> Bool {
+        icon == active
     }
 }
 
@@ -1467,7 +1798,7 @@ struct ComponentCatalogView: View {
                 catalog("Forms & rows") {
                     VStack {
                         ModulaSearchField(text: $query)
-                        ModulaListRow(title: "Appearance", subtitle: "Live settings", symbol: "paintpalette") {}
+                        ModulaListRow(title: "Appearance", subtitle: "Live settings", symbol: "paintpalette", action: {})
                         ModulaListRow(title: "Static information", subtitle: "No fake action", symbol: "info.circle")
                     }
                 }
@@ -1912,18 +2243,8 @@ struct CustomNavigationSettingsView: View {
         }
     }
 
-    @ViewBuilder private var toast: some View {
-        if let notice {
-            Text(notice)
-                .font(.footnote.weight(.semibold))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .modulaGlass(in: Capsule(), interactive: false)
-                .padding(.bottom, 16)
-                .transition(motionPolicy.transition(.move(edge: .bottom).combined(with: .opacity)))
-        }
-    }
+    // The notice itself is the island's (2026-12-16); nothing drawn here.
+    @ViewBuilder private var toast: some View { EmptyView() }
 
     private func presetGrid(bar: [AppTab]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -2068,12 +2389,22 @@ struct CustomNavigationSettingsView: View {
         // reorderable list edits order and enablement together.
         let display = bar.contexts + AccessoryBarContext.allCases.filter { !bar.contexts.contains($0) }
         Section {
-            optionRow("Accessory bar") {
+            optionRow("Accessory tray") {
                 ModulaSegmentedControl(
-                    segments: AccessoryBarVisibility.allCases.map { .init(id: $0, title: $0.title) },
+                    segments: AccessoryBarPresentation.allCases.map { .init(id: $0, title: $0.title) },
                     selection: animated(Binding(
-                        get: { app.appearance.accessoryBar.visibility },
-                        set: { app.appearance.accessoryBar.visibility = $0 })))
+                        get: { app.appearance.accessoryBar.presentation },
+                        set: { app.appearance.accessoryBar.presentation = $0 })))
+            }
+            .accessibilityIdentifier("custom-navigation.accessory.presentation")
+            if bar.presentation != .off {
+                optionRow("Where") {
+                    ModulaSegmentedControl(
+                        segments: AccessoryBarVisibility.scopes.map { .init(id: $0, title: $0.title) },
+                        selection: animated(Binding(
+                            get: { app.appearance.accessoryBar.visibility },
+                            set: { app.appearance.accessoryBar.visibility = $0 })))
+                }
             }
             ForEach(display) { context in
                 accessoryContextRow(context, bar: bar)
@@ -2093,7 +2424,7 @@ struct CustomNavigationSettingsView: View {
         } header: {
             Text("Accessory bar & panels")
         } footer: {
-            Text("The first context is the one the bar rests on. Drag to reorder. On the bar you can swipe sideways to change context and up to show everything — or always tap the context name and the chevron. Tools lives on Home; other tabs show Modules and Quick. Swipe up on your identity for its panel, hold it for the choice above, and swipe a panel's header down to close it — you can always tap outside instead.")
+            Text("On demand keeps one bar: tap the small handle above it, or pull it up, and the tray appears with the same contexts and actions, smaller. Swipe it down, tap the handle again, or choose an action to put it away; holding Home opens it too. Always show is the permanent bar, exactly as it was. The first context is the one the tray opens on. Drag to reorder. Swipe sideways to change context and up to show everything — or always tap the context name and the chevron. Tools lives on Home; other tabs show Modules and Quick. Swipe up on your identity for its panel, hold it for the choice above, and swipe a panel's header down to close it — you can always tap outside instead.")
         }
     }
 
@@ -2138,7 +2469,7 @@ struct CustomNavigationSettingsView: View {
             contexts.append(context)
         } else {
             guard contexts.count > 1 else {
-                flash("Keep at least one context, or turn the accessory bar off")
+                flash("Keep at least one context, or turn the accessory tray off")
                 return
             }
             contexts.removeAll { $0 == context }
@@ -2168,15 +2499,35 @@ struct CustomNavigationSettingsView: View {
             // compact-on-scroll exists nowhere), so the row is gone rather
             // than lying. The stored field stays for a slice that builds
             // size with its metrics; labels, tint and haptics are live.
-            optionRow("Badges") {
-                ModulaSegmentedControl(segments: TabBadgeStyle.allCases.map { .init(id: $0, title: $0.title) }, selection: animated($custom.badgeStyle))
+            // Find 1000: each pinned tab that has something real to
+            // count chooses for itself, in bar order. A tab the bar
+            // has no count for gets no row and no invented dot.
+            let badged = app.appearance.tabBar.filter(\.hasTabBadge)
+            if badged.isEmpty {
+                Text("No tab in your bar has a badge. Activity, Chats and Drafts are the tabs that can.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .listRowBackground(CustomNavigationRowGlass())
+                    .accessibilityIdentifier("custom-navigation.badges.none")
+            } else {
+                ForEach(badged) { tab in
+                    optionRow("\(tab.title) badge") {
+                        ModulaSegmentedControl(
+                            segments: TabBadgeStyle.allCases.map { .init(id: $0, title: $0.title) },
+                            selection: animated(Binding(
+                                get: { custom.badgeStyle(for: tab) },
+                                set: { custom.setBadgeStyle($0, for: tab) })))
+                        .accessibilityIdentifier("custom-navigation.badge.\(tab.rawValue)")
+                    }
+                }
             }
             Toggle("Show labels", isOn: animated($custom.showLabels))
                 .listRowBackground(CustomNavigationRowGlass())
         } header: {
             Text("Look")
         } footer: {
-            Text("Labels off keeps the same bar and the same touch targets, icons only.")
+            Text("A badge choice changes that tab only, not notifications or the app icon. Activity and Chats count unread items; Drafts counts unsent drafts on this iPhone. Labels off keeps the same bar and the same touch targets, icons only.")
         }
     }
 
@@ -2267,8 +2618,8 @@ struct CustomNavigationSettingsView: View {
         if custom.haptics { HapticEngine.shared.play(.warning) }
         noticeToken += 1
         let token = noticeToken
-        withAnimation(motionPolicy.animation(.snappy)) { notice = message }
-        UIAccessibility.post(notification: .announcement, argument: message)
+        notice = message
+        ModulaToastCenter.shared.show(message, symbol: "exclamationmark.triangle", tone: .warning)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
             guard token == noticeToken else { return }
             // The automatic dismissal follows the same policy as the
@@ -2506,7 +2857,7 @@ struct SettingsRecentSearchesGroup: View {
             SettingsGroup(title: "Recent") {
                 VStack(spacing: 0) {
                     ForEach(Array(recents.enumerated()), id: \.element) { index, q in
-                        SettingsTileRow(title: q, symbol: "clock.arrow.circlepath") { pick(q) }
+                        ModulaListRow(title: q, symbol: "clock.arrow.circlepath", action: { pick(q) }, style: .settingsTile)
                             .contextMenu {
                                 Button(role: .destructive) {
                                     SettingsRecentSearches.remove(q)

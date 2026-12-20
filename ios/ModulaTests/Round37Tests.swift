@@ -269,11 +269,36 @@ final class ReelsOverhaulTests: XCTestCase {
     }
 
     func testVideoLayoutFillsPortraitAndFitsExtremeRatios() {
-        XCTAssertEqual(ReelVideoLayout.resolve(width: 1080, height: 1920), .fill)
+        // Page-shaped video fills; 9:16 no longer loses a fifth of its
+        // width to the crop (2026-12-17).
+        XCTAssertEqual(ReelVideoLayout.resolve(width: 1179, height: 2556), .fill)
+        XCTAssertEqual(ReelVideoLayout.resolve(width: 1080, height: 1920), .fitWithBackdrop)
         XCTAssertEqual(ReelVideoLayout.resolve(width: 1080, height: 1350), .fitWithBackdrop)
         XCTAssertEqual(ReelVideoLayout.resolve(width: 1920, height: 1080), .fitWithBackdrop)
         XCTAssertEqual(ReelVideoLayout.resolve(width: nil, height: nil), .fitWithBackdrop)
         XCTAssertEqual(ReelVideoLayout.resolve(width: 0, height: 1920), .fitWithBackdrop)
+    }
+
+    func testPlaybackPresentationNeverFallsThroughToBlankPage() {
+        func resolve(_ state: MediaPlaybackState, active: Bool = true, allowed: Bool = true,
+                     availability: ReelVideoAvailability = .playable, enabled: Bool = true,
+                     hold: Bool = false) -> ReelPlaybackPresentation {
+            ReelPlaybackPresentation.resolve(isActive: active, playbackAllowed: allowed,
+                videoPlaybackEnabled: enabled, availability: availability, state: state, holdPaused: hold)
+        }
+        XCTAssertEqual(resolve(.idle), .loading)
+        XCTAssertEqual(resolve(.preparing), .loading)
+        XCTAssertEqual(resolve(.stalled), .buffering)
+        XCTAssertEqual(resolve(.failed), .failed)
+        XCTAssertEqual(resolve(.ready), .playGlyph)
+        XCTAssertEqual(resolve(.paused), .none, "a tapped pause is transient feedback, not a permanent glyph")
+        XCTAssertEqual(resolve(.playing), .none)
+        XCTAssertEqual(resolve(.idle, availability: .unavailable), .unavailable)
+        XCTAssertEqual(resolve(.idle, availability: .processing), .processing)
+        XCTAssertEqual(resolve(.idle, enabled: false), .unavailable)
+        XCTAssertEqual(resolve(.idle, active: false), .none)
+        XCTAssertEqual(resolve(.idle, allowed: false), .none)
+        XCTAssertEqual(resolve(.ready, hold: true), .none)
     }
 
     func testPagingDedupeCursorHideAndLoadMore() {

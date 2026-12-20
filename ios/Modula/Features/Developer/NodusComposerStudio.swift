@@ -338,6 +338,11 @@ final class NodusDictation: ObservableObject {
     /// therefore never start a second chain.
     @Published private(set) var isPending = false
     @Published var status: String?
+    /// Find 436: the microphone's own level, 0...1, measured from the
+    /// buffers already feeding on-device recognition. Zero whenever the
+    /// microphone is off — a surface bound to it can never ripple over
+    /// silence it invented.
+    @Published private(set) var audioLevel: Double = 0
     private let recognizer = SFSpeechRecognizer()
     private let engine = AVAudioEngine()
     private var request: SFSpeechAudioBufferRecognitionRequest?
@@ -367,9 +372,19 @@ final class NodusDictation: ObservableObject {
     /// (composers, search, Nodus; tap, hold and VoiceOver share this path)
     /// instead of fighting the note for the audio session.
     private let keptRecordingIsRunning: @MainActor () -> Bool
+    /// The Speech Recognition permission request, answering whether it
+    /// was authorised. Injected only so a test can hold the answer
+    /// pending — the exact window in which a dismissed sheet or a
+    /// withdrawn consent must still be able to cancel the session —
+    /// without an iOS permission prompt. The real path is the default.
+    private let requestSpeechAuthorization: (@escaping (Bool) -> Void) -> Void
 
-    init(keptRecordingIsRunning: @escaping @MainActor () -> Bool = { ModulaRecordingLayer.shared.isKeptRecordingRunning }) {
+    init(keptRecordingIsRunning: @escaping @MainActor () -> Bool = { ModulaRecordingLayer.shared.isKeptRecordingRunning },
+         requestSpeechAuthorization: @escaping (@escaping (Bool) -> Void) -> Void = { handler in
+             SFSpeechRecognizer.requestAuthorization { handler($0 == .authorized) }
+         }) {
         self.keptRecordingIsRunning = keptRecordingIsRunning
+        self.requestSpeechAuthorization = requestSpeechAuthorization
     }
 
     /// Refusal must not go through stop(): its teardown deactivates the
@@ -381,6 +396,7 @@ final class NodusDictation: ObservableObject {
         activeGeneration = nil
         isPending = false
         isFinishing = false
+        audioLevel = 0
         sessionStartingText = nil
         sessionApply = nil
         task?.cancel()
@@ -404,12 +420,18 @@ final class NodusDictation: ObservableObject {
     /// recognition with `requiresOnDeviceRecognition`, never a server
     /// fallback and never an invented transcript. Where on-device
     /// recognition is unavailable, voice input stays off and says so.
+    /// Returns the session this start created, or nil when no session
+    /// was started (one is already listening or pending, or a kept
+    /// recording owns the microphone). A host that keeps the session
+    /// can end exactly its own — pending included — and never an
+    /// unrelated one it did not start.
+    @discardableResult
     func startListening(current: @escaping () -> String, apply: @escaping (String) -> Void,
-                        listeningStatus: String = NodusDictation.defaultListeningStatus) {
-        guard !isListening, !isPending else { return }
+                        listeningStatus: String = NodusDictation.defaultListeningStatus) -> Int? {
+        guard !isListening, !isPending else { return nil }
         guard !keptRecordingIsRunning() else {
             refuseWhileKeptRecording()
-            return
+            return nil
         }
         // A still-finishing session is superseded outright: its generation
         // dies here, so its final result can never land in this session.
@@ -418,10 +440,10 @@ final class NodusDictation: ObservableObject {
         let generation = nextGeneration
         activeGeneration = generation
         isPending = true
-        SFSpeechRecognizer.requestAuthorization { auth in
+        requestSpeechAuthorization { authorized in
             DispatchQueue.main.async {
                 guard self.activeGeneration == generation else { return }
-                guard auth == .authorized else {
+                guard authorized else {
                     self.stop()
                     self.status = "Voice input stays off until Speech Recognition is allowed in iOS Settings"
                     return
@@ -430,6 +452,33 @@ final class NodusDictation: ObservableObject {
                                        apply: apply, listeningStatus: listeningStatus)
             }
         }
+        return generation
+    }
+
+    /// Whether `session` is still the live one — pending, listening or
+    /// finishing its last word. A session superseded, stopped or never
+    /// started here is not.
+    func isSessionActive(_ session: Int?) -> Bool {
+        guard let session else { return false }
+        return activeGeneration == session
+    }
+
+    /// Ends exactly this session, whatever phase it is in: a pending
+    /// permission chain is hard-stopped so its late answer can never
+    /// open the microphone, a listening one finishes its last word,
+    /// and one already finishing is left to land it (its microphone
+    /// is already off). Any other session is untouched.
+    func finishSession(_ session: Int?) {
+        guard isSessionActive(session), !isFinishing else { return }
+        finish()
+    }
+
+    /// Hard-stops exactly this session — consent withdrawn, so no
+    /// final result may write afterwards either. Any other session
+    /// is untouched.
+    func stopSession(_ session: Int?) {
+        guard isSessionActive(session) else { return }
+        stop()
     }
 
     private func requestMicrophone(generation: Int, current: @escaping () -> String,
@@ -485,6 +534,7 @@ final class NodusDictation: ObservableObject {
         }
         isListening = false
         isFinishing = true
+        audioLevel = 0
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
         request?.endAudio()
@@ -515,6 +565,7 @@ final class NodusDictation: ObservableObject {
         request = nil
         task = nil
         isListening = false
+        audioLevel = 0
         if status == listeningStatusText { status = nil }
         listeningStatusText = nil
         // Hosts stop dictation on close whether or not it ever listened
@@ -556,8 +607,10 @@ final class NodusDictation: ObservableObject {
             try session.setActive(true, options: .notifyOthersOnDeactivation)
             let input = engine.inputNode
             let format = input.outputFormat(forBus: 0)
-            input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
                 request.append(buffer)
+                let level = NodusDictation.level(of: buffer)
+                Task { @MainActor in self?.noteAudioLevel(level, generation: generation) }
             }
             engine.prepare()
             try engine.start()
@@ -604,6 +657,31 @@ final class NodusDictation: ObservableObject {
             }
         }
     }
+
+    /// Only the listening generation may move the meter, and only by a
+    /// step worth redrawing for.
+    private func noteAudioLevel(_ level: Double, generation: Int) {
+        guard activeGeneration == generation, isListening else { return }
+        if abs(level - audioLevel) > 0.015 || level == 0 { audioLevel = level }
+    }
+
+    /// RMS of the first channel, mapped from a -50 dB floor so ordinary
+    /// speech uses most of the range. No samples is silence, not a guess.
+    nonisolated static func level(of buffer: AVAudioPCMBuffer) -> Double {
+        guard let channel = buffer.floatChannelData?.pointee, buffer.frameLength > 0 else { return 0 }
+        var sum = 0.0
+        for index in 0..<Int(buffer.frameLength) {
+            let sample = Double(channel[index])
+            sum += sample * sample
+        }
+        return normalisedLevel(rms: (sum / Double(buffer.frameLength)).squareRoot())
+    }
+
+    nonisolated static func normalisedLevel(rms: Double) -> Double {
+        guard rms > 0 else { return 0 }
+        let decibels = 20 * log10(rms)
+        return min(1, max(0, (decibels + 50) / 50))
+    }
 }
 
 /// One voice-input control: tap to start/stop (the visible, accessible
@@ -629,7 +707,7 @@ struct ModulaVoiceInputControl: View {
         Image(systemName: dictation.isListening ? "mic.fill" : "mic")
             .font(.system(size: 17, weight: .semibold))
             .foregroundStyle(dictation.isListening ? Color.red : Color.secondary)
-            .symbolEffect(.variableColor.iterative, isActive: dictation.isListening && !reduceMotion)
+            .symbolEffect(.variableColor.iterative, isActive: dictation.isListening && !ModulaEffectGate.reduceMotion(reduceMotion))
             .frame(width: 36, height: 44)
             .contentShape(Rectangle())
             .gesture(pressGesture)
@@ -1687,6 +1765,248 @@ struct NodusFunctionsSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { ModulaCloseButton(style: .toolbar) } }
             .accessibilityIdentifier("nodus.chat.functions")
         }
+    }
+}
+
+
+// MARK: - Find 436: dot-grid ripple tied to a real signal
+
+/// The ripple's arithmetic, kept pure so it can be tested without a
+/// microphone. `signal` is a measured microphone level or a finger
+/// actually on the grid; with no signal every dot rests at its own size,
+/// and under Reduce Motion the grid is still whatever the signal does.
+enum ModulaDotRipple {
+    static func scale(distance: Double, signal: Double, intensity: Double,
+                      reduceMotion: Bool) -> Double {
+        guard !reduceMotion else { return 1 }
+        let signal = min(1, max(0, signal))
+        let intensity = min(1, max(0, intensity))
+        guard signal > 0, intensity > 0 else { return 1 }
+        // The wave reaches further the louder the signal is, and rings
+        // fall away with distance instead of the whole grid swelling.
+        let reach = 60 + signal * 220
+        guard distance < reach else { return 1 }
+        let falloff = 1 - distance / reach
+        let ring = 0.5 + 0.5 * cos(distance / 18)
+        return 1 + signal * intensity * falloff * ring * 1.8
+    }
+}
+
+struct ModulaDotGridRipple: View {
+    /// Measured microphone level, 0...1 (zero when not listening).
+    let audioLevel: Double
+    let intensity: Double
+    let colour: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Where a finger is on the grid right now, in unit space, and
+    /// whether one is there at all. Touch is the other real signal.
+    @State private var touch: CGPoint?
+
+    var body: some View {
+        GeometryReader { proxy in
+            let size = proxy.size
+            let centre = touch.map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
+                ?? CGPoint(x: size.width / 2, y: size.height / 2)
+            let signal = max(audioLevel, touch == nil ? 0 : 0.65)
+            Canvas { context, canvasSize in
+                let spacing: CGFloat = 22
+                var y = spacing / 2
+                while y < canvasSize.height {
+                    var x = spacing / 2
+                    while x < canvasSize.width {
+                        let distance = Double(hypot(x - centre.x, y - centre.y))
+                        let scale = ModulaDotRipple.scale(distance: distance, signal: signal,
+                                                          intensity: intensity,
+                                                          reduceMotion: reduceMotion)
+                        let radius = 2.2 * scale
+                        let rect = CGRect(x: x - radius, y: y - radius,
+                                          width: radius * 2, height: radius * 2)
+                        context.fill(Path(ellipseIn: rect),
+                                     with: .color(colour.opacity(0.25 + 0.35 * min(1, scale - 1))))
+                        x += spacing
+                    }
+                    y += spacing
+                }
+            }
+            .contentShape(Rectangle())
+            // Simultaneous, so a finger on the grid ripples it without
+            // trapping the sheet's own scrolling.
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        guard size.width > 0, size.height > 0 else { return }
+                        touch = CGPoint(x: min(1, max(0, value.location.x / size.width)),
+                                        y: min(1, max(0, value.location.y / size.height)))
+                    }
+                    .onEnded { _ in touch = nil }
+            )
+        }
+        // Decoration over nothing essential: the level and the recording
+        // state are spoken in words beside it.
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Find 439: voice entry with peeking context cards
+
+/// One real piece of context already attached to this Moliboo chat.
+/// Cards are built only from that chat's own state; encrypted message
+/// chats are never read here, so nothing can cross that boundary.
+struct MolibooVoiceContextCard: Identifiable, Equatable, Sendable {
+    let id: String
+    let title: String
+    let detail: String
+    let symbol: String
+}
+
+/// Talking to your Moliboo, with what is already in the chat shown
+/// before a word is spoken. The microphone feeds on-device recognition
+/// only (`NodusDictation` refuses a server fallback), the transcript
+/// lands in the draft, and nothing is sent until the person taps Send
+/// in the chat themselves. Consent is asked on every opening and never
+/// remembered.
+struct MolibooVoiceEntryView: View {
+    let cards: [MolibooVoiceContextCard]
+    let draft: String
+    let accent: Color
+    @ObservedObject var dictation: NodusDictation
+    /// Starts dictation and hands back the session it created, if any.
+    var onTalk: () -> Int?
+    @Environment(\.dismiss) private var dismiss
+    @State private var consented = false
+    /// The session this sheet started, and only that one. Closing the
+    /// sheet or withdrawing consent ends it in every phase — a pending
+    /// permission answer included — while a composer session that was
+    /// already running when the sheet opened is never touched.
+    @State private var sheetSession: Int?
+
+    private var isOwnSession: Bool { dictation.isSessionActive(sheetSession) }
+    private var isOwnListening: Bool { isOwnSession && dictation.isListening }
+    @AppStorage("moliboo.voice.rippleIntensity") private var intensity = 0.7
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+                    Text("What is already in this chat")
+                        .font(.headline)
+                    if cards.isEmpty {
+                        Text("Nothing is attached to this chat yet.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    } else {
+                        // Peeking carousel: the next card shows its edge, so
+                        // the row reads as more to see without a hidden gesture.
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: ModulaSpacing.sm) {
+                                ForEach(cards) { card in
+                                    VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+                                        Image(systemName: card.symbol)
+                                            .font(.title3).foregroundStyle(accent)
+                                        Text(card.title).font(.subheadline.weight(.semibold))
+                                        Text(card.detail).font(.caption)
+                                            .foregroundStyle(.secondary)
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(ModulaSpacing.sm)
+                                    // A floor, not a fixed height: the card grows
+                                    // rather than truncating at large Dynamic Type.
+                                    .frame(width: 230, alignment: .topLeading)
+                                    .frame(minHeight: 132, alignment: .topLeading)
+                                    .background(.quaternary.opacity(0.5),
+                                                in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                    .accessibilityElement(children: .combine)
+                                }
+                            }
+                            .padding(.horizontal, 2)
+                        }
+                        .accessibilityIdentifier("moliboo.voice.context")
+                    }
+                    Text("These cards are this Moliboo chat's own context. Talking sends none of it anywhere, and your end-to-end encrypted chats are never read here.")
+                        .font(.footnote).foregroundStyle(.secondary)
+
+                    ModulaDotGridRipple(audioLevel: isOwnListening ? dictation.audioLevel : 0,
+                                        intensity: intensity, colour: accent)
+                        .frame(height: 170)
+                        .background(.quaternary.opacity(0.3),
+                                    in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    HStack {
+                        Text("Ripple").font(.subheadline)
+                        Slider(value: $intensity, in: 0...1)
+                            .accessibilityLabel("Ripple intensity")
+                            .accessibilityIdentifier("moliboo.voice.ripple")
+                    }
+
+                    if isOwnListening {
+                        Label("Listening on this iPhone", systemImage: "mic.fill")
+                            .font(.subheadline.weight(.semibold)).foregroundStyle(.red)
+                    } else if isOwnSession && dictation.isPending {
+                        Text("Waiting for iOS to answer the microphone permission. Nothing is listening yet.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else if dictation.isListening || dictation.isPending {
+                        Text("Voice input is already running in the chat, so this sheet will not start a second one.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else if let status = dictation.status {
+                        Text(status).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    if !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        VStack(alignment: .leading, spacing: ModulaSpacing.xxs) {
+                            Text("In your draft").font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Text(draft).font(.subheadline)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(ModulaSpacing.sm)
+                        .background(.quaternary.opacity(0.5),
+                                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+
+                    // Never disabled: withdrawing consent is honoured in
+                    // every phase, a pending permission answer included.
+                    Toggle("Transcribe my voice on this iPhone into the draft", isOn: $consented)
+                        .font(.subheadline)
+                        .onChange(of: consented) { _, isOn in
+                            guard !isOn else { return }
+                            dictation.stopSession(sheetSession)
+                            sheetSession = nil
+                        }
+                        .accessibilityHint("Asked again every time. Audio is not uploaded, and nothing is sent until you tap Send in the chat.")
+                        .accessibilityIdentifier("moliboo.voice.consent")
+
+                    Button {
+                        if isOwnListening {
+                            dictation.finishSession(sheetSession)
+                        } else {
+                            sheetSession = onTalk()
+                        }
+                    } label: {
+                        Label(isOwnListening ? "Stop" : "Talk",
+                              systemImage: isOwnListening ? "stop.fill" : "mic.fill")
+                            .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
+                    }
+                    .buttonStyle(.modulaPrimary)
+                    .disabled(!isOwnListening && (!consented || dictation.isPending || dictation.isListening))
+                    .accessibilityIdentifier("moliboo.voice.talk")
+                    Text("Nothing is sent by talking. Your words go into the draft, and only your own Send tap in the chat sends them.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                .padding(ModulaSpacing.md)
+            }
+            .navigationTitle("Talk to your Moliboo")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { dismiss() }
+                        .accessibilityIdentifier("moliboo.voice.close")
+                }
+            }
+        }
+        .onAppear { consented = false }
+        // Swiping the sheet away must never leave a live microphone
+        // behind it, nor a pending permission chain that could open
+        // one late: this sheet's own session is ended unconditionally
+        // (finishing keeps the words already heard), and a session the
+        // sheet did not start is left exactly as it was.
+        .onDisappear { dictation.finishSession(sheetSession) }
     }
 }
 // End of Release-shipped Nodus Chat surface.

@@ -98,16 +98,21 @@ struct ReelRemixEditorView: View {
             }
             .task { await loadSettings() }
             .sheet(isPresented: $showTemplates) {
-                ReelTemplatePickerView(selected: template, kind: kind) { picked in
-                    template = picked
-                    if let picked {
-                        // Server templates declare no kind; never invent one.
-                        if let declared = picked.declaredKind { kind = declared }
-                        if caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            caption = picked.captionPrompt
+                Group {
+                    ModulaSheet(sizing: .form) {
+                        ReelTemplatePickerView(selected: template, kind: kind) { picked in
+                            template = picked
+                            if let picked {
+                                // Server templates declare no kind; never invent one.
+                                if let declared = picked.declaredKind { kind = declared }
+                                if caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    caption = picked.captionPrompt
+                                }
+                            }
                         }
                     }
                 }
+                .modulaSheetStyle()
             }
         }
     }
@@ -243,7 +248,7 @@ struct ReelRemixEditorView: View {
                 .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .disabled(savedDraft?.isImmutable == true)
                 .accessibilityIdentifier("reels.remix.caption")
-            Text("Kept with this draft only — it is not sent to the composer and nothing is credited automatically. To credit the creator, type “\(kind.attributionLine(creatorHandle: source.creator.handle))” and your caption in the composer itself.")
+            Text("Kept with this draft only — it is not sent to the composer. Once the server links your video, the reel itself carries a credit back to the original while that original stays public; your own words are still yours to add, so to credit the creator in the caption, type “\(kind.attributionLine(creatorHandle: source.creator.handle))” and your caption in the composer itself.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -822,9 +827,10 @@ struct ReelRemixDraftsView: View {
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("reels.draft.\(draft.id)")
                         .swipeActions {
-                            Button("Delete", role: .destructive) {
+                            Button("Delete", systemImage: "trash", role: .destructive) {
                                 ReelRemixDraftStore.shared.remove(draft)
                             }
+                            .tint(ModulaSwipeTint.red.color)
                         }
                         if let candidate = draft.linkCandidate {
                             candidateSection(draft: draft, candidate: candidate)
@@ -859,9 +865,14 @@ struct ReelRemixDraftsView: View {
             }
             .task { syncFailure = await app.reels.syncServerSeries() }
             .sheet(item: $editingDraft) { draft in
-                if let reel = app.reels.reel(id: draft.sourceReelID) {
-                    ReelRemixEditorView(source: reel, draft: draft)
+                Group {
+                    ModulaSheet(sizing: .full) {
+                        if let reel = app.reels.reel(id: draft.sourceReelID) {
+                            ReelRemixEditorView(source: reel, draft: draft)
+                        }
+                    }
                 }
+                .modulaSheetStyle()
             }
         }
     }

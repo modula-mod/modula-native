@@ -172,6 +172,7 @@ final class CallTests: XCTestCase {
     func testErrorCopy() {
         XCTAssertEqual(CallCopy.errorMessage(APIError.rejected(409, "CONFLICT")), "They’re on another call, or this call already ended.")
         XCTAssertEqual(CallCopy.errorMessage(APIError.rejected(503, "CAPABILITY_UNAVAILABLE")), "Calls aren’t available right now.")
+        XCTAssertEqual(CallCopy.errorMessage(APIError.unauthenticated), "Sign in to modula to call.")
         XCTAssertEqual(CallCopy.errorMessage(URLError(.timedOut)), "Couldn’t connect the call.")
     }
 

@@ -110,17 +110,902 @@ struct StoryAvatar: View {
     }
 }
 
+// MARK: - Stories liquid morph (Andrei, 2026-12-16 21:03)
+//
+// "When we swipe down from them... it opens like cards? Like to
+// expand. In a way but to morph like liquid." The compact circles
+// stay the default, because vertical space matters; a deliberate
+// vertical drag that starts on the row itself grows the same items
+// into tall cards, and the same drag upwards melts them back. One
+// progress value drives every measure -- body size and corner, the
+// ring becoming the card edge, the avatar travelling to the top
+// leading corner, the name travelling inside -- so there is no
+// swap at any point, only the one cell changing shape under the
+// finger. The pattern (tall card, avatar ring, name at the foot,
+// a create card) is the familiar one; the drawing, colours and
+// motion are modula's own.
+//
+// Data truth, checked in the code before building this: the rail
+// (`GET /v1/stories/rail`, `StoryPayloadDecoder.railEntry`) carries
+// summaries only -- group, author, ring state and item count, with
+// `items` empty until a group is hydrated by opening it (or kept
+// from a publish, `StoryStore.merge`). So a card usually has no
+// authorised preview media to show, and this must not invent one:
+// a hydrated image or poster is shown sharp, a hydrated text story
+// shows its real words, and everything else makes the one avatar
+// itself the subject on a clean gradient -- never a blurred copy
+// or a giant monogram behind it (Andrei's 2026-12-17 video), and
+// never dressed up as the story. Server PR #624 (PR-only, not yet
+// merged or deployed) adds an optional real preview to the rail
+// summary; when a rail carries one the card shows that still, and
+// when it does not nothing here changes. The dashed
+// circles in Andrei's screenshot are not stories at all -- they are
+// identities from the feed shown while the row is short -- so their
+// cards stay dashed, say "No story yet", and keep their exact tap.
+//
+// Gesture honesty: nothing here is phone-proven. The mechanism is
+// deliberately the conservative one the post swipe ended up with
+// after the axis lock was disproven on Andrei's phone: a
+// zero-duration UIKit long-press that recognises alongside
+// everything and cancels no touches, one decision per finger, and
+// only a clearly vertical drag in the one direction that can mean
+// the morph is ever claimed. Horizontal, diagonal and
+// wrong-direction fingers are rejected for their whole life, so the
+// rail scrolls sideways, the feed scrolls and the shell edges keep
+// their fingers exactly as before. Only once the morph has won are
+// the enclosing scroll views held still (`PostSwipeScrollLock`,
+// found from a real anchor inside the row), which is also what
+// keeps a claimed pull from reaching the pull-to-refresh arm
+// distance; the few points the feed drifted while the finger was
+// undecided are kept, not jumped back. Refresh is still there from
+// anywhere else on Home, and a pull that starts on the stories row
+// now means the cards, which is the feature Andrei asked for.
+
+/// Pure maths for the morph, so the decisions are testable without
+/// a finger and the view only draws what these numbers say.
+enum StoriesLiquidMorph {
+    /// Vertical travel before the morph may claim a finger. Larger
+    /// than the post swipe's 12, because this row sits inside two
+    /// scroll views and a scroll must never turn into a morph.
+    static let activationDistance: CGFloat = 18
+    /// Sideways travel that hands the finger to scrolling at once,
+    /// even before the vertical activation is reached.
+    static let sidewaysRejectionDistance: CGFloat = 12
+    /// Vertical must lead sideways by this much: every diagonal is
+    /// scrolling's.
+    static let verticalDominance: CGFloat = 2
+    /// Finger travel, past activation, that carries the whole morph.
+    static let travelDistance: CGFloat = 132
+    /// A flick this fast, in points per second, settles the morph
+    /// in the direction it was thrown.
+    static let flickVelocity: CGFloat = 650
+    /// How far an expanding drag must get to stay expanded, and the
+    /// mirror for collapsing. Hysteresis, so a drag left in the
+    /// middle returns to where it started rather than guessing.
+    static let commitProgress: CGFloat = 0.42
+
+    enum Decision: Equatable {
+        case undecided
+        case claimed
+        case rejected
+    }
+
+    /// One decision per finger. Collapsed, only a downward drag can
+    /// mean the cards, so dragging up from the row scrolls the feed
+    /// as it always has; expanded, only an upward drag can mean the
+    /// circles, so pulling down from the cards is the feed's (and
+    /// refresh's) again.
+    static func decision(translation: CGSize, wasExpanded: Bool, current: Decision) -> Decision {
+        guard current == .undecided else { return current }
+        let vertical = abs(translation.height)
+        let sideways = abs(translation.width)
+        guard vertical >= activationDistance || sideways >= sidewaysRejectionDistance else {
+            return .undecided
+        }
+        let towardsMorph = wasExpanded ? translation.height < 0 : translation.height > 0
+        guard vertical >= activationDistance,
+              vertical >= sideways * verticalDominance,
+              towardsMorph else { return .rejected }
+        return .claimed
+    }
+
+    /// Progress under the finger: 0 is circles, 1 is cards. The
+    /// activation distance is not charged twice -- the morph starts
+    /// where the finger was claimed and follows from there -- and
+    /// reversing past the start simply rests at the end it came from.
+    static func progress(translationY: CGFloat, wasExpanded: Bool) -> CGFloat {
+        let towardsMorph = wasExpanded ? -translationY : translationY
+        let travelled = min(max(towardsMorph - activationDistance, 0), travelDistance)
+        let fraction = travelled / travelDistance
+        return wasExpanded ? 1 - fraction : fraction
+    }
+
+    /// Where a released drag settles. A clear flick wins in its own
+    /// direction; otherwise the drag must have committed, or it
+    /// returns. A cancelled finger never changes anything.
+    static func settlesExpanded(progress: CGFloat, velocityY: CGFloat,
+                                wasExpanded: Bool, cancelled: Bool = false) -> Bool {
+        if cancelled { return wasExpanded }
+        if velocityY >= flickVelocity { return true }
+        if velocityY <= -flickVelocity { return false }
+        return wasExpanded ? progress > 1 - commitProgress : progress >= commitProgress
+    }
+
+    /// A fade that lives inside the morph: 0 until `start`, 1 from
+    /// `end`, smooth between, so layers arrive as the shape earns
+    /// them instead of popping at either end.
+    static func fade(_ progress: CGFloat, from start: CGFloat, to end: CGFloat) -> CGFloat {
+        guard end > start else { return progress >= end ? 1 : 0 }
+        let t = min(max((progress - start) / (end - start), 0), 1)
+        return t * t * (3 - 2 * t)
+    }
+
+    static func lerp(_ from: CGFloat, _ to: CGFloat, _ progress: CGFloat) -> CGFloat {
+        from + (to - from) * min(max(progress, 0), 1)
+    }
+
+    /// The one cell's measures at a progress. `labelHeight` is the
+    /// scaled name line, so accessibility text sizes get a taller
+    /// row at both ends instead of a clipped name.
+    struct Geometry: Equatable {
+        var cellWidth: CGFloat
+        var cellHeight: CGFloat
+        var bodyWidth: CGFloat
+        var bodyHeight: CGFloat
+        var bodyCenter: CGPoint
+        var cornerRadius: CGFloat
+        var avatarSize: CGFloat
+        var avatarCenter: CGPoint
+        var nameCenterY: CGFloat
+        var subtitleCenterY: CGFloat
+        var plusSize: CGFloat
+        var plusCenter: CGPoint
+    }
+
+    /// Where the one avatar ends up. A card with a real preview
+    /// (or your own, whose centre belongs to the plus) wears it
+    /// small in the corner; a card with no preview to show makes
+    /// the avatar itself the subject, large and centred -- one
+    /// identity mark, never a small face plus a blurred or giant
+    /// copy of it behind (Andrei's 2026-12-17 video).
+    enum AvatarPlacement: Equatable {
+        case corner
+        case hero
+    }
+
+    static let circleDiameter: CGFloat = 66
+    /// 120, not the 108 the cards were first drawn at: the foot's
+    /// subtitle pill has to hold the longest real subtitle --
+    /// "Add to your story", 94.5 pt wide in the pill's caption2
+    /// semibold -- at full size, with the pill's own padding and
+    /// a margin inside the card on either side. At 108 the pill
+    /// capped at 96 wide and left 80 pt for those 94.5 pt of
+    /// words, so the label truncated to "Add to your st\u{2026}"
+    /// (Andrei, 2026-12-18 video). The pill metrics below are
+    /// the whole contract, and a test measures every subtitle
+    /// the morph can produce against them.
+    static let cardWidth: CGFloat = 120
+    static let cardHeight: CGFloat = 176
+    /// The subtitle pill's horizontal padding, each side.
+    static let subtitlePillPadding: CGFloat = 7
+    /// The pill never sits closer than this to the card's edges.
+    static let subtitlePillSideMargin: CGFloat = 5
+    /// The widest the subtitle pill may be on a settled card.
+    static var subtitlePillMaxWidth: CGFloat { cardWidth - subtitlePillSideMargin * 2 }
+    /// The room the subtitle's words themselves get inside the
+    /// pill, before any scale factor is asked to help.
+    static var subtitleTextRoom: CGFloat { subtitlePillMaxWidth - subtitlePillPadding * 2 }
+
+    /// The windows the morph's words and outlines arrive in.
+    /// A layer may cross the body's edge, or hand over to its
+    /// card state, only inside its own window, and the windows
+    /// are short: outside them every layer sits settled in
+    /// exactly one state, so no frame carries two states at
+    /// once. The name tucks from under the circle into the
+    /// card's foot; the subtitle tucks later and is only ever
+    /// visible once it is wholly inside; the avatar's card
+    /// ring arrives with the foot instead of fading over the
+    /// body's own edge for half the travel; the resting
+    /// dashed outline hands over to the card's hairline in
+    /// sequence, never both at once.
+    static func nameTuck(_ progress: CGFloat) -> CGFloat {
+        fade(progress, from: 0.24, to: 0.46)
+    }
+
+    static func subtitleTuck(_ progress: CGFloat) -> CGFloat {
+        fade(progress, from: 0.55, to: 0.80)
+    }
+
+    /// The subtitle pill's opacity. The window opens only
+    /// once the tuck has carried the pill wholly inside the
+    /// body, so a visible pill never straddles the edge.
+    static func subtitleOpacity(_ progress: CGFloat) -> CGFloat {
+        fade(progress, from: 0.74, to: 0.92)
+    }
+
+    static func avatarRingOpacity(_ progress: CGFloat) -> CGFloat {
+        fade(progress, from: 0.45, to: 0.62)
+    }
+
+    static func edgeDashOpacity(_ progress: CGFloat) -> CGFloat {
+        1 - fade(progress, from: 0.02, to: 0.14)
+    }
+
+    static func edgeHairlineOpacity(_ progress: CGFloat) -> CGFloat {
+        fade(progress, from: 0.14, to: 0.26)
+    }
+
+    static func geometry(progress: CGFloat, labelHeight: CGFloat,
+                         avatar: AvatarPlacement = .corner) -> Geometry {
+        let p = min(max(progress, 0), 1)
+        let label = max(labelHeight, 12)
+        let collapsedWidth: CGFloat = 68
+        let collapsedHeight = circleDiameter + 5 + label
+        // Only text larger than the standard line makes the card
+        // taller, so the ordinary card is the same on every phone.
+        let expandedHeight = cardHeight + max(0, label - 16)
+        let cellWidth = lerp(collapsedWidth, cardWidth, p)
+        let cellHeight = lerp(collapsedHeight, expandedHeight, p)
+        let bodyWidth = lerp(circleDiameter, cardWidth, p)
+        let bodyHeight = lerp(circleDiameter, expandedHeight, p)
+        return Geometry(
+            cellWidth: cellWidth,
+            cellHeight: cellHeight,
+            bodyWidth: bodyWidth,
+            bodyHeight: bodyHeight,
+            // The body is centred in the cell at both ends and grows
+            // downwards from the circle, never jumping to a new slot.
+            bodyCenter: CGPoint(x: cellWidth / 2, y: bodyHeight / 2),
+            // Half the circle at rest, a card corner at the end, and
+            // never more than half the width on the way.
+            cornerRadius: min(lerp(circleDiameter / 2, 20, p), bodyWidth / 2),
+            avatarSize: avatar == .hero ? lerp(56, 74, p) : lerp(56, 38, p),
+            avatarCenter: avatar == .hero
+                ? CGPoint(x: lerp(collapsedWidth / 2, cardWidth / 2, p),
+                          y: lerp(circleDiameter / 2, expandedHeight * 0.42, p))
+                : CGPoint(x: lerp(collapsedWidth / 2, 31, p),
+                          y: lerp(circleDiameter / 2, 31, p)),
+            // The words are anchored to the body's bottom
+            // edge, not lerped through the cell on independent
+            // tracks. On independent tracks the name crossed
+            // the growing edge for the first third of every
+            // expand (and the last third of every minimise):
+            // half its glyphs on the card, half on the canvas,
+            // which is the dark-mode flash that survived the
+            // opaque ground (Andrei, 2026-12-18, second
+            // video). Anchored to the edge, each word rides at
+            // a fixed distance from it while the body is
+            // short, tucks across inside its short window, and
+            // rides the foot for the rest of the travel -- at
+            // every other progress it is wholly below the body
+            // or wholly inside it. Both settled measures are
+            // exactly what the lerps produced.
+            nameCenterY: bodyHeight + lerp(5 + label / 2, -44, nameTuck(p)),
+            subtitleCenterY: bodyHeight + lerp(5 + label, -19, subtitleTuck(p)),
+            plusSize: lerp(20, 38, p),
+            // Andrei, 2026-12-17: "The plus must go in the middle
+            // when expanding." One badge, interpolated with the
+            // same progress as everything else, from the circle's
+            // bottom trailing corner to the exact centre of the
+            // expanded card body -- and back on the way down.
+            plusCenter: CGPoint(x: lerp(57, cardWidth / 2, p),
+                                y: lerp(57, expandedHeight / 2, p))
+        )
+    }
+
+    /// What a card is made of, decided by what is real. A photo
+    /// only when the rail or a hydrated item gave one; an
+    /// identity card in modula teal when a story is live (or
+    /// yours to make) but no still was authorised; a quiet
+    /// surface card when there is no story at all, so a person
+    /// with nothing up never wears a story's colours. The dull
+    /// slabs in the 2026-12-17 video were all three drawn as one
+    /// dark gradient -- teal mixed into blacked magenta, which
+    /// meets in mauve, and slate for no story.
+    enum CardTreatment: Equatable {
+        case photo
+        case identity
+        case quiet
+
+        /// Words on a photo or on teal are white; words on the
+        /// quiet surface are the theme's own ink.
+        var wordsOnDark: Bool { self != .quiet }
+    }
+
+    static func treatment(kind: StoriesMorphKind, hasPreview: Bool) -> CardTreatment {
+        if kind == .noStory { return .quiet }
+        return hasPreview ? .photo : .identity
+    }
+
+    /// The only media a card may show as a preview: the server's
+    /// rail preview when the rail carried one (#624 -- its chosen
+    /// item wins, and a posterless video stays neutral rather than
+    /// borrowing another item's still), otherwise a hydrated item's
+    /// poster, or its own image. A video file is never handed to the
+    /// image pipeline, a text story has no photo, and a summary from
+    /// a server without previews has no preview at all.
+    static func previewURL(for group: StoryGroup) -> URL? {
+        if let railPreview = group.railPreview { return railPreview.cardImageURL }
+        guard let item = group.representative, item.kind != .text else { return nil }
+        if let poster = item.media?.posterURL { return poster }
+        return item.kind == .image ? item.media?.url : nil
+    }
+
+    /// The real words of a hydrated text story, when there are any
+    /// and no rail preview item owns the card.
+    static func previewText(for group: StoryGroup) -> String? {
+        guard group.railPreview == nil,
+              let item = group.representative, item.kind == .text,
+              let text = item.text?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else { return nil }
+        return text
+    }
+
+    /// The card's second line: only what the rail actually
+    /// reported, and never the title again. Your own live story
+    /// used to read "Your story" over "Your story" (2026-12-17
+    /// video); now it says how long is really left when every
+    /// hydrated item carries an expiry, its real count when the
+    /// rail reported more than one, and otherwise the honest
+    /// action the centred plus performs. A summary (no items)
+    /// claims no time, because it was never told one.
+    static func subtitle(for group: StoryGroup, now: Date = Date()) -> String {
+        if group.isComposerPlaceholder { return "Create story" }
+        let count = max(group.itemCount ?? 0, group.items.count)
+        if group.isOwn {
+            let expiries = group.items.compactMap(\.expiresAt)
+            if !group.needsHydration, expiries.count == group.items.count,
+               let latest = expiries.max(), latest > now {
+                let seconds = latest.timeIntervalSince(now)
+                if seconds >= 3600 { return "\(Int(seconds / 3600))h left" }
+                return "\(max(1, Int(seconds / 60)))m left"
+            }
+            if count > 1 { return "\(count) stories" }
+            return "Add to your story"
+        }
+        if count > 1 { return "\(count) stories" }
+        return group.ring == .unseen ? "Unseen" : "Seen"
+    }
+}
+
+/// Zero-size, non-interactive, and really inside the row, so scroll
+/// discovery starts from a true descendant of the rail and the feed
+/// around it (the `PostSwipeAnchor` pattern, for the same reason:
+/// a gesture representable's view is promised no such thing). Its
+/// dismantle is the deterministic teardown for a drag that never
+/// gets a terminal finger.
+private struct StoriesMorphAnchor: UIViewRepresentable {
+    var box: PostSwipeAnchorBox
+
+    func makeCoordinator() -> Coordinator { Coordinator(box: box) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        box.view = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) { box.view = view }
+
+    static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
+        coordinator.box.scrollLock.unlock()
+        if coordinator.box.view === view { coordinator.box.view = nil }
+    }
+
+    @MainActor
+    final class Coordinator {
+        let box: PostSwipeAnchorBox
+        init(box: PostSwipeAnchorBox) { self.box = box }
+    }
+}
+
+/// The morph's finger. Not a pan and not a SwiftUI drag, for the
+/// reasons `PostSwipePan` records: a pan in a scroll view's subtree
+/// must either fight the scroll pan or wait for it to fail, and a
+/// SwiftUI drag starves the scroll it is meant to observe. This
+/// recognises alongside everything, cancels no touches, decides
+/// once from translation, and holds the enclosing scroll views
+/// still only for a finger it has actually claimed -- restoring
+/// them on end, cancel, failure and teardown alike.
+struct StoriesLiquidMorphGesture: UIGestureRecognizerRepresentable {
+    var isEnabled: Bool = true
+    /// The settled state the next finger starts from, read when the
+    /// finger begins and never changed under it.
+    var expanded: Bool
+    var anchorBox: PostSwipeAnchorBox
+    var onChange: (CGFloat) -> Void
+    var onEnd: (_ translationY: CGFloat, _ velocityY: CGFloat, _ cancelled: Bool) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        Coordinator(scrollLock: anchorBox.scrollLock)
+    }
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let recognizer = UILongPressGestureRecognizer()
+        recognizer.minimumPressDuration = 0
+        recognizer.allowableMovement = .greatestFiniteMagnitude
+        recognizer.cancelsTouchesInView = false
+        recognizer.delegate = context.coordinator
+        recognizer.isEnabled = isEnabled
+        return recognizer
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        if !isEnabled { context.coordinator.unlockScroll() }
+        recognizer.isEnabled = isEnabled
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        let coordinator = context.coordinator
+        let anchor = anchorBox.view
+        let location = recognizer.location(in: anchor?.window ?? recognizer.view?.window)
+        switch recognizer.state {
+        case .began:
+            coordinator.begin(at: location, anchor: anchor, recognizerView: recognizer.view,
+                              wasExpanded: expanded)
+        case .changed:
+            if let translationY = coordinator.track(location, anchor: anchor) {
+                onChange(translationY)
+            }
+        case .ended:
+            if let result = coordinator.finish(at: location) {
+                onEnd(result.translationY, result.velocityY, false)
+            }
+        case .cancelled, .failed:
+            // A cancelled morph never commits, and the scroll views
+            // it was holding are always handed back.
+            if let result = coordinator.finish(at: location) {
+                onEnd(result.translationY, 0, true)
+            }
+        default:
+            break
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        private var start: CGPoint?
+        private var decision: StoriesLiquidMorph.Decision = .undecided
+        private var wasExpanded = false
+        private var lastLocation: CGPoint?
+        private var lastTime: TimeInterval = 0
+        private var velocityY: CGFloat = 0
+        private let scrollLock: PostSwipeScrollLock
+        private var capturedScrollViews: [UIScrollView] = []
+        private var retriedDiscovery = false
+
+        init(scrollLock: PostSwipeScrollLock) { self.scrollLock = scrollLock }
+
+        deinit { scrollLock.unlockFromTeardown() }
+
+        func begin(at location: CGPoint, anchor: UIView?, recognizerView: UIView?, wasExpanded: Bool) {
+            unlockScroll()
+            capturedScrollViews = []
+            retriedDiscovery = false
+            start = location
+            decision = .undecided
+            self.wasExpanded = wasExpanded
+            velocityY = 0
+            lastLocation = location
+            lastTime = Date().timeIntervalSinceReferenceDate
+            let window = anchor?.window ?? recognizerView?.window
+            let hit = window?.hitTest(location, with: nil)
+            capturedScrollViews = PostSwipeScrollDiscovery.scrollViews(anchor: anchor, hit: hit)
+            // Both shell edges belong to the shell (sidebar and back
+            // on the leading edge, identity on the trailing one),
+            // never to the stories row.
+            let width = window?.bounds.width ?? 0
+            if width <= 0 || PostGestureArbitration.startIsExcluded(x: location.x, windowWidth: width) {
+                decision = .rejected
+            }
+        }
+
+        /// The finger's vertical translation while the morph owns it,
+        /// nil while undecided or scrolling's.
+        func track(_ location: CGPoint, anchor: UIView?) -> CGFloat? {
+            guard let start else { return nil }
+            let now = Date().timeIntervalSinceReferenceDate
+            if let lastLocation, now - lastTime > 0.001 {
+                velocityY = (location.y - lastLocation.y) / (now - lastTime)
+            }
+            lastLocation = location
+            lastTime = now
+            let translation = CGSize(width: location.x - start.x, height: location.y - start.y)
+            decision = StoriesLiquidMorph.decision(translation: translation,
+                                                   wasExpanded: wasExpanded, current: decision)
+            guard decision == .claimed else { return nil }
+            if !scrollLock.isLocked {
+                if capturedScrollViews.isEmpty, !retriedDiscovery {
+                    // Nothing at the touch's start -- the anchor may
+                    // only have reached the hierarchy since. One more
+                    // look, from the same start point, never a
+                    // discovery per frame.
+                    retriedDiscovery = true
+                    capturedScrollViews = PostSwipeScrollDiscovery.scrollViews(
+                        anchor: anchor, hit: anchor?.window?.hitTest(start, with: nil))
+                }
+                scrollLock.lock(capturedScrollViews)
+            } else {
+                scrollLock.reassert()
+            }
+            return translation.height
+        }
+
+        func finish(at location: CGPoint) -> (translationY: CGFloat, velocityY: CGFloat)? {
+            defer {
+                unlockScroll()
+                capturedScrollViews = []
+                retriedDiscovery = false
+                start = nil
+                decision = .undecided
+                velocityY = 0
+            }
+            guard decision == .claimed, let start else { return nil }
+            return (location.y - start.y, velocityY)
+        }
+
+        func unlockScroll() { scrollLock.unlock() }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    }
+}
+
+/// What a morphing cell is, which is also what it may claim: a story
+/// only when the rail says one is live, the create tile only for
+/// your own empty story, and a dashed identity that has no story.
+enum StoriesMorphKind {
+    case create
+    case story
+    case noStory
+}
+
+/// One item of the row, drawn at any progress between its circle and
+/// its card. Every layer is present throughout and only its measure
+/// and opacity change, so the images are fetched once through the
+/// shared pipeline -- never again because the shape moved.
+struct StoriesLiquidCell: View {
+    let kind: StoriesMorphKind
+    let title: String
+    let subtitle: String
+    let initials: String
+    let avatarURL: URL?
+    /// Nil only for an identity with no story, who is not a group.
+    let group: StoryGroup?
+    let accent: Color
+    let progress: CGFloat
+    let labelHeight: CGFloat
+    @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
+    @ScaledMetric(relativeTo: .caption2) private var nameSize: CGFloat = 11
+
+    private var geometry: StoriesLiquidMorph.Geometry {
+        // No real preview and not your own card: the avatar is
+        // the subject. Your own centre is the plus's.
+        let hero = kind != .create && group?.isOwn != true
+            && previewURL == nil && previewText == nil
+        return StoriesLiquidMorph.geometry(progress: progress, labelHeight: labelHeight,
+                                           avatar: hero ? .hero : .corner)
+    }
+    private var opaque: Bool {
+        reduceTransparency || app.appearance.contrastTransparency == .reduceTransparency
+    }
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: geometry.cornerRadius, style: .continuous)
+    }
+    private var treatment: StoriesLiquidMorph.CardTreatment {
+        StoriesLiquidMorph.treatment(kind: kind, hasPreview: previewURL != nil)
+    }
+    private var palette: ModulaPalette {
+        ModulaPalette.resolve(app.appearance, scheme: colorScheme)
+    }
+    private var previewURL: URL? { group.flatMap(StoriesLiquidMorph.previewURL) }
+    private var previewText: String? { group.flatMap(StoriesLiquidMorph.previewText) }
+
+    var body: some View {
+        let g = geometry
+        ZStack(alignment: .topLeading) {
+            cardBody(g)
+                .frame(width: g.bodyWidth, height: g.bodyHeight)
+                .position(g.bodyCenter)
+            avatar(g)
+                .position(g.avatarCenter)
+            if kind == .create {
+                plusBadge(size: g.plusSize)
+                    .position(g.plusCenter)
+            }
+            name(g)
+            subtitleText(g)
+        }
+        .frame(width: g.cellWidth, height: g.cellHeight)
+        .contentShape(Rectangle())
+        .accessibilityHidden(true)
+    }
+
+    // MARK: The morphing body
+
+    private func cardBody(_ g: StoriesLiquidMorph.Geometry) -> some View {
+        // The ground is opaque from the first movement; only the
+        // decoration fades in, over the solid ground. Until
+        // 2026-12-18 the ground shared the decoration's slower
+        // fade (0.02 to 0.22), so for the first fifth of every
+        // expand -- and the last fifth of every minimise -- the
+        // card was a translucent sheet over a feed the morph
+        // itself was re-placing: the resting state and the card
+        // state composited at once, white words doubled over
+        // white words, names over names. On the dark canvas
+        // that composite is unmissable; on the light canvas the
+        // bright page washed it out, which is why the flash was
+        // dark-mode only (Andrei, 2026-12-18 video). A ground
+        // opaque by 5% of the morph leaves exactly one state on
+        // screen at every frame: nothing behind the card can
+        // show through it, at either end of the travel.
+        let groundReveal = StoriesLiquidMorph.fade(progress, from: 0, to: 0.05)
+        let reveal = StoriesLiquidMorph.fade(progress, from: 0.02, to: 0.22)
+        return ZStack {
+            // The card's own ground, under everything: opaque at
+            // every setting, so Reduce Transparency never has to
+            // rescue a name from the feed behind it.
+            shape.fill(ground)
+                .opacity(Double(groundReveal))
+            // One soft light from the top leading corner, so a
+            // previewless card reads as a made surface rather
+            // than a flat slab. Decoration only, no fake media.
+            RadialGradient(colors: [.white.opacity(0.18), .clear],
+                           center: .topLeading, startRadius: 2, endRadius: 150)
+                .opacity(Double(reveal))
+            backdrop
+                .frame(width: g.bodyWidth, height: g.bodyHeight)
+                .opacity(Double(reveal))
+            if let previewText {
+                Text(previewText)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(5)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 34)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .opacity(Double(StoriesLiquidMorph.fade(progress, from: 0.35, to: 0.8)))
+            }
+            // A scrim only where a real photo needs one; over a
+            // plain gradient it just muddied the foot.
+            if previewURL != nil {
+                foot.opacity(Double(reveal))
+            }
+        }
+        .frame(width: g.bodyWidth, height: g.bodyHeight)
+        .clipShape(shape)
+        .overlay { edge }
+        .shadow(color: .black.opacity(0.12 * Double(reveal)),
+                radius: 8 * reveal, y: 4 * reveal)
+    }
+
+    /// modula teal, deepening -- never teal mixed towards
+    /// blacked magenta, which is the mauve slab Andrei saw. The
+    /// story gradient stays where it belongs, in the ring at the
+    /// card's edge. No story is the theme's elevated surface, in
+    /// every canvas, so it reads as a person and not a poster.
+    private var ground: LinearGradient {
+        let colours: [Color] = switch treatment {
+        case .photo, .identity:
+            kind == .create
+                ? [Color(hex: "#3FA9B8"), Color(hex: "#1D6474"), Color(hex: "#14424F")]
+                : [Color(hex: "#2E8B9A"), Color(hex: "#1B5B74"), Color(hex: "#14344D")]
+        case .quiet:
+            [palette.elevated, palette.surface]
+        }
+        return LinearGradient(colors: colours, startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
+    /// A real preview sharp, or nothing. The blurred avatar and
+    /// the giant monogram are gone (2026-12-17 video): both drew
+    /// the identity a second time behind its own avatar, and the
+    /// blur turned the whole card muddy. Without a preview the
+    /// avatar itself is the subject (see `AvatarPlacement`).
+    /// Bounded pixels through the shared cache, under the same
+    /// key the cover card already uses.
+    @ViewBuilder
+    private var backdrop: some View {
+        if let previewURL, let group {
+            ModulaRemoteImage(url: previewURL,
+                              cacheKey: "story-cover:\(group.railPreview?.itemID ?? group.representative?.id ?? group.id)",
+                              maximumPixelSize: 432) { phase in
+                switch phase {
+                case .success(let image): Image(uiImage: image).resizable().scaledToFill()
+                default: Color.clear
+                }
+            }
+        }
+    }
+
+    /// The foot the name stands on: a material wash where materials
+    /// are welcome, a plain dark scrim where they are not.
+    private var foot: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            ZStack {
+                if opaque {
+                    Color.black.opacity(0.55)
+                } else {
+                    Rectangle().fill(.ultraThinMaterial)
+                        .overlay(Color.black.opacity(0.28))
+                }
+            }
+            .frame(height: 72)
+            .mask(LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom))
+        }
+    }
+
+    /// The ring, becoming the card's edge. Unseen keeps its
+    /// gradient, seen recedes, and no story is dashed at rest and
+    /// a quiet hairline as a card, so a card can never promise a
+    /// story a circle did not.
+    @ViewBuilder
+    private var edge: some View {
+        let p = min(max(progress, 0), 1)
+        if kind == .noStory || kind == .create {
+            // Dashed is the resting circle's honesty (no story
+            // here); a dashed card just looked unfinished, and
+            // its subtitle already says "No story yet". The dash
+            // hands over to a clean hairline as the card forms --
+            // in sequence, not in a crossfade: the dash is gone
+            // before the hairline arrives, so the outline is
+            // never two outlines at once.
+            ZStack {
+                shape.strokeBorder(Color.primary.opacity(0.2),
+                                   style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
+                    .opacity(Double(StoriesLiquidMorph.edgeDashOpacity(p)))
+                shape.strokeBorder(treatment == .quiet ? palette.separator : .white.opacity(0.30),
+                                   lineWidth: 1)
+                    .opacity(Double(StoriesLiquidMorph.edgeHairlineOpacity(p)))
+            }
+        } else if group?.isCloseFriends == true {
+            shape.strokeBorder(Color(hex: "#30D158"), lineWidth: StoriesLiquidMorph.lerp(2.6, 2, p))
+        } else if group?.ring == .seen {
+            shape.strokeBorder(Color.primary.opacity(0.22).mix(with: .white.opacity(0.25), by: Double(p)),
+                               lineWidth: 1.2)
+        } else {
+            shape.strokeBorder(StoryRing.gradient(accent), lineWidth: StoriesLiquidMorph.lerp(2.6, 2, p))
+        }
+    }
+
+    // MARK: Avatar, plus and words
+
+    private func avatar(_ g: StoriesLiquidMorph.Geometry) -> some View {
+        ZStack {
+            // The small ring the avatar wears on the card. It
+            // arrives late and quickly, with the foot: faded
+            // in over half the travel it hung around the face
+            // at half strength while the body's own edge was
+            // still drawn -- two rings, one of them a ghost
+            // (2026-12-18 video).
+            Circle()
+                .strokeBorder(treatment == .quiet ? palette.separator : .white.opacity(0.92),
+                              lineWidth: 2.5)
+                .frame(width: g.avatarSize + 6, height: g.avatarSize + 6)
+                .opacity(Double(StoriesLiquidMorph.avatarRingOpacity(progress)))
+            if avatarURL == nil, group?.isOwn == true {
+                // No photo of your own: your Moliboo's face, as the
+                // circle already draws it.
+                MolibooEmptyArt(mood: .happy, size: g.avatarSize * 0.4, animated: false)
+                    .frame(width: g.avatarSize, height: g.avatarSize)
+                    .clipShape(Circle())
+                    .background(Circle().fill(Color(hex: "#369CAA").opacity(0.10)))
+            } else {
+                ModulaAvatar(initials: initials, url: avatarURL, size: g.avatarSize)
+            }
+            if let group, group.ring == .unseen,
+               let latest = group.items.map(\.createdAt).max(),
+               Date().timeIntervalSince(latest) < 3600 {
+                Circle()
+                    .fill(Color(hex: "#34C759"))
+                    .frame(width: 11, height: 11)
+                    .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2))
+                    .offset(x: g.avatarSize / 2 - 4, y: -g.avatarSize / 2 + 4)
+            }
+        }
+        .frame(width: g.avatarSize + 6, height: g.avatarSize + 6)
+    }
+
+    private func plusBadge(size: CGFloat) -> some View {
+        Image(systemName: "plus")
+            .font(.system(size: size * 0.48, weight: .heavy))
+            // A white disc with a teal plus on the card, the
+            // shell's own fill at rest: a black disc in the
+            // middle of a dark card read as a hole.
+            .foregroundStyle(Color.modulaOnPrimary.mix(
+                with: Color(hex: "#17505F"), by: Double(min(max(progress, 0), 1))))
+            .frame(width: size, height: size)
+            .background(Color.modulaPrimaryFill.mix(
+                with: .white, by: Double(min(max(progress, 0), 1))), in: Circle())
+            .overlay(Circle().stroke(
+                palette.canvas.mix(with: .white, by: Double(min(max(progress, 0), 1))),
+                lineWidth: 2.5))
+            .shadow(color: .black.opacity(0.18 * Double(min(max(progress, 0), 1))),
+                    radius: 6, y: 3)
+    }
+
+    private func name(_ g: StoriesLiquidMorph.Geometry) -> some View {
+        let p = min(max(progress, 0), 1)
+        let resting = kind == .noStory ? Color.secondary : Color.primary
+        return Text(title)
+            .font(.system(size: nameSize * StoriesLiquidMorph.lerp(1, 1.27, p), weight: .semibold))
+            // White as the name tucks into the card, on the
+            // tuck's own window: the colour crosses with the
+            // words, not before them or after them.
+            .foregroundStyle(treatment.wordsOnDark
+                ? resting.mix(with: .white, by: Double(StoriesLiquidMorph.nameTuck(p)))
+                : palette.primary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .truncationMode(.tail)
+            .frame(width: StoriesLiquidMorph.lerp(68, StoriesLiquidMorph.cardWidth - 16, p))
+            .position(x: g.cellWidth / 2, y: g.nameCenterY)
+    }
+
+    private func subtitleText(_ g: StoriesLiquidMorph.Geometry) -> some View {
+        // The state as one small pill, not a loose line on the
+        // corner curve: real words only, at a size that reads.
+        // The pill's width is the morph's contract (see
+        // `subtitleTextRoom`): at the standard text size every
+        // real subtitle fits whole, and the scale factor below
+        // is only the degradation path at accessibility sizes,
+        // the same bargain the name above makes.
+        Text(subtitle)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(treatment.wordsOnDark ? .white : palette.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .truncationMode(.tail)
+            .padding(.horizontal, StoriesLiquidMorph.subtitlePillPadding)
+            .frame(minHeight: 20)
+            .background(treatment.wordsOnDark ? Color.white.opacity(0.18)
+                                              : palette.primary.opacity(0.06),
+                        in: Capsule())
+            .frame(maxWidth: StoriesLiquidMorph.subtitlePillMaxWidth)
+            .position(x: g.cellWidth / 2, y: g.subtitleCenterY)
+            .opacity(Double(StoriesLiquidMorph.subtitleOpacity(progress)))
+    }
+}
+
+
 struct StoryTray: View {
     let groups: [StoryGroup]
     var compact = false
     var onSelect: (StoryGroup) -> Void
     var onCreate: (() -> Void)? = nil
+    /// Home alone passes this: the settled cards-or-circles state,
+    /// owned above the row so the Stories heading can carry the
+    /// non-gesture control. Nil -- Community, and every compact
+    /// row -- is the tray exactly as it was, with no recognizer
+    /// installed at all.
+    var cardsExpanded: Binding<Bool>? = nil
     @Environment(AppEnvironment.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .caption2) private var morphLabelHeight: CGFloat = 16
+    /// 0 is circles, 1 is cards. The finger writes it directly; a
+    /// settle or the heading's control springs it.
+    @State private var morphProgress: CGFloat = 0
+    @State private var morphDragging = false
+    @State private var morphAnchorBox = PostSwipeAnchorBox()
+    /// A claimed morph is not a tap. The recognizer cancels no
+    /// touches, so the button under the finger could still fire on
+    /// release; taps are held from the claim until just after it.
+    @State private var tapsSuppressedUntil: Date = .distantPast
 
     /// Home uses a larger, image-led disc so "Your story" never truncates to "Your st…".
     /// ~58pt discs so ~6 fit across a phone (Fitts: still well above 44pt; Hick: more choices at a glance).
     private var avatarSize: CGFloat { compact ? 54 : 58 }
     private var labelWidth: CGFloat { compact ? 60 : 64 }
+    private var morphs: Bool { cardsExpanded != nil && !compact }
+    private var expanded: Bool { cardsExpanded?.wrappedValue ?? false }
+    private var morphGeometry: StoriesLiquidMorph.Geometry {
+        StoriesLiquidMorph.geometry(progress: morphProgress, labelHeight: morphLabelHeight)
+    }
 
     private var ownHandle: String? { app.auth.account?.primaryHandle.lowercased() }
 
@@ -153,112 +1038,111 @@ struct StoryTray: View {
         return result
     }
 
+    @ViewBuilder
     var body: some View {
+        if morphs {
+            tray
+                .gesture(StoriesLiquidMorphGesture(
+                    // Reduce Motion gets no liquid travel at all: the
+                    // heading's control changes the row at once.
+                    isEnabled: !reduceMotion,
+                    expanded: expanded,
+                    anchorBox: morphAnchorBox,
+                    onChange: { translationY in
+                        morphDragging = true
+                        tapsSuppressedUntil = .distantFuture
+                        morphProgress = StoriesLiquidMorph.progress(
+                            translationY: translationY, wasExpanded: expanded)
+                    },
+                    onEnd: { translationY, velocityY, cancelled in
+                        let wasExpanded = expanded
+                        let progress = StoriesLiquidMorph.progress(
+                            translationY: translationY, wasExpanded: wasExpanded)
+                        let settled = StoriesLiquidMorph.settlesExpanded(
+                            progress: progress, velocityY: velocityY,
+                            wasExpanded: wasExpanded, cancelled: cancelled)
+                        morphDragging = false
+                        tapsSuppressedUntil = Date().addingTimeInterval(0.4)
+                        if settled == wasExpanded {
+                            settleMorph(expanded: settled)
+                        } else {
+                            // The onChange below springs it; springing
+                            // here as well restarted the same animation.
+                            cardsExpanded?.wrappedValue = settled
+                        }
+                        if settled != wasExpanded { HapticEngine.shared.play(.selection) }
+                    }))
+                .onAppear { morphProgress = expanded ? 1 : 0 }
+                .onChange(of: expanded) { _, now in
+                    // The heading's control, or a settle that has
+                    // already sprung to the same place. Never under
+                    // a finger: the finger owns the progress.
+                    guard !morphDragging else { return }
+                    settleMorph(expanded: now)
+                }
+                .onChange(of: reduceMotion) { _, now in
+                    if now { morphProgress = expanded ? 1 : 0 }
+                }
+        } else {
+            tray
+        }
+    }
+
+    private func settleMorph(expanded: Bool) {
+        let target: CGFloat = expanded ? 1 : 0
+        guard !reduceMotion else {
+            morphProgress = target
+            return
+        }
+        // Critically damped: an overshooting spring only parked
+        // the clamped geometry at the end and wobbled the row
+        // height on its way back. Still interruptible -- a new
+        // settle or a finger simply takes the progress over.
+        withAnimation(.spring(response: 0.38, dampingFraction: 1.0)) {
+            morphProgress = target
+        }
+    }
+
+    /// Every tap in a morphing row goes through here, so a drag that
+    /// ends over a story can never also open it. A plain row's taps
+    /// are never suppressed: nothing there claims a finger.
+    private func perform(_ action: () -> Void) {
+        guard !morphs || Date() >= tapsSuppressedUntil else { return }
+        action()
+    }
+
+    private var tray: some View {
         // Speed: the de-duplicated row is built once per render. It used to be rebuilt three
         // times (ForEach, composer check, suggestions), and the suggestions walked every Home feed.
         let displayGroups = self.displayGroups
         let suggestions: [SocialAuthor] = compact ? [] : self.suggestedAuthors(excluding: displayGroups)
-        ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: .top, spacing: compact ? 8 : 10) {
+        let titles = trayTitles(groups: displayGroups, suggestions: suggestions)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(alignment: .top,
+                       spacing: morphs ? StoriesLiquidMorph.lerp(10, 12, morphProgress) : (compact ? 8 : 10)) {
                 if showsComposer(displayGroups) {
-                    Button(action: onCreate ?? {}) {
-                        trayCell(
-                            avatar: StoryAvatar(
-                                group: StoryGroup(
-                                    id: "own-create",
-                                    author: ConversationParticipant(
-                                        id: "me",
-                                        handle: "",
-                                        displayName: "You",
-                                        avatarURL: app.profile.ownProfile?.avatarURL
-                                    ),
-                                    items: [],
-                                    isOwn: true,
-                                    reportedRing: .own
-                                ),
-                                size: avatarSize,
-                                accent: app.appearance.liveAccent
-                            ),
-                            title: "Your story"
-                        )
-                    }
-                    .buttonStyle(.modulaPress)
-                    .modulaCarouselReveal()
-                    .accessibilityLabel("Your story")
-                    .accessibilityHint("Creates a new story")
-                    .accessibilityValue("empty")
-                    .accessibilityIdentifier("home.story.own")
+                    composerCell
                 }
                 ForEach(displayGroups) { group in
-                    Button {
-                        onSelect(group)
-                        HapticEngine.shared.play(.selection)
-                    } label: {
-                        trayCell(
-                            avatar: StoryAvatar(group: group, size: avatarSize, accent: app.appearance.liveAccent)
-                                .modulaHeroSource("story", key: group.id),
-                            title: trayTitle(group)
-                        )
-                    }
-                    .buttonStyle(ModulaPressStyle(scale: 0.93, haptic: nil))
-                    .modulaCarouselReveal()
-                    .overlay(alignment: .bottomTrailing) {
-                        if group.isOwn, let onCreate {
-                            Button {
-                                onCreate()
-                                HapticEngine.shared.play(.navigation)
-                            } label: {
-                                Image(systemName: "plus")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundStyle(Color.modulaOnPrimary)
-                                    .frame(width: 20, height: 20)
-                                    .background(Color.modulaPrimaryFill, in: Circle())
-                                    .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2.5))
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Circle())
-                            }
-                            .buttonStyle(.plain)
-                            .offset(x: 12, y: -14)
-                            .accessibilityLabel("Add to your story")
-                            .accessibilityIdentifier("home.story.add")
-                        }
-                    }
-                    .accessibilityValue(group.isOwn ? (group.isComposerPlaceholder ? "empty" : "active") : "")
-                    .accessibilityIdentifier(group.isOwn ? "home.story.own" : "home.story.\(group.id)")
+                    groupCell(group, title: titles["group:\(group.id)"] ?? trayTitle(group))
                 }
                 // Nobody you follow has a story up: show people from your feed as dashed
                 // "suggested" rings (tap to their identity) so the row isn't just "Your story".
                 if !compact {
                     ForEach(suggestions) { author in
-                        Button {
-                            app.navigation.push(.profile(author.routeID, .overview))
-                            HapticEngine.shared.play(.navigation)
-                        } label: {
-                            trayCell(
-                                avatar: ModulaAvatar(initials: author.initials, url: author.avatarURL, size: avatarSize - 2, name: author.displayName)
-                                    .padding(4)
-                                    // Dashed and badgeless: this person has
-                                    // no story up. A solid ring with a plus
-                                    // promised one, and the tap opened an
-                                    // identity instead.
-                                    .overlay(
-                                        Circle().strokeBorder(
-                                            Color.primary.opacity(0.2),
-                                            style: StrokeStyle(lineWidth: 1.5, dash: [3, 3])
-                                        )
-                                    ),
-                                title: author.displayName.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? author.displayName,
-                                secondary: true
-                            )
-                        }
-                        .buttonStyle(ModulaPressStyle(scale: 0.93, haptic: nil))
-                        .accessibilityLabel("Suggested: \(author.displayName)")
-                        .accessibilityIdentifier("home.story.suggested.\(author.id)")
+                        suggestionCell(author, title: titles["author:\(author.id)"] ?? author.displayName)
                     }
                 }
             }
             .padding(.vertical, 4)
             .padding(.trailing, compact ? 0 : 24)
+            .background {
+                if morphs {
+                    StoriesMorphAnchor(box: morphAnchorBox)
+                        .frame(width: 0, height: 0)
+                        .accessibilityHidden(true)
+                }
+            }
         }
         .modulaHorizontalRail()
         // Soft trailing fade: the row reads as scrollable instead of a ring cut in half.
@@ -274,9 +1158,182 @@ struct StoryTray: View {
             }
         }
         // No ceiling: 104 pt clipped the names at accessibility text
-        // sizes, which is exactly when the name matters most.
-        .frame(minHeight: compact ? 88 : 94)
+        // sizes, which is exactly when the name matters most. A
+        // morphing row instead takes its height from the one cell
+        // geometry, label included, so the feed below moves with
+        // the finger and nothing is clipped at either end.
+        .frame(height: morphs ? morphGeometry.cellHeight + 8 : nil)
+        .frame(minHeight: morphs ? nil : (compact ? 88 : 94))
         .accessibilityIdentifier("home.story.tray")
+    }
+
+    private var composerGroup: StoryGroup {
+        StoryGroup(
+            id: "own-create",
+            author: ConversationParticipant(
+                id: "me",
+                handle: "",
+                displayName: "You",
+                avatarURL: app.profile.ownProfile?.avatarURL
+            ),
+            items: [],
+            isOwn: true,
+            reportedRing: .own
+        )
+    }
+
+    private var composerCell: some View {
+        Button {
+            perform { onCreate?() }
+        } label: {
+            if morphs {
+                StoriesLiquidCell(kind: .create, title: "Your story", subtitle: "Create story",
+                                  initials: composerGroup.author.initials,
+                                  avatarURL: composerGroup.author.avatarURL, group: composerGroup,
+                                  accent: app.appearance.liveAccent, progress: morphProgress,
+                                  labelHeight: morphLabelHeight)
+            } else {
+                trayCell(
+                    avatar: StoryAvatar(group: composerGroup, size: avatarSize, accent: app.appearance.liveAccent),
+                    title: "Your story"
+                )
+            }
+        }
+        .buttonStyle(.modulaPress)
+        .modulaCarouselReveal()
+        .accessibilityLabel("Your story")
+        .accessibilityHint("Creates a new story")
+        .accessibilityValue("empty")
+        .accessibilityIdentifier("home.story.own")
+    }
+
+    private func groupCell(_ group: StoryGroup, title: String) -> some View {
+        Button {
+            perform {
+                onSelect(group)
+                HapticEngine.shared.play(.selection)
+            }
+        } label: {
+            if morphs {
+                StoriesLiquidCell(kind: group.isComposerPlaceholder ? .create : .story,
+                                  title: title, subtitle: morphSubtitle(group),
+                                  initials: group.author.initials, avatarURL: group.author.avatarURL,
+                                  group: group, accent: app.appearance.liveAccent,
+                                  progress: morphProgress, labelHeight: morphLabelHeight)
+                    .modulaHeroSource("story", key: group.id)
+            } else {
+                trayCell(
+                    avatar: StoryAvatar(group: group, size: avatarSize, accent: app.appearance.liveAccent)
+                        .modulaHeroSource("story", key: group.id),
+                    title: title
+                )
+            }
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.93, haptic: nil))
+        // The plus inside the scroll transition, not after it:
+        // a cell scaled at the rail's edge used to leave its
+        // plus behind at full size.
+        .overlay {
+            if group.isOwn, !morphs || !group.isComposerPlaceholder, let onCreate {
+                addButton(onCreate)
+            }
+        }
+        .modulaCarouselReveal()
+        .accessibilityLabel(morphAccessibilityLabel(group))
+        .accessibilityValue(group.isOwn ? (group.isComposerPlaceholder ? "empty" : "active") : "")
+        .accessibilityIdentifier(group.isOwn ? "home.story.own" : "home.story.\(group.id)")
+    }
+
+    /// Your own live story keeps its separate add control, travelling
+    /// with the cell it belongs to and never under 44 points.
+    @ViewBuilder
+    private func addButton(_ onCreate: @escaping () -> Void) -> some View {
+        let button = Button {
+            perform {
+                onCreate()
+                HapticEngine.shared.play(.navigation)
+            }
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: morphs ? morphGeometry.plusSize * 0.48 : 12, weight: .bold))
+                .foregroundStyle(morphs ? Color(hex: "#17505F") : Color.modulaOnPrimary)
+                .frame(width: morphs ? morphGeometry.plusSize : 20,
+                       height: morphs ? morphGeometry.plusSize : 20)
+                // White on the morphing card, as the create card's
+                // own plus: one plus, one look, never a black hole
+                // in a dark card.
+                .background(morphs ? Color.white : Color.modulaPrimaryFill, in: Circle())
+                .shadow(color: .black.opacity(morphs ? 0.18 : 0), radius: 6, y: 3)
+                .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 2.5))
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Add to your story")
+        .accessibilityIdentifier("home.story.add")
+        if morphs {
+            button.position(morphGeometry.plusCenter)
+        } else {
+            button
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .offset(x: 12, y: -14)
+        }
+    }
+
+    private func suggestionCell(_ author: SocialAuthor, title: String) -> some View {
+        Button {
+            perform {
+                app.navigation.push(.profile(author.routeID, .overview))
+                HapticEngine.shared.play(.navigation)
+            }
+        } label: {
+            if morphs {
+                StoriesLiquidCell(kind: .noStory,
+                                  title: title,
+                                  subtitle: "No story yet", initials: author.initials,
+                                  avatarURL: author.avatarURL, group: nil,
+                                  accent: app.appearance.liveAccent, progress: morphProgress,
+                                  labelHeight: morphLabelHeight)
+            } else {
+                trayCell(
+                    avatar: ModulaAvatar(initials: author.initials, url: author.avatarURL, size: avatarSize - 2, name: author.displayName)
+                        .padding(4)
+                        // Dashed and badgeless: this person has
+                        // no story up. A solid ring with a plus
+                        // promised one, and the tap opened an
+                        // identity instead.
+                        .overlay(
+                            Circle().strokeBorder(
+                                Color.primary.opacity(0.2),
+                                style: StrokeStyle(lineWidth: 1.5, dash: [3, 3])
+                            )
+                        ),
+                    title: title,
+                    secondary: true
+                )
+            }
+        }
+        .buttonStyle(ModulaPressStyle(scale: 0.93, haptic: nil))
+        .modulaCarouselReveal()
+        .accessibilityLabel("Suggested: \(author.displayName)")
+        .accessibilityHint("No story yet. Opens their identity.")
+        .accessibilityIdentifier("home.story.suggested.\(author.id)")
+    }
+
+    private func morphSubtitle(_ group: StoryGroup) -> String {
+        StoriesLiquidMorph.subtitle(for: group)
+    }
+
+    /// The circle's own words (`StoryAvatar`), kept when the cell
+    /// draws itself: the morph changes the shape, never the truth.
+    private func morphAccessibilityLabel(_ group: StoryGroup) -> String {
+        let availability: String
+        switch group.ring {
+        case .unseen: availability = "Unseen story"
+        case .seen: availability = "Seen story"
+        case .own: availability = group.isComposerPlaceholder ? "Add to your story" : "Your story"
+        }
+        return "\(group.author.displayName), \(availability)" + (group.isCloseFriends ? ", Close Friends" : "")
     }
 
     private func trayCell<Avatar: View>(avatar: Avatar, title: String, secondary: Bool = false) -> some View {
@@ -297,6 +1354,56 @@ struct StoryTray: View {
         if group.isOwn { return "Your story" }
         let name = group.author.displayName.trimmingCharacters(in: .whitespaces)
         return name.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? name
+    }
+
+    /// Tray titles, disambiguated (audit B10): two different identities
+    /// can share a first name — the row showed two tiles both reading
+    /// "Andrei" with nothing to tell them apart, because titles are
+    /// first names while the de-duplication compares full names. A
+    /// first name that is unique in the row stays; one that collides
+    /// falls back to the full name, and if that collides too, the
+    /// handle decides. Nobody is renamed when their short title
+    /// already reads clearly on its own.
+    private func trayTitles(groups: [StoryGroup], suggestions: [SocialAuthor]) -> [String: String] {
+        struct Entry {
+            let key: String
+            let short: String
+            let full: String
+            let handle: String
+        }
+        func shortName(_ displayName: String) -> String {
+            let name = displayName.trimmingCharacters(in: .whitespaces)
+            return name.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? name
+        }
+        var entries: [Entry] = []
+        for group in groups where !group.isOwn {
+            entries.append(Entry(
+                key: "group:\(group.id)",
+                short: trayTitle(group),
+                full: group.author.displayName.trimmingCharacters(in: .whitespaces),
+                handle: group.author.handle
+            ))
+        }
+        for author in suggestions {
+            entries.append(Entry(
+                key: "author:\(author.id)",
+                short: shortName(author.displayName),
+                full: author.displayName.trimmingCharacters(in: .whitespaces),
+                handle: author.handle
+            ))
+        }
+        var titles: [String: String] = [:]
+        for entry in entries {
+            let sameShort = entries.filter { $0.short.lowercased() == entry.short.lowercased() }
+            if sameShort.count <= 1 {
+                titles[entry.key] = entry.short
+            } else if sameShort.filter({ $0.full.lowercased() == entry.full.lowercased() }).count <= 1 {
+                titles[entry.key] = entry.full
+            } else {
+                titles[entry.key] = entry.handle.isEmpty ? entry.full : "\(entry.full) (@\(entry.handle))"
+            }
+        }
+        return titles
     }
 
     /// People from your feeds shown after real stories while the row is short. Never you,
@@ -395,7 +1502,7 @@ struct StoryRootPlaceholder: View {
             .padding(.horizontal, ModulaLayout.contentInset)
             .padding(.bottom, 40)
         }
-        .refreshable { await app.stories.refresh() }
+        .modulaRefreshable { await app.stories.refresh() }
         .modulaCanvas()
         .modulaSoftScrollEdge()
         .navigationTitle("Stories")
@@ -813,6 +1920,12 @@ struct StoryViewer: View {
     @State private var expandedVideo: ModulaAttachment?
     @State private var replyDraft = ""
     @State private var reactedLocally = false
+    /// Bumped for every quick reaction on a story, so only the latest
+    /// one may roll local state back or show its receipt. A first
+    /// reaction that fails after a second was tapped must not take
+    /// the second one back with it; the server writes themselves are
+    /// never held back or cancelled by this.
+    @State private var quickReactionGenerations: [StoryID: Int] = [:]
     @State private var burstEmoji: String?
     /// Brief "Sent" chip above the reply bar after a reply or reaction is delivered.
     @State private var sentReceipt: String?
@@ -1394,23 +2507,42 @@ struct StoryViewer: View {
             // Round 14: your recent quick reactions lead the row.
             ForEach(reactionRowOrder ?? Self.quickEmoji, id: \.self) { emoji in
                 Button {
+                    let previousEmoji = LocalEmojiReactionStore.shared.emoji(for: "story:\(item.id)")
+                    let previousReacted = reactedLocally
+                    let generation = (quickReactionGenerations[item.id] ?? 0) + 1
+                    quickReactionGenerations[item.id] = generation
                     LocalEmojiReactionStore.shared.set(emoji, for: "story:\(item.id)")
                     recentReactionsRaw = StoryQuickReactionOrder.recording(emoji, into: recentReactionsRaw)
                     reactedLocally = true
-                    if app.stories.capabilities.react, !item.isOwn {
-                        Task { _ = await app.stories.setReaction(itemID: item.id, emoji: emoji) }
-                    }
                     replyFocused = false
-                    // Instagram-style: a quick reaction is delivered to the author as a story reply.
-                    if canReply, !item.isOwn {
-                        Task {
-                            if await app.stories.reply(to: item.id, text: emoji) {
+                    // Instagram-style: a quick reaction is also delivered to
+                    // the author as a story reply. The burst is optimistic,
+                    // but if neither write lands it is taken back and said
+                    // out loud — the viewer never shows the store's
+                    // actionError, so a silent failure looked like success.
+                    Task {
+                        var delivered = false
+                        if app.stories.capabilities.react, !item.isOwn,
+                           await app.stories.setReaction(itemID: item.id, emoji: emoji) {
+                            delivered = true
+                        }
+                        if canReply, !item.isOwn, await app.stories.reply(to: item.id, text: emoji) {
+                            delivered = true
+                            if quickReactionGenerations[item.id] == generation {
                                 showSentReceipt("Sent \(emoji)")
                             }
                         }
+                        if !delivered, quickReactionGenerations[item.id] == generation {
+                            LocalEmojiReactionStore.shared.set(previousEmoji, for: "story:\(item.id)")
+                            if currentItem?.id == item.id {
+                                reactedLocally = previousReacted
+                                if burstEmoji == emoji { burstEmoji = nil }
+                            }
+                            app.navigation.flash("Couldn’t send that reaction", symbol: "exclamationmark.triangle")
+                        }
                     }
                     withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.6)) { burstEmoji = emoji }
-                    HapticEngine.shared.play(.success)
+                    HapticEngine.shared.play(.selection)
                     Task {
                         try? await Task.sleep(for: .seconds(1.1))
                         // Bug fix: a second quick reaction inside 1.1 s was cut short by the first one's timer.
@@ -1455,7 +2587,8 @@ struct StoryViewer: View {
             let reacted = reactedLocally
             Task {
                 if !(await app.stories.setReaction(itemID: item.id, emoji: reacted ? "❤️" : nil)) {
-                    reactedLocally = !reacted
+                    if currentItem?.id == item.id { reactedLocally = !reacted }
+                    app.navigation.flash("Couldn’t react to this story", symbol: "exclamationmark.triangle")
                 }
             }
         }
@@ -2282,6 +3415,19 @@ enum StoryCollageLayout: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// An empty layout is a place to add photos, not a story: no
+/// caption, audience or Share until a frame holds a photo.
+enum StoryLayoutSharePolicy {
+    static func isEmptyLayout(hasLayout: Bool, imageCount: Int) -> Bool {
+        hasLayout && imageCount == 0
+    }
+
+    static func canShare(hasLayout: Bool, imageCount: Int, hasPrepared: Bool) -> Bool {
+        if isEmptyLayout(hasLayout: hasLayout, imageCount: imageCount) { return false }
+        return hasPrepared
+    }
+}
+
 enum StoryMusicCatalog {
     static let tracks: [(title: String, artist: String)] = [
         ("Midnight Drive", "Modula FM"), ("Soft Focus", "Studio Waves"), ("Neon Pulse", "City Lights"),
@@ -2355,6 +3501,10 @@ struct StoryBackgroundView: View {
     /// Pinch/pan crop of the photo background (offset is a fraction of the canvas).
     var imageScale: CGFloat = 1
     var imageOffset: CGSize = .zero
+    /// Editing only: an empty frame is itself the button that
+    /// opens the photo picker. Nil when baking, so a published
+    /// image never carries a control.
+    var onEmptyCellTap: (() -> Void)? = nil
 
     var body: some View {
         GeometryReader { geo in
@@ -2371,12 +3521,27 @@ struct StoryBackgroundView: View {
                                     .resizable()
                                     .scaledToFill()
                             } else if showsPlaceholders {
-                                ZStack {
-                                    Color(white: 0.14)
-                                    Image(systemName: "plus")
-                                        .font(.system(size: 26, weight: .semibold))
-                                        .foregroundStyle(.white.opacity(0.55))
+                                Button { onEmptyCellTap?() } label: {
+                                    ZStack {
+                                        Color(white: 0.16)
+                                        VStack(spacing: 8) {
+                                            Image(systemName: "photo.badge.plus")
+                                                .font(.system(size: 26, weight: .semibold))
+                                            Text("Add photo")
+                                                .font(.caption.weight(.semibold))
+                                        }
+                                        .foregroundStyle(.white.opacity(0.88))
+                                    }
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .strokeBorder(Color.white.opacity(0.38), style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                                    }
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
+                                .disabled(onEmptyCellTap == nil)
+                                .accessibilityLabel("Add a photo to this frame")
                             } else {
                                 Color(white: 0.1)
                             }
@@ -2443,6 +3608,17 @@ struct StoryDrawingCanvas: View {
     }
 }
 
+/// A layer still loading shows a spinner only on the live canvas.
+/// Baking -- the published image, a saved photo, a video overlay --
+/// must never flatten a ProgressView into the file: an unloaded GIF
+/// or cutout is omitted until its image exists, and a loaded GIF
+/// bakes its first frame.
+enum StoryLayerLoadingPolicy {
+    static func showsSpinner(isBaking: Bool, hasImage: Bool) -> Bool {
+        !isBaking && !hasImage
+    }
+}
+
 struct StoryLayerView: View {
     let layer: StoryLayer
     var gif: UIImage?
@@ -2474,8 +3650,12 @@ struct StoryLayerView: View {
                     } else {
                         StoryAnimatedImageView(image: gif)
                     }
-                } else {
+                } else if StoryLayerLoadingPolicy.showsSpinner(isBaking: isBaking, hasImage: false) {
                     ProgressView().tint(.white)
+                } else {
+                    // Baking an unloaded GIF omits it; the frame
+                    // below keeps the layer's place and size.
+                    Color.clear
                 }
             }
             .frame(width: 160, height: 160 * ((gif?.size.height ?? 160) / max(gif?.size.width ?? 160, 1)))
@@ -2591,9 +3771,10 @@ struct StoryLayerView: View {
                     .shadow(color: .white, radius: 0, x: 0, y: 2)
                     .shadow(color: .white, radius: 0, x: 0, y: -2)
                     .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
-            } else {
+            } else if StoryLayerLoadingPolicy.showsSpinner(isBaking: isBaking, hasImage: false) {
                 ProgressView().tint(.white)
             }
+            // Baking an unloaded cutout omits it, spinner and all.
         case .slider(let prompt, let emoji):
             VStack(spacing: 12) {
                 Text(prompt.isEmpty ? "How much?" : prompt)
@@ -2775,6 +3956,7 @@ struct StoryCreateView: View {
     @State private var collagePickerItems: [PhotosPickerItem] = []
     @State private var showsCamera = true
     @State private var showsLibraryPicker = false
+    @State private var showsCollagePicker = false
     @State private var sourceImage: UIImage?
     @State private var filteredPreview: UIImage?
     @State private var filterThumbs: [String: UIImage] = [:]
@@ -2900,9 +4082,11 @@ struct StoryCreateView: View {
         StoryComposerAvailability.resolve(hasVideo: videoURL != nil, capabilities: app.stories.capabilities)
     }
     private var hasMedia: Bool { sourceImage != nil || videoURL != nil || gradientBG != nil || collageLayout != nil }
+    private var isEmptyLayout: Bool {
+        StoryLayoutSharePolicy.isEmptyLayout(hasLayout: collageLayout != nil, imageCount: collageImages.count)
+    }
     private var canShare: Bool {
-        if collageLayout != nil && collageImages.isEmpty { return false }
-        return prepared != nil
+        StoryLayoutSharePolicy.canShare(hasLayout: collageLayout != nil, imageCount: collageImages.count, hasPrepared: prepared != nil)
     }
     private var accent: Color { app.appearance.liveAccent }
     private var spring: Animation { reduceMotion ? .easeOut(duration: 0.14) : .spring(response: 0.3, dampingFraction: 0.84) }
@@ -2927,6 +4111,7 @@ struct StoryCreateView: View {
         // The system back chevron was still drawn under our own close (X) — one control only.
         .navigationBarBackButtonHidden(true)
         .photosPicker(isPresented: $showsLibraryPicker, selection: $pickerItems, maxSelectionCount: 1, matching: .images)
+        .photosPicker(isPresented: $showsCollagePicker, selection: $collagePickerItems, maxSelectionCount: (collageLayout ?? .grid).slots, matching: .images)
         .onChange(of: cutoutItems) { _, items in
             Task { await loadCutout(items) }
         }
@@ -3145,7 +4330,8 @@ struct StoryCreateView: View {
                         collage: collageLayout,
                         collageImages: collageImages,
                         imageScale: bgScale,
-                        imageOffset: bgOffset
+                        imageOffset: bgOffset,
+                        onEmptyCellTap: { showsCollagePicker = true }
                     )
                     .gesture(backgroundCropGesture(in: geo.size), including: sourceImage != nil && collageLayout == nil && tool != .draw ? .all : .none)
                     .onTapGesture {
@@ -3269,7 +4455,7 @@ struct StoryCreateView: View {
                 }
                 HapticEngine.shared.play(.selection)
             } label: {
-                Label("Retake", systemImage: "chevron.backward")
+                Label(isEmptyLayout ? "Camera" : "Retake", systemImage: "chevron.backward")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 14)
@@ -3278,6 +4464,7 @@ struct StoryCreateView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("story.create.retake")
+            if !isEmptyLayout {
             Button {
                 showsDraftsMenu = true
                 HapticEngine.shared.play(.selection)
@@ -3293,6 +4480,7 @@ struct StoryCreateView: View {
                 draftsMenuContent
             }
             .presentationCompactAdaptation(.popover)
+            }
             if bgScale != 1 || bgOffset != .zero {
                 Button {
                     withAnimation(spring) { bgScale = 1; bgOffset = .zero }
@@ -3309,6 +4497,7 @@ struct StoryCreateView: View {
                 .buttonStyle(.plain)
             }
             Spacer()
+            if !isEmptyLayout {
             ModulaGlassGroup(spacing: 6) {
                 HStack(spacing: 6) {
                     Button { undo() } label: {
@@ -3332,6 +4521,7 @@ struct StoryCreateView: View {
                     .opacity(future.isEmpty ? 0.4 : 1)
                     .accessibilityLabel("Redo")
                 }
+            }
             }
             Button {
                 app.navigation.close()
@@ -3849,6 +5039,7 @@ struct StoryCreateView: View {
                 }
                 Slider(value: $drawWidth, in: 2...22)
                     .tint(.white)
+                    .accessibilityLabel("Brush width")
                 Button {
                     if !strokes.isEmpty { strokes.removeLast(); scheduleBake() }
                     HapticEngine.shared.play(.selection)
@@ -4141,33 +5332,43 @@ struct StoryCreateView: View {
     }
 
     private var layoutChrome: some View {
-        HStack(spacing: 10) {
-            ForEach(StoryCollageLayout.allCases) { item in
-                Button {
-                    withAnimation(spring) {
-                        collageLayout = item
-                        gradientBG = nil
-                        if collageImages.count > item.slots { collageImages = Array(collageImages.prefix(item.slots)) }
-                    }
-                    scheduleBake()
-                    HapticEngine.shared.play(.selection)
-                } label: {
-                    Image(systemName: item.symbol)
-                        .font(.system(size: 18, weight: .semibold))
+        VStack(spacing: 12) {
+            HStack(spacing: 8) {
+                ForEach(StoryCollageLayout.allCases) { item in
+                    Button {
+                        withAnimation(spring) {
+                            collageLayout = item
+                            gradientBG = nil
+                            if collageImages.count > item.slots { collageImages = Array(collageImages.prefix(item.slots)) }
+                        }
+                        scheduleBake()
+                        HapticEngine.shared.play(.selection)
+                    } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: item.symbol)
+                                .font(.system(size: 19, weight: .semibold))
+                            Text(item.title)
+                                .font(.caption2.weight(.semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
                         .foregroundStyle(collageLayout == item ? Color.black : Color.white)
-                        .frame(width: 44, height: 44)
-                        .background(collageLayout == item ? Color.white : Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .frame(maxWidth: .infinity, minHeight: 56)
+                        .background(collageLayout == item ? Color.white : Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+                    .accessibilityLabel("\(item.title), \(item.slots) photos")
+                    .accessibilityAddTraits(collageLayout == item ? .isSelected : [])
                 }
-                .buttonStyle(ModulaPressStyle(scale: 0.92, haptic: nil))
-                .accessibilityLabel(item.title)
             }
-            Spacer(minLength: 0)
-            PhotosPicker(selection: $collagePickerItems, maxSelectionCount: (collageLayout ?? .grid).slots, matching: .images) {
-                Label("Photos", systemImage: "plus")
+            Button {
+                showsCollagePicker = true
+                HapticEngine.shared.play(.selection)
+            } label: {
+                Label(collageImages.isEmpty ? "Add photos" : "Add or change photos", systemImage: "photo.badge.plus")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.black)
-                    .padding(.horizontal, 14)
-                    .frame(height: 40)
+                    .frame(maxWidth: .infinity, minHeight: 46)
                     .background(Color.white, in: Capsule())
             }
             .buttonStyle(.plain)
@@ -4388,7 +5589,10 @@ struct StoryCreateView: View {
                     } label: {
                         AsyncImage(url: gif.previewURL) { phase in
                             if let image = phase.image {
+                                // Find 545: GIF previews are real media;
+                                // the shimmer placeholder still inverts.
                                 image.resizable().scaledToFill()
+                                    .accessibilityIgnoresInvertColors(true)
                             } else {
                                 ModulaShimmerBlock()
                             }
@@ -4500,7 +5704,7 @@ struct StoryCreateView: View {
                     .padding(.horizontal, 6)
                     .accessibilityIdentifier("story.create.videoLocalOnly")
             }
-            if hasMedia && !showsCamera && availability.showsCaptionAndAudience {
+            if hasMedia && !showsCamera && !isEmptyLayout && availability.showsCaptionAndAudience {
                 HStack(alignment: .bottom, spacing: 10) {
                     TextField("Add a caption…", text: $caption, axis: .vertical)
                         .lineLimit(1...3)
@@ -4524,8 +5728,16 @@ struct StoryCreateView: View {
                 Divider().overlay(Color.white.opacity(0.15))
             }
 
+            if isEmptyLayout && !showsCamera {
+                Label("Tap a frame, or add photos to start your layout", systemImage: "rectangle.split.2x2")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
+                    .accessibilityIdentifier("story.create.layout.empty")
+            }
             HStack(spacing: 10) {
-                if !showsCamera {
+                if !showsCamera && !isEmptyLayout {
                     Button {
                         withAnimation(spring) { showsCamera = true }
                         HapticEngine.shared.play(.selection)
@@ -4591,7 +5803,22 @@ struct StoryCreateView: View {
                 // action is the real one — saving the edited video — in the
                 // same place, never a permanently grey Share.
                 if !showsCamera {
-                    if availability.primaryAction == .saveVideoToPhotos {
+                    if isEmptyLayout {
+                        Button {
+                            showsCollagePicker = true
+                            HapticEngine.shared.play(.selection)
+                        } label: {
+                            Label("Add photos", systemImage: "photo.badge.plus")
+                                .font(.headline)
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 18)
+                                .frame(minHeight: 44)
+                                .background(Capsule().fill(.white))
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(ModulaPressStyle(scale: 0.94, haptic: nil))
+                        .accessibilityIdentifier("story.create.layout.addPhotos")
+                    } else if availability.primaryAction == .saveVideoToPhotos {
                         Button {
                             Task { await saveToPhotos() }
                         } label: {

@@ -15,6 +15,7 @@ struct MolibooEmptyArt: View {
     /// Round 21 speed: the idle loop stops ticking when the app is not active or the art is scrolled away.
     @Environment(\.scenePhase) private var scenePhase
     @State private var onScreen = true
+    @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
     var body: some View {
         // Explicit kind = catalogue art the caller asked for. No kind =
@@ -22,13 +23,49 @@ struct MolibooEmptyArt: View {
         // and never whatever a preview last wrote (A0 fix).
         if kind == nil {
             if let dna = MolibooResidentCenter.shared.state.companion?.dna {
-                MolibooGenesisDNAFigure(dna: dna, size: size * 1.6).accessibilityHidden(true)
+                residentArt(dna)
             } else {
                 Image(systemName: "pawprint.fill").font(.system(size: size)).foregroundStyle(.secondary).accessibilityHidden(true)
             }
         } else {
             catalogueArt
         }
+    }
+    /// Your own Moliboo breathes here (council session 2): before this,
+    /// a stock catalogue figure was alive in an empty state while the
+    /// bonded resident was a still, because this branch ignored
+    /// `animated`, the scene and scroll visibility entirely. Breath and
+    /// blink only, from the being's own body, tempo and blink interval.
+    /// `mood` is deliberately not mapped onto the resident: it describes
+    /// the empty state's symbol, and a wifi symbol does not make your
+    /// Moliboo sad. Catalogue art below keeps its current behaviour.
+    /// Every fence pauses the timeline and lands the still pose:
+    /// `animated == false`, Reduce Motion (system or Modula's own), Low
+    /// Power, an inactive scene, or art scrolled away. Decorative, so it
+    /// stays hidden from accessibility and motion is never the meaning.
+    @ViewBuilder private func residentArt(_ dna: MolibooGenesisDNA) -> some View {
+        let allowed = MolibooResidentIdlePolicy.allowsMotion(
+            animated: animated,
+            reduceMotion: ModulaEffectGate.reduceMotion(systemReduceMotion),
+            lowPower: lowPower, sceneActive: scenePhase == .active,
+            onScreen: onScreen)
+        TimelineView(.animation(
+            minimumInterval: MolibooResidentIdlePolicy.breathTickSeconds,
+            paused: !allowed)) { ctx in
+            MolibooGenesisDNAFigure(
+                dna: dna, size: size * 1.6,
+                idle: allowed
+                    ? .breath(at: ctx.date.timeIntervalSinceReferenceDate)
+                    : .still)
+        }
+        .onScrollVisibilityChange(threshold: 0.05) { visible in
+            if onScreen != visible { onScreen = visible }
+        }
+        .onReceive(NotificationCenter.default.publisher(
+            for: Notification.Name.NSProcessInfoPowerStateDidChange)) { _ in
+            lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
+        .accessibilityHidden(true)
     }
     @ViewBuilder private var catalogueArt: some View {
         let calm = ModulaEffectGate.reduceMotion(systemReduceMotion) || !animated

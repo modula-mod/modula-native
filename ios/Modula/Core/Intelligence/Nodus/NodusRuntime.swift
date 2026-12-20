@@ -47,9 +47,13 @@ enum NodusPromptContract {
         """
     }
 
+    // Compiled once; normalize runs on every generation. Read-only after.
+    nonisolated(unsafe) private static let thinkExpression =
+        try? NSRegularExpression(pattern: "<think>.*?</think>", options: [.caseInsensitive, .dotMatchesLineSeparators])
+
     static func normalize(_ generated: String) -> String {
         var value = generated
-        if let expression = try? NSRegularExpression(pattern: "<think>.*?</think>", options: [.caseInsensitive, .dotMatchesLineSeparators]) {
+        if let expression = thinkExpression {
             value = expression.stringByReplacingMatches(
                 in: value,
                 range: NSRange(value.startIndex..., in: value),

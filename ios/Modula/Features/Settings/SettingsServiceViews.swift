@@ -22,7 +22,7 @@ struct HelpStatusView: View {
             deviceGroup
             SettingsAPIFootnote(text: footnote)
         }
-        .refreshable { await model.refresh(client: app.client) }
+        .modulaRefreshable { await model.refresh(client: app.client) }
         .task {
             network.start()
             // Live while visible: refresh every 30 s, cancelled when the page goes away.
@@ -82,8 +82,8 @@ struct HelpStatusView: View {
 
     private var headline: String {
         switch model.phase {
-        case .idle, .loading: "Checking Modula…"
-        case .failed: network.snapshot?.satisfied == false ? "You’re offline" : "Can’t reach Modula"
+        case .idle, .loading: "Checking modula…"
+        case .failed: network.snapshot?.satisfied == false ? "You’re offline" : "Can’t reach modula"
         case .loaded(let snapshot, _):
             switch snapshot.status {
             case .operational: "All systems operational"
@@ -96,7 +96,7 @@ struct HelpStatusView: View {
 
     private var subheadline: String {
         switch model.phase {
-        case .idle, .loading: "Measuring live from Modula’s servers."
+        case .idle, .loading: "Measuring live from modula’s servers."
         case .failed(let message):
             network.snapshot?.satisfied == false ? "Connect to the internet to check service health." : message
         case .loaded(let snapshot, _):
@@ -248,26 +248,32 @@ struct HelpContactView: View {
     @State private var contact: SupportContactInfo?
     @State private var contactError: String?
     @State private var cases: [SupportCaseSummary] = []
+    /// A failed or unfinished load is not "no requests": the empty line
+    /// is only shown after the server actually answered with none.
+    @State private var casesLoaded = false
+    @State private var casesError: String?
     @State private var composing = false
     @State private var mailing = false
     @State private var lastOpened: SupportCaseSummary?
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsHeroBanner(title: "Contact support", subtitle: "Write to the Modula team. Every request gets a reference.", symbol: "envelope.badge", showsTitle: false)
+            SettingsHeroBanner(title: "Contact support", subtitle: "Write to the modula team. Every request gets a reference.", symbol: "envelope.badge", showsTitle: false)
             caseGroup
             emailGroup
             privacyGroup
             if app.auth.isSignedIn { requestsGroup }
-            SettingsAPIFootnote(text: "Requests go to the Modula support mailbox. Diagnostics are optional, shown to you before sending, and never include messages, contacts, or tokens.")
+            SettingsAPIFootnote(text: "Requests go to the modula support mailbox. Diagnostics are optional, shown to you before sending, and never include messages, contacts, or tokens.")
         }
         .task { await load() }
-        .refreshable { await load() }
+        .modulaRefreshable { await load() }
         .sheet(isPresented: $composing) {
             Group {
-                SupportCaseComposer(contact: contact) { opened in
-                    lastOpened = opened
-                    cases.insert(opened, at: 0)
+                ModulaSheet(sizing: .form) {
+                    SupportCaseComposer(contact: contact) { opened in
+                        lastOpened = opened
+                        cases.insert(opened, at: 0)
+                    }
                 }
             }
             .modulaSheetStyle()
@@ -365,25 +371,46 @@ struct HelpContactView: View {
     private var privacyGroup: some View {
         SettingsGroup(title: "Privacy & data") {
             VStack(spacing: 0) {
-                SettingsNavigationRow(title: "Export your data", subtitle: "Download a copy of your account data", symbol: "square.and.arrow.up") {
+                ModulaListRow(title: "Export your data", subtitle: "Download a copy of your account data", symbol: "square.and.arrow.up", action: {
                     app.navigation.open(.settings(.dataStorage(.export)))
-                }
+                }, style: .settingsTile)
                 SettingsDivider()
-                SettingsNavigationRow(title: "Privacy request", subtitle: "Open a privacy case with the team", symbol: "hand.raised") {
+                ModulaListRow(title: "Privacy request", subtitle: "Open a privacy case with the team", symbol: "hand.raised", action: {
                     if app.auth.isSignedIn { composing = true } else { app.navigation.open(.auth(.login)) }
-                }
+                }, style: .settingsTile)
             }
         }
     }
 
     private var requestsGroup: some View {
         SettingsGroup(title: "Your requests") {
-            if cases.isEmpty {
+            if cases.isEmpty, let casesError {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(casesError).font(.subheadline).foregroundStyle(.secondary)
+                    Button("Try again") { Task { await load() } }
+                        .font(.footnote.weight(.semibold))
+                        .frame(minHeight: 44)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("settings.help.requests-error")
+            } else if cases.isEmpty, !casesLoaded {
+                HStack { ProgressView(); Text("Loading your requests\u{2026}").foregroundStyle(.secondary) }
+                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            } else if cases.isEmpty {
                 Text("No support requests yet.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             } else {
+                VStack(alignment: .leading, spacing: 8) {
+                if let casesError {
+                    // The rows below are the last ones the server sent;
+                    // a failed refresh never presents them as current.
+                    Text(casesError).font(.footnote).foregroundStyle(.secondary)
+                    Button("Try again") { Task { await load() } }
+                        .font(.footnote.weight(.semibold))
+                        .frame(minHeight: 44)
+                }
                 VStack(spacing: 0) {
                     ForEach(Array(cases.prefix(8).enumerated()), id: \.element.id) { index, item in
                         HStack(spacing: 13) {
@@ -405,6 +432,7 @@ struct HelpContactView: View {
                         if index < min(cases.count, 8) - 1 { SettingsDivider() }
                     }
                 }
+                }
             }
         }
     }
@@ -418,9 +446,15 @@ struct HelpContactView: View {
             contactError = "Contact options couldn’t load. Check your connection."
         }
         guard app.auth.isSignedIn else { return }
-        if let value = try? await app.client.authenticatedJSON("GET", path: "/v1/support/cases"),
-           let list = try? GreenfieldValueDecoder.decode(SupportCaseList.self, from: value) {
-            cases = list.items
+        do {
+            let value = try await app.client.authenticatedJSON("GET", path: "/v1/support/cases")
+            cases = try GreenfieldValueDecoder.decode(SupportCaseList.self, from: value).items
+            casesLoaded = true
+            casesError = nil
+        } catch {
+            // Cancellation is a newer load taking over, not an answer.
+            if Task.isCancelled { return }
+            casesError = "Your support requests could not be loaded. Check your connection."
         }
     }
 }
@@ -525,7 +559,7 @@ struct SupportCaseComposer: View {
                         .disabled(sending)
                     if draft.attachDiagnostics {
                         if let capture = draft.diagnosticsCapture {
-                            Text("Captured \(capture.capturedAt.formatted(date: .omitted, time: .shortened)). Modula sends these values as shown and does not collect them again unless you refresh them.")
+                            Text("Captured \(capture.capturedAt.formatted(date: .omitted, time: .shortened)). modula sends these values as shown and does not collect them again unless you refresh them.")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                             DisclosureGroup("Review what’s sent (\(capture.items.count))") {
@@ -760,14 +794,14 @@ struct AccountDataExportView: View {
 
     var body: some View {
         SettingsScrollCanvas {
-            SettingsHeroBanner(title: "Export your data", subtitle: "A machine-readable copy of your Modula account.", symbol: "square.and.arrow.up.on.square", showsTitle: false)
+            SettingsHeroBanner(title: "Export your data", subtitle: "A machine-readable copy of your modula account.", symbol: "square.and.arrow.up.on.square", showsTitle: false)
             SettingsGroup(title: "What’s included") {
                 VStack(spacing: 0) {
                     includedRow("Account & identity", "Handle, display name, settings", "person.text.rectangle")
                     SettingsDivider()
-                    includedRow("Your content", "Posts and activity stored by Modula", "square.stack")
+                    includedRow("Your content", "Posts and activity stored by modula", "square.stack")
                     SettingsDivider()
-                    includedRow("Module data", "Data modules keep on Modula, when they support export", "shippingbox")
+                    includedRow("Module data", "Data modules keep on modula, when they support export", "shippingbox")
                 }
             }
             SettingsGroup(title: "Export") {
@@ -775,7 +809,7 @@ struct AccountDataExportView: View {
                     switch model.state {
                     case .idle:
                         if app.auth.isSignedIn {
-                            Text("Modula prepares the export now and hands you a JSON file you can save to Files or share. If you leave this page, the same export is here when you come back.")
+                            Text("modula prepares the export now and hands you a JSON file you can save to Files or share. If you leave this page, the same export is here when you come back.")
                                 .font(.subheadline).foregroundStyle(.secondary)
                             ModulaButton(title: "Prepare Export", symbol: "arrow.down.doc") {
                                 HapticEngine.shared.play(.selection)
@@ -795,7 +829,7 @@ struct AccountDataExportView: View {
                     case .waiting:
                         Label("Still waiting for some parts", systemImage: "clock")
                             .font(.subheadline.weight(.semibold))
-                        Text("Modula has collected everything it can collect itself. The remaining parts belong to services that have not answered yet, and nothing keeps this running in the background — come back and check again. The same export continues; a second one is not started.")
+                        Text("modula has collected everything it can collect itself. The remaining parts belong to services that have not answered yet, and nothing keeps this running in the background — come back and check again. The same export continues; a second one is not started.")
                             .font(.subheadline).foregroundStyle(.secondary)
                         ModulaButton(title: "Check Again", symbol: "arrow.clockwise") {
                             Task { await model.checkAgain(client: app.client) }
@@ -843,7 +877,7 @@ struct AccountDataExportView: View {
                 .animation(ModulaMotion.animation(.contentTransition, personality: app.appearance.motion, reduceMotion: reduceMotion), value: model.state)
                 .padding(.vertical, 4)
             }
-            SettingsAPIFootnote(text: "Exports are generated for your account only, and Modula stops offering a download 7 days after you request one. A downloaded copy stays on this device only until you finish sharing it or leave this page.")
+            SettingsAPIFootnote(text: "Exports are generated for your account only, and modula stops offering a download 7 days after you request one. A downloaded copy stays on this device only until you finish sharing it or leave this page.")
         }
         .navigationTitle("Export")
         .navigationBarTitleDisplayMode(.inline)
@@ -885,11 +919,11 @@ struct HelpGuidesView: View {
 
     private var guides: [Guide] {
         [
-            Guide(id: "modules", title: "Modules", summary: "Modules are apps that run inside Modula. Each one declares what it wants to access, and you can see what was actually granted. Removing a product ends all of its access.", symbol: "shippingbox", action: "Open Modules", route: .modules(.root)),
-            Guide(id: "app-lock", title: "App Lock", summary: "App Lock hides Modula behind Face ID, Touch ID, or your passcode when you leave the app, and covers it in the app switcher.", symbol: "lock.shield", action: "Set Up App Lock", route: .privacy(.appLock)),
+            Guide(id: "modules", title: "Modules", summary: "Modules are apps that run inside modula. Each one declares what it wants to access, and you can see what was actually granted. Removing a product ends all of its access.", symbol: "shippingbox", action: "Open Modules", route: .modules(.root)),
+            Guide(id: "app-lock", title: "App Lock", summary: "App Lock hides modula behind Face ID, Touch ID, or your passcode when you leave the app, and covers it in the app switcher.", symbol: "lock.shield", action: "Set Up App Lock", route: .privacy(.appLock)),
             Guide(id: "appearance", title: "Make it yours", summary: "Theme, accent colour, density, motion, and haptics change across the whole app. Motion always respects iOS Reduce Motion.", symbol: "paintpalette", action: "Open Appearance", route: .appearance(.root)),
-            Guide(id: "notifications", title: "Notifications", summary: "Modula asks for notification permission only when you turn notifications on. You can change it later in iOS Settings.", symbol: "bell.badge", action: "Open Notifications", route: .notifications(.root)),
-            Guide(id: "data", title: "Your data", summary: "Export a copy of your account data as a file, check how much space Modula uses on this device, and clear cache safely.", symbol: "internaldrive", action: "Open Data & Storage", route: .dataStorage(.root)),
+            Guide(id: "notifications", title: "Notifications", summary: "modula asks for notification permission only when you turn notifications on. You can change it later in iOS Settings.", symbol: "bell.badge", action: "Open Notifications", route: .notifications(.root)),
+            Guide(id: "data", title: "Your data", summary: "Export a copy of your account data as a file, check how much space modula uses on this device, and clear cache safely.", symbol: "internaldrive", action: "Open Data & Storage", route: .dataStorage(.root)),
         ]
     }
 
@@ -919,9 +953,9 @@ struct HelpGuidesView: View {
                 .modulaTapRipple(amplitude: 6)
             }
             SettingsGroup(title: "Still stuck?") {
-                SettingsNavigationRow(title: "Contact support", subtitle: "Open a case or email the team", symbol: "envelope") {
+                ModulaListRow(title: "Contact support", subtitle: "Open a case or email the team", symbol: "envelope", action: {
                     app.navigation.open(.settings(.help(.contact)))
-                }
+                }, style: .settingsTile)
             }
         }
         .navigationTitle("Guides")

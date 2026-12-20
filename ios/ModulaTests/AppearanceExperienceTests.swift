@@ -539,9 +539,14 @@ final class ModulaPaletteRootTests: XCTestCase {
         XCTAssertTrue(app.contains("ModulaLiveAppearance.shared.store = environment.appearance"))
         XCTAssertTrue(try source("Modula/Features/Browser/ModulaInAppBrowser.swift")
             .contains(".modulaAppearanceEnvironment(environment.appearance, appliesPreferredColorScheme: true)"))
-        XCTAssertTrue(try source("Modula/DesignSystem/Glass/ModulaIslandBanner.swift")
-            .contains("UIHostingController(rootView: ModulaToastHost().modulaSeparateAppearanceRoot())"))
-        // The only two UIHostingController roots in the app are those two.
+        // The island surface used to be the second UIHostingController
+        // root (a separate toast window). The 2026-12-19 rewrite mounts
+        // it in the app's own window instead: RootView hosts
+        // ModulaIslandHost, and the island file builds no hosting
+        // controller root of its own — the browser's is the only one.
+        XCTAssertTrue(try source("Modula/App/RootView.swift").contains("ModulaIslandHost()"))
+        XCTAssertFalse(try source("Modula/DesignSystem/Glass/ModulaIslandBanner.swift")
+            .contains("UIHostingController(rootView:"))
         for relative in ["Modula/DesignSystem/Glass/ModulaGlass.swift",
                          "Modula/DesignSystem/Glass/ModulaEdgeBlur.swift",
                          "Modula/Core/AppGate/AppGateHost.swift"] {
@@ -555,8 +560,11 @@ final class ModulaPaletteRootTests: XCTestCase {
 
     func testCustomEdgesHideTheSystemEffectOnTheirEdge() throws {
         let share = try source("Modula/Features/UniversalShare/ModulaShareSheet.swift")
-        XCTAssertTrue(share.contains(".modulaSoftScrollEdge(edges: .top)\n            .modulaCustomScrollEdge(.bottom)"),
-                      "share: soft top, custom bottom, never both")
+        // Redesigned share sheet: the people picker carries the soft
+        // system edge and no custom edge anywhere in the file, so an
+        // edge can never get both effects.
+        XCTAssertTrue(share.contains(".modulaSoftScrollEdge()"), "share: soft edge")
+        XCTAssertFalse(share.contains("modulaCustomScrollEdge"), "share: never both")
         let versions = try source("Modula/Features/ProductHub/ModuleDetail/ModuleVersionsSection.swift")
         XCTAssertTrue(versions.contains(".modulaCustomScrollEdge(.bottom)"), "version confirm bar")
         let composer = try source("Modula/DesignSystem/AdvancedInteraction/ModulaComposerMediaPanel.swift")
@@ -796,5 +804,320 @@ final class ModulaPaletteRootTests: XCTestCase {
         XCTAssertTrue(view.contains(".disabled(themeApplied)"), "the accent picker does not pretend to work")
         XCTAssertTrue(view.contains("let selected = !themeApplied"), "no stored swatch reads selected")
         XCTAssertTrue(view.contains("usePendingDownloadedThemeUpdate"), "a waiting update is a choice")
+    }
+}
+
+// MARK: - Three-mode colour picker (X find 463)
+
+@MainActor
+final class AccentColourDraftTests: XCTestCase {
+    func testDraftRoundTripsHexAndNeverTouchesTheStore() {
+        let defaults = UserDefaults(suiteName: "appearance.draft.\(UUID().uuidString)")!
+        let store = AppearanceStore(defaults: defaults)
+        store.selectNamedAccent(.coral)
+        var draft = AccentColourDraft(hex: store.storedAccentHex)
+        XCTAssertEqual(draft.hex, "#D66056")
+        draft.setHue(0.6, saturation: 0.7)
+        draft.red = 0.2
+        // Editing (and discarding) a draft is Cancel: the store never moved.
+        XCTAssertEqual(store.storedAccentHex, "#D66056")
+        XCTAssertNil(store.customAccentHex)
+    }
+
+    func testContrastWarningIsTheStoresOwnFloor() {
+        XCTAssertTrue(AccentColourDraft(hex: "#369CAA").isReadable)
+        let pale = AccentColourDraft(hex: "#FFFFEE")
+        XCTAssertFalse(pale.isReadable)
+        XCTAssertLessThan(pale.worstContrast, AppearanceStore.accentContrastFloor)
+        XCTAssertFalse(AccentColourDraft(hex: "#101418").isReadable)
+    }
+
+    func testChannelsClampAndSpokenNameCarriesHex() {
+        let draft = AccentColourDraft(red: 2, green: -1, blue: 0)
+        XCTAssertEqual(draft.hex, "#FF0000")
+        XCTAssertTrue(draft.spokenDescription.contains("Red"))
+        XCTAssertTrue(draft.spokenDescription.contains("#FF0000"))
+        XCTAssertEqual(AccentColourDraft(hex: "#808080").colourName, "Grey")
+    }
+
+    func testGridStartsWithNamedAccentsAndHasNoDuplicates() {
+        let grid = AccentColourDraft.gridDrafts
+        XCTAssertEqual(Array(grid.prefix(AppearanceStore.Accent.allCases.count)).map(\.hex),
+                       AppearanceStore.Accent.allCases.map { $0.hex.uppercased() })
+        XCTAssertEqual(Set(grid.map(\.hex)).count, grid.count)
+        XCTAssertGreaterThan(grid.count, 30)
+    }
+
+    func testSpectrumKeepsBrightnessAndClampsDrag() {
+        var draft = AccentColourDraft(hex: "#369CAA")
+        let before = draft.brightness
+        draft.setHue(1.4, saturation: -0.5)
+        XCTAssertEqual(draft.brightness, before, accuracy: 0.01)
+    }
+
+    /// The field is drawn pale at the top (grey overlay opaque) and fully
+    /// saturated at the bottom (overlay gone). Drag and thumb must agree
+    /// with that drawing: this pins the inversion an independent review
+    /// caught, where tapping the palest row selected saturation 1.
+    func testSpectrumSaturationAgreesWithItsDrawing() {
+        // Top edge is the palest row, bottom edge the most saturated.
+        XCTAssertEqual(AccentColourDraft.spectrumSaturation(yFraction: 0), 0)
+        XCTAssertEqual(AccentColourDraft.spectrumSaturation(yFraction: 1), 1)
+        XCTAssertEqual(AccentColourDraft.spectrumSaturation(yFraction: 0.25), 0.25)
+        // Drags past either edge clamp instead of wrapping round.
+        XCTAssertEqual(AccentColourDraft.spectrumSaturation(yFraction: -0.4), 0)
+        XCTAssertEqual(AccentColourDraft.spectrumSaturation(yFraction: 1.4), 1)
+        // The thumb is the exact inverse: a saturated draft rests at the
+        // bottom, a desaturated one at the top.
+        XCTAssertEqual(AccentColourDraft.spectrumYFraction(saturation: 0), 0)
+        XCTAssertEqual(AccentColourDraft.spectrumYFraction(saturation: 1), 1)
+        for fraction in [0.0, 0.25, 0.5, 0.75, 1.0] {
+            XCTAssertEqual(
+                AccentColourDraft.spectrumYFraction(
+                    saturation: AccentColourDraft.spectrumSaturation(yFraction: fraction)),
+                fraction, accuracy: 0.0001)
+        }
+        // And the colour a tap actually selects matches the row tapped.
+        var tappedTop = AccentColourDraft(hex: "#369CAA")
+        tappedTop.setHue(0.5, saturation: AccentColourDraft.spectrumSaturation(yFraction: 0))
+        XCTAssertEqual(tappedTop.saturation, 0, accuracy: 0.01)
+        var tappedBottom = AccentColourDraft(hex: "#369CAA")
+        tappedBottom.setHue(0.5, saturation: AccentColourDraft.spectrumSaturation(yFraction: 1))
+        XCTAssertEqual(tappedBottom.saturation, 1, accuracy: 0.01)
+    }
+}
+
+@MainActor
+final class SwipeTintContrastTests: XCTestCase {
+    private func source(_ relative: String) throws -> String {
+        try String(contentsOf: URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent(relative))
+    }
+
+    // MARK: - Swipe-action contrast (2026-12-15)
+
+    func testEverySwipeTintKeepsTheWhiteLabelAtFourAndAHalfOrBetter() {
+        // The root .tint(.primary) made an untinted Saved swipe white under
+        // its white label in dark mode. Swipe backgrounds are fixed colours
+        // now, so the same ratio holds in both schemes.
+        for tint in ModulaSwipeTint.allCases {
+            let rgb = SettingsHeroContrast.RGB(
+                red: Double((tint.rawValue >> 16) & 255) / 255,
+                green: Double((tint.rawValue >> 8) & 255) / 255,
+                blue: Double(tint.rawValue & 255) / 255)
+            XCTAssertGreaterThanOrEqual(rgb.contrast(with: .white), 4.5,
+                                        "swipe tint \(tint) under a white label")
+        }
+    }
+
+    func testSavedSwipeCarriesItsOwnRedTintAndIcon() throws {
+        let saved = try source("Modula/Features/Saved/SavedView.swift")
+        XCTAssertTrue(saved.contains(
+            "Button(\"Unsave\", systemImage: \"bookmark.slash\", role: .destructive, action: onUnsave)\n            .tint(ModulaSwipeTint.red.color)"),
+            "the swipe Unsave must not fall back to the root .primary tint")
+    }
+}
+
+/// X find 813: hold-to-step walks the stored 8-bit channel exactly.
+final class AccentChannelStepTests: XCTestCase {
+    func testStepsByOneStoredValue() {
+        XCTAssertEqual(AccentColourDraft.steppedChannel(128.0 / 255, by: 1), 129.0 / 255)
+        XCTAssertEqual(AccentColourDraft.steppedChannel(128.0 / 255, by: -1), 127.0 / 255)
+    }
+
+    func testSliderValueRoundsToTheStoredChannelFirst() {
+        // 0.5 stores as 128 (127.5 rounds up), so one step down is 127.
+        XCTAssertEqual(AccentColourDraft.steppedChannel(0.5, by: -1), 127.0 / 255)
+        XCTAssertEqual(AccentColourDraft.steppedChannel(0.5, by: 1), 129.0 / 255)
+    }
+
+    func testBothEndsClamp() {
+        XCTAssertEqual(AccentColourDraft.steppedChannel(0, by: -1), 0)
+        XCTAssertEqual(AccentColourDraft.steppedChannel(1, by: 1), 1)
+        XCTAssertEqual(AccentColourDraft.steppedChannel(-3, by: 1), 1.0 / 255)
+        XCTAssertEqual(AccentColourDraft.steppedChannel(4, by: -1), 254.0 / 255)
+    }
+}
+
+// MARK: - App icon variants (alternate icons)
+//
+// The mapping between AppearanceStore.AppIcon and the system alternate
+// icon names is pure and testable; the picker itself talks to
+// UIApplication, which is not exercised here. Names must match
+// CFBundleAlternateIcons in Info.plist and the app icon sets in the
+// asset catalogue exactly — a drift in any of the three places makes
+// iOS refuse the change, and these tests pin the Swift side.
+
+@MainActor
+final class AppIconVariantTests: XCTestCase {
+    func testEveryVariantHasAUniqueSystemIdentity() {
+        let icons = AppearanceStore.AppIcon.allCases
+        XCTAssertEqual(icons.count, 21)
+        XCTAssertEqual(Set(icons.map { $0.rawValue }).count, icons.count)
+        let alternateNames = icons.compactMap { $0.alternateIconName }
+        XCTAssertEqual(alternateNames.count, icons.count - 1, "Only the primary icon has no alternate name")
+        XCTAssertEqual(Set(alternateNames).count, alternateNames.count)
+        XCTAssertNil(AppearanceStore.AppIcon.default.alternateIconName)
+    }
+
+    func testSystemNameRoundTripsToTheSameVariant() {
+        for icon in AppearanceStore.AppIcon.allCases {
+            XCTAssertEqual(AppearanceStore.AppIcon.fromAlternateIconName(icon.alternateIconName), icon)
+        }
+        XCTAssertEqual(AppearanceStore.AppIcon.fromAlternateIconName(nil), .default)
+        XCTAssertEqual(AppearanceStore.AppIcon.fromAlternateIconName("NoSuchIcon"), .default)
+    }
+
+    func testEveryVariantHasRealCopyAndPreviewArtwork() {
+        for icon in AppearanceStore.AppIcon.allCases {
+            XCTAssertFalse(icon.title.isEmpty, icon.rawValue)
+            XCTAssertFalse(icon.iconDescription.isEmpty, icon.rawValue)
+            XCTAssertFalse(icon.accessibilityDescription.isEmpty, icon.rawValue)
+            XCTAssertFalse(icon.previewImageName.isEmpty, icon.rawValue)
+        }
+        XCTAssertEqual(Set(AppearanceStore.AppIcon.allCases.map { $0.title }).count,
+                       AppearanceStore.AppIcon.allCases.count)
+        XCTAssertEqual(AppearanceStore.AppIcon.default.previewImageName, "ModulaAppIcon")
+    }
+
+    func testStoredValueStillDecodesTheLegacyDefault() throws {
+        // Saves written before the variants existed store "default"; they
+        // must keep decoding as the primary icon, never as a failure.
+        let decoded = try JSONDecoder().decode(AppearanceStore.AppIcon.self, from: Data("\"default\"".utf8))
+        XCTAssertEqual(decoded, .default)
+    }
+
+    func testEveryVariantHasItsOwnGlowPair() {
+        // Each variant carries its own glow pair as data; two icons
+        // sharing one would make any surface lit from the artwork
+        // lie about which icon it is showing.
+        let glows = AppearanceStore.AppIcon.allCases.map { $0.glowHex }
+        XCTAssertEqual(Set(glows).count, glows.count)
+        let deeps = AppearanceStore.AppIcon.allCases.map { $0.glowDeepHex }
+        XCTAssertEqual(Set(deeps).count, deeps.count)
+    }
+
+    func testAppIconGridStaysThreeColumns() {
+        // The picker is a plain settings grid: three columns of large
+        // tiles whatever the variant count — future icons arrive as new
+        // cases and the layout never changes.
+        XCTAssertEqual(AppIconGridMetrics.columnCount, 3)
+        XCTAssertGreaterThan(AppIconGridMetrics.indicatorDiameter, 0)
+    }
+
+    func testNewArtworkVariantsCarryTheirSystemNames() {
+        // The eight artworks Andrei sent on 2026-12-18, pinned to the
+        // names iOS knows them by — the same names as their app icon
+        // sets and their CFBundleAlternateIcons entries.
+        XCTAssertEqual(AppearanceStore.AppIcon.newYear2027.alternateIconName, "AppIconNewYear")
+        XCTAssertEqual(AppearanceStore.AppIcon.halloween.alternateIconName, "AppIconHalloween")
+        XCTAssertEqual(AppearanceStore.AppIcon.christmas.alternateIconName, "AppIconChristmas")
+        XCTAssertEqual(AppearanceStore.AppIcon.christmasCosy.alternateIconName, "AppIconChristmasCosy")
+        XCTAssertEqual(AppearanceStore.AppIcon.spectrum.alternateIconName, "AppIconSpectrum")
+        XCTAssertEqual(AppearanceStore.AppIcon.spectrumGlass.alternateIconName, "AppIconSpectrumGlass")
+        XCTAssertEqual(AppearanceStore.AppIcon.spectrumPearl.alternateIconName, "AppIconSpectrumPearl")
+        XCTAssertEqual(AppearanceStore.AppIcon.spectrumPop.alternateIconName, "AppIconSpectrumPop")
+        XCTAssertEqual(AppearanceStore.AppIcon.newYear2027.title, "New Year 2027")
+        XCTAssertEqual(AppearanceStore.AppIcon.christmasCosy.title, "Christmas Cosy")
+        XCTAssertEqual(AppearanceStore.AppIcon.spectrumPop.title, "Spectrum Pop")
+    }
+
+    func testAccentVariantsCarryTheirSystemNames() {
+        // The Accents palette: the classic flower recoloured eight
+        // ways, pre-rendered and bundled — iOS only applies icons
+        // that ship in the app, so the palette is the customisation.
+        // Names pinned to their app icon sets and plist entries.
+        XCTAssertEqual(AppearanceStore.AppIcon.amber.alternateIconName, "AppIconAmber")
+        XCTAssertEqual(AppearanceStore.AppIcon.coral.alternateIconName, "AppIconCoral")
+        XCTAssertEqual(AppearanceStore.AppIcon.crimson.alternateIconName, "AppIconCrimson")
+        XCTAssertEqual(AppearanceStore.AppIcon.violet.alternateIconName, "AppIconViolet")
+        XCTAssertEqual(AppearanceStore.AppIcon.indigo.alternateIconName, "AppIconIndigo")
+        XCTAssertEqual(AppearanceStore.AppIcon.ocean.alternateIconName, "AppIconOcean")
+        XCTAssertEqual(AppearanceStore.AppIcon.forest.alternateIconName, "AppIconForest")
+        XCTAssertEqual(AppearanceStore.AppIcon.graphite.alternateIconName, "AppIconGraphite")
+        XCTAssertEqual(AppearanceStore.AppIcon.amber.title, "Amber")
+        XCTAssertEqual(AppearanceStore.AppIcon.coral.title, "Coral")
+        XCTAssertEqual(AppearanceStore.AppIcon.crimson.title, "Crimson")
+        XCTAssertEqual(AppearanceStore.AppIcon.violet.title, "Violet")
+        XCTAssertEqual(AppearanceStore.AppIcon.indigo.title, "Indigo")
+        XCTAssertEqual(AppearanceStore.AppIcon.ocean.title, "Ocean")
+        XCTAssertEqual(AppearanceStore.AppIcon.forest.title, "Forest")
+        XCTAssertEqual(AppearanceStore.AppIcon.graphite.title, "Graphite")
+    }
+
+    func testSectionsCoverEveryVariantExactlyOnce() {
+        // The sectioned picker is driven by groupedBySection: every
+        // variant appears in exactly one section, no section is
+        // empty, and the shelves keep their display order.
+        let groups = AppearanceStore.AppIcon.groupedBySection
+        XCTAssertEqual(groups.map { $0.section }, [.classics, .accents, .seasonal, .spectrum])
+        let grouped = groups.flatMap { $0.icons }
+        XCTAssertEqual(grouped.count, AppearanceStore.AppIcon.allCases.count)
+        XCTAssertEqual(Set(grouped), Set(AppearanceStore.AppIcon.allCases))
+        for group in groups {
+            XCTAssertFalse(group.icons.isEmpty, group.section.rawValue)
+            for icon in group.icons {
+                XCTAssertEqual(icon.section, group.section, icon.rawValue)
+            }
+        }
+    }
+
+    func testSectionMembershipMatchesTheShelves() {
+        XCTAssertEqual(AppearanceStore.AppIcon.default.section, .classics)
+        XCTAssertEqual(AppearanceStore.AppIcon.mono.section, .classics)
+        XCTAssertEqual(AppearanceStore.AppIcon.amber.section, .accents)
+        XCTAssertEqual(AppearanceStore.AppIcon.coral.section, .accents)
+        XCTAssertEqual(AppearanceStore.AppIcon.crimson.section, .accents)
+        XCTAssertEqual(AppearanceStore.AppIcon.violet.section, .accents)
+        XCTAssertEqual(AppearanceStore.AppIcon.indigo.section, .accents)
+        XCTAssertEqual(AppearanceStore.AppIcon.ocean.section, .accents)
+        XCTAssertEqual(AppearanceStore.AppIcon.forest.section, .accents)
+        XCTAssertEqual(AppearanceStore.AppIcon.graphite.section, .accents)
+        XCTAssertEqual(AppearanceStore.AppIcon.newYear2027.section, .seasonal)
+        XCTAssertEqual(AppearanceStore.AppIcon.halloween.section, .seasonal)
+        XCTAssertEqual(AppearanceStore.AppIcon.christmas.section, .seasonal)
+        XCTAssertEqual(AppearanceStore.AppIcon.christmasCosy.section, .seasonal)
+        XCTAssertEqual(AppearanceStore.AppIcon.spectrum.section, .spectrum)
+        XCTAssertEqual(AppearanceStore.AppIcon.spectrumGlass.section, .spectrum)
+        XCTAssertEqual(AppearanceStore.AppIcon.spectrumPearl.section, .spectrum)
+        XCTAssertEqual(AppearanceStore.AppIcon.spectrumPop.section, .spectrum)
+
+        let counts = Dictionary(uniqueKeysWithValues: AppearanceStore.AppIcon.groupedBySection.map { ($0.section, $0.icons.count) })
+        XCTAssertEqual(counts[.classics], 5)
+        XCTAssertEqual(counts[.accents], 8)
+        XCTAssertEqual(counts[.seasonal], 4)
+        XCTAssertEqual(counts[.spectrum], 4)
+        XCTAssertEqual(AppearanceStore.AppIconSection.classics.title, "Classics")
+        XCTAssertEqual(AppearanceStore.AppIconSection.accents.title, "Accents")
+        XCTAssertEqual(AppearanceStore.AppIconSection.accents.subtitle, "The classic flower, in your colour.")
+        XCTAssertNil(AppearanceStore.AppIconSection.classics.subtitle)
+        XCTAssertNil(AppearanceStore.AppIconSection.seasonal.subtitle)
+        XCTAssertNil(AppearanceStore.AppIconSection.spectrum.subtitle)
+        XCTAssertEqual(AppearanceStore.AppIconSection.seasonal.title, "Seasonal")
+        XCTAssertEqual(AppearanceStore.AppIconSection.spectrum.title, "Spectrum")
+    }
+
+    func testAppIconPreviewHeaderMetricsStayPinned() {
+        // The preview header shows the current icon large — about
+        // 84pt — and the tile press scale stays a small bounce, not
+        // a squash.
+        XCTAssertEqual(AppIconGridMetrics.previewSide, 84)
+        XCTAssertGreaterThan(AppIconGridMetrics.previewCornerRadius, 0)
+        XCTAssertLessThan(AppIconGridMetrics.pressScale, 1)
+        XCTAssertGreaterThan(AppIconGridMetrics.pressScale, 0.85)
+    }
+
+    func testAppIconGridCheckMarksOnlyTheActiveIcon() {
+        // The green check is the honest state of the grid: it sits on
+        // the icon the phone is wearing and nowhere else, so a failed
+        // apply can never leave it pointing at the wrong tile.
+        for active in AppearanceStore.AppIcon.allCases {
+            for icon in AppearanceStore.AppIcon.allCases {
+                XCTAssertEqual(AppIconGridMetrics.showsCheck(for: icon, active: active),
+                               icon == active,
+                               "\(icon.rawValue) against active \(active.rawValue)")
+            }
+        }
     }
 }

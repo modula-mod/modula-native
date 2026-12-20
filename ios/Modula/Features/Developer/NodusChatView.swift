@@ -35,6 +35,10 @@ struct NodusChatView: View {
     @FocusState private var composerFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showingConversations = false
+    /// Developer evaluation export, resolved in the task below: reading
+    /// the lazy store in the toolbar would construct it (synchronous
+    /// file work) during body evaluation.
+    @State private var evaluationExportURL: URL?
     @State private var showingKnowledge = false
     @State private var showingRename = false
     @State private var confirmingSearchEnable = false
@@ -64,6 +68,7 @@ struct NodusChatView: View {
     @State private var sendTick = 0
     @State private var welcomeAppeared = false
     @State private var showingSkills = false
+    @State private var showingVoiceEntry = false
     @State private var showingFunctions = false
     @State private var showingPersona = false
     @State private var showingCustomise = false
@@ -187,10 +192,12 @@ struct NodusChatView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 ModulaHeaderActionGroup {
                     if presentation.showsDeveloperDiagnostics {
-                        ShareLink(item: app.nodusEvaluationStore.exportURL) {
-                            Image(systemName: "square.and.arrow.up")
+                        if let evaluationExportURL {
+                            ShareLink(item: evaluationExportURL) {
+                                Image(systemName: "square.and.arrow.up")
+                            }
+                            .accessibilityLabel("Export Nodus evaluations")
                         }
-                        .accessibilityLabel("Export Nodus evaluations")
                     } else {
                         ModulaCloseButton(style: .toolbar, identifier: "intelligence.chat.close")
                     }
@@ -212,6 +219,9 @@ struct NodusChatView: View {
             }
         }
         .task {
+            if presentation.showsDeveloperDiagnostics {
+                evaluationExportURL = app.nodusEvaluationStore.exportURL
+            }
             pathMonitor.start()
             await model.configure(using: app)
             if genesisStore == nil, let accountID = app.auth.account?.accountId {
@@ -343,6 +353,22 @@ struct NodusChatView: View {
                 // Shared-sheet step 4f: greedy List/Form, so .form — this sheet opened full height before.
                 ModulaSheet(sizing: .form, contentScrolls: true) {
                 NodusMarketplaceSheet(model: model)
+                }
+            }
+            .modulaSheetStyle()
+        }
+        .sheet(isPresented: $showingVoiceEntry) {
+            Group {
+                ModulaSheet(sizing: .form, contentScrolls: true) {
+                    MolibooVoiceEntryView(
+                        cards: voiceContextCards,
+                        draft: model.input,
+                        accent: chatModeAccent,
+                        dictation: dictation,
+                        onTalk: {
+                            dictation.startListening(current: { model.input },
+                                                     apply: { model.input = $0 })
+                        })
                 }
             }
             .modulaSheetStyle()
@@ -496,7 +522,7 @@ struct NodusChatView: View {
                     Image(systemName: "flag.fill")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(.orange)
-                        .symbolEffect(.bounce, value: model.messages.count)
+                        .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? 0 : model.messages.count)
                         .accessibilityLabel("Important")
                 }
                 Text("Experimental")
@@ -1108,8 +1134,70 @@ struct NodusChatView: View {
         .buttonStyle(.plain)
     }
 
+
+    /// Find 439: the context cards the voice surface shows, built only
+    /// from this Moliboo chat's own state — the same signals the composer
+    /// chips report, plus the draft's attachments. No encrypted message
+    /// chat is read, and an absent thing gets no card.
+    private var voiceContextCards: [MolibooVoiceContextCard] {
+        var cards = [MolibooVoiceContextCard(
+            id: "chat",
+            title: model.activeConversation?.title ?? "This chat",
+            detail: model.messages.isEmpty
+                ? "No messages yet."
+                : "\(model.messages.count) messages in this Moliboo chat.",
+            symbol: "bubble.left.and.bubble.right")]
+        for item in attachments {
+            cards.append(MolibooVoiceContextCard(
+                id: "attachment-\(item.id.uuidString)", title: item.title,
+                detail: "Attached to your draft. It goes only if you tap Send.",
+                symbol: item.image == nil ? "doc" : "photo"))
+        }
+        let knowledge = model.activeConversation?.attachedKnowledgeCollectionIDs.count ?? 0
+        if knowledge > 0 {
+            cards.append(MolibooVoiceContextCard(
+                id: "knowledge", title: "Knowledge",
+                detail: knowledge == 1 ? "1 collection attached to this chat."
+                                       : "\(knowledge) collections attached to this chat.",
+                symbol: "books.vertical"))
+        }
+        if model.activeConversation?.memoryEnabled == true {
+            cards.append(MolibooVoiceContextCard(
+                id: "memory", title: "Memory on",
+                detail: "This chat may use what your Moliboo remembers.",
+                symbol: "memorychip"))
+        }
+        if model.activeConversation?.searchEnabled == true {
+            cards.append(MolibooVoiceContextCard(
+                id: "search", title: "Search on",
+                detail: "A question you send may be searched. Talking searches nothing.",
+                symbol: "network"))
+        }
+        if let project = model.activeConversation.flatMap({ model.library.project(for: $0.id) }) {
+            cards.append(MolibooVoiceContextCard(id: "project", title: project.name,
+                                                 detail: "This chat's project.", symbol: project.symbol))
+        }
+        if let folder = model.activeConversation.flatMap({ model.library.folder(for: $0.id) }) {
+            cards.append(MolibooVoiceContextCard(id: "folder", title: folder.name,
+                                                 detail: "This chat's folder.", symbol: "folder"))
+        }
+        if !model.activePersona.isEmpty {
+            cards.append(MolibooVoiceContextCard(
+                id: "persona", title: "Persona",
+                detail: "A persona is set for this chat.", symbol: "person"))
+        }
+        if !model.activeSkills.isEmpty {
+            cards.append(MolibooVoiceContextCard(
+                id: "skills", title: "Skills",
+                detail: model.activeSkills.map(\.title).joined(separator: ", "),
+                symbol: "wand.and.stars"))
+        }
+        return cards
+    }
+
     private var composerMenu: some View {
         Menu {
+            Button("Talk to your Moliboo", systemImage: "mic") { showingVoiceEntry = true }
             Button("Knowledge", systemImage: "books.vertical") { showingKnowledge = true }
             Button("Browse Memory", systemImage: "memorychip") { showingMemory = true }
             Button(
@@ -1217,7 +1305,7 @@ struct NodusChatView: View {
         .frame(minWidth: ModulaLayout.minimumTouch, minHeight: ModulaLayout.minimumTouch)
         .contentShape(Capsule())
         .foregroundStyle(selected ? accent : Color.primary)
-        .symbolEffect(.bounce, value: selected)
+        .symbolEffect(.bounce, value: ModulaEffectGate.reduceMotion(reduceMotion) ? false : selected)
         .animation(motion(.morph), value: selected)
         .accessibilityLabel(symbol == "brain" ? "Think" : "Search")
         .accessibilityValue(selected ? "On" : "Off")

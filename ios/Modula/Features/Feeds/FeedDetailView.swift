@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 // One feed timeline (design section 4). Items reuse the cards that exist:
@@ -70,7 +71,7 @@ struct FeedDetailView: View {
             await app.feeds.loadFeedDetailIfNeeded(feedID)
             await app.feeds.loadFeedIfNeeded(feedID)
         }
-        .refreshable {
+        .modulaRefreshable {
             await app.feeds.refreshMyFeeds()
             await app.feeds.refreshFeed(feedID)
         }
@@ -82,10 +83,15 @@ struct FeedDetailView: View {
             }
         }
         .sheet(isPresented: $showingBuilder) {
-            if let feed {
-                FeedBuilderView(feed: feed)
-                    .modulaSheetStyle()
+            Group {
+                ModulaSheet(sizing: .form) {
+                    if let feed {
+                        FeedBuilderView(feed: feed)
+                            .modulaSheetStyle()
+                    }
+                }
             }
+            .modulaSheetStyle()
         }
         .confirmationDialog(
             "Delete this feed?",
@@ -307,11 +313,19 @@ struct FeedItemsTimeline: View {
     @Environment(AppEnvironment.self) private var app
     let feedID: String
     let items: [FeedItem]
+    /// The Video feed's playback coordinator (Home passes its own): the
+    /// most visible video plays, the rest hold their posters — the same
+    /// pipeline the social timelines use. Nil keeps every other feed
+    /// exactly as it was.
+    var videoCoordinator: FeedVideoCoordinator? = nil
+    /// Video-first rows (the Video feed in Home): reels become
+    /// full-width playing cells instead of thumbnail rows.
+    var videoFirst: Bool = false
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 12) {
             ForEach(items, id: \.stableID) { item in
-                FeedItemRow(item: item, feedID: feedID)
+                FeedItemRow(item: item, feedID: feedID, videoCoordinator: videoCoordinator, videoFirst: videoFirst)
                     .onAppear {
                         if item.stableID == items.last?.stableID {
                             Task { await app.feeds.loadMoreFeed(feedID) }
@@ -339,6 +353,8 @@ struct FeedItemRow: View {
     @Environment(AppEnvironment.self) private var app
     let item: FeedItem
     let feedID: String
+    var videoCoordinator: FeedVideoCoordinator? = nil
+    var videoFirst: Bool = false
 
     var body: some View {
         switch item.payload {
@@ -349,12 +365,12 @@ struct FeedItemRow: View {
                 onOpenPost: { openPost(post) },
                 onOpenAuthor: { openAuthor(post) },
                 onLike: {
-                    if !post.liked { ModulaMascotEvent.post(.like) }
+                    if !post.liked { app.actingActor.celebrateEngagement(.like) }
                     Task { await app.postActions.toggleLike(post) }
                 },
                 onComment: { openPost(post) },
                 onRepost: {
-                    ModulaMascotEvent.post(.repost)
+                    app.actingActor.celebrateEngagement(.repost)
                     Task { await app.postActions.toggleRepost(post) }
                 },
                 onSave: {
@@ -370,12 +386,18 @@ struct FeedItemRow: View {
                     app.navigation.push(.productHub(.module(module.id, .overview)))
                     HapticEngine.shared.play(.navigation)
                 },
+                videoCoordinator: videoCoordinator,
                 style: .immersive
             )
             .accessibilityIdentifier("feeds.item.\(item.stableID)")
         case .reel(let reel):
-            FeedReelRow(reel: reel)
-                .accessibilityIdentifier("feeds.item.\(item.stableID)")
+            if videoFirst {
+                FeedReelVideoCell(reel: reel, coordinator: videoCoordinator)
+                    .accessibilityIdentifier("feeds.item.\(item.stableID)")
+            } else {
+                FeedReelRow(reel: reel)
+                    .accessibilityIdentifier("feeds.item.\(item.stableID)")
+            }
         case .topic(let topic):
             Button {
                 app.navigation.open(.search(.section(.topics, topic.query)))
@@ -525,6 +547,73 @@ struct FeedReelRow: View {
         }
         .buttonStyle(.plain)
         .modulaGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous), interactive: true)
+    }
+}
+
+/// A reel as a full-width video cell — the Video feed's lead row. The
+/// surface is the same ModulaVideoSurface the post pipeline uses, fed
+/// by the reel's own attachment and gated by the feed's coordinator, so
+/// the most visible reel plays and the rest hold their posters. A reel
+/// with nothing playable (still processing, or withdrawn) falls back
+/// to the thumbnail row rather than faking a player.
+struct FeedReelVideoCell: View {
+    @Environment(AppEnvironment.self) private var app
+    let reel: Reel
+    var coordinator: FeedVideoCoordinator?
+
+    private var cellHeight: CGFloat {
+        guard let dims = reel.media?.dimensions, dims.width > 0, dims.height > 0 else { return 360 }
+        // The feed column is about 360 pt wide; height follows the
+        // video's real ratio, clamped to what a feed cell may claim.
+        let ratio = CGFloat(dims.height) / CGFloat(dims.width)
+        return min(max(360 * ratio, 240), 480)
+    }
+
+    var body: some View {
+        if let attachment = reel.attachment, reel.availability == .playable {
+            VStack(alignment: .leading, spacing: 8) {
+                ModulaVideoSurface(
+                    attachment: attachment,
+                    coordinator: coordinator,
+                    onExpand: { openReel() },
+                    height: cellHeight,
+                    immersive: true,
+                    videoGravity: .resizeAspectFill
+                )
+                Button {
+                    openReel()
+                } label: {
+                    HStack(spacing: 10) {
+                        ModulaAvatar(initials: reel.creator.initials, url: reel.creator.avatarURL, size: 32)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(reel.creator.displayName)
+                                .font(.subheadline.weight(.semibold))
+                                .lineLimit(1)
+                            if let caption = reel.caption, !caption.isEmpty {
+                                Text(caption)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        } else {
+            FeedReelRow(reel: reel)
+        }
+    }
+
+    private func openReel() {
+        app.reels.ingest(seed: [reel])
+        app.navigation.push(.reels(.reel(reel.id)))
+        HapticEngine.shared.play(.navigation)
     }
 }
 

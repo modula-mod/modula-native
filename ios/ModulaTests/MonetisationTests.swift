@@ -292,3 +292,191 @@ final class CreatorPerformanceWindowTests: XCTestCase {
         )
     }
 }
+
+// MARK: - Creator dashboard overhaul (2026-12-17)
+//
+// Pure logic only. The three windows are the production insights route's
+// own INSIGHT_WINDOWS (settings-v2, production dc372af9: 7, 28, 90) —
+// Creator Studio keeps its two, the dashboard may ask for all three
+// because the server bound is now verified. The money gates are the
+// honesty rules: no balance, subscriber or tier section, enable
+// button or can-subscribe claim is invented around payments the
+// full canAcceptPayments gate would refuse.
+
+@MainActor
+final class CreatorDashboardTests: XCTestCase {
+    func testWindowsAreExactlyTheProductionOnes() {
+        XCTAssertEqual(CreatorDashboardWindow.allCases.map(\.days), [7, 28, 90])
+        XCTAssertEqual(CreatorDashboardWindow.standard, .twentyEightDays)
+        XCTAssertEqual(CreatorDashboardWindow.ninetyDays.insightsPath, "/v1/creator/insights?days=90")
+        for unknown in [0, 1, 30, 365, -7] {
+            XCTAssertEqual(CreatorDashboardWindow.stored(unknown), .standard, "\(unknown) must not reach the server")
+        }
+        XCTAssertTrue(CreatorDashboardWindow.ninetyDays.accepts(responseDays: 90))
+        XCTAssertFalse(CreatorDashboardWindow.ninetyDays.accepts(responseDays: 28))
+    }
+
+    func testFailureNeverRelabelsTheLastTrueCopy() {
+        XCTAssertEqual(
+            CreatorDashboardWindow.failureMessage(requested: .ninetyDays, showing: .twentyEightDays),
+            "Couldn’t load the last 90 days. Showing the last 28 days.")
+        XCTAssertEqual(
+            CreatorDashboardWindow.failureMessage(requested: .sevenDays, showing: nil),
+            "Couldn’t load insights for the last 7 days. Pull to try again.")
+    }
+
+    /// A status in the real server shape, so the gates below run through
+    /// canAcceptPayments itself rather than a hand-fed boolean.
+    private func status(
+        monetisationEnabled: Bool = true,
+        providerConfigured: Bool = true,
+        publishableKey: String? = "pk_test_1",
+        creatorEnabled: Bool = false,
+        balances: String = "[]"
+    ) throws -> MonetisationStatus {
+        let keyField = publishableKey.map { ",\"publishableKey\":\"\($0)\"" } ?? ""
+        return try GreenfieldValueDecoder.decode(
+            MonetisationStatus.self,
+            from: JSONDecoder().decode(JSONValue.self, from: Data("""
+            {"monetisationEnabled":\(monetisationEnabled),"provider":"stripe",
+             "providerConfigured":\(providerConfigured),
+             "payoutsEnabled":false,"payoutsReason":null,"creatorEnabled":\(creatorEnabled),
+             "payoutAccountConnected":false,"currency":"USD","creatorShare":0.7,
+             "tipPlatformFee":0,"payoutThresholdMinor":5000,
+             "tiers":[{"id":"supporter","name":"Supporter","priceMinor":299,"currency":"USD","perks":[]}],
+             "balances":\(balances)\(keyField)}
+            """.utf8)))
+    }
+
+    func testServerDisabledMonetisationHasNoEnableButton() throws {
+        // Production today: the server switch is off, so the enable route
+        // would only answer CAPABILITY_DISABLED. No button, and no claim
+        // that a choice was saved, whatever else the status carries.
+        for disabled in [
+            try status(monetisationEnabled: false, providerConfigured: false, publishableKey: nil),
+            try status(monetisationEnabled: false),
+            try status(monetisationEnabled: false, creatorEnabled: true),
+        ] {
+            let state = CreatorDashboardPresentation.monetisationState(disabled)
+            XCTAssertEqual(state, .notEnabledOnServer)
+            XCTAssertFalse(state.showsEnableButton, "A disabled server gets no dead button")
+        }
+        // An enabled server may be asked, payments ready or not: enabling
+        // then really does save the choice.
+        let offReady = CreatorDashboardPresentation.monetisationState(try status())
+        XCTAssertEqual(offReady, .offPaymentsAvailable)
+        XCTAssertTrue(offReady.showsEnableButton)
+        let offKeyless = CreatorDashboardPresentation.monetisationState(
+            try status(publishableKey: nil))
+        XCTAssertEqual(offKeyless, .offPaymentsUnavailable)
+        XCTAssertTrue(offKeyless.showsEnableButton)
+        XCTAssertEqual(
+            CreatorDashboardPresentation.monetisationState(try status(creatorEnabled: true)),
+            .onPaymentsAvailable)
+        XCTAssertEqual(
+            CreatorDashboardPresentation.monetisationState(
+                try status(publishableKey: nil, creatorEnabled: true)),
+            .onPaymentsUnavailable,
+            "Configured but keyless is never people can subscribe")
+    }
+
+    func testMoneySectionsNeedTheFullPaymentGate() throws {
+        // Every way payments can be unavailable, including the two a
+        // providerConfigured-only gate would have waved through.
+        let unavailable = [
+            try status(monetisationEnabled: false),
+            try status(publishableKey: nil),
+            try status(publishableKey: "  "),
+            try status(providerConfigured: false),
+        ]
+        for status in unavailable {
+            XCTAssertFalse(CreatorDashboardPresentation.showsBalance(status, visibility: .hidden),
+                           "An empty ledger with no way to pay is not a Balance card")
+            XCTAssertFalse(CreatorDashboardPresentation.showsSubscribers(status, liveCount: 0))
+            XCTAssertFalse(CreatorDashboardPresentation.showsTiers(status),
+                           "Priced tiers never show without the full gate")
+            XCTAssertFalse(CreatorDashboardPresentation.showsSubscribers(status, liveCount: 2),
+                           "Subscriptions are not modula Money v1, whatever rows return")
+        }
+        let withLedger = try status(
+            monetisationEnabled: false,
+            balances: "[{\"currency\":\"USD\",\"amountMinor\":12345}]")
+        XCTAssertFalse(CreatorDashboardPresentation.showsBalance(withLedger, visibility: .hidden),
+                       "A non-empty internal ledger never leaks Money to a normal user")
+        XCTAssertFalse(CreatorDashboardPresentation.showsBalance(withLedger, visibility: .developerPreview),
+                       "No amount in a developer preview")
+        XCTAssertTrue(CreatorDashboardPresentation.showsBalance(withLedger, visibility: .live),
+                      "Only live, with real rows")
+        let ready = try status()
+        XCTAssertFalse(CreatorDashboardPresentation.showsBalance(ready, visibility: .live),
+                       "A configured provider alone gets no empty earnings card")
+        XCTAssertFalse(CreatorDashboardPresentation.showsSubscribers(ready, liveCount: 0),
+                       "Subscriptions stay invisible even when payments can be accepted")
+        XCTAssertFalse(CreatorDashboardPresentation.showsTiers(ready),
+                       "Tiers are not tips-only v1")
+    }
+
+    func testDailyBarsAreTheRealSeriesOrNothing() {
+        XCTAssertEqual(CreatorDashboardPresentation.barFractions([0, 5, 10]), [0, 0.5, 1])
+        XCTAssertEqual(CreatorDashboardPresentation.barFractions([0, 0, 0]), [0, 0, 0],
+                       "An all-zero window must not draw a chart")
+        XCTAssertEqual(CreatorDashboardPresentation.barFractions([]), [])
+    }
+
+    func testTrackingNoteNamesWhatIsAndIsNotMeasured() {
+        let untracked = CreatorDashboardPresentation.trackingNote(
+            viewTrackingSince: nil, notTracked: ["impressions"])
+        XCTAssertTrue(untracked.contains("start counting"))
+        XCTAssertTrue(untracked.contains("Raw impressions aren’t measured."))
+        let tracked = CreatorDashboardPresentation.trackingNote(
+            viewTrackingSince: "2026-12-01", notTracked: ["impressions"])
+        XCTAssertTrue(tracked.contains("one viewer a day"))
+        XCTAssertFalse(CreatorDashboardPresentation.trackingNote(
+            viewTrackingSince: nil, notTracked: []).contains("impressions"),
+            "The note follows the server list, not a hardcoded claim")
+    }
+
+    func testTopPostMetaOnlyNamesWhatHappened() throws {
+        let post = try GreenfieldValueDecoder.decode(
+            CreatorInsightsResponse.TopPost.self,
+            from: JSONDecoder().decode(JSONValue.self, from: Data(
+                #"{"postId":"p1","kind":"post","excerpt":"Hello","createdAt":"2026-12-16T00:00:00.000Z","likes":2,"reactions":1,"replies":0,"reposts":0,"shares":1,"saves":0,"views":9}"#.utf8)))
+        XCTAssertEqual(CreatorDashboardPresentation.topPostMeta(post), "2 likes · 1 reaction · 1 share · 9 views",
+                       "Reactions are never folded into the likes count")
+    }
+
+    func testTrendComparesEqualDaysAndNamesThem() {
+        // 7 days: first 3 against last 3, the middle day in neither side.
+        // The old shared helper compared 3 days with 4, so a flat week
+        // read as up a third.
+        XCTAssertEqual(CreatorDashboardPresentation.trendLabel([1, 1, 1, 1, 1, 1, 1]),
+                       "Flat in last 3 days vs first 3 days")
+        XCTAssertEqual(CreatorDashboardPresentation.trendLabel([1, 1, 1, 100, 2, 2, 2]),
+                       "Up 100% in last 3 days vs first 3 days",
+                       "The middle day belongs to neither side")
+        XCTAssertEqual(CreatorDashboardPresentation.trendLabel([2, 2, 1, 1]),
+                       "Down 50% in last 2 days vs first 2 days")
+        XCTAssertNil(CreatorDashboardPresentation.trendLabel([0, 0, 5, 5]),
+                     "No baseline, no percentage")
+        XCTAssertNil(CreatorDashboardPresentation.trendLabel([5]))
+        XCTAssertNil(CreatorDashboardPresentation.trendLabel([]))
+    }
+
+    func testCountsAreNeverPagesDressedAsTotals() {
+        XCTAssertEqual(CreatorDashboardPresentation.channelsSubtitle(count: 20, hasMore: true, followers: 999),
+                       "20+ channels you own", "One page never sums followers as a total")
+        XCTAssertEqual(CreatorDashboardPresentation.channelsSubtitle(count: 1, hasMore: false, followers: 0),
+                       "1 channel you own")
+        XCTAssertEqual(CreatorDashboardPresentation.channelsSubtitle(count: 0, hasMore: false, followers: 0),
+                       "Start a broadcast channel")
+        XCTAssertEqual(CreatorDashboardPresentation.repliesSubtitle(waiting: 5, hasMore: true), "5+ replies waiting")
+        XCTAssertEqual(CreatorDashboardPresentation.repliesSubtitle(waiting: 1, hasMore: false), "1 reply waiting")
+        XCTAssertEqual(CreatorDashboardPresentation.repliesSubtitle(waiting: 0, hasMore: false),
+                       "No comments or mentions waiting")
+        XCTAssertEqual(CreatorDashboardPresentation.repliesSubtitle(waiting: 0, hasMore: true),
+                       "None unread in the latest replies; older ones may be waiting",
+                       "Zero on the first pages with a cursor left is not none waiting")
+        XCTAssertEqual(CreatorDashboardPresentation.draftsSubtitle(posts: 0, stories: 0), "Nothing saved yet")
+        XCTAssertEqual(CreatorDashboardPresentation.draftsSubtitle(posts: 2, stories: 1), "2 posts · 1 story waiting")
+    }
+}

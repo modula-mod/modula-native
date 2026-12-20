@@ -377,4 +377,56 @@ final class ReelRemixModelsTests: XCTestCase {
             ReelRemixDraft.self, from: JSONEncoder().encode(draft))
         XCTAssertEqual(decoded.linkCandidate, candidate)
     }
+
+    // Finds 427/428: published provenance, server word only.
+    func testProvenanceDecodesLegacyAndWindowShapes() {
+        let legacy = ReelProvenance.decode(from: .object([
+            "sourceReelId": .string("reel-0"), "kind": .string("duet"),
+        ]), ownReelID: "reel-1")
+        XCTAssertEqual(legacy?.label, "Duet · linked to the original reel")
+        XCTAssertNil(legacy?.clipStartMs)
+        let window = ReelProvenance.decode(from: .object([
+            "sourceReelId": .string("reel-0"), "kind": .string("stitch"),
+            "clipStartMs": .number(5_900), "clipEndMs": .number(72_000),
+        ]), ownReelID: "reel-1")
+        XCTAssertEqual(window?.label, "Stitch · original 0:05–1:12")
+        XCTAssertTrue(window?.accessibilityLabel.contains("Opens the original reel") ?? false)
+    }
+
+    func testProvenanceRefusesWhatTheServerDidNotSay() {
+        XCTAssertNil(ReelProvenance.decode(from: nil, ownReelID: "reel-1"))
+        XCTAssertNil(ReelProvenance.decode(from: .object([
+            "sourceReelId": .string("reel-1"), "kind": .string("remix"),
+        ]), ownReelID: "reel-1"), "a reel is never its own original")
+        XCTAssertNil(ReelProvenance.decode(from: .object([
+            "sourceReelId": .string("reel-0"), "kind": .string("quote"),
+        ]), ownReelID: "reel-1"))
+        XCTAssertNil(ReelProvenance.decode(from: .object([
+            "sourceReelId": .string("  "), "kind": .string("remix"),
+        ]), ownReelID: "reel-1"))
+        // A half or impossible window drops the window, not the credit.
+        for bad: [String: JSONValue] in [
+            ["clipStartMs": .number(5_000)],
+            ["clipStartMs": .number(9_000), "clipEndMs": .number(9_000)],
+            ["clipStartMs": .number(-1), "clipEndMs": .number(9_000)],
+        ] {
+            var fields: [String: JSONValue] = ["sourceReelId": .string("reel-0"), "kind": .string("stitch")]
+            fields.merge(bad) { _, new in new }
+            let decoded = ReelProvenance.decode(from: .object(fields), ownReelID: "reel-1")
+            XCTAssertNotNil(decoded); XCTAssertNil(decoded?.clipStartMs); XCTAssertNil(decoded?.clipEndMs)
+        }
+        XCTAssertEqual(ReelProvenance.timestamp(ms: 3_723_999), "1:02:03")
+    }
+
+    func testReelDecoderCarriesProvenanceAndItsAbsence() {
+        let base: [String: JSONValue] = [
+            "id": .string("reel-1"), "caption": .string("Mine"),
+        ]
+        XCTAssertNil(ReelPayloadDecoder.reel(.object(base))?.provenance)
+        var linked = base
+        linked["remixOf"] = .object(["sourceReelId": .string("reel-0"), "kind": .string("remix")])
+        let reel = ReelPayloadDecoder.reel(.object(linked))
+        XCTAssertEqual(reel?.provenance?.sourceReelID, "reel-0")
+        XCTAssertEqual(reel?.resolvingURLs { $0 }.provenance, reel?.provenance)
+    }
 }

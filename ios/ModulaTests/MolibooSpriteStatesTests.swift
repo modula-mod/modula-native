@@ -105,6 +105,32 @@ final class MolibooSpriteStatesTests: XCTestCase {
         // Other signals are untouched by the milestone timing.
         XCTAssertEqual(stage(.working(runID: "r1"), elapsed: 0.2), .review)
         XCTAssertEqual(stage(.blocked, elapsed: 0.2), .waiting)
+        // A real failure plays the recovering failed clip; unavailable
+        // (blocked) stays waiting, and dozing outranks both.
+        XCTAssertEqual(stage(.failed, elapsed: 0.2), .failed)
+        XCTAssertEqual(stage(.failed, dozing: true, elapsed: 0.2), .sleep)
+        let failed = AliveMolibooBehaviour.plan(.init(movement: .run, expression: .tease, signal: .failed))
+        XCTAssertFalse(failed.allowsRoaming)
+        XCTAssertEqual(failed.statusLabel, "That didn't work")
+        XCTAssertNil(AliveMolibooAmbientScheduler.beat(index: 0, context: .init(signal: .failed), dozing: false))
+    }
+
+    func testBathShakesDryAndMilestoneSparklesAreReachable() {
+        let bubbles = MolibooSpriteClips.wallDuration(.bathBubbles, tempo: 1, lowPower: false)
+        XCTAssertEqual(MolibooLife.chained(.bathBubbles, elapsed: bubbles / 2, tempo: 1, lowPower: false).state, .bathBubbles)
+        let shake = MolibooLife.chained(.bathBubbles, elapsed: bubbles + 0.1, tempo: 1, lowPower: false)
+        XCTAssertEqual(shake.state, .shakeDry)
+        XCTAssertEqual(shake.elapsed, 0.1, accuracy: 0.001)
+        XCTAssertGreaterThan(MolibooLife.reactionSpan(.bathBubbles, cycles: 1, tempo: 1, lowPower: false), bubbles)
+        XCTAssertEqual(MolibooLife.chained(.munch, elapsed: 99, tempo: 1, lowPower: false).state, .munch)
+        // Celebration sparkles only inside the real milestone window.
+        XCTAssertEqual(MolibooLife.milestoneEffect(signal: .milestone(id: "m1"), dozing: false, elapsed: 0.2), .celebrate)
+        XCTAssertNil(MolibooLife.milestoneEffect(signal: .milestone(id: "m1"), dozing: false, elapsed: 1.7))
+        XCTAssertNil(MolibooLife.milestoneEffect(signal: .milestone(id: " "), dozing: false, elapsed: 0.2))
+        XCTAssertNil(MolibooLife.milestoneEffect(signal: .milestone(id: "m1"), dozing: true, elapsed: 0.2))
+        for signal in [AliveMolibooSignal.none, .quietHours, .blocked, .failed, .working(runID: "r")] {
+            XCTAssertNil(MolibooLife.milestoneEffect(signal: signal, dozing: false, elapsed: 0.2))
+        }
     }
 
     func testLookCompass() {
@@ -331,4 +357,126 @@ final class MolibooSpriteStatesTests: XCTestCase {
         XCTAssertTrue(Set(small.map(\.id)).isSubset(of: Set(large.map(\.id))))
     }
 
+}
+
+/// Council session 2: the resident breathes in empty states and the
+/// Board blink is a real blink. Pure policy only — no view, clock, DNA
+/// or bundle — so fences and timing are proved without a phone. What
+/// these cannot prove is named in the PR: the unresolved pawprint branch
+/// is unchanged code, and felt motion is Andrei's phone verdict.
+final class MolibooResidentIdleTests: XCTestCase {
+    private typealias Policy = MolibooResidentIdlePolicy
+
+    func testEveryFenceHoldsTheStillPose() {
+        XCTAssertTrue(Policy.allowsMotion(
+            reduceMotion: false, lowPower: false, sceneActive: true, onScreen: true))
+        // Each fence alone is enough: not animated, Reduce Motion, Low
+        // Power, an inactive scene, and art scrolled away.
+        XCTAssertFalse(Policy.allowsMotion(
+            animated: false, reduceMotion: false, lowPower: false,
+            sceneActive: true, onScreen: true))
+        XCTAssertFalse(Policy.allowsMotion(
+            reduceMotion: true, lowPower: false, sceneActive: true, onScreen: true))
+        XCTAssertFalse(Policy.allowsMotion(
+            reduceMotion: false, lowPower: true, sceneActive: true, onScreen: true))
+        XCTAssertFalse(Policy.allowsMotion(
+            reduceMotion: false, lowPower: false, sceneActive: false, onScreen: true))
+        XCTAssertFalse(Policy.allowsMotion(
+            reduceMotion: false, lowPower: false, sceneActive: true, onScreen: false))
+    }
+
+    func testBreathTickLandsTheBlinkAndTheShortestHold() {
+        // Half the blink window, and under the shortest authored idle
+        // hold at the fastest clamped tempo. Not catalogue 30 fps.
+        XCTAssertLessThanOrEqual(Policy.breathTickSeconds * 2, Policy.blinkSeconds)
+        let shortest = MolibooSpriteClips.clip(.idle).frames.map(\.hold).min()!
+        XCTAssertLessThan(Policy.breathTickSeconds, shortest / 1.4)
+        XCTAssertGreaterThan(Policy.breathTickSeconds, 1.0 / 30.0)
+    }
+
+    func testBreathMovesAcrossAuthoredHoldsAtTheBeingsTempo() {
+        func pose(_ t: Double, tempo: Double = 1) -> MolibooSpritePose {
+            Policy.spritePose(.breath(at: t), family: "cub", tempo: tempo,
+                              blinkInterval: 3.7, smiling: true)
+        }
+        // Different drawings of the one idle clip, eyes open outside the
+        // blink window, and the same instant read at two tempos is not
+        // the same drawing: tempo is the being's, not a shared clock.
+        XCTAssertNotEqual(pose(0.4), pose(1.0))
+        XCTAssertEqual(pose(0.4).eyes, "open")
+        XCTAssertNotEqual(pose(0.5, tempo: 0.7), pose(0.5, tempo: 1.4))
+        // Inside its own blink window the breath closes the eyes, and
+        // only the eyes: every other channel is the clip's drawing.
+        var expected = MolibooSpriteClips.pose(state: .idle, family: "cub", at: 3.77)
+        expected.eyes = "blink"
+        XCTAssertEqual(pose(3.77), expected)
+        // The overlay never fights a drawn expression.
+        XCTAssertEqual(MolibooSpriteClips.pose(
+            state: .sleep, family: "cub", at: 0.4, blink: true).eyes, "sleepy")
+    }
+
+    func testStillIsTodaysPoseAndBlinkOnlyMovesNoOtherChannel() {
+        for smiling in [true, false] {
+            let still = Policy.spritePose(.still, family: "cub", tempo: 1.2,
+                                          blinkInterval: 3.7, smiling: smiling)
+            if smiling {
+                XCTAssertEqual(still, .rest)
+            } else {
+                XCTAssertEqual(still.gazeY, 0.7)
+                XCTAssertEqual(still.tiltDeg, 3)
+                XCTAssertEqual(still.squashY, 1)
+            }
+            XCTAssertEqual(Policy.spritePose(.blinkOnly(closed: false), family: "cub",
+                                             tempo: 1.2, blinkInterval: 3.7,
+                                             smiling: smiling), still)
+            // The Board ceiling, exactly: closed eyes on the still pose.
+            // No squash, lift, tilt, limb or mouth channel moves.
+            var closed = still
+            closed.eyes = "blink"
+            XCTAssertEqual(Policy.spritePose(.blinkOnly(closed: true), family: "cub",
+                                             tempo: 1.2, blinkInterval: 3.7,
+                                             smiling: smiling), closed)
+        }
+    }
+
+    func testBoardBlinkStartsAndEndsWhateverTheAppearanceTime() {
+        // The old bug in test form: a phase that never moved meant some
+        // appearance times blinked for ever and some never. From every
+        // start below, one window is reached inside the interval, the
+        // eyes are closed inside it, and open again after it.
+        let interval = 3.7
+        for start in [0.0, 0.05, 0.14, 1.0, 4.5, 9.0, 100.3, 12_345.678, 787_000_000.25] {
+            let window = Policy.nextBlink(at: start, interval: interval)!
+            XCTAssertGreaterThanOrEqual(window.delay, 0, "\(start)")
+            XCTAssertLessThan(window.delay, interval, "\(start)")
+            XCTAssertGreaterThan(window.duration, 0, "\(start)")
+            XCTAssertLessThanOrEqual(window.duration, Policy.blinkSeconds, "\(start)")
+            let inside = start + window.delay + window.duration / 2
+            XCTAssertTrue(Policy.blinkClosed(at: inside, interval: interval), "\(start)")
+            let after = start + window.delay + window.duration + 0.01
+            XCTAssertFalse(Policy.blinkClosed(at: after, interval: interval), "\(start)")
+            // And the following window is a real later blink, not a
+            // stuck phase repeating the same instant.
+            let next = Policy.nextBlink(at: after, interval: interval)!
+            XCTAssertGreaterThan(after + next.delay, start + window.delay, "\(start)")
+        }
+        // A blink already under way finishes; it does not restart.
+        XCTAssertEqual(Policy.nextBlink(at: 0.05, interval: interval),
+                       Policy.BlinkWindow(delay: 0, duration: Policy.blinkSeconds - 0.05))
+        XCTAssertNil(Policy.nextBlink(at: 0, interval: 0))
+        XCTAssertNil(Policy.nextBlink(at: 0, interval: Policy.blinkSeconds))
+        XCTAssertNil(Policy.nextBlink(at: .infinity, interval: interval))
+    }
+
+    func testRigTimeAndBlinkKeepTheSameCeilings() {
+        XCTAssertEqual(Policy.rigIdleTime(.still), 0)
+        XCTAssertEqual(Policy.rigIdleTime(.blinkOnly(closed: true)), 0)
+        XCTAssertEqual(Policy.rigIdleTime(.breath(at: 12.5)), 12.5)
+        XCTAssertEqual(Policy.rigIdleTime(.breath(at: .infinity)), 0)
+        XCTAssertEqual(Policy.rigBlink(.still, interval: 3.7), 0)
+        XCTAssertEqual(Policy.rigBlink(.blinkOnly(closed: true), interval: 3.7), 1)
+        XCTAssertEqual(Policy.rigBlink(.blinkOnly(closed: false), interval: 3.7), 0)
+        XCTAssertEqual(Policy.rigBlink(.breath(at: 3.77), interval: 3.7), 1)
+        XCTAssertEqual(Policy.rigBlink(.breath(at: 4.5), interval: 3.7), 0)
+    }
 }

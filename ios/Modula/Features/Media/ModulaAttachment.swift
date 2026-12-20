@@ -167,8 +167,9 @@ struct ModulaAttachment: Identifiable, Codable, Hashable, Sendable {
         var values: [String] = []
         if let accessibilityDescription { values.append(accessibilityDescription) }
         values.append(kind == .pdf ? "PDF document" : kind.rawValue.capitalized)
-        values.append(displayName)
-        if let pages = metadata.pageCount, pages > 0 { values.append("\(pages) pages") }
+        // A video's filename is not its name, spoken any more than shown.
+        if kind != .video { values.append(displayName) }
+        if let pages = metadata.pageCount, pages > 0 { values.append(pages == 1 ? "1 page" : "\(pages) pages") }
         if let byteSize, byteSize > 0 { values.append(ByteCountFormatter.string(fromByteCount: byteSize, countStyle: .file)) }
         if let duration, duration > 0 { values.append(Self.durationLabel(duration)) }
         return values.reduce(into: [String]()) { result, value in
@@ -189,8 +190,7 @@ struct ModulaAttachment: Identifiable, Codable, Hashable, Sendable {
     }
 
     private static func durationLabel(_ value: TimeInterval) -> String {
-        let seconds = max(0, Int(value.rounded()))
-        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+        ModulaVideoPlayerLogic.clock(value)
     }
 }
 
@@ -258,8 +258,19 @@ struct ModulaRemoteImage<Content: View>: View {
         _phase = State(initialValue: cached.map { .success($0) } ?? .loading)
     }
 
+    private var showsRealImage: Bool {
+        if case .success = phase { return true }
+        return false
+    }
+
     var body: some View {
         content(phase)
+            // Find 545: Smart Invert must not recolour real media.
+            // Only a decoded image opts out — loading and failure
+            // states are chrome and text, and invert like the rest
+            // of the screen. Classic Invert still inverts all, by
+            // the system's design.
+            .accessibilityIgnoresInvertColors(showsRealImage)
             .task(id: TaskIdentity(cacheKey: cacheKey, url: url, retryID: retryID)) {
                 await load()
             }
@@ -283,9 +294,18 @@ struct ModulaRemoteImage<Content: View>: View {
             // is HTTPS-only, and its disk cache must never hold
             // decrypted plaintext. Pixels only, in memory, for this view.
             if url.isFileURL {
-                let data = try await Task.detached(priority: .userInitiated) { try Data(contentsOf: url) }.value
+                // Read AND downsample off the main actor (2026-12-16
+                // freeze): the decode used to run synchronously here,
+                // so a large staged or decrypted photo hitched the
+                // chat on open. Still no cache of any kind — pixels
+                // only, in memory, for this view.
+                let maximumPixelSize = maximumPixelSize
+                let image = try await Task.detached(priority: .userInitiated) { () -> UIImage? in
+                    ModulaRemoteImageDecoder.downsample(data: try Data(contentsOf: url),
+                                                        maximumPixelSize: maximumPixelSize)
+                }.value
                 try Task.checkCancellation()
-                guard let image = ModulaRemoteImageDecoder.downsample(data: data, maximumPixelSize: maximumPixelSize) else {
+                guard let image else {
                     phase = .failure("The image could not be decoded.")
                     return
                 }
@@ -324,9 +344,19 @@ enum ModulaImagePrefetcher {
     /// Round 11 speed: how many prefetches may run at once. Fast scrolls used to queue dozens,
     /// all competing with the images actually on screen; metered links / Low Power get fewer and
     /// Data Saver on a metered link gets none (on-screen images still load).
-    nonisolated static func budget(dataSaver: Bool, expensive: Bool, lowPower: Bool) -> Int {
+    nonisolated static func budget(dataSaver: Bool, expensive: Bool, lowPower: Bool, preload: Bool = true,
+                                   thermal: ProcessInfo.ThermalState = .nominal) -> Int {
+        // Find 421: the preload switch governed video and stories but
+        // never image prefetch, so "off" still warmed the image cache.
+        if !preload { return 0 }
         if dataSaver && expensive { return 0 }
-        if expensive || lowPower { return 2 }
+        // Find 546, speculative rung only: a hot phone sheds image
+        // prefetch before the system throttles the whole app. Fair
+        // narrows it, serious and critical stop it; on-screen images
+        // always load, and nothing the person asked for is delayed.
+        // No ambient-animation or autoplay rung is claimed here.
+        if thermal == .serious || thermal == .critical { return 0 }
+        if expensive || lowPower || thermal == .fair { return 2 }
         return 6
     }
 
@@ -337,7 +367,9 @@ enum ModulaImagePrefetcher {
               ModulaRemoteImageCache.shared.image(for: cacheKey, atLeast: maximumPixelSize) == nil else { return }
         let limit = budget(dataSaver: ModulaPreferences.dataSaver,
                            expensive: NetworkConditions.shared.isExpensive,
-                           lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
+                           lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                           preload: ModulaPreferences.preloadMedia,
+                           thermal: ProcessInfo.processInfo.thermalState)
         // Over budget: skip without marking it requested, so a later pass can still fetch it.
         guard inFlight < limit else { return }
         requested.insert(cacheKey)

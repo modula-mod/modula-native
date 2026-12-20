@@ -8,21 +8,47 @@ import SwiftUI
 struct LegalDocumentView: View {
     let document: LegalDocument
     @Environment(AppEnvironment.self) private var app
+    @State private var savedSectionID: String?
+
+    init(document: LegalDocument) {
+        self.document = document
+        _savedSectionID = State(initialValue: LegalReadingPlaceStore.load(document: document)?.id)
+    }
+
+    private var savedSection: LegalDocument.Section? {
+        document.sections.first { $0.id == savedSectionID }
+    }
 
     var body: some View {
         SettingsScrollCanvas {
             SettingsHeroBanner(title: document.title, subtitle: document.summary, symbol: document.symbol, showsTitle: false)
             if document.isDraft { draftNotice }
             metadata
+            if let savedSection {
+                // Find 548: the place is offered, never jumped to on open.
+                SettingsGroup(title: "Your place") {
+                    VStack(spacing: 0) {
+                        ModulaListRow(title: "Continue reading", subtitle: savedSection.title, symbol: "bookmark.fill", action: {
+                            app.navigation.settingsFocusAnchor = savedSection.id
+                        }, style: .settingsTile)
+                        SettingsDivider()
+                        ModulaListRow(title: "Remove saved place", symbol: "bookmark.slash", action: {
+                            LegalReadingPlaceStore.clear(document: document)
+                            savedSectionID = nil
+                        }, style: .settingsTile)
+                    }
+                }
+                .accessibilityIdentifier("settings.legal.continueReading")
+            }
             if document.sections.count > 2 {
                 // A long document you can navigate, using the same anchor
                 // scrolling Settings search uses — not a second mechanism.
                 SettingsGroup(title: "On this page") {
                     VStack(spacing: 0) {
                         ForEach(Array(document.sections.enumerated()), id: \.element.id) { index, section in
-                            SettingsNavigationRow(title: section.title, symbol: section.symbol) {
+                            ModulaListRow(title: section.title, symbol: section.symbol, action: {
                                 app.navigation.settingsFocusAnchor = section.id
-                            }
+                            }, style: .settingsTile)
                             if index < document.sections.count - 1 { SettingsDivider() }
                         }
                     }
@@ -30,19 +56,23 @@ struct LegalDocumentView: View {
             }
             ForEach(document.sections) { section in
                 sectionView(section)
-                    .id(section.id)
+                    // Find 534, this surface only: the existing anchor
+                    // landing scrolls, highlights and moves assistive
+                    // focus to the section. No announcement is posted as
+                    // well, so a jump has one accessibility outcome.
+                    .settingsAnchor(section.id)
             }
             SettingsGroup(title: "Related") {
                 VStack(spacing: 0) {
                     let other: LegalDocument.Kind = document.kind == .privacy ? .terms : .privacy
                     let otherDocument = LegalDocument.document(other)
-                    SettingsNavigationRow(title: otherDocument.title, subtitle: otherDocument.summary, symbol: otherDocument.symbol) {
+                    ModulaListRow(title: otherDocument.title, subtitle: otherDocument.summary, symbol: otherDocument.symbol, action: {
                         app.navigation.open(.settings(.about(other == .privacy ? .privacy : .terms)))
-                    }
+                    }, style: .settingsTile)
                     SettingsDivider()
-                    SettingsNavigationRow(title: "Questions?", subtitle: "Open a case with the Modula team", symbol: "envelope") {
+                    ModulaListRow(title: "Questions?", subtitle: "Open a case with the Modula team", symbol: "envelope", action: {
                         app.navigation.open(.settings(.help(.contact)))
-                    }
+                    }, style: .settingsTile)
                 }
             }
             SettingsAPIFootnote(text: "This document is part of the app, so you can read it offline. A web copy will follow when Modula on the web launches.")
@@ -94,9 +124,29 @@ struct LegalDocumentView: View {
 
     private func sectionView(_ section: LegalDocument.Section) -> some View {
         VStack(alignment: .leading, spacing: 11) {
-            Label(section.title, systemImage: section.symbol)
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
+            HStack(alignment: .center, spacing: 8) {
+                Label(section.title, systemImage: section.symbol)
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 4)
+                Button {
+                    if savedSectionID == section.id {
+                        LegalReadingPlaceStore.clear(document: document)
+                        savedSectionID = nil
+                    } else {
+                        LegalReadingPlaceStore.save(sectionID: section.id, document: document)
+                        savedSectionID = section.id
+                    }
+                } label: {
+                    Image(systemName: savedSectionID == section.id ? "bookmark.fill" : "bookmark")
+                        .font(.body.weight(.semibold))
+                        .frame(width: ModulaLayout.minimumTouch, height: ModulaLayout.minimumTouch)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(savedSectionID == section.id ? "Remove saved place at \(section.title)" : "Save my place at \(section.title)")
+                .accessibilityIdentifier("settings.legal.savePlace.\(section.id)")
+            }
             ModulaCard {
                 VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
                     ForEach(Array(section.paragraphs.enumerated()), id: \.offset) { _, paragraph in

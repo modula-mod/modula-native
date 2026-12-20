@@ -199,7 +199,7 @@ final class ServiceStatusModel {
             let ms = Int(elapsed.components.seconds * 1_000) + Int(elapsed.components.attoseconds / 1_000_000_000_000_000)
             phase = .loaded(snapshot, roundTripMs: max(ms, 0))
         } catch {
-            phase = .failed((error as? LocalizedError)?.errorDescription ?? "Modula could not be reached.")
+            phase = .failed((error as? LocalizedError)?.errorDescription ?? "modula could not be reached.")
         }
         lastRefresh = .now
     }
@@ -715,12 +715,9 @@ final class AccountExportModel {
     }
 
     nonisolated static func parseServerDate(_ value: String) -> Date? {
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: value) { return date }
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        return plain.date(from: value)
+        // Fractional then plain, the shared cached pair. expiryDate is a
+        // computed property, so this allocated on every reading of a row.
+        ModulaISODate.parse(value)
     }
 
     /// Page opened: find the export this account already has instead of
@@ -937,7 +934,7 @@ final class AccountExportModel {
             AccountExportPendingStore.clear(defaults: defaults)
             state = .failed("That export has expired, so it can no longer be downloaded. Prepare a new one when you are ready.")
         case .unknown:
-            state = .failed("Modula returned an export state this version does not understand, so nothing was downloaded.")
+            state = .failed("modula returned an export state this version does not understand, so nothing was downloaded.")
         }
     }
 
@@ -996,7 +993,7 @@ final class AccountExportModel {
     }
 
     private nonisolated static func message(for error: Error) -> String {
-        if error is ExportError { return "Modula returned an export this version could not verify, so nothing was downloaded." }
+        if error is ExportError { return "modula returned an export this version could not verify, so nothing was downloaded." }
         return (error as? LocalizedError)?.errorDescription ?? "The export could not be completed. Try again."
     }
 

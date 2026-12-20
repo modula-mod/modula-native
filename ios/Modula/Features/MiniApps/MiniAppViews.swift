@@ -50,13 +50,39 @@ struct MiniAppCatalogueView: View {
                     Text(error).foregroundStyle(.secondary)
                 }
             }
+            if let loadError = app.miniApps.catalogueLoadError, !app.miniApps.catalogue.isEmpty {
+                // A failed refresh over real rows says so and keeps them.
+                Section {
+                    catalogueFailure(loadError)
+                }
+            }
             Section("Apps") {
-                if app.miniApps.catalogue.isEmpty && !app.miniApps.isLoading {
+                // Find 773, in the empty branch itself, never an overlay
+                // over the list: loading, failed and empty each say
+                // only what is known, and failed offers the real request
+                // again.
+                switch MiniAppCataloguePresentation.resolve(
+                    isLoading: app.miniApps.isLoading,
+                    hasLoaded: app.miniApps.catalogueLoaded,
+                    loadError: app.miniApps.catalogueLoadError,
+                    isEmpty: app.miniApps.catalogue.isEmpty) {
+                case .loading:
+                    HStack(spacing: ModulaSpacing.sm) {
+                        ProgressView()
+                        Text("Loading Apps…").foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("apps.loading")
+                case .failed(let message):
+                    catalogueFailure(message)
+                case .empty:
                     Text("No Mini Apps have been published yet.")
                         .foregroundStyle(.secondary)
-                }
-                ForEach(app.miniApps.catalogue) { item in
-                    MiniAppRow(item: item, presented: $presented)
+                        .accessibilityIdentifier("apps.empty")
+                case .content:
+                    ForEach(app.miniApps.catalogue) { item in
+                        MiniAppRow(item: item, presented: $presented)
+                    }
                 }
             }
             if !app.miniApps.installs.isEmpty {
@@ -71,8 +97,26 @@ struct MiniAppCatalogueView: View {
         .navigationBarTitleDisplayMode(.large)
         .task { await app.miniApps.load() }
         .sheet(item: $presented) { item in
-            MiniAppHost(item: item)
+            Group {
+                ModulaSheet(sizing: .full) {
+                    MiniAppHost(item: item)
+                }
+            }
+            .modulaSheetStyle()
         }
+    }
+
+    private func catalogueFailure(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
+            Label(message, systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Try again") { Task { await app.miniApps.load() } }
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: ModulaLayout.minimumTouch)
+                .accessibilityIdentifier("apps.retry")
+        }
+        .accessibilityIdentifier("apps.failed")
     }
 }
 
@@ -162,7 +206,12 @@ struct MiniAppCardView: View {
             item = try? await app.miniApps.repositoryAccess.miniApp(id: link.miniAppId)
         }
         .sheet(item: $presented) { appItem in
-            MiniAppHost(item: appItem, conversationId: link.context)
+            Group {
+                ModulaSheet(sizing: .full) {
+                    MiniAppHost(item: appItem, conversationId: link.context)
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 }
@@ -218,7 +267,12 @@ struct BotKeyboardView: View {
             }
         }
         .sheet(item: $presentedApp) { item in
-            MiniAppHost(item: item, conversationId: conversationId)
+            Group {
+                ModulaSheet(sizing: .full) {
+                    MiniAppHost(item: item, conversationId: conversationId)
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 
@@ -309,10 +363,17 @@ struct BotProfileView: View {
             Button("Report for another reason", role: .destructive) { Task { await report(category: "other") } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Your report goes to the same moderation queue as reports about posts and profiles.")
+            Text("Your report goes to the same moderation queue as reports about posts and identities.")
         }
         .task { profile = try? await app.miniApps.repositoryAccess.botProfile(botId: botId) }
-        .sheet(item: $presentedApp) { item in MiniAppHost(item: item) }
+        .sheet(item: $presentedApp) { item in
+            Group {
+                ModulaSheet(sizing: .full) {
+                    MiniAppHost(item: item)
+                }
+            }
+            .modulaSheetStyle()
+        }
     }
 
     private func report(category: String) async {

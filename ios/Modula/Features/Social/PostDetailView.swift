@@ -127,10 +127,23 @@ enum PostDetailLayoutPolicy {
         topClearance > 0 && headerMaxY <= topClearance + 4
     }
 
-    /// True while the floating bar is actually over the hero, which is
-    /// the only time it takes the dark scheme and the hero's top scrim.
+    /// The context row under the identity exists only when it has
+    /// something of its own to say. Visibility sits beside the time
+    /// and the full date is one tap on the time itself, so an ordinary
+    /// post reclaims the whole band the date row used to take
+    /// (Andrei, 2026-12-15).
+    static func showsContextRow(isEdited: Bool, location: String?) -> Bool {
+        isEdited || location != nil
+    }
+
+    /// True while the floating bar is over the hero or the backing
+    /// stretched above it, which is the only time it takes the dark
+    /// scheme. Pulling down moves the hero's own top past the bar,
+    /// but its black backing still covers the bar, so only the hero's
+    /// bottom leaving ends this; the old top-edge check flipped the
+    /// buttons light mid-pull.
     static func heroUnderChrome(frame: CGRect, topClearance: CGFloat) -> Bool {
-        topClearance > 0 && frame.minY < topClearance && frame.maxY > topClearance * 0.45
+        topClearance > 0 && frame.maxY > topClearance * 0.45
     }
 }
 
@@ -313,8 +326,14 @@ struct PostDetailView: View {
     @State private var showsShareSheet = false
     @State private var attachmentViewerItem: ModulaAttachment?
     @State private var confirmDelete = false
-    @State private var giftsLive = false
-    @State private var showsGiftSheet = false
+    @State private var deleting = false
+    @State private var deleteError: String?
+    /// Bumped when a deletion fails, so the hold never stays committed
+    /// over a post that is still there.
+    @State private var deleteReset = 0
+    /// Set when the deletion succeeded; the page leaves in the sheet's
+    /// onDismiss, so dismiss() is never asked to do both jobs at once.
+    @State private var deletedPost = false
     @State private var editText = ""
     @State private var moreFrame: CGRect = .zero
     /// The post has scrolled away, so the bar carries the identity.
@@ -357,7 +376,6 @@ struct PostDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
         .task(id: postID) { await load() }
-        .task(id: post?.author?.handle) { await loadGiftState() }
         .sheet(isPresented: $showsShareSheet) {
             Group {
                 // Shared-sheet step 5.
@@ -374,15 +392,64 @@ struct PostDetailView: View {
         .fullScreenCover(item: $attachmentViewerItem) { item in
             AttachmentViewerRouter(attachment: item, imageGallery: postImageGallery, caption: post?.text.map(ModulaRichText.plainText), shareGate: .post(postID)) { attachmentViewerItem = nil }
         }
-        .confirmationDialog("Delete this post?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete Post", role: .destructive) {
-                Task {
-                    if let post, await app.postActions.deletePost(post) {
-                        dismiss()
+        .sheet(isPresented: $confirmDelete, onDismiss: {
+            if deletedPost { dismiss() }
+        }) {
+            // Find 442: deleting your own post is irreversible and a
+            // confirmation dialog's destructive row sits one stray tap
+            // away, so this one confirmation earns a sustained hold —
+            // with the control's equal non-hold button built in, Cancel
+            // beside it, and no undo promised where none exists. The
+            // context menu's own delete stage is untouched.
+            Group {
+                ModulaSheet(sizing: .content()) {
+                    VStack(alignment: .leading, spacing: ModulaSpacing.md) {
+                        Text("Delete this post?")
+                            .font(.headline)
+                        Text("This can’t be undone.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let deleteError {
+                            Text(deleteError)
+                                .font(.footnote)
+                                .foregroundStyle(.red)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier("post.delete.error")
+                        }
+                        ModulaHoldToConfirm(
+                            title: "Hold to delete",
+                            confirmTitle: deleting ? "Deleting…" : "Delete Post",
+                            isEnabled: !deleting,
+                            resetToken: deleteReset
+                        ) {
+                            Task {
+                                deleting = true
+                                deleteError = nil
+                                if let post, await app.postActions.deletePost(post) {
+                                    deleting = false
+                                    deletedPost = true
+                                    confirmDelete = false
+                                } else {
+                                    deleting = false
+                                    deleteError = app.postActions.lastError ?? "Could not delete post."
+                                    deleteReset += 1
+                                }
+                            }
+                        }
+                        Button("Cancel") { confirmDelete = false }
+                            .frame(maxWidth: .infinity, minHeight: ModulaLayout.minimumTouch)
+                            .disabled(deleting)
+                            .accessibilityIdentifier("post.delete.cancel")
                     }
+                    .padding(ModulaLayout.contentInset)
+                    .accessibilityIdentifier("post.delete.sheet")
                 }
             }
-            Button("Cancel", role: .cancel) {}
+            .modulaSheetStyle()
+            // Cancel is disabled in flight; a swipe must not do what
+            // the button cannot.
+            .interactiveDismissDisabled(deleting)
         }
         .accessibilityIdentifier("native.post")
         .accessibilityValue(RouteSerializer.serialize(.post(postID, section)))
@@ -429,7 +496,7 @@ struct PostDetailView: View {
                                             topClearance: topClearance)
                                     } action: { compactTitleVisible = $0 }
                                 engagementSummary(resolved)
-                                giftRow(resolved)
+                                moneyTipRow(resolved)
                                 InFeedAssistantSection(post: resolved)
                             }
                         ),
@@ -506,12 +573,12 @@ struct PostDetailView: View {
             onOpenPost: {},
             onOpenAuthor: { openAuthor(post) },
             onLike: {
-                if !post.liked { ModulaMascotEvent.post(.like) }
+                if !post.liked { app.actingActor.celebrateEngagement(.like) }
                 Task { await app.postActions.toggleLike(post); app.home.syncVisibleEngagement() }
             },
             onComment: { focusComposer() },
             onRepost: {
-                ModulaMascotEvent.post(.repost)
+                app.actingActor.celebrateEngagement(.repost)
                 Task { await app.postActions.toggleRepost(post); app.home.syncVisibleEngagement() }
             },
             onSave: {
@@ -726,61 +793,20 @@ struct PostDetailView: View {
         }
     }
 
-    /// Send-a-gift row for other people's posts. Shown only when the
-    /// status says payments can actually be accepted (monetisation on,
-    /// provider configured, publishable key sent — audit 17; a loaded
-    /// catalogue alone used to reveal it while paid features were off)
-    /// and the catalogue is non-empty. Gifts go to the post's author;
-    /// whether that author has monetisation enabled is enforced by the
-    /// server when the gift is sent.
+    /// Tip entry for other people's posts. `MoneyTipButton` gates
+    /// itself: absent for a normal user until payments are real and a
+    /// per-creator probe says this author can receive tips, marked not
+    /// working in a developer build. The public gift row this replaces
+    /// is not modula Money v1 and stays invisible. A tip is private,
+    /// buys nothing and attaches nothing to the post.
     @ViewBuilder
-    private func giftRow(_ post: SocialPost) -> some View {
-        if ownership == .other, app.auth.isSignedIn, giftsLive, let author = post.author {
-            Button {
-                showsGiftSheet = true
-                HapticEngine.shared.play(.selection)
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "gift")
-                    Text("Send \(author.displayName) a gift")
-                        .font(.subheadline.weight(.semibold))
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 16)
-                .frame(minHeight: 52)
-                .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .modulaGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("post.gift")
-            .sheet(isPresented: $showsGiftSheet) {
-                ModulaSheet(sizing: .form) {
-                    GiftPickerSheet(target: .post(postId: post.id, authorHandle: author.handle, authorDisplayName: author.displayName))
-                }
-                .modulaSheetStyle()
-            }
-        }
-    }
-
-    private func loadGiftState() async {
-        guard app.auth.isSignedIn, let handle = post?.author?.handle, !handle.isEmpty else {
-            giftsLive = false
-            return
-        }
-        do {
-            let service = MonetisationService(client: app.client)
-            guard try await service.status().canAcceptPayments else {
-                giftsLive = false
-                return
-            }
-            let catalogue = try await service.giftCatalogue()
-            guard post?.author?.handle == handle else { return }
-            giftsLive = !catalogue.isEmpty
-        } catch {
-            giftsLive = false
+    private func moneyTipRow(_ post: SocialPost) -> some View {
+        if ownership == .other, app.auth.isSignedIn, let author = post.author {
+            MoneyTipButton(
+                recipient: MoneyTipRecipient(
+                    handle: author.handle, displayName: author.displayName,
+                    avatarURL: author.avatarURL, identityKind: nil, context: .post),
+                style: .post)
         }
     }
 
@@ -811,6 +837,9 @@ struct PostDetailView: View {
         case "edit-post":
             app.navigation.open(.post(postID, .edit))
         case "delete":
+            // A failure belongs to the attempt that made it, never to
+            // the next opening.
+            deleteError = nil
             confirmDelete = true
             HapticEngine.shared.play(.warning)
         case "hide", "not-interested":
@@ -826,6 +855,12 @@ struct PostDetailView: View {
                         app.navigation.flash("Muted \(author.displayName)", symbol: "speaker.slash")
                     }
                 }
+            }
+        case "report", "spam":
+            // Against the post itself; the screen leaves only once
+            // the server has the report, never on the tap.
+            PostMenuExecutor.reportAction(action.id, post: post, ownership: ownership, app: app) {
+                dismiss()
             }
         default:
             break

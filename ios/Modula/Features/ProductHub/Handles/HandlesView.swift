@@ -18,6 +18,23 @@ import UIKit
 // a server without the routes yet gets a designed "not live yet" state
 // instead of a phone-side imitation.
 
+/// Find 905: clipboard text becomes a handle only when it already is
+/// one (an optional leading @ and letter case aside). Spaces, sentences
+/// and punctuation are refused rather than silently sanitised into a
+/// different name, and nothing is checked with the server before the
+/// person confirms the exact preview.
+enum HandlePastePolicy {
+    static func candidate(from clipboard: String) -> String? {
+        let trimmed = clipboard.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count <= 64 else { return nil }
+        let bare = trimmed.hasPrefix("@") ? String(trimmed.dropFirst()) : trimmed
+        let lowered = bare.lowercased()
+        guard UsernameRules.sanitize(lowered) == lowered,
+              UsernameRules.problem(lowered) == nil else { return nil }
+        return lowered
+    }
+}
+
 /// The Hub door. "Handles", not "Handle Marketplace": nothing here is
 /// for sale, and the subtitle says so before anyone taps.
 struct HandlesProductHubEntry: View {
@@ -87,6 +104,8 @@ struct HandlesView: View {
     @State private var stepUpFor: StepUpTarget?
     @State private var rarityExpanded = false
     @FocusState private var searchFocused: Bool
+    @State private var pendingPaste: String?
+    @State private var pasteProblem: String?
 
     private var accountID: String? { app.auth.account?.accountId }
     /// System Reduce Motion or Modula's own extra reduction — one gate.
@@ -155,13 +174,18 @@ struct HandlesView: View {
                 await loadWatchlist()
             }
             .sheet(item: $stepUpFor) { target in
-                PasswordStepUpSheet(reason: "Confirm it’s you before changing your handle.") {
-                    // Bound to the identity that chose the handle: if the
-                    // account changed while the sheet was up, this must
-                    // never claim it for whoever is signed in now.
-                    guard target.accountID == accountID else { return }
-                    Task { await claim(target.handle) }
+                Group {
+                    ModulaSheet(sizing: .form) {
+                        PasswordStepUpSheet(reason: "Confirm it’s you before changing your handle.") {
+                            // Bound to the identity that chose the handle: if the
+                            // account changed while the sheet was up, this must
+                            // never claim it for whoever is signed in now.
+                            guard target.accountID == accountID else { return }
+                            Task { await claim(target.handle) }
+                        }
+                    }
                 }
+                .modulaSheetStyle()
             }
             .accessibilityIdentifier("handles")
         }
@@ -198,9 +222,9 @@ struct HandlesView: View {
 
     private var signedOut: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.md) {
-            Text("Checking handles needs your Modula identity, so names can’t be swept up in bulk.")
+            Text("Checking handles needs your modula identity, so names can’t be swept up in bulk.")
                 .font(.subheadline).foregroundStyle(.secondary)
-            ModulaButton(title: "Sign in to Modula", symbol: "person.crop.circle") {
+            ModulaButton(title: "Sign in to modula", symbol: "person.crop.circle") {
                 app.navigation.open(.auth(.login))
             }
         }
@@ -218,7 +242,7 @@ struct HandlesView: View {
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
                 Text("Handles isn’t live on this server yet").font(.headline)
-                Text("When it arrives, you’ll be able to check an exact name here, see whether it’s available, claimed, reserved or blocked, read the working behind its rarity, and keep a watchlist. Nothing is graded on your phone in the meantime — a score Modula’s server didn’t give wouldn’t be worth showing you.")
+                Text("When it arrives, you’ll be able to check an exact name here, see whether it’s available, claimed, reserved or blocked, read the working behind its rarity, and keep a watchlist. Nothing is graded on your phone in the meantime — a score modula’s server didn’t give wouldn’t be worth showing you.")
                     .font(.subheadline).foregroundStyle(.secondary)
                 Button {
                     Task { notDeployed = false; watchlist = nil; await loadWatchlist() }
@@ -261,6 +285,35 @@ struct HandlesView: View {
             }
             Text("3–30 lowercase letters or numbers. Dots, dashes and underscores can go in between.")
                 .font(.footnote).foregroundStyle(.secondary)
+            // Find 905: the system Paste button, text only. It delivers
+            // the clipboard only after this tap; a valid exact handle is
+            // previewed for confirmation, anything else is refused here.
+            PasteButton(payloadType: String.self) { strings in
+                guard let first = strings.first, let candidate = HandlePastePolicy.candidate(from: first) else {
+                    pasteProblem = "That clipboard text isn’t a handle, so nothing was filled in or checked."
+                    return
+                }
+                pasteProblem = nil
+                pendingPaste = candidate
+            }
+            .accessibilityIdentifier("handles.search.paste")
+            if let pasteProblem {
+                Text(pasteProblem).font(.footnote).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("handles.search.paste.problem")
+            }
+        }
+        .confirmationDialog(
+            pendingPaste.map { "Check @\($0)?" } ?? "Check handle?",
+            isPresented: Binding(get: { pendingPaste != nil }, set: { if !$0 { pendingPaste = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Use this handle") {
+                if let pendingPaste { query = pendingPaste }
+                pendingPaste = nil
+            }
+            Button("Cancel", role: .cancel) { pendingPaste = nil }
+        } message: {
+            Text("Only now is the exact name checked with modula.")
         }
         .onChange(of: query) { _, value in
             let cleaned = UsernameRules.sanitize(value)
@@ -425,9 +478,9 @@ struct HandlesView: View {
                 }
                 ForEach([
                     "Your old handle stops working straight away, and links to it won’t redirect.",
-                    "Your Modula Mail address doesn’t change.",
-                    "Modula may ask you to confirm it’s you, and may not let you change again straight away.",
-                    "An available handle isn’t held for you — if someone else uses it first, Modula will say so.",
+                    "Your modula Mail address doesn’t change.",
+                    "modula may ask you to confirm it’s you, and may not let you change again straight away.",
+                    "An available handle isn’t held for you — if someone else uses it first, modula will say so.",
                 ], id: \.self) { line in
                     HStack(alignment: .firstTextBaseline, spacing: ModulaSpacing.xs) {
                         Text("•").accessibilityHidden(true)
@@ -463,7 +516,7 @@ struct HandlesView: View {
     private func watchlistSection(proxy: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
             Text("Watchlist").font(.headline)
-            Text("Watching a handle gives you no claim, hold or priority on it. Statuses are checked fresh each time this page opens; Modula doesn’t notify you if one frees up.")
+            Text("Watching a handle gives you no claim, hold or priority on it. Statuses are checked fresh each time this page opens; modula doesn’t notify you if one frees up.")
                 .font(.footnote).foregroundStyle(.secondary)
             if let watchActionFailure {
                 Label(watchActionFailure.watchlistMessage, systemImage: "exclamationmark.circle.fill")
@@ -563,7 +616,7 @@ struct HandlesView: View {
             .id("handles.rarity.how")
             if rarityExpanded {
                 VStack(alignment: .leading, spacing: ModulaSpacing.sm) {
-                    Text((notDeployed ? "When Handles arrives, Modula’s server will score the shape" : "Modula’s server scores the shape") + " of the name only — length, character mix and patterns. There is no dictionary in it, on purpose: a word list would call English words rarer than Romanian ones, and nobody could explain the result. So a beloved long word is Common, and any clean three letters are Legend, because there are only 17,576 of them. Rarity is never worth, demand or a price, and handles can’t be bought or sold.")
+                    Text((notDeployed ? "When Handles arrives, modula’s server will score the shape" : "modula’s server scores the shape") + " of the name only — length, character mix and patterns. There is no dictionary in it, on purpose: a word list would call English words rarer than Romanian ones, and nobody could explain the result. So a beloved long word is Common, and any clean three letters are Legend, because there are only 17,576 of them. Rarity is never worth, demand or a price, and handles can’t be bought or sold.")
                         .font(.subheadline).foregroundStyle(.secondary)
                     rarityTable("Tiers", [
                         ("Legend", "95 or more"), ("Epic", "72–94"),
@@ -587,7 +640,7 @@ struct HandlesView: View {
                         ("A repeated pattern, like abcabc", "+8"),
                         ("The other pattern points together", "at most +24"),
                     ])
-                    Text("Only available handles are graded. Modula doesn’t score other people’s names, and a name’s score never changes unless the rules themselves are versioned and announced.")
+                    Text("Only available handles are graded. modula doesn’t score other people’s names, and a name’s score never changes unless the rules themselves are versioned and announced.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 .accessibilityIdentifier("handles.rarity.explanation")
@@ -655,7 +708,7 @@ struct HandlesView: View {
     /// Settings' unconfirmed line points at its "Current" row; this
     /// screen labels the same truth "You are @x", so it says that.
     private static func unconfirmedMessage(_ submission: UsernameChangeSubmission) -> String {
-        "Modula didn’t confirm @\(submission.submittedHandle). Check the \"You are\" line above before trying again."
+        "modula didn’t confirm @\(submission.submittedHandle). Check the \"You are\" line above before trying again."
     }
 
     // MARK: Server

@@ -246,8 +246,15 @@ struct GubicHubView: View {
             sampleCard
             GubicAccentButton(title: "Making a game?", symbol: "hammer", compact: true) { tab = .create }
         } else {
+            // Batch I: filtered is a computed filter over all games; the
+            // empty check and the results shelf each ran it again.
+            let filtered = (query.isEmpty && category == nil) ? [] : self.filtered
             if !store.categories.isEmpty { categoryChips }
             if query.isEmpty && category == nil {
+                // Batch I: gamesByID is computed, so the compactMap below
+                // rebuilt the whole dictionary once per shelf game id,
+                // despite its once-per-render comment. Bind it once here.
+                let gamesByID = self.gamesByID
                 // Each game exactly once: server-named shelves, then the rest.
                 ForEach(GubicPresentation.shelves(featured: store.featured.map(\.id),
                                                   newReleases: store.newReleases.map(\.id),
@@ -407,11 +414,25 @@ struct GubicGameArt: View {
 
 struct GubicGameTile: View {
     let game: GubicGame
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// Find 888: a rail reserves the same two title lines for every tile,
+    /// so a long real title wraps instead of truncating and the genres
+    /// stay on one line across the rail. Accessibility sizes reserve
+    /// nothing and truncate nothing.
+    static func titleLines(isAccessibilitySize: Bool) -> Int? { isAccessibilitySize ? nil : 2 }
+
     var body: some View {
         VStack(alignment: .leading, spacing: ModulaSpacing.xs) {
             GubicGameArt(url: game.coverURL ?? game.iconURL, size: 140)
-            Text(game.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-            Text(game.genre).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            if let titleLines = Self.titleLines(isAccessibilitySize: dynamicTypeSize.isAccessibilitySize) {
+                Text(game.title).font(.subheadline.weight(.semibold))
+                    .lineLimit(titleLines, reservesSpace: true)
+            } else {
+                Text(game.title).font(.subheadline.weight(.semibold))
+            }
+            Text(game.genre).font(.caption).foregroundStyle(.secondary)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
         }
         .frame(width: 140, alignment: .leading)
         .accessibilityElement(children: .combine)

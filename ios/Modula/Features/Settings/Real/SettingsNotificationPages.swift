@@ -344,7 +344,7 @@ struct NotificationCategoriesView: View {
         .navigationTitle(scope == .social ? "Social" : "Modules")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: app.auth.account?.accountId) { if app.auth.isSignedIn { await model.load(transport: app.client.settingsTransport, accountID: app.auth.account?.accountId) } }
-        .refreshable { await model.load(transport: app.client.settingsTransport, accountID: app.auth.account?.accountId) }
+        .modulaRefreshable { await model.load(transport: app.client.settingsTransport, accountID: app.auth.account?.accountId) }
         .onDisappear { Task { await model.flushNow() } }
     }
 }
@@ -424,18 +424,21 @@ struct QuietHoursWindow: Equatable, Sendable {
     /// Parses the DTO's ISO8601 instants (the server emits fractional
     /// seconds; tolerate their absence).
     nonisolated static func isoDate(_ string: String?) -> Date? {
-        guard let string else { return nil }
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: string) { return date }
-        return ISO8601DateFormatter().date(from: string)
+        // Fractional then plain, the shared cached pair.
+        string.flatMap(ModulaISODate.parse)
     }
+
+    /// Fractional output has no shared helper (ModulaISODate.string is
+    /// the plain form), so this one is cached here. Read-only after.
+    nonisolated(unsafe) private static let fractionalFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
 
     /// Encodes an instant the way the DTO carries it.
     nonisolated static func isoString(_ date: Date) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return formatter.string(from: date)
+        fractionalFormatter.string(from: date)
     }
 
     /// True when `date` falls inside the window; windows may cross midnight.
@@ -511,13 +514,13 @@ struct QuietHoursSettingsView: View {
                 }
                 SettingsGroup(title: "Related") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(title: "Push", subtitle: "Permission and categories", symbol: "iphone.radiowaves.left.and.right") {
+                        ModulaListRow(title: "Push", subtitle: "Permission and categories", symbol: "iphone.radiowaves.left.and.right", action: {
                             app.navigation.open(.settings(.notifications(.push)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(title: "Digests", subtitle: "Weekly and morning summaries", symbol: "envelope.open") {
+                        ModulaListRow(title: "Digests", subtitle: "Weekly and morning summaries", symbol: "envelope.open", action: {
                             app.navigation.open(.settings(.digests(.root)))
-                        }
+                        }, style: .settingsTile)
                     }
                 }
             } else if !app.auth.isSignedIn {
@@ -544,7 +547,7 @@ struct QuietHoursSettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .accessibilityIdentifier("settings.quietHours")
         .task(id: app.auth.account?.accountId) { if app.auth.isSignedIn { await model.load(transport: app.client.settingsTransport, accountID: app.auth.account?.accountId) } }
-        .refreshable { if app.auth.isSignedIn { await model.load(transport: app.client.settingsTransport, accountID: app.auth.account?.accountId) } }
+        .modulaRefreshable { if app.auth.isSignedIn { await model.load(transport: app.client.settingsTransport, accountID: app.auth.account?.accountId) } }
         .onDisappear { Task { await model.flushNow() } }
     }
 
@@ -635,7 +638,7 @@ struct MyReportsView: View {
         .navigationTitle("Reporting")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
-        .refreshable { await load() }
+        .modulaRefreshable { await load() }
     }
 
     nonisolated static func statusLabel(_ status: String) -> String {

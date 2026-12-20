@@ -106,9 +106,17 @@ private struct ModulaGlassModifier<S: Shape>: ViewModifier {
     var specular = false
     /// Real text over live content: regular glass even under Clear.
     var neverClear = false
+    /// No decorative edge in any branch (hairline, specular rim,
+    /// fallback shadow). Opt-in per surface only; the increased-
+    /// contrast / Show Borders border below is never suppressed.
+    var borderless = false
     @Environment(\.accessibilityReduceTransparency) private var systemReduceTransparency
     @Environment(\.colorSchemeContrast) private var systemContrast
     @Environment(\.modulaContrastTransparency) private var inAppContrastTransparency
+    /// Find 561: Button Shapes, under its current SDK name
+    /// (`accessibilityShowButtonShapes` is renamed to this; iOS 14+,
+    /// back-deployed). Interactive glass gets a real border.
+    @Environment(\.accessibilityShowBorders) private var showBorders
     @ModulaLivePalette private var palette
 
     private var accessibility: ModulaGlassAccessibility {
@@ -123,6 +131,8 @@ private struct ModulaGlassModifier<S: Shape>: ViewModifier {
 
     /// The increased-contrast border, identical in every branch below: a
     /// control's edge must not depend on which fill happened to draw it.
+    private var needsBorder: Bool { accessibility.increasedContrast || (showBorders && interactive) }
+
     private var increasedContrastBorder: some View {
         shape.stroke(Color.primary.opacity(ModulaGlassAccessibility.increasedContrastBorderOpacity),
                      lineWidth: ModulaGlassAccessibility.increasedContrastBorderWidth)
@@ -138,9 +148,9 @@ private struct ModulaGlassModifier<S: Shape>: ViewModifier {
                 .background(palette.surface.opacity(accessibility.opaque ? 1 : 0.94), in: shape)
                 .background((tint ?? .clear).opacity(prominent ? 0.9 : 0.18), in: shape)
                 .overlay {
-                    if accessibility.increasedContrast {
+                    if needsBorder {
                         increasedContrastBorder
-                    } else {
+                    } else if !borderless {
                         shape.stroke(Color.primary.opacity(0.08), lineWidth: 0.7)
                     }
                 }
@@ -150,11 +160,11 @@ private struct ModulaGlassModifier<S: Shape>: ViewModifier {
                 // it is now a slightly whiter glass tint instead.
                 .glassEffect(glass, in: shape)
                 .overlay {
-                    if accessibility.increasedContrast {
+                    if needsBorder {
                         // No specular rim here: a bright fading edge is the
                         // opposite of what increased contrast asked for.
                         increasedContrastBorder
-                    } else if specular {
+                    } else if specular && !borderless {
                         // Subtle specular rim: bright top edge fading out, faint shade at the bottom.
                         shape.stroke(
                             LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0.06), .black.opacity(0.05)], startPoint: .top, endPoint: .bottom),
@@ -168,16 +178,16 @@ private struct ModulaGlassModifier<S: Shape>: ViewModifier {
                 .background(accessibility.opaque ? AnyShapeStyle(palette.surface) : AnyShapeStyle(.regularMaterial), in: shape)
                 .background((tint ?? .clear).opacity(prominent ? 0.9 : 0.18), in: shape)
                 .overlay {
-                    if accessibility.increasedContrast {
+                    if needsBorder {
                         increasedContrastBorder
-                    } else {
+                    } else if !borderless {
                         shape.stroke(
                             LinearGradient(colors: [.white.opacity(accessibility.opaque ? 0 : 0.5), Color.primary.opacity(0.08)], startPoint: .top, endPoint: .bottom),
                             lineWidth: 0.7
                         )
                     }
                 }
-                .shadow(color: .black.opacity(prominent ? 0.14 : 0.06), radius: prominent ? 6 : 4, y: 2)
+                .shadow(color: .black.opacity(borderless ? 0 : prominent ? 0.14 : 0.06), radius: prominent ? 6 : 4, y: 2)
         }
     }
 
@@ -242,8 +252,8 @@ private struct ModulaChromePanelModifier<S: Shape>: ViewModifier {
 
 extension View {
     /// Liquid Glass on iOS 26 (material fallback when unavailable or with Reduce Transparency).
-    func modulaGlass<S: Shape>(in shape: S, interactive: Bool = true, tint: Color? = nil, prominent: Bool = false, specular: Bool = false, neverClear: Bool = false) -> some View {
-        modifier(ModulaGlassModifier(shape: shape, interactive: interactive, tint: tint, prominent: prominent, specular: specular, neverClear: neverClear))
+    func modulaGlass<S: Shape>(in shape: S, interactive: Bool = true, tint: Color? = nil, prominent: Bool = false, specular: Bool = false, neverClear: Bool = false, borderless: Bool = false) -> some View {
+        modifier(ModulaGlassModifier(shape: shape, interactive: interactive, tint: tint, prominent: prominent, specular: specular, neverClear: neverClear, borderless: borderless))
     }
 
     /// A temporary chrome panel carrying real text over live content
@@ -304,6 +314,7 @@ struct ModulaGlassSendButton: View {
     var size: CGFloat = 44
     var tint: Color = .accentColor
     var action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         // Visible disc is smaller than the 44pt touch target; no glow ring or scale-up.
@@ -321,7 +332,7 @@ struct ModulaGlassSendButton: View {
                     Image(systemName: systemImage)
                         .font(.system(size: disc * 0.46, weight: .bold))
                         .foregroundStyle(ink)
-                        .contentTransition(.symbolEffect(.replace))
+                        .contentTransition(ModulaEffectGate.reduceMotion(reduceMotion) ? .identity : .symbolEffect(.replace))
                 }
             }
             .frame(width: size, height: size)
@@ -344,6 +355,8 @@ struct ModulaGlassSendButton: View {
 }
 
 /// Liquid Glass search field used by every custom search bar.
+/// Forwarding shim: the rendering now lives in the one shared
+/// `ModulaSearchField` (style `.glass`), which reproduces it exactly.
 struct ModulaGlassSearchField: View {
     let prompt: String
     @Binding var text: String
@@ -352,26 +365,9 @@ struct ModulaGlassSearchField: View {
     var onFocusChange: ((Bool) -> Void)? = nil
     /// Accessibility identifier for the field itself (defaults to a generic one).
     var identifier: String = "modula.search"
-    @FocusState private var focused: Bool
-    @ModulaLivePalette private var palette
 
     var body: some View {
-        HStack(spacing: ModulaSpacing.xs) {
-            Image(systemName: "magnifyingglass").foregroundStyle(palette.secondary)
-            TextField(prompt, text: $text)
-                .textFieldStyle(.plain)
-                .foregroundStyle(palette.primary)
-                .focused($focused)
-                .onChange(of: focused) { _, new in onFocusChange?(new) }
-                .accessibilityIdentifier(identifier)
-                .submitLabel(.search)
-                .onSubmit(onSubmit)
-                .autocorrectionDisabled()
-            ModulaClearFieldButton(isVisible: !text.isEmpty) { text = "" }
-        }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 44)
-        .modulaGlass(in: Capsule())
+        ModulaSearchField(text: $text, prompt: prompt, style: .glass, identifier: identifier, onFocusChange: onFocusChange, onSubmit: onSubmit)
     }
 }
 
@@ -633,5 +629,33 @@ extension View {
 extension View {
     func modulaGlassPresentation(fallback: some ShapeStyle = .regularMaterial) -> some View {
         modifier(ModulaGlassPresentation(fallback: AnyShapeStyle(fallback)))
+    }
+}
+
+// MARK: - Concise VoiceOver cards (find 563)
+
+/// A card speaks its name and decisive state first (its label); the
+/// rest is structured custom content VoiceOver reads on demand, from
+/// the same loaded fields the card already shows. Nil or empty fields
+/// are absent, never spoken as blanks. Native SwiftUI only — no RN
+/// equivalent is claimed.
+struct ModulaAccessibleCardDetails: ViewModifier {
+    let publisher: String?
+    let summary: String?
+
+    func body(content: Content) -> some View {
+        switch (publisher?.isEmpty == false ? publisher : nil,
+                summary?.isEmpty == false ? summary : nil) {
+        case let (publisher?, summary?):
+            content
+                .accessibilityCustomContent(Text("Publisher"), Text(verbatim: publisher))
+                .accessibilityCustomContent(Text("About"), Text(verbatim: summary))
+        case let (publisher?, nil):
+            content.accessibilityCustomContent(Text("Publisher"), Text(verbatim: publisher))
+        case let (nil, summary?):
+            content.accessibilityCustomContent(Text("About"), Text(verbatim: summary))
+        case (nil, nil):
+            content
+        }
     }
 }

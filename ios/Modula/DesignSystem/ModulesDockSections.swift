@@ -402,7 +402,9 @@ struct IdentityImageView: View {
                 .clipShape(Circle())
         } else {
             ModulaAvatar(
-                initials: Self.initials(of: app.profile.ownProfile?.displayName),
+                // Account facts included: the known own identity is
+                // never "?" while its identity is still loading.
+                initials: ProfileTabAvatarRenderer.initials(profile: app.profile.ownProfile, account: app.auth.account),
                 url: app.profile.ownProfile?.avatarURL,
                 size: size,
                 name: app.profile.ownProfile?.displayName
@@ -412,7 +414,7 @@ struct IdentityImageView: View {
     }
 
     static func initials(of name: String?) -> String {
-        guard let name, !name.isEmpty else { return "?" }
+        guard let name, !name.isEmpty else { return "M" }
         return name.split(separator: " ").prefix(2).map { String($0.prefix(1)).uppercased() }.joined()
     }
 }

@@ -89,9 +89,14 @@ struct FamilyCentreView: View {
         .navigationTitle("Family Centre")
         .navigationBarTitleDisplayMode(.inline)
         .task { await store.loadIfNeeded() }
-        .refreshable { await store.refresh() }
+        .modulaRefreshable { await store.refresh() }
         .sheet(isPresented: $showDateOfBirth) {
-            FamilyDateOfBirthView()
+            Group {
+                ModulaSheet(sizing: .form) {
+                    FamilyDateOfBirthView()
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 
@@ -101,34 +106,22 @@ struct FamilyCentreView: View {
         Group {
             SettingsGroup(title: "Your account") {
                 VStack(spacing: 0) {
-                    SettingsNavigationRow(
-                        title: "Teen account",
-                        subtitle: "Age \(settings.ageGroup.title) · Private by default",
-                        symbol: "person.crop.circle.badge.checkmark"
-                    ) {
+                    ModulaListRow(title: "Teen account", subtitle: "Age \(settings.ageGroup.title) · Private by default", symbol: "person.crop.circle.badge.checkmark", action: {
                         app.navigation.open(.settings(.family(.teenSettings)))
-                    }
+                    }, style: .settingsTile)
                     if let link = store.links?.asTeen.first(where: { $0.status == .active }) {
                         SettingsDivider()
-                        SettingsNavigationRow(
-                            title: "Linked to \(link.parentTitle)",
-                            subtitle: "Your parent can set limits and see activity summaries",
-                            symbol: "figure.2.and.child.holdinghands"
-                        ) {
+                        ModulaListRow(title: "Linked to \(link.parentTitle)", subtitle: "Your parent can set limits and see activity summaries", symbol: "figure.2.and.child.holdinghands", action: {
                             app.navigation.open(.settings(.family(.teenSettings)))
-                        }
+                        }, style: .settingsTile)
                     }
                 }
             }
             SettingsGroup(title: "Your safety settings") {
                 VStack(spacing: 0) {
-                    SettingsNavigationRow(
-                        title: "Privacy, messaging, content",
-                        subtitle: "Screen time and quiet hours too",
-                        symbol: "shield.checkered"
-                    ) {
+                    ModulaListRow(title: "Privacy, messaging, content", subtitle: "Screen time and quiet hours too", symbol: ModulaSystemSymbol.validated("shield.checkered", fallback: "shield"), action: {
                         app.navigation.open(.settings(.family(.teenSettings)))
-                    }
+                    }, style: .settingsTile)
                 }
             }
             if settings.limitsSetByParent {
@@ -187,14 +180,10 @@ struct FamilyCentreView: View {
         SettingsGroup(title: "Linked teens") {
             VStack(spacing: 0) {
                 ForEach(store.linkedTeens) { child in
-                    SettingsNavigationRow(
-                        title: child.teenTitle,
-                        subtitle: "Age \(child.ageGroup.title) · tap for the dashboard",
-                        symbol: "person.crop.circle"
-                    ) {
+                    ModulaListRow(title: child.teenTitle, subtitle: "Age \(child.ageGroup.title) · tap for the dashboard", symbol: "person.crop.circle", action: {
                         store.selectChild(child)
                         app.navigation.open(.settings(.family(.dashboard)))
-                    }
+                    }, style: .settingsTile)
                     if child.id != store.linkedTeens.last?.id {
                         SettingsDivider()
                     }
@@ -206,13 +195,9 @@ struct FamilyCentreView: View {
     private func linkTeenSection(store: FamilyCentreStore) -> some View {
         SettingsGroup(title: "Parent controls") {
             VStack(spacing: 0) {
-                SettingsNavigationRow(
-                    title: "Link a teen’s account",
-                    subtitle: "Send an invite — they accept it in their Family Centre",
-                    symbol: "plus.circle"
-                ) {
+                ModulaListRow(title: "Link a teen’s account", subtitle: "Send an invite — they accept it in their Family Centre", symbol: "plus.circle", action: {
                     app.navigation.open(.settings(.family(.linkTeen)))
-                }
+                }, style: .settingsTile)
             }
         }
     }
@@ -307,7 +292,7 @@ struct TeenSafetySettingsView: View {
             SettingsHeroBanner(
                 title: "Your safety settings",
                 subtitle: "Privacy, messaging, content, screen time and quiet hours.",
-                symbol: "shield.checkered"
+                symbol: ModulaSystemSymbol.validated("shield.checkered", fallback: "shield")
             )
             if let settings = store.settings {
                 if store.age?.dateOfBirthSet == false {
@@ -342,7 +327,12 @@ struct TeenSafetySettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await store.loadIfNeeded() }
         .sheet(isPresented: $showDateOfBirth) {
-            FamilyDateOfBirthView()
+            Group {
+                ModulaSheet(sizing: .form) {
+                    FamilyDateOfBirthView()
+                }
+            }
+            .modulaSheetStyle()
         }
     }
 
@@ -377,7 +367,7 @@ struct TeenSafetySettingsView: View {
                 }
                 if settings.allowPublicProfile {
                     HStack {
-                        Text("Public profile")
+                        Text("Public identity")
                         Spacer()
                         Text("Allowed by your parent").foregroundStyle(.secondary)
                     }
@@ -557,6 +547,7 @@ struct FamilyLinkTeenView: View {
             SettingsGroup(title: "Teen’s account") {
                 SettingsToggleCard {
                     TextField("Teen’s handle, e.g. alex.modula", text: $handle)
+                        .modulaTextFieldStyle(.plain)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .disabled(sending)
@@ -638,29 +629,17 @@ struct FamilyDashboardView: View {
                 }
                 SettingsGroup(title: "Manage") {
                     VStack(spacing: 0) {
-                        SettingsNavigationRow(
-                            title: "Change limits",
-                            subtitle: "Screen time, quiet hours, messaging, content",
-                            symbol: "slider.horizontal.3"
-                        ) {
+                        ModulaListRow(title: "Change limits", subtitle: "Screen time, quiet hours, messaging, content", symbol: "slider.horizontal.3", action: {
                             app.navigation.open(.settings(.family(.limits)))
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(
-                            title: "Report for your teen",
-                            subtitle: "File a report on their behalf",
-                            symbol: "exclamationmark.bubble"
-                        ) {
+                        ModulaListRow(title: "Report for your teen", subtitle: "File a report on their behalf", symbol: "exclamationmark.bubble", action: {
                             showReportSheet = true
-                        }
+                        }, style: .settingsTile)
                         SettingsDivider()
-                        SettingsNavigationRow(
-                            title: "Unlink",
-                            subtitle: "Stop seeing this dashboard and setting limits",
-                            symbol: "rectangle.portrait.and.arrow.right"
-                        ) {
+                        ModulaListRow(title: "Unlink", subtitle: "Stop seeing this dashboard and setting limits", symbol: "rectangle.portrait.and.arrow.right", action: {
                             showUnlinkConfirm = true
-                        }
+                        }, style: .settingsTile)
                     }
                 }
                 if let error = store.actionError {
@@ -706,9 +685,14 @@ struct FamilyDashboardView: View {
             Text("You’ll stop seeing their dashboard and won’t be able to set their limits. They can still use Modula.")
         }
         .sheet(isPresented: $showReportSheet) {
-            if let child = store.selectedChild {
-                FamilyReportSheet(child: child)
+            Group {
+                ModulaSheet(sizing: .form) {
+                    if let child = store.selectedChild {
+                        FamilyReportSheet(child: child)
+                    }
+                }
             }
+            .modulaSheetStyle()
         }
     }
 
@@ -974,15 +958,15 @@ struct FamilyLimitsEditorView: View {
             // The grant toggle is shown ONLY for 16–17 teens. Under-16
             // accounts are never public, so it is hidden, not disabled.
             if child.ageGroup == .teen {
-                SettingsGroup(title: "Public profile") {
+                SettingsGroup(title: "Public identity") {
                     SettingsToggleCard {
-                        Toggle("Allow a public profile", isOn: Binding(
+                        Toggle("Allow a public identity", isOn: Binding(
                             get: { settings.allowPublicProfile },
                             set: { newValue in
                                 Task { await store.setAllowPublicProfile(teenActorId: teenActorId, allowed: newValue) }
                             }
                         ))
-                        Text("With your permission, their profile can be public. Taking it away flips a public profile back to followers-only.")
+                        Text("With your permission, their identity can be public. Taking it away flips a public identity back to followers-only.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -1030,9 +1014,11 @@ struct FamilyReportSheet: View {
                         }
                     }
                     TextField("Account involved (required)", text: $targetHandle)
+                        .modulaTextFieldStyle(.plain)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     TextField("What happened? (optional)", text: $details, axis: .vertical)
+                        .modulaTextFieldStyle(.plain)
                         .lineLimit(3...6)
                 } header: {
                     Text("Report for \(child.teenTitle)")

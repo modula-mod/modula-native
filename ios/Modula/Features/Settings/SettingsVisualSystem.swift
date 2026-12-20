@@ -28,28 +28,22 @@ enum SettingsVisualMetrics {
 // answer here: the palette already resolves contrast, and there is
 // no transparency to reduce.
 
+/// The Settings card surface. The rendering itself is the design
+/// system's shared card background (`ModulaCardSurface`): this modifier
+/// only pins Settings' own choices — the live palette, a gradient tint
+/// wash, and the separator drawn inside the edge — so every Settings
+/// card and every `ModulaCard` are drawn by one implementation.
 struct SettingsThemeSurfaceModifier: ViewModifier {
     var radius: CGFloat = 24
     var tint: Color? = nil
     @ModulaLivePalette private var palette
 
-    private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: radius, style: .continuous)
-    }
-
     func body(content: Content) -> some View {
-        content
-            .background {
-                ZStack {
-                    shape.fill(palette.surface)
-                    if let tint {
-                        shape.fill(LinearGradient(
-                            colors: [tint.opacity(0.09), tint.opacity(0.02)],
-                            startPoint: .topLeading, endPoint: .bottomTrailing))
-                    }
-                }
-            }
-            .overlay { shape.strokeBorder(palette.separator, lineWidth: 1) }
+        content.modulaCardSurface(
+            palette: palette,
+            radius: radius,
+            tint: tint.map { .gradient($0, high: 0.09, low: 0.02) } ?? .none,
+            stroke: .inside(palette.separator, lineWidth: 1))
     }
 }
 
@@ -115,7 +109,10 @@ enum SettingsAnchorResolver {
             if q.contains("low power") { return "battery.lowPower" }
             if q.contains("cellular") { return "network.autoplayCellular" }
             if q.contains("motion") { return "settings.battery.reduceMotionExtra" }
-            if q.contains("autoplay") { return "battery.lowPower" }
+            if q.contains("download") { return "settings.network.downloadsWiFiOnly" }
+            if q.contains("quality") { return "settings.media.videoQuality" }
+            if q.contains("preload") || q.contains("prefetch") { return "settings.network.preloadMedia" }
+            if q.contains("autoplay") { return "settings.network.autoplayVideos" }
             return nil
         case .network(_):
             if q.contains("cellular") || q.contains("autoplay") { return "network.autoplayCellular" }
@@ -742,8 +739,8 @@ struct NotificationStackGraphic: View {
     var body: some View {
         SettingsGraphicFrame(caption: "Example cards. Not your notification history.") {
             VStack(spacing: 8) {
-                card("Modula", "Someone mentioned you in a post")
-                card("Modula", "A module you follow published an update")
+                card("modula", "Someone mentioned you in a post")
+                card("modula", "A module you follow published an update")
             }
         }
     }

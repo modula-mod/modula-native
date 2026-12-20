@@ -17,18 +17,25 @@ struct PublisherView: View {
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    private var publisherName: String? {
+    private static func publisherName(in products: [CatalogueProduct]) -> String? {
         let name = products.first?.publisherName.trimmingCharacters(in: .whitespacesAndNewlines)
         return (name?.isEmpty ?? true) ? nil : name
     }
 
     /// Verified only when every product here carries a verified trust level;
     /// one unverified record never borrows another's seal.
-    private var verified: Bool {
+    private static func isVerified(_ products: [CatalogueProduct]) -> Bool {
         !products.isEmpty && products.allSatisfy { ProductHubHonesty.isVerified(trust: $0.trustLevel) }
     }
 
     var body: some View {
+        // Batch I: products filters, dedupes and locale-sorts the whole
+        // catalogue. Name, verification (twice per read, three reads),
+        // count, trust, kind rail, each kind check and each shelf all
+        // ran it again in one render. Bind the page data once.
+        let products = self.products
+        let publisherName = Self.publisherName(in: products)
+        let verified = Self.isVerified(products)
         ScrollView {
             VStack(alignment: .leading, spacing: ModulaSpacing.lg) {
                 if !app.catalogue.loaded && app.catalogue.error == nil {

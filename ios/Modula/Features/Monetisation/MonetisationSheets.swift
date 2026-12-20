@@ -41,7 +41,7 @@ final class StripePaymentPresenter {
         guard let key = status.publishableKey, !key.isEmpty else { return false }
         STPAPIClient.shared.publishableKey = key
         var configuration = PaymentSheet.Configuration()
-        configuration.merchantDisplayName = "Modula"
+        configuration.merchantDisplayName = "modula"
         configuration.returnURL = "modula://stripe-redirect"
         paymentSheet = PaymentSheet(paymentIntentClientSecret: clientSecret, configuration: configuration)
         isPresented = true
@@ -268,7 +268,7 @@ struct SubscribeSheet: View {
         error = nil
         notice = nil
         do {
-            guard try await service.status().canAcceptPayments else {
+            guard MoneyGate.legacyPaymentSheetsMayPay, try await service.status().canAcceptPayments else {
                 error = "Subscriptions aren't live yet. Try again once creator monetisation is switched on."
                 isBusy = false
                 return
@@ -515,7 +515,7 @@ struct TipSheet: View {
         error = nil
         notice = nil
         do {
-            guard try await service.status().canAcceptPayments else {
+            guard MoneyGate.legacyPaymentSheetsMayPay, try await service.status().canAcceptPayments else {
                 error = "Tips aren't live yet. Try again once creator monetisation is switched on."
                 isBusy = false
                 return
@@ -752,7 +752,7 @@ struct GiftPickerSheet: View {
 
     private func load() async {
         do {
-            guard try await service.status().canAcceptPayments else {
+            guard MoneyGate.legacyPaymentSheetsMayPay, try await service.status().canAcceptPayments else {
                 notLive = true
                 return
             }
@@ -778,7 +778,7 @@ struct GiftPickerSheet: View {
         error = nil
         notice = nil
         do {
-            guard try await service.status().canAcceptPayments else {
+            guard MoneyGate.legacyPaymentSheetsMayPay, try await service.status().canAcceptPayments else {
                 notLive = true
                 isBusy = false
                 return

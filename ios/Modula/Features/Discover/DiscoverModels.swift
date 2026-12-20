@@ -172,6 +172,11 @@ typealias ModulesPage = DiscoverPage<CatalogueProduct>
 /// A topic IS a hashtag in Modula (no separate topic store), so topic preferences
 /// use the same normalised key.
 enum HashtagTag {
+    // Compiled once, as in TrendingTagCounter: hashtags(in:) runs per
+    // Explore post and reel matched against the person's preferences.
+    // Unicode-aware: tags may contain letters beyond ASCII (e.g. #București).
+    nonisolated(unsafe) private static let regex = try? NSRegularExpression(pattern: "#([\\p{L}\\p{N}_]+)")
+
     static func normalized(_ raw: String) -> String {
         raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "#"))
@@ -191,9 +196,7 @@ enum HashtagTag {
         text = ModulaRichText.redactingHiddenContent(in: text)
         var seen = Set<String>()
         var out: [String] = []
-        // Unicode-aware: tags may contain letters beyond ASCII (e.g. #București).
-        let pattern = "#([\\p{L}\\p{N}_]+)"
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
+        guard let regex else { return [] }
         for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
             guard let range = Range(match.range(at: 1), in: text) else { continue }
             let tag = normalized(String(text[range]))
@@ -480,6 +483,24 @@ struct SearchHit: Identifiable, Hashable, Sendable {
     }
 }
 
+/// Find 489: one way back from a zero-results search. The count was
+/// made server-side only after the same audience, block and
+/// entitlement checks a returned result passes; `countIsExact` false
+/// means the count is a floor. The client never counts anything
+/// itself and never shows an option it cannot actually apply.
+struct SearchRecoveryOption: Hashable, Sendable, Identifiable {
+    let remove: String
+    let value: String?
+    let count: Int
+    let countIsExact: Bool
+    var id: String { "\(remove)|\(value ?? "")" }
+
+    var countLabel: String {
+        let noun = count == 1 && countIsExact ? "result" : "results"
+        return countIsExact ? "\(count) \(noun)" : "at least \(count) \(noun)"
+    }
+}
+
 struct SearchPage: Hashable, Sendable {
     var results: [SearchHit]
     var nextCursor: String?
@@ -488,6 +509,10 @@ struct SearchPage: Hashable, Sendable {
     /// Nil means a server too old to know the field, which ignores it and
     /// records as usual — callers that promised privacy must say so.
     var ephemeral: Bool? = nil
+    /// Find 489: nil on a server too old to answer, or when the search
+    /// found something; an empty array is the server saying no wider
+    /// search it checked would show this identity anything either.
+    var recovery: [SearchRecoveryOption]? = nil
 }
 
 struct PeopleFilters: Equatable, Hashable, Sendable {
@@ -550,7 +575,13 @@ enum DiscoverPayloadDecoder {
     static func searchPage(from value: JSONValue) -> SearchPage {
         let results = (value["results"]?.array ?? []).compactMap(searchHit)
         let cursor = value["nextCursor"]?.string ?? value["next_cursor"]?.string
-        return SearchPage(results: results, nextCursor: cursor, ephemeral: value["ephemeral"]?.bool)
+        let recovery = value["recovery"]?["options"]?.array?.compactMap { option -> SearchRecoveryOption? in
+            guard let remove = option["remove"]?.string,
+                  let count = option["count"]?.int, count > 0 else { return nil }
+            return SearchRecoveryOption(remove: remove, value: option["value"]?.string,
+                                        count: count, countIsExact: option["countIsExact"]?.bool ?? false)
+        }
+        return SearchPage(results: results, nextCursor: cursor, ephemeral: value["ephemeral"]?.bool, recovery: recovery)
     }
 
     static func postsPage(from value: JSONValue) -> PostsPage {

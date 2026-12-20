@@ -22,9 +22,27 @@ enum ProfileModulesLoadPolicy {
     }
 }
 
+/// When a shelf collection must be (re)loaded. A cancelled load
+/// leaves an idle collection behind, and a failed or not-yet-
+/// available first page leaves an empty one: existence is not a
+/// load, so all of those retry on the next opening instead of
+/// rendering an empty shelf that never loaded. A loaded empty is
+/// a real empty, and a load already in flight is left alone.
+enum ProfileShelfLoadPolicy {
+    static func shouldLoad(_ collection: ProfileCollectionState<SocialPost>?) -> Bool {
+        guard let collection else { return true }
+        switch collection.loadState {
+        case .idle, .unavailable: return true
+        case .failed: return collection.items.isEmpty
+        case .loading, .refreshing, .loaded, .notFound: return false
+        }
+    }
+}
+
 @MainActor @Observable
 final class ProfileStore {
     private let repository: GreenfieldProfileRepository
+    private let muteService: any IdentityMuteService
     private let client: GreenfieldClient
     private let posts: PostStateStore?
     private(set) var sessions: [String: ProfileSessionState] = [:]
@@ -35,6 +53,15 @@ final class ProfileStore {
     /// not identity; the epoch is.
     private var accountEpoch = 0
     private(set) var actionError: String?
+    /// The server mutes list for this account, read once and kept in
+    /// step by every mute this store makes. Nil until a read lands;
+    /// a provisional set from a successful write is not a read, so
+    /// `muteListLoaded` says which it is.
+    private(set) var muteList: IdentityMuteList?
+    private(set) var muteListLoaded = false
+    private(set) var muteListFailed = false
+    private(set) var muteBusyIDs: Set<String> = []
+    @ObservationIgnored private var muteLoadTask: Task<Void, Never>?
     private(set) var editing = ProfileEditingState()
     private(set) var visitorPreviewActive = false
     private(set) var mediaBusy = false
@@ -43,9 +70,12 @@ final class ProfileStore {
 
     var ownProfile: ModulaProfile? { sessions["me"]?.profile ?? sessions.first(where: { $0.key.hasPrefix("me") })?.value.profile }
 
-    init(client: GreenfieldClient, posts: PostStateStore? = nil) {
+    init(client: GreenfieldClient, posts: PostStateStore? = nil,
+         muteService: (any IdentityMuteService)? = nil) {
         self.client = client
-        self.repository = GreenfieldProfileRepository(client: client)
+        let repository = GreenfieldProfileRepository(client: client)
+        self.repository = repository
+        self.muteService = muteService ?? repository
         self.posts = posts
     }
 
@@ -321,6 +351,107 @@ final class ProfileStore {
         }
     }
 
+    // MARK: - Identity shelf views (find 399)
+
+    func loadShelfPostsIfNeeded(_ identity: ProfileIdentity, handle: String,
+                                query: IdentityPostQuery) async {
+        guard !query.isStanding else {
+            await loadPostsIfNeeded(identity, handle: handle)
+            return
+        }
+        let state = sessions[sessionKey(identity, handleHint: handle)] ?? ProfileSessionState()
+        guard ProfileShelfLoadPolicy.shouldLoad(state.shelfPosts[query.key]) else { return }
+        await refreshShelfPosts(identity, handle: handle, query: query)
+    }
+
+    func refreshShelfPosts(_ identity: ProfileIdentity, handle: String,
+                           query: IdentityPostQuery) async {
+        let key = sessionKey(identity, handleHint: handle)
+        let epoch = accountEpoch
+        var state = sessions[key] ?? ProfileSessionState()
+        var collection = state.shelfPosts[query.key] ?? ProfileCollectionState()
+        let hasContent = !collection.items.isEmpty
+        collection.loadState = hasContent ? .refreshing : .loading
+        state.shelfPosts[query.key] = collection
+        sessions[key] = state
+        do {
+            let page = try await repository.posts(identity, handle: handle, cursor: nil, query: query)
+            guard epoch == accountEpoch else { return }
+            posts?.upsert(contentsOf: page.items)
+            collection.items = page.items.map { posts?.resolved($0) ?? $0 }
+            collection.nextCursor = page.nextCursor
+            collection.hasMore = page.hasMore
+            collection.loadState = .loaded
+            collection.lastError = nil
+        } catch {
+            guard epoch == accountEpoch else { return }
+            let cancelled = error is CancellationError || (error as? URLError)?.code == .cancelled
+            if (error as? ProfileRepositoryError) == .unavailable {
+                // The server did not confirm this order (most-liked
+                // before server #503 is deployed). Nothing it sent
+                // may stand under the label, earlier pages included.
+                collection.items = []
+                collection.nextCursor = nil
+                collection.hasMore = false
+                collection.loadState = .unavailable
+                collection.lastError = nil
+            } else if cancelled, !hasContent {
+                // Idle, and the load policy retries idle: a shelf
+                // that never loaded is never an empty claim.
+                collection.loadState = .idle
+            } else {
+                collection.loadState = hasContent ? .loaded : .failed("Unable to load posts.")
+                if !hasContent { collection.lastError = "Unable to load posts." }
+            }
+        }
+        state = sessions[key] ?? state
+        state.shelfPosts[query.key] = collection
+        sessions[key] = state
+    }
+
+    func loadMoreShelfPosts(_ identity: ProfileIdentity, handle: String,
+                            query: IdentityPostQuery) async {
+        guard !query.isStanding else {
+            await loadMorePosts(identity, handle: handle)
+            return
+        }
+        let key = sessionKey(identity, handleHint: handle)
+        let flight = "\(key)|\(query.key)"
+        guard !loadingMorePostsKeys.contains(flight) else { return }
+        let epoch = accountEpoch
+        var state = sessions[key] ?? ProfileSessionState()
+        guard var collection = state.shelfPosts[query.key],
+              collection.hasMore, let cursor = collection.nextCursor else { return }
+        loadingMorePostsKeys.insert(flight)
+        defer { loadingMorePostsKeys.remove(flight) }
+        do {
+            let page = try await repository.posts(identity, handle: handle, cursor: cursor, query: query)
+            guard epoch == accountEpoch else { return }
+            posts?.upsert(contentsOf: page.items)
+            let seen = Set(collection.items.map(\.id))
+            collection.items.append(contentsOf: page.items.filter { !seen.contains($0.id) }.map { posts?.resolved($0) ?? $0 })
+            collection.nextCursor = page.nextCursor
+            collection.hasMore = page.hasMore
+            state = sessions[key] ?? state
+            state.shelfPosts[query.key] = collection
+            sessions[key] = state
+        } catch {
+            if epoch == accountEpoch, (error as? ProfileRepositoryError) == .unavailable {
+                // The pages already here were confirmed when they
+                // landed; an unconfirmed next page is refused and
+                // paging stops rather than continuing by recency.
+                collection.nextCursor = nil
+                collection.hasMore = false
+                state = sessions[key] ?? state
+                state.shelfPosts[query.key] = collection
+                sessions[key] = state
+                actionError = "Most liked is not available on this server yet."
+            } else {
+                actionError = "Unable to load more posts."
+            }
+        }
+    }
+
     func loadModulesIfNeeded(
         _ identity: ProfileIdentity,
         handle: String,
@@ -378,6 +509,7 @@ final class ProfileStore {
             actionError = "Sign in to follow."
             return
         }
+        guard !(await client.primaryOnlyEngagementIsPaused(.follow)) else { return }
         let key = sessionKey(identity, handleHint: handleHint)
         guard var state = sessions[key], var profile = state.profile, !profile.isFollowing else { return }
         let previous = profile
@@ -406,6 +538,7 @@ final class ProfileStore {
     }
 
     func unfollow(identity: ProfileIdentity, handleHint: String?) async {
+        guard !(await client.primaryOnlyEngagementIsPaused(.follow)) else { return }
         let key = sessionKey(identity, handleHint: handleHint)
         guard var state = sessions[key], var profile = state.profile, profile.isFollowing else { return }
         let previous = profile
@@ -470,9 +603,27 @@ final class ProfileStore {
         }
     }
 
-    func block(identity: ProfileIdentity, handleHint: String?) async {
+    /// The loaded session for an action, even when the route that
+    /// opened it and the handle the DTO carries spell the key
+    /// differently. An exact key alone made an action return in
+    /// silence on such a route.
+    private func loadedSession(identity: ProfileIdentity,
+                               handleHint: String?) -> (String, ModulaProfile)? {
         let key = sessionKey(identity, handleHint: handleHint)
-        guard let profile = sessions[key]?.profile else { return }
+        if let profile = sessions[key]?.profile { return (key, profile) }
+        guard let handleHint, !handleHint.isEmpty else { return nil }
+        for (candidate, state) in sessions {
+            if let profile = state.profile,
+               profile.handle.caseInsensitiveCompare(handleHint) == .orderedSame {
+                return (candidate, profile)
+            }
+        }
+        return nil
+    }
+
+    @discardableResult
+    func block(identity: ProfileIdentity, handleHint: String?) async -> Bool {
+        guard let (key, profile) = loadedSession(identity: identity, handleHint: handleHint) else { return false }
         do {
             try await repository.block(profileID: profile.id)
             var state = sessions[key] ?? ProfileSessionState()
@@ -480,42 +631,129 @@ final class ProfileStore {
             state.profile = nil
             sessions[key] = state
             HapticEngine.shared.play(.mediumImpact)
+            return true
         } catch {
             actionError = "Could not block this identity."
             HapticEngine.shared.play(.failure)
+            return false
         }
     }
 
-    func mute(identity: ProfileIdentity, handleHint: String?) async {
-        let key = sessionKey(identity, handleHint: handleHint)
-        guard let profile = sessions[key]?.profile else { return }
-        do {
-            try await repository.mute(profileID: profile.id)
-            HapticEngine.shared.play(.mediumImpact)
-        } catch {
-            actionError = "Could not mute this identity."
-            HapticEngine.shared.play(.failure)
+    // MARK: - Mute, with a state (Andrei, 2026-12-16: "when I press
+    // on mute, nothing happens")
+    //
+    // On the ordinary handle route the request did fire, and the
+    // production route is idempotent: a mute row, excluded from
+    // feeds on their next read. What never existed was any client fact
+    // about it -- no flag on the profile DTO, no state in this store,
+    // a menu row built as the literal word Mute, an unmute repository
+    // call nothing ever made, and success answered with a haptic
+    // alone. So a muted identity looked exactly like an unmuted one,
+    // forever, and there was no way back from its own screen.
+
+    func muteState(profileID: ProfileID) -> IdentityMuteState {
+        if let muteList, muteList.profileIDs.contains(profileID) { return .muted }
+        if muteListLoaded, let muteList { return muteList.state(profileID: profileID) }
+        return muteListFailed ? .failed : .loading
+    }
+
+    func isMuteBusy(profileID: ProfileID) -> Bool { muteBusyIDs.contains(profileID) }
+
+    /// One read per account, shared by every identity screen that
+    /// asks while it is out. A failure is a state the menu can retry,
+    /// never a silent unmuted.
+    func loadMuteStateIfNeeded(force: Bool = false) async {
+        if muteListLoaded, !force { return }
+        if let muteLoadTask {
+            await muteLoadTask.value
+            if muteListLoaded || !force { return }
         }
+        let epoch = accountEpoch
+        let muteService = self.muteService
+        let task = Task { @MainActor in
+            do {
+                let loaded = try await muteService.mutedIdentities()
+                guard epoch == self.accountEpoch else { return }
+                // A write that landed while the read was out is newer
+                // than the read for its own identity.
+                var merged = loaded
+                for id in self.muteBusyIDs {
+                    if self.muteList?.profileIDs.contains(id) == true {
+                        merged.profileIDs.insert(id)
+                    } else {
+                        merged.profileIDs.remove(id)
+                    }
+                }
+                self.muteList = merged
+                self.muteListLoaded = true
+                self.muteListFailed = false
+            } catch {
+                guard epoch == self.accountEpoch else { return }
+                self.muteListFailed = true
+            }
+            self.muteLoadTask = nil
+        }
+        muteLoadTask = task
+        await task.value
+    }
+
+    /// Optimistic, with the rollback in the same breath: the row and
+    /// the identity change at the tap, and a refused request puts
+    /// exactly the previous fact back and says so.
+    @discardableResult
+    func setMuted(_ muted: Bool, profileID: ProfileID) async -> Bool {
+        guard !muteBusyIDs.contains(profileID) else { return false }
+        let epoch = accountEpoch
+        let wasMuted = muteList?.profileIDs.contains(profileID) == true
+        muteBusyIDs.insert(profileID)
+        var list = muteList ?? IdentityMuteList(profileIDs: [], truncated: true)
+        if muted { list.profileIDs.insert(profileID) } else { list.profileIDs.remove(profileID) }
+        muteList = list
+        defer { muteBusyIDs.remove(profileID) }
+        do {
+            if muted {
+                try await muteService.mute(profileID: profileID)
+            } else {
+                try await muteService.unmute(profileID: profileID)
+            }
+            guard epoch == accountEpoch else { return false }
+            actionError = nil
+            HapticEngine.shared.play(.mediumImpact)
+            return true
+        } catch {
+            guard epoch == accountEpoch else { return false }
+            var restored = muteList ?? IdentityMuteList(profileIDs: [], truncated: true)
+            if wasMuted { restored.profileIDs.insert(profileID) }
+            else { restored.profileIDs.remove(profileID) }
+            muteList = restored
+            actionError = muted
+                ? "Could not mute this identity. Nothing was changed."
+                : "Could not unmute this identity. Nothing was changed."
+            HapticEngine.shared.play(.failure)
+            return false
+        }
+    }
+
+    @discardableResult
+    func mute(identity: ProfileIdentity, handleHint: String?) async -> Bool {
+        guard let (_, profile) = loadedSession(identity: identity, handleHint: handleHint) else {
+            actionError = "This identity is not loaded, so it could not be muted."
+            return false
+        }
+        return await setMuted(true, profileID: profile.id)
     }
 
     /// Mute by profile id without requiring a loaded profile session
     /// (e.g. "Mute Author" from a post).
     @discardableResult
     func mute(profileID: ProfileID) async -> Bool {
-        do {
-            try await repository.mute(profileID: profileID)
-            HapticEngine.shared.play(.mediumImpact)
-            return true
-        } catch {
-            actionError = "Could not mute this identity."
-            HapticEngine.shared.play(.failure)
-            return false
-        }
+        await setMuted(true, profileID: profileID)
     }
 
     /// Follow by id + handle without a loaded profile session (e.g. from a post's author menu).
     @discardableResult
     func follow(profileID: ProfileID, handle: String) async -> Bool {
+        guard !(await client.primaryOnlyEngagementIsPaused(.follow)) else { return false }
         do {
             _ = try await repository.follow(profileID: profileID, handle: handle)
             HapticEngine.shared.play(.followComplete)
@@ -554,16 +792,18 @@ final class ProfileStore {
         }
     }
 
-    func report(identity: ProfileIdentity, handleHint: String?, category: String, details: String? = nil) async {
-        let key = sessionKey(identity, handleHint: handleHint)
-        guard let profile = sessions[key]?.profile else { return }
+    @discardableResult
+    func report(identity: ProfileIdentity, handleHint: String?, category: String, details: String? = nil) async -> Bool {
+        guard let (_, profile) = loadedSession(identity: identity, handleHint: handleHint) else { return false }
         do {
             try await repository.report(profileID: profile.id, category: category, details: details)
             HapticEngine.shared.play(.confirmation)
-            actionError = "Report submitted."
+            actionError = nil
+            return true
         } catch {
             actionError = "Could not submit report."
             HapticEngine.shared.play(.failure)
+            return false
         }
     }
 
@@ -599,6 +839,9 @@ final class ProfileStore {
             if let visibility = saved.visibility {
                 draft.visibility = ProfileVisibility(parsing: visibility)
             }
+            if let look = saved.lookColour {
+                draft.coverColour = look.isEmpty ? nil : look
+            }
             if draft != .from(profile) {
                 status = .dirty
                 if saved.version != profile.version {
@@ -623,6 +866,8 @@ final class ProfileStore {
         var location: String?
         var website: String?
         var visibility: String?
+        /// Empty means the colour was cleared; nil is an older draft.
+        var lookColour: String?
     }
 
     private var editingKey: String?
@@ -644,7 +889,8 @@ final class ProfileStore {
         let saved = AutosavedDraft(
             version: draft.expectedVersion, displayName: draft.displayName, bio: draft.bio,
             headline: nil, pronouns: draft.pronouns, location: draft.location,
-            website: draft.website, visibility: draft.visibility.rawValue
+            website: draft.website, visibility: draft.visibility.rawValue,
+            lookColour: draft.coverColour ?? ""
         )
         if let data = try? JSONEncoder().encode(saved) {
             UserDefaults.standard.set(data, forKey: key)
@@ -743,6 +989,37 @@ final class ProfileStore {
         }
     }
 
+    /// The display name this account already has, resolved from its
+    /// profile. `GET /v1/accounts/me` carries no display name -- the name
+    /// lives on the profile -- so first run cannot pre-fill from the
+    /// account record alone, and an existing account was met with an
+    /// empty field and a dead-end "Display name is required." error (B4).
+    /// Resolution order: this store's cached own profile, the
+    /// repository's profile cache, then a fetch on demand (which also
+    /// populates the own-profile session). Nil when the account
+    /// genuinely has no name yet or the profile cannot be read, so the
+    /// caller falls back to asking.
+    func existingDisplayName(accountHandle: String?) async -> String? {
+        func usableName(of profile: ModulaProfile?) -> String? {
+            guard let raw = profile?.displayName else { return nil }
+            let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty ? nil : name
+        }
+        if let name = usableName(of: ownProfile) { return name }
+        if let name = usableName(of: await repository.cachedProfile(key: cacheLookupKey(.me, handleHint: accountHandle))) {
+            return name
+        }
+        let epoch = accountEpoch
+        do {
+            let profile = try await repository.profile(.me, handleHint: accountHandle)
+            guard epoch == accountEpoch else { return nil }
+            applyOwn(profile)
+            return usableName(of: profile)
+        } catch {
+            return nil
+        }
+    }
+
     func rememberScroll(identity: ProfileIdentity, handleHint: String?, section: ProfileSection, offset: CGFloat) {
         let key = sessionKey(identity, handleHint: handleHint)
         var state = sessions[key] ?? ProfileSessionState()
@@ -757,6 +1034,12 @@ final class ProfileStore {
         accountEpoch += 1
         sessions = [:]
         actionError = nil
+        muteList = nil
+        muteListLoaded = false
+        muteListFailed = false
+        muteBusyIDs = []
+        muteLoadTask?.cancel()
+        muteLoadTask = nil
         visitorPreviewActive = false
         // An unsaved identity draft belongs to the account that wrote it.
         editing = ProfileEditingState()
@@ -778,11 +1061,11 @@ final class ProfileStore {
         }
     }
 
-    func uploadMedia(_ kind: ProfileMediaKind, image: PreparedImage) async -> Bool {
+    func uploadMedia(_ kind: ProfileMediaKind, image: PreparedImage, altText: String? = nil) async -> Bool {
         mediaBusy = true
         defer { mediaBusy = false }
         do {
-            let profile = try await repository.uploadOwnMedia(kind: kind, image: image)
+            let profile = try await repository.uploadOwnMedia(kind: kind, image: image, altText: altText)
             applyOwn(profile)
             actionError = nil
             HapticEngine.shared.play(.saveComplete)
@@ -814,6 +1097,25 @@ final class ProfileStore {
         } catch {
             actionError = "Could not remove \(kind.title.lowercased())."
             HapticEngine.shared.play(.failure)
+            return false
+        }
+    }
+
+    /// Re-read the primary identity after a server write that answers
+    /// with something else -- making a history picture current, or
+    /// deleting the current one (server #558). The identity on
+    /// screen is the server's answer, never a locally patched URL.
+    /// False when the re-read failed, so the caller can say so
+    /// instead of claiming the new picture is showing.
+    @discardableResult
+    func reloadOwnIdentity(handleHint: String?) async -> Bool {
+        let epoch = accountEpoch
+        do {
+            let profile = try await repository.profile(.me, handleHint: handleHint)
+            guard epoch == accountEpoch else { return false }
+            applyOwn(profile)
+            return true
+        } catch {
             return false
         }
     }
@@ -875,6 +1177,7 @@ final class ProfileStore {
             else { return }
             var updated = current[keyPath: keyPath]
             updated.items = page.items
+            updated.appliedOrder = page.appliedOrder
             updated.nextCursor = page.nextCursor
             // "More" without a cursor is a malformed page, not a complete
             // list: the rows that arrived stay, but the list reads partial
@@ -935,6 +1238,17 @@ final class ProfileStore {
             // same cursor with a new page already in flight.
             guard updated.requestGeneration == generation,
                   updated.isLoadingMore, updated.nextCursor == cursor else { return }
+            guard page.appliedOrder == updated.appliedOrder else {
+                // The order changed under the cursor (a deploy, or a
+                // rollback): this page belongs to a different list,
+                // so it is refused rather than appended under
+                // headings it was never ordered by.
+                updated.isLoadingMore = false
+                updated.pageError = "Couldn’t load more people."
+                current[keyPath: keyPath] = updated
+                sessions[key] = current
+                return
+            }
             let seen = Set(updated.items.map(\.id))
             updated.items.append(contentsOf: page.items.filter { !seen.contains($0.id) })
             updated.isLoadingMore = false

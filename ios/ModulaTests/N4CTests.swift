@@ -2109,17 +2109,21 @@ final class MessagingDomainTests: XCTestCase {
         )
         #if DEBUG
         store.resetInboxOrganisationForTesting()
-        store.installDebugInbox([MessagingFixtures.unreadConversation, MessagingFixtures.readConversation])
+        // Hiding is fail-closed on notifications now: an already
+        // silent chat is the one that can hide without a server.
+        var silentRead = MessagingFixtures.readConversation
+        silentRead.notificationLevel = "none"
+        store.installDebugInbox([MessagingFixtures.unreadConversation, silentRead])
         let sophia = MessagingFixtures.unreadConversation.id
         let marcus = MessagingFixtures.readConversation.id
         store.archiveLocallyForTesting(sophia)
         XCTAssertFalse(store.visibleConversations.contains(where: { $0.id == sophia }))
         XCTAssertTrue(store.visibleConversations.contains(where: { $0.id == marcus }))
         XCTAssertTrue(store.archivedConversations.contains(where: { $0.id == sophia }))
-        store.hide(marcus)
+        await store.hide(marcus)
         XCTAssertFalse(store.visibleConversations.contains(where: { $0.id == marcus }))
         XCTAssertTrue(store.hiddenConversations.contains(where: { $0.id == marcus }))
-        store.unhide(marcus)
+        await store.unhide(marcus)
         store.setFolder("Work", for: marcus)
         XCTAssertEqual(store.folder(for: marcus), "Work")
         XCTAssertEqual(store.conversations(inFolder: "Work").map(\.id), [marcus])
@@ -4464,7 +4468,7 @@ final class GreenfieldNonJSONErrorTests: XCTestCase {
                                                     method: "GET", path: "/v1/stories/rail") as JSONValue
             ) { error in
                 XCTAssertEqual(error as? APIError, .rejected(status, "SERVER_UNAVAILABLE"))
-                XCTAssertEqual((error as? APIError)?.userFacingMessage, "Modula is having trouble right now. Try again in a moment.")
+                XCTAssertEqual((error as? APIError)?.userFacingMessage, "modula is having trouble right now. Try again in a moment.")
             }
         }
     }
@@ -4488,7 +4492,7 @@ final class GreenfieldNonJSONErrorTests: XCTestCase {
         let json5xx = Data(#"{"ok":false,"error":{"code":"SERVER_ERROR"}}"#.utf8)
         XCTAssertEqual(
             APIError.rejected(500, "SERVER_ERROR").userFacingMessage,
-            "Modula is having trouble right now. Try again in a moment."
+            "modula is having trouble right now. Try again in a moment."
         )
         XCTAssertThrowsError(
             try GreenfieldClient.decodeEnvelope(json5xx, response: response(500, type: "application/json"),
@@ -5080,8 +5084,8 @@ final class ModuleHostAvailabilityTests: XCTestCase {
     func testUnavailableModulesExplainWhyInsteadOfABareState() throws {
         let manifests = [try manifest("vault"), try manifest("future", bridge: "0.9.0"), try manifest("expo", runtime: "expo")]
         XCTAssertNil(ModuleRuntimeController.unavailableReason(for: "vault", in: manifests))
-        XCTAssertEqual(ModuleRuntimeController.unavailableReason(for: "missing", in: manifests), "This module isn’t included in this version of Modula.")
-        XCTAssertEqual(ModuleRuntimeController.unavailableReason(for: "future", in: manifests), "Vault Notes needs a newer version of Modula. Update the app to open it.")
+        XCTAssertEqual(ModuleRuntimeController.unavailableReason(for: "missing", in: manifests), "This module isn’t included in this version of modula.")
+        XCTAssertEqual(ModuleRuntimeController.unavailableReason(for: "future", in: manifests), "Vault Notes needs a newer version of modula. Update the app to open it.")
         XCTAssertEqual(ModuleRuntimeController.unavailableReason(for: "expo", in: manifests), "Vault Notes uses a runtime this app doesn’t support.")
     }
 }
@@ -5688,6 +5692,22 @@ final class ModulaComponentUnificationTests: XCTestCase {
 
     func testSegmentedControlScrollsPastFiveSegments() {
         XCTAssertEqual(ModulaSegmentedControl<Int>.maxFixedSegments, 5)
+    }
+
+    /// Home's text tabs are top-level navigation: their floor is a
+    /// full touch target plus the underline, never the 36 pt chrome
+    /// height the capsule rests at.
+    func testTextTabsKeepAFullTouchTarget() {
+        XCTAssertGreaterThanOrEqual(ModulaSegmentedControl<Int>.textTabMinimumHeight, 44)
+        XCTAssertGreaterThan(ModulaSegmentedControl<Int>.textTabMinimumHeight,
+                             ModulaSegmentedControl<Int>.minimumHeight(compact: false, accessibilitySize: false))
+    }
+
+    /// The Filters menu offers exactly the filters the lower bar did,
+    /// All first, so clearing is always the first row.
+    func testHomeFeedFiltersKeepTheirCasesAndOrder() {
+        XCTAssertEqual(HomeFeedFilter.allCases.map(\.title),
+                       ["All", "Photos", "Videos", "Links", "Modules", "Thoughts"])
     }
 
     @MainActor

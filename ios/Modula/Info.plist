@@ -5,13 +5,206 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Modula</string>
+	<string>modula</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+	<key>CFBundleIcons</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconName</key>
+			<string>AppIcon</string>
+			<key>UIPrerenderedIcon</key>
+			<false/>
+		</dict>
+		<key>CFBundleAlternateIcons</key>
+		<dict>
+			<key>AppIconEmber</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconEmber</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIconPorcelain</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconPorcelain</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIconNeon</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconNeon</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIconMono</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconMono</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIconAmber</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconAmber</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIconCoral</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconCoral</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIconCrimson</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconCrimson</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIconViolet</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconViolet</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIconIndigo</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconIndigo</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIconOcean</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconOcean</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIconForest</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconForest</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIconGraphite</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconGraphite</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIconNewYear</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconNewYear</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIconHalloween</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconHalloween</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIconChristmas</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconChristmas</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIconChristmasCosy</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconChristmasCosy</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIconSpectrum</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconSpectrum</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIconSpectrumGlass</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconSpectrumGlass</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIconSpectrumPearl</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconSpectrumPearl</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+			<key>AppIconSpectrumPop</key>
+			<dict>
+				<key>CFBundleIconFiles</key>
+				<array>
+					<string>AppIconSpectrumPop</string>
+				</array>
+				<key>UIPrerenderedIcon</key>
+				<false/>
+			</dict>
+		</dict>
+	</dict>
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundlePackageType</key>
@@ -36,30 +229,30 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Modula shows your photos in its own picker so you can attach them to posts and stories. Nothing is uploaded until you choose it and post.</string>
+	<string>modula shows your photos in its own picker so you can attach them to posts and stories. Nothing is uploaded until you choose it and post.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>Modula saves photos you take in the composer and Stories you post to your library when you turn that on in Settings.</string>
+	<string>modula saves photos you take in the composer and Stories you post to your library when you turn that on in Settings.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
 		<string>voip</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Modula uses the camera for video calls you start or answer, for live streams you choose to broadcast, and when you take a profile photo, a cover photo, or a picture to attach in Nodus. Photos stay on this device until you choose to upload a profile image.</string>
+	<string>modula uses the camera for video calls you start or answer, for live streams you choose to broadcast, and when you take a profile photo, a cover photo, or a picture to attach in Nodus. Photos stay on this device until you choose to upload a profile image.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Modula uses your location only when you choose to share it in a comment or message.</string>
+	<string>modula uses your location only when you choose to share it in a comment or message.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Modula shows your next calendar event in the Next Event widget on your Board when you add it and tap Allow. Your calendar stays on this iPhone.</string>
+	<string>modula shows your next calendar event in the Next Event widget on your Board when you add it and tap Allow. Your calendar stays on this iPhone.</string>
 	<key>NSAppleMusicUsageDescription</key>
-	<string>Modula shows what's playing in Apple Music and lets you play, pause and skip from the Now Playing widget on your Board when you add it and tap Allow.</string>
+	<string>modula shows what's playing in Apple Music and lets you play, pause and skip from the Now Playing widget on your Board when you add it and tap Allow.</string>
 	<key>NSContactsUsageDescription</key>
-	<string>Modula checks your contacts on this iPhone to show friends who are already here. Nothing is uploaded.</string>
+	<string>modula checks your contacts on this iPhone to show friends who are already here. Nothing is uploaded.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Modula uses the microphone for voice and video calls you start or answer, for live streams you choose to broadcast, for voice notes you choose to send, and so you can dictate into Nodus and search by voice. Dictation and voice search are recognised on this iPhone and audio is not uploaded.</string>
+	<string>modula uses the microphone for voice and video calls you start or answer, for live streams you choose to broadcast, for voice notes you choose to send, and so you can dictate into Nodus and search by voice. Dictation and voice search are recognised on this iPhone and audio is not uploaded.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Modula uses on-device speech recognition to turn your voice into text in Nodus and Search, to caption your story videos, and to transcribe a voice note when you ask to read it. Speech audio does not leave this iPhone.</string>
+	<string>modula uses on-device speech recognition to turn your voice into text in Nodus and Search, to caption your story videos, and to transcribe a voice note when you ask to read it. Speech audio does not leave this iPhone.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Modula uses Face ID to unlock the app after you enable App Lock. Face ID never replaces your Modula account sign-in, and biometric data never leaves this device.</string>
+	<string>modula uses Face ID to unlock the app after you enable App Lock. Face ID never replaces your modula account sign-in, and biometric data never leaves this device.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>ModulaNodusChatEnabled</key>

@@ -1531,9 +1531,30 @@ struct CallsRecentsList: View {
                 CallsFrequentStrip(records: app.calls.recents)
                     .padding(.horizontal, ModulaLayout.contentInset)
             }
-            if groups.isEmpty {
+            if let recentsError = app.calls.recentsError, !app.calls.recents.isEmpty {
+                HStack(spacing: 10) {
+                    Text(recentsError).font(.footnote).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("Try again") { Task { await app.calls.loadRecents() } }
+                        .font(.footnote.weight(.semibold)).frame(minHeight: 44)
+                        .accessibilityIdentifier("calls.recents.retry")
+                }
+                .padding(.horizontal, ModulaLayout.contentInset)
+            }
+            if groups.isEmpty, app.calls.recents.isEmpty, let recentsError = app.calls.recentsError {
                 ModulaEmptyState(
-                    title: app.calls.recentsLoading ? "Loading…" : (missedOnly ? "No missed calls" : (kindFilter == .video ? "No video calls" : (kindFilter == .audio ? "No voice calls" : "No recent calls"))),
+                    title: "Recents could not load",
+                    message: recentsError,
+                    symbol: "exclamationmark.arrow.triangle.2.circlepath",
+                    primaryTitle: "Try again",
+                    primaryAction: { Task { await app.calls.loadRecents() } },
+                    primaryIdentifier: "calls.recents.retry"
+                )
+                .frame(maxHeight: .infinity)
+            } else if groups.isEmpty {
+                ModulaEmptyState(
+                    title: (app.calls.recentsLoading || (app.calls.capabilities.enabled && !app.calls.recentsLoaded && app.calls.recents.isEmpty)) ? "Loading…" : (missedOnly ? "No missed calls" : (kindFilter == .video ? "No video calls" : (kindFilter == .audio ? "No voice calls" : "No recent calls"))),
                     message: app.calls.capabilities.enabled ? "Your voice and video calls show up here." : "Calls you make and receive will show up here once calling is on.",
                     symbol: "clock"
                 )
@@ -1547,6 +1568,7 @@ struct CallsRecentsList: View {
                             .listRowBackground(Color.clear)
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                 Button("Delete", systemImage: "trash", role: .destructive) { hide(group) }
+                                .tint(ModulaSwipeTint.red.color)
                             }
                             .swipeActions(edge: .leading) {
                                 // Round 12: missed / unanswered calls get Call Back first.
@@ -1554,9 +1576,10 @@ struct CallsRecentsList: View {
                                     Button("Call Back", systemImage: group.latest.mediaKind == .video ? "video.fill" : "phone.fill") {
                                         CallsActions.call(group.latest.conversationID, kind: group.latest.mediaKind, app: app)
                                     }
+                                    .tint(ModulaSwipeTint.green.color)
                                 }
                                 Button("Note", systemImage: "note.text") { editNote(group.latest) }
-                                    .tint(.gray)
+                                    .tint(ModulaSwipeTint.neutral.color)
                             }
                             .contextMenu {
                                 Button("Call Details", systemImage: "info.circle") { callDetail = group }
@@ -1582,14 +1605,14 @@ struct CallsRecentsList: View {
                 // Pull-to-refresh lives on the List: on the outer VStack it
                 // leaked into the Frequent strip's horizontal ScrollView
                 // and made the strip vertically pullable.
-                .refreshable { await app.calls.loadRecents() }
+                .modulaRefreshable { await app.calls.loadRecents() }
                 .environment(\.editMode, .constant(editing ? .active : .inactive))
                 // C2 V2: All↔Missed and voice/video filtering morph the list.
                 .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: missedOnly)
                 .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: kindFilterRaw)
             }
         }
-        .task { await app.calls.loadRecents() }
+        .task(id: app.calls.capabilities.enabled) { await app.calls.loadRecents() }
         .confirmationDialog("Clear all recents on this iPhone?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("Clear All Recents", role: .destructive) {
                 withAnimation(reduceMotion ? nil : .snappy) {
@@ -1951,8 +1974,6 @@ struct CallsContactsList: View {
     @State private var detail: CallsContact?
     @State private var importing = false
 
-    private static let green = Color(red: 0.2, green: 0.78, blue: 0.35)
-
     private func matches(_ c: CallsContact, _ needle: String) -> Bool {
         guard !needle.isEmpty else { return true }
         let handleNeedle = needle.hasPrefix("@") ? String(needle.dropFirst()) : needle
@@ -2109,13 +2130,13 @@ struct CallsContactsList: View {
             .listRowBackground(Color.clear)
             .swipeActions(edge: .leading, allowsFullSwipe: true) {
                 Button { CallsActions.call(contact, kind: CallsPersonalStore.shared.preferredKind(contact.id), app: app) } label: { Label("Call", systemImage: "phone.fill") }
-                    .tint(Self.green)
+                    .tint(ModulaSwipeTint.green.color)
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 Button { CallsActions.message(contact, app: app) } label: { Label("Message", systemImage: "message.fill") }
-                    .tint(Color(white: 0.45))
+                    .tint(ModulaSwipeTint.neutral.color)
                 Button { CallsActions.call(contact, kind: .video, app: app) } label: { Label("Video", systemImage: "video.fill") }
-                    .tint(Color(white: 0.25))
+                    .tint(ModulaSwipeTint.neutralDark.color)
             }
     }
 }
@@ -2159,7 +2180,7 @@ struct CallsMyCard: View {
 
     private var handle: String { app.auth.account?.primaryHandle ?? "" }
     private var name: String { app.profile.ownProfile?.displayName ?? app.auth.account?.displayName ?? "@\(handle)" }
-    private var link: URL? { handle.isEmpty ? nil : URL(string: "https://modula.digital/@\(handle)") }
+    private var link: URL? { handle.isEmpty ? nil : ModulaShareLink.profile(handle) }
     private var numberText: String {
         let store = ModulaNumberStore.shared
         guard store.enabled else { return "Modula Number off" }
@@ -2422,6 +2443,24 @@ struct CallsContactCard: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
+            // Recents is only the first account-wide page, minus rows
+            // hidden on this iPhone: scope the count and talk time so
+            // they never read as the whole history with this person.
+            Text("From the recent calls loaded on this iPhone.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            if let recentsError = app.calls.recentsError {
+                HStack(spacing: 10) {
+                    Text(recentsError).font(.footnote).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("Try again") { Task { await app.calls.loadRecents() } }
+                        .font(.footnote.weight(.semibold)).frame(minHeight: 44)
+                        .accessibilityIdentifier("calls.contact.recents.retry")
+                }
+            }
             ForEach(showsAllCalls ? Array(history) : Array(history.prefix(6))) { record in
                 HStack(spacing: 10) {
                     Image(systemName: record.mediaKind == .video ? "video" : (CallCopy.isMissed(record) ? "phone.down" : "phone"))
@@ -2544,7 +2583,8 @@ struct CallsDeviceContactsSheet: View {
     @State private var phase: Phase = .intro
     @State private var onModula: [CallsContact] = []
     @State private var others: [String] = []
-    private static let invite = URL(string: "https://modula.digital")!
+    @State private var shareItem: ShareSheetItem?
+    private static let invite = ModulaShareLink.base
 
     var body: some View {
         NavigationStack {
@@ -2572,7 +2612,9 @@ struct CallsDeviceContactsSheet: View {
                             HStack {
                                 Text(name).fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 8)
-                                ShareLink(item: Self.invite, message: Text("Join me on Modula")) {
+                                Button {
+                                    shareItem = ShareSheetItem(.link(url: Self.invite, title: "Join me on Modula"))
+                                } label: {
                                     Text("Invite").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                                 }
                                 .buttonStyle(.plain)
@@ -2586,6 +2628,7 @@ struct CallsDeviceContactsSheet: View {
             .navigationTitle("Find Friends")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { MessagesDoneButton { dismiss() } } }
+            .modulaShareSheet(item: $shareItem)
         }
     }
 
@@ -3240,8 +3283,17 @@ struct CallsKeypad: View {
         let id = entry
         Task {
             defer { working = false }
-            guard let found = await app.calls.lookupCallID(id) else {
+            let found: CallIDLookup
+            switch await app.calls.lookupCallID(id) {
+            case .found(let lookup):
+                found = lookup
+            case .notFound:
                 note = "No one has the call ID \(CallsKeypadFormat.format(id))."
+                return
+            case .failed:
+                note = "That call ID could not be checked. Check your connection and try again."
+                return
+            case .cancelled:
                 return
             }
             if let conversationID = found.conversationID {
@@ -3260,13 +3312,20 @@ struct CallIDSettingsRow: View {
     @Environment(AppEnvironment.self) private var app
     @State private var showsSheet = false
 
+    private var subtitle: String {
+        guard app.calls.capabilities.callIDs else { return "Coming soon" }
+        if let myCallID = app.calls.myCallID { return myCallID }
+        if app.calls.myCallIDError != nil { return "Could not load" }
+        return app.calls.myCallIDLoaded ? "Not claimed" : "Loading…"
+    }
+
     var body: some View {
         Button { showsSheet = true } label: {
             HStack(spacing: 12) {
                 Image(systemName: "number").font(.body.weight(.semibold)).frame(width: 28)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Modula call ID").font(.headline)
-                    Text(app.calls.capabilities.callIDs ? (app.calls.myCallID ?? "Not claimed") : "Coming soon")
+                    Text(subtitle)
                         .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
@@ -3286,7 +3345,7 @@ struct CallIDSettingsRow: View {
             }
             .modulaSheetStyle()
         }
-        .task { await app.calls.loadMyCallID() }
+        .task(id: app.calls.capabilities.callIDs) { await app.calls.loadMyCallID() }
         .accessibilityIdentifier("settings.calls.callID")
     }
 }
@@ -3326,6 +3385,17 @@ struct CallIDClaimSheet: View {
                         error = nil
                     }
                     .accessibilityIdentifier("calls.callID.field")
+                if caps.callIDs, let loadError = app.calls.myCallIDError {
+                    Text(loadError).font(.footnote).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("calls.callID.load-error")
+                    Button("Try again") { Task { await app.calls.loadMyCallID() } }
+                        .font(.footnote.weight(.semibold)).frame(minHeight: 44)
+                        .accessibilityIdentifier("calls.callID.retry")
+                } else if caps.callIDs, !app.calls.myCallIDLoaded {
+                    HStack { ProgressView(); Text("Loading your call ID…").foregroundStyle(.secondary) }
+                        .font(.footnote)
+                }
                 if let error { Text(error).font(.footnote).foregroundStyle(.secondary) }
                 if !caps.callIDs {
                     Label("Claiming call IDs is coming soon.", systemImage: "clock").font(.footnote).foregroundStyle(.secondary)
@@ -3341,7 +3411,9 @@ struct CallIDClaimSheet: View {
                     Text(saving ? "Claiming…" : (app.calls.myCallID == nil ? "Claim ID" : "Change ID")).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.modulaPrimaryWide)
-                .disabled(!caps.callIDs || saving || !CallIDFormat.isValid(draft, caps: caps))
+                // Claiming stays off until the current ID is known, so
+                // a failed load can never quietly replace a claimed ID.
+                .disabled(!caps.callIDs || saving || !app.calls.myCallIDLoaded || app.calls.myCallIDError != nil || !CallIDFormat.isValid(draft, caps: caps))
                 .accessibilityIdentifier("calls.callID.claim")
                 Spacer()
             }
@@ -3350,6 +3422,7 @@ struct CallIDClaimSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { MessagesDoneButton { dismiss() } } }
         }
+        .task(id: app.calls.capabilities.callIDs) { await app.calls.loadMyCallID() }
     }
 }
 
@@ -3528,8 +3601,12 @@ struct ConnectPromoCard: View {
             HStack(spacing: 14) {
                 ModulaConnectMark(size: 44)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Want a real phone number?").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                    Text("Modula Connect gives you a UK number inside Modula. Preview.")
+                    // Honest preview (2026-12-17 video): Connect is a
+                    // bundled mock-data module, nothing is purchasable
+                    // or provisioned, so the card must not claim it
+                    // gives anyone a number.
+                    Text("modula Connect preview").font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                    Text("A look at phone numbers inside modula. No numbers are available yet.")
                         .font(.footnote).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -4322,9 +4399,7 @@ final class ModulaNumberStore {
     var shareLink: URL { Self.shareLink(for: state.number) }
 
     nonisolated static func shareLink(for number: String) -> URL {
-        let cleaned = String(number.filter { $0.isASCII && ($0.isNumber || $0 == "+") })
-        let base = URL(string: "https://modula.digital/n/")!
-        return cleaned.isEmpty ? base : base.appendingPathComponent(cleaned)
+        ModulaShareLink.modulaNumber(number)
     }
 
     func regenerate() {
