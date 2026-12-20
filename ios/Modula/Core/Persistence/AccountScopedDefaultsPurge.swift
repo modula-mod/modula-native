@@ -105,6 +105,10 @@ enum AccountScopedDefaultsPurge {
         "moliboo.modes.pendingStagePreSelection",
         "moliboo.greeting.lastWorldArrival",
         "moliboo.onboarded.v1",
+        // Doors: the departing account's server-confirmed policy. It
+        // must never govern -- or open -- the next account's companion;
+        // absent reads closed until the server confirms new states.
+        MolibooDoorsCache.defaultsKey,
 
         // Spatial recents + dock pins (SpatialRecents.clear() is also called
         // by the wiring, to drop its in-memory cache)

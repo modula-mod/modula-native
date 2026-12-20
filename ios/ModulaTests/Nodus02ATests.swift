@@ -163,7 +163,7 @@ final class Nodus02AMemoryTests: XCTestCase {
         let files = PrivateFileStore(domain: .nodusMemory)
         let filename = "tests-\(UUID().uuidString).json"
         defer { try? files.remove(filename: filename) }
-        let store = NodusMemoryStore(files: files, filename: filename)
+        let store = NodusMemoryStore(files: files, filename: filename, personalDoorAccess: { .allowed })
         let conversationA = UUID()
         let conversationB = UUID()
         let global = try await store.add(
@@ -198,7 +198,7 @@ final class Nodus02AMemoryTests: XCTestCase {
         let files = PrivateFileStore(domain: .nodusMemory)
         let filename = "tests-\(UUID().uuidString).json"
         defer { try? files.remove(filename: filename) }
-        let store = NodusMemoryStore(files: files, filename: filename)
+        let store = NodusMemoryStore(files: files, filename: filename, personalDoorAccess: { .allowed })
         let suggestion = try await store.suggest(
             text: "My API key is super-secret-value", kind: .generalFact, scope: .global
         )
@@ -211,7 +211,7 @@ final class Nodus02AMemoryTests: XCTestCase {
     private func memoryStore() -> (NodusMemoryStore, PrivateFileStore, String) {
         let files = PrivateFileStore(domain: .nodusMemory)
         let filename = "tests-\(UUID().uuidString).json"
-        return (NodusMemoryStore(files: files, filename: filename), files, filename)
+        return (NodusMemoryStore(files: files, filename: filename, personalDoorAccess: { .allowed }), files, filename)
     }
 
     func testLearningModesGateWhatChatsMayLearn() async throws {
@@ -243,7 +243,7 @@ final class Nodus02AMemoryTests: XCTestCase {
         outcome = try await store.learn(text: "i like early mornings", kind: .preference, scope: .global)
         XCTAssertEqual(outcome, .duplicate)
         // The mode itself persists.
-        let relaunched = NodusMemoryStore(files: files, filename: filename)
+        let relaunched = NodusMemoryStore(files: files, filename: filename, personalDoorAccess: { .allowed })
         let mode = await relaunched.snapshot().mode
         XCTAssertEqual(mode, .automatic)
     }
@@ -387,7 +387,7 @@ final class Nodus02AMemoryTests: XCTestCase {
         "suggestions":[]}
         """
         try files.saveData(Data(corrupted.utf8), filename: filename)
-        let relaunched = NodusMemoryStore(files: files, filename: filename)
+        let relaunched = NodusMemoryStore(files: files, filename: filename, personalDoorAccess: { .allowed })
         let snapshot = await relaunched.snapshot()
         XCTAssertEqual(snapshot.items.count, 2)
         XCTAssertTrue(snapshot.items.allSatisfy { $0.partition == nil })
@@ -436,7 +436,7 @@ final class Nodus02AMemoryTests: XCTestCase {
         "sensitivity":"normal"}]}
         """
         try files.saveData(Data(legacy.utf8), filename: filename)
-        let store = NodusMemoryStore(files: files, filename: filename)
+        let store = NodusMemoryStore(files: files, filename: filename, personalDoorAccess: { .allowed })
         var snapshot = await store.snapshot()
         XCTAssertEqual(snapshot.items.map(\.learnedViaLabel), ["Approved by you", "Saved from a message"])
         XCTAssertEqual(snapshot.items(inChat: chat).map(\.text), ["Saved from an old message"])
@@ -484,7 +484,7 @@ final class Nodus02AMemoryTests: XCTestCase {
         """
         try files.saveData(Data(old.utf8), filename: filename)
         _ = store
-        let relaunched = NodusMemoryStore(files: files, filename: filename)
+        let relaunched = NodusMemoryStore(files: files, filename: filename, personalDoorAccess: { .allowed })
         let snapshot = await relaunched.snapshot()
         XCTAssertEqual(snapshot.items.map(\.text), ["Prefer metric units"])
         XCTAssertEqual(snapshot.mode, .suggested)
@@ -634,7 +634,7 @@ final class Nodus02AMemoryTests: XCTestCase {
         "itemIDs":["\(quarantinedID.uuidString)"]}]}
         """
         try files.saveData(Data(fixture.utf8), filename: filename)
-        let store = NodusMemoryStore(files: files, filename: filename)
+        let store = NodusMemoryStore(files: files, filename: filename, personalDoorAccess: { .allowed })
         var snapshot = await store.snapshot()
         XCTAssertEqual(snapshot.items(in: .personal).map(\.id), [personalID])
         XCTAssertEqual(snapshot.items(in: ember).map(\.id), [casebookID])
@@ -704,7 +704,7 @@ final class Nodus02AMemoryTests: XCTestCase {
         "recallLog":[\(recalls.joined(separator: ","))]}
         """
         try files.saveData(Data(fixture.utf8), filename: filename)
-        return (NodusMemoryStore(files: files, filename: filename), files, filename)
+        return (NodusMemoryStore(files: files, filename: filename, personalDoorAccess: { .allowed }), files, filename)
     }
 
     /// The same UUID in Personal, a casebook and quarantine is three
@@ -892,7 +892,7 @@ final class Nodus02ASearchAndReasoningTests: XCTestCase {
         let engine = NodusConversationEngine(
             conversations: conversations,
             knowledge: NodusKnowledgeStore(files: knowledgeFiles, filename: "\(suffix).json"),
-            memory: NodusMemoryStore(files: memoryFiles, filename: "\(suffix).json"),
+            memory: NodusMemoryStore(files: memoryFiles, filename: "\(suffix).json", personalDoorAccess: { .allowed }),
             intelligence: try makeIntelligence(runtime: runtime), searchProvider: search
         )
         let result = try await engine.send(question: "What's the weather in London right now?", conversationID: conversation.id)
@@ -919,7 +919,7 @@ final class Nodus02ASearchAndReasoningTests: XCTestCase {
         let engine = NodusConversationEngine(
             conversations: conversations,
             knowledge: NodusKnowledgeStore(files: knowledgeFiles, filename: "\(suffix).json"),
-            memory: NodusMemoryStore(files: memoryFiles, filename: "\(suffix).json"),
+            memory: NodusMemoryStore(files: memoryFiles, filename: "\(suffix).json", personalDoorAccess: { .allowed }),
             intelligence: try makeIntelligence(runtime: runtime), searchProvider: nil
         )
 
@@ -948,7 +948,7 @@ final class Nodus02ASearchAndReasoningTests: XCTestCase {
         let engine = NodusConversationEngine(
             conversations: conversations,
             knowledge: NodusKnowledgeStore(files: knowledgeFiles, filename: "\(suffix).json"),
-            memory: NodusMemoryStore(files: memoryFiles, filename: "\(suffix).json"),
+            memory: NodusMemoryStore(files: memoryFiles, filename: "\(suffix).json", personalDoorAccess: { .allowed }),
             intelligence: try makeIntelligence(runtime: runtime), searchProvider: search
         )
         let result = try await engine.send(question: "What's the latest stable version of Swift?", conversationID: conversation.id)
@@ -971,7 +971,7 @@ final class Nodus02ASearchAndReasoningTests: XCTestCase {
             try? memoryFiles.remove(filename: "\(suffix).json")
         }
         let conversations = NodusConversationStore(files: conversationFiles, filename: "\(suffix).json")
-        let memory = NodusMemoryStore(files: memoryFiles, filename: "\(suffix).json")
+        let memory = NodusMemoryStore(files: memoryFiles, filename: "\(suffix).json", personalDoorAccess: { .allowed })
         let item = try await memory.add(text: "Prefer metric units", kind: .preference, scope: .global)
         var conversation = try await conversations.create()
         // Search on with no provider: retrieval runs, then the turn fails
@@ -1121,7 +1121,7 @@ final class NodusAccountPurgeTests: XCTestCase {
         let root = tempRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let files = PrivateFileStore(domain: .nodusMemory, rootURL: root)
-        let store = NodusMemoryStore(files: files)
+        let store = NodusMemoryStore(files: files, personalDoorAccess: { .allowed })
         _ = try await store.add(text: "My favourite colour is teal", kind: .preference, scope: .global)
         _ = try await store.suggest(text: "I like quiet mornings", kind: .preference, scope: .global)
         let seeded = await store.snapshot()
@@ -1134,7 +1134,7 @@ final class NodusAccountPurgeTests: XCTestCase {
         let purged = await store.snapshot()
         XCTAssertEqual(purged, NodusMemorySnapshot())
         XCTAssertFalse(files.fileExists(filename: "memory.json"))
-        let relaunched = NodusMemoryStore(files: files)
+        let relaunched = NodusMemoryStore(files: files, personalDoorAccess: { .allowed })
         let relaunchedSnapshot = await relaunched.snapshot()
         XCTAssertEqual(relaunchedSnapshot, NodusMemorySnapshot())
     }
